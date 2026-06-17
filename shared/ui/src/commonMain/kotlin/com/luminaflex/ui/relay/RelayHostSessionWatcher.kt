@@ -1,0 +1,61 @@
+package com.luminaflex.ui.relay
+
+import com.luminaflex.connectivity.relay.RelayDeviceRegistry
+import com.luminaflex.domain.repository.ConfigRepository
+import com.luminaflex.engine.host.HostSessionManager
+import com.luminaflex.engine.rust.RustEngineBridge
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.koin.core.annotation.Singleton
+
+/** Accepts inbound relay viewer sessions over WebRTC while this device is sharing. */
+@Singleton
+class RelayHostSessionWatcher(
+    private val relayDeviceRegistry: RelayDeviceRegistry,
+    private val configRepository: ConfigRepository,
+    private val hostSessionManager: HostSessionManager,
+    private val rustBridge: RustEngineBridge,
+) {
+    private var job: Job? = null
+    private var activeSessionId: String? = null
+
+    fun start(scope: CoroutineScope) {
+        if (job?.isActive == true) return
+        job = scope.launch {
+            while (isActive) {
+                pollPendingSession()
+                delay(2_000)
+            }
+        }
+    }
+
+    fun stop() {
+        job?.cancel()
+        job = null
+        activeSessionId = null
+    }
+
+    private suspend fun pollPendingSession() {
+        if (!hostSessionManager.state.value.running) return
+
+        val config = configRepository.getConfig()
+        val relayUrl = config.connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val deviceId = config.connectivity.relayDeviceId?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val token = config.connectivity.relayDeviceToken?.trim()?.takeIf { it.isNotEmpty() } ?: return
+
+        val pending = relayDeviceRegistry.fetchPendingSession(relayUrl, deviceId, token) ?: return
+        if (pending.sessionId == activeSessionId) return
+
+        runCatching {
+            rustBridge.webrtcConnectHost(
+                signalingUrl = pending.relayEndpoint,
+                sessionId = pending.sessionId,
+                stunUrl = null,
+            )
+            activeSessionId = pending.sessionId
+        }
+    }
+}

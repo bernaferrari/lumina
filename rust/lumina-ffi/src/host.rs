@@ -38,6 +38,7 @@ pub struct HostStreamConfig {
 
 struct HostEngineState {
     session: Option<HostSession>,
+    encryptor: Option<Mutex<Encryptor>>,
     running: AtomicBool,
     curtain_enabled: AtomicBool,
     stream_max_width: AtomicU32,
@@ -50,6 +51,7 @@ impl Default for HostEngineState {
     fn default() -> Self {
         Self {
             session: None,
+            encryptor: None,
             running: AtomicBool::new(false),
             curtain_enabled: AtomicBool::new(false),
             stream_max_width: AtomicU32::new(1920),
@@ -252,7 +254,11 @@ pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(),
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let session_key = session_key_from_cert(server.identity().cert().as_ref());
 
-    HOST.lock().running.store(true, Ordering::SeqCst);
+    {
+        let mut host_state = HOST.lock();
+        host_state.running.store(true, Ordering::SeqCst);
+        host_state.encryptor = Some(Mutex::new(Encryptor::new(&session_key)));
+    }
     let running = Arc::new(AtomicBool::new(true));
     running.store(true, Ordering::SeqCst);
 
@@ -335,6 +341,9 @@ pub fn stop_host() -> Result<(), LuminaFfiError> {
     let mut state = HOST.lock();
     state.running.store(false, Ordering::SeqCst);
     state.session = None;
+    state.encryptor = None;
+    #[cfg(feature = "webrtc")]
+    crate::webrtc_transport::webrtc_disconnect();
     Ok(())
 }
 
@@ -356,15 +365,22 @@ pub fn host_stream_config() -> HostStreamConfig {
 #[uniffi::export]
 pub fn host_send_video_packet(packet: LuminaEncodedPacket) -> Result<(), LuminaFfiError> {
     let state = HOST.lock();
-    let session = state.session.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
-
     let mut payload = packet.payload;
-    let ciphertext = encrypt_video_payload(&mut session.encryptor.lock(), &payload)
-        .map_err(|_| LuminaFfiError::Transport)?;
-    let encrypted = !payload.is_empty();
-    if encrypted {
-        payload = ciphertext;
-    }
+    let encrypted = if let Some(encryptor) = state
+        .session
+        .as_ref()
+        .map(|session| &session.encryptor)
+        .or(state.encryptor.as_ref())
+    {
+        let ciphertext = encrypt_video_payload(&mut encryptor.lock(), &payload)
+            .map_err(|_| LuminaFfiError::Transport)?;
+        if !payload.is_empty() {
+            payload = ciphertext;
+        }
+        !payload.is_empty()
+    } else {
+        return Err(LuminaFfiError::NotInitialized);
+    };
 
     let video_packet = VideoPacket {
         width: packet.width,
@@ -375,12 +391,22 @@ pub fn host_send_video_packet(packet: LuminaEncodedPacket) -> Result<(), LuminaF
         payload,
     };
 
-    match session.packet_tx.try_send(video_packet) {
-        Ok(()) => Ok(()),
-        Err(TrySendError::Full(_)) => {
-            // Drop when viewer/network can't keep up — prefer fresh frames over backlog.
-            Ok(())
-        }
-        Err(TrySendError::Disconnected(_)) => Err(LuminaFfiError::Transport),
+    if let Some(session) = state.session.as_ref() {
+        return match session.packet_tx.try_send(video_packet) {
+            Ok(()) => Ok(()),
+            Err(TrySendError::Full(_)) => Ok(()),
+            Err(TrySendError::Disconnected(_)) => Err(LuminaFfiError::Transport),
+        };
+    }
+
+    #[cfg(feature = "webrtc")]
+    {
+        let encoded = video_packet.encode();
+        crate::webrtc_transport::host_send_video(&encoded)
+    }
+
+    #[cfg(not(feature = "webrtc"))]
+    {
+        Err(LuminaFfiError::NotInitialized)
     }
 }

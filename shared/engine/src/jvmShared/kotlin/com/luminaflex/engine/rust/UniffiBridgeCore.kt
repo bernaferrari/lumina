@@ -283,6 +283,11 @@ internal object UniffiBridgeCore {
             uniffi.lumina_ffi.webrtcConnectViewer(signalingUrl, sessionId, certPath, stunUrl)
         }
 
+    fun webrtcConnectHost(signalingUrl: String, sessionId: String, stunUrl: String?) =
+        ffiJvmCall {
+            uniffi.lumina_ffi.webrtcConnectHost(signalingUrl, sessionId, stunUrl)
+        }
+
     fun webrtcDisconnect() {
         uniffi.lumina_ffi.webrtcDisconnect()
     }

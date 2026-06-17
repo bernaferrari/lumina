@@ -172,6 +172,9 @@ actual class RustEngineBridge actual constructor() {
     actual fun webrtcConnect(signalingUrl: String, sessionId: String, certPath: String, stunUrl: String?) =
         RustEngineBridgeWebRtc.connect(signalingUrl, sessionId, certPath, stunUrl)
 
+    actual fun webrtcConnectHost(signalingUrl: String, sessionId: String, stunUrl: String?) =
+        RustEngineBridgeWebRtc.connectHost(signalingUrl, sessionId, stunUrl)
+
     actual fun webrtcDisconnect() = RustEngineBridgeWebRtc.disconnect()
 
     actual fun webrtcIsConnected(): Boolean = RustEngineBridgeWebRtc.isConnected()

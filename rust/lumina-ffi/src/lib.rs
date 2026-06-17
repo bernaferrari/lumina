@@ -20,6 +20,16 @@ mod webrtc_transport;
 
 #[cfg(not(feature = "webrtc"))]
 #[uniffi::export]
+fn webrtc_connect_host(
+    _signaling_url: String,
+    _session_id: String,
+    _stun_url: Option<String>,
+) -> Result<(), LuminaFfiError> {
+    Err(LuminaFfiError::Transport)
+}
+
+#[cfg(not(feature = "webrtc"))]
+#[uniffi::export]
 fn webrtc_connect_viewer(
     _signaling_url: String,
     _session_id: String,
