@@ -12,6 +12,7 @@ webrtc = ["dep:webrtc", "dep:bytes"]
 [dependencies]
 bytes = { version = "1.10", optional = true }
 lumina-core = { path = "../lumina-core" }
+parking_lot = "0.12"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

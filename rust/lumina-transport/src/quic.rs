@@ -171,10 +171,17 @@ impl VideoStream {
             .read_exact(&mut length_buf)
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        let payload_len = usize::try_from(u32::from_le_bytes(
-            length_buf[21..25].try_into().expect("payload length"),
-        ))
-        .map_err(|_| LuminaError::Transport("payload length overflow".into()))?;
+        let len_bytes: [u8; 4] = length_buf[21..25]
+            .try_into()
+            .map_err(|_| LuminaError::Transport("payload length header truncated".into()))?;
+        let payload_len = usize::try_from(u32::from_le_bytes(len_bytes))
+            .map_err(|_| LuminaError::Transport("payload length overflow".into()))?;
+        if payload_len > lumina_core::protocol::MAX_VIDEO_PAYLOAD_BYTES {
+            return Err(LuminaError::Transport(format!(
+                "video payload exceeds {} byte limit",
+                lumina_core::protocol::MAX_VIDEO_PAYLOAD_BYTES
+            )));
+        }
         let mut payload = vec![0u8; payload_len];
         if payload_len > 0 {
             self.recv

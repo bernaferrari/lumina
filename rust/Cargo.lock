@@ -1989,6 +1989,7 @@ version = "0.1.0"
 dependencies = [
  "lumina-core",
  "mdns-sd",
+ "parking_lot",
  "serde",
  "thiserror 2.0.18",
  "tracing",
@@ -2054,6 +2055,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "lumina-core",
+ "parking_lot",
  "quinn",
  "rcgen",
  "reqwest",

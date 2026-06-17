@@ -1,4 +1,4 @@
-use std::sync::{Condvar, Mutex};
+use parking_lot::{Condvar, Mutex};
 
 /// Holds a single latest value — new publishes replace stale entries.
 pub struct LatestSlot<T> {
@@ -15,24 +15,21 @@ impl<T> LatestSlot<T> {
     }
 
     pub fn publish(&self, value: T) {
-        *self.value.lock().expect("latest slot lock") = Some(value);
+        *self.value.lock() = Some(value);
         self.notify.notify_one();
     }
 
     pub fn try_take(&self) -> Option<T> {
-        self.value.lock().expect("latest slot lock").take()
+        self.value.lock().take()
     }
 
     pub fn wait_take(&self) -> T {
-        let mut guard = self.value.lock().expect("latest slot lock");
+        let mut guard = self.value.lock();
         loop {
             if let Some(value) = guard.take() {
                 return value;
             }
-            guard = self
-                .notify
-                .wait(guard)
-                .expect("latest slot condvar");
+            self.notify.wait(&mut guard);
         }
     }
 }
