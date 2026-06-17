@@ -1,0 +1,36 @@
+package com.luminaflex.engine.protocol
+
+import com.luminaflex.domain.model.StreamMetrics
+import com.luminaflex.engine.rust.RustStreamMetrics
+import com.luminaflex.engine.rust.RustVideoFrame
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** Shared video/metrics/clipboard flows for Rust-backed protocol engines. */
+internal class RustStreamChannels(
+    val videoFrames: MutableSharedFlow<VideoFrame> = MutableSharedFlow(extraBufferCapacity = 2),
+    val metrics: MutableStateFlow<StreamMetrics> = MutableStateFlow(StreamMetrics()),
+    val clipboard: MutableSharedFlow<String> = MutableSharedFlow(extraBufferCapacity = 4),
+) {
+    fun emitFrame(frame: RustVideoFrame) {
+        videoFrames.tryEmit(
+            VideoFrame(
+                width = frame.width,
+                height = frame.height,
+                timestampUs = frame.timestampUs,
+                data = frame.data,
+                stride = frame.stride,
+            ),
+        )
+    }
+
+    fun emitMetrics(rustMetrics: RustStreamMetrics) {
+        metrics.value = StreamMetrics(
+            latencyMs = rustMetrics.latencyMs,
+            fps = rustMetrics.fps,
+            bitrateKbps = rustMetrics.bitrateKbps,
+            packetLoss = rustMetrics.packetLoss,
+            jitterMs = rustMetrics.jitterMs,
+        )
+    }
+}

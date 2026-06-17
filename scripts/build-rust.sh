@@ -22,16 +22,15 @@ else
   echo "cargo-ndk not found — skipping Android native libs (install: cargo install cargo-ndk)"
 fi
 
-echo "==> Generating UniFFI Kotlin bindings..."
-mkdir -p ../shared/engine/generated/uniffi
-BINDGEN_ARGS=(--bin uniffi-bindgen -- generate --language kotlin --library --out-dir ../shared/engine/generated/uniffi)
 if [[ "$TARGET" == "release" ]]; then
+  echo "==> Generating UniFFI Kotlin bindings (release)..."
+  mkdir -p ../shared/engine/generated/uniffi
+  BINDGEN_ARGS=(--bin uniffi-bindgen -- generate --language kotlin --library --out-dir ../shared/engine/generated/uniffi)
   cargo run "${BINDGEN_ARGS[@]}" target/release/liblumina_ffi.dylib 2>/dev/null \
     || cargo run "${BINDGEN_ARGS[@]}" target/release/liblumina_ffi.so 2>/dev/null \
     || cargo run "${BINDGEN_ARGS[@]}" target/debug/liblumina_ffi.dylib
 else
-  cargo run "${BINDGEN_ARGS[@]}" target/debug/liblumina_ffi.dylib 2>/dev/null \
-    || cargo run "${BINDGEN_ARGS[@]}" target/debug/liblumina_ffi.so
+  "$ROOT/scripts/bindgen-kotlin.sh"
 fi
 
 echo "Done."

@@ -1,0 +1,8 @@
+{
+  "cert_der": "LuminaFlex-test-host-cert",
+  "expected_session_key": [
+    123, 113, 244, 202, 40, 87, 215, 2, 253, 51, 169, 236, 205, 184, 72, 13,
+    58, 183, 2, 58, 230, 113, 167, 99, 221, 194, 33, 65, 36, 155, 14, 124
+  ],
+  "plaintext": "av1-frame-payload"
+}

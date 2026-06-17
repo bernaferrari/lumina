@@ -16,8 +16,7 @@ class PluginBundleTest {
         )
         val manifest = kotlinx.serialization.json.Json.encodeToString(PluginMetadata.serializer(), metadata)
         val bundle = "$manifest\u0000".encodeToByteArray() + byteArrayOf(0x50, 0x4b, 0x03, 0x04)
-        val json = bundle.decodeToString().substringBefore('\u0000')
-        val parsed = kotlinx.serialization.json.Json.decodeFromString(PluginMetadata.serializer(), json)
+        val parsed = parsePluginManifest(bundle)
         assertEquals("demo.plugin", parsed.id)
     }
 }

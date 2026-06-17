@@ -174,30 +174,22 @@ actual class RustEngineBridge actual constructor() {
 
     actual fun serializeInput(event: InputEvent): String = serializer.input(event)
 
-    actual fun webrtcConnect(signalingUrl: String, sessionId: String, certPath: String, stunUrl: String?) {
-        UniffiBridgeCore.webrtcConnect(signalingUrl, sessionId, certPath, stunUrl)
-    }
+    actual fun webrtcConnect(signalingUrl: String, sessionId: String, certPath: String, stunUrl: String?) =
+        RustEngineBridgeWebRtc.connect(signalingUrl, sessionId, certPath, stunUrl)
 
-    actual fun webrtcDisconnect() {
-        UniffiBridgeCore.webrtcDisconnect()
-    }
+    actual fun webrtcDisconnect() = RustEngineBridgeWebRtc.disconnect()
 
-    actual fun webrtcIsConnected(): Boolean = UniffiBridgeCore.webrtcIsConnected()
+    actual fun webrtcIsConnected(): Boolean = RustEngineBridgeWebRtc.isConnected()
 
-    actual fun webrtcSendInput(serialized: String) {
-        UniffiBridgeCore.webrtcSendInput(serialized)
-    }
+    actual fun webrtcSendInput(serialized: String) = RustEngineBridgeWebRtc.sendInput(serialized)
 
     actual fun startWebrtcFramePump(
         frameCallback: (RustVideoFrame) -> Unit,
         metricsCallback: (RustStreamMetrics) -> Unit,
-    ) {
-        UniffiBridgeCore.startWebrtcFramePump(frameCallback, metricsCallback)
-    }
+    ) = RustEngineBridgeWebRtc.startFramePump(frameCallback, metricsCallback)
 
-    actual fun startWebrtcControlPump(clipboardCallback: (String) -> Unit) {
-        UniffiBridgeCore.startWebrtcControlPump(clipboardCallback)
-    }
+    actual fun startWebrtcControlPump(clipboardCallback: (String) -> Unit) =
+        RustEngineBridgeWebRtc.startControlPump(clipboardCallback)
 }
 
 actual fun RustEngineBridge.sendTextInput(text: String) {
