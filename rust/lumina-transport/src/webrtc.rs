@@ -53,10 +53,6 @@ impl WebRtcConnection {
         connect(config, "viewer").await
     }
 
-    pub async fn connect_host(config: WebRtcConfig) -> Result<Self> {
-        connect(config, "host").await
-    }
-
     pub async fn recv_video(&self) -> Result<Vec<u8>> {
         let mut guard = self.video_rx.lock().await;
         guard

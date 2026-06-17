@@ -4,7 +4,6 @@ use lumina_core::control::{ControlMessage, FileStartPayload, FILE_CHUNK_SIZE};
 use lumina_core::file_browser::resolve_download_file;
 use lumina_core::error::Result;
 use lumina_transport::quic::ControlStream;
-use tracing::warn;
 
 pub async fn send_file_to_viewer(
     stream: &mut ControlStream,
@@ -47,13 +46,4 @@ pub async fn send_file_to_viewer(
         }
     }
     Ok(())
-}
-
-#[allow(dead_code)]
-pub fn upload_destination(remote_path: Option<&str>) -> Result<std::path::PathBuf> {
-    lumina_core::file_browser::resolve_upload_directory(remote_path)
-        .or_else(|error| {
-            warn!("upload destination fallback: {error}");
-            lumina_core::file_transfer::incoming_directory()
-        })
 }

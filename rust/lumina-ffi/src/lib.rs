@@ -307,9 +307,6 @@ struct CapabilityJson {
     host_addr: Option<String>,
     #[serde(default)]
     cert_path: Option<String>,
-    #[serde(default)]
-    #[allow(dead_code)]
-    display_index: Option<u32>,
 }
 
 fn to_lumina_display(info: &DisplayInfo) -> LuminaDisplay {
@@ -342,7 +339,6 @@ pub fn initialize(session_id: String, relay_endpoint: Option<String>, capabiliti
     let json: CapabilityJson = serde_json::from_str(&capabilities_json).unwrap_or(CapabilityJson {
         host_addr: None,
         cert_path: None,
-        display_index: None,
     });
 
     let mut state = ENGINE.lock();
