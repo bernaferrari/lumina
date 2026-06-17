@@ -38,6 +38,7 @@ class VncProtocolEngine : ProtocolEngine {
     private var client: VncRfbClient? = null
 
     private val _videoFrames = MutableSharedFlow<VideoFrame>(extraBufferCapacity = 2)
+    private val _clipboard = MutableSharedFlow<String>(extraBufferCapacity = 4)
     private val _metrics = MutableStateFlow(StreamMetrics())
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
 
@@ -46,6 +47,7 @@ class VncProtocolEngine : ProtocolEngine {
     private var buttonMask = 0
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
+    override fun observeClipboard(): Flow<String> = _clipboard.asSharedFlow()
     override fun observeMetrics(): Flow<StreamMetrics> = _metrics.asStateFlow()
     override fun observeDisplays(): Flow<List<RemoteDisplay>> = _displays.asStateFlow()
 
@@ -148,8 +150,13 @@ class VncProtocolEngine : ProtocolEngine {
         }
     }
 
-    override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> =
-        Result.failure(UnsupportedOperationException("VNC clipboard sync pending"))
+    override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
+        val rfb = client ?: error("VNC not connected")
+        val text = data.text?.trim().orEmpty()
+        if (text.isNotEmpty()) {
+            rfb.sendClientCutText(text)
+        }
+    }
 
     override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
         Result.failure(UnsupportedOperationException("VNC file transfer pending"))
@@ -164,29 +171,37 @@ class VncProtocolEngine : ProtocolEngine {
         try {
             while (scope.isActive && isConnected) {
                 rfb.requestFramebufferUpdate(incremental = frames > 0)
-                rfb.readServerMessage { _, width, height ->
-                    val rgba = rfb.copyFramebufferRgba()
-                    val timestampUs = Clock.System.now().toEpochMilliseconds() * 1_000
-                    _videoFrames.tryEmit(
-                        VideoFrame(
-                            width = width,
-                            height = height,
-                            timestampUs = timestampUs,
-                            data = rgba,
-                            stride = width * 4,
-                        ),
-                    )
-                    frames++
-                    val now = Clock.System.now().toEpochMilliseconds()
-                    if (now - windowStart >= 1_000) {
-                        _metrics.value = _metrics.value.copy(
-                            fps = frames.toDouble(),
-                            resolution = Resolution(width, height),
+                rfb.readServerMessage(
+                    onFrame = { _, width, height ->
+                        val rgba = rfb.copyFramebufferRgba()
+                        val timestampUs = Clock.System.now().toEpochMilliseconds() * 1_000
+                        _videoFrames.tryEmit(
+                            VideoFrame(
+                                width = width,
+                                height = height,
+                                timestampUs = timestampUs,
+                                data = rgba,
+                                stride = width * 4,
+                            ),
                         )
-                        frames = 0
-                        windowStart = now
-                    }
-                }
+                        frames++
+                        val now = Clock.System.now().toEpochMilliseconds()
+                        if (now - windowStart >= 1_000) {
+                            _metrics.value = _metrics.value.copy(
+                                fps = frames.toDouble(),
+                                resolution = Resolution(width, height),
+                            )
+                            frames = 0
+                            windowStart = now
+                        }
+                    },
+                    onClipboard = { text ->
+                        val trimmed = text.trim()
+                        if (trimmed.isNotEmpty()) {
+                            _clipboard.tryEmit(trimmed)
+                        }
+                    },
+                )
                 delay(16)
             }
         } catch (_: CancellationException) {
