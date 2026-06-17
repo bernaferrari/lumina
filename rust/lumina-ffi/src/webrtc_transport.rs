@@ -39,6 +39,7 @@ static WEBRTC: Mutex<WebRtcEngineState> = Mutex::new(WebRtcEngineState {
 pub fn webrtc_connect_viewer(
     signaling_url: String,
     session_id: String,
+    session_token: Option<String>,
     cert_path: String,
     stun_url: Option<String>,
 ) -> Result<(), LuminaFfiError> {
@@ -57,6 +58,7 @@ pub fn webrtc_connect_viewer(
         .block_on(WebRtcConnection::connect_viewer(WebRtcConfig {
             signaling_url,
             session_id,
+            session_token,
             stun_url,
         }))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
@@ -73,6 +75,7 @@ pub fn webrtc_connect_viewer(
 pub fn webrtc_connect_host(
     signaling_url: String,
     session_id: String,
+    session_token: Option<String>,
     stun_url: Option<String>,
 ) -> Result<(), LuminaFfiError> {
     if WEBRTC.lock().connection.is_some() {
@@ -86,6 +89,7 @@ pub fn webrtc_connect_host(
         .block_on(WebRtcConnection::connect_host(WebRtcConfig {
             signaling_url,
             session_id,
+            session_token,
             stun_url,
         }))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;

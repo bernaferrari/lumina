@@ -101,6 +101,8 @@ data class SecuritySettings(
     val pinHash: String? = null,
     val biometricUnlock: Boolean = true,
     val trustedHosts: List<String> = emptyList(),
+    /** hostId → SHA-256 certificate fingerprint (hex) for trust-on-first-use. */
+    val trustedCertFingerprints: Map<String, String> = emptyMap(),
     val auditLogging: Boolean = true,
     val onDisconnectAction: HostPowerAction = HostPowerAction.LOCK,
 )

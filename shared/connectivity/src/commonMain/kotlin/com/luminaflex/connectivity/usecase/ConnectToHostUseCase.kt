@@ -49,6 +49,11 @@ class ConnectToHostUseCase(
 
         val sessionId = resolved.relaySessionId?.takeIf { it.isNotBlank() } ?: generateSessionId()
 
+        val hostAddress = when {
+            relayOnly -> null
+            else -> resolved.hostAddress ?: config.viewer.hostAddress
+        }
+
         return NegotiatedSession(
             sessionId = sessionId,
             role = SessionRole.VIEWER,
@@ -56,7 +61,8 @@ class ConnectToHostUseCase(
             clientCapabilities = clientCaps,
             agreed = agreed,
             relayEndpoint = relayEndpoint,
-            hostAddress = resolved.hostAddress ?: config.viewer.hostAddress,
+            relayToken = resolved.relayToken,
+            hostAddress = hostAddress,
             certPath = config.viewer.hostCertPath,
             connectionPath = resolved.path,
         )

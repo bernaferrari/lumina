@@ -46,6 +46,7 @@ class WebRtcProtocolEngine(
         bridge.webrtcConnect(
             signalingUrl = signalingUrl,
             sessionId = session.sessionId,
+            sessionToken = session.relayToken,
             certPath = certPath,
             stunUrl = null,
         )

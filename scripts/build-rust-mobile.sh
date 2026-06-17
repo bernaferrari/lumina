@@ -8,7 +8,7 @@ TARGET="${1:-release}"
 EXTRA=()
 [[ "$TARGET" == "release" ]] && EXTRA+=(--release)
 
-MOBILE_FLAGS=(--no-default-features -p lumina-ffi)
+MOBILE_FLAGS=(-p lumina-ffi --features software-decode,webrtc)
 IOS_DIR="$ROOT/shared/engine/lumina-ffi-ios"
 BINDINGS_DIR="$IOS_DIR/Sources"
 

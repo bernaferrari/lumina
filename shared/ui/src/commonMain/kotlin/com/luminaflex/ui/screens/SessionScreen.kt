@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -39,6 +40,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -164,6 +166,36 @@ fun SessionScreen(
             }
         },
     )
+
+    state.pendingCertTrust?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { viewModel.rejectCertTrust() },
+            title = { Text("Trust this host?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "You're connecting to ${pending.displayName}. " +
+                            "Verify this certificate fingerprint matches the host before continuing.",
+                    )
+                    Text(
+                        text = pending.fingerprint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = { viewModel.confirmCertTrust() }) {
+                    Text("Trust and connect")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.rejectCertTrust() }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 
     LuminaRemoteFinderSheet(
         visible = state.finderVisible,

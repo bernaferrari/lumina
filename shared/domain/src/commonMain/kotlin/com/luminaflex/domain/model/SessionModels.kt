@@ -88,6 +88,7 @@ data class NegotiatedSession(
     val clientCapabilities: Capability,
     val agreed: Capability,
     val relayEndpoint: String? = null,
+    val relayToken: String? = null,
     val hostAddress: String? = null,
     val certPath: String? = null,
     val connectionPath: ConnectivityPath? = null,

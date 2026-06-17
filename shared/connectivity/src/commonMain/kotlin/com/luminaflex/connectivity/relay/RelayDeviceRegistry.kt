@@ -61,6 +61,7 @@ data class RelayDeviceConnection(
 @Serializable
 data class RelayPendingSession(
     val sessionId: String,
+    val sessionToken: String,
     val relayEndpoint: String,
 )
 

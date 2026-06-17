@@ -20,10 +20,15 @@ use webrtc::peer_connection::RTCPeerConnection;
 const VIDEO_LABEL: &str = "lumina-video";
 const CONTROL_LABEL: &str = "lumina-control";
 
+fn signal_token(config: &WebRtcConfig) -> Option<String> {
+    config.session_token.clone()
+}
+
 #[derive(Debug, Clone)]
 pub struct WebRtcConfig {
     pub signaling_url: String,
     pub session_id: String,
+    pub session_token: Option<String>,
     pub stun_url: Option<String>,
 }
 
@@ -31,6 +36,8 @@ pub struct WebRtcConfig {
 struct SignalEnvelope {
     session_id: String,
     role: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sdp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -112,6 +119,7 @@ fn wire_local_ice_candidates(peer: &Arc<RTCPeerConnection>, client: Client, conf
                 SignalEnvelope {
                     session_id: config.session_id.clone(),
                     role: "ice".into(),
+                    token: signal_token(&config),
                     sdp: None,
                     candidate: Some(init.candidate),
                     sdp_mid: init.sdp_mid,
@@ -169,6 +177,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
             SignalEnvelope {
                 session_id: config.session_id.clone(),
                 role: "offer".into(),
+                token: signal_token(&config),
                 sdp: Some(offer.sdp),
                 candidate: None,
                 sdp_mid: None,
@@ -195,6 +204,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
             SignalEnvelope {
                 session_id: config.session_id.clone(),
                 role: "answer".into(),
+                token: signal_token(&config),
                 sdp: Some(answer.sdp),
                 candidate: None,
                 sdp_mid: None,
@@ -327,12 +337,16 @@ async fn poll_signal(
     config: &WebRtcConfig,
     role: &str,
 ) -> Result<Option<serde_json::Value>> {
-    let endpoint = format!(
+    let mut endpoint = format!(
         "{}/v1/webrtc/signal?sessionId={}&role={}",
         config.signaling_url.trim_end_matches('/'),
         config.session_id,
         role
     );
+    if let Some(token) = signal_token(config) {
+        endpoint.push_str("&token=");
+        endpoint.push_str(&token);
+    }
     let response = client
         .get(endpoint)
         .send()

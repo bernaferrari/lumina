@@ -23,6 +23,7 @@ mod webrtc_transport;
 fn webrtc_connect_host(
     _signaling_url: String,
     _session_id: String,
+    _session_token: Option<String>,
     _stun_url: Option<String>,
 ) -> Result<(), LuminaFfiError> {
     Err(LuminaFfiError::Transport)
@@ -33,6 +34,7 @@ fn webrtc_connect_host(
 fn webrtc_connect_viewer(
     _signaling_url: String,
     _session_id: String,
+    _session_token: Option<String>,
     _cert_path: String,
     _stun_url: Option<String>,
 ) -> Result<(), LuminaFfiError> {
@@ -367,6 +369,13 @@ pub fn initialize(session_id: String, relay_endpoint: Option<String>, capabiliti
     if let Some(cert_path) = json.cert_path {
         state.cert_path = PathBuf::from(cert_path);
     }
+}
+
+#[uniffi::export]
+pub fn cert_fingerprint_from_path(cert_path: String) -> Result<String, LuminaFfiError> {
+    let cert = tls::load_certificate(&PathBuf::from(cert_path))
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    Ok(lumina_crypto::cert_fingerprint_hex(cert.as_ref()))
 }
 
 #[uniffi::export]

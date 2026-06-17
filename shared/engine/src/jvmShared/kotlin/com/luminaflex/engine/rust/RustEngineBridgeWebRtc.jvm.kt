@@ -2,12 +2,23 @@ package com.luminaflex.engine.rust
 
 /** Shared JVM WebRTC FFI delegation for desktop and Android. */
 internal object RustEngineBridgeWebRtc {
-    fun connect(signalingUrl: String, sessionId: String, certPath: String, stunUrl: String?) {
-        UniffiBridgeCore.webrtcConnect(signalingUrl, sessionId, certPath, stunUrl)
+    fun connect(
+        signalingUrl: String,
+        sessionId: String,
+        sessionToken: String?,
+        certPath: String,
+        stunUrl: String?,
+    ) {
+        UniffiBridgeCore.webrtcConnect(signalingUrl, sessionId, sessionToken, certPath, stunUrl)
     }
 
-    fun connectHost(signalingUrl: String, sessionId: String, stunUrl: String?) {
-        UniffiBridgeCore.webrtcConnectHost(signalingUrl, sessionId, stunUrl)
+    fun connectHost(
+        signalingUrl: String,
+        sessionId: String,
+        sessionToken: String?,
+        stunUrl: String?,
+    ) {
+        UniffiBridgeCore.webrtcConnectHost(signalingUrl, sessionId, sessionToken, stunUrl)
     }
 
     fun disconnect() {

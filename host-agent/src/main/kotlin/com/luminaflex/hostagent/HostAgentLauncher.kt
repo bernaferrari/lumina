@@ -15,6 +15,8 @@ object HostAgentLauncher {
         val bindAddress: String = "0.0.0.0:4433",
         val hostId: String = "lumina-host",
         val relayUrl: String? = null,
+        val relayDeviceId: String? = null,
+        val relayDeviceToken: String? = null,
         val fps: Int = 60,
         val displayIndex: Int = 0,
         val maxWidth: Int = 1920,
@@ -79,6 +81,14 @@ object HostAgentLauncher {
         config.relayUrl?.let { url ->
             add("--relay")
             add(url)
+        }
+        config.relayDeviceId?.let { id ->
+            add("--relay-device-id")
+            add(id)
+        }
+        config.relayDeviceToken?.let { token ->
+            add("--relay-device-token")
+            add(token)
         }
     }
 

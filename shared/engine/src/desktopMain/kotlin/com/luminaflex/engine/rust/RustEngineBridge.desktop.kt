@@ -169,11 +169,23 @@ actual class RustEngineBridge actual constructor() {
 
     actual fun serializeInput(event: InputEvent): String = serializer.input(event)
 
-    actual fun webrtcConnect(signalingUrl: String, sessionId: String, certPath: String, stunUrl: String?) =
-        RustEngineBridgeWebRtc.connect(signalingUrl, sessionId, certPath, stunUrl)
+    actual fun certFingerprint(certPath: String): String =
+        UniffiBridgeCore.certFingerprint(certPath)
 
-    actual fun webrtcConnectHost(signalingUrl: String, sessionId: String, stunUrl: String?) =
-        RustEngineBridgeWebRtc.connectHost(signalingUrl, sessionId, stunUrl)
+    actual fun webrtcConnect(
+        signalingUrl: String,
+        sessionId: String,
+        sessionToken: String?,
+        certPath: String,
+        stunUrl: String?,
+    ) = RustEngineBridgeWebRtc.connect(signalingUrl, sessionId, sessionToken, certPath, stunUrl)
+
+    actual fun webrtcConnectHost(
+        signalingUrl: String,
+        sessionId: String,
+        sessionToken: String?,
+        stunUrl: String?,
+    ) = RustEngineBridgeWebRtc.connectHost(signalingUrl, sessionId, sessionToken, stunUrl)
 
     actual fun webrtcDisconnect() = RustEngineBridgeWebRtc.disconnect()
 

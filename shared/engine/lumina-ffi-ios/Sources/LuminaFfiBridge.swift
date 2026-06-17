@@ -180,6 +180,48 @@ import Foundation
         LuminaFfi.hostStreamConfig()
     }
 
+    @objc public func certFingerprintFromPath(_ certPath: String) throws -> String {
+        try LuminaFfi.certFingerprintFromPath(certPath: certPath)
+    }
+
+    @objc public func webrtcConnectViewer(
+        signalingUrl: String,
+        sessionId: String,
+        sessionToken: String?,
+        certPath: String,
+        stunUrl: String?
+    ) throws {
+        try LuminaFfi.webrtcConnectViewer(
+            signalingUrl: signalingUrl,
+            sessionId: sessionId,
+            sessionToken: sessionToken,
+            certPath: certPath,
+            stunUrl: stunUrl
+        )
+    }
+
+    @objc public func webrtcConnectHost(
+        signalingUrl: String,
+        sessionId: String,
+        sessionToken: String?,
+        stunUrl: String?
+    ) throws {
+        try LuminaFfi.webrtcConnectHost(
+            signalingUrl: signalingUrl,
+            sessionId: sessionId,
+            sessionToken: sessionToken,
+            stunUrl: stunUrl
+        )
+    }
+
+    @objc public func webrtcDisconnectViewer() throws {
+        try LuminaFfi.webrtcDisconnect()
+    }
+
+    @objc public func webrtcIsConnected() -> Bool {
+        LuminaFfi.webrtcIsConnected()
+    }
+
     @objc public func startIosHostWithBindAddr(
         _ bindAddr: String,
         certPath: String,
