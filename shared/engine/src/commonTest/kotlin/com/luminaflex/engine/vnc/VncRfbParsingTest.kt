@@ -63,6 +63,20 @@ class VncRfbParsingTest {
     }
 
     @Test
+    fun encodeClientCutText_writesRfbMessageTypeSix() {
+        val encoded = encodeClientCutText("hello")
+        assertEquals(6, encoded[0].toInt() and 0xFF)
+        assertEquals(5, readUInt32BE(encoded, 4))
+        assertEquals("hello", encoded.decodeToString(8, 8 + 5))
+    }
+
+    @Test
+    fun decodeRfbCutText_stripsTrailingNull() {
+        val bytes = "remote text\u0000".encodeToByteArray()
+        assertEquals("remote text", decodeRfbCutText(bytes))
+    }
+
+    @Test
     fun vncAuth_encryptsKnownChallenge() {
         val challenge = byteArrayOf(
             0x47, 0x2b, 0x5e, 0x2a, 0x45, 0x1e, 0x3b, 0x0d,

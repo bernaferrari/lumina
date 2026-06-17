@@ -171,14 +171,21 @@ class VncRfbClient(
         socket.write(msg)
     }
 
-    suspend fun readServerMessage(onFrame: (ByteArray, Int, Int) -> Unit): Boolean = io.withLock {
+    suspend fun sendClientCutText(text: String) = io.withLock {
+        socket.write(encodeClientCutText(text))
+    }
+
+    suspend fun readServerMessage(
+        onFrame: (ByteArray, Int, Int) -> Unit,
+        onClipboard: (String) -> Unit = {},
+    ): Boolean = io.withLock {
         val header = ByteArray(1)
         socket.readFully(header)
         when (header[0].toInt() and 0xFF) {
             0 -> handleFramebufferUpdate(onFrame)
             1 -> skipColorMapEntries()
             2 -> Unit // bell
-            3 -> skipServerCutText()
+            3 -> readServerCutText()?.let(onClipboard)
             else -> error("Unknown RFB server message ${header[0]}")
         }
         true
@@ -326,12 +333,32 @@ class VncRfbClient(
         socket.readFully(ByteArray(count * 6))
     }
 
-    private suspend fun skipServerCutText() {
+    private suspend fun readServerCutText(): String? {
         val header = ByteArray(7)
         socket.readFully(header)
         val length = readUInt32BE(header, 3)
-        if (length > 0) socket.readFully(ByteArray(length))
+        if (length <= 0) return null
+        val bytes = ByteArray(length)
+        socket.readFully(bytes)
+        return decodeRfbCutText(bytes)
     }
+}
+
+/** RFB ClientCutText (type 6) — viewer sends clipboard to server. */
+internal fun encodeClientCutText(text: String): ByteArray {
+    val bytes = text.encodeToByteArray()
+    val msg = ByteArray(8 + bytes.size)
+    msg[0] = 6
+    writeUInt32BE(bytes.size).copyInto(msg, 4)
+    bytes.copyInto(msg, 8)
+    return msg
+}
+
+/** Parses ServerCutText body bytes (after the 7-byte header). */
+internal fun decodeRfbCutText(bytes: ByteArray): String {
+    if (bytes.isEmpty()) return ""
+    val trimmed = if (bytes.last() == 0.toByte()) bytes.copyOf(bytes.size - 1) else bytes
+    return trimmed.decodeToString()
 }
 
 private fun writePixelFormat(buffer: ByteArray, offset: Int, format: RfbPixelFormat) {
