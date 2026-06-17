@@ -1,0 +1,315 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use lumina_capture::list_displays;
+use lumina_core::control::{
+    ControlMessage, MSG_AUDIO_FRAME, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_CLIPBOARD,
+    MSG_CURTAIN, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
+    MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS,
+    MSG_SELECT_DISPLAY, MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO,
+};
+use lumina_core::file_browser::{list_directory, resolve_upload_directory};
+use lumina_core::file_transfer::{
+    finish_transfer, register_incoming_transfer_to, write_incoming_chunk,
+};
+use crate::curtain;
+use crate::file_ops;
+use crate::input_injection;
+use crate::power_action::{self, DisconnectPowerAction};
+use crate::stream_runtime::StreamRuntimeConfig;
+use lumina_core::error::Result;
+use lumina_transport::quic::ControlStream;
+use tokio::time;
+use tracing::{info, warn};
+
+struct ClipboardSyncState {
+    last_host_text: Option<String>,
+    last_viewer_text: Option<String>,
+}
+
+pub async fn run_control_loop(
+    mut stream: ControlStream,
+    display_index: Arc<AtomicUsize>,
+    stream_config: Arc<StreamRuntimeConfig>,
+    on_disconnect: DisconnectPowerAction,
+) -> Result<()> {
+    if let Ok(displays) = list_displays() {
+        stream
+            .send_message(&ControlMessage::display_list(&displays))
+            .await?;
+        info!("sent {} display(s) to viewer", displays.len());
+    }
+
+    let mut clipboard = ClipboardSyncState {
+        last_host_text: None,
+        last_viewer_text: None,
+    };
+    let mut clipboard_poll = time::interval(Duration::from_secs(1));
+    clipboard_poll.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
+
+    loop {
+        tokio::select! {
+            message_result = stream.recv_message() => {
+                let message = match message_result {
+                    Ok(message) => message,
+                    Err(error) => {
+                        warn!("control stream closed: {error}");
+                        power_action::execute(on_disconnect);
+                        break;
+                    }
+                };
+
+                if let Err(error) = handle_control_message(
+                    &mut stream,
+                    message,
+                    &display_index,
+                    &stream_config,
+                    &mut clipboard,
+                )
+                .await
+                {
+                    warn!("control handler error: {error}");
+                }
+            }
+            _ = clipboard_poll.tick() => {
+                if let Some(text) = read_host_clipboard() {
+                    let already_synced = clipboard.last_host_text.as_deref() == Some(text.as_str())
+                        || clipboard.last_viewer_text.as_deref() == Some(text.as_str());
+                    if !already_synced {
+                        let length = text.len();
+                        clipboard.last_host_text = Some(text.clone());
+                        if let Err(error) = stream
+                            .send_message(&ControlMessage::clipboard(text))
+                            .await
+                        {
+                            warn!("failed to push host clipboard to viewer: {error}");
+                        } else {
+                            info!("clipboard synced to viewer ({length} chars)");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+async fn handle_control_message(
+    stream: &mut ControlStream,
+    message: ControlMessage,
+    display_index: &Arc<AtomicUsize>,
+    stream_config: &Arc<StreamRuntimeConfig>,
+    clipboard: &mut ClipboardSyncState,
+) -> Result<()> {
+    match message.kind {
+            MSG_LIST_DISPLAYS => {
+                let displays = list_displays().unwrap_or_default();
+                stream
+                    .send_message(&ControlMessage::display_list(&displays))
+                    .await?;
+            }
+            MSG_CLIPBOARD => match message.clipboard_text() {
+                Ok(text) => {
+                    clipboard.last_viewer_text = Some(text.clone());
+                    clipboard.last_host_text = Some(text.clone());
+                    set_host_clipboard(&text);
+                    info!("clipboard updated from viewer ({} chars)", text.len());
+                }
+                Err(error) => warn!("invalid clipboard payload: {error}"),
+            },
+            MSG_SELECT_DISPLAY => match message.parse_select_display_index() {
+                Ok(index) => {
+                    display_index.store(index, Ordering::SeqCst);
+                    info!("viewer selected display {index}");
+                }
+                Err(error) => warn!("invalid display selection: {error}"),
+            },
+            MSG_STREAM_CONFIG => match message.parse_stream_config() {
+                Ok(config) => {
+                    stream_config.apply(
+                        config.max_width,
+                        config.max_height,
+                        config.bitrate_kbps,
+                        config.max_fps,
+                        &config.color_space,
+                    );
+                    info!(
+                        "viewer stream config: {}x{} {}kbps {}fps {}",
+                        config.max_width,
+                        config.max_height,
+                        config.bitrate_kbps,
+                        config.max_fps,
+                        config.color_space
+                    );
+                }
+                Err(error) => warn!("invalid stream config: {error}"),
+            },
+            MSG_LIST_DIR => match message.parse_list_dir() {
+                Ok(request) => {
+                    let listing = list_directory(&request.path);
+                    stream
+                        .send_message(&ControlMessage::dir_list(&listing))
+                        .await?;
+                }
+                Err(error) => warn!("invalid list dir request: {error}"),
+            },
+            MSG_FILE_DOWNLOAD_REQUEST => match message.parse_file_download_request() {
+                Ok(request) => {
+                    if let Err(error) = file_ops::send_file_to_viewer(
+                        stream,
+                        &request.path,
+                        &request.transfer_id,
+                    )
+                    .await
+                    {
+                        warn!(
+                            "failed to send file {} to viewer: {error}",
+                            request.path
+                        );
+                    } else {
+                        info!("sent remote file to viewer: {}", request.path);
+                    }
+                }
+                Err(error) => warn!("invalid file download request: {error}"),
+            },
+            MSG_FILE_START => match message.parse_file_start() {
+                Ok(start) => {
+                    let destination = start
+                        .remote_path
+                        .as_deref()
+                        .and_then(|path| resolve_upload_directory(Some(path)).ok());
+                    match register_incoming_transfer_to(&start, destination.as_deref()) {
+                        Ok(path) => info!(
+                            "file transfer started: {} -> {} ({} bytes)",
+                            start.transfer_id, path.display(), start.total_bytes
+                        ),
+                        Err(error) => warn!("failed to register file transfer: {error}"),
+                    }
+                }
+                Err(error) => warn!("invalid file start: {error}"),
+            },
+            MSG_FILE_CHUNK => match message.parse_file_chunk() {
+                Ok((transfer_id, offset, eof, data)) => {
+                    let bytes_received = match write_incoming_chunk(&transfer_id, offset, &data) {
+                        Ok(received) => received,
+                        Err(error) => {
+                            warn!("failed to write file chunk: {error}");
+                            offset.saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX))
+                        }
+                    };
+                    stream
+                        .send_message(&ControlMessage::file_ack(&transfer_id, bytes_received))
+                        .await?;
+                    if eof {
+                        if let Some(path) = finish_transfer(&transfer_id) {
+                            info!("file transfer {transfer_id} complete -> {}", path.display());
+                        }
+                    }
+                }
+                Err(error) => warn!("invalid file chunk: {error}"),
+            },
+            MSG_COLLAB_CURSOR => match message.parse_collab_cursor() {
+                Ok(cursor) => {
+                    info!(
+                        "collab cursor {} ({}, {}) active={}",
+                        cursor.name, cursor.x, cursor.y, cursor.active
+                    );
+                    stream
+                        .send_message(&ControlMessage::collab_cursor(&cursor))
+                        .await?;
+                }
+                Err(error) => warn!("invalid collab cursor: {error}"),
+            },
+            MSG_COLLAB_PARTICIPANT => match message.parse_collab_participant() {
+                Ok(participant) => {
+                    info!(
+                        "collab participant {} joined={}",
+                        participant.name, participant.joined
+                    );
+                    stream
+                        .send_message(&ControlMessage::collab_participant(&participant))
+                        .await?;
+                }
+                Err(error) => warn!("invalid collab participant: {error}"),
+            },
+            MSG_AUDIO_FRAME => match message.parse_audio_frame() {
+                Ok(frame) => info!(
+                    "audio frame {} Hz {} ch ({} bytes)",
+                    frame.sample_rate,
+                    frame.channels,
+                    frame.samples.len()
+                ),
+                Err(error) => warn!("invalid audio frame: {error}"),
+            },
+            MSG_VIEWER_VIDEO => match message.parse_viewer_video() {
+                Ok(video) => info!(
+                    "viewer video {}x{} keyframe={} ({} bytes)",
+                    video.width,
+                    video.height,
+                    video.keyframe,
+                    video.payload.len()
+                ),
+                Err(error) => warn!("invalid viewer video: {error}"),
+            },
+            MSG_INPUT => match message.parse_input_json() {
+                Ok(json) => {
+                    let display_idx = display_index.load(Ordering::SeqCst);
+                    let (stream_w, stream_h, _, _, _) = stream_config.snapshot();
+                    let (display_w, display_h) = list_displays()
+                        .ok()
+                        .and_then(|displays| {
+                            displays
+                                .into_iter()
+                                .find(|d| d.index == display_idx)
+                                .map(|d| (d.width, d.height))
+                        })
+                        .unwrap_or((stream_w, stream_h));
+                    input_injection::inject_input(
+                        &json,
+                        stream_w,
+                        stream_h,
+                        display_w,
+                        display_h,
+                    );
+                }
+                Err(error) => warn!("invalid input payload: {error}"),
+            },
+            MSG_CURTAIN => match message.parse_curtain() {
+                Ok(enabled) => {
+                    curtain::set_curtain(enabled);
+                    if enabled {
+                        info!("privacy curtain enabled — locals see a blank screen");
+                    } else {
+                        info!("privacy curtain disabled");
+                    }
+                }
+                Err(error) => warn!("invalid curtain payload: {error}"),
+            },
+            MSG_FILE_ACK | MSG_DISPLAY_LIST | MSG_DIR_LIST => {}
+            other => warn!("unexpected control message type: {other}"),
+        }
+    Ok(())
+}
+
+fn read_host_clipboard() -> Option<String> {
+    match arboard::Clipboard::new() {
+        Ok(mut clipboard) => clipboard.get_text().ok().map(|text| text.trim().to_owned()).filter(|text| !text.is_empty()),
+        Err(error) => {
+            warn!("clipboard unavailable: {error}");
+            None
+        }
+    }
+}
+
+fn set_host_clipboard(text: &str) {
+    match arboard::Clipboard::new() {
+        Ok(mut clipboard) => {
+            if let Err(error) = clipboard.set_text(text.to_owned()) {
+                warn!("failed to set host clipboard: {error}");
+            }
+        }
+        Err(error) => warn!("clipboard unavailable: {error}"),
+    }
+}

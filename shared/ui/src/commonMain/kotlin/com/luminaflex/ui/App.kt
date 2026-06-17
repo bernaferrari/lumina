@@ -1,0 +1,66 @@
+package com.luminaflex.ui
+
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import com.luminaflex.domain.model.LuminaConfig
+import com.luminaflex.domain.repository.ConfigRepository
+import com.luminaflex.eventlog.InteractionLogger
+import com.luminaflex.ui.image.ConfigureLuminaImageLoading
+import com.luminaflex.ui.navigation.LuminaNavHost
+import com.luminaflex.ui.platform.LocalSessionWindowHost
+import com.luminaflex.ui.platform.NoOpSessionWindowHost
+import com.luminaflex.ui.platform.SessionWindowHost
+import com.luminaflex.ui.platform.interactionLogPlatformId
+import com.luminaflex.ui.security.AppLockGate
+import com.luminaflex.ui.theme.LuminaTheme
+import com.luminaflex.ui.theme.rememberLuminaDynamicColorScheme
+import org.koin.compose.koinInject
+
+@Composable
+fun LuminaApp(
+    sessionWindowHost: SessionWindowHost = NoOpSessionWindowHost,
+    logAppClose: Boolean = false,
+) {
+    ConfigureLuminaImageLoading()
+
+    val configRepository: ConfigRepository = koinInject()
+    val interactionLogger: InteractionLogger = koinInject()
+    val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
+
+    LaunchedEffect(Unit) {
+        interactionLogger.lifecycle(
+            "app_launch",
+            mapOf("platform" to interactionLogPlatformId),
+        )
+    }
+
+    if (logAppClose) {
+        DisposableEffect(Unit) {
+            onDispose {
+                interactionLogger.lifecycle(
+                    "app_close",
+                    mapOf("platform" to interactionLogPlatformId),
+                )
+            }
+        }
+    }
+    val darkTheme = when (config.app.theme) {
+        "dark" -> true
+        "light" -> false
+        else -> isSystemInDarkTheme()
+    }
+    val dynamicScheme = rememberLuminaDynamicColorScheme(darkTheme)
+
+    CompositionLocalProvider(LocalSessionWindowHost provides sessionWindowHost) {
+        LuminaTheme(darkTheme = darkTheme, colorSchemeOverride = dynamicScheme) {
+            AppLockGate(config = config) {
+                LuminaNavHost()
+            }
+        }
+    }
+}

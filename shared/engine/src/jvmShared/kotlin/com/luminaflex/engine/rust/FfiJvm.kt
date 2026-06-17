@@ -1,0 +1,17 @@
+package com.luminaflex.engine.rust
+
+import uniffi.lumina_ffi.LuminaFfiException
+
+internal fun ffiErrorMessage(error: LuminaFfiException): String = when (error) {
+    is LuminaFfiException.NotInitialized -> "Engine not initialized"
+    is LuminaFfiException.AlreadyConnected -> "Already connected"
+    is LuminaFfiException.ConnectionFailed -> "Connection failed"
+    is LuminaFfiException.Transport -> "Transport error"
+    is LuminaFfiException.FileTransfer -> "File transfer failed"
+}
+
+internal inline fun <T> ffiJvmCall(block: () -> T): T = try {
+    block()
+} catch (error: LuminaFfiException) {
+    throw FfiException(ffiErrorMessage(error), code = error::class.simpleName, cause = error)
+}

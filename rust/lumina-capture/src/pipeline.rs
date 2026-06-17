@@ -1,0 +1,51 @@
+use lumina_core::error::Result;
+
+use crate::backend::{self, CaptureBackend};
+use crate::frame::CapturedFrame;
+
+#[derive(Debug, Clone)]
+pub struct CaptureConfig {
+    pub display_index: usize,
+    pub target_fps: u32,
+    pub region_x: Option<u32>,
+    pub region_y: Option<u32>,
+    pub region_width: Option<u32>,
+    pub region_height: Option<u32>,
+}
+
+impl Default for CaptureConfig {
+    fn default() -> Self {
+        Self {
+            display_index: 0,
+            target_fps: 60,
+            region_x: None,
+            region_y: None,
+            region_width: None,
+            region_height: None,
+        }
+    }
+}
+
+pub struct CapturePipeline {
+    backend: Box<dyn CaptureBackend>,
+    frame_count: u64,
+}
+
+impl CapturePipeline {
+    pub fn new(config: CaptureConfig) -> Result<Self> {
+        let backend = backend::create(&config)?;
+        Ok(Self {
+            backend,
+            frame_count: 0,
+        })
+    }
+
+    pub fn capture_frame(&mut self) -> Result<CapturedFrame> {
+        self.frame_count += 1;
+        self.backend.capture_frame()
+    }
+
+    pub fn frames_captured(&self) -> u64 {
+        self.frame_count
+    }
+}

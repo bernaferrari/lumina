@@ -1,0 +1,195 @@
+package com.luminaflex.engine.rust
+
+import com.luminaflex.domain.model.Capability
+import com.luminaflex.domain.model.RemoteDisplay
+import com.luminaflex.domain.model.VideoCodec
+import com.luminaflex.engine.decode.EncodedVideoPacket
+import com.luminaflex.engine.decode.PlatformVideoDecoder
+import com.luminaflex.engine.decode.createPlatformVideoDecoder
+import com.luminaflex.engine.host.HostStreamRuntimeConfig
+import com.luminaflex.engine.protocol.InputEvent
+import org.koin.core.annotation.Singleton
+import uniffi.lumina_ffi.EncodedPacketCallback
+
+@Singleton
+actual class RustEngineBridge actual constructor() {
+    private val serializer = RustBridgeSerializer()
+    private var decoder: PlatformVideoDecoder = createPlatformVideoDecoder(VideoCodec.AV1)
+
+    init {
+        System.setProperty("jna.nounpack", "true")
+        System.loadLibrary("lumina_ffi")
+    }
+
+    actual fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) {
+        UniffiBridgeCore.initialize(sessionId, relayEndpoint, capabilitiesJson)
+        decoder.release()
+        decoder = createPlatformVideoDecoder(parseVideoCodec(capabilitiesJson))
+    }
+
+    actual fun connect() {
+        UniffiBridgeCore.connect()
+    }
+
+    actual fun disconnect() {
+        decoder.release()
+        UniffiBridgeCore.disconnect()
+    }
+
+    actual fun startFramePump(callback: (RustVideoFrame) -> Unit) {
+        uniffi.lumina_ffi.startEncodedFramePump(
+            object : EncodedPacketCallback {
+                override fun onPacket(packet: uniffi.lumina_ffi.LuminaEncodedPacket) {
+                    decoder.decode(packet.toEncodedVideoPacket())?.let(callback)
+                }
+            },
+        )
+    }
+
+    actual fun startMetricsPump(callback: (RustStreamMetrics) -> Unit) {
+        UniffiBridgeCore.startMetricsPump(callback)
+    }
+
+    actual fun startControlPump(
+        clipboardCallback: (String) -> Unit,
+        fileProgressCallback: (String, Long, Long) -> Unit,
+        collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
+        collabParticipantCallback: (String, String, Boolean) -> Unit,
+        audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+    ) {
+        UniffiBridgeCore.startControlPump(
+            clipboardCallback,
+            fileProgressCallback,
+            collabCursorCallback,
+            collabParticipantCallback,
+            audioCallback,
+        )
+    }
+
+    actual fun sendCollabCursor(
+        participantId: String,
+        name: String,
+        x: Float,
+        y: Float,
+        active: Boolean,
+    ) {
+        UniffiBridgeCore.sendCollabCursor(participantId, name, x, y, active)
+    }
+
+    actual fun startHost(bindAddr: String, certPath: String, fps: Int) {
+        UniffiBridgeCore.startHost(bindAddr, certPath, fps)
+    }
+
+    actual fun stopHost() {
+        UniffiBridgeCore.stopHost()
+    }
+
+    actual fun hostIsViewerConnected(): Boolean = UniffiBridgeCore.hostIsViewerConnected()
+
+    actual fun hostCurtainEnabled(): Boolean = UniffiBridgeCore.hostCurtainEnabled()
+
+    actual fun hostStreamConfig(): HostStreamRuntimeConfig = UniffiBridgeCore.hostStreamConfig()
+
+    actual fun hostSendEncodedPacket(
+        width: Int,
+        height: Int,
+        timestampUs: Long,
+        keyframe: Boolean,
+        payload: ByteArray,
+    ) {
+        UniffiBridgeCore.hostSendVideoPacket(
+            uniffi.lumina_ffi.LuminaEncodedPacket(
+                width = width.toUInt(),
+                height = height.toUInt(),
+                timestampUs = timestampUs.toULong(),
+                keyframe = keyframe,
+                payload = payload,
+            ),
+        )
+    }
+
+    actual fun sendInput(serialized: String) {
+        UniffiBridgeCore.sendInput(serialized)
+    }
+
+    actual fun sendCurtain(enabled: Boolean) {
+        UniffiBridgeCore.sendCurtain(enabled)
+    }
+
+    actual fun sendStreamConfig(
+        maxWidth: Int,
+        maxHeight: Int,
+        bitrateKbps: Int,
+        maxFps: Int,
+        colorSpace: String,
+    ) {
+        UniffiBridgeCore.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
+    }
+
+    actual fun sendClipboard(text: String) {
+        UniffiBridgeCore.sendClipboard(text)
+    }
+
+    actual fun setIncomingDirectory(path: String) {
+        UniffiBridgeCore.setIncomingDirectory(path)
+    }
+
+    actual fun startFileTransfer(path: String, direction: String): String =
+        UniffiBridgeCore.startFileTransfer(path, direction)
+
+    actual fun startFileTransferTo(path: String, direction: String, remotePath: String?): String =
+        UniffiBridgeCore.startFileTransferTo(path, direction, remotePath)
+
+    actual fun fetchRemoteDirectory(path: String) =
+        UniffiBridgeCore.fetchRemoteDirectory(path)
+
+    actual fun requestRemoteFileDownload(path: String): String =
+        UniffiBridgeCore.requestRemoteFileDownload(path)
+
+    actual fun getDisplays(): List<RemoteDisplay> = UniffiBridgeCore.getDisplays()
+
+    actual fun fetchDisplays(): List<RemoteDisplay> = UniffiBridgeCore.fetchDisplays()
+
+    actual fun selectDisplay(index: Int) {
+        UniffiBridgeCore.selectDisplay(index)
+    }
+
+    actual fun startAudio() {
+        UniffiBridgeCore.startAudio()
+    }
+
+    actual fun stopAudio() {
+        UniffiBridgeCore.stopAudio()
+    }
+
+    actual fun sendAudio(samples: ByteArray) {
+        UniffiBridgeCore.sendAudio(samples)
+    }
+
+    actual fun serializeCapabilities(
+        capability: Capability,
+        hostAddress: String?,
+        certPath: String?,
+    ): String = serializer.capabilities(capability, hostAddress, certPath)
+
+    actual fun serializeInput(event: InputEvent): String = serializer.input(event)
+}
+
+actual fun RustEngineBridge.sendTextInput(text: String) {
+    UniffiBridgeCore.sendTextInput(text)
+}
+
+private fun uniffi.lumina_ffi.LuminaEncodedPacket.toEncodedVideoPacket(): EncodedVideoPacket =
+    EncodedVideoPacket(
+        width = width.toInt(),
+        height = height.toInt(),
+        timestampUs = timestampUs.toLong(),
+        keyframe = keyframe,
+        payload = payload,
+    )
+
+private fun parseVideoCodec(capabilitiesJson: String): VideoCodec {
+    val match = Regex(""""video_codec"\s*:\s*"([A-Z0-9_]+)"""").find(capabilitiesJson)
+        ?: return VideoCodec.AV1
+    return runCatching { VideoCodec.valueOf(match.groupValues[1]) }.getOrDefault(VideoCodec.AV1)
+}

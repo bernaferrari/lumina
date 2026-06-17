@@ -1,0 +1,328 @@
+package com.luminaflex.engine.rust
+
+import com.luminaflex.domain.model.Capability
+import com.luminaflex.domain.model.RemoteDisplay
+import com.luminaflex.engine.host.HostStreamRuntimeConfig
+import com.luminaflex.engine.protocol.InputEvent
+import com.luminaflex.engine.protocol.RemoteDirectoryListing
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.usePinned
+import lumina_ffi.LuminaAudioDelegateProtocol
+import lumina_ffi.LuminaClipboardDelegateProtocol
+import lumina_ffi.LuminaCollabDelegateProtocol
+import lumina_ffi.LuminaFfiBridge
+import lumina_ffi.LuminaFileTransferDelegateProtocol
+import lumina_ffi.LuminaFrameDelegateProtocol
+import lumina_ffi.LuminaMetricsDelegateProtocol
+import platform.Foundation.NSData
+import platform.Foundation.NSDictionary
+import platform.Foundation.create
+import platform.darwin.NSObject
+import org.koin.core.annotation.Singleton
+import platform.posix.memcpy
+
+@OptIn(ExperimentalForeignApi::class)
+@Singleton
+actual class RustEngineBridge actual constructor() {
+    private val serializer = RustBridgeSerializer()
+    private val bridge = LuminaFfiBridge.shared()
+
+    actual fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) {
+        bridge.initializeWithSessionId(sessionId, relayEndpoint, capabilitiesJson)
+    }
+
+    actual fun connect() {
+        IosFfiInterop.runBool("connect") { errorPtr ->
+            bridge.connectViewerAndReturnError(errorPtr)
+        }
+    }
+
+    actual fun disconnect() {
+        IosFfiInterop.runBool("disconnect") { errorPtr ->
+            bridge.disconnectViewerAndReturnError(errorPtr)
+        }
+    }
+
+    actual fun startFramePump(callback: (RustVideoFrame) -> Unit) {
+        bridge.startDecodedFramePumpWithDelegate(
+            object : NSObject(), LuminaFrameDelegateProtocol {
+                override fun onFrameWithWidth(
+                    width: UInt,
+                    height: UInt,
+                    timestampUs: ULong,
+                    rgba: NSData,
+                    stride: UInt,
+                ) {
+                    callback(
+                        RustVideoFrame(
+                            width = width.toInt(),
+                            height = height.toInt(),
+                            timestampUs = timestampUs.toLong(),
+                            data = rgba.toByteArray(),
+                            stride = stride.toInt(),
+                        ),
+                    )
+                }
+            },
+        )
+    }
+
+    actual fun startMetricsPump(callback: (RustStreamMetrics) -> Unit) {
+        bridge.startMetricsPumpWithDelegate(
+            object : NSObject(), LuminaMetricsDelegateProtocol {
+                override fun onMetricsWithLatencyMs(
+                    latencyMs: Double,
+                    fps: Double,
+                    bitrateKbps: Double,
+                    packetLoss: Double,
+                    jitterMs: Double,
+                ) {
+                    callback(
+                        RustStreamMetrics(
+                            latencyMs = latencyMs,
+                            fps = fps,
+                            bitrateKbps = bitrateKbps,
+                            packetLoss = packetLoss,
+                            jitterMs = jitterMs,
+                        ),
+                    )
+                }
+            },
+        )
+    }
+
+    actual fun startControlPump(
+        clipboardCallback: (String) -> Unit,
+        fileProgressCallback: (String, Long, Long) -> Unit,
+        collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
+        collabParticipantCallback: (String, String, Boolean) -> Unit,
+        audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+    ) {
+        bridge.startControlPumpWithClipboardDelegate(
+            clipboardDelegate = object : NSObject(), LuminaClipboardDelegateProtocol {
+                override fun onClipboardWithText(text: String) {
+                    clipboardCallback(text)
+                }
+            },
+            fileDelegate = object : NSObject(), LuminaFileTransferDelegateProtocol {
+                override fun onProgressWithTransferId(
+                    transferId: String,
+                    bytesTransferred: ULong,
+                    totalBytes: ULong,
+                ) {
+                    fileProgressCallback(
+                        transferId,
+                        bytesTransferred.toLong(),
+                        totalBytes.toLong(),
+                    )
+                }
+            },
+            collabDelegate = object : NSObject(), LuminaCollabDelegateProtocol {
+                override fun onCursorWithParticipantId(
+                    participantId: String,
+                    name: String,
+                    x: Float,
+                    y: Float,
+                    active: Boolean,
+                ) {
+                    collabCursorCallback(participantId, name, x, y, active)
+                }
+
+                override fun onParticipantWithParticipantId(
+                    participantId: String,
+                    name: String,
+                    joined: Boolean,
+                ) {
+                    collabParticipantCallback(participantId, name, joined)
+                }
+            },
+            audioDelegate = object : NSObject(), LuminaAudioDelegateProtocol {
+                override fun onAudioFrameWithTimestampUs(
+                    timestampUs: ULong,
+                    sampleRate: UInt,
+                    channels: UByte,
+                    samples: NSData,
+                ) {
+                    audioCallback(
+                        timestampUs.toLong(),
+                        sampleRate.toInt(),
+                        channels.toInt(),
+                        samples.toByteArray(),
+                    )
+                }
+            },
+        )
+    }
+
+    actual fun sendCollabCursor(
+        participantId: String,
+        name: String,
+        x: Float,
+        y: Float,
+        active: Boolean,
+    ) {
+        IosFfiInterop.runBool("sendCollabCursor") { errorPtr ->
+            bridge.sendCollabCursorWithParticipantId(participantId, name, x, y, active, errorPtr)
+        }
+    }
+
+    actual fun sendInput(serialized: String) {
+        IosFfiInterop.runBool("sendInput") { errorPtr ->
+            bridge.sendInputWithSerialized(serialized, errorPtr)
+        }
+    }
+
+    actual fun sendCurtain(enabled: Boolean) {
+        IosFfiInterop.runBool("sendCurtain") { errorPtr ->
+            bridge.sendCurtainWithEnabled(enabled, errorPtr)
+        }
+    }
+
+    actual fun sendStreamConfig(
+        maxWidth: Int,
+        maxHeight: Int,
+        bitrateKbps: Int,
+        maxFps: Int,
+        colorSpace: String,
+    ) {
+        // Requires iOS FFI framework rebuild with send_stream_config export.
+    }
+
+    actual fun sendClipboard(text: String) {
+        IosFfiInterop.runBool("sendClipboard") { errorPtr ->
+            bridge.sendClipboardWithText(text, errorPtr)
+        }
+    }
+
+    actual fun setIncomingDirectory(path: String) {
+        bridge.setIncomingDirectoryWithPath(path)
+    }
+
+    actual fun startFileTransfer(path: String, direction: String): String =
+        IosFfiInterop.runResult("startFileTransfer") { errorPtr ->
+            bridge.startFileTransferWithPath(path, direction, errorPtr)
+        }
+
+    actual fun startFileTransferTo(path: String, direction: String, remotePath: String?): String =
+        startFileTransfer(path, direction)
+
+    actual fun fetchRemoteDirectory(path: String): RemoteDirectoryListing =
+        RemoteDirectoryListing(
+            currentPath = path,
+            error = "Remote finder will be available after rebuilding the iOS FFI framework",
+        )
+
+    actual fun requestRemoteFileDownload(path: String): String {
+        error("Remote file download requires an updated iOS FFI framework")
+    }
+
+    actual fun getDisplays(): List<RemoteDisplay> =
+        bridge.getDisplayList()
+            .filterIsInstance<NSDictionary>()
+            .map(::toRemoteDisplay)
+
+    actual fun fetchDisplays(): List<RemoteDisplay> =
+        IosFfiInterop.runResult("fetchDisplays") { errorPtr ->
+            bridge.fetchDisplayListAndReturnError(errorPtr)
+        }.orEmpty()
+            .filterIsInstance<NSDictionary>()
+            .map(::toRemoteDisplay)
+
+    actual fun selectDisplay(index: Int) {
+        IosFfiInterop.runBool("selectDisplay") { errorPtr ->
+            bridge.selectDisplayWithIndex(index.toUInt(), errorPtr)
+        }
+    }
+
+    actual fun startAudio() {
+        bridge.startAudioStream()
+    }
+
+    actual fun stopAudio() {
+        bridge.stopAudioStream()
+    }
+
+    actual fun sendAudio(samples: ByteArray) {
+        IosFfiInterop.runBool("sendAudio") { errorPtr ->
+            bridge.sendAudioWithSamples(samples.toNSData(), errorPtr)
+        }
+    }
+
+    actual fun startHost(bindAddr: String, certPath: String, fps: Int) {
+        IosFfiInterop.runBool("startHost") { errorPtr ->
+            bridge.startHostWithBindAddr(bindAddr, certPath, fps.toUInt(), errorPtr)
+        }
+    }
+
+    actual fun stopHost() {
+        IosFfiInterop.runBool("stopHost") { errorPtr ->
+            bridge.stopHostAndReturnError(errorPtr)
+        }
+    }
+
+    actual fun hostIsViewerConnected(): Boolean = bridge.hostIsViewerConnected()
+
+    actual fun hostCurtainEnabled(): Boolean = false
+
+    actual fun hostStreamConfig(): HostStreamRuntimeConfig = HostStreamRuntimeConfig()
+
+    actual fun hostSendEncodedPacket(
+        width: Int,
+        height: Int,
+        timestampUs: Long,
+        keyframe: Boolean,
+        payload: ByteArray,
+    ) {
+        IosFfiInterop.runBool("hostSendVideoPacket") { errorPtr ->
+            bridge.hostSendVideoPacketWithWidth(
+                width.toUInt(),
+                height.toUInt(),
+                timestampUs.toULong(),
+                keyframe,
+                payload.toNSData(),
+                errorPtr,
+            )
+        }
+    }
+
+    actual fun serializeCapabilities(
+        capability: Capability,
+        hostAddress: String?,
+        certPath: String?,
+    ): String = serializer.capabilities(capability, hostAddress, certPath)
+
+    actual fun serializeInput(event: InputEvent): String = serializer.input(event)
+}
+
+actual fun RustEngineBridge.sendTextInput(text: String) {
+    sendInput(serializeInput(InputEvent.Text(text)))
+}
+
+private fun toRemoteDisplay(dict: NSDictionary): RemoteDisplay =
+    RemoteDisplay(
+        index = (dict.objectForKey("index") as? Number)?.toInt() ?: 0,
+        width = (dict.objectForKey("width") as? Number)?.toInt() ?: 0,
+        height = (dict.objectForKey("height") as? Number)?.toInt() ?: 0,
+        name = dict.objectForKey("name") as? String ?: "",
+        primary = dict.objectForKey("primary") as? Boolean ?: false,
+    )
+
+private fun NSData.toByteArray(): ByteArray {
+    val length = this.length.toInt()
+    if (length == 0) return ByteArray(0)
+    return ByteArray(length).also { bytes ->
+        bytes.usePinned { pinned ->
+            memcpy(pinned.addressOf(0), this.bytes, length.toULong())
+        }
+    }
+}
+
+private fun ByteArray.toNSData(): NSData =
+    if (isEmpty()) {
+        NSData.create(bytes = null, length = 0u)
+    } else {
+        usePinned { pinned ->
+            NSData.create(bytes = pinned.addressOf(0), length = size.toULong())
+        }
+    }

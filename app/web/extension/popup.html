@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>LuminaFlex</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <span class="mark" aria-hidden="true"></span>
+      <div>
+        <p class="title">LuminaFlex</p>
+        <p class="sub">Remote desktop</p>
+      </div>
+    </header>
+
+    <form id="connect-form">
+      <label>
+        <span>Computer</span>
+        <input id="host" type="text" placeholder="127.0.0.1" autocomplete="off" required />
+      </label>
+      <button type="submit" class="primary">Connect</button>
+    </form>
+
+    <details class="advanced">
+      <summary>Settings</summary>
+      <label>
+        <span>Viewer URL</span>
+        <input id="viewer-url" type="url" placeholder="http://127.0.0.1:8080" />
+      </label>
+    </details>
+
+    <p class="hint" id="status"></p>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

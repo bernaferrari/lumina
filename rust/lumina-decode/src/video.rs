@@ -1,0 +1,194 @@
+use lumina_capture::{CapturedFrame, PixelFormat};
+use lumina_core::error::{LuminaError, Result};
+
+#[derive(Debug, Clone)]
+pub struct DecodedFrame {
+    pub width: u32,
+    pub height: u32,
+    pub timestamp_us: u64,
+    pub rgba: Vec<u8>,
+}
+
+pub struct VideoDecoder {
+    #[cfg(feature = "dav1d")]
+    decoder: dav1d::Decoder,
+    rgba_buffer: Vec<u8>,
+}
+
+impl Default for VideoDecoder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl VideoDecoder {
+    pub fn new() -> Self {
+        Self::try_new().unwrap_or_else(|error| {
+            panic!("software AV1 decode requires dav1d: {error}")
+        })
+    }
+
+    pub fn try_new() -> Result<Self> {
+        #[cfg(feature = "dav1d")]
+        {
+            let mut settings = dav1d::Settings::default();
+            let threads = std::thread::available_parallelism()
+                .map(|count| count.get() as u32)
+                .unwrap_or(4)
+                .clamp(2, 8);
+            settings.set_n_threads(threads);
+            let decoder = dav1d::Decoder::with_settings(&settings).map_err(|error| {
+                LuminaError::Codec(format!("dav1d decoder init failed: {error}"))
+            })?;
+            return Ok(Self {
+                decoder,
+                rgba_buffer: Vec::new(),
+            });
+        }
+        #[cfg(not(feature = "dav1d"))]
+        {
+            Ok(Self {
+                rgba_buffer: Vec::new(),
+            })
+        }
+    }
+
+    pub fn decode(&mut self, payload: &[u8], timestamp_us: u64) -> Result<Option<DecodedFrame>> {
+        #[cfg(feature = "dav1d")]
+        {
+            return decode_dav1d(
+                &mut self.decoder,
+                &mut self.rgba_buffer,
+                payload,
+                timestamp_us,
+            );
+        }
+        #[cfg(not(feature = "dav1d"))]
+        {
+            let _ = (payload, timestamp_us);
+            Err(LuminaError::Codec(
+                "software AV1 decode disabled — use platform decoder".into(),
+            ))
+        }
+    }
+
+    pub fn to_captured(&self, decoded: &DecodedFrame) -> CapturedFrame {
+        CapturedFrame {
+            width: decoded.width,
+            height: decoded.height,
+            stride: decoded.width * 4,
+            timestamp_us: decoded.timestamp_us,
+            data: decoded.rgba.clone(),
+            format: PixelFormat::Rgba,
+        }
+    }
+}
+
+#[cfg(feature = "dav1d")]
+fn decode_dav1d(
+    decoder: &mut dav1d::Decoder,
+    rgba_buffer: &mut Vec<u8>,
+    payload: &[u8],
+    timestamp_us: u64,
+) -> Result<Option<DecodedFrame>> {
+    use dav1d::{Error as Dav1dError, PlanarImageComponent};
+
+    let pts = i64::try_from(timestamp_us).unwrap_or(i64::MAX);
+    let owned = payload.to_vec();
+    match decoder.send_data(owned, None, Some(pts), None) {
+        Ok(()) => {}
+        Err(Dav1dError::Again) => {}
+        Err(error) => return Err(LuminaError::Codec(error.to_string())),
+    }
+
+    match decoder.get_picture() {
+        Ok(picture) => {
+            let width = picture.width();
+            let height = picture.height();
+            let y_stride = usize::try_from(picture.stride(PlanarImageComponent::Y))
+                .map_err(|_| LuminaError::Codec("y stride overflow".into()))?;
+            let uv_stride = usize::try_from(picture.stride(PlanarImageComponent::U))
+                .map_err(|_| LuminaError::Codec("uv stride overflow".into()))?;
+
+            let y_plane = picture.plane(PlanarImageComponent::Y);
+            let u_plane = picture.plane(PlanarImageComponent::U);
+            let v_plane = picture.plane(PlanarImageComponent::V);
+
+            let needed = usize::try_from(u64::from(width) * u64::from(height) * 4)
+                .map_err(|_| LuminaError::Codec("rgba buffer overflow".into()))?;
+            rgba_buffer.resize(needed, 0);
+            yuv420_to_rgba_into(
+                y_plane.as_ref(),
+                u_plane.as_ref(),
+                v_plane.as_ref(),
+                y_stride,
+                uv_stride,
+                width,
+                height,
+                rgba_buffer,
+            )?;
+
+            Ok(Some(DecodedFrame {
+                width,
+                height,
+                timestamp_us,
+                rgba: rgba_buffer.clone(),
+            }))
+        }
+        Err(Dav1dError::Again) => Ok(None),
+        Err(error) => Err(LuminaError::Codec(error.to_string())),
+    }
+}
+
+#[cfg(feature = "dav1d")]
+fn yuv420_to_rgba_into(
+    y_plane: &[u8],
+    u_plane: &[u8],
+    v_plane: &[u8],
+    y_stride: usize,
+    uv_stride: usize,
+    width: u32,
+    height: u32,
+    rgba: &mut [u8],
+) -> Result<()> {
+    for y in 0..height {
+        for x in 0..width {
+            let y_index = usize::try_from(y)
+                .unwrap_or(usize::MAX)
+                .saturating_mul(y_stride)
+                .saturating_add(usize::try_from(x).unwrap_or(usize::MAX));
+            let uv_index = usize::try_from(y / 2)
+                .unwrap_or(usize::MAX)
+                .saturating_mul(uv_stride)
+                .saturating_add(usize::try_from(x / 2).unwrap_or(usize::MAX));
+            if y_index >= y_plane.len() || uv_index >= u_plane.len() || uv_index >= v_plane.len() {
+                continue;
+            }
+            let y_val = i32::from(y_plane[y_index]);
+            let u_val = i32::from(u_plane[uv_index]) - 128;
+            let v_val = i32::from(v_plane[uv_index]) - 128;
+
+            let r = clamp_u8(y_val + ((1436 * v_val) >> 10));
+            let g = clamp_u8(y_val - ((352 * u_val + 731 * v_val) >> 10));
+            let b = clamp_u8(y_val + ((1814 * u_val) >> 10));
+
+            let Some(offset) = pixel_offset(width * 4, x, y) else {
+                continue;
+            };
+            rgba[offset] = r;
+            rgba[offset + 1] = g;
+            rgba[offset + 2] = b;
+            rgba[offset + 3] = 255;
+        }
+    }
+    Ok(())
+}
+
+fn clamp_u8(value: i32) -> u8 {
+    u8::try_from(value.clamp(0, 255)).unwrap_or(0)
+}
+
+fn pixel_offset(stride: u32, x: u32, y: u32) -> Option<usize> {
+    let byte_offset = u64::from(y) * u64::from(stride) + u64::from(x) * 4;
+    usize::try_from(byte_offset).ok()
+}

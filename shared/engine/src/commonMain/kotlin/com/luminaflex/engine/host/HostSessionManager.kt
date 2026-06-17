@@ -1,0 +1,68 @@
+package com.luminaflex.engine.host
+
+import com.luminaflex.engine.file.configureFileTransfer
+import com.luminaflex.engine.rust.RustEngineBridge
+import kotlin.time.Clock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+import org.koin.core.annotation.Singleton
+
+@Singleton
+class HostSessionManager(
+    private val bridge: RustEngineBridge,
+) {
+    private val _state = MutableStateFlow(HostSessionState())
+    val state: StateFlow<HostSessionState> = _state.asStateFlow()
+
+    fun start(bindAddr: String, certPath: String, fps: Int = 30) {
+        bridge.configureFileTransfer()
+        bridge.startHost(bindAddr, certPath, fps)
+        _state.value = HostSessionState(
+            running = true,
+            bindAddress = bindAddr,
+            certPath = certPath,
+            viewerConnected = bridge.hostIsViewerConnected(),
+            startedAtEpochMs = Clock.System.now().toEpochMilliseconds(),
+        )
+    }
+
+    fun stop() {
+        bridge.stopHost()
+        _state.value = HostSessionState()
+    }
+
+    fun sendEncodedFrame(
+        width: Int,
+        height: Int,
+        timestampUs: Long,
+        keyframe: Boolean,
+        payload: ByteArray,
+    ) {
+        if (!_state.value.running) return
+        bridge.hostSendEncodedPacket(width, height, timestampUs, keyframe, payload)
+        _state.value = _state.value.copy(
+            viewerConnected = bridge.hostIsViewerConnected(),
+            framesSent = _state.value.framesSent + 1,
+        )
+    }
+
+    fun refresh() {
+        if (!_state.value.running) return
+        _state.value = _state.value.copy(viewerConnected = bridge.hostIsViewerConnected())
+    }
+
+    fun isCurtainEnabled(): Boolean = bridge.hostCurtainEnabled()
+
+    fun streamConfig(): HostStreamRuntimeConfig = bridge.hostStreamConfig()
+}
+
+data class HostSessionState(
+    val running: Boolean = false,
+    val bindAddress: String = "",
+    val certPath: String = "",
+    val viewerConnected: Boolean = false,
+    val framesSent: Long = 0,
+    val startedAtEpochMs: Long = 0L,
+)

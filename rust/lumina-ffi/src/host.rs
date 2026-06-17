@@ -1,0 +1,386 @@
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{sync_channel, TrySendError};
+use std::sync::Arc;
+use std::thread;
+
+use lumina_core::control::{
+    ControlMessage, DisplayInfo, MSG_AUDIO_FRAME, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
+    MSG_CLIPBOARD, MSG_CURTAIN, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START,
+    MSG_INPUT, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY, MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO,
+};
+use lumina_core::file_transfer::{
+    finish_transfer, register_incoming_transfer, write_incoming_chunk,
+};
+use lumina_core::protocol::VideoPacket;
+use lumina_crypto::{encrypt_video_payload, session_key_from_cert, Encryptor};
+use lumina_transport::quic::{ControlStream, QuicConfig, QuicServer, VideoStream};
+use lumina_transport::tls;
+use parking_lot::Mutex;
+
+use crate::{LuminaEncodedPacket, LuminaFfiError};
+
+const PACKET_QUEUE_DEPTH: usize = 4;
+
+struct HostSession {
+    packet_tx: std::sync::mpsc::SyncSender<VideoPacket>,
+    encryptor: Mutex<Encryptor>,
+}
+
+#[derive(Debug, Clone, Copy, uniffi::Record)]
+pub struct HostStreamConfig {
+    pub max_width: u32,
+    pub max_height: u32,
+    pub bitrate_kbps: u32,
+    pub max_fps: u32,
+}
+
+struct HostEngineState {
+    session: Option<HostSession>,
+    running: AtomicBool,
+    curtain_enabled: AtomicBool,
+    stream_max_width: AtomicU32,
+    stream_max_height: AtomicU32,
+    stream_bitrate_kbps: AtomicU32,
+    stream_max_fps: AtomicU32,
+}
+
+impl Default for HostEngineState {
+    fn default() -> Self {
+        Self {
+            session: None,
+            running: AtomicBool::new(false),
+            curtain_enabled: AtomicBool::new(false),
+            stream_max_width: AtomicU32::new(1920),
+            stream_max_height: AtomicU32::new(1080),
+            stream_bitrate_kbps: AtomicU32::new(12_000),
+            stream_max_fps: AtomicU32::new(60),
+        }
+    }
+}
+
+impl HostEngineState {
+    fn stream_config(&self) -> HostStreamConfig {
+        HostStreamConfig {
+            max_width: self.stream_max_width.load(Ordering::SeqCst),
+            max_height: self.stream_max_height.load(Ordering::SeqCst),
+            bitrate_kbps: self.stream_bitrate_kbps.load(Ordering::SeqCst),
+            max_fps: self.stream_max_fps.load(Ordering::SeqCst),
+        }
+    }
+
+    fn apply_stream_config(
+        &self,
+        max_width: u32,
+        max_height: u32,
+        bitrate_kbps: u32,
+        max_fps: u32,
+    ) {
+        self.stream_max_width
+            .store(max_width.max(320), Ordering::SeqCst);
+        self.stream_max_height
+            .store(max_height.max(240), Ordering::SeqCst);
+        self.stream_bitrate_kbps
+            .store(bitrate_kbps.max(1_000), Ordering::SeqCst);
+        self.stream_max_fps.store(max_fps.max(1), Ordering::SeqCst);
+    }
+}
+
+static HOST: std::sync::LazyLock<Mutex<HostEngineState>> =
+    std::sync::LazyLock::new(|| Mutex::new(HostEngineState::default()));
+
+async fn run_host_control_loop(
+    mut stream: ControlStream,
+    displays: Vec<DisplayInfo>,
+) -> lumina_core::error::Result<()> {
+    stream
+        .send_message(&ControlMessage::display_list(&displays))
+        .await?;
+
+    loop {
+        let message = stream.recv_message().await?;
+        match message.kind {
+            MSG_LIST_DISPLAYS => {
+                stream
+                    .send_message(&ControlMessage::display_list(&displays))
+                    .await?;
+            }
+            MSG_CLIPBOARD => {
+                if let Ok(text) = message.clipboard_text() {
+                    tracing::info!("host clipboard from viewer ({} chars)", text.len());
+                }
+            }
+            MSG_SELECT_DISPLAY => {
+                if let Ok(index) = message.parse_select_display_index() {
+                    tracing::info!("viewer selected display {index}");
+                }
+            }
+            MSG_STREAM_CONFIG => match message.parse_stream_config() {
+                Ok(config) => {
+                    HOST.lock().apply_stream_config(
+                        config.max_width,
+                        config.max_height,
+                        config.bitrate_kbps,
+                        config.max_fps,
+                    );
+                    tracing::info!(
+                        "mobile host stream config {}x{} {}kbps {}fps {}",
+                        config.max_width,
+                        config.max_height,
+                        config.bitrate_kbps,
+                        config.max_fps,
+                        config.color_space
+                    );
+                }
+                Err(error) => tracing::warn!("invalid stream config on mobile host: {error}"),
+            },
+            MSG_INPUT => match message.parse_input_json() {
+                Ok(json) => {
+                    tracing::debug!("mobile host input: {json}");
+                    // Platform injection (AccessibilityService / UITextInput) hooks in here.
+                }
+                Err(error) => tracing::warn!("invalid input on mobile host: {error}"),
+            },
+            MSG_COLLAB_CURSOR => match message.parse_collab_cursor() {
+                Ok(cursor) => {
+                    stream
+                        .send_message(&ControlMessage::collab_cursor(&cursor))
+                        .await?;
+                }
+                Err(error) => tracing::warn!("invalid collab cursor on mobile host: {error}"),
+            },
+            MSG_COLLAB_PARTICIPANT => match message.parse_collab_participant() {
+                Ok(participant) => {
+                    stream
+                        .send_message(&ControlMessage::collab_participant(&participant))
+                        .await?;
+                }
+                Err(error) => tracing::warn!("invalid collab participant on mobile host: {error}"),
+            },
+            MSG_CURTAIN => match message.parse_curtain() {
+                Ok(enabled) => {
+                    HOST.lock()
+                        .curtain_enabled
+                        .store(enabled, Ordering::SeqCst);
+                    tracing::info!(
+                        "mobile host privacy curtain {}",
+                        if enabled { "enabled" } else { "disabled" }
+                    );
+                }
+                Err(error) => tracing::warn!("invalid curtain on mobile host: {error}"),
+            },
+            MSG_FILE_START => match message.parse_file_start() {
+                Ok(start) => {
+                    if let Ok(path) = register_incoming_transfer(&start) {
+                        tracing::info!(
+                            "mobile host receiving {} -> {} ({} bytes)",
+                            start.transfer_id,
+                            path.display(),
+                            start.total_bytes
+                        );
+                    }
+                }
+                Err(error) => tracing::warn!("invalid file start on mobile host: {error}"),
+            },
+            MSG_FILE_CHUNK => match message.parse_file_chunk() {
+                Ok((transfer_id, offset, eof, data)) => {
+                    let bytes_received = match write_incoming_chunk(&transfer_id, offset, &data) {
+                        Ok(received) => received,
+                        Err(error) => {
+                            tracing::warn!("mobile host file chunk failed: {error}");
+                            offset.saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX))
+                        }
+                    };
+                    stream
+                        .send_message(&ControlMessage::file_ack(&transfer_id, bytes_received))
+                        .await?;
+                    if eof {
+                        if let Some(path) = finish_transfer(&transfer_id) {
+                            tracing::info!(
+                                "mobile host file complete {transfer_id} -> {}",
+                                path.display()
+                            );
+                        }
+                    }
+                }
+                Err(error) => tracing::warn!("invalid file chunk on mobile host: {error}"),
+            },
+            MSG_AUDIO_FRAME | MSG_VIEWER_VIDEO => {
+                tracing::trace!("host relayed control message {}", message.kind);
+            }
+            MSG_FILE_ACK | MSG_DISPLAY_LIST => {}
+            other => tracing::warn!("host ignoring control message {other}"),
+        }
+    }
+}
+
+fn spawn_packet_sender(
+    runtime: Arc<tokio::runtime::Runtime>,
+    video_stream: VideoStream,
+    packet_rx: std::sync::mpsc::Receiver<VideoPacket>,
+) {
+    runtime.spawn(async move {
+        let mut stream = video_stream;
+        while let Ok(packet) = packet_rx.recv() {
+            if stream.send_packet(&packet).await.is_err() {
+                break;
+            }
+        }
+    });
+}
+
+#[uniffi::export]
+pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(), LuminaFfiError> {
+    let state = HOST.lock();
+    if state.running.load(Ordering::SeqCst) {
+        return Err(LuminaFfiError::AlreadyConnected);
+    }
+    drop(state);
+
+    let bind: SocketAddr = bind_addr
+        .parse()
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let cert_path = PathBuf::from(cert_path);
+
+    let server = QuicServer::new(QuicConfig {
+        bind_addr: bind,
+        ..Default::default()
+    })
+    .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    tls::write_certificate(&cert_path, server.identity())
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let session_key = session_key_from_cert(server.identity().cert().as_ref());
+
+    HOST.lock().running.store(true, Ordering::SeqCst);
+    let running = Arc::new(AtomicBool::new(true));
+    running.store(true, Ordering::SeqCst);
+
+    thread::spawn(move || {
+        let runtime = match tokio::runtime::Runtime::new() {
+            Ok(runtime) => Arc::new(runtime),
+            Err(error) => {
+                tracing::error!("mobile host failed to create async runtime: {error}");
+                HOST.lock().running.store(false, Ordering::SeqCst);
+                return;
+            }
+        };
+        let runtime_loop = runtime.clone();
+
+        runtime.block_on(async move {
+            while running.load(Ordering::SeqCst) {
+                let connection = match server.accept().await {
+                    Ok(connection) => connection,
+                    Err(error) => {
+                        tracing::warn!("host accept failed: {error}");
+                        continue;
+                    }
+                };
+
+                tracing::info!(
+                    "viewer connected to mobile host from {}",
+                    connection.remote_address()
+                );
+
+                let video_stream = match connection.open_video_stream().await {
+                    Ok(stream) => stream,
+                    Err(error) => {
+                        tracing::warn!("host video stream failed: {error}");
+                        continue;
+                    }
+                };
+                let control_stream = match connection.open_control_stream().await {
+                    Ok(stream) => stream,
+                    Err(error) => {
+                        tracing::warn!("host control stream failed: {error}");
+                        continue;
+                    }
+                };
+
+                let displays = vec![DisplayInfo {
+                    index: 0,
+                    width: 1080,
+                    height: 1920,
+                    name: "Android Screen".into(),
+                    primary: true,
+                }];
+
+                let control_clone = control_stream;
+                tokio::spawn(async move {
+                    if let Err(error) = run_host_control_loop(control_clone, displays).await {
+                        tracing::warn!("host control loop ended: {error}");
+                    }
+                });
+
+                let (packet_tx, packet_rx) = sync_channel(PACKET_QUEUE_DEPTH);
+                spawn_packet_sender(runtime_loop.clone(), video_stream, packet_rx);
+
+                let mut host_state = HOST.lock();
+                host_state.session = Some(HostSession {
+                    packet_tx,
+                    encryptor: Mutex::new(Encryptor::new(&session_key)),
+                });
+                drop(host_state);
+
+                tracing::info!("host session ready (cert at {})", cert_path.display());
+            }
+        });
+    });
+
+    Ok(())
+}
+
+#[uniffi::export]
+pub fn stop_host() -> Result<(), LuminaFfiError> {
+    let mut state = HOST.lock();
+    state.running.store(false, Ordering::SeqCst);
+    state.session = None;
+    Ok(())
+}
+
+#[uniffi::export]
+pub fn host_is_viewer_connected() -> bool {
+    HOST.lock().session.is_some()
+}
+
+#[uniffi::export]
+pub fn host_curtain_enabled() -> bool {
+    HOST.lock().curtain_enabled.load(Ordering::SeqCst)
+}
+
+#[uniffi::export]
+pub fn host_stream_config() -> HostStreamConfig {
+    HOST.lock().stream_config()
+}
+
+#[uniffi::export]
+pub fn host_send_video_packet(packet: LuminaEncodedPacket) -> Result<(), LuminaFfiError> {
+    let state = HOST.lock();
+    let session = state.session.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
+
+    let mut payload = packet.payload;
+    let ciphertext = encrypt_video_payload(&mut session.encryptor.lock(), &payload)
+        .map_err(|_| LuminaFfiError::Transport)?;
+    let encrypted = !payload.is_empty();
+    if encrypted {
+        payload = ciphertext;
+    }
+
+    let video_packet = VideoPacket {
+        width: packet.width,
+        height: packet.height,
+        timestamp_us: packet.timestamp_us,
+        keyframe: packet.keyframe,
+        encrypted,
+        payload,
+    };
+
+    match session.packet_tx.try_send(video_packet) {
+        Ok(()) => Ok(()),
+        Err(TrySendError::Full(_)) => {
+            // Drop when viewer/network can't keep up — prefer fresh frames over backlog.
+            Ok(())
+        }
+        Err(TrySendError::Disconnected(_)) => Err(LuminaFfiError::Transport),
+    }
+}

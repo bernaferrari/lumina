@@ -1,0 +1,81 @@
+plugins {
+    alias(libs.plugins.kotlin.multiplatform)
+    alias(libs.plugins.compose.multiplatform)
+    alias(libs.plugins.compose.compiler)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.android.kmp.library)
+    alias(libs.plugins.koin.compiler)
+}
+
+kotlin {
+    applyDefaultHierarchyTemplate()
+    jvmToolchain(17)
+
+    compilerOptions {
+        freeCompilerArgs.add("-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi")
+    }
+
+    android {
+        namespace = "com.luminaflex.ui"
+        compileSdk = libs.versions.android.compileSdk.get().toInt()
+        minSdk = libs.versions.android.minSdk.get().toInt()
+        androidResources {
+            enable = true
+        }
+    }
+
+    jvm("desktop")
+    iosArm64()
+    iosSimulatorArm64()
+
+    sourceSets {
+        val desktopMain by getting {
+            dependencies {
+                implementation(project(":host-agent"))
+                implementation(compose.desktop.currentOs)
+                implementation(libs.ktor.client.cio)
+            }
+        }
+
+        commonMain.dependencies {
+            implementation(project(":app:eventlog"))
+            implementation(project(":shared:domain"))
+            implementation(project(":shared:engine"))
+            implementation(project(":shared:connectivity"))
+            implementation(project(":shared:plugins"))
+            implementation(compose.runtime)
+            implementation(compose.foundation)
+            implementation(compose.animation)
+            implementation(libs.compose.material3)
+            implementation(compose.materialIconsExtended)
+            implementation(compose.ui)
+            implementation(libs.coil.compose)
+            implementation(libs.coil.network.ktor3)
+            implementation(libs.kotlinx.coroutines.core)
+            implementation(libs.koin.core)
+            implementation(libs.koin.annotations)
+            implementation(libs.koin.compose)
+            implementation(libs.orbit.core)
+            implementation(libs.okio)
+            implementation(libs.filekit.core)
+            implementation(libs.filekit.dialogs.compose)
+            implementation(libs.jetbrains.navigation3.ui)
+        }
+        androidMain.dependencies {
+            implementation(libs.androidx.activity.compose)
+            implementation(libs.androidx.biometric)
+            implementation(libs.androidx.lifecycle.viewmodel)
+            implementation(libs.coil.network.okhttp)
+            implementation(libs.ktor.client.okhttp)
+        }
+        val iosMain by getting {
+            dependencies {
+                implementation(libs.ktor.client.darwin)
+            }
+        }
+    }
+}
+
+koinCompiler {
+    strictSafety = true
+}

@@ -1,0 +1,72 @@
+export class StreamCanvas {
+  constructor(canvas, { smoothScaling = true } = {}) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d", { alpha: false });
+    this.smoothScaling = smoothScaling;
+    this.frameWidth = 0;
+    this.frameHeight = 0;
+    this.bitmap = null;
+  }
+
+  setSmoothScaling(enabled) {
+    this.smoothScaling = enabled;
+    this.redraw();
+  }
+
+  resizeToDisplay() {
+    const rect = this.canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.floor(rect.width * dpr));
+    const height = Math.max(1, Math.floor(rect.height * dpr));
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width;
+      this.canvas.height = height;
+      this.redraw();
+    }
+  }
+
+  present(videoFrame) {
+    if (this.bitmap) {
+      this.bitmap.close();
+    }
+    this.bitmap = videoFrame;
+    this.frameWidth = videoFrame.displayWidth;
+    this.frameHeight = videoFrame.displayHeight;
+    this.resizeToDisplay();
+    this.redraw();
+  }
+
+  redraw() {
+    if (!this.bitmap || !this.frameWidth || !this.frameHeight) return;
+    const { width, height } = this.canvas;
+    const scale = Math.min(width / this.frameWidth, height / this.frameHeight);
+    const drawW = this.frameWidth * scale;
+    const drawH = this.frameHeight * scale;
+    const offsetX = (width - drawW) / 2;
+    const offsetY = (height - drawH) / 2;
+
+    this.ctx.fillStyle = "#05070a";
+    this.ctx.fillRect(0, 0, width, height);
+    this.ctx.imageSmoothingEnabled = this.smoothScaling;
+    this.ctx.imageSmoothingQuality = this.smoothScaling ? "high" : "low";
+    this.ctx.drawImage(this.bitmap, offsetX, offsetY, drawW, drawH);
+  }
+
+  mapEvent(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    const scale = Math.min(rect.width / this.frameWidth, rect.height / this.frameHeight);
+    const drawW = this.frameWidth * scale;
+    const drawH = this.frameHeight * scale;
+    const offsetX = (rect.width - drawW) / 2;
+    const offsetY = (rect.height - drawH) / 2;
+    const nx = (x - offsetX) / drawW;
+    const ny = (y - offsetY) / drawH;
+    if (nx < 0 || ny < 0 || nx > 1 || ny > 1) return null;
+    return {
+      x: Math.round(nx * this.frameWidth),
+      y: Math.round(ny * this.frameHeight),
+    };
+  }
+}

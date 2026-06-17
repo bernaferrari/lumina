@@ -1,0 +1,20 @@
+[package]
+name = "lumina-viewer"
+description = "LuminaFlex QUIC + AV1 desktop viewer demo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lumina-viewer"
+path = "src/main.rs"
+
+[dependencies]
+lumina-core = { path = "../lumina-core" }
+lumina-decode = { path = "../lumina-decode" }
+lumina-transport = { path = "../lumina-transport" }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+clap = { version = "4.5", features = ["derive"] }
+anyhow = { workspace = true }

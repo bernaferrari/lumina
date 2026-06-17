@@ -1,0 +1,54 @@
+package com.luminaflex.connectivity.registry
+
+import com.luminaflex.domain.model.ConnectivityPath
+import com.luminaflex.domain.model.Platform
+import com.luminaflex.domain.model.RemoteHost
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.koin.core.annotation.Singleton
+
+data class RegisteredHost(
+    val id: String,
+    val displayName: String,
+    val address: String,
+    val port: Int,
+    val platform: Platform,
+    val path: ConnectivityPath,
+)
+
+@Singleton
+class HostRegistry {
+    private val mutex = Mutex()
+    private val hosts = mutableMapOf<String, RegisteredHost>()
+
+    suspend fun upsert(host: RegisteredHost) = mutex.withLock {
+        hosts[host.id] = host
+    }
+
+    suspend fun upsertAll(entries: List<RegisteredHost>) = mutex.withLock {
+        entries.forEach { hosts[it.id] = it }
+    }
+
+    suspend fun get(id: String): RegisteredHost? = mutex.withLock { hosts[id] }
+
+    suspend fun findByName(name: String): RegisteredHost? = mutex.withLock {
+        hosts.values.firstOrNull {
+            it.id.equals(name, ignoreCase = true) ||
+                it.displayName.equals(name, ignoreCase = true)
+        }
+    }
+
+    suspend fun snapshot(): List<RegisteredHost> = mutex.withLock { hosts.values.toList() }
+
+    suspend fun toRemoteHosts(): List<RemoteHost> = snapshot().map { entry ->
+        RemoteHost(
+            id = entry.id,
+            displayName = entry.displayName,
+            platform = entry.platform,
+            online = true,
+            address = entry.address,
+            port = entry.port,
+            path = entry.path,
+        )
+    }
+}

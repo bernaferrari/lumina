@@ -1,0 +1,343 @@
+mod control;
+mod curtain;
+mod file_ops;
+mod input_injection;
+mod power_action;
+mod stream_runtime;
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use clap::Parser;
+use lumina_capture::pipeline::{CaptureConfig, CapturePipeline};
+use lumina_capture::{black_frame, downscale_for_encode, CapturedFrame};
+use lumina_crypto::{encrypt_video_payload, session_key_from_cert, Encryptor};
+use lumina_core::file_transfer::set_incoming_directory;
+use lumina_core::protocol::VideoPacket;
+use lumina_crypto::keys::KeyPair;
+use lumina_encode::diff::compute_diff;
+use lumina_encode::video::{EncodedVideoFrame, VideoEncoder, VideoEncoderConfig};
+use stream_runtime::StreamRuntimeConfig;
+use lumina_transport::latest::coalesce_latest;
+use lumina_transport::quic::{QuicConfig, QuicServer};
+use lumina_transport::relay::{RelayConfig, RelayConnector};
+use lumina_transport::tls;
+use tokio::sync::mpsc;
+use tracing::{info, warn};
+use tracing_subscriber::EnvFilter;
+
+/// Skip encode when fewer than this percent of pixels changed (static IDE/desktop UIs).
+const CHANGE_SKIP_THRESHOLD: f64 = 0.3;
+
+#[derive(Parser, Debug)]
+#[command(name = "lumina-host-agent", about = "LuminaFlex headless host agent")]
+struct Args {
+    #[arg(long, default_value = "0.0.0.0:4433")]
+    bind: SocketAddr,
+
+    #[arg(long)]
+    relay: Option<String>,
+
+    #[arg(long, default_value = "lumina-host")]
+    host_id: String,
+
+    #[arg(long, default_value = "60")]
+    fps: u32,
+
+    #[arg(long, default_value = "12000")]
+    bitrate_kbps: u32,
+
+    #[arg(long, default_value = "1920")]
+    max_width: u32,
+
+    #[arg(long, default_value = "1080")]
+    max_height: u32,
+
+    #[arg(long, default_value = "SRGB")]
+    color_space: String,
+
+    #[arg(long, default_value = "0")]
+    display: usize,
+
+    /// rav1e speed 0 (best quality) – 10 (fastest). Default 10 for interactive remote desktop.
+    #[arg(long, default_value = "10")]
+    speed_preset: u8,
+
+    #[arg(long, default_value = "config/host-cert.der")]
+    cert_out: PathBuf,
+
+    /// Action when the viewer disconnects: none, lock, sleep, shutdown.
+    #[arg(long, default_value = "lock")]
+    on_disconnect: String,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::from_default_env().add_directive("lumina=info".parse()?))
+        .init();
+
+    let args = Args::parse();
+    let incoming = dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".luminaflex")
+        .join("incoming");
+    if let Err(error) = set_incoming_directory(&incoming) {
+        tracing::warn!("failed to create incoming directory: {error}");
+    }
+    info!("incoming files directory: {}", incoming.display());
+    info!(
+        "LuminaFlex host agent — bind={} fps={} bitrate={}kbps max={}x{} speed={}",
+        args.bind, args.fps, args.bitrate_kbps, args.max_width, args.max_height, args.speed_preset
+    );
+
+    let keypair = KeyPair::generate()?;
+    info!("host public key: {}", keypair.public_key_base64());
+
+    if let Some(relay_url) = &args.relay {
+        let connector = RelayConnector::new(RelayConfig {
+            url: relay_url.clone(),
+            host_id: args.host_id.clone(),
+            token: None,
+        });
+        let token = connector.register_host(&keypair.public_key_base64()).await?;
+        info!("registered with relay, token={token}");
+    }
+
+    let quic_server = QuicServer::new(QuicConfig {
+        bind_addr: args.bind,
+        ..Default::default()
+    })?;
+    tls::write_certificate(&args.cert_out, quic_server.identity())?;
+    info!(
+        "QUIC listening on {} (cert written to {})",
+        quic_server.local_addr()?,
+        args.cert_out.display()
+    );
+
+    loop {
+        let connection = quic_server.accept().await?;
+        info!("viewer connected from {}", connection.remote_address());
+        let stream_config = Arc::new(StreamRuntimeConfig::new(
+            args.max_width,
+            args.max_height,
+            args.bitrate_kbps,
+            args.fps,
+            &args.color_space,
+        ));
+        let host_cert = quic_server.identity().cert().as_ref().to_vec();
+        let on_disconnect =
+            power_action::DisconnectPowerAction::from_cli(&args.on_disconnect);
+        if let Err(error) = stream_to_client(
+            connection,
+            args.display,
+            stream_config,
+            args.speed_preset,
+            &host_cert,
+            true,
+            on_disconnect,
+        )
+        .await
+        {
+            warn!("streaming session ended: {error}");
+        }
+    }
+}
+
+async fn stream_to_client(
+    connection: lumina_transport::quic::QuicConnection,
+    initial_display: usize,
+    stream_config: Arc<StreamRuntimeConfig>,
+    speed_preset: u8,
+    host_cert: &[u8],
+    e2ee: bool,
+    on_disconnect: power_action::DisconnectPowerAction,
+) -> lumina_core::error::Result<()> {
+    let display_index = Arc::new(AtomicUsize::new(initial_display));
+    let control_display = display_index.clone();
+    let control_stream_config = stream_config.clone();
+    let mut stream = connection.open_video_stream().await?;
+    let control_stream = connection.open_control_stream().await?;
+    tokio::spawn(async move {
+        if let Err(error) = control::run_control_loop(
+            control_stream,
+            control_display,
+            control_stream_config,
+            on_disconnect,
+        )
+        .await
+        {
+            warn!("control loop ended: {error}");
+        }
+    });
+    info!("video stream opened to {}", connection.remote_address());
+
+    let (packet_tx, packet_rx) = mpsc::channel::<EncodedVideoFrame>(1);
+    let mut packet_rx = packet_rx;
+    let capture_display = display_index.clone();
+
+    let capture_stream_config = stream_config.clone();
+    let capture_thread = thread::spawn(move || {
+        run_capture_encode_loop(capture_display, capture_stream_config, packet_tx, speed_preset);
+    });
+
+    let (_, _, _, initial_fps, _) = stream_config.snapshot();
+    let frame_interval = Duration::from_micros(1_000_000 / u64::from(initial_fps.max(1)));
+    let mut next_send = Instant::now();
+    let mut frames_sent = 0u64;
+    let session_key = session_key_from_cert(host_cert);
+    let mut encryptor = Encryptor::new(&session_key);
+
+    loop {
+        let Some(mut encoded) = packet_rx.recv().await else {
+            break;
+        };
+        encoded = coalesce_latest(&mut packet_rx, encoded);
+
+        let mut payload = encoded.data;
+        let mut encrypted = false;
+        if e2ee {
+            payload = encrypt_video_payload(&mut encryptor, &payload)?;
+            encrypted = true;
+        }
+        let packet = VideoPacket {
+            timestamp_us: encoded.timestamp_us,
+            width: encoded.width,
+            height: encoded.height,
+            keyframe: encoded.is_keyframe,
+            encrypted,
+            payload,
+        };
+        stream.send_packet(&packet).await?;
+        frames_sent += 1;
+        if frames_sent.is_multiple_of(60) {
+            info!("streamed {frames_sent} AV1 packets to viewer");
+        }
+
+        next_send += frame_interval;
+        let delay = next_send.saturating_duration_since(Instant::now());
+        if !delay.is_zero() {
+            tokio::time::sleep(delay).await;
+        }
+    }
+
+    let _ = capture_thread.join();
+    Ok(())
+}
+
+fn run_capture_encode_loop(
+    display_index: Arc<AtomicUsize>,
+    stream_config: Arc<StreamRuntimeConfig>,
+    packet_tx: mpsc::Sender<EncodedVideoFrame>,
+    speed_preset: u8,
+) {
+    let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
+    let frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
+    let mut active_display = display_index.load(Ordering::SeqCst);
+    let mut active_max_width = max_width;
+    let mut active_max_height = max_height;
+    let mut active_bitrate = bitrate_kbps;
+    let mut active_fps = fps;
+    let mut active_matrix = color_matrix;
+    let mut capture = CapturePipeline::new(CaptureConfig {
+        display_index: active_display,
+        target_fps: active_fps,
+        ..Default::default()
+    })
+    .expect("screen capture backend failed to initialize");
+    let mut encoder = VideoEncoder::new(VideoEncoderConfig {
+        max_fps: active_fps,
+        target_bitrate_kbps: active_bitrate,
+        color_matrix: active_matrix,
+        speed_preset,
+        ..Default::default()
+    });
+    let mut previous: Option<CapturedFrame> = None;
+    let mut force_keyframe = true;
+    let mut next_frame = Instant::now();
+
+    loop {
+        let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
+        let requested_display = display_index.load(Ordering::SeqCst);
+        if requested_display != active_display
+            || max_width != active_max_width
+            || max_height != active_max_height
+            || bitrate_kbps != active_bitrate
+            || fps != active_fps
+            || color_matrix != active_matrix
+        {
+            active_display = requested_display;
+            active_max_width = max_width;
+            active_max_height = max_height;
+            active_bitrate = bitrate_kbps;
+            active_fps = fps;
+            active_matrix = color_matrix;
+            capture = CapturePipeline::new(CaptureConfig {
+                display_index: active_display,
+                target_fps: active_fps,
+                ..Default::default()
+            })
+            .expect("screen capture backend failed to reinitialize");
+            encoder = VideoEncoder::new(VideoEncoderConfig {
+                max_fps: active_fps,
+                target_bitrate_kbps: active_bitrate,
+                color_matrix: active_matrix,
+                speed_preset,
+                ..Default::default()
+            });
+            previous = None;
+            force_keyframe = true;
+            info!(
+                "stream config updated — display={active_display} {active_max_width}x{active_max_height} {}kbps {}fps {:?}",
+                active_bitrate, active_fps, active_matrix
+            );
+        }
+
+        let Ok(raw_frame) = capture.capture_frame() else {
+            continue;
+        };
+        let Ok(mut frame) = downscale_for_encode(raw_frame, active_max_width, active_max_height) else {
+            continue;
+        };
+
+        if crate::curtain::is_curtain_enabled() {
+            frame = black_frame(&frame);
+        }
+
+        if let Some(ref prev) = previous {
+            let diff = compute_diff(prev, &frame);
+            if diff.change_percentage < CHANGE_SKIP_THRESHOLD {
+                next_frame += frame_interval;
+                thread::sleep(next_frame.saturating_duration_since(Instant::now()));
+                continue;
+            }
+        }
+        let Ok(mut encoded_packets) = encoder.encode(&frame, force_keyframe) else {
+            continue;
+        };
+        if let Ok(extra) = encoder.drain_packets() {
+            encoded_packets.extend(extra);
+        }
+        force_keyframe = false;
+        let frame_timestamp_us = frame.timestamp_us;
+        previous = Some(frame);
+
+        for mut encoded in encoded_packets {
+            encoded.timestamp_us = frame_timestamp_us;
+            match packet_tx.try_send(encoded) {
+                Ok(()) => {}
+                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
+                    // Viewer/network is behind — drop stale frame and keep capturing fresh pixels.
+                }
+                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => return,
+            }
+        }
+
+        next_frame += frame_interval;
+        thread::sleep(next_frame.saturating_duration_since(Instant::now()));
+    }
+}

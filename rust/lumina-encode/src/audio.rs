@@ -1,0 +1,93 @@
+use lumina_core::error::{LuminaError, Result};
+use opus::{Application, Bitrate, Channels, Encoder as OpusEncoder};
+
+const FRAME_SAMPLES: usize = 960; // 20 ms @ 48 kHz
+
+#[derive(Debug, Clone)]
+pub struct EncodedAudioFrame {
+    pub data: Vec<u8>,
+    pub timestamp_us: u64,
+    pub sample_rate: u32,
+    pub channels: u8,
+}
+
+pub struct AudioEncoder {
+    encoder: OpusEncoder,
+    sample_rate: u32,
+    channels: u8,
+}
+
+impl AudioEncoder {
+    pub fn new(sample_rate: u32, channels: u8) -> Result<Self> {
+        let opus_rate = match sample_rate {
+            8_000 | 12_000 | 16_000 | 24_000 | 48_000 => sample_rate,
+            _ => 48_000,
+        };
+        let opus_channels = if channels >= 2 {
+            Channels::Stereo
+        } else {
+            Channels::Mono
+        };
+        let mut encoder = OpusEncoder::new(opus_rate, opus_channels, Application::LowDelay)
+            .map_err(|error| LuminaError::Codec(format!("opus encoder init failed: {error}")))?;
+        encoder
+            .set_bitrate(Bitrate::Bits(64_000))
+            .map_err(|error| LuminaError::Codec(format!("opus bitrate failed: {error}")))?;
+
+        Ok(Self {
+            encoder,
+            sample_rate,
+            channels,
+        })
+    }
+
+    pub fn encode(&mut self, pcm: &[i16], timestamp_us: u64) -> Result<EncodedAudioFrame> {
+        if pcm.is_empty() {
+            return Ok(EncodedAudioFrame {
+                data: Vec::new(),
+                timestamp_us,
+                sample_rate: self.sample_rate,
+                channels: self.channels,
+            });
+        }
+
+        let mut output = vec![0u8; 4_000];
+        let encoded_len = self
+            .encoder
+            .encode(pcm, &mut output)
+            .map_err(|error| LuminaError::Codec(format!("opus encode failed: {error}")))?;
+        output.truncate(encoded_len);
+
+        Ok(EncodedAudioFrame {
+            data: output,
+            timestamp_us,
+            sample_rate: self.sample_rate,
+            channels: self.channels,
+        })
+    }
+
+    pub fn encode_chunked(&mut self, pcm: &[i16], timestamp_us: u64) -> Result<Vec<EncodedAudioFrame>> {
+        if pcm.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let channels = usize::from(self.channels.max(1));
+        let frame_samples = FRAME_SAMPLES * channels;
+        let mut frames = Vec::new();
+        let mut offset = 0usize;
+        let mut frame_index = 0u64;
+
+        while offset < pcm.len() {
+            let end = (offset + frame_samples).min(pcm.len());
+            let chunk = &pcm[offset..end];
+            if chunk.len() >= channels {
+                let frame_ts = timestamp_us.saturating_add(frame_index * 20_000);
+                frames.push(self.encode(chunk, frame_ts)?);
+                frame_index += 1;
+            }
+            offset = end;
+        }
+
+        Ok(frames)
+    }
+}

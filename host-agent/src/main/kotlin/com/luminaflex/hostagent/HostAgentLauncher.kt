@@ -1,0 +1,85 @@
+package com.luminaflex.hostagent
+
+import com.luminaflex.domain.model.StreamQualityProfile
+import com.luminaflex.domain.model.StreamQualityProfiles
+import com.luminaflex.domain.model.StreamingSettings
+import java.io.File
+
+/**
+ * Launches the Rust lumina-host-agent binary bundled with the distribution.
+ * Works on macOS, Linux, and Windows.
+ */
+object HostAgentLauncher {
+    data class Config(
+        val bindAddress: String = "0.0.0.0:4433",
+        val hostId: String = "lumina-host",
+        val relayUrl: String? = null,
+        val fps: Int = 60,
+        val displayIndex: Int = 0,
+        val maxWidth: Int = 1920,
+        val maxHeight: Int = 1080,
+        val bitrateKbps: Int = 12_000,
+        val colorSpace: String = "SRGB",
+        /** rav1e 0 = best quality, 10 = fastest (default for remote desktop). */
+        val speedPreset: Int = 10,
+    ) {
+        companion object {
+            fun fromStreaming(settings: StreamingSettings): Config {
+                val profile = StreamQualityProfiles.resolve(settings)
+                return Config(
+                    fps = profile.targetFps,
+                    maxWidth = profile.resolution.width,
+                    maxHeight = profile.resolution.height,
+                    bitrateKbps = profile.targetBitrateKbps,
+                    colorSpace = profile.colorSpace.name,
+                )
+            }
+        }
+    }
+
+    fun binaryPath(): File {
+        val os = System.getProperty("os.name").lowercase()
+        val arch = System.getProperty("os.arch").lowercase()
+        val suffix = when {
+            os.contains("win") -> ".exe"
+            else -> ""
+        }
+        val platform = when {
+            os.contains("mac") -> "macos-$arch"
+            os.contains("win") -> "windows-$arch"
+            else -> "linux-$arch"
+        }
+        return File("bin/lumina-host-agent-$platform$suffix")
+    }
+
+    fun buildCommand(config: Config): List<String> = buildList {
+        add(binaryPath().absolutePath)
+        add("--bind")
+        add(config.bindAddress)
+        add("--host-id")
+        add(config.hostId)
+        add("--fps")
+        add(config.fps.toString())
+        add("--bitrate-kbps")
+        add(config.bitrateKbps.toString())
+        add("--max-width")
+        add(config.maxWidth.toString())
+        add("--max-height")
+        add(config.maxHeight.toString())
+        add("--color-space")
+        add(config.colorSpace)
+        add("--display")
+        add(config.displayIndex.toString())
+        add("--speed-preset")
+        add(config.speedPreset.coerceIn(0, 10).toString())
+        config.relayUrl?.let { url ->
+            add("--relay")
+            add(url)
+        }
+    }
+
+    fun start(config: Config): ProcessBuilder =
+        ProcessBuilder(buildCommand(config))
+            .redirectErrorStream(true)
+            .directory(File("."))
+}

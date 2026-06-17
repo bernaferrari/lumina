@@ -1,0 +1,833 @@
+package com.luminaflex.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import com.luminaflex.domain.model.ConnectionProfile
+import com.luminaflex.domain.model.HotCornerAction
+import com.luminaflex.domain.model.LuminaConfig
+import com.luminaflex.domain.repository.ConfigRepository
+import com.luminaflex.domain.model.ConnectionStatus
+import com.luminaflex.domain.model.RemotePointerMode
+import com.luminaflex.domain.model.ViewportPreset
+import com.luminaflex.engine.protocol.CollaboratorCursor
+import com.luminaflex.engine.protocol.VideoFrame
+import com.luminaflex.ui.components.HotCornerOverlay
+import com.luminaflex.ui.components.SessionControlsHint
+import com.luminaflex.ui.components.LuminaAmbientBackground
+import com.luminaflex.ui.components.LuminaFileTransferProgress
+import com.luminaflex.ui.components.LuminaGlassMetricsPanel
+import com.luminaflex.ui.components.LuminaLoadingIndicator
+import com.luminaflex.ui.components.LuminaPathChip
+import com.luminaflex.ui.components.LuminaRemoteFinderSheet
+import com.luminaflex.ui.components.LuminaRemoteKeyboardSheet
+import com.luminaflex.ui.components.LuminaSessionFloatingToolbar
+import com.luminaflex.ui.components.LuminaViewportPresetBar
+import com.luminaflex.ui.platform.ObserveSessionPictureInPicture
+import com.luminaflex.ui.platform.FILE_PICKER_UNAVAILABLE
+import com.luminaflex.ui.platform.TrackInteractionSurface
+import com.luminaflex.ui.platform.FILE_STAGING_FAILED
+import com.luminaflex.ui.platform.luminaSafeDrawingPadding
+import com.luminaflex.ui.platform.prefersOnScreenKeyboard
+import com.luminaflex.ui.platform.rememberFilePickerLauncher
+import com.luminaflex.ui.platform.rememberSessionWindowHost
+import com.luminaflex.ui.render.toImageBitmap
+import com.luminaflex.ui.theme.LocalLuminaExpressiveTokens
+import com.luminaflex.ui.theme.LuminaExpressiveMotion
+import com.luminaflex.ui.viewmodel.SessionViewModel
+import com.luminaflex.ui.viewmodel.connectivityPathLabel
+import org.koin.compose.koinInject
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun SessionScreen(
+    hostId: String,
+    onDisconnect: () -> Unit,
+    viewModel: SessionViewModel = koinInject(),
+) {
+    val state by viewModel.container.stateFlow.collectAsState()
+    val configRepository: ConfigRepository = koinInject()
+    val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
+    TrackInteractionSurface(
+        surface = "screen.session",
+        attrs = mapOf("host_id" to hostId),
+    )
+    if (state.keyboardSheetVisible) {
+        TrackInteractionSurface(surface = "sheet.remote_keyboard")
+    }
+    if (state.finderVisible) {
+        TrackInteractionSurface(surface = "sheet.remote_finder")
+    }
+    if (state.viewportPresetBarVisible) {
+        TrackInteractionSurface(surface = "bar.viewport_presets")
+    }
+    val windowHost = rememberSessionWindowHost()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val spatialSpec = LuminaExpressiveMotion.defaultSpatialSpec<IntOffset>()
+    val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
+    val pickFile = rememberFilePickerLauncher { path ->
+        when {
+            path == FILE_PICKER_UNAVAILABLE -> viewModel.notifyFilePickerUnavailable()
+            path == FILE_STAGING_FAILED -> viewModel.notifyFileStagingFailed()
+            path.isNotBlank() -> viewModel.uploadFile(path)
+        }
+    }
+    val pickFileForFinder = rememberFilePickerLauncher { path ->
+        when {
+            path == FILE_PICKER_UNAVAILABLE -> viewModel.notifyFilePickerUnavailable()
+            path == FILE_STAGING_FAILED -> viewModel.notifyFileStagingFailed()
+            path.isNotBlank() -> viewModel.uploadToRemoteFinderDirectory(path)
+        }
+    }
+
+    ObserveSessionPictureInPicture(
+        active = state.connectionStatus == ConnectionStatus.CONNECTED,
+    )
+
+    DisposableEffect(hostId) {
+        onDispose { viewModel.disconnect() }
+    }
+
+    LaunchedEffect(state.viewportPreset) {
+        windowHost.applyPreset(state.viewportPreset)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { windowHost.resetToDefault() }
+    }
+
+    LuminaRemoteKeyboardSheet(
+        visible = state.keyboardSheetVisible,
+        onDismiss = { viewModel.closeKeyboardSheet() },
+        onSendText = { text, mode -> viewModel.sendRemoteText(text, mode) },
+        onReadClipboard = {
+            when (val content = com.luminaflex.ui.platform.readClipboardContent()) {
+                is com.luminaflex.ui.platform.ClipboardContent.Text -> content.value
+                else -> null
+            }
+        },
+    )
+
+    LuminaRemoteFinderSheet(
+        visible = state.finderVisible,
+        loading = state.finderLoading,
+        listing = state.finderListing,
+        onDismiss = { viewModel.closeRemoteFinder() },
+        onRefresh = { viewModel.refreshRemoteFinder() },
+        onNavigateUp = { viewModel.remoteFinderNavigateUp() },
+        onOpenPath = { viewModel.openRemoteFinderPath(it) },
+        onDownloadFile = { viewModel.downloadRemoteFinderFile(it) },
+        onUploadHere = pickFileForFinder,
+    )
+
+    LaunchedEffect(hostId) {
+        viewModel.connect(
+            hostId = hostId,
+            profile = ConnectionProfile(
+                id = "default",
+                name = "Default",
+                hostId = hostId,
+            ),
+        )
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.container.sideEffectFlow.collect { effect ->
+            when (effect) {
+                is com.luminaflex.ui.viewmodel.SessionSideEffect.Disconnected -> onDisconnect()
+                is com.luminaflex.ui.viewmodel.SessionSideEffect.ShowToast -> {
+                    snackbarHostState.showSnackbar(effect.message)
+                }
+            }
+        }
+    }
+
+    val sessionTitle = state.hostDisplayName.ifBlank { hostId }
+    val pathLabel = state.connectionPath?.let { connectivityPathLabel(it) }
+    var showControlsHint by rememberSaveable { mutableStateOf(true) }
+
+    LuminaAmbientBackground {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0f),
+        ) { padding ->
+            HotCornerOverlay(
+                enabled = config.features.hotCorners,
+                onAction = { action ->
+                    when (action) {
+                        HotCornerAction.TOGGLE_TOOLBAR -> viewModel.toggleToolbar()
+                        HotCornerAction.TOGGLE_CURTAIN -> viewModel.toggleCurtainMode()
+                        HotCornerAction.TOGGLE_WATCH_ONLY -> viewModel.toggleWatchOnlyMode()
+                        HotCornerAction.DISCONNECT -> viewModel.disconnect()
+                    }
+                },
+            ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) {
+                val remoteInputEnabled = state.connectionStatus == ConnectionStatus.CONNECTED &&
+                    !state.watchOnlyMode
+
+                RemoteDesktopCanvas(
+                    frame = state.latestFrame,
+                    viewportPreset = state.viewportPreset,
+                    smoothScaling = state.smoothScaling,
+                    collaboratorCursors = state.collaboratorCursors.values.toList(),
+                    connectionStatus = state.connectionStatus,
+                    remoteInputEnabled = remoteInputEnabled,
+                    pointerMode = state.pointerMode,
+                    trackpadCursorX = state.trackpadCursorX,
+                    trackpadCursorY = state.trackpadCursorY,
+                    collaborationPointerEnabled = state.collaborationEnabled &&
+                        state.connectionStatus == ConnectionStatus.CONNECTED,
+                    onPointerMove = { x, y, active -> viewModel.reportCursor(x, y, active) },
+                    onAbsoluteTap = { x, y -> viewModel.sendAbsoluteTap(x, y) },
+                    onAbsoluteMove = { x, y -> viewModel.sendAbsoluteMove(x, y) },
+                    onAbsoluteDragStart = { x, y -> viewModel.sendAbsoluteDragStart(x, y) },
+                    onAbsoluteDragEnd = { viewModel.sendAbsoluteDragEnd() },
+                    onTrackpadTap = { viewModel.sendTrackpadTap() },
+                    onTrackpadDrag = { dx, dy, w, h ->
+                        viewModel.sendTrackpadDrag(dx, dy, w, h)
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .luminaSafeDrawingPadding()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SessionHeaderBar(
+                        title = sessionTitle,
+                        pathLabel = pathLabel,
+                        connectionStatus = state.connectionStatus,
+                        onBack = { viewModel.disconnect() },
+                        onToggleToolbar = { viewModel.toggleToolbar() },
+                        toolbarVisible = state.toolbarVisible,
+                    )
+
+                    if (showControlsHint && state.connectionStatus == ConnectionStatus.CONNECTED) {
+                        SessionControlsHint(
+                            hotCornersEnabled = config.features.hotCorners,
+                            onDismiss = { showControlsHint = false },
+                        )
+                    }
+
+                    if ((state.watchOnlyMode || state.curtainMode) &&
+                        state.connectionStatus == ConnectionStatus.CONNECTED
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (state.watchOnlyMode) {
+                                LuminaPathChip(label = "Watch only", highlighted = true)
+                            }
+                            if (state.curtainMode) {
+                                LuminaPathChip(label = "Privacy on", highlighted = true)
+                            }
+                        }
+                    }
+
+                    LuminaGlassMetricsPanel(
+                        latencyMs = state.metrics.latencyMs.roundToInt(),
+                        fps = state.metrics.fps.roundToInt(),
+                        bitrateKbps = state.metrics.bitrateKbps.roundToInt(),
+                        statusLabel = sessionStatusLabel(state.connectionStatus),
+                        statusActive = state.connectionStatus == ConnectionStatus.CONNECTED,
+                        detailLines = buildList {
+                            add("Quality · ${state.streamQualityLabel}")
+                            if (!state.viewportPreset.isFull) {
+                                add("Window size · ${state.viewportPreset.label}")
+                            }
+                            state.displays.find { it.index == state.selectedDisplayIndex }?.name?.let {
+                                add("Showing · $it")
+                            }
+                            if (state.clipboardSyncActive) add("Clipboard · syncing")
+                            state.clipboardPreview?.let { add("Remote · ${it.take(40)}") }
+                            state.fileTransferStatus?.let { add("Sending · $it") }
+                            if (state.watchOnlyMode) {
+                                add("Input · watch only")
+                            } else {
+                                add("Pointer · ${state.pointerMode.label}")
+                            }
+                        },
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .luminaSafeDrawingPadding()
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    LuminaViewportPresetBar(
+                        presets = state.availableViewportPresets,
+                        selected = state.viewportPreset,
+                        visible = state.viewportPresetBarVisible,
+                        onSelect = viewModel::selectViewportPreset,
+                        onCycle = viewModel::cycleViewportPreset,
+                    )
+
+                    state.fileTransferProgress?.let { transfer ->
+                        val fraction = if (transfer.totalBytes > 0) {
+                            transfer.bytesTransferred.toFloat() / transfer.totalBytes.toFloat()
+                        } else {
+                            0f
+                        }
+                        LuminaFileTransferProgress(
+                            label = state.fileTransferStatus ?: "Sending file…",
+                            progress = { fraction.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(0.92f),
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = state.toolbarVisible,
+                        enter = slideInVertically(spatialSpec) { it / 2 } + fadeIn(effectsSpec),
+                        exit = slideOutVertically(spatialSpec) { it / 2 } + fadeOut(effectsSpec),
+                    ) {
+                        LuminaSessionFloatingToolbar(
+                            onDisconnect = { viewModel.disconnect() },
+                            onToggleCurtain = { viewModel.toggleCurtainMode() },
+                            onCycleDisplay = { viewModel.cycleDisplay() },
+                            onToggleViewport = { viewModel.toggleViewportPresetBar() },
+                            onCycleViewport = { viewModel.cycleViewportPreset() },
+                            onClipboard = { viewModel.sendFromClipboard() },
+                            onRemoteFinder = { viewModel.openRemoteFinder() },
+                            onFileTransfer = pickFile,
+                            fileTransferLabel = if (prefersOnScreenKeyboard) "Send photo" else "Send file",
+                            clipboardLabel = if (prefersOnScreenKeyboard) "Paste photo" else "Paste now",
+                            onToggleCollab = { viewModel.toggleCollaboration() },
+                            onToggleAudio = { viewModel.toggleAudio() },
+                            onToggleWatchOnly = { viewModel.toggleWatchOnlyMode() },
+                            onTogglePointerMode = { viewModel.togglePointerMode() },
+                            pointerMode = state.pointerMode,
+                            collaborationEnabled = state.collaborationEnabled,
+                            audioEnabled = state.audioEnabled,
+                            curtainEnabled = state.curtainMode,
+                            watchOnlyMode = state.watchOnlyMode,
+                            viewportBarVisible = state.viewportPresetBarVisible,
+                            keyboardVisible = state.keyboardSheetVisible,
+                            onToggleKeyboard = if (prefersOnScreenKeyboard && !state.watchOnlyMode) {
+                                { viewModel.toggleKeyboardSheet() }
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = state.connectionStatus == ConnectionStatus.ERROR,
+                    enter = fadeIn(effectsSpec),
+                    exit = fadeOut(effectsSpec),
+                    modifier = Modifier.align(Alignment.Center),
+                ) {
+                    SessionErrorOverlay(
+                        message = state.errorMessage ?: "Something went wrong",
+                        onRetry = { viewModel.retryConnect() },
+                        onLeave = { viewModel.disconnect() },
+                    )
+                }
+            }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionHeaderBar(
+    title: String,
+    pathLabel: String?,
+    connectionStatus: ConnectionStatus,
+    onBack: () -> Unit,
+    onToggleToolbar: () -> Unit,
+    toolbarVisible: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+        tonalElevation = 3.dp,
+        shadowElevation = 4.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Leave session",
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = when (connectionStatus) {
+                        ConnectionStatus.CONNECTED -> "Connected — tap ≡ for controls"
+                        ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> "Connecting…"
+                        ConnectionStatus.RECONNECTING -> "Reconnecting…"
+                        ConnectionStatus.ERROR -> "Connection problem"
+                        ConnectionStatus.DISCONNECTED -> "Not connected"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            pathLabel?.let { label ->
+                LuminaPathChip(
+                    label = label,
+                    highlighted = true,
+                    modifier = Modifier.padding(end = 4.dp),
+                )
+            }
+            IconButton(onClick = onToggleToolbar) {
+                Icon(
+                    imageVector = if (toolbarVisible) Icons.Rounded.Close else Icons.Rounded.Menu,
+                    contentDescription = if (toolbarVisible) "Hide controls" else "Show controls",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionErrorOverlay(
+    message: String,
+    onRetry: () -> Unit,
+    onLeave: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .padding(24.dp)
+            .fillMaxWidth(0.9f),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 8.dp,
+        shadowElevation = 16.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                text = "Couldn't connect",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FilledTonalButton(onClick = onLeave) {
+                    Text("Go back")
+                }
+                Button(onClick = onRetry) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Try again")
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Try again")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemoteDesktopCanvas(
+    frame: VideoFrame?,
+    viewportPreset: ViewportPreset,
+    smoothScaling: Boolean = true,
+    collaboratorCursors: List<CollaboratorCursor> = emptyList(),
+    connectionStatus: ConnectionStatus,
+    remoteInputEnabled: Boolean = false,
+    pointerMode: RemotePointerMode = RemotePointerMode.TRACKPAD,
+    trackpadCursorX: Float = 0.5f,
+    trackpadCursorY: Float = 0.5f,
+    collaborationPointerEnabled: Boolean = false,
+    onPointerMove: (Float, Float, Boolean) -> Unit = { _, _, _ -> },
+    onAbsoluteTap: (Float, Float) -> Unit = { _, _ -> },
+    onAbsoluteMove: (Float, Float) -> Unit = { _, _ -> },
+    onAbsoluteDragStart: (Float, Float) -> Unit = { _, _ -> },
+    onAbsoluteDragEnd: () -> Unit = {},
+    onTrackpadTap: () -> Unit = {},
+    onTrackpadDrag: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
+    modifier: Modifier = Modifier,
+) {
+    val imageBitmap = remember(frame?.timestampUs, frame?.width, frame?.height) {
+        frame?.toImageBitmap()
+    }
+    val phoneFrame = !viewportPreset.isFull
+    val tokens = LocalLuminaExpressiveTokens.current
+
+    Box(
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerLowest),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (imageBitmap != null && frame != null) {
+            val streamModifier = if (phoneFrame) {
+                Modifier
+                    .width(viewportPreset.widthDp.dp)
+                    .height(viewportPreset.heightDp.dp)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(frame.width.toFloat() / frame.height.toFloat().coerceAtLeast(1f))
+            }
+
+            if (phoneFrame) {
+                Surface(
+                    modifier = streamModifier,
+                    shape = RoundedCornerShape(32.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(2.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 12.dp,
+                    tonalElevation = 2.dp,
+                ) {
+                    VideoFrameCanvas(
+                        bitmap = imageBitmap,
+                        frameWidth = frame.width,
+                        frameHeight = frame.height,
+                        smoothScaling = smoothScaling,
+                        collaboratorCursors = collaboratorCursors,
+                        remoteInputEnabled = remoteInputEnabled,
+                        pointerMode = pointerMode,
+                        trackpadCursorX = trackpadCursorX,
+                        trackpadCursorY = trackpadCursorY,
+                        collaborationPointerEnabled = collaborationPointerEnabled,
+                        cursorColor = tokens.gradientPrimary,
+                        trackpadCursorColor = MaterialTheme.colorScheme.secondary,
+                        onPointerMove = onPointerMove,
+                        onAbsoluteTap = onAbsoluteTap,
+                        onAbsoluteMove = onAbsoluteMove,
+                        onAbsoluteDragStart = onAbsoluteDragStart,
+                        onAbsoluteDragEnd = onAbsoluteDragEnd,
+                        onTrackpadTap = onTrackpadTap,
+                        onTrackpadDrag = onTrackpadDrag,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            } else {
+                VideoFrameCanvas(
+                    bitmap = imageBitmap,
+                    frameWidth = frame.width,
+                    frameHeight = frame.height,
+                    smoothScaling = smoothScaling,
+                    collaboratorCursors = collaboratorCursors,
+                    remoteInputEnabled = remoteInputEnabled,
+                    pointerMode = pointerMode,
+                    trackpadCursorX = trackpadCursorX,
+                    trackpadCursorY = trackpadCursorY,
+                    collaborationPointerEnabled = collaborationPointerEnabled,
+                    cursorColor = tokens.gradientPrimary,
+                    trackpadCursorColor = MaterialTheme.colorScheme.secondary,
+                    onPointerMove = onPointerMove,
+                    onAbsoluteTap = onAbsoluteTap,
+                    onAbsoluteMove = onAbsoluteMove,
+                    onAbsoluteDragStart = onAbsoluteDragStart,
+                    onAbsoluteDragEnd = onAbsoluteDragEnd,
+                    onTrackpadTap = onTrackpadTap,
+                    onTrackpadDrag = onTrackpadDrag,
+                    modifier = streamModifier,
+                )
+            }
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                LuminaLoadingIndicator(
+                    size = 48.dp,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                    text = connectingMessage(connectionStatus, frame != null),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Controls appear at the bottom once you're in",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoFrameCanvas(
+    bitmap: ImageBitmap,
+    frameWidth: Int,
+    frameHeight: Int,
+    smoothScaling: Boolean = true,
+    collaboratorCursors: List<CollaboratorCursor> = emptyList(),
+    remoteInputEnabled: Boolean,
+    pointerMode: RemotePointerMode,
+    trackpadCursorX: Float,
+    trackpadCursorY: Float,
+    collaborationPointerEnabled: Boolean,
+    cursorColor: androidx.compose.ui.graphics.Color,
+    trackpadCursorColor: androidx.compose.ui.graphics.Color,
+    onPointerMove: (Float, Float, Boolean) -> Unit = { _, _, _ -> },
+    onAbsoluteTap: (Float, Float) -> Unit = { _, _ -> },
+    onAbsoluteMove: (Float, Float) -> Unit = { _, _ -> },
+    onAbsoluteDragStart: (Float, Float) -> Unit = { _, _ -> },
+    onAbsoluteDragEnd: () -> Unit = {},
+    onTrackpadTap: () -> Unit = {},
+    onTrackpadDrag: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
+    modifier: Modifier = Modifier,
+) {
+    Canvas(
+        modifier = modifier.pointerInput(
+            frameWidth,
+            frameHeight,
+            remoteInputEnabled,
+            collaborationPointerEnabled,
+            pointerMode,
+        ) {
+            if (!remoteInputEnabled && !collaborationPointerEnabled) return@pointerInput
+
+            val canvasSize = { androidx.compose.ui.geometry.Size(size.width.toFloat(), size.height.toFloat()) }
+            val canvasWidth = size.width.toFloat()
+            val canvasHeight = size.height.toFloat()
+
+            when {
+                remoteInputEnabled && pointerMode == RemotePointerMode.ABSOLUTE -> {
+                    detectTapGestures { offset ->
+                        val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
+                        onAbsoluteTap(x, y)
+                    }
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
+                            if (collaborationPointerEnabled) onPointerMove(x, y, true)
+                            onAbsoluteDragStart(x, y)
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            val (x, y) = mapToFrame(
+                                change.position.x,
+                                change.position.y,
+                                canvasSize(),
+                                frameWidth,
+                                frameHeight,
+                            )
+                            if (collaborationPointerEnabled) onPointerMove(x, y, true)
+                            onAbsoluteMove(x, y)
+                        },
+                        onDragEnd = {
+                            onAbsoluteDragEnd()
+                            if (collaborationPointerEnabled) onPointerMove(0f, 0f, false)
+                        },
+                    )
+                }
+                remoteInputEnabled && pointerMode == RemotePointerMode.TRACKPAD -> {
+                    detectTapGestures(
+                        onTap = { onTrackpadTap() },
+                    )
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
+                            if (collaborationPointerEnabled) onPointerMove(x, y, true)
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            onTrackpadDrag(dragAmount.x, dragAmount.y, canvasWidth, canvasHeight)
+                            if (collaborationPointerEnabled) {
+                                val (x, y) = mapToFrame(
+                                    change.position.x,
+                                    change.position.y,
+                                    canvasSize(),
+                                    frameWidth,
+                                    frameHeight,
+                                )
+                                onPointerMove(x, y, true)
+                            }
+                        },
+                        onDragEnd = {
+                            if (collaborationPointerEnabled) onPointerMove(0f, 0f, false)
+                        },
+                    )
+                }
+                collaborationPointerEnabled -> {
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
+                            onPointerMove(x, y, true)
+                        },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            val (x, y) = mapToFrame(
+                                change.position.x,
+                                change.position.y,
+                                canvasSize(),
+                                frameWidth,
+                                frameHeight,
+                            )
+                            onPointerMove(x, y, true)
+                        },
+                        onDragEnd = { onPointerMove(0f, 0f, false) },
+                    )
+                }
+            }
+        },
+    ) {
+        val scale = minOf(size.width / frameWidth, size.height / frameHeight)
+        val drawWidth = frameWidth * scale
+        val drawHeight = frameHeight * scale
+        val offsetX = (size.width - drawWidth) / 2f
+        val offsetY = (size.height - drawHeight) / 2f
+        drawImage(
+            image = bitmap,
+            dstOffset = IntOffset(offsetX.roundToInt(), offsetY.roundToInt()),
+            dstSize = IntSize(drawWidth.roundToInt(), drawHeight.roundToInt()),
+            filterQuality = if (smoothScaling) FilterQuality.High else FilterQuality.None,
+        )
+        if (remoteInputEnabled && pointerMode == RemotePointerMode.TRACKPAD) {
+            val cx = offsetX + trackpadCursorX * drawWidth
+            val cy = offsetY + trackpadCursorY * drawHeight
+            drawCircle(
+                color = trackpadCursorColor.copy(alpha = 0.35f),
+                radius = 16f,
+                center = androidx.compose.ui.geometry.Offset(cx, cy),
+            )
+            drawCircle(
+                color = trackpadCursorColor,
+                radius = 8f,
+                center = androidx.compose.ui.geometry.Offset(cx, cy),
+            )
+            drawCircle(
+                color = androidx.compose.ui.graphics.Color.White,
+                radius = 3f,
+                center = androidx.compose.ui.geometry.Offset(cx, cy),
+            )
+        }
+        collaboratorCursors.filter { it.active }.forEach { cursor ->
+            val cx = offsetX + cursor.x * drawWidth
+            val cy = offsetY + cursor.y * drawHeight
+            drawCircle(
+                color = cursorColor,
+                radius = 9f,
+                center = androidx.compose.ui.geometry.Offset(cx, cy),
+            )
+            drawCircle(
+                color = androidx.compose.ui.graphics.Color.White,
+                radius = 3f,
+                center = androidx.compose.ui.geometry.Offset(cx, cy),
+            )
+        }
+    }
+}
+
+private fun mapToFrame(
+    x: Float,
+    y: Float,
+    canvasSize: androidx.compose.ui.geometry.Size,
+    frameWidth: Int,
+    frameHeight: Int,
+): Pair<Float, Float> {
+    val scale = minOf(canvasSize.width / frameWidth, canvasSize.height / frameHeight)
+    val drawWidth = frameWidth * scale
+    val drawHeight = frameHeight * scale
+    val offsetX = (canvasSize.width - drawWidth) / 2f
+    val offsetY = (canvasSize.height - drawHeight) / 2f
+    val normalizedX = ((x - offsetX) / drawWidth).coerceIn(0f, 1f)
+    val normalizedY = ((y - offsetY) / drawHeight).coerceIn(0f, 1f)
+    return normalizedX to normalizedY
+}
+
+private fun sessionStatusLabel(status: ConnectionStatus): String = when (status) {
+    ConnectionStatus.CONNECTED -> "Connected"
+    ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> "Connecting…"
+    ConnectionStatus.RECONNECTING -> "Reconnecting…"
+    ConnectionStatus.ERROR -> "Couldn't connect"
+    ConnectionStatus.DISCONNECTED -> "Not connected"
+}
+
+private fun connectingMessage(status: ConnectionStatus, decoding: Boolean): String = when {
+    decoding -> "Almost there — loading the screen…"
+    status == ConnectionStatus.RECONNECTING -> "Connection dropped — trying again…"
+    status == ConnectionStatus.ERROR -> "Check that the other device is awake and on the same network."
+    else -> "Setting up a secure connection…"
+}

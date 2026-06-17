@@ -1,0 +1,143 @@
+package com.luminaflex.connectivity.resolver
+
+import com.luminaflex.connectivity.registry.HostRegistry
+import com.luminaflex.connectivity.relay.RelayDeviceRegistry
+import com.luminaflex.connectivity.relay.isRelayDeviceId
+import com.luminaflex.connectivity.tailscale.TailscaleProbe
+import com.luminaflex.connectivity.util.formatHostPort
+import com.luminaflex.connectivity.util.parseHostPort
+import com.luminaflex.connectivity.util.parsePreconnectEntry
+import com.luminaflex.connectivity.wireguard.WireGuardProbe
+import com.luminaflex.domain.connectivity.HostEndpointResolver
+import com.luminaflex.domain.model.ConnectionProfile
+import com.luminaflex.domain.model.ConnectivityPath
+import com.luminaflex.domain.model.ResolvedEndpoint
+import com.luminaflex.domain.repository.ConfigRepository
+
+import org.koin.core.annotation.Singleton
+
+@Singleton(binds = [HostEndpointResolver::class])
+class DefaultHostEndpointResolver(
+    private val configRepository: ConfigRepository,
+    private val hostRegistry: HostRegistry,
+    private val relayDeviceRegistry: RelayDeviceRegistry,
+    private val tailscaleProbe: TailscaleProbe,
+    private val wireguardProbe: WireGuardProbe,
+) : HostEndpointResolver {
+
+    override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> =
+        runCatching { resolveInternal(hostId, profile) }
+
+    private suspend fun resolveInternal(hostId: String, profile: ConnectionProfile): ResolvedEndpoint {
+        val config = configRepository.getConfig()
+        val connectivity = config.connectivity
+        val defaultPort = connectivity.defaultQuicPort
+        val relayUrl = profile.relayUrl ?: connectivity.relayUrl
+
+        if (isRelayDeviceId(hostId) && relayUrl != null) {
+            val password = config.viewer.relayConnectPassword
+                ?: connectivity.relayDevicePassword?.takeIf { hostId == connectivity.relayDeviceId }
+            require(!password.isNullOrBlank()) {
+                "Relay device password required for $hostId"
+            }
+            val connection = relayDeviceRegistry.connectToDevice(
+                relayUrl = relayUrl,
+                deviceId = hostId,
+                password = password,
+            )
+            return ResolvedEndpoint(
+                hostAddress = null,
+                relayEndpoint = connection.relayEndpoint,
+                path = ConnectivityPath.RELAY,
+            )
+        }
+
+        hostRegistry.get(hostId)?.let { registered ->
+            return ResolvedEndpoint(
+                hostAddress = formatHostPort(registered.address, registered.port),
+                path = registered.path,
+            )
+        }
+
+        hostRegistry.findByName(hostId)?.let { registered ->
+            return ResolvedEndpoint(
+                hostAddress = formatHostPort(registered.address, registered.port),
+                path = registered.path,
+            )
+        }
+
+        connectivity.preconnectHosts
+            .mapNotNull { parsePreconnectEntry(it, defaultPort) }
+            .firstOrNull { it.id == hostId || it.displayName.equals(hostId, ignoreCase = true) }
+            ?.let { entry ->
+                return ResolvedEndpoint(
+                    hostAddress = formatHostPort(entry.host, entry.port),
+                    path = ConnectivityPath.PRECONNECT,
+                )
+            }
+
+        val tailscaleWanted = connectivity.tailscaleEnabled || profile.tailscaleEnabled
+        if (tailscaleWanted) {
+            tailscaleProbe.resolvePeer(hostId)?.let { ip ->
+                return ResolvedEndpoint(
+                    hostAddress = formatHostPort(ip, defaultPort),
+                    path = ConnectivityPath.TAILSCALE,
+                )
+            }
+        }
+
+        if (connectivity.wireguardEnabled) {
+            wireguardProbe.resolvePeer(hostId, config = null)?.let { ip ->
+                return ResolvedEndpoint(
+                    hostAddress = formatHostPort(ip, defaultPort),
+                    path = ConnectivityPath.WIREGUARD,
+                )
+            }
+        }
+
+        parseHostPort(hostId, defaultPort)?.let { hostPort ->
+            return ResolvedEndpoint(
+                hostAddress = formatHostPort(hostPort.host, hostPort.port),
+                path = ConnectivityPath.DIRECT_P2P,
+            )
+        }
+
+        if (hostId in LOCAL_HOST_IDS) {
+            val manual = config.viewer.hostAddress
+            parseHostPort(manual, defaultPort)?.let { hostPort ->
+                return ResolvedEndpoint(
+                    hostAddress = formatHostPort(hostPort.host, hostPort.port),
+                    path = ConnectivityPath.MANUAL,
+                )
+            }
+        }
+
+        if (relayUrl != null && connectivity.relayFallback && !connectivity.directP2P) {
+            return ResolvedEndpoint(
+                hostAddress = null,
+                relayEndpoint = relayUrl,
+                path = ConnectivityPath.RELAY,
+            )
+        }
+
+        if (relayUrl != null && connectivity.relayFallback && tailscaleWanted) {
+            val tailscale = tailscaleProbe.status()
+            if (!tailscale.available || tailscale.peers.none { it.hostName.equals(hostId, ignoreCase = true) }) {
+                return ResolvedEndpoint(
+                    hostAddress = formatHostPort(hostId, defaultPort),
+                    relayEndpoint = relayUrl,
+                    path = ConnectivityPath.RELAY,
+                )
+            }
+        }
+
+        return ResolvedEndpoint(
+            hostAddress = formatHostPort(hostId, defaultPort),
+            path = ConnectivityPath.DIRECT_P2P,
+        )
+    }
+
+    companion object {
+        private val LOCAL_HOST_IDS = setOf("local", "default", "manual", "localhost")
+    }
+}

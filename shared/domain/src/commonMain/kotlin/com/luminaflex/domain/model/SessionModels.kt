@@ -1,0 +1,139 @@
+package com.luminaflex.domain.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class TransportType {
+    QUIC,
+    WEBRTC,
+    WEBTRANSPORT,
+    VNC,
+    RDP,
+    RELAY,
+}
+
+@Serializable
+enum class VideoCodec {
+    AV1,
+    VP9,
+    H265,
+    H264,
+}
+
+@Serializable
+enum class AudioCodec {
+    OPUS,
+    AAC,
+}
+
+@Serializable
+enum class SessionRole {
+    VIEWER,
+    HOST,
+    COLLABORATOR,
+}
+
+@Serializable
+enum class ConnectionStatus {
+    DISCONNECTED,
+    CONNECTING,
+    NEGOTIATING,
+    CONNECTED,
+    RECONNECTING,
+    ERROR,
+}
+
+@Serializable
+data class Capability(
+    val transport: TransportType = TransportType.QUIC,
+    val videoCodec: VideoCodec = VideoCodec.AV1,
+    val audioCodec: AudioCodec = AudioCodec.OPUS,
+    val bidirectionalAudio: Boolean = true,
+    val bidirectionalVideo: Boolean = false,
+    val fileTransfer: Boolean = true,
+    val clipboardFiles: Boolean = true,
+    val collaboration: Boolean = false,
+    val recording: Boolean = false,
+    val printing: Boolean = false,
+    val maxFps: Int = 120,
+    val maxResolution: Resolution = Resolution.UHD_4K,
+    val targetBitrateKbps: Int = 12_000,
+    val colorSpace: ColorSpace = ColorSpace.SRGB,
+    val e2ee: Boolean = true,
+)
+
+@Serializable
+data class Resolution(val width: Int, val height: Int) {
+    companion object {
+        val HD_1080P = Resolution(1920, 1080)
+        val UHD_4K = Resolution(3840, 2160)
+        val UHD_5K = Resolution(5120, 2880)
+    }
+}
+
+@Serializable
+data class RemoteDisplay(
+    val index: Int,
+    val width: Int,
+    val height: Int,
+    val name: String,
+    val primary: Boolean = false,
+)
+
+@Serializable
+data class NegotiatedSession(
+    val sessionId: String,
+    val role: SessionRole,
+    val hostCapabilities: Capability,
+    val clientCapabilities: Capability,
+    val agreed: Capability,
+    val relayEndpoint: String? = null,
+    val hostAddress: String? = null,
+    val certPath: String? = null,
+    val connectionPath: ConnectivityPath? = null,
+)
+
+@Serializable
+data class ConnectionProfile(
+    val id: String,
+    val name: String,
+    val hostId: String,
+    val preferredTransport: TransportType = TransportType.QUIC,
+    val preferredCodec: VideoCodec = VideoCodec.AV1,
+    val relayUrl: String? = null,
+    val directP2P: Boolean = true,
+    val tailscaleEnabled: Boolean = false,
+)
+
+@Serializable
+data class StreamMetrics(
+    val latencyMs: Double = 0.0,
+    val fps: Double = 0.0,
+    val bitrateKbps: Double = 0.0,
+    val packetLoss: Double = 0.0,
+    val jitterMs: Double = 0.0,
+    val resolution: Resolution = Resolution.HD_1080P,
+)
+
+@Serializable
+data class RemoteHost(
+    val id: String,
+    val displayName: String,
+    val platform: Platform,
+    val online: Boolean = false,
+    val lastSeen: String? = null,
+    val capabilities: Capability = Capability(),
+    val address: String? = null,
+    val port: Int = 4433,
+    val path: ConnectivityPath = ConnectivityPath.MDNS,
+)
+
+@Serializable
+enum class Platform {
+    ANDROID,
+    IOS,
+    WINDOWS,
+    MACOS,
+    LINUX,
+    WEB,
+}

@@ -1,0 +1,150 @@
+package com.luminaflex.connectivity
+
+import com.luminaflex.connectivity.discovery.MdnsDiscovery
+import com.luminaflex.connectivity.registry.HostRegistry
+import com.luminaflex.connectivity.registry.RegisteredHost
+import com.luminaflex.connectivity.platform.platformSupportsMdnsDiscovery
+import com.luminaflex.connectivity.relay.RelayClient
+import com.luminaflex.connectivity.tailscale.TailscaleProbe
+import com.luminaflex.connectivity.util.formatHostPort
+import com.luminaflex.connectivity.util.parsePreconnectEntry
+import com.luminaflex.domain.model.ConnectivityPath
+import com.luminaflex.domain.model.Platform
+import com.luminaflex.domain.model.RemoteHost
+import com.luminaflex.domain.repository.ConfigRepository
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.koin.core.annotation.Singleton
+
+@Singleton(binds = [ConnectivityManager::class])
+class DefaultConnectivityManager(
+    private val configRepository: ConfigRepository,
+    private val mdns: MdnsDiscovery,
+    private val relay: RelayClient,
+    private val hostRegistry: HostRegistry,
+    private val tailscaleProbe: TailscaleProbe,
+) : ConnectivityManager {
+
+    private val _state = MutableStateFlow(ConnectionState())
+    override fun observeConnectionState(): Flow<ConnectionState> = _state.asStateFlow()
+
+    override suspend fun discoverHosts(): List<RemoteHost> {
+        val config = configRepository.getConfig()
+        val connectivity = config.connectivity
+        _state.value = _state.value.copy(mode = ConnectionMode.MDNS_DISCOVERY)
+
+        val discovered = mutableListOf<RegisteredHost>()
+
+        if (connectivity.mdnsDiscovery && platformSupportsMdnsDiscovery) {
+            mdns.discover().forEach { host ->
+                discovered += RegisteredHost(
+                    id = host.id,
+                    displayName = host.name,
+                    address = host.address,
+                    port = host.port,
+                    platform = host.platform,
+                    path = ConnectivityPath.MDNS,
+                )
+            }
+        }
+
+        if (connectivity.tailscaleEnabled) {
+            val tailscale = tailscaleProbe.status()
+            tailscale.peers.filter { it.online }.forEach { peer ->
+                discovered += RegisteredHost(
+                    id = peer.hostName.ifBlank { peer.id },
+                    displayName = peer.hostName.ifBlank { peer.dnsName ?: peer.id },
+                    address = peer.tailscaleIp,
+                    port = connectivity.defaultQuicPort,
+                    platform = Platform.LINUX,
+                    path = ConnectivityPath.TAILSCALE,
+                )
+            }
+        }
+
+        connectivity.preconnectHosts.mapNotNull { parsePreconnectEntry(it, connectivity.defaultQuicPort) }
+            .forEach { entry ->
+                discovered += RegisteredHost(
+                    id = entry.id,
+                    displayName = entry.displayName,
+                    address = entry.host,
+                    port = entry.port,
+                    platform = Platform.LINUX,
+                    path = ConnectivityPath.PRECONNECT,
+                )
+            }
+
+        if (connectivity.preferTailscaleOverLan && connectivity.tailscaleEnabled) {
+            discovered.sortBy { if (it.path == ConnectivityPath.TAILSCALE) 0 else 1 }
+        }
+
+        hostRegistry.upsertAll(discovered.distinctBy { it.id })
+
+        val hosts = hostRegistry.toRemoteHosts()
+        _state.value = _state.value.copy(
+            mode = if (hosts.isEmpty()) ConnectionMode.IDLE else ConnectionMode.MDNS_DISCOVERY,
+            endpoint = hosts.firstOrNull()?.address,
+        )
+        return hosts
+    }
+
+    /**
+     * Resolves the target endpoint for a P2P session. QUIC is opened by [com.luminaflex.engine.protocol.ProtocolEngine]
+     * via Rust — not here.
+     */
+    override suspend fun connectP2P(hostId: String): P2PSession {
+        _state.value = _state.value.copy(mode = ConnectionMode.DIRECT_P2P)
+        val config = configRepository.getConfig()
+        val registered = hostRegistry.get(hostId) ?: hostRegistry.findByName(hostId)
+        val remoteEndpoint = registered?.let { formatHostPort(it.address, it.port) }
+            ?: "$hostId:${config.connectivity.defaultQuicPort}"
+
+        _state.value = _state.value.copy(
+            mode = registered?.path?.toConnectionMode() ?: ConnectionMode.DIRECT_P2P,
+            endpoint = remoteEndpoint,
+        )
+        return P2PSession(
+            sessionId = "p2p_$hostId",
+            localEndpoint = "local",
+            remoteEndpoint = remoteEndpoint,
+        )
+    }
+
+    override suspend fun connectViaRelay(hostId: String, relayUrl: String): RelaySession {
+        _state.value = _state.value.copy(mode = ConnectionMode.RELAY)
+        val session = relay.connect(hostId, relayUrl)
+        _state.value = _state.value.copy(endpoint = relayUrl)
+        return session
+    }
+
+    override suspend fun enableTailscale(): Result<Unit> = runCatching {
+        val tailscale = tailscaleProbe.status()
+        check(tailscale.available) { "Tailscale is not running on this device" }
+        _state.value = _state.value.copy(
+            mode = ConnectionMode.TAILSCALE,
+            endpoint = tailscale.localIp,
+        )
+        configRepository.updateConfig { config ->
+            config.copy(connectivity = config.connectivity.copy(tailscaleEnabled = true))
+        }
+    }
+
+    override suspend fun enableWireGuard(config: String): Result<Unit> = runCatching {
+        _state.value = _state.value.copy(mode = ConnectionMode.WIREGUARD)
+        configRepository.updateConfig { current ->
+            current.copy(connectivity = current.connectivity.copy(wireguardEnabled = true))
+        }
+    }
+
+    private fun ConnectivityPath.toConnectionMode(): ConnectionMode = when (this) {
+        ConnectivityPath.MDNS -> ConnectionMode.MDNS_DISCOVERY
+        ConnectivityPath.TAILSCALE -> ConnectionMode.TAILSCALE
+        ConnectivityPath.WIREGUARD -> ConnectionMode.WIREGUARD
+        ConnectivityPath.RELAY -> ConnectionMode.RELAY
+        ConnectivityPath.PRECONNECT,
+        ConnectivityPath.MANUAL,
+        ConnectivityPath.DIRECT_P2P,
+        -> ConnectionMode.DIRECT_P2P
+    }
+}

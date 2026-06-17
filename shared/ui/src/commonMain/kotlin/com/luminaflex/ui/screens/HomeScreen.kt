@@ -1,0 +1,564 @@
+package com.luminaflex.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import com.luminaflex.ui.security.SetPinDialog
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.dp
+import com.luminaflex.domain.model.RemoteHost
+import com.luminaflex.ui.components.LuminaAmbientBackground
+import com.luminaflex.ui.components.LuminaErrorCard
+import com.luminaflex.ui.components.LuminaExpressiveSurface
+import com.luminaflex.ui.components.LuminaHostPreviewCard
+import com.luminaflex.ui.components.LuminaLoadingIndicator
+import com.luminaflex.ui.components.LuminaContinueDeviceCard
+import com.luminaflex.ui.components.LuminaMoreConnectSection
+import com.luminaflex.ui.components.LuminaQuickStartGuide
+
+import com.luminaflex.ui.platform.HostModeButton
+import com.luminaflex.ui.platform.rememberLuminaSafePadding
+import com.luminaflex.ui.platform.supportsHostMode
+import com.luminaflex.ui.platform.supportsHostNotificationSetting
+import com.luminaflex.ui.preview.HostPreviewStore
+import com.luminaflex.ui.theme.LuminaExpressiveMotion
+import com.luminaflex.ui.viewmodel.HomeState
+import com.luminaflex.ui.viewmodel.HomeViewModel
+import com.luminaflex.ui.viewmodel.connectivityPathLabel
+import com.luminaflex.ui.viewmodel.friendlyPlatformLabel
+import com.luminaflex.ui.platform.TrackInteractionSurface
+import org.koin.compose.koinInject
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun HomeScreen(
+    onHostSelected: (String) -> Unit,
+    homeResumeToken: Int = 0,
+    viewModel: HomeViewModel = koinInject(),
+    previewStore: HostPreviewStore = koinInject(),
+) {
+    val state by viewModel.container.stateFlow.collectAsState()
+    TrackInteractionSurface(surface = "screen.home")
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showSetPinDialog by remember { mutableStateOf(false) }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
+
+    LaunchedEffect(homeResumeToken) {
+        if (homeResumeToken > 0) {
+            viewModel.onReturnedFromSession()
+        }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.container.sideEffectFlow.collect { effect ->
+            when (effect) {
+                is com.luminaflex.ui.viewmodel.HomeSideEffect.NavigateToSession -> onHostSelected(effect.hostId)
+                is com.luminaflex.ui.viewmodel.HomeSideEffect.ShowMessage -> {
+                    snackbarHostState.showSnackbar(effect.message)
+                }
+            }
+        }
+    }
+
+    SettingsSheet(
+        visible = state.settingsVisible,
+        settings = state.settings,
+        showHostNotificationToggle = supportsHostNotificationSetting,
+        onDismiss = { viewModel.closeSettings() },
+        onAutoFindDevicesChanged = viewModel::setAutoFindDevices,
+        onAutoConnectChanged = viewModel::setAutoConnectEnabled,
+        onTailscaleChanged = viewModel::setTailscaleEnabled,
+        onPhoneViewportChanged = viewModel::setPhoneViewportDefault,
+        onHostNotificationChanged = viewModel::setHostLiveNotification,
+        onThemeChanged = viewModel::setTheme,
+        onStreamQualityChanged = viewModel::setStreamQualityPreset,
+        onHighQualityColorChanged = viewModel::setHighQualityColor,
+        onSmoothScalingChanged = viewModel::setSmoothScaling,
+        onFrameRateLockChanged = viewModel::setFrameRateLock,
+        onTargetFpsChanged = viewModel::setTargetFps,
+        onRequirePinChanged = { enabled ->
+            if (enabled && !state.settings.hasPinSet) {
+                showSetPinDialog = true
+            } else {
+                viewModel.setRequirePin(enabled)
+            }
+        },
+        onSetPinRequested = { showSetPinDialog = true },
+        onBiometricUnlockChanged = viewModel::setBiometricUnlock,
+        onAuditLoggingChanged = viewModel::setAuditLogging,
+        onHotCornersChanged = viewModel::setHotCorners,
+        onOnDisconnectActionChanged = viewModel::setOnDisconnectAction,
+        onTrustLastConnectedHost = viewModel::trustLastConnectedHost,
+        onRemoveTrustedHost = viewModel::removeTrustedHost,
+    )
+
+    SetPinDialog(
+        visible = showSetPinDialog,
+        onDismiss = { showSetPinDialog = false },
+        onConfirm = viewModel::setAppPin,
+    )
+
+    LuminaAmbientBackground {
+        Scaffold(
+            modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+            containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0f),
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                LargeTopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                text = "Your devices",
+                                style = MaterialTheme.typography.headlineLarge,
+                            )
+                            Text(
+                                text = state.statusMessage,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { viewModel.openSettings() }) {
+                            Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+                        }
+                    },
+                    scrollBehavior = scrollBehavior,
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0.85f),
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.95f),
+                    ),
+                )
+            },
+            floatingActionButton = {
+                ExtendedFloatingActionButton(
+                    onClick = { viewModel.discoverHosts() },
+                    icon = {
+                        if (state.isDiscovering) {
+                            LuminaLoadingIndicator(
+                                size = 24.dp,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        } else {
+                            Icon(Icons.Rounded.Radar, contentDescription = "Find devices")
+                        }
+                    },
+                    text = { Text(if (state.isDiscovering) "Searching…" else "Find my devices") },
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            },
+        ) { padding ->
+            val safePadding = rememberLuminaSafePadding()
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(safePadding),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                val wideLayout = maxWidth >= 720.dp
+                val contentMaxWidth = if (wideLayout) 840.dp else maxWidth
+
+                if (wideLayout && state.hosts.isNotEmpty() && !state.isAutoConnecting) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        modifier = Modifier
+                            .widthIn(max = contentMaxWidth)
+                            .fillMaxHeight()
+                            .padding(horizontal = 20.dp),
+                        contentPadding = PaddingValues(bottom = 112.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        homeHeaderItems(
+                            state = state,
+                            wideLayout = true,
+                            onDiscover = { viewModel.discoverHosts() },
+                            onRetry = { viewModel.discoverHosts() },
+                            onDismissError = { viewModel.clearError() },
+                            onTailscale = { viewModel.enableTailscale() },
+                            onManualConnect = { viewModel.connectToAddress(it) },
+                            onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
+                            onContinueLastDevice = { viewModel.connectToHost(it) },
+                        )
+
+                        if (state.isDiscovering) {
+                            item(span = { GridItemSpan(2) }) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    LuminaLoadingIndicator(
+                                        size = 40.dp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+
+                        items(state.hosts, key = { it.id }) { host ->
+                            HostPreviewItem(
+                                host = host,
+                                previewStore = previewStore,
+                                onConnect = { viewModel.connectToHost(host.id) },
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .widthIn(max = contentMaxWidth)
+                            .fillMaxHeight()
+                            .padding(horizontal = 20.dp),
+                        contentPadding = PaddingValues(bottom = 112.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        homeHeaderItems(
+                            state = state,
+                            wideLayout = false,
+                            onDiscover = { viewModel.discoverHosts() },
+                            onRetry = { viewModel.discoverHosts() },
+                            onDismissError = { viewModel.clearError() },
+                            onTailscale = { viewModel.enableTailscale() },
+                            onManualConnect = { viewModel.connectToAddress(it) },
+                            onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
+                            onContinueLastDevice = { viewModel.connectToHost(it) },
+                        )
+
+                        if (state.isAutoConnecting) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 24.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        LuminaLoadingIndicator(
+                                            size = 48.dp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Text(
+                                            text = state.statusMessage,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(top = 12.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (state.hosts.isEmpty() && !state.isDiscovering) {
+                            item {
+                                LuminaQuickStartGuide(
+                                    onFindDevices = { viewModel.discoverHosts() },
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                )
+                            }
+                        } else {
+                            item {
+                                Text(
+                                    text = "Nearby",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                                )
+                            }
+
+                            item {
+                                AnimatedVisibility(
+                                    visible = state.isDiscovering,
+                                    enter = fadeIn(effectsSpec),
+                                    exit = fadeOut(effectsSpec),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        LuminaLoadingIndicator(
+                                            size = 40.dp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
+                            }
+
+                            items(state.hosts, key = { it.id }) { host ->
+                                HostPreviewItem(
+                                    host = host,
+                                    previewStore = previewStore,
+                                    onConnect = { viewModel.connectToHost(host.id) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HostPreviewItem(
+    host: RemoteHost,
+    previewStore: HostPreviewStore,
+    onConnect: () -> Unit,
+) {
+    LuminaHostPreviewCard(
+        hostId = host.id,
+        displayName = host.displayName,
+        statusLine = friendlyHostStatus(host),
+        pathLabel = connectivityPathLabel(host.path),
+        platform = host.platform,
+        previewStore = previewStore,
+        onConnect = onConnect,
+    )
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.homeHeaderItems(
+    state: HomeState,
+    wideLayout: Boolean,
+    onDiscover: () -> Unit,
+    onRetry: () -> Unit,
+    onDismissError: () -> Unit,
+    onTailscale: () -> Unit,
+    onManualConnect: (String) -> Unit,
+    onRelayConnect: (String, String) -> Unit,
+    onContinueLastDevice: (String) -> Unit,
+) {
+    if (supportsHostMode) {
+        item {
+            LuminaExpressiveSurface {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Share this screen",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Let someone else connect to this device.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    HostModeButton(modifier = Modifier.padding(top = 8.dp))
+                }
+            }
+        }
+    } else {
+        item {
+            LuminaExpressiveSurface {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Connect to your computers",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "On iPhone you can control Macs and PCs. Sharing this screen is on the way.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+
+    if (!state.isAutoConnecting) {
+        val lastId = state.settings.lastConnectedHostId
+        val lastName = state.settings.lastConnectedHostName
+        if (!lastId.isNullOrBlank() && !lastName.isNullOrBlank()) {
+            item {
+                LuminaContinueDeviceCard(
+                    deviceName = lastName,
+                    onContinue = { onContinueLastDevice(lastId) },
+                )
+            }
+        }
+    }
+
+    if (state.error != null) {
+        item {
+            LuminaErrorCard(
+                message = state.error,
+                onRetry = onRetry,
+                onDismiss = onDismissError,
+            )
+        }
+    }
+
+    if (!state.isAutoConnecting) {
+        item {
+            LuminaMoreConnectSection(
+                expandedByDefault = state.hosts.isEmpty() && !state.isDiscovering,
+                tailscaleActive = state.tailscaleActive,
+                onConnectFromAnywhere = onTailscale,
+                onManualConnect = onManualConnect,
+                showRelay = !state.relayUrl.isNullOrBlank(),
+                relayIsHosting = supportsHostMode,
+                relayDeviceId = state.relayDeviceId,
+                relayDevicePassword = state.relayDevicePassword,
+                onRelayConnect = onRelayConnect,
+            )
+        }
+    }
+
+    if (!state.isAutoConnecting && state.hosts.isNotEmpty()) {
+        item {
+            Text(
+                text = "Nearby",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+            )
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.grid.LazyGridScope.homeHeaderItems(
+    state: HomeState,
+    wideLayout: Boolean,
+    onDiscover: () -> Unit,
+    onRetry: () -> Unit,
+    onDismissError: () -> Unit,
+    onTailscale: () -> Unit,
+    onManualConnect: (String) -> Unit,
+    onRelayConnect: (String, String) -> Unit,
+    onContinueLastDevice: (String) -> Unit,
+) {
+    if (supportsHostMode) {
+        item(span = { GridItemSpan(2) }) {
+            LuminaExpressiveSurface {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Share this screen",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "Let someone else connect to this device.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    HostModeButton(modifier = Modifier.padding(top = 8.dp))
+                }
+            }
+        }
+    } else {
+        item(span = { GridItemSpan(2) }) {
+            LuminaExpressiveSurface {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Connect to your computers",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "On iPhone you can control Macs and PCs. Sharing this screen is on the way.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+
+    if (!state.isAutoConnecting) {
+        val lastId = state.settings.lastConnectedHostId
+        val lastName = state.settings.lastConnectedHostName
+        if (!lastId.isNullOrBlank() && !lastName.isNullOrBlank()) {
+            item(span = { GridItemSpan(2) }) {
+                LuminaContinueDeviceCard(
+                    deviceName = lastName,
+                    onContinue = { onContinueLastDevice(lastId) },
+                )
+            }
+        }
+    }
+
+    if (state.error != null) {
+        item(span = { GridItemSpan(2) }) {
+            LuminaErrorCard(
+                message = state.error,
+                onRetry = onRetry,
+                onDismiss = onDismissError,
+            )
+        }
+    }
+
+    if (!state.isAutoConnecting) {
+        item(span = { GridItemSpan(2) }) {
+            LuminaMoreConnectSection(
+                expandedByDefault = state.hosts.isEmpty() && !state.isDiscovering,
+                tailscaleActive = state.tailscaleActive,
+                onConnectFromAnywhere = onTailscale,
+                onManualConnect = onManualConnect,
+                showRelay = !state.relayUrl.isNullOrBlank(),
+                relayIsHosting = supportsHostMode,
+                relayDeviceId = state.relayDeviceId,
+                relayDevicePassword = state.relayDevicePassword,
+                onRelayConnect = onRelayConnect,
+            )
+        }
+    }
+
+    if (!state.isAutoConnecting && state.hosts.isNotEmpty()) {
+        item(span = { GridItemSpan(2) }) {
+            Text(
+                text = "Nearby",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+            )
+        }
+    }
+}
+
+private fun friendlyHostStatus(host: RemoteHost): String {
+    val platform = friendlyPlatformLabel(host.platform)
+    return if (host.online) "$platform · Available now" else platform
+}

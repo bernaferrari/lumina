@@ -1,0 +1,228 @@
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use clap::Parser;
+use futures_util::{SinkExt, StreamExt};
+use lumina_core::control::{ClipboardPayload, ControlMessage, MSG_CLIPBOARD};
+use lumina_transport::latest::LatestSlot;
+use lumina_transport::quic::{QuicClient, QuicConfig};
+use lumina_transport::tls;
+use serde::Serialize;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Mutex;
+use tokio_tungstenite::accept_async;
+use tokio_tungstenite::tungstenite::Message;
+use tracing::{info, warn};
+use tracing_subscriber::EnvFilter;
+
+#[derive(Parser, Debug)]
+#[command(name = "lumina-web-gateway", about = "Bridge LuminaFlex QUIC hosts to browser WebSockets")]
+struct Args {
+    #[arg(long, default_value = "127.0.0.1:4433")]
+    host: SocketAddr,
+
+    #[arg(long, default_value = "config/host-cert.der")]
+    cert: PathBuf,
+
+    #[arg(long, default_value = "0.0.0.0:8090")]
+    ws_bind: SocketAddr,
+}
+
+#[derive(Serialize)]
+struct GatewayEvent<'a> {
+    #[serde(rename = "type")]
+    event_type: &'a str,
+    #[serde(flatten)]
+    data: serde_json::Value,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::from_default_env().add_directive("lumina=info".parse()?))
+        .init();
+
+    let args = Args::parse();
+    let host_cert = tls::load_certificate(&args.cert)?;
+    let client = Arc::new(QuicClient::with_trusted_cert(
+        QuicConfig {
+            bind_addr: "0.0.0.0:0".parse()?,
+            ..Default::default()
+        },
+        &host_cert,
+    )?);
+
+    let listener = TcpListener::bind(args.ws_bind).await?;
+    info!(
+        "web gateway listening on ws://{} (QUIC host {})",
+        args.ws_bind, args.host
+    );
+
+    loop {
+        let (stream, peer) = listener.accept().await?;
+        let client = Arc::clone(&client);
+        let host = args.host;
+        tokio::spawn(async move {
+            if let Err(error) = handle_client(stream, peer, client, host).await {
+                warn!("web client {peer} ended: {error}");
+            }
+        });
+    }
+}
+
+async fn handle_client(
+    stream: TcpStream,
+    peer: SocketAddr,
+    client: Arc<QuicClient>,
+    host: SocketAddr,
+) -> anyhow::Result<()> {
+    let ws = accept_async(stream).await?;
+    let (sink, mut source) = ws.split();
+    let sink = Arc::new(Mutex::new(sink));
+
+    send_json(
+        &sink,
+        GatewayEvent {
+            event_type: "gateway_ready",
+            data: serde_json::json!({ "host": host.to_string() }),
+        },
+    )
+    .await?;
+
+    info!("browser connected from {peer}, opening QUIC session to {host}");
+    let connection = client.connect(host).await?;
+    let rtt_ms = connection.rtt_ms();
+    let mut video = connection.accept_video_stream().await?;
+    let control = Arc::new(Mutex::new(connection.accept_control_stream().await?));
+
+    send_json(
+        &sink,
+        GatewayEvent {
+            event_type: "connected",
+            data: serde_json::json!({ "rtt_ms": rtt_ms }),
+        },
+    )
+    .await?;
+
+    let latest_video = Arc::new(LatestSlot::<Vec<u8>>::new());
+    let frame_count = Arc::new(AtomicU64::new(0));
+    let byte_count = Arc::new(AtomicU64::new(0));
+    let started = Instant::now();
+
+    let recv_slot = Arc::clone(&latest_video);
+    let frames_counter = Arc::clone(&frame_count);
+    let bytes_counter = Arc::clone(&byte_count);
+    let video_recv_task = tokio::spawn(async move {
+        loop {
+            let packet = match video.recv_packet().await {
+                Ok(packet) => packet,
+                Err(error) => {
+                    warn!("video stream closed: {error}");
+                    break;
+                }
+            };
+            frames_counter.fetch_add(1, Ordering::Relaxed);
+            bytes_counter.fetch_add(
+                u64::try_from(packet.payload.len()).unwrap_or(u64::MAX),
+                Ordering::Relaxed,
+            );
+            recv_slot.publish(packet.encode());
+        }
+    });
+
+    let video_sink = Arc::clone(&sink);
+    let send_slot = Arc::clone(&latest_video);
+    let video_send_task = tokio::spawn(async move {
+        loop {
+            let encoded = send_slot.wait_take();
+            let mut guard = video_sink.lock().await;
+            if guard.send(Message::Binary(encoded.into())).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let control_sink = Arc::clone(&sink);
+    let control_recv = Arc::clone(&control);
+    let control_task = tokio::spawn(async move {
+        loop {
+            let message = {
+                let mut guard = control_recv.lock().await;
+                match guard.recv_message().await {
+                    Ok(message) => message,
+                    Err(error) => {
+                        warn!("control stream closed: {error}");
+                        break;
+                    }
+                }
+            };
+            if message.kind == MSG_CLIPBOARD {
+                if let Ok(payload) = serde_json::from_slice::<ClipboardPayload>(&message.payload) {
+                    let _ = send_json(
+                        &control_sink,
+                        GatewayEvent {
+                            event_type: "clipboard",
+                            data: serde_json::json!({ "text": payload.text }),
+                        },
+                    )
+                    .await;
+                }
+            }
+        }
+    });
+
+    let metrics_sink = Arc::clone(&sink);
+    let metrics_task = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let elapsed_ms = started.elapsed().as_millis().max(1) as f64;
+            let frames = frame_count.load(Ordering::Relaxed);
+            let bytes = byte_count.load(Ordering::Relaxed);
+            let fps = frames as f64 * 1000.0 / elapsed_ms;
+            let mbps = bytes as f64 * 8.0 / elapsed_ms / 1000.0;
+            let _ = send_json(
+                &metrics_sink,
+                GatewayEvent {
+                    event_type: "metrics",
+                    data: serde_json::json!({
+                        "fps": (fps * 10.0).round() / 10.0,
+                        "bitrate_mbps": (mbps * 100.0).round() / 100.0,
+                        "latency_ms": rtt_ms,
+                    }),
+                },
+            )
+            .await;
+        }
+    });
+
+    while let Some(message) = source.next().await {
+        match message? {
+            Message::Text(text) => {
+                let control_msg = ControlMessage::input(&text);
+                let mut guard = control.lock().await;
+                guard.send_message(&control_msg).await?;
+            }
+            Message::Close(_) => break,
+            _ => {}
+        }
+    }
+
+    video_recv_task.abort();
+    video_send_task.abort();
+    control_task.abort();
+    metrics_task.abort();
+    Ok(())
+}
+
+async fn send_json<T: Serialize>(
+    sink: &Arc<Mutex<impl SinkExt<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin>>,
+    event: T,
+) -> anyhow::Result<()> {
+    let payload = serde_json::to_string(&event)?;
+    let mut guard = sink.lock().await;
+    guard.send(Message::Text(payload.into())).await?;
+    Ok(())
+}

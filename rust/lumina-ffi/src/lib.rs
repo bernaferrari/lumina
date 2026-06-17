@@ -1,0 +1,1162 @@
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::Read;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread;
+use std::time::Instant;
+
+use lumina_core::capabilities::CapabilitySet;
+mod host;
+
+use lumina_core::control::{
+    AudioFramePayload, CollabCursorPayload, CollabParticipantPayload, ControlMessage, DisplayInfo,
+    FileStartPayload, StreamConfigPayload, ViewerVideoPayload, FILE_CHUNK_SIZE, MSG_AUDIO_FRAME,
+    MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_DIR_LIST, MSG_DISPLAY_LIST,
+    MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START, MSG_VIEWER_VIDEO,
+};
+use lumina_core::file_browser::DirListPayload;
+use lumina_core::file_transfer::{
+    finish_transfer, register_incoming_transfer, set_incoming_directory as configure_incoming_directory,
+    transfer_total_bytes, write_incoming_chunk,
+};
+use lumina_core::session::{SessionConfig, SessionManager, SessionState};
+#[cfg(feature = "software-decode")]
+use lumina_decode::VideoDecoder;
+use lumina_crypto::{decrypt_video_payload, session_key_from_cert, Decryptor};
+use lumina_transport::quic::{ControlStream, QuicClient, QuicConfig, VideoStream};
+use lumina_transport::tls;
+use parking_lot::Mutex;
+use serde::Deserialize;
+
+uniffi::setup_scaffolding!();
+
+const DEFAULT_HOST: SocketAddr =
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), 4433);
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaVideoFrame {
+    pub width: u32,
+    pub height: u32,
+    pub timestamp_us: u64,
+    pub data: Vec<u8>,
+    pub stride: u32,
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaEncodedPacket {
+    pub width: u32,
+    pub height: u32,
+    pub timestamp_us: u64,
+    pub keyframe: bool,
+    pub payload: Vec<u8>,
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaStreamMetrics {
+    pub latency_ms: f64,
+    pub fps: f64,
+    pub bitrate_kbps: f64,
+    pub packet_loss: f64,
+    pub jitter_ms: f64,
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaDisplay {
+    pub index: u32,
+    pub width: u32,
+    pub height: u32,
+    pub name: String,
+    pub primary: bool,
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaRemoteDirShortcut {
+    pub id: String,
+    pub label: String,
+    pub path: String,
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaRemoteDirEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size_bytes: u64,
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaRemoteDirListing {
+    pub current_path: String,
+    pub parent_path: Option<String>,
+    pub entries: Vec<LuminaRemoteDirEntry>,
+    pub shortcuts: Vec<LuminaRemoteDirShortcut>,
+    pub error: Option<String>,
+}
+
+fn to_remote_listing(payload: DirListPayload) -> LuminaRemoteDirListing {
+    LuminaRemoteDirListing {
+        current_path: payload.current_path,
+        parent_path: payload.parent_path,
+        entries: payload
+            .entries
+            .into_iter()
+            .map(|entry| LuminaRemoteDirEntry {
+                name: entry.name,
+                path: entry.path,
+                is_dir: entry.is_dir,
+                size_bytes: entry.size_bytes,
+            })
+            .collect(),
+        shortcuts: payload
+            .shortcuts
+            .into_iter()
+            .map(|shortcut| LuminaRemoteDirShortcut {
+                id: shortcut.id,
+                label: shortcut.label,
+                path: shortcut.path,
+            })
+            .collect(),
+        error: payload.error,
+    }
+}
+
+#[derive(uniffi::Error, Debug)]
+pub enum LuminaFfiError {
+    NotInitialized,
+    AlreadyConnected,
+    ConnectionFailed,
+    Transport,
+    FileTransfer,
+}
+
+impl std::fmt::Display for LuminaFfiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotInitialized => write!(f, "engine not initialized"),
+            Self::AlreadyConnected => write!(f, "already connected"),
+            Self::ConnectionFailed => write!(f, "connection failed"),
+            Self::Transport => write!(f, "transport error"),
+            Self::FileTransfer => write!(f, "file transfer failed"),
+        }
+    }
+}
+
+#[uniffi::export(callback_interface)]
+pub trait FrameCallback: Send + Sync {
+    fn on_frame(&self, frame: LuminaVideoFrame);
+}
+
+#[uniffi::export(callback_interface)]
+pub trait EncodedPacketCallback: Send + Sync {
+    fn on_packet(&self, packet: LuminaEncodedPacket);
+}
+
+#[uniffi::export(callback_interface)]
+pub trait MetricsCallback: Send + Sync {
+    fn on_metrics(&self, metrics: LuminaStreamMetrics);
+}
+
+#[uniffi::export(callback_interface)]
+pub trait ClipboardCallback: Send + Sync {
+    fn on_clipboard(&self, text: String);
+}
+
+#[uniffi::export(callback_interface)]
+pub trait FileTransferCallback: Send + Sync {
+    fn on_progress(&self, transfer_id: String, bytes_transferred: u64, total_bytes: u64);
+}
+
+#[uniffi::export(callback_interface)]
+pub trait CollabCallback: Send + Sync {
+    fn on_cursor(
+        &self,
+        participant_id: String,
+        name: String,
+        x: f32,
+        y: f32,
+        active: bool,
+    );
+    fn on_participant(&self, participant_id: String, name: String, joined: bool);
+}
+
+#[uniffi::export(callback_interface)]
+pub trait AudioCallback: Send + Sync {
+    fn on_audio_frame(
+        &self,
+        timestamp_us: u64,
+        sample_rate: u32,
+        channels: u8,
+        samples: Vec<u8>,
+    );
+}
+
+struct EngineState {
+    session_manager: SessionManager,
+    session_id: Option<String>,
+    host_addr: Option<SocketAddr>,
+    cert_path: PathBuf,
+    connected: bool,
+    runtime: Option<Arc<tokio::runtime::Runtime>>,
+    video_stream: Option<VideoStream>,
+    control_stream: Option<Arc<Mutex<ControlStream>>>,
+    displays: Vec<LuminaDisplay>,
+    latency_ms: f64,
+    frame_callback: Option<Arc<dyn FrameCallback>>,
+    metrics_callback: Option<Arc<dyn MetricsCallback>>,
+    clipboard_callback: Option<Arc<dyn ClipboardCallback>>,
+    file_callback: Option<Arc<dyn FileTransferCallback>>,
+    collab_callback: Option<Arc<dyn CollabCallback>>,
+    audio_callback: Option<Arc<dyn AudioCallback>>,
+    audio_enabled: bool,
+    next_transfer_id: u64,
+    upload_totals: HashMap<String, u64>,
+    negotiated_caps: CapabilitySet,
+    decryptor: Option<Decryptor>,
+}
+
+impl Default for EngineState {
+    fn default() -> Self {
+        Self {
+            session_manager: SessionManager::new(),
+            session_id: None,
+            host_addr: None,
+            cert_path: PathBuf::from("config/host-cert.der"),
+            connected: false,
+            runtime: None,
+            video_stream: None,
+            control_stream: None,
+            displays: Vec::new(),
+            latency_ms: 0.0,
+            frame_callback: None,
+            metrics_callback: None,
+            clipboard_callback: None,
+            file_callback: None,
+            collab_callback: None,
+            audio_callback: None,
+            audio_enabled: false,
+            next_transfer_id: 1,
+            upload_totals: HashMap::new(),
+            negotiated_caps: CapabilitySet::default(),
+            decryptor: None,
+        }
+    }
+}
+
+fn maybe_decrypt_packet(packet: &mut lumina_core::protocol::VideoPacket, decryptor: &Decryptor) {
+    if !packet.encrypted {
+        return;
+    }
+    if let Ok(plaintext) = decrypt_video_payload(decryptor, &packet.payload) {
+        packet.payload = plaintext;
+        packet.encrypted = false;
+    }
+}
+
+#[uniffi::export]
+pub fn set_incoming_directory(path: String) {
+    if let Err(error) = configure_incoming_directory(PathBuf::from(path)) {
+        tracing::warn!("failed to set incoming directory: {error}");
+    }
+}
+
+static ENGINE: std::sync::LazyLock<Mutex<EngineState>> =
+    std::sync::LazyLock::new(|| Mutex::new(EngineState::default()));
+
+#[derive(Deserialize)]
+struct CapabilityJson {
+    #[serde(default)]
+    host_addr: Option<String>,
+    #[serde(default)]
+    cert_path: Option<String>,
+    #[serde(default)]
+    display_index: Option<u32>,
+}
+
+fn to_lumina_display(info: &DisplayInfo) -> LuminaDisplay {
+    LuminaDisplay {
+        index: u32::try_from(info.index).unwrap_or(u32::MAX),
+        width: info.width,
+        height: info.height,
+        name: info.name.clone(),
+        primary: info.primary,
+    }
+}
+
+fn send_control_message(
+    runtime: &Arc<tokio::runtime::Runtime>,
+    control: &Arc<Mutex<ControlStream>>,
+    message: ControlMessage,
+) -> Result<(), LuminaFfiError> {
+    runtime.block_on(async {
+        control
+            .lock()
+            .send_message(&message)
+            .await
+            .map_err(|_| LuminaFfiError::Transport)
+    })
+}
+
+#[uniffi::export]
+pub fn initialize(session_id: String, relay_endpoint: Option<String>, capabilities_json: String) {
+    let caps: CapabilitySet = serde_json::from_str(&capabilities_json).unwrap_or_default();
+    let json: CapabilityJson = serde_json::from_str(&capabilities_json).unwrap_or(CapabilityJson {
+        host_addr: None,
+        cert_path: None,
+        display_index: None,
+    });
+
+    let mut state = ENGINE.lock();
+    let _ = state.session_manager.create(SessionConfig {
+        session_id: session_id.clone(),
+        relay_endpoint,
+        host_capabilities: caps.clone(),
+        client_capabilities: caps.clone(),
+    });
+
+    state.session_id = Some(session_id);
+    state.negotiated_caps = caps;
+    if let Some(addr) = json.host_addr.and_then(|value| value.parse().ok()) {
+        state.host_addr = Some(addr);
+    }
+    if let Some(cert_path) = json.cert_path {
+        state.cert_path = PathBuf::from(cert_path);
+    }
+}
+
+#[uniffi::export]
+pub fn connect() -> Result<(), LuminaFfiError> {
+    let (session_id, host_addr, cert_path, negotiated_caps) = {
+        let state = ENGINE.lock();
+        if state.connected {
+            return Err(LuminaFfiError::AlreadyConnected);
+        }
+        let session_id = state
+            .session_id
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let host_addr = state.host_addr.unwrap_or(DEFAULT_HOST);
+        (
+            session_id,
+            host_addr,
+            state.cert_path.clone(),
+            state.negotiated_caps.clone(),
+        )
+    };
+
+    let cert = tls::load_certificate(&cert_path).map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let runtime = Arc::new(
+        tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?,
+    );
+    let client = QuicClient::with_trusted_cert(QuicConfig::default(), &cert)
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let connection = runtime
+        .block_on(client.connect(host_addr))
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let latency_ms = connection.rtt_ms();
+
+    let video_stream = runtime
+        .block_on(connection.accept_video_stream())
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let control_stream = runtime
+        .block_on(connection.accept_control_stream())
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let control = Arc::new(Mutex::new(control_stream));
+
+    let stream_config = StreamConfigPayload {
+        max_width: negotiated_caps.max_width,
+        max_height: negotiated_caps.max_height,
+        bitrate_kbps: negotiated_caps.bitrate_kbps,
+        max_fps: negotiated_caps.max_fps,
+        color_space: negotiated_caps.color_space.clone(),
+    };
+    runtime
+        .block_on(async {
+            control
+                .lock()
+                .send_message(&ControlMessage::stream_config(&stream_config))
+                .await
+        })
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+
+    let displays = runtime
+        .block_on(async {
+            let message = control.lock().recv_message().await.ok()?;
+            if message.kind == MSG_DISPLAY_LIST {
+                message.parse_display_list().ok()
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default()
+        .iter()
+        .map(to_lumina_display)
+        .collect::<Vec<_>>();
+
+    let mut state = ENGINE.lock();
+    state
+        .session_manager
+        .set_state(&session_id, SessionState::Connected)
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    state.runtime = Some(runtime);
+    state.video_stream = Some(video_stream);
+    state.control_stream = Some(control);
+    state.displays = displays;
+    state.latency_ms = latency_ms;
+    state.decryptor = if negotiated_caps.e2ee {
+        tls::load_certificate(&cert_path)
+            .ok()
+            .map(|cert| Decryptor::new(&session_key_from_cert(cert.as_ref())))
+    } else {
+        None
+    };
+    state.connected = true;
+    Ok(())
+}
+
+#[uniffi::export]
+pub fn disconnect() -> Result<(), LuminaFfiError> {
+    let mut state = ENGINE.lock();
+    if let Some(id) = state.session_id.clone() {
+        let _ = state.session_manager.set_state(&id, SessionState::Disconnected);
+    }
+    state.connected = false;
+    state.video_stream = None;
+    state.control_stream = None;
+    state.runtime = None;
+    state.displays.clear();
+    state.decryptor = None;
+    Ok(())
+}
+
+#[uniffi::export]
+pub fn get_displays() -> Vec<LuminaDisplay> {
+    ENGINE.lock().displays.clone()
+}
+
+#[uniffi::export]
+pub fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
+    let (runtime, control) = {
+        let state = ENGINE.lock();
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let control = state
+            .control_stream
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        (runtime, control)
+    };
+
+    send_control_message(&runtime, &control, ControlMessage::list_displays())?;
+    let displays = runtime
+        .block_on(async {
+            let message = control
+                .lock()
+                .recv_message()
+                .await
+                .map_err(|_| LuminaFfiError::Transport)?;
+            message.parse_display_list().map_err(|_| LuminaFfiError::Transport)
+        })?;
+    let converted = displays.iter().map(to_lumina_display).collect::<Vec<_>>();
+    ENGINE.lock().displays = converted.clone();
+    Ok(converted)
+}
+
+#[uniffi::export]
+pub fn select_display(index: u32) -> Result<(), LuminaFfiError> {
+    let (runtime, control) = {
+        let state = ENGINE.lock();
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let control = state
+            .control_stream
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        (runtime, control)
+    };
+    let display_index = usize::try_from(index).map_err(|_| LuminaFfiError::Transport)?;
+    send_control_message(
+        &runtime,
+        &control,
+        ControlMessage::select_display(display_index),
+    )
+}
+
+/// Send Unicode text to the remote host (virtual keyboard / IME).
+#[uniffi::export]
+pub fn send_text_input(text: String) -> Result<(), LuminaFfiError> {
+    let payload = serde_json::json!({ "type": "text", "text": text }).to_string();
+    send_input(payload)
+}
+
+#[uniffi::export]
+pub fn send_input(serialized: String) -> Result<(), LuminaFfiError> {
+    let (runtime, control) = {
+        let state = ENGINE.lock();
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let control = state
+            .control_stream
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        (runtime, control)
+    };
+    send_control_message(&runtime, &control, ControlMessage::input(&serialized))
+}
+
+#[uniffi::export]
+pub fn send_curtain(enabled: bool) -> Result<(), LuminaFfiError> {
+    let (runtime, control) = {
+        let state = ENGINE.lock();
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let control = state
+            .control_stream
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        (runtime, control)
+    };
+    send_control_message(&runtime, &control, ControlMessage::curtain(enabled))
+}
+
+#[uniffi::export]
+pub fn send_stream_config(
+    max_width: u32,
+    max_height: u32,
+    bitrate_kbps: u32,
+    max_fps: u32,
+    color_space: String,
+) -> Result<(), LuminaFfiError> {
+    let (runtime, control) = {
+        let state = ENGINE.lock();
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let control = state
+            .control_stream
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        (runtime, control)
+    };
+    send_control_message(
+        &runtime,
+        &control,
+        ControlMessage::stream_config(&StreamConfigPayload {
+            max_width,
+            max_height,
+            bitrate_kbps,
+            max_fps,
+            color_space,
+        }),
+    )
+}
+
+#[uniffi::export]
+pub fn send_clipboard(text: String) -> Result<(), LuminaFfiError> {
+    let (runtime, control) = {
+        let state = ENGINE.lock();
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let control = state
+            .control_stream
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        (runtime, control)
+    };
+    send_control_message(&runtime, &control, ControlMessage::clipboard(text))
+}
+
+#[uniffi::export]
+pub fn fetch_remote_directory(path: String) -> Result<LuminaRemoteDirListing, LuminaFfiError> {
+    let (runtime, control) = {
+        let state = ENGINE.lock();
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let control = state
+            .control_stream
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        (runtime, control)
+    };
+
+    send_control_message(&runtime, &control, ControlMessage::list_dir(path))?;
+    let listing = runtime
+        .block_on(async {
+            let message = control
+                .lock()
+                .recv_message()
+                .await
+                .map_err(|_| LuminaFfiError::Transport)?;
+            message.parse_dir_list().map_err(|_| LuminaFfiError::Transport)
+        })?;
+    Ok(to_remote_listing(listing))
+}
+
+#[uniffi::export]
+pub fn request_remote_file_download(path: String) -> Result<String, LuminaFfiError> {
+    let (runtime, control, transfer_id) = {
+        let mut state = ENGINE.lock();
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let control = state
+            .control_stream
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let transfer_id = format!("xfer_{}", state.next_transfer_id);
+        state.next_transfer_id += 1;
+        (runtime, control, transfer_id)
+    };
+
+    send_control_message(
+        &runtime,
+        &control,
+        ControlMessage::file_download_request(path, transfer_id.clone()),
+    )?;
+    Ok(transfer_id)
+}
+
+#[uniffi::export]
+pub fn start_file_transfer(path: String, direction: String) -> Result<String, LuminaFfiError> {
+    start_file_transfer_to(path, direction, None)
+}
+
+#[uniffi::export]
+pub fn start_file_transfer_to(
+    path: String,
+    direction: String,
+    remote_path: Option<String>,
+) -> Result<String, LuminaFfiError> {
+    if !Path::new(&path).is_file() {
+        return Err(LuminaFfiError::FileTransfer);
+    }
+
+    let (runtime, control, transfer_id, file_name, total_bytes) = {
+        let mut state = ENGINE.lock();
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let control = state
+            .control_stream
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let transfer_id = format!("xfer_{}", state.next_transfer_id);
+        state.next_transfer_id += 1;
+        let file_name = Path::new(&path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("upload.bin")
+            .to_string();
+        let total_bytes = fs::metadata(&path)
+            .map_err(|_| LuminaFfiError::FileTransfer)?
+            .len();
+        state
+            .upload_totals
+            .insert(transfer_id.clone(), total_bytes);
+        (runtime, control, transfer_id, file_name, total_bytes)
+    };
+
+    let start = FileStartPayload {
+        transfer_id: transfer_id.clone(),
+        file_name,
+        total_bytes,
+        direction,
+        remote_path,
+    };
+
+    let upload_path = path;
+    let chunk_transfer_id = transfer_id.clone();
+    let file_callback = ENGINE.lock().file_callback.clone();
+
+    thread::spawn(move || {
+        let result: Result<(), LuminaFfiError> = (|| {
+            let mut file =
+                File::open(&upload_path).map_err(|_| LuminaFfiError::FileTransfer)?;
+            let mut buffer = vec![0u8; FILE_CHUNK_SIZE];
+            runtime.block_on(async {
+                control
+                    .lock()
+                    .send_message(&ControlMessage::file_start(&start))
+                    .await
+                    .map_err(|_| LuminaFfiError::FileTransfer)?;
+
+                let mut offset = 0u64;
+                loop {
+                    let read_len = file
+                        .read(&mut buffer)
+                        .map_err(|_| LuminaFfiError::FileTransfer)?;
+                    if read_len == 0 {
+                        break;
+                    }
+                    let chunk = &buffer[..read_len];
+                    let chunk_len = u64::try_from(read_len).unwrap_or(u64::MAX);
+                    offset = offset.saturating_add(chunk_len);
+                    let eof = offset >= total_bytes;
+                    control
+                        .lock()
+                        .send_message(&ControlMessage::file_chunk(
+                            &chunk_transfer_id,
+                            offset.saturating_sub(chunk_len),
+                            chunk,
+                            eof,
+                        ))
+                        .await
+                        .map_err(|_| LuminaFfiError::FileTransfer)?;
+
+                    if let Some(callback) = file_callback.clone() {
+                        callback.on_progress(chunk_transfer_id.clone(), offset, total_bytes);
+                    }
+                    if eof {
+                        break;
+                    }
+                }
+                Ok(())
+            })
+        })();
+        if let Err(error) = result {
+            tracing::warn!("background file upload failed: {error}");
+        }
+    });
+
+    Ok(transfer_id)
+}
+
+#[uniffi::export]
+pub fn send_collab_cursor(
+    participant_id: String,
+    name: String,
+    x: f32,
+    y: f32,
+    active: bool,
+) -> Result<(), LuminaFfiError> {
+    let (runtime, control) = {
+        let state = ENGINE.lock();
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let control = state
+            .control_stream
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        (runtime, control)
+    };
+    send_control_message(
+        &runtime,
+        &control,
+        ControlMessage::collab_cursor(&CollabCursorPayload {
+            participant_id,
+            name,
+            x,
+            y,
+            active,
+        }),
+    )
+}
+
+#[uniffi::export]
+pub fn send_viewer_video(
+    width: u32,
+    height: u32,
+    timestamp_us: u64,
+    keyframe: bool,
+    payload: Vec<u8>,
+) -> Result<(), LuminaFfiError> {
+    let (runtime, control) = {
+        let state = ENGINE.lock();
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let control = state
+            .control_stream
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        (runtime, control)
+    };
+    send_control_message(
+        &runtime,
+        &control,
+        ControlMessage::viewer_video(&ViewerVideoPayload {
+            width,
+            height,
+            timestamp_us,
+            keyframe,
+            payload,
+        }),
+    )
+}
+
+#[uniffi::export]
+pub fn start_audio() {
+    ENGINE.lock().audio_enabled = true;
+}
+
+#[uniffi::export]
+pub fn stop_audio() {
+    ENGINE.lock().audio_enabled = false;
+}
+
+#[uniffi::export]
+pub fn send_audio(samples: Vec<u8>) -> Result<(), LuminaFfiError> {
+    let (runtime, control, enabled) = {
+        let state = ENGINE.lock();
+        if !state.audio_enabled {
+            return Ok(());
+        }
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let control = state
+            .control_stream
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        (runtime, control, state.audio_enabled)
+    };
+    let _ = enabled;
+    send_control_message(
+        &runtime,
+        &control,
+        ControlMessage::audio_frame(&AudioFramePayload {
+            timestamp_us: 0,
+            sample_rate: 48_000,
+            channels: 1,
+            samples,
+        }),
+    )
+}
+
+fn spawn_packet_pump<F>(
+    stream: VideoStream,
+    latency_ms: f64,
+    metrics_callback: Option<Arc<dyn MetricsCallback>>,
+    decryptor: Option<Decryptor>,
+    on_packet: F,
+)
+where
+    F: Fn(LuminaEncodedPacket) + Send + 'static,
+{
+    use lumina_transport::latest::LatestSlot;
+    use std::sync::Arc;
+
+    let latest = Arc::new(LatestSlot::new());
+    let latest_reader = latest.clone();
+
+    thread::spawn(move || {
+        let Ok(runtime) = tokio::runtime::Runtime::new() else {
+            tracing::error!("failed to create viewer runtime for encoded frame pump");
+            return;
+        };
+        let mut stream = stream;
+        let decryptor = decryptor.clone();
+        runtime.block_on(async move {
+            loop {
+                let mut packet = match stream.recv_packet().await {
+                    Ok(packet) => packet,
+                    Err(_) => break,
+                };
+                if let Some(decryptor) = decryptor.as_ref() {
+                    maybe_decrypt_packet(&mut packet, decryptor);
+                }
+                latest.publish(packet);
+            }
+        });
+    });
+
+    thread::spawn(move || {
+        let started = Instant::now();
+        let mut frames = 0u64;
+        let mut bytes = 0u64;
+        let mut last_timestamp = 0u64;
+
+        loop {
+            let packet = latest_reader.wait_take();
+            if packet.timestamp_us <= last_timestamp {
+                continue;
+            }
+            last_timestamp = packet.timestamp_us;
+            bytes = bytes.saturating_add(u64::try_from(packet.payload.len()).unwrap_or(u64::MAX));
+            frames += 1;
+            on_packet(LuminaEncodedPacket {
+                width: packet.width,
+                height: packet.height,
+                timestamp_us: packet.timestamp_us,
+                keyframe: packet.keyframe,
+                payload: packet.payload,
+            });
+
+            if frames.is_multiple_of(15) {
+                if let Some(metrics_callback) = metrics_callback.clone() {
+                    let elapsed_secs = started.elapsed().as_secs_f64().max(0.001);
+                    let fps = f64::from(frames as u32) / elapsed_secs;
+                    let bitrate_kbps = (f64::from(bytes as u32) * 8.0) / elapsed_secs / 1000.0;
+                    metrics_callback.on_metrics(LuminaStreamMetrics {
+                        latency_ms,
+                        fps,
+                        bitrate_kbps,
+                        packet_loss: 0.0,
+                        jitter_ms: 1.0,
+                    });
+                }
+            }
+        }
+    });
+}
+
+#[uniffi::export]
+pub fn start_encoded_frame_pump(callback: Box<dyn EncodedPacketCallback>) {
+    let mut state = ENGINE.lock();
+    if !state.connected {
+        return;
+    }
+    let Some(stream) = state.video_stream.take() else { return };
+    let callback: Arc<dyn EncodedPacketCallback> = Arc::from(callback);
+    let metrics_callback = state.metrics_callback.clone();
+    let latency_ms = state.latency_ms;
+
+    let decryptor = ENGINE.lock().decryptor.clone();
+    spawn_packet_pump(stream, latency_ms, metrics_callback, decryptor, move |packet| {
+        callback.on_packet(packet);
+    });
+}
+
+#[uniffi::export]
+pub fn start_frame_pump(callback: Box<dyn FrameCallback>) {
+    let mut state = ENGINE.lock();
+    state.frame_callback = Some(Arc::from(callback));
+
+    if !state.connected {
+        return;
+    }
+    let Some(stream) = state.video_stream.take() else { return };
+    let Some(callback) = state.frame_callback.clone() else {
+        tracing::warn!("start_frame_pump invoked without a registered callback");
+        return;
+    };
+    let metrics_callback = state.metrics_callback.clone();
+    let latency_ms = state.latency_ms;
+    let decryptor = state.decryptor.clone();
+
+    #[cfg(not(feature = "software-decode"))]
+    {
+        let _ = (stream, callback, metrics_callback, latency_ms);
+        tracing::warn!("start_frame_pump requires software-decode feature; use start_encoded_frame_pump");
+        return;
+    }
+
+    #[cfg(feature = "software-decode")]
+    thread::spawn(move || {
+        let Ok(runtime) = tokio::runtime::Runtime::new() else {
+            tracing::error!("failed to create viewer runtime for software decode pump");
+            return;
+        };
+        let mut stream = stream;
+        let Ok(mut decoder) = VideoDecoder::try_new() else {
+            tracing::error!("failed to create software AV1 decoder");
+            return;
+        };
+        let started = Instant::now();
+        let mut frames = 0u64;
+        let mut bytes = 0u64;
+
+        runtime.block_on(async move {
+            loop {
+                let mut packet = match stream.recv_packet().await {
+                    Ok(packet) => packet,
+                    Err(_) => break,
+                };
+                if let Some(decryptor) = decryptor.as_ref() {
+                    maybe_decrypt_packet(&mut packet, decryptor);
+                }
+                bytes = bytes.saturating_add(u64::try_from(packet.payload.len()).unwrap_or(u64::MAX));
+                if let Ok(Some(decoded)) = decoder.decode(&packet.payload, packet.timestamp_us) {
+                    frames += 1;
+                    callback.on_frame(LuminaVideoFrame {
+                        width: decoded.width,
+                        height: decoded.height,
+                        timestamp_us: decoded.timestamp_us,
+                        data: decoded.rgba,
+                        stride: decoded.width * 4,
+                    });
+
+                    if frames.is_multiple_of(15) {
+                        if let Some(metrics_callback) = metrics_callback.clone() {
+                            let elapsed_secs = started.elapsed().as_secs_f64().max(0.001);
+                            let fps = f64::from(frames as u32) / elapsed_secs;
+                            let bitrate_kbps = (f64::from(bytes as u32) * 8.0) / elapsed_secs / 1000.0;
+                            metrics_callback.on_metrics(LuminaStreamMetrics {
+                                latency_ms,
+                                fps,
+                                bitrate_kbps,
+                                packet_loss: 0.0,
+                                jitter_ms: 1.0,
+                            });
+                        }
+                    }
+                }
+            }
+        });
+    });
+}
+
+#[uniffi::export]
+pub fn start_metrics_pump(callback: Box<dyn MetricsCallback>) {
+    let mut state = ENGINE.lock();
+    state.metrics_callback = Some(Arc::from(callback));
+}
+
+#[uniffi::export]
+pub fn start_control_pump(
+    clipboard_callback: Box<dyn ClipboardCallback>,
+    file_callback: Box<dyn FileTransferCallback>,
+    collab_callback: Box<dyn CollabCallback>,
+    audio_callback: Box<dyn AudioCallback>,
+) {
+    let mut state = ENGINE.lock();
+    state.clipboard_callback = Some(Arc::from(clipboard_callback));
+    state.file_callback = Some(Arc::from(file_callback));
+    state.collab_callback = Some(Arc::from(collab_callback));
+    state.audio_callback = Some(Arc::from(audio_callback));
+
+    let Some(control) = state.control_stream.clone() else { return };
+    let clipboard = state.clipboard_callback.clone();
+    let file = state.file_callback.clone();
+    let collab = state.collab_callback.clone();
+    let audio = state.audio_callback.clone();
+
+    thread::spawn(move || {
+        let Ok(runtime) = tokio::runtime::Runtime::new() else {
+            tracing::error!("failed to create control-channel runtime");
+            return;
+        };
+        runtime.block_on(async move {
+            loop {
+                let message = match control.lock().recv_message().await {
+                    Ok(message) => message,
+                    Err(_) => break,
+                };
+
+                match message.kind {
+                    MSG_CLIPBOARD => {
+                        if let (Some(callback), Ok(text)) =
+                            (clipboard.clone(), message.clipboard_text())
+                        {
+                            callback.on_clipboard(text);
+                        }
+                    }
+                    MSG_FILE_START => {
+                        if let Ok(start) = message.parse_file_start() {
+                            if let Err(error) = register_incoming_transfer(&start) {
+                                tracing::warn!("viewer failed to register download: {error}");
+                            } else if let Some(callback) = file.clone() {
+                                callback.on_progress(start.transfer_id, 0, start.total_bytes);
+                            }
+                        }
+                    }
+                    MSG_FILE_ACK => {
+                        if let (Some(callback), Ok(ack)) = (file.clone(), message.parse_file_ack()) {
+                            let total = ENGINE
+                                .lock()
+                                .upload_totals
+                                .get(&ack.transfer_id)
+                                .copied()
+                                .unwrap_or(ack.bytes_received);
+                            callback.on_progress(
+                                ack.transfer_id,
+                                ack.bytes_received,
+                                total,
+                            );
+                        }
+                    }
+                    MSG_DISPLAY_LIST => {
+                        if let Ok(displays) = message.parse_display_list() {
+                            let mut state = ENGINE.lock();
+                            state.displays = displays.iter().map(to_lumina_display).collect();
+                        }
+                    }
+                    MSG_FILE_CHUNK => {
+                        if let Ok((transfer_id, offset, eof, data)) = message.parse_file_chunk() {
+                            match write_incoming_chunk(&transfer_id, offset, &data) {
+                                Ok(received) => {
+                                    if let Some(callback) = file.clone() {
+                                        let total = transfer_total_bytes(&transfer_id)
+                                            .unwrap_or(received);
+                                        callback.on_progress(transfer_id.clone(), received, total);
+                                    }
+                                    if eof {
+                                        if let Some(path) = finish_transfer(&transfer_id) {
+                                            tracing::info!(
+                                                "viewer received file {transfer_id} -> {}",
+                                                path.display()
+                                            );
+                                        }
+                                    }
+                                }
+                                Err(error) => {
+                                    tracing::warn!(
+                                        "viewer failed to write file chunk for {transfer_id}: {error}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    MSG_COLLAB_CURSOR => {
+                        if let (Some(callback), Ok(payload)) =
+                            (collab.clone(), message.parse_collab_cursor())
+                        {
+                            callback.on_cursor(
+                                payload.participant_id,
+                                payload.name,
+                                payload.x,
+                                payload.y,
+                                payload.active,
+                            );
+                        }
+                    }
+                    MSG_COLLAB_PARTICIPANT => {
+                        if let (Some(callback), Ok(payload)) =
+                            (collab.clone(), message.parse_collab_participant())
+                        {
+                            callback.on_participant(
+                                payload.participant_id,
+                                payload.name,
+                                payload.joined,
+                            );
+                        }
+                    }
+                    MSG_AUDIO_FRAME => {
+                        if let (Some(callback), Ok(payload)) =
+                            (audio.clone(), message.parse_audio_frame())
+                        {
+                            callback.on_audio_frame(
+                                payload.timestamp_us,
+                                payload.sample_rate,
+                                payload.channels,
+                                payload.samples,
+                            );
+                        }
+                    }
+                    MSG_VIEWER_VIDEO => {}
+                    _ => {}
+                }
+            }
+        });
+    });
+}

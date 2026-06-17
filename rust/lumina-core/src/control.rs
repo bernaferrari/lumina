@@ -1,0 +1,447 @@
+use serde::{Deserialize, Serialize};
+
+use crate::error::{LuminaError, Result};
+
+pub const CONTROL_MAGIC: [u8; 4] = *b"LMNC";
+
+pub const MSG_CLIPBOARD: u8 = 1;
+pub const MSG_FILE_START: u8 = 2;
+pub const MSG_FILE_CHUNK: u8 = 3;
+pub const MSG_FILE_ACK: u8 = 4;
+pub const MSG_LIST_DISPLAYS: u8 = 5;
+pub const MSG_DISPLAY_LIST: u8 = 6;
+pub const MSG_SELECT_DISPLAY: u8 = 7;
+pub const MSG_COLLAB_CURSOR: u8 = 8;
+pub const MSG_COLLAB_PARTICIPANT: u8 = 9;
+pub const MSG_AUDIO_FRAME: u8 = 10;
+pub const MSG_VIEWER_VIDEO: u8 = 11;
+pub const MSG_STREAM_CONFIG: u8 = 12;
+pub const MSG_INPUT: u8 = 13;
+pub const MSG_CURTAIN: u8 = 14;
+pub const MSG_LIST_DIR: u8 = 15;
+pub const MSG_DIR_LIST: u8 = 16;
+pub const MSG_FILE_DOWNLOAD_REQUEST: u8 = 17;
+
+pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DisplayInfo {
+    pub index: usize,
+    pub width: u32,
+    pub height: u32,
+    pub name: String,
+    pub primary: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ClipboardPayload {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileStartPayload {
+    pub transfer_id: String,
+    pub file_name: String,
+    pub total_bytes: u64,
+    pub direction: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileAckPayload {
+    pub transfer_id: String,
+    pub bytes_received: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SelectDisplayPayload {
+    pub index: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CollabCursorPayload {
+    pub participant_id: String,
+    pub name: String,
+    pub x: f32,
+    pub y: f32,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CollabParticipantPayload {
+    pub participant_id: String,
+    pub name: String,
+    pub joined: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AudioFramePayload {
+    pub timestamp_us: u64,
+    pub sample_rate: u32,
+    pub channels: u8,
+    pub samples: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CurtainPayload {
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StreamConfigPayload {
+    pub max_width: u32,
+    pub max_height: u32,
+    pub bitrate_kbps: u32,
+    pub max_fps: u32,
+    pub color_space: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ViewerVideoPayload {
+    pub width: u32,
+    pub height: u32,
+    pub timestamp_us: u64,
+    pub keyframe: bool,
+    pub payload: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ControlMessage {
+    pub kind: u8,
+    pub payload: Vec<u8>,
+}
+
+impl ControlMessage {
+    pub fn clipboard(text: impl Into<String>) -> Self {
+        let payload = serde_json::to_vec(&ClipboardPayload { text: text.into() })
+            .unwrap_or_default();
+        Self {
+            kind: MSG_CLIPBOARD,
+            payload,
+        }
+    }
+
+    pub fn list_displays() -> Self {
+        Self {
+            kind: MSG_LIST_DISPLAYS,
+            payload: Vec::new(),
+        }
+    }
+
+    pub fn display_list(displays: &[DisplayInfo]) -> Self {
+        let payload = serde_json::to_vec(displays).unwrap_or_default();
+        Self {
+            kind: MSG_DISPLAY_LIST,
+            payload,
+        }
+    }
+
+    pub fn select_display(index: usize) -> Self {
+        let payload = serde_json::to_vec(&SelectDisplayPayload { index }).unwrap_or_default();
+        Self {
+            kind: MSG_SELECT_DISPLAY,
+            payload,
+        }
+    }
+
+    pub fn list_dir(path: impl Into<String>) -> Self {
+        let payload = serde_json::to_vec(&crate::file_browser::ListDirPayload {
+            path: path.into(),
+        })
+        .unwrap_or_default();
+        Self {
+            kind: MSG_LIST_DIR,
+            payload,
+        }
+    }
+
+    pub fn dir_list(payload: &crate::file_browser::DirListPayload) -> Self {
+        Self {
+            kind: MSG_DIR_LIST,
+            payload: serde_json::to_vec(payload).unwrap_or_default(),
+        }
+    }
+
+    pub fn file_download_request(path: impl Into<String>, transfer_id: impl Into<String>) -> Self {
+        let payload = serde_json::to_vec(&crate::file_browser::FileDownloadRequestPayload {
+            path: path.into(),
+            transfer_id: transfer_id.into(),
+        })
+        .unwrap_or_default();
+        Self {
+            kind: MSG_FILE_DOWNLOAD_REQUEST,
+            payload,
+        }
+    }
+
+    pub fn file_start(payload: &FileStartPayload) -> Self {
+        Self {
+            kind: MSG_FILE_START,
+            payload: serde_json::to_vec(payload).unwrap_or_default(),
+        }
+    }
+
+    pub fn file_chunk(transfer_id: &str, offset: u64, data: &[u8], eof: bool) -> Self {
+        let id_bytes = transfer_id.as_bytes();
+        let id_len = u32::try_from(id_bytes.len()).unwrap_or(u32::MAX);
+        let mut payload = Vec::with_capacity(13 + id_bytes.len() + data.len());
+        payload.extend_from_slice(&id_len.to_le_bytes());
+        payload.extend_from_slice(id_bytes);
+        payload.extend_from_slice(&offset.to_le_bytes());
+        payload.push(u8::from(eof));
+        payload.extend_from_slice(data);
+        Self {
+            kind: MSG_FILE_CHUNK,
+            payload,
+        }
+    }
+
+    pub fn collab_cursor(payload: &CollabCursorPayload) -> Self {
+        Self {
+            kind: MSG_COLLAB_CURSOR,
+            payload: serde_json::to_vec(payload).unwrap_or_default(),
+        }
+    }
+
+    pub fn collab_participant(payload: &CollabParticipantPayload) -> Self {
+        Self {
+            kind: MSG_COLLAB_PARTICIPANT,
+            payload: serde_json::to_vec(payload).unwrap_or_default(),
+        }
+    }
+
+    pub fn audio_frame(payload: &AudioFramePayload) -> Self {
+        Self {
+            kind: MSG_AUDIO_FRAME,
+            payload: serde_json::to_vec(payload).unwrap_or_default(),
+        }
+    }
+
+    pub fn viewer_video(payload: &ViewerVideoPayload) -> Self {
+        Self {
+            kind: MSG_VIEWER_VIDEO,
+            payload: serde_json::to_vec(payload).unwrap_or_default(),
+        }
+    }
+
+    pub fn stream_config(payload: &StreamConfigPayload) -> Self {
+        Self {
+            kind: MSG_STREAM_CONFIG,
+            payload: serde_json::to_vec(payload).unwrap_or_default(),
+        }
+    }
+
+    pub fn input(serialized: impl AsRef<str>) -> Self {
+        Self {
+            kind: MSG_INPUT,
+            payload: serialized.as_ref().as_bytes().to_vec(),
+        }
+    }
+
+    pub fn curtain(enabled: bool) -> Self {
+        let payload = serde_json::to_vec(&CurtainPayload { enabled }).unwrap_or_default();
+        Self {
+            kind: MSG_CURTAIN,
+            payload,
+        }
+    }
+
+    pub fn file_ack(transfer_id: impl Into<String>, bytes_received: u64) -> Self {
+        let payload = serde_json::to_vec(&FileAckPayload {
+            transfer_id: transfer_id.into(),
+            bytes_received,
+        })
+        .unwrap_or_default();
+        Self {
+            kind: MSG_FILE_ACK,
+            payload,
+        }
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut buf = Vec::with_capacity(9 + self.payload.len());
+        buf.extend_from_slice(&CONTROL_MAGIC);
+        buf.push(self.kind);
+        buf.extend_from_slice(
+            &u32::try_from(self.payload.len())
+                .unwrap_or(u32::MAX)
+                .to_le_bytes(),
+        );
+        buf.extend_from_slice(&self.payload);
+        buf
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() < 9 {
+            return Err(LuminaError::Transport("control packet too short".into()));
+        }
+        if bytes[..4] != CONTROL_MAGIC {
+            return Err(LuminaError::Transport("invalid control magic".into()));
+        }
+        let kind = bytes[4];
+        let payload_len = usize::try_from(u32::from_le_bytes(
+            bytes[5..9].try_into().map_err(|_| LuminaError::Transport("control length".into()))?,
+        ))
+        .map_err(|_| LuminaError::Transport("control payload overflow".into()))?;
+        if bytes.len() < 9 + payload_len {
+            return Err(LuminaError::Transport("truncated control payload".into()));
+        }
+        Ok(Self {
+            kind,
+            payload: bytes[9..9 + payload_len].to_vec(),
+        })
+    }
+
+    pub fn clipboard_text(&self) -> Result<String> {
+        let payload: ClipboardPayload = serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        Ok(payload.text)
+    }
+
+    pub fn parse_display_list(&self) -> Result<Vec<DisplayInfo>> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    pub fn parse_select_display_index(&self) -> Result<usize> {
+        let payload: SelectDisplayPayload = serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        Ok(payload.index)
+    }
+
+    pub fn parse_file_start(&self) -> Result<FileStartPayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    pub fn parse_file_ack(&self) -> Result<FileAckPayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    pub fn parse_collab_cursor(&self) -> Result<CollabCursorPayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    pub fn parse_collab_participant(&self) -> Result<CollabParticipantPayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    pub fn parse_audio_frame(&self) -> Result<AudioFramePayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    pub fn parse_viewer_video(&self) -> Result<ViewerVideoPayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    pub fn parse_stream_config(&self) -> Result<StreamConfigPayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    pub fn parse_input_json(&self) -> Result<String> {
+        String::from_utf8(self.payload.clone())
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    pub fn parse_curtain(&self) -> Result<bool> {
+        let payload: CurtainPayload = serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        Ok(payload.enabled)
+    }
+
+    pub fn parse_list_dir(&self) -> Result<crate::file_browser::ListDirPayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    pub fn parse_dir_list(&self) -> Result<crate::file_browser::DirListPayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    pub fn parse_file_download_request(&self) -> Result<crate::file_browser::FileDownloadRequestPayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    pub fn parse_file_chunk(&self) -> Result<(String, u64, bool, Vec<u8>)> {
+        if self.payload.len() < 13 {
+            return Err(LuminaError::Transport("file chunk too short".into()));
+        }
+        let id_len = usize::try_from(u32::from_le_bytes(
+            self.payload[0..4]
+                .try_into()
+                .map_err(|_| LuminaError::Transport("chunk id length".into()))?,
+        ))
+        .map_err(|_| LuminaError::Transport("chunk id overflow".into()))?;
+        if self.payload.len() < 4 + id_len + 9 {
+            return Err(LuminaError::Transport("truncated file chunk".into()));
+        }
+        let transfer_id = String::from_utf8(self.payload[4..4 + id_len].to_vec())
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        let offset_start = 4 + id_len;
+        let offset = u64::from_le_bytes(
+            self.payload[offset_start..offset_start + 8]
+                .try_into()
+                .map_err(|_| LuminaError::Transport("chunk offset".into()))?,
+        );
+        let eof = self.payload[offset_start + 8] != 0;
+        let data = self.payload[offset_start + 9..].to_vec();
+        Ok((transfer_id, offset, eof, data))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_control_messages() {
+        let original = ControlMessage::clipboard("hello lumina");
+        let encoded = original.encode();
+        let decoded = ControlMessage::decode(&encoded).expect("decode");
+        assert_eq!(decoded.kind, MSG_CLIPBOARD);
+        assert_eq!(decoded.clipboard_text().expect("text"), "hello lumina");
+    }
+
+    #[test]
+    fn round_trips_display_list() {
+        let displays = vec![
+            DisplayInfo {
+                index: 0,
+                width: 1920,
+                height: 1080,
+                name: "Built-in".into(),
+                primary: true,
+            },
+            DisplayInfo {
+                index: 1,
+                width: 2560,
+                height: 1440,
+                name: "External".into(),
+                primary: false,
+            },
+        ];
+        let original = ControlMessage::display_list(&displays);
+        let decoded = ControlMessage::decode(&original.encode()).expect("decode");
+        assert_eq!(decoded.parse_display_list().expect("list"), displays);
+    }
+
+    #[test]
+    fn round_trips_file_chunk() {
+        let original = ControlMessage::file_chunk("xfer_42", 128, b"chunk-bytes", false);
+        let decoded = ControlMessage::decode(&original.encode()).expect("decode");
+        let (id, offset, eof, data) = decoded.parse_file_chunk().expect("chunk");
+        assert_eq!(id, "xfer_42");
+        assert_eq!(offset, 128);
+        assert!(!eof);
+        assert_eq!(data, b"chunk-bytes");
+    }
+}
