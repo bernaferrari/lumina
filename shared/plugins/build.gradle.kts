@@ -27,6 +27,18 @@ kotlin {
             implementation(libs.koin.core)
             implementation(libs.koin.annotations)
         }
+        val jvmShared by creating {
+            dependsOn(commonMain.get())
+        }
+        androidMain {
+            dependsOn(jvmShared)
+        }
+        val desktopMain by getting {
+            dependsOn(jvmShared)
+        }
+        commonTest.dependencies {
+            implementation(libs.kotlin.test)
+        }
     }
 }
 

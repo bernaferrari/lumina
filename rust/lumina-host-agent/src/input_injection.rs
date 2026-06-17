@@ -74,7 +74,7 @@ mod platform {
     use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
     use tracing::warn;
 
-    fn with_enigo(mut action: impl FnOnce(&mut Enigo)) {
+    fn with_enigo(action: impl FnOnce(&mut Enigo)) {
         if let Ok(mut enigo) = Enigo::new(&Settings::default()) {
             action(&mut enigo);
         }
@@ -186,7 +186,7 @@ mod platform {
             39 => Key::RightArrow,
             40 => Key::DownArrow,
             46 => Key::Delete,
-            91 | 92 | 93 => Key::Meta,
+            91..=93 => Key::Meta,
             112 => Key::F1,
             113 => Key::F2,
             114 => Key::F3,

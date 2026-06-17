@@ -39,8 +39,8 @@ pub fn rgba_to_yuv420_with_matrix(
     let height = frame.height;
     let y_len = usize::try_from(u64::from(width) * u64::from(height))
         .map_err(|_| LuminaError::Codec("y plane overflow".into()))?;
-    let uv_width = (width + 1) / 2;
-    let uv_height = (height + 1) / 2;
+    let uv_width = width.div_ceil(2);
+    let uv_height = height.div_ceil(2);
     let uv_len = usize::try_from(u64::from(uv_width) * u64::from(uv_height))
         .map_err(|_| LuminaError::Codec("uv plane overflow".into()))?;
 

@@ -278,6 +278,64 @@ internal object UniffiBridgeCore {
     fun vncFileChannelRequestDownload(remotePath: String): String =
         ffiJvmCall { uniffi.lumina_ffi.vncFileChannelRequestDownload(remotePath) }
 
+    fun webrtcConnect(signalingUrl: String, sessionId: String, certPath: String, stunUrl: String?) =
+        ffiJvmCall {
+            uniffi.lumina_ffi.webrtcConnectViewer(signalingUrl, sessionId, certPath, stunUrl)
+        }
+
+    fun webrtcDisconnect() {
+        uniffi.lumina_ffi.webrtcDisconnect()
+    }
+
+    fun webrtcIsConnected(): Boolean = uniffi.lumina_ffi.webrtcIsConnected()
+
+    fun webrtcSendInput(serialized: String) =
+        ffiJvmCall { uniffi.lumina_ffi.webrtcSendInput(serialized) }
+
+    fun startWebrtcFramePump(
+        frameCallback: (RustVideoFrame) -> Unit,
+        metricsCallback: (RustStreamMetrics) -> Unit,
+    ) {
+        uniffi.lumina_ffi.webrtcStartFramePump(
+            object : uniffi.lumina_ffi.FrameCallback {
+                override fun onFrame(frame: LuminaVideoFrame) {
+                    frameCallback(
+                        RustVideoFrame(
+                            width = frame.width.toInt(),
+                            height = frame.height.toInt(),
+                            timestampUs = frame.timestampUs.toLong(),
+                            data = frame.data,
+                            stride = frame.stride.toInt(),
+                        ),
+                    )
+                }
+            },
+            object : MetricsCallback {
+                override fun onMetrics(metrics: uniffi.lumina_ffi.LuminaStreamMetrics) {
+                    metricsCallback(
+                        RustStreamMetrics(
+                            latencyMs = metrics.latencyMs,
+                            fps = metrics.fps,
+                            bitrateKbps = metrics.bitrateKbps,
+                            packetLoss = metrics.packetLoss,
+                            jitterMs = metrics.jitterMs,
+                        ),
+                    )
+                }
+            },
+        )
+    }
+
+    fun startWebrtcControlPump(clipboardCallback: (String) -> Unit) {
+        uniffi.lumina_ffi.webrtcStartControlPump(
+            object : ClipboardCallback {
+                override fun onClipboard(text: String) {
+                    clipboardCallback(text)
+                }
+            },
+        )
+    }
+
     private fun toRustDiscoveredHost(host: LuminaDiscoveredHost): RustDiscoveredHost =
         RustDiscoveredHost(
             id = host.id,

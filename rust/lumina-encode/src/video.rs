@@ -124,7 +124,7 @@ impl VideoEncoder {
     fn init_context(&mut self, width: u32, height: u32) -> Result<()> {
         let width_usize = usize::try_from(width).map_err(|_| LuminaError::Codec("width overflow".into()))?;
         let height_usize = usize::try_from(height).map_err(|_| LuminaError::Codec("height overflow".into()))?;
-        let bitrate = i32::try_from(u32::from(self.config.target_bitrate_kbps).saturating_mul(1000))
+        let bitrate = i32::try_from(self.config.target_bitrate_kbps.saturating_mul(1000))
             .unwrap_or(i32::MAX);
 
         let preset = self.config.speed_preset.min(10);
@@ -194,7 +194,7 @@ fn copy_yuv_to_frame(yuv: &Yuv420Frame, frame: &mut Frame<u8>) -> Result<()> {
 }
 
 fn even_dimension(value: u32) -> u32 {
-    if value % 2 == 0 {
+    if value.is_multiple_of(2) {
         value
     } else {
         value.saturating_sub(1).max(2)

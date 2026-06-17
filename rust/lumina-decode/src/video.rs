@@ -40,10 +40,10 @@ impl VideoDecoder {
             let decoder = dav1d::Decoder::with_settings(&settings).map_err(|error| {
                 LuminaError::Codec(format!("dav1d decoder init failed: {error}"))
             })?;
-            return Ok(Self {
+            Ok(Self {
                 decoder,
                 rgba_buffer: Vec::new(),
-            });
+            })
         }
         #[cfg(not(feature = "dav1d"))]
         {
@@ -56,12 +56,12 @@ impl VideoDecoder {
     pub fn decode(&mut self, payload: &[u8], timestamp_us: u64) -> Result<Option<DecodedFrame>> {
         #[cfg(feature = "dav1d")]
         {
-            return decode_dav1d(
+            decode_dav1d(
                 &mut self.decoder,
                 &mut self.rgba_buffer,
                 payload,
                 timestamp_us,
-            );
+            )
         }
         #[cfg(not(feature = "dav1d"))]
         {
@@ -141,6 +141,7 @@ fn decode_dav1d(
 }
 
 #[cfg(feature = "dav1d")]
+#[allow(clippy::too_many_arguments)]
 fn yuv420_to_rgba_into(
     y_plane: &[u8],
     u_plane: &[u8],

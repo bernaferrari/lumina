@@ -64,6 +64,16 @@ expect class RustEngineBridge() {
     fun sendAudio(samples: ByteArray)
     fun serializeCapabilities(capability: Capability, hostAddress: String?, certPath: String?): String
     fun serializeInput(event: InputEvent): String
+
+    fun webrtcConnect(signalingUrl: String, sessionId: String, certPath: String, stunUrl: String?)
+    fun webrtcDisconnect()
+    fun webrtcIsConnected(): Boolean
+    fun webrtcSendInput(serialized: String)
+    fun startWebrtcFramePump(
+        frameCallback: (RustVideoFrame) -> Unit,
+        metricsCallback: (RustStreamMetrics) -> Unit,
+    )
+    fun startWebrtcControlPump(clipboardCallback: (String) -> Unit)
 }
 
 /** Sends Unicode text to the remote host via the FFI text-input path. */

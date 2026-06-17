@@ -301,6 +301,25 @@ actual class RustEngineBridge actual constructor() {
     ): String = serializer.capabilities(capability, hostAddress, certPath)
 
     actual fun serializeInput(event: InputEvent): String = serializer.input(event)
+
+    actual fun webrtcConnect(signalingUrl: String, sessionId: String, certPath: String, stunUrl: String?) {
+        error("WebRTC is available on desktop via relay signaling; use QUIC or RELAY on iOS")
+    }
+
+    actual fun webrtcDisconnect() = Unit
+
+    actual fun webrtcIsConnected(): Boolean = false
+
+    actual fun webrtcSendInput(serialized: String) {
+        error("WebRTC input requires desktop transport")
+    }
+
+    actual fun startWebrtcFramePump(
+        frameCallback: (RustVideoFrame) -> Unit,
+        metricsCallback: (RustStreamMetrics) -> Unit,
+    ) = Unit
+
+    actual fun startWebrtcControlPump(clipboardCallback: (String) -> Unit) = Unit
 }
 
 actual fun RustEngineBridge.sendTextInput(text: String) {

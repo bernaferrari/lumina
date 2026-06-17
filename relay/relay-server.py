@@ -19,6 +19,7 @@ ONLINE_TIMEOUT_SEC = 90
 
 HOSTS: dict[str, str] = {}
 SESSIONS: dict[str, str] = {}
+WEBRTC_SIGNALS: dict[str, dict] = {}
 DEVICES: dict[str, dict] = {}
 _devices_lock = Lock()
 
@@ -129,6 +130,31 @@ class RelayHandler(BaseHTTPRequestHandler):
 
         if path == "/health":
             self._json_response(200, {"ok": True, "web_root": str(WEB_ROOT)})
+            return
+
+        if path == "/v1/webrtc/signal":
+            params = self.path.split("?", 1)
+            query = {}
+            if len(params) == 2:
+                for part in params[1].split("&"):
+                    if "=" in part:
+                        key, value = part.split("=", 1)
+                        query[key] = value
+            session_id = query.get("sessionId", "")
+            role = query.get("role", "")
+            room = WEBRTC_SIGNALS.get(session_id, {})
+            if role == "offer":
+                payload = room.get("offer")
+            elif role == "answer":
+                payload = room.get("answer")
+            elif role == "ice":
+                payload = {"candidates": room.get("ice", [])}
+            else:
+                payload = None
+            if payload is None:
+                self._json_response(404, {"error": "signal not found"})
+                return
+            self._json_response(200, payload)
             return
 
         if path == "/v1/devices":
@@ -243,6 +269,30 @@ class RelayHandler(BaseHTTPRequestHandler):
             token = str(uuid.uuid4())
             HOSTS[host_id] = token
             self._json_response(200, {"sessionId": host_id, "token": token})
+            return
+
+        if path == "/v1/webrtc/signal":
+            session_id = str(data.get("sessionId", "")).strip()
+            role = str(data.get("role", "")).strip()
+            if not session_id or not role:
+                self._json_response(400, {"error": "sessionId and role required"})
+                return
+            room = WEBRTC_SIGNALS.setdefault(session_id, {"ice": []})
+            if role in {"offer", "answer"}:
+                room[role] = {
+                    "session_id": session_id,
+                    "role": role,
+                    "sdp": data.get("sdp"),
+                }
+            elif role == "ice" and data.get("candidate"):
+                room.setdefault("ice", []).append(
+                    {
+                        "candidate": data.get("candidate"),
+                        "sdpMid": data.get("sdpMid"),
+                        "sdpMLineIndex": data.get("sdpMLineIndex"),
+                    }
+                )
+            self._json_response(200, {"ok": True})
             return
 
         if path == "/v1/sessions":

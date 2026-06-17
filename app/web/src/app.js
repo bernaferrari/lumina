@@ -18,6 +18,13 @@ import {
   rememberHost,
   gatewayUrlForHost,
 } from "./connect.js";
+import {
+  certDerFromBase64,
+  decryptVideoPayload,
+  importSessionKey,
+  sessionKeyFromCert,
+  supportsChaCha20Poly1305,
+} from "./crypto.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -27,6 +34,8 @@ const state = {
   connected: false,
   lastWsUrl: null,
   lastHostLabel: null,
+  sessionCryptoKey: null,
+  e2eeReady: false,
 };
 
 const els = {
@@ -102,6 +111,12 @@ function handleJsonMessage(data) {
   switch (data.type) {
     case "gateway_ready":
       setStatus(`Gateway ready · ${data.host ?? "host"}`);
+      if (data.e2ee && data.host_cert_b64) {
+        prepareE2ee(data.host_cert_b64).catch((error) => {
+          console.warn("e2ee init failed", error);
+          setStatus("Encrypted stream setup failed", "error");
+        });
+      }
       break;
     case "connected":
       state.connected = true;
@@ -124,6 +139,38 @@ function handleJsonMessage(data) {
   }
 }
 
+async function prepareE2ee(certB64) {
+  if (!supportsChaCha20Poly1305()) {
+    throw new Error("Browser lacks ChaCha20-Poly1305 support");
+  }
+  const certDer = certDerFromBase64(certB64);
+  const sessionKey = await sessionKeyFromCert(certDer);
+  state.sessionCryptoKey = await importSessionKey(sessionKey);
+  state.e2eeReady = true;
+}
+
+async function decodePacket(packet) {
+  if (!packet.encrypted) {
+    return packet;
+  }
+  if (!state.sessionCryptoKey) {
+    showOverlay("Encrypted stream — waiting for session keys…", true);
+    return null;
+  }
+  try {
+    const plain = await decryptVideoPayload(state.sessionCryptoKey, packet.payload);
+    return {
+      ...packet,
+      encrypted: false,
+      payload: plain.buffer.slice(plain.byteOffset, plain.byteOffset + plain.byteLength),
+    };
+  } catch (error) {
+    console.warn("decrypt failed", error);
+    showOverlay("Could not decrypt video frame", true);
+    return null;
+  }
+}
+
 function connect(wsUrl, hostLabel) {
   if (!wsUrl) {
     setStatus("Enter a computer name or IP", "error");
@@ -143,6 +190,8 @@ function connect(wsUrl, hostLabel) {
 
   state.lastWsUrl = wsUrl;
   state.lastHostLabel = hostLabel || wsUrl;
+  state.sessionCryptoKey = null;
+  state.e2eeReady = false;
 
   showSession(true);
   showOverlay("Connecting…", true);
@@ -157,7 +206,7 @@ function connect(wsUrl, hostLabel) {
     els.wsUrl.value = wsUrl;
   });
 
-  socket.addEventListener("message", (event) => {
+  socket.addEventListener("message", async (event) => {
     if (typeof event.data === "string") {
       try {
         handleJsonMessage(JSON.parse(event.data));
@@ -169,11 +218,9 @@ function connect(wsUrl, hostLabel) {
 
     const packet = parseVideoPacket(event.data);
     if (!packet) return;
-    if (packet.encrypted) {
-      showOverlay("Encrypted stream — use the native app for E2EE sessions", true);
-      return;
-    }
-    if (decoder.decode(packet)) {
+    const decoded = await decodePacket(packet);
+    if (!decoded) return;
+    if (decoder.decode(decoded)) {
       showOverlay("", false);
     }
   });

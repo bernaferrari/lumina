@@ -54,16 +54,13 @@ class DefaultPluginRegistry(
     }
 }
 
-@Singleton(binds = [PluginLoader::class])
+@Singleton
 class BuiltinPluginLoader : PluginLoader {
     private val loaded = mutableMapOf<String, LuminaPlugin>()
 
     override suspend fun load(metadata: PluginMetadata, bytes: ByteArray): LuminaPlugin {
-        val plugin = instantiateBuiltin(metadata.id)
-            ?: throw UnsupportedOperationException(
-                "External plugin loading is not implemented yet (plugin=${metadata.id}). " +
-                    "Track: remote-5mx Plugin dynamic loader.",
-            )
+        val plugin = instantiate(metadata.id)
+            ?: throw IllegalArgumentException("Unknown built-in plugin ${metadata.id}")
         loaded[metadata.id] = plugin
         return plugin
     }
@@ -74,7 +71,7 @@ class BuiltinPluginLoader : PluginLoader {
 
     override fun loadedPlugins(): List<PluginMetadata> = loaded.values.map { it.metadata }
 
-    private fun instantiateBuiltin(id: String): LuminaPlugin? = when (id) {
+    fun instantiate(id: String): LuminaPlugin? = when (id) {
         "builtin.metrics" -> MetricsOverlayPlugin()
         "builtin.collaboration" -> CollaborationPlugin()
         else -> null

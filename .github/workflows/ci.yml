@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, nmb]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
 
 jobs:
   rust:
@@ -26,8 +26,12 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --manifest-path rust/Cargo.toml -- -D warnings
 
-      - name: Test
+      - name: Test workspace
         run: cargo test --workspace --manifest-path rust/Cargo.toml
+
+      - name: Test discovery and VNC crates
+        run: |
+          cargo test -p lumina-discovery -p lumina-vnc -p lumina-crypto --manifest-path rust/Cargo.toml
 
       - name: Build release
         run: cargo build --release --workspace --manifest-path rust/Cargo.toml
@@ -44,6 +48,21 @@ jobs:
           java-version: 17
           distribution: temurin
 
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Generate UniFFI Kotlin bindings
+        run: |
+          cd rust
+          cargo build -p lumina-ffi
+          mkdir -p ../shared/engine/generated/uniffi
+          cargo run --bin uniffi-bindgen -- generate --language kotlin --library \
+            --out-dir ../shared/engine/generated/uniffi \
+            target/debug/liblumina_ffi.so 2>/dev/null \
+            || cargo run --bin uniffi-bindgen -- generate --language kotlin --library \
+              --out-dir ../shared/engine/generated/uniffi \
+              target/debug/liblumina_ffi.dylib
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
@@ -51,7 +70,26 @@ jobs:
         run: ./gradlew :app:desktop:build --no-daemon
 
       - name: Run JVM tests
-        run: ./gradlew :shared:domain:desktopTest :shared:engine:desktopTest --no-daemon
+        run: |
+          ./gradlew :shared:domain:desktopTest \
+            :shared:engine:desktopTest \
+            :shared:connectivity:desktopTest \
+            :shared:plugins:desktopTest \
+            --no-daemon
 
       - name: Build shared modules
         run: ./gradlew :shared:domain:build :shared:engine:build :shared:connectivity:build :shared:plugins:build :shared:ui:build --no-daemon
+
+  web:
+    name: Web viewer crypto
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Web E2EE vector test
+        run: node app/web/test/crypto.test.mjs
