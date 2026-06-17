@@ -1,0 +1,53 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+local.properties
+
+# Kotlin
+.kotlin/
+*.iml
+.idea/
+
+# Android
+*.apk
+*.aab
+.cxx/
+captures/
+.externalNativeBuild/
+
+# iOS
+*.xcodeproj/*
+!*.xcodeproj/project.pbxproj
+*.xcworkspace/*
+!*.xcworkspace/contents.xcworkspacedata
+DerivedData/
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Rust
+rust/target/
+**/*.rs.bk
+
+# UniFFI generated
+**/generated/
+**/uniffi/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Config secrets
+config/local.*
+*.env
+.env.*
+
+# Logs
+*.log
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
