@@ -3,34 +3,70 @@ package com.luminaflex.ui.platform
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ScreenShare
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.luminaflex.domain.model.LuminaConfig
+import com.luminaflex.domain.model.StreamQualityProfiles
+import com.luminaflex.domain.repository.ConfigRepository
+import kotlinx.coroutines.flow.map
+import org.koin.compose.koinInject
 
 @Composable
 actual fun HostModeButton(modifier: Modifier) {
+    val configRepository: ConfigRepository = koinInject()
+    val streaming by configRepository.observeConfig()
+        .map { it.streaming }
+        .collectAsState(initial = LuminaConfig().streaming)
+    val profile = StreamQualityProfiles.resolve(streaming)
+    val running by IosHostLauncher.isRunning.collectAsState()
+
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        FilledTonalButton(
-            onClick = { },
-            enabled = false,
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-        ) {
-            Icon(Icons.Rounded.ScreenShare, contentDescription = "Host mode coming soon")
-            Text("Host mode coming soon", modifier = Modifier.padding(start = 8.dp))
+        Text(
+            text = "Tap below and allow screen recording when iOS asks.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = "Quality: ${profile.label} (${profile.detailLine})",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (running) {
+            FilledTonalButton(
+                onClick = { IosHostLauncher.stop() },
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+            ) {
+                Icon(Icons.Rounded.Stop, contentDescription = "Stop sharing")
+                Text("Stop sharing", modifier = Modifier.padding(start = 8.dp))
+            }
+        } else {
+            Button(
+                onClick = { IosHostLauncher.startFromSettings(streaming) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+            ) {
+                Icon(Icons.Rounded.ScreenShare, contentDescription = "Start sharing this screen")
+                Text("Start sharing", modifier = Modifier.padding(start = 8.dp))
+            }
         }
         Text(
-            text = "On iPhone you can connect to Macs and PCs. Sharing this screen is on the way.",
+            text = "Other devices on your network can connect via Find my devices.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

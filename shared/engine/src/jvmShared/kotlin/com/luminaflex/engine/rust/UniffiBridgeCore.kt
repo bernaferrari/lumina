@@ -245,6 +245,39 @@ internal object UniffiBridgeCore {
     fun vncSendClipboard(text: String) =
         ffiJvmCall { uniffi.lumina_ffi.vncSendClipboard(text) }
 
+    fun vncFileChannelOpen(hostAddr: String, certPath: String) =
+        ffiJvmCall { uniffi.lumina_ffi.vncFileChannelOpen(hostAddr, certPath) }
+
+    fun vncFileChannelClose() {
+        uniffi.lumina_ffi.vncFileChannelClose()
+    }
+
+    fun vncFileChannelIsOpen(): Boolean = uniffi.lumina_ffi.vncFileChannelIsOpen()
+
+    fun vncFileChannelSetIncomingDirectory(path: String) {
+        uniffi.lumina_ffi.vncFileChannelSetIncomingDirectory(path)
+    }
+
+    fun vncFileChannelStartProgressPump(onProgress: (String, Long, Long) -> Unit) {
+        uniffi.lumina_ffi.vncFileChannelStartProgressPump(
+            object : FileTransferCallback {
+                override fun onProgress(
+                    transferId: String,
+                    bytesTransferred: ULong,
+                    totalBytes: ULong,
+                ) {
+                    onProgress(transferId, bytesTransferred.toLong(), totalBytes.toLong())
+                }
+            },
+        )
+    }
+
+    fun vncFileChannelStartTransfer(path: String, direction: String): String =
+        ffiJvmCall { uniffi.lumina_ffi.vncFileChannelStartTransfer(path, direction) }
+
+    fun vncFileChannelRequestDownload(remotePath: String): String =
+        ffiJvmCall { uniffi.lumina_ffi.vncFileChannelRequestDownload(remotePath) }
+
     private fun toRustDiscoveredHost(host: LuminaDiscoveredHost): RustDiscoveredHost =
         RustDiscoveredHost(
             id = host.id,

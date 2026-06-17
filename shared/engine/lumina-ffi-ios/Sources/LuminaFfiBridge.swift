@@ -172,6 +172,118 @@ import Foundation
         )
     }
 
+    @objc public func hostCurtainEnabled() -> Bool {
+        LuminaFfi.hostCurtainEnabled()
+    }
+
+    @objc public func hostStreamConfig() -> HostStreamConfig {
+        LuminaFfi.hostStreamConfig()
+    }
+
+    @objc public func startIosHostWithBindAddr(
+        _ bindAddr: String,
+        certPath: String,
+        fps: UInt32,
+        maxWidth: UInt32,
+        maxHeight: UInt32,
+        bitrateKbps: UInt32,
+        error: NSErrorPointer
+    ) -> Bool {
+        do {
+            try LuminaIosHost.shared.start(
+                bindAddr: bindAddr,
+                certPath: certPath,
+                fps: fps,
+                maxWidth: maxWidth,
+                maxHeight: maxHeight,
+                bitrateKbps: bitrateKbps
+            )
+            return true
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func stopIosHost() {
+        LuminaIosHost.shared.stop()
+    }
+
+    @objc public func iosHostIsRunning() -> Bool {
+        LuminaIosHost.shared.isRunning
+    }
+
+    @objc public func vncFileChannelOpenWithHostAddr(
+        _ hostAddr: String,
+        certPath: String,
+        error: NSErrorPointer
+    ) -> Bool {
+        do {
+            try LuminaFfi.vncFileChannelOpen(hostAddr: hostAddr, certPath: certPath)
+            return true
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func vncFileChannelClose() {
+        LuminaFfi.vncFileChannelClose()
+    }
+
+    @objc public func vncFileChannelIsOpen() -> Bool {
+        LuminaFfi.vncFileChannelIsOpen()
+    }
+
+    @objc public func vncFileChannelSetIncomingDirectory(path: String) {
+        LuminaFfi.vncFileChannelSetIncomingDirectory(path: path)
+    }
+
+    @objc public func vncFileChannelStartProgressPumpWithDelegate(
+        _ delegate: LuminaFileTransferDelegate
+    ) {
+        LuminaFfi.vncFileChannelStartProgressPump(
+            callback: BridgeFileCallback(delegate: delegate)
+        )
+    }
+
+    @objc public func vncFileChannelStartTransferWithPath(
+        _ path: String,
+        direction: String,
+        error: NSErrorPointer
+    ) -> String? {
+        do {
+            return try LuminaFfi.vncFileChannelStartTransfer(path: path, direction: direction)
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func vncFileChannelRequestDownloadWithPath(
+        _ path: String,
+        error: NSErrorPointer
+    ) -> String? {
+        do {
+            return try LuminaFfi.vncFileChannelRequestDownload(path: path)
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
     @objc public func mdnsDiscoverHostsWithTimeoutMs(
         _ timeoutMs: UInt64,
         error: NSErrorPointer
