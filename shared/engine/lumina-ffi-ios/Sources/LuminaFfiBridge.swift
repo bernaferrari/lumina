@@ -25,6 +25,10 @@ import Foundation
     func onAudioFrame(timestampUs: UInt64, sampleRate: UInt32, channels: UInt8, samples: Data)
 }
 
+@objc public protocol LuminaVncClipboardDelegate {
+    func onClipboard(text: String)
+}
+
 @objc public class LuminaFfiBridge: NSObject {
     @objc public static let shared = LuminaFfiBridge()
     private let decoder = LuminaAv1Decoder()
@@ -168,6 +172,204 @@ import Foundation
         )
     }
 
+    @objc public func mdnsDiscoverHostsWithTimeoutMs(
+        _ timeoutMs: UInt64,
+        error: NSErrorPointer
+    ) -> [NSDictionary]? {
+        do {
+            return try LuminaFfi.mdnsDiscoverHosts(timeoutMs: timeoutMs).map { host in
+                [
+                    "id": host.id,
+                    "name": host.name,
+                    "address": host.address,
+                    "port": host.port,
+                    "platform": host.platform,
+                ] as NSDictionary
+            }
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func mdnsAdvertiseWithHostId(
+        _ hostId: String,
+        name: String,
+        port: UInt16,
+        platform: String,
+        error: NSErrorPointer
+    ) -> Bool {
+        do {
+            try LuminaFfi.mdnsAdvertise(hostId: hostId, name: name, port: port, platform: platform)
+            return true
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func mdnsStopAdvertisingAndReturnError(_ error: NSErrorPointer) -> Bool {
+        do {
+            try LuminaFfi.mdnsStopAdvertising()
+            return true
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func vncConnectWithEndpoint(
+        _ endpoint: String,
+        password: String?,
+        error: NSErrorPointer
+    ) -> Bool {
+        do {
+            try LuminaFfi.vncConnect(endpoint: endpoint, password: password)
+            return true
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func vncDisconnect() {
+        LuminaFfi.vncDisconnect()
+    }
+
+    @objc public func vncWidthAndReturnError(_ error: NSErrorPointer) -> NSNumber? {
+        do {
+            return NSNumber(value: try LuminaFfi.vncWidth())
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func vncHeightAndReturnError(_ error: NSErrorPointer) -> NSNumber? {
+        do {
+            return NSNumber(value: try LuminaFfi.vncHeight())
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func vncDesktopNameAndReturnError(_ error: NSErrorPointer) -> String? {
+        do {
+            return try LuminaFfi.vncDesktopName()
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func vncRequestFrameAndReturnError(_ error: NSErrorPointer) -> Bool {
+        do {
+            try LuminaFfi.vncRequestFrame()
+            return true
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func vncSendPointerWithX(
+        _ x: UInt16,
+        y: UInt16,
+        buttonMask: UInt8,
+        error: NSErrorPointer
+    ) -> Bool {
+        do {
+            try LuminaFfi.vncSendPointer(x: x, y: y, buttonMask: buttonMask)
+            return true
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func vncSendKeyWithKeySym(
+        _ keySym: UInt32,
+        pressed: Bool,
+        error: NSErrorPointer
+    ) -> Bool {
+        do {
+            try LuminaFfi.vncSendKey(keySym: keySym, pressed: pressed)
+            return true
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func vncSendClipboardWithText(_ text: String, error: NSErrorPointer) -> Bool {
+        do {
+            try LuminaFfi.vncSendClipboard(text: text)
+            return true
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func vncPollWithClipboardDelegate(
+        clipboardDelegate: LuminaVncClipboardDelegate,
+        error: NSErrorPointer
+    ) -> NSDictionary? {
+        do {
+            let callback = BridgeVncClipboardCallback(delegate: clipboardDelegate)
+            guard let frame = try LuminaFfi.vncPoll(clipboardCallback: callback) else {
+                return nil
+            }
+            return [
+                "width": frame.width,
+                "height": frame.height,
+                "timestampUs": frame.timestampUs,
+                "data": frame.data,
+                "stride": frame.stride,
+            ] as NSDictionary
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
     fileprivate func emitDecodedFrame(_ packet: LuminaEncodedPacket) {
         guard let decoded = decoder.decode(
             payload: packet.payload,
@@ -273,6 +475,18 @@ private final class BridgeCollabCallback: CollabCallback {
 
     func onParticipant(participantId: String, name: String, joined: Bool) {
         delegate.onParticipant(participantId: participantId, name: name, joined: joined)
+    }
+}
+
+private final class BridgeVncClipboardCallback: LuminaVncClipboardCallback {
+    private let delegate: LuminaVncClipboardDelegate
+
+    init(delegate: LuminaVncClipboardDelegate) {
+        self.delegate = delegate
+    }
+
+    func onClipboard(text: String) {
+        delegate.onClipboard(text: text)
     }
 }
 

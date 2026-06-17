@@ -7,6 +7,8 @@ members = [
     "lumina-decode",
     "lumina-transport",
     "lumina-crypto",
+    "lumina-discovery",
+    "lumina-vnc",
     "lumina-ffi",
     "lumina-host-agent",
     "lumina-viewer",

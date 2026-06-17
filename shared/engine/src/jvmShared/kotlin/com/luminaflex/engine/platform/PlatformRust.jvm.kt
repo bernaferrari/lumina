@@ -1,0 +1,50 @@
+package com.luminaflex.engine.platform
+
+import com.luminaflex.engine.protocol.VideoFrame
+import com.luminaflex.engine.rust.UniffiBridgeCore
+
+actual object PlatformRust {
+    actual fun mdnsDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> =
+        UniffiBridgeCore.mdnsDiscoverHosts(timeoutMs)
+
+    actual fun mdnsAdvertise(hostId: String, name: String, port: Int, platform: String) {
+        UniffiBridgeCore.mdnsAdvertise(hostId, name, port, platform)
+    }
+
+    actual fun mdnsStopAdvertising() {
+        UniffiBridgeCore.mdnsStopAdvertising()
+    }
+
+    actual fun vncConnect(endpoint: String, password: String?) {
+        UniffiBridgeCore.vncConnect(endpoint, password)
+    }
+
+    actual fun vncDisconnect() {
+        UniffiBridgeCore.vncDisconnect()
+    }
+
+    actual fun vncWidth(): Int = UniffiBridgeCore.vncWidth()
+
+    actual fun vncHeight(): Int = UniffiBridgeCore.vncHeight()
+
+    actual fun vncDesktopName(): String = UniffiBridgeCore.vncDesktopName()
+
+    actual fun vncRequestFrame() {
+        UniffiBridgeCore.vncRequestFrame()
+    }
+
+    actual fun vncPoll(onClipboard: (String) -> Unit): VideoFrame? =
+        UniffiBridgeCore.vncPoll(onClipboard)
+
+    actual fun vncSendPointer(x: Int, y: Int, buttonMask: Int) {
+        UniffiBridgeCore.vncSendPointer(x, y, buttonMask)
+    }
+
+    actual fun vncSendKey(keySym: Int, pressed: Boolean) {
+        UniffiBridgeCore.vncSendKey(keySym, pressed)
+    }
+
+    actual fun vncSendClipboard(text: String) {
+        UniffiBridgeCore.vncSendClipboard(text)
+    }
+}

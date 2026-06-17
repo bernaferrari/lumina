@@ -4,7 +4,7 @@ actual val supportsHostNotificationSetting: Boolean = false
 
 actual val supportsHostMode: Boolean = false
 
-actual val supportsMdnsDiscovery: Boolean = false
+actual val supportsMdnsDiscovery: Boolean = true
 
 actual val prefersSettingsDialog: Boolean = false
 
