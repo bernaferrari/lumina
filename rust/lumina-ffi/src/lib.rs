@@ -1,3 +1,5 @@
+#![allow(clippy::await_holding_lock)]
+
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
@@ -12,11 +14,52 @@ mod discovery;
 mod file_channel;
 mod host;
 mod vnc;
+#[cfg(feature = "webrtc")]
+mod webrtc_transport;
+
+#[cfg(not(feature = "webrtc"))]
+#[uniffi::export]
+fn webrtc_connect_viewer(
+    _signaling_url: String,
+    _session_id: String,
+    _cert_path: String,
+    _stun_url: Option<String>,
+) -> Result<(), LuminaFfiError> {
+    Err(LuminaFfiError::Transport)
+}
+
+#[cfg(not(feature = "webrtc"))]
+#[uniffi::export]
+fn webrtc_disconnect() {}
+
+#[cfg(not(feature = "webrtc"))]
+#[uniffi::export]
+fn webrtc_is_connected() -> bool {
+    false
+}
+
+#[cfg(not(feature = "webrtc"))]
+#[uniffi::export]
+fn webrtc_send_input(_serialized: String) -> Result<(), LuminaFfiError> {
+    Err(LuminaFfiError::Transport)
+}
+
+#[cfg(not(feature = "webrtc"))]
+#[uniffi::export]
+fn webrtc_start_frame_pump(
+    _frame_callback: Box<dyn FrameCallback>,
+    _metrics_callback: Box<dyn MetricsCallback>,
+) {
+}
+
+#[cfg(not(feature = "webrtc"))]
+#[uniffi::export]
+fn webrtc_start_control_pump(_callback: Box<dyn ClipboardCallback>) {}
 
 use lumina_core::control::{
-    AudioFramePayload, CollabCursorPayload, CollabParticipantPayload, ControlMessage, DisplayInfo,
+    AudioFramePayload, CollabCursorPayload, ControlMessage, DisplayInfo,
     FileStartPayload, StreamConfigPayload, ViewerVideoPayload, FILE_CHUNK_SIZE, MSG_AUDIO_FRAME,
-    MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_DIR_LIST, MSG_DISPLAY_LIST,
+    MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST,
     MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START, MSG_VIEWER_VIDEO,
 };
 use lumina_core::file_browser::DirListPayload;
@@ -274,6 +317,7 @@ struct CapabilityJson {
     #[serde(default)]
     cert_path: Option<String>,
     #[serde(default)]
+    #[allow(dead_code)]
     display_index: Option<u32>,
 }
 

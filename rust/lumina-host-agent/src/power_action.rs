@@ -40,7 +40,6 @@ pub fn execute(action: DisconnectPowerAction) {
             DisconnectPowerAction::None => return,
         };
         let _ = Command::new("osascript").args(["-e", script]).status();
-        return;
     }
 
     #[cfg(target_os = "windows")]

@@ -50,7 +50,10 @@ pub fn compute_diff(previous: &CapturedFrame, current: &CapturedFrame) -> FrameD
     let change_percentage = if total_pixels == 0 {
         0.0
     } else {
-        let basis_points = (changed_pixels.saturating_mul(10_000)) / total_pixels;
+        let basis_points = changed_pixels
+            .saturating_mul(10_000)
+            .checked_div(total_pixels)
+            .unwrap_or(0);
         f64::from(u32::try_from(basis_points).unwrap_or(u32::MAX)) / 100.0
     };
 

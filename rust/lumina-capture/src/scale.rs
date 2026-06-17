@@ -73,7 +73,7 @@ fn to_rgba_buffer(frame: &CapturedFrame) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>
 }
 
 fn even_dimension(value: u32) -> u32 {
-    if value % 2 == 0 {
+    if value.is_multiple_of(2) {
         value
     } else {
         value.saturating_sub(1).max(2)

@@ -1,7 +1,9 @@
 #[cfg(not(target_os = "android"))]
 mod scrap;
 
-use lumina_core::error::{LuminaError, Result};
+#[cfg(target_os = "android")]
+use lumina_core::error::LuminaError;
+use lumina_core::error::Result;
 
 use crate::frame::CapturedFrame;
 use crate::pipeline::CaptureConfig;
@@ -14,7 +16,7 @@ pub fn create(config: &CaptureConfig) -> Result<Box<dyn CaptureBackend>> {
     #[cfg(not(target_os = "android"))]
     {
         let backend = scrap::ScrapBackend::new(config)?;
-        return Ok(Box::new(backend));
+        Ok(Box::new(backend))
     }
     #[cfg(target_os = "android")]
     {

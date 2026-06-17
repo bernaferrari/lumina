@@ -4,9 +4,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use clap::Parser;
 use futures_util::{SinkExt, StreamExt};
 use lumina_core::control::{ClipboardPayload, ControlMessage, MSG_CLIPBOARD};
+use lumina_crypto::session_key_from_cert;
 use lumina_transport::latest::LatestSlot;
 use lumina_transport::quic::{QuicClient, QuicConfig};
 use lumina_transport::tls;
@@ -46,7 +48,10 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let args = Args::parse();
+    let host_cert_der = std::fs::read(&args.cert)?;
     let host_cert = tls::load_certificate(&args.cert)?;
+    let host_cert_b64 = STANDARD.encode(&host_cert_der);
+    let _session_key = session_key_from_cert(&host_cert_der);
     let client = Arc::new(QuicClient::with_trusted_cert(
         QuicConfig {
             bind_addr: "0.0.0.0:0".parse()?,
@@ -65,8 +70,9 @@ async fn main() -> anyhow::Result<()> {
         let (stream, peer) = listener.accept().await?;
         let client = Arc::clone(&client);
         let host = args.host;
+        let cert_b64 = host_cert_b64.clone();
         tokio::spawn(async move {
-            if let Err(error) = handle_client(stream, peer, client, host).await {
+            if let Err(error) = handle_client(stream, peer, client, host, cert_b64).await {
                 warn!("web client {peer} ended: {error}");
             }
         });
@@ -78,6 +84,7 @@ async fn handle_client(
     peer: SocketAddr,
     client: Arc<QuicClient>,
     host: SocketAddr,
+    host_cert_b64: String,
 ) -> anyhow::Result<()> {
     let ws = accept_async(stream).await?;
     let (sink, mut source) = ws.split();
@@ -87,7 +94,11 @@ async fn handle_client(
         &sink,
         GatewayEvent {
             event_type: "gateway_ready",
-            data: serde_json::json!({ "host": host.to_string() }),
+            data: serde_json::json!({
+                "host": host.to_string(),
+                "e2ee": true,
+                "host_cert_b64": host_cert_b64,
+            }),
         },
     )
     .await?;

@@ -173,6 +173,31 @@ actual class RustEngineBridge actual constructor() {
     ): String = serializer.capabilities(capability, hostAddress, certPath)
 
     actual fun serializeInput(event: InputEvent): String = serializer.input(event)
+
+    actual fun webrtcConnect(signalingUrl: String, sessionId: String, certPath: String, stunUrl: String?) {
+        UniffiBridgeCore.webrtcConnect(signalingUrl, sessionId, certPath, stunUrl)
+    }
+
+    actual fun webrtcDisconnect() {
+        UniffiBridgeCore.webrtcDisconnect()
+    }
+
+    actual fun webrtcIsConnected(): Boolean = UniffiBridgeCore.webrtcIsConnected()
+
+    actual fun webrtcSendInput(serialized: String) {
+        UniffiBridgeCore.webrtcSendInput(serialized)
+    }
+
+    actual fun startWebrtcFramePump(
+        frameCallback: (RustVideoFrame) -> Unit,
+        metricsCallback: (RustStreamMetrics) -> Unit,
+    ) {
+        UniffiBridgeCore.startWebrtcFramePump(frameCallback, metricsCallback)
+    }
+
+    actual fun startWebrtcControlPump(clipboardCallback: (String) -> Unit) {
+        UniffiBridgeCore.startWebrtcControlPump(clipboardCallback)
+    }
 }
 
 actual fun RustEngineBridge.sendTextInput(text: String) {

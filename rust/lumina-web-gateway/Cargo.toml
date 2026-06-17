@@ -9,7 +9,9 @@ description = "WebSocket bridge from browsers to LuminaFlex QUIC hosts"
 anyhow.workspace = true
 clap = { version = "4.5", features = ["derive"] }
 futures-util = "0.3"
+base64 = "0.22"
 lumina-core = { path = "../lumina-core" }
+lumina-crypto = { path = "../lumina-crypto" }
 lumina-transport = { path = "../lumina-transport" }
 serde = { workspace = true }
 serde_json = { workspace = true }
