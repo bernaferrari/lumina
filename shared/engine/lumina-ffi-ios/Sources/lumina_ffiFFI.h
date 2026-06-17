@@ -300,6 +300,13 @@ typedef void (*UniffiCallbackInterfaceFrameCallbackMethod0)(uint64_t, RustBuffer
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_LUMINA_VNC_CLIPBOARD_CALLBACK_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_LUMINA_VNC_CLIPBOARD_CALLBACK_METHOD0
+typedef void (*UniffiCallbackInterfaceLuminaVncClipboardCallbackMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_METRICS_CALLBACK_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_METRICS_CALLBACK_METHOD0
 typedef void (*UniffiCallbackInterfaceMetricsCallbackMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
@@ -356,6 +363,14 @@ typedef struct UniffiVTableCallbackInterfaceFrameCallback {
 } UniffiVTableCallbackInterfaceFrameCallback;
 
 #endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_LUMINA_VNC_CLIPBOARD_CALLBACK
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_LUMINA_VNC_CLIPBOARD_CALLBACK
+typedef struct UniffiVTableCallbackInterfaceLuminaVncClipboardCallback {
+    UniffiCallbackInterfaceLuminaVncClipboardCallbackMethod0 _Nonnull onClipboard;
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+} UniffiVTableCallbackInterfaceLuminaVncClipboardCallback;
+
+#endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_METRICS_CALLBACK
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_METRICS_CALLBACK
 typedef struct UniffiVTableCallbackInterfaceMetricsCallback {
@@ -394,6 +409,11 @@ void uniffi_lumina_ffi_fn_init_callback_vtable_filetransfercallback(UniffiVTable
 void uniffi_lumina_ffi_fn_init_callback_vtable_framecallback(UniffiVTableCallbackInterfaceFrameCallback* _Nonnull vtable
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_LUMINAVNCCLIPBOARDCALLBACK
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_LUMINAVNCCLIPBOARDCALLBACK
+void uniffi_lumina_ffi_fn_init_callback_vtable_luminavncclipboardcallback(UniffiVTableCallbackInterfaceLuminaVncClipboardCallback* _Nonnull vtable
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_METRICSCALLBACK
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_METRICSCALLBACK
 void uniffi_lumina_ffi_fn_init_callback_vtable_metricscallback(UniffiVTableCallbackInterfaceMetricsCallback* _Nonnull vtable
@@ -417,9 +437,20 @@ RustBuffer uniffi_lumina_ffi_fn_func_fetch_displays(RustCallStatus *_Nonnull out
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_FETCH_REMOTE_DIRECTORY
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_FETCH_REMOTE_DIRECTORY
+RustBuffer uniffi_lumina_ffi_fn_func_fetch_remote_directory(RustBuffer path, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_GET_DISPLAYS
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_GET_DISPLAYS
 RustBuffer uniffi_lumina_ffi_fn_func_get_displays(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_CURTAIN_ENABLED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_CURTAIN_ENABLED
+int8_t uniffi_lumina_ffi_fn_func_host_curtain_enabled(RustCallStatus *_Nonnull out_status
     
 );
 #endif
@@ -434,9 +465,36 @@ int8_t uniffi_lumina_ffi_fn_func_host_is_viewer_connected(RustCallStatus *_Nonnu
 void uniffi_lumina_ffi_fn_func_host_send_video_packet(RustBuffer packet, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_STREAM_CONFIG
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_STREAM_CONFIG
+RustBuffer uniffi_lumina_ffi_fn_func_host_stream_config(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_INITIALIZE
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_INITIALIZE
 void uniffi_lumina_ffi_fn_func_initialize(RustBuffer session_id, RustBuffer relay_endpoint, RustBuffer capabilities_json, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_ADVERTISE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_ADVERTISE
+void uniffi_lumina_ffi_fn_func_mdns_advertise(RustBuffer host_id, RustBuffer name, uint16_t port, RustBuffer platform, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_DISCOVER_HOSTS
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_DISCOVER_HOSTS
+RustBuffer uniffi_lumina_ffi_fn_func_mdns_discover_hosts(uint64_t timeout_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_STOP_ADVERTISING
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_STOP_ADVERTISING
+void uniffi_lumina_ffi_fn_func_mdns_stop_advertising(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_REQUEST_REMOTE_FILE_DOWNLOAD
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_REQUEST_REMOTE_FILE_DOWNLOAD
+RustBuffer uniffi_lumina_ffi_fn_func_request_remote_file_download(RustBuffer path, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SELECT_DISPLAY
@@ -467,6 +525,16 @@ void uniffi_lumina_ffi_fn_func_send_curtain(int8_t enabled, RustCallStatus *_Non
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_INPUT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_INPUT
 void uniffi_lumina_ffi_fn_func_send_input(RustBuffer serialized, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_STREAM_CONFIG
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_STREAM_CONFIG
+void uniffi_lumina_ffi_fn_func_send_stream_config(uint32_t max_width, uint32_t max_height, uint32_t bitrate_kbps, uint32_t max_fps, RustBuffer color_space, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_TEXT_INPUT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_TEXT_INPUT
+void uniffi_lumina_ffi_fn_func_send_text_input(RustBuffer text, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_VIEWER_VIDEO
@@ -500,6 +568,11 @@ void uniffi_lumina_ffi_fn_func_start_encoded_frame_pump(uint64_t callback, RustC
 RustBuffer uniffi_lumina_ffi_fn_func_start_file_transfer(RustBuffer path, RustBuffer direction, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_FILE_TRANSFER_TO
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_FILE_TRANSFER_TO
+RustBuffer uniffi_lumina_ffi_fn_func_start_file_transfer_to(RustBuffer path, RustBuffer direction, RustBuffer remote_path, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_FRAME_PUMP
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_FRAME_PUMP
 void uniffi_lumina_ffi_fn_func_start_frame_pump(uint64_t callback, RustCallStatus *_Nonnull out_status
@@ -524,6 +597,61 @@ void uniffi_lumina_ffi_fn_func_stop_audio(RustCallStatus *_Nonnull out_status
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_STOP_HOST
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_STOP_HOST
 void uniffi_lumina_ffi_fn_func_stop_host(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_CONNECT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_CONNECT
+void uniffi_lumina_ffi_fn_func_vnc_connect(RustBuffer endpoint, RustBuffer password, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_DESKTOP_NAME
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_DESKTOP_NAME
+RustBuffer uniffi_lumina_ffi_fn_func_vnc_desktop_name(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_DISCONNECT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_DISCONNECT
+void uniffi_lumina_ffi_fn_func_vnc_disconnect(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_HEIGHT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_HEIGHT
+uint32_t uniffi_lumina_ffi_fn_func_vnc_height(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_POLL
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_POLL
+RustBuffer uniffi_lumina_ffi_fn_func_vnc_poll(uint64_t clipboard_callback, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_REQUEST_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_REQUEST_FRAME
+void uniffi_lumina_ffi_fn_func_vnc_request_frame(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SEND_CLIPBOARD
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SEND_CLIPBOARD
+void uniffi_lumina_ffi_fn_func_vnc_send_clipboard(RustBuffer text, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SEND_KEY
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SEND_KEY
+void uniffi_lumina_ffi_fn_func_vnc_send_key(uint32_t key_sym, int8_t pressed, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SEND_POINTER
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SEND_POINTER
+void uniffi_lumina_ffi_fn_func_vnc_send_pointer(uint16_t x, uint16_t y, uint8_t button_mask, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_WIDTH
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_WIDTH
+uint32_t uniffi_lumina_ffi_fn_func_vnc_width(RustCallStatus *_Nonnull out_status
     
 );
 #endif
@@ -825,9 +953,21 @@ uint16_t uniffi_lumina_ffi_checksum_func_fetch_displays(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_FETCH_REMOTE_DIRECTORY
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_FETCH_REMOTE_DIRECTORY
+uint16_t uniffi_lumina_ffi_checksum_func_fetch_remote_directory(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_GET_DISPLAYS
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_GET_DISPLAYS
 uint16_t uniffi_lumina_ffi_checksum_func_get_displays(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_CURTAIN_ENABLED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_CURTAIN_ENABLED
+uint16_t uniffi_lumina_ffi_checksum_func_host_curtain_enabled(void
     
 );
 #endif
@@ -843,9 +983,39 @@ uint16_t uniffi_lumina_ffi_checksum_func_host_send_video_packet(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_STREAM_CONFIG
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_STREAM_CONFIG
+uint16_t uniffi_lumina_ffi_checksum_func_host_stream_config(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_INITIALIZE
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_INITIALIZE
 uint16_t uniffi_lumina_ffi_checksum_func_initialize(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_ADVERTISE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_ADVERTISE
+uint16_t uniffi_lumina_ffi_checksum_func_mdns_advertise(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_DISCOVER_HOSTS
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_DISCOVER_HOSTS
+uint16_t uniffi_lumina_ffi_checksum_func_mdns_discover_hosts(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_STOP_ADVERTISING
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_STOP_ADVERTISING
+uint16_t uniffi_lumina_ffi_checksum_func_mdns_stop_advertising(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_REQUEST_REMOTE_FILE_DOWNLOAD
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_REQUEST_REMOTE_FILE_DOWNLOAD
+uint16_t uniffi_lumina_ffi_checksum_func_request_remote_file_download(void
     
 );
 #endif
@@ -885,6 +1055,18 @@ uint16_t uniffi_lumina_ffi_checksum_func_send_input(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_STREAM_CONFIG
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_STREAM_CONFIG
+uint16_t uniffi_lumina_ffi_checksum_func_send_stream_config(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_TEXT_INPUT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_TEXT_INPUT
+uint16_t uniffi_lumina_ffi_checksum_func_send_text_input(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_VIEWER_VIDEO
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_VIEWER_VIDEO
 uint16_t uniffi_lumina_ffi_checksum_func_send_viewer_video(void
@@ -921,6 +1103,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_start_file_transfer(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_START_FILE_TRANSFER_TO
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_START_FILE_TRANSFER_TO
+uint16_t uniffi_lumina_ffi_checksum_func_start_file_transfer_to(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_START_FRAME_PUMP
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_START_FRAME_PUMP
 uint16_t uniffi_lumina_ffi_checksum_func_start_frame_pump(void
@@ -948,6 +1136,66 @@ uint16_t uniffi_lumina_ffi_checksum_func_stop_audio(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_STOP_HOST
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_STOP_HOST
 uint16_t uniffi_lumina_ffi_checksum_func_stop_host(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_CONNECT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_CONNECT
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_connect(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_DESKTOP_NAME
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_DESKTOP_NAME
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_desktop_name(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_DISCONNECT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_DISCONNECT
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_disconnect(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_HEIGHT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_HEIGHT
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_height(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_POLL
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_POLL
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_poll(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_REQUEST_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_REQUEST_FRAME
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_request_frame(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SEND_CLIPBOARD
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SEND_CLIPBOARD
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_send_clipboard(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SEND_KEY
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SEND_KEY
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_send_key(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SEND_POINTER
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SEND_POINTER
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_send_pointer(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_WIDTH
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_WIDTH
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_width(void
     
 );
 #endif
@@ -990,6 +1238,12 @@ uint16_t uniffi_lumina_ffi_checksum_method_filetransfercallback_on_progress(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_FRAMECALLBACK_ON_FRAME
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_FRAMECALLBACK_ON_FRAME
 uint16_t uniffi_lumina_ffi_checksum_method_framecallback_on_frame(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_LUMINAVNCCLIPBOARDCALLBACK_ON_CLIPBOARD
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_LUMINAVNCCLIPBOARDCALLBACK_ON_CLIPBOARD
+uint16_t uniffi_lumina_ffi_checksum_method_luminavncclipboardcallback_on_clipboard(void
     
 );
 #endif

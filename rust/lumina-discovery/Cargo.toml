@@ -1,0 +1,13 @@
+[package]
+name = "lumina-discovery"
+description = "Cross-platform mDNS/Bonjour discovery for LuminaFlex hosts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lumina-core = { path = "../lumina-core" }
+mdns-sd = "0.13"
+serde = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }

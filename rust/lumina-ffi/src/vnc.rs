@@ -1,0 +1,137 @@
+use std::sync::Mutex;
+
+use lumina_vnc::VncClient;
+
+use crate::{LuminaFfiError, LuminaVideoFrame};
+
+struct VncSessionState {
+    client: VncClient,
+    width: u16,
+    height: u16,
+    desktop_name: String,
+}
+
+static VNC: Mutex<Option<VncSessionState>> = Mutex::new(None);
+
+#[uniffi::export(callback_interface)]
+pub trait LuminaVncClipboardCallback: Send + Sync {
+    fn on_clipboard(&self, text: String);
+}
+
+#[uniffi::export]
+pub fn vnc_connect(endpoint: String, password: Option<String>) -> Result<(), LuminaFfiError> {
+    let client = VncClient::connect(&endpoint, password.as_deref())
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let state = VncSessionState {
+        width: client.width(),
+        height: client.height(),
+        desktop_name: client.desktop_name().to_string(),
+        client,
+    };
+    *VNC.lock().map_err(|_| LuminaFfiError::Transport)? = Some(state);
+    Ok(())
+}
+
+#[uniffi::export]
+pub fn vnc_disconnect() {
+    if let Ok(mut guard) = VNC.lock() {
+        *guard = None;
+    }
+}
+
+#[uniffi::export]
+pub fn vnc_width() -> Result<u32, LuminaFfiError> {
+    with_vnc(|state| Ok(state.width as u32))
+}
+
+#[uniffi::export]
+pub fn vnc_height() -> Result<u32, LuminaFfiError> {
+    with_vnc(|state| Ok(state.height as u32))
+}
+
+#[uniffi::export]
+pub fn vnc_desktop_name() -> Result<String, LuminaFfiError> {
+    with_vnc(|state| Ok(state.desktop_name.clone()))
+}
+
+#[uniffi::export]
+pub fn vnc_request_frame() -> Result<(), LuminaFfiError> {
+    with_vnc_mut(|state| {
+        state
+            .client
+            .request_framebuffer_update(true)
+            .map_err(|_| LuminaFfiError::Transport)
+    })
+}
+
+#[uniffi::export]
+pub fn vnc_poll(
+    clipboard_callback: Box<dyn LuminaVncClipboardCallback>,
+) -> Result<Option<LuminaVideoFrame>, LuminaFfiError> {
+    let mut guard = VNC.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let state = guard.as_mut().ok_or(LuminaFfiError::NotInitialized)?;
+    let mut frame_size: Option<(u16, u16)> = None;
+    state
+        .client
+        .read_server_message(
+            &mut |_, width, height| {
+                frame_size = Some((width, height));
+            },
+            &mut |text| clipboard_callback.on_clipboard(text.to_string()),
+        )
+        .map_err(|_| LuminaFfiError::Transport)?;
+    Ok(frame_size.map(|(width, height)| {
+        let rgba = state.client.copy_framebuffer_rgba();
+        LuminaVideoFrame {
+            width: width as u32,
+            height: height as u32,
+            timestamp_us: 0,
+            data: rgba,
+            stride: (width as u32) * 4,
+        }
+    }))
+}
+
+#[uniffi::export]
+pub fn vnc_send_pointer(x: u16, y: u16, button_mask: u8) -> Result<(), LuminaFfiError> {
+    with_vnc_mut(|state| {
+        state
+            .client
+            .send_pointer_event(x, y, button_mask)
+            .map_err(|_| LuminaFfiError::Transport)
+    })
+}
+
+#[uniffi::export]
+pub fn vnc_send_key(key_sym: u32, pressed: bool) -> Result<(), LuminaFfiError> {
+    with_vnc_mut(|state| {
+        state
+            .client
+            .send_key_event(key_sym, pressed)
+            .map_err(|_| LuminaFfiError::Transport)
+    })
+}
+
+#[uniffi::export]
+pub fn vnc_send_clipboard(text: String) -> Result<(), LuminaFfiError> {
+    with_vnc_mut(|state| {
+        state
+            .client
+            .send_client_cut_text(&text)
+            .map_err(|_| LuminaFfiError::Transport)
+    })
+}
+
+fn with_vnc<T>(operation: impl FnOnce(&VncSessionState) -> Result<T, LuminaFfiError>) -> Result<T, LuminaFfiError> {
+    let guard = VNC.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let state = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
+    operation(state)
+}
+
+fn with_vnc_mut<T>(
+    operation: impl FnOnce(&mut VncSessionState) -> Result<T, LuminaFfiError>,
+) -> Result<T, LuminaFfiError> {
+    let mut guard = VNC.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let state = guard.as_mut().ok_or(LuminaFfiError::NotInitialized)?;
+    operation(state)
+}

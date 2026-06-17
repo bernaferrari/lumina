@@ -18,6 +18,8 @@ lumina-core = { path = "../lumina-core" }
 lumina-decode = { path = "../lumina-decode", default-features = false }
 lumina-transport = { path = "../lumina-transport" }
 lumina-crypto = { path = "../lumina-crypto" }
+lumina-discovery = { path = "../lumina-discovery" }
+lumina-vnc = { path = "../lumina-vnc" }
 uniffi = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

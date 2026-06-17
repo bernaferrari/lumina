@@ -1,0 +1,13 @@
+[package]
+name = "lumina-vnc"
+description = "Cross-platform RFB 3.8 VNC viewer client (TCP + clipboard)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lumina-core = { path = "../lumina-core" }
+des = "0.8"
+generic-array = "0.14"
+thiserror = { workspace = true }
+tracing = { workspace = true }

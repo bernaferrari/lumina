@@ -5,6 +5,7 @@ import com.luminaflex.domain.model.RemoteDisplay
 import com.luminaflex.domain.model.Resolution
 import com.luminaflex.domain.model.StreamMetrics
 import com.luminaflex.domain.model.TransportType
+import com.luminaflex.engine.platform.PlatformRust
 import com.luminaflex.engine.protocol.AudioFrame
 import com.luminaflex.engine.protocol.ClipboardPayload
 import com.luminaflex.engine.protocol.FileTransferHandle
@@ -27,7 +28,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.time.Clock
 
-/** RFB 3.8 viewer engine — Raw encoding, None + VNC password auth. */
+/** RFB 3.8 viewer — Rust [lumina-vnc] TCP client on every platform (Android, iOS, desktop). */
 class VncProtocolEngine : ProtocolEngine {
     override val transport: TransportType = TransportType.VNC
     override var isConnected: Boolean = false
@@ -35,7 +36,6 @@ class VncProtocolEngine : ProtocolEngine {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var sessionJob: Job? = null
-    private var client: VncRfbClient? = null
 
     private val _videoFrames = MutableSharedFlow<VideoFrame>(extraBufferCapacity = 2)
     private val _clipboard = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -55,30 +55,33 @@ class VncProtocolEngine : ProtocolEngine {
         disconnect().getOrThrow()
         val endpoint = parseVncEndpoint(session.hostAddress)
             ?: error("VNC host address missing (expected vnc://host:5900 or host:5900)")
-        val rfb = VncRfbClient(password = endpoint.password)
-        rfb.connect(endpoint)
-        client = rfb
+        val address = buildRustVncEndpoint(endpoint)
+        PlatformRust.vncConnect(address, endpoint.password)
         isConnected = true
+
+        val width = PlatformRust.vncWidth()
+        val height = PlatformRust.vncHeight()
+        val name = PlatformRust.vncDesktopName()
 
         _displays.value = listOf(
             RemoteDisplay(
                 index = 0,
-                width = rfb.width,
-                height = rfb.height,
-                name = rfb.desktopName.ifBlank { "VNC Display" },
+                width = width,
+                height = height,
+                name = name.ifBlank { "VNC Display" },
                 primary = true,
             ),
         )
-        _metrics.value = StreamMetrics(resolution = Resolution(rfb.width, rfb.height))
-
-        sessionJob = scope.launch { pumpFrames(rfb) }
+        _metrics.value = StreamMetrics(resolution = Resolution(width, height))
+        sessionJob = scope.launch { pumpFrames() }
     }
 
     override suspend fun disconnect(): Result<Unit> = runCatching {
         sessionJob?.cancel()
         sessionJob = null
-        client?.close()
-        client = null
+        if (isConnected) {
+            PlatformRust.vncDisconnect()
+        }
         isConnected = false
         pointerX = 0
         pointerY = 0
@@ -87,12 +90,12 @@ class VncProtocolEngine : ProtocolEngine {
     }
 
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
-        val rfb = client ?: error("VNC not connected")
+        check(isConnected) { "VNC not connected" }
         when (event) {
             is InputEvent.MouseMove -> {
                 pointerX = event.x
                 pointerY = event.y
-                rfb.sendPointerEvent(pointerX, pointerY, buttonMask)
+                PlatformRust.vncSendPointer(pointerX, pointerY, buttonMask)
             }
             is InputEvent.MouseButton -> {
                 val bit = when (event.button) {
@@ -102,21 +105,21 @@ class VncProtocolEngine : ProtocolEngine {
                     else -> 1 shl event.button.coerceAtMost(7)
                 }
                 buttonMask = if (event.pressed) buttonMask or bit else buttonMask and bit.inv()
-                rfb.sendPointerEvent(pointerX, pointerY, buttonMask)
+                PlatformRust.vncSendPointer(pointerX, pointerY, buttonMask)
             }
             is InputEvent.MouseScroll -> {
                 val scrollBit = if (event.deltaY < 0) 8 else 16
-                rfb.sendPointerEvent(pointerX, pointerY, buttonMask or scrollBit)
-                rfb.sendPointerEvent(pointerX, pointerY, buttonMask)
+                PlatformRust.vncSendPointer(pointerX, pointerY, buttonMask or scrollBit)
+                PlatformRust.vncSendPointer(pointerX, pointerY, buttonMask)
             }
-            is InputEvent.Key -> rfb.sendKeyEvent(event.keyCode, event.pressed)
+            is InputEvent.Key -> PlatformRust.vncSendKey(event.keyCode, event.pressed)
             is InputEvent.Text -> event.text.forEach { ch ->
-                rfb.sendKeyEvent(ch.code, true)
-                rfb.sendKeyEvent(ch.code, false)
+                PlatformRust.vncSendKey(ch.code, true)
+                PlatformRust.vncSendKey(ch.code, false)
             }
             is InputEvent.PasteText -> event.text.forEach { ch ->
-                rfb.sendKeyEvent(ch.code, true)
-                rfb.sendKeyEvent(ch.code, false)
+                PlatformRust.vncSendKey(ch.code, true)
+                PlatformRust.vncSendKey(ch.code, false)
             }
             is InputEvent.Touch -> {
                 when (event.action) {
@@ -125,17 +128,17 @@ class VncProtocolEngine : ProtocolEngine {
                     -> {
                         pointerX = event.x.toInt()
                         pointerY = event.y.toInt()
-                        rfb.sendPointerEvent(pointerX, pointerY, buttonMask)
+                        PlatformRust.vncSendPointer(pointerX, pointerY, buttonMask)
                     }
                     com.luminaflex.engine.protocol.TouchAction.UP -> {
                         pointerX = event.x.toInt()
                         pointerY = event.y.toInt()
                         buttonMask = 0
-                        rfb.sendPointerEvent(pointerX, pointerY, 0)
+                        PlatformRust.vncSendPointer(pointerX, pointerY, 0)
                     }
                     com.luminaflex.engine.protocol.TouchAction.CANCEL -> {
                         buttonMask = 0
-                        rfb.sendPointerEvent(pointerX, pointerY, 0)
+                        PlatformRust.vncSendPointer(pointerX, pointerY, 0)
                     }
                 }
             }
@@ -145,63 +148,55 @@ class VncProtocolEngine : ProtocolEngine {
                 val pressed = event.action != com.luminaflex.engine.protocol.TouchAction.UP &&
                     event.action != com.luminaflex.engine.protocol.TouchAction.CANCEL
                 buttonMask = if (pressed) 1 else 0
-                rfb.sendPointerEvent(pointerX, pointerY, buttonMask)
+                PlatformRust.vncSendPointer(pointerX, pointerY, buttonMask)
             }
         }
     }
 
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
-        val rfb = client ?: error("VNC not connected")
         val text = data.text?.trim().orEmpty()
         if (text.isNotEmpty()) {
-            rfb.sendClientCutText(text)
+            PlatformRust.vncSendClipboard(text)
         }
     }
 
     override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
-        Result.failure(UnsupportedOperationException("VNC file transfer pending"))
+        Result.failure(
+            UnsupportedOperationException(
+                "VNC file transfer requires a Lumina QUIC side channel (remote-c8s).",
+            ),
+        )
 
     override suspend fun startAudio(): Result<Unit> = Result.success(Unit)
     override suspend fun stopAudio(): Result<Unit> = Result.success(Unit)
     override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = Result.success(Unit)
 
-    private suspend fun pumpFrames(rfb: VncRfbClient) {
+    private suspend fun pumpFrames() {
         var frames = 0
         var windowStart = Clock.System.now().toEpochMilliseconds()
         try {
             while (scope.isActive && isConnected) {
-                rfb.requestFramebufferUpdate(incremental = frames > 0)
-                rfb.readServerMessage(
-                    onFrame = { _, width, height ->
-                        val rgba = rfb.copyFramebufferRgba()
-                        val timestampUs = Clock.System.now().toEpochMilliseconds() * 1_000
-                        _videoFrames.tryEmit(
-                            VideoFrame(
-                                width = width,
-                                height = height,
-                                timestampUs = timestampUs,
-                                data = rgba,
-                                stride = width * 4,
-                            ),
+                PlatformRust.vncRequestFrame()
+                val frame = PlatformRust.vncPoll { text ->
+                    val trimmed = text.trim()
+                    if (trimmed.isNotEmpty()) {
+                        _clipboard.tryEmit(trimmed)
+                    }
+                }
+                if (frame != null) {
+                    val timestampUs = Clock.System.now().toEpochMilliseconds() * 1_000
+                    _videoFrames.tryEmit(frame.copy(timestampUs = timestampUs))
+                    frames++
+                    val now = Clock.System.now().toEpochMilliseconds()
+                    if (now - windowStart >= 1_000) {
+                        _metrics.value = _metrics.value.copy(
+                            fps = frames.toDouble(),
+                            resolution = Resolution(frame.width, frame.height),
                         )
-                        frames++
-                        val now = Clock.System.now().toEpochMilliseconds()
-                        if (now - windowStart >= 1_000) {
-                            _metrics.value = _metrics.value.copy(
-                                fps = frames.toDouble(),
-                                resolution = Resolution(width, height),
-                            )
-                            frames = 0
-                            windowStart = now
-                        }
-                    },
-                    onClipboard = { text ->
-                        val trimmed = text.trim()
-                        if (trimmed.isNotEmpty()) {
-                            _clipboard.tryEmit(trimmed)
-                        }
-                    },
-                )
+                        frames = 0
+                        windowStart = now
+                    }
+                }
                 delay(16)
             }
         } catch (_: CancellationException) {
@@ -212,4 +207,9 @@ class VncProtocolEngine : ProtocolEngine {
             throw error
         }
     }
+}
+
+private fun buildRustVncEndpoint(endpoint: VncEndpoint): String {
+    val passwordPrefix = endpoint.password?.let { "$it@" }.orEmpty()
+    return "vnc://$passwordPrefix${endpoint.host}:${endpoint.port}"
 }

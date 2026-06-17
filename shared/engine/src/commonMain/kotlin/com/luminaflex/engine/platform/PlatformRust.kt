@@ -1,0 +1,29 @@
+package com.luminaflex.engine.platform
+
+import com.luminaflex.engine.protocol.VideoFrame
+
+data class RustDiscoveredHost(
+    val id: String,
+    val name: String,
+    val address: String,
+    val port: Int,
+    val platform: String,
+)
+
+/** UniFFI-backed platform services shared by Android, iOS, and desktop. */
+expect object PlatformRust {
+    fun mdnsDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost>
+    fun mdnsAdvertise(hostId: String, name: String, port: Int, platform: String)
+    fun mdnsStopAdvertising()
+
+    fun vncConnect(endpoint: String, password: String?)
+    fun vncDisconnect()
+    fun vncWidth(): Int
+    fun vncHeight(): Int
+    fun vncDesktopName(): String
+    fun vncRequestFrame()
+    fun vncPoll(onClipboard: (String) -> Unit): VideoFrame?
+    fun vncSendPointer(x: Int, y: Int, buttonMask: Int)
+    fun vncSendKey(keySym: Int, pressed: Boolean)
+    fun vncSendClipboard(text: String)
+}

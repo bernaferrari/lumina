@@ -8,7 +8,9 @@ use std::thread;
 use std::time::Instant;
 
 use lumina_core::capabilities::CapabilitySet;
+mod discovery;
 mod host;
+mod vnc;
 
 use lumina_core::control::{
     AudioFramePayload, CollabCursorPayload, CollabParticipantPayload, ControlMessage, DisplayInfo,

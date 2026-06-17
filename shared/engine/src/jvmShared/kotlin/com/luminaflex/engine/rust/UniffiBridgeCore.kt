@@ -11,7 +11,12 @@ import uniffi.lumina_ffi.CollabCallback
 import uniffi.lumina_ffi.FileTransferCallback
 import uniffi.lumina_ffi.LuminaDisplay
 import uniffi.lumina_ffi.LuminaEncodedPacket
+import uniffi.lumina_ffi.LuminaDiscoveredHost
+import uniffi.lumina_ffi.LuminaVncClipboardCallback
+import uniffi.lumina_ffi.LuminaVideoFrame
 import uniffi.lumina_ffi.MetricsCallback
+import com.luminaflex.engine.platform.RustDiscoveredHost
+import com.luminaflex.engine.protocol.VideoFrame
 
 internal object UniffiBridgeCore {
     fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) {
@@ -191,6 +196,71 @@ internal object UniffiBridgeCore {
             height = display.height.toInt(),
             name = display.name,
             primary = display.primary,
+        )
+
+    fun mdnsDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> =
+        ffiJvmCall {
+            uniffi.lumina_ffi.mdnsDiscoverHosts(timeoutMs.toULong()).map(::toRustDiscoveredHost)
+        }
+
+    fun mdnsAdvertise(hostId: String, name: String, port: Int, platform: String) =
+        ffiJvmCall { uniffi.lumina_ffi.mdnsAdvertise(hostId, name, port.toUShort(), platform) }
+
+    fun mdnsStopAdvertising() = ffiJvmCall { uniffi.lumina_ffi.mdnsStopAdvertising() }
+
+    fun vncConnect(endpoint: String, password: String?) =
+        ffiJvmCall { uniffi.lumina_ffi.vncConnect(endpoint, password) }
+
+    fun vncDisconnect() {
+        uniffi.lumina_ffi.vncDisconnect()
+    }
+
+    fun vncWidth(): Int = ffiJvmCall { uniffi.lumina_ffi.vncWidth().toInt() }
+
+    fun vncHeight(): Int = ffiJvmCall { uniffi.lumina_ffi.vncHeight().toInt() }
+
+    fun vncDesktopName(): String = ffiJvmCall { uniffi.lumina_ffi.vncDesktopName() }
+
+    fun vncRequestFrame() = ffiJvmCall { uniffi.lumina_ffi.vncRequestFrame() }
+
+    fun vncPoll(onClipboard: (String) -> Unit): VideoFrame? =
+        ffiJvmCall {
+            uniffi.lumina_ffi.vncPoll(
+                object : LuminaVncClipboardCallback {
+                    override fun onClipboard(text: String) {
+                        onClipboard(text)
+                    }
+                },
+            )?.let(::toVideoFrame)
+        }
+
+    fun vncSendPointer(x: Int, y: Int, buttonMask: Int) =
+        ffiJvmCall {
+            uniffi.lumina_ffi.vncSendPointer(x.toUShort(), y.toUShort(), buttonMask.toUByte())
+        }
+
+    fun vncSendKey(keySym: Int, pressed: Boolean) =
+        ffiJvmCall { uniffi.lumina_ffi.vncSendKey(keySym.toUInt(), pressed) }
+
+    fun vncSendClipboard(text: String) =
+        ffiJvmCall { uniffi.lumina_ffi.vncSendClipboard(text) }
+
+    private fun toRustDiscoveredHost(host: LuminaDiscoveredHost): RustDiscoveredHost =
+        RustDiscoveredHost(
+            id = host.id,
+            name = host.name,
+            address = host.address,
+            port = host.port.toInt(),
+            platform = host.platform,
+        )
+
+    private fun toVideoFrame(frame: LuminaVideoFrame): VideoFrame =
+        VideoFrame(
+            width = frame.width.toInt(),
+            height = frame.height.toInt(),
+            timestampUs = frame.timestampUs.toLong(),
+            data = frame.data,
+            stride = frame.stride.toInt(),
         )
 
     private fun toRemoteDirectoryListing(

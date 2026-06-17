@@ -1,7 +1,7 @@
 #[cfg(not(target_os = "android"))]
 mod scrap;
 
-use lumina_core::error::Result;
+use lumina_core::error::{LuminaError, Result};
 
 use crate::frame::CapturedFrame;
 use crate::pipeline::CaptureConfig;
