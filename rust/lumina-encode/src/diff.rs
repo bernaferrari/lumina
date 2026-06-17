@@ -1,34 +1,18 @@
 use lumina_capture::CapturedFrame;
 
 #[derive(Debug, Clone)]
-pub struct RegionOfInterest {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
-}
-
-#[derive(Debug, Clone)]
 pub struct FrameDiff {
-    pub changed_regions: Vec<RegionOfInterest>,
     pub change_percentage: f64,
 }
 
 pub fn compute_diff(previous: &CapturedFrame, current: &CapturedFrame) -> FrameDiff {
     if previous.width != current.width || previous.height != current.height {
         return FrameDiff {
-            changed_regions: vec![RegionOfInterest {
-                x: 0,
-                y: 0,
-                width: current.width,
-                height: current.height,
-            }],
             change_percentage: 100.0,
         };
     }
 
     let block_size = 64u32;
-    let mut regions = Vec::new();
     let mut changed_pixels = 0u64;
     let total_pixels = u64::from(current.width) * u64::from(current.height);
 
@@ -39,7 +23,6 @@ pub fn compute_diff(previous: &CapturedFrame, current: &CapturedFrame) -> FrameD
             let w = block_size.min(current.width - x);
             let h = block_size.min(current.height - y);
             if block_changed(previous, current, x, y, w, h) {
-                regions.push(RegionOfInterest { x, y, width: w, height: h });
                 changed_pixels = changed_pixels.saturating_add(u64::from(w) * u64::from(h));
             }
             x += block_size;
@@ -57,10 +40,7 @@ pub fn compute_diff(previous: &CapturedFrame, current: &CapturedFrame) -> FrameD
         f64::from(u32::try_from(basis_points).unwrap_or(u32::MAX)) / 100.0
     };
 
-    FrameDiff {
-        change_percentage,
-        changed_regions: regions,
-    }
+    FrameDiff { change_percentage }
 }
 
 fn block_changed(
