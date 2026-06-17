@@ -3,6 +3,7 @@ mod curtain;
 mod file_ops;
 mod input_injection;
 mod power_action;
+mod relay_host;
 mod stream_runtime;
 
 use std::net::SocketAddr;
@@ -43,6 +44,12 @@ struct Args {
 
     #[arg(long)]
     relay: Option<String>,
+
+    #[arg(long)]
+    relay_device_id: Option<String>,
+
+    #[arg(long)]
+    relay_device_token: Option<String>,
 
     #[arg(long, default_value = "lumina-host")]
     host_id: String,
@@ -115,11 +122,40 @@ async fn main() -> anyhow::Result<()> {
         ..Default::default()
     })?;
     tls::write_certificate(&args.cert_out, quic_server.identity())?;
+    let host_cert = quic_server.identity().cert().as_ref().to_vec();
     info!(
         "QUIC listening on {} (cert written to {})",
         quic_server.local_addr()?,
         args.cert_out.display()
     );
+
+    if let (Some(relay_url), Some(device_id), Some(device_token)) = (
+        args.relay.as_ref(),
+        args.relay_device_id.as_ref(),
+        args.relay_device_token.as_ref(),
+    ) {
+        let (relay_packet_tx, relay_packet_rx) = mpsc::channel(8);
+        relay_host::spawn_relay_poll(
+            relay_url.clone(),
+            device_id.clone(),
+            device_token.clone(),
+            host_cert.clone(),
+            relay_packet_rx,
+        );
+        let relay_stream_config = Arc::new(StreamRuntimeConfig::new(
+            args.max_width,
+            args.max_height,
+            args.bitrate_kbps,
+            args.fps,
+            &args.color_space,
+        ));
+        let relay_display = Arc::new(AtomicUsize::new(args.display));
+        let relay_speed = args.speed_preset;
+        std::thread::spawn(move || {
+            run_capture_encode_loop(relay_display, relay_stream_config, relay_packet_tx, relay_speed);
+        });
+        info!("relay capture + WebRTC poll enabled for device {device_id}");
+    }
 
     loop {
         let connection = quic_server.accept().await?;

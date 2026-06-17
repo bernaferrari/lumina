@@ -50,6 +50,7 @@ config/local.*
 # Python
 __pycache__/
 *.pyc
+relay/devices.json
 
 # Beads / Dolt files (added by bd init)
 .dolt/

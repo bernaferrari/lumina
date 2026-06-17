@@ -302,28 +302,148 @@ actual class RustEngineBridge actual constructor() {
 
     actual fun serializeInput(event: InputEvent): String = serializer.input(event)
 
-    actual fun webrtcConnect(signalingUrl: String, sessionId: String, certPath: String, stunUrl: String?) {
-        error("WebRTC viewer is available on desktop and Android via relay signaling")
+    actual fun certFingerprint(certPath: String): String =
+        IosFfiInterop.runResult("certFingerprint") { errorPtr ->
+            bridge.certFingerprintFromPath(certPath, errorPtr)
+        }
+
+    actual fun webrtcConnect(
+        signalingUrl: String,
+        sessionId: String,
+        sessionToken: String?,
+        certPath: String,
+        stunUrl: String?,
+    ) {
+        IosFfiInterop.runBool("webrtcConnect") { errorPtr ->
+            bridge.webrtcConnectViewerWithSignalingUrl(
+                signalingUrl,
+                sessionId,
+                sessionToken,
+                certPath,
+                stunUrl,
+                errorPtr,
+            )
+        }
     }
 
-    actual fun webrtcConnectHost(signalingUrl: String, sessionId: String, stunUrl: String?) {
-        error("WebRTC host signaling is available on desktop and Android while sharing")
+    actual fun webrtcConnectHost(
+        signalingUrl: String,
+        sessionId: String,
+        sessionToken: String?,
+        stunUrl: String?,
+    ) {
+        IosFfiInterop.runBool("webrtcConnectHost") { errorPtr ->
+            bridge.webrtcConnectHostWithSignalingUrl(
+                signalingUrl,
+                sessionId,
+                sessionToken,
+                stunUrl,
+                errorPtr,
+            )
+        }
     }
 
-    actual fun webrtcDisconnect() = Unit
+    actual fun webrtcDisconnect() {
+        IosFfiInterop.runBool("webrtcDisconnect") { errorPtr ->
+            bridge.webrtcDisconnectViewerAndReturnError(errorPtr)
+        }
+    }
 
-    actual fun webrtcIsConnected(): Boolean = false
+    actual fun webrtcIsConnected(): Boolean = bridge.webrtcIsConnected()
 
     actual fun webrtcSendInput(serialized: String) {
-        error("WebRTC input requires desktop transport")
+        IosFfiInterop.runBool("webrtcSendInput") { errorPtr ->
+            bridge.sendInputWithSerialized(serialized, errorPtr)
+        }
     }
 
     actual fun startWebrtcFramePump(
         frameCallback: (RustVideoFrame) -> Unit,
         metricsCallback: (RustStreamMetrics) -> Unit,
-    ) = Unit
+    ) {
+        bridge.startDecodedFramePumpWithDelegate(
+            object : NSObject(), LuminaFrameDelegateProtocol {
+                override fun onFrameWithWidth(
+                    width: UInt,
+                    height: UInt,
+                    timestampUs: ULong,
+                    rgba: NSData,
+                    stride: UInt,
+                ) {
+                    frameCallback(
+                        RustVideoFrame(
+                            width = width.toInt(),
+                            height = height.toInt(),
+                            timestampUs = timestampUs.toLong(),
+                            data = rgba.toByteArray(),
+                            stride = stride.toInt(),
+                        ),
+                    )
+                }
+            },
+        )
+        bridge.startMetricsPumpWithDelegate(
+            object : NSObject(), LuminaMetricsDelegateProtocol {
+                override fun onMetricsWithLatencyMs(
+                    latencyMs: Double,
+                    fps: Double,
+                    bitrateKbps: Double,
+                    packetLoss: Double,
+                    jitterMs: Double,
+                ) {
+                    metricsCallback(
+                        RustStreamMetrics(
+                            latencyMs = latencyMs,
+                            fps = fps,
+                            bitrateKbps = bitrateKbps,
+                            packetLoss = packetLoss,
+                            jitterMs = jitterMs,
+                        ),
+                    )
+                }
+            },
+        )
+    }
 
-    actual fun startWebrtcControlPump(clipboardCallback: (String) -> Unit) = Unit
+    actual fun startWebrtcControlPump(clipboardCallback: (String) -> Unit) {
+        bridge.startControlPumpWithClipboardDelegate(
+            object : NSObject(), LuminaClipboardDelegateProtocol {
+                override fun onClipboardWithText(text: String) {
+                    clipboardCallback(text)
+                }
+            },
+            fileDelegate = object : NSObject(), LuminaFileTransferDelegateProtocol {
+                override fun onProgressWithTransferId(
+                    transferId: String,
+                    bytesTransferred: ULong,
+                    totalBytes: ULong,
+                ) = Unit
+            },
+            collabDelegate = object : NSObject(), LuminaCollabDelegateProtocol {
+                override fun onCursorWithParticipantId(
+                    participantId: String,
+                    name: String,
+                    x: Float,
+                    y: Float,
+                    active: Boolean,
+                ) = Unit
+
+                override fun onParticipantWithParticipantId(
+                    participantId: String,
+                    name: String,
+                    joined: Boolean,
+                ) = Unit
+            },
+            audioDelegate = object : NSObject(), LuminaAudioDelegateProtocol {
+                override fun onAudioFrameWithTimestampUs(
+                    timestampUs: ULong,
+                    sampleRate: UInt,
+                    channels: UByte,
+                    samples: NSData,
+                ) = Unit
+            },
+        )
+    }
 }
 
 actual fun RustEngineBridge.sendTextInput(text: String) {

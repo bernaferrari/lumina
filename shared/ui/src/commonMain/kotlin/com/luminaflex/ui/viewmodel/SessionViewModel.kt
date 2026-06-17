@@ -29,7 +29,13 @@ import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.ProtocolEngine
 import com.luminaflex.engine.protocol.ProtocolEngineFactory
 import com.luminaflex.engine.protocol.TransferDirection
+import com.luminaflex.domain.model.NegotiatedSession
+import com.luminaflex.domain.model.StreamQualityProfile
+import com.luminaflex.domain.model.StreamingSettings
+import com.luminaflex.domain.security.CertTrustPolicy
+import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.engine.protocol.VideoFrame
+import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.plugins.SessionPluginCoordinator
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
@@ -78,6 +84,13 @@ data class SessionUiState(
     val watchOnlyMode: Boolean = false,
     /** Bilinear filtering when scaling the stream to the viewer window. */
     val smoothScaling: Boolean = true,
+    val pendingCertTrust: PendingCertTrust? = null,
+)
+
+data class PendingCertTrust(
+    val hostId: String,
+    val displayName: String,
+    val fingerprint: String,
 )
 
 sealed interface SessionSideEffect {
@@ -94,6 +107,7 @@ class SessionViewModel(
     private val configRepository: ConfigRepository,
     private val hostPreviewStore: HostPreviewStore,
     private val interactionLogger: InteractionLogger,
+    private val rustBridge: RustEngineBridge,
     @Named("main") private val scope: CoroutineScope,
 ) : ContainerHost<SessionUiState, SessionSideEffect> {
 
@@ -119,6 +133,7 @@ class SessionViewModel(
     private var lastLocalClipboardSent: String? = null
     private var lastRemoteClipboardReceived: String? = null
     private var suppressLocalClipboardSyncUntil = kotlin.time.Instant.DISTANT_PAST
+    private var pendingNegotiated: NegotiatedSession? = null
 
     fun connect(hostId: String, profile: ConnectionProfile) = intent {
         if (state.connectionStatus == ConnectionStatus.CONNECTING ||
@@ -190,6 +205,99 @@ class SessionViewModel(
             )
         }
 
+        if (negotiated.agreed.e2ee) {
+            val certPath = negotiated.certPath?.let(::resolveHostCertPath)
+                ?: resolveHostCertPath(config.viewer.hostCertPath)
+            val fingerprint = runCatching { rustBridge.certFingerprint(certPath) }.getOrElse {
+                val message = "Couldn't verify host certificate."
+                reduce {
+                    state.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = message)
+                }
+                postSideEffect(SessionSideEffect.ShowToast(message))
+                return@intent
+            }
+            try {
+                CertTrustPolicy.verifyOrThrow(
+                    hostId = hostId,
+                    observedFingerprint = fingerprint,
+                    trustedFingerprints = config.security.trustedCertFingerprints,
+                )
+            } catch (error: SecurityException) {
+                val message = error.message ?: "Host certificate fingerprint mismatch."
+                reduce {
+                    state.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = message)
+                }
+                postSideEffect(SessionSideEffect.ShowToast(message))
+                return@intent
+            }
+            if (CertTrustPolicy.needsTrustPrompt(hostId, config.security.trustedCertFingerprints)) {
+                pendingNegotiated = negotiated
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.NEGOTIATING,
+                        pendingCertTrust = PendingCertTrust(
+                            hostId = hostId,
+                            displayName = state.hostDisplayName,
+                            fingerprint = fingerprint,
+                        ),
+                    )
+                }
+                return@intent
+            }
+        }
+
+        openProtocolConnection(
+            hostId = hostId,
+            profile = profile,
+            negotiated = negotiated,
+            streaming = streaming,
+            qualityProfile = qualityProfile,
+        )
+    }
+
+    fun confirmCertTrust() = intent {
+        val pending = state.pendingCertTrust ?: return@intent
+        val negotiated = pendingNegotiated ?: return@intent
+        val profile = lastProfile ?: return@intent
+        configRepository.updateConfig { current ->
+            current.copy(
+                security = current.security.copy(
+                    trustedCertFingerprints = current.security.trustedCertFingerprints +
+                        (pending.hostId to pending.fingerprint),
+                ),
+            )
+        }
+        reduce { state.copy(pendingCertTrust = null) }
+        val streaming = configRepository.getConfig().streaming
+        val qualityProfile = StreamQualityProfiles.resolve(streaming)
+        openProtocolConnection(
+            hostId = pending.hostId,
+            profile = profile,
+            negotiated = negotiated,
+            streaming = streaming,
+            qualityProfile = qualityProfile,
+        )
+    }
+
+    fun rejectCertTrust() = intent {
+        pendingNegotiated = null
+        reduce {
+            state.copy(
+                pendingCertTrust = null,
+                connectionStatus = ConnectionStatus.DISCONNECTED,
+                errorMessage = "Connection cancelled — host certificate was not trusted.",
+            )
+        }
+        postSideEffect(SessionSideEffect.ShowToast("Connection cancelled."))
+    }
+
+    private fun openProtocolConnection(
+        hostId: String,
+        profile: ConnectionProfile,
+        negotiated: NegotiatedSession,
+        streaming: StreamingSettings,
+        qualityProfile: StreamQualityProfile,
+    ) = intent {
         val relayEndpoint = negotiated.relayEndpoint
         if (relayEndpoint != null) {
             connectivity.connectViaRelay(profile.hostId, relayEndpoint)
@@ -257,6 +365,7 @@ class SessionViewModel(
             }
             postSideEffect(SessionSideEffect.ShowToast(message))
         }
+        pendingNegotiated = null
     }
 
     fun retryConnect() = intent {

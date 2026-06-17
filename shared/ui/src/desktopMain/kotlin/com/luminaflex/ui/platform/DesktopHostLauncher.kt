@@ -26,6 +26,8 @@ object DesktopHostLauncher : KoinComponent {
         val appConfig = runBlocking { configRepository.getConfig() }
         val config = HostAgentLauncher.Config.fromStreaming(streaming).copy(
             relayUrl = appConfig.connectivity.relayUrl,
+            relayDeviceId = appConfig.connectivity.relayDeviceId,
+            relayDeviceToken = appConfig.connectivity.relayDeviceToken,
             onDisconnect = appConfig.security.onDisconnectAction,
         )
         val process = HostAgentLauncher.start(config).start()

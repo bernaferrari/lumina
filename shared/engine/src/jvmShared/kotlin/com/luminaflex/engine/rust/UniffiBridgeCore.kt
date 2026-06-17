@@ -278,15 +278,33 @@ internal object UniffiBridgeCore {
     fun vncFileChannelRequestDownload(remotePath: String): String =
         ffiJvmCall { uniffi.lumina_ffi.vncFileChannelRequestDownload(remotePath) }
 
-    fun webrtcConnect(signalingUrl: String, sessionId: String, certPath: String, stunUrl: String?) =
-        ffiJvmCall {
-            uniffi.lumina_ffi.webrtcConnectViewer(signalingUrl, sessionId, certPath, stunUrl)
-        }
+    fun certFingerprint(certPath: String): String =
+        ffiJvmCall { uniffi.lumina_ffi.certFingerprintFromPath(certPath) }
 
-    fun webrtcConnectHost(signalingUrl: String, sessionId: String, stunUrl: String?) =
-        ffiJvmCall {
-            uniffi.lumina_ffi.webrtcConnectHost(signalingUrl, sessionId, stunUrl)
-        }
+    fun webrtcConnect(
+        signalingUrl: String,
+        sessionId: String,
+        sessionToken: String?,
+        certPath: String,
+        stunUrl: String?,
+    ) = ffiJvmCall {
+        uniffi.lumina_ffi.webrtcConnectViewer(
+            signalingUrl,
+            sessionId,
+            sessionToken,
+            certPath,
+            stunUrl,
+        )
+    }
+
+    fun webrtcConnectHost(
+        signalingUrl: String,
+        sessionId: String,
+        sessionToken: String?,
+        stunUrl: String?,
+    ) = ffiJvmCall {
+        uniffi.lumina_ffi.webrtcConnectHost(signalingUrl, sessionId, sessionToken, stunUrl)
+    }
 
     fun webrtcDisconnect() {
         uniffi.lumina_ffi.webrtcDisconnect()

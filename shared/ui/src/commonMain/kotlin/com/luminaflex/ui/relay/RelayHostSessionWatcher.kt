@@ -53,6 +53,7 @@ class RelayHostSessionWatcher(
             rustBridge.webrtcConnectHost(
                 signalingUrl = pending.relayEndpoint,
                 sessionId = pending.sessionId,
+                sessionToken = pending.sessionToken,
                 stunUrl = null,
             )
             activeSessionId = pending.sessionId

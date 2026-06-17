@@ -2041,6 +2041,7 @@ dependencies = [
  "lumina-crypto",
  "lumina-encode",
  "lumina-transport",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",
