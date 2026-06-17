@@ -70,6 +70,13 @@ def _device_online(device: dict) -> bool:
     return (time.time() - device.get("lastSeen", 0)) < ONLINE_TIMEOUT_SEC
 
 
+def _pending_session_for_device(device_id: str) -> str | None:
+    for session_id, registered_device in SESSIONS.items():
+        if registered_device == device_id:
+            return session_id
+    return None
+
+
 def _public_device(device_id: str, device: dict) -> dict:
     return {
         "id": device_id,
@@ -165,6 +172,37 @@ class RelayHandler(BaseHTTPRequestHandler):
                     if _device_online(device)
                 ]
             self._json_response(200, {"devices": devices})
+            return
+
+        if path == "/v1/devices/pending":
+            params = self.path.split("?", 1)
+            query = {}
+            if len(params) == 2:
+                for part in params[1].split("&"):
+                    if "=" in part:
+                        key, value = part.split("=", 1)
+                        query[key] = value
+            device_id = str(query.get("deviceId", "")).strip()
+            token = str(query.get("token", "")).strip()
+            if not device_id or not token:
+                self._json_response(400, {"error": "deviceId and token required"})
+                return
+            with _devices_lock:
+                device = DEVICES.get(device_id)
+                if device is None or device.get("token") != token:
+                    self._json_response(401, {"error": "invalid device token"})
+                    return
+                session_id = _pending_session_for_device(device_id)
+            if session_id is None:
+                self._json_response(404, {"error": "no pending session"})
+                return
+            self._json_response(
+                200,
+                {
+                    "sessionId": session_id,
+                    "relayEndpoint": _relay_endpoint(self),
+                },
+            )
             return
 
         if path == "/":

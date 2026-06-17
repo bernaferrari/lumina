@@ -6,6 +6,7 @@ import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.ConnectivityPath
 import com.luminaflex.domain.model.NegotiatedSession
 import com.luminaflex.domain.model.SessionRole
+import com.luminaflex.domain.model.TransportType
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.security.TrustedHostPolicy
 import com.luminaflex.domain.usecase.NegotiateCapabilitiesUseCase
@@ -22,10 +23,22 @@ class ConnectToHostUseCase(
         hostCaps: Capability,
         clientCaps: Capability,
     ): NegotiatedSession {
-        val agreed = negotiateCapabilities(hostCaps, clientCaps)
         val config = configRepository.getConfig()
         TrustedHostPolicy.verifyOrThrow(profile.hostId, config.security.trustedHosts)
         val resolved = endpointResolver.resolve(profile.hostId, profile).getOrThrow()
+
+        val relayOnly = resolved.path == ConnectivityPath.RELAY && resolved.hostAddress.isNullOrBlank()
+        val effectiveHostCaps = if (relayOnly) {
+            hostCaps.copy(transport = TransportType.WEBRTC)
+        } else {
+            hostCaps
+        }
+        val effectiveClientCaps = if (relayOnly) {
+            clientCaps.copy(transport = TransportType.WEBRTC)
+        } else {
+            clientCaps
+        }
+        val agreed = negotiateCapabilities(effectiveHostCaps, effectiveClientCaps)
 
         val relayEndpoint = when {
             resolved.path == ConnectivityPath.RELAY -> resolved.relayEndpoint
@@ -34,8 +47,10 @@ class ConnectToHostUseCase(
             else -> resolved.relayEndpoint
         }
 
+        val sessionId = resolved.relaySessionId?.takeIf { it.isNotBlank() } ?: generateSessionId()
+
         return NegotiatedSession(
-            sessionId = generateSessionId(),
+            sessionId = sessionId,
             role = SessionRole.VIEWER,
             hostCapabilities = hostCaps,
             clientCapabilities = clientCaps,

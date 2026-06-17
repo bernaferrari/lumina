@@ -1,5 +1,6 @@
 package com.luminaflex.hostagent
 
+import com.luminaflex.domain.model.HostPowerAction
 import com.luminaflex.domain.model.StreamQualityProfile
 import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.model.StreamingSettings
@@ -22,6 +23,7 @@ object HostAgentLauncher {
         val colorSpace: String = "SRGB",
         /** rav1e 0 = best quality, 10 = fastest (default for remote desktop). */
         val speedPreset: Int = 10,
+        val onDisconnect: HostPowerAction = HostPowerAction.LOCK,
     ) {
         companion object {
             fun fromStreaming(settings: StreamingSettings): Config {
@@ -72,6 +74,8 @@ object HostAgentLauncher {
         add(config.displayIndex.toString())
         add("--speed-preset")
         add(config.speedPreset.coerceIn(0, 10).toString())
+        add("--on-disconnect")
+        add(config.onDisconnect.toCliFlag())
         config.relayUrl?.let { url ->
             add("--relay")
             add(url)
@@ -82,4 +86,11 @@ object HostAgentLauncher {
         ProcessBuilder(buildCommand(config))
             .redirectErrorStream(true)
             .directory(File("."))
+}
+
+private fun HostPowerAction.toCliFlag(): String = when (this) {
+    HostPowerAction.NONE -> "none"
+    HostPowerAction.LOCK -> "lock"
+    HostPowerAction.SLEEP -> "sleep"
+    HostPowerAction.SHUTDOWN -> "shutdown"
 }

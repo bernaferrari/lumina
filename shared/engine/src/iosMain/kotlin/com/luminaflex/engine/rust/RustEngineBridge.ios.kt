@@ -303,7 +303,11 @@ actual class RustEngineBridge actual constructor() {
     actual fun serializeInput(event: InputEvent): String = serializer.input(event)
 
     actual fun webrtcConnect(signalingUrl: String, sessionId: String, certPath: String, stunUrl: String?) {
-        error("WebRTC is available on desktop via relay signaling; use QUIC or RELAY on iOS")
+        error("WebRTC viewer is available on desktop and Android via relay signaling")
+    }
+
+    actual fun webrtcConnectHost(signalingUrl: String, sessionId: String, stunUrl: String?) {
+        error("WebRTC host signaling is available on desktop and Android while sharing")
     }
 
     actual fun webrtcDisconnect() = Unit

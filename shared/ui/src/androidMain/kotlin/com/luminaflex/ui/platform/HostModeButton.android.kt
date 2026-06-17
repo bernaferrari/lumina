@@ -107,7 +107,9 @@ private suspend fun startAndroidHost(
     liveNotification: Boolean,
     configRepository: ConfigRepository,
 ) {
-    val profile = StreamQualityProfiles.resolve(configRepository.getConfig().streaming)
+    val config = configRepository.getConfig()
+    val profile = StreamQualityProfiles.resolve(config.streaming)
+    val connectivity = config.connectivity
     val intent = AndroidHostService.startIntent(
         context = context,
         resultCode = resultCode,
@@ -117,6 +119,9 @@ private suspend fun startAndroidHost(
         maxHeight = profile.resolution.height,
         bitrateKbps = profile.targetBitrateKbps,
         liveNotification = liveNotification,
+        mdnsAdvertise = connectivity.mdnsDiscovery,
+        advertiseHostId = connectivity.relayDeviceId?.takeIf { it.isNotBlank() } ?: "lumina-android",
+        advertiseHostName = connectivity.relayDeviceName?.takeIf { it.isNotBlank() } ?: "Android device",
     )
     context.startForegroundService(intent)
 }

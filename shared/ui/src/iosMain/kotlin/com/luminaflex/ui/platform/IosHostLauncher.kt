@@ -1,16 +1,24 @@
 package com.luminaflex.ui.platform
 
+import com.luminaflex.connectivity.discovery.HostMdnsAdvertiser
 import com.luminaflex.domain.model.StreamingSettings
 import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.engine.platform.resolveHostCertPath
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import lumina_ffi.LuminaFfiBridge
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
 
 @OptIn(ExperimentalForeignApi::class)
-object IosHostLauncher {
+object IosHostLauncher : KoinComponent {
+    private val mdnsAdvertiser: HostMdnsAdvertiser by inject()
     private val bridge = LuminaFfiBridge.shared()
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
@@ -28,11 +36,19 @@ object IosHostLauncher {
             error = null,
         )
         _isRunning.value = started || bridge.iosHostIsRunning()
+        if (_isRunning.value) {
+            CoroutineScope(Dispatchers.Default).launch {
+                mdnsAdvertiser.start()
+            }
+        }
     }
 
     fun stop() {
         bridge.stopIosHost()
         _isRunning.value = false
+        CoroutineScope(Dispatchers.Default).launch {
+            mdnsAdvertiser.stop()
+        }
     }
 
     fun refresh() {

@@ -77,6 +77,11 @@ class AndroidHostService : Service(), KoinComponent {
         val maxHeight = intent.getIntExtra(EXTRA_MAX_HEIGHT, 1080)
         val bitrateKbps = intent.getIntExtra(EXTRA_BITRATE_KBPS, 12_000)
         liveNotificationEnabled = intent.getBooleanExtra(EXTRA_LIVE_NOTIFICATION, true)
+        val mdnsAdvertise = intent.getBooleanExtra(EXTRA_MDNS_ADVERTISE, true)
+        val advertiseHostId = intent.getStringExtra(EXTRA_ADVERTISE_HOST_ID).orEmpty()
+            .ifBlank { "lumina-android" }
+        val advertiseHostName = intent.getStringExtra(EXTRA_ADVERTISE_HOST_NAME).orEmpty()
+            .ifBlank { "Android device" }
 
         val initialState = HostSessionState(
             running = true,
@@ -98,7 +103,18 @@ class AndroidHostService : Service(), KoinComponent {
         appliedBitrateKbps = bitrateKbps
         startNotificationUpdates()
         startStreamConfigSync()
-        startProjection(resultCode, resultData, bindAddr, fps, maxWidth, maxHeight, bitrateKbps)
+        startProjection(
+            resultCode = resultCode,
+            resultData = resultData,
+            bindAddr = bindAddr,
+            fps = fps,
+            maxWidth = maxWidth,
+            maxHeight = maxHeight,
+            bitrateKbps = bitrateKbps,
+            mdnsAdvertise = mdnsAdvertise,
+            advertiseHostId = advertiseHostId,
+            advertiseHostName = advertiseHostName,
+        )
         return START_STICKY
     }
 
@@ -183,6 +199,9 @@ class AndroidHostService : Service(), KoinComponent {
         maxWidth: Int,
         maxHeight: Int,
         bitrateKbps: Int,
+        mdnsAdvertise: Boolean,
+        advertiseHostId: String,
+        advertiseHostName: String,
     ) {
         val manager = getSystemService(MediaProjectionManager::class.java)
         projection = manager.getMediaProjection(resultCode, resultData)
@@ -192,7 +211,17 @@ class AndroidHostService : Service(), KoinComponent {
         val height = metrics.heightPixels.coerceAtMost(maxHeight.coerceAtLeast(480))
 
         val certPath = resolveHostCertPath("host-cert.der")
-        hostManager.start(bindAddr, certPath, fps)
+        val advertise = if (mdnsAdvertise) {
+            HostAdvertiseInfo(
+                hostId = advertiseHostId,
+                name = advertiseHostName,
+                port = 4433,
+                platform = "android",
+            )
+        } else {
+            null
+        }
+        hostManager.start(bindAddr, certPath, fps, advertise)
 
         encoder = AndroidHardwareVideoEncoder.create(
             width = width,
@@ -294,6 +323,9 @@ class AndroidHostService : Service(), KoinComponent {
         const val EXTRA_MAX_HEIGHT = "max_height"
         const val EXTRA_BITRATE_KBPS = "bitrate_kbps"
         const val EXTRA_LIVE_NOTIFICATION = "live_notification"
+        const val EXTRA_MDNS_ADVERTISE = "mdns_advertise"
+        const val EXTRA_ADVERTISE_HOST_ID = "advertise_host_id"
+        const val EXTRA_ADVERTISE_HOST_NAME = "advertise_host_name"
         private const val NOTIFICATION_ID = 42
 
         fun startIntent(
@@ -306,6 +338,9 @@ class AndroidHostService : Service(), KoinComponent {
             maxHeight: Int = 1080,
             bitrateKbps: Int = 12_000,
             liveNotification: Boolean = true,
+            mdnsAdvertise: Boolean = true,
+            advertiseHostId: String = "lumina-android",
+            advertiseHostName: String = "Android device",
         ): Intent =
             Intent(context, AndroidHostService::class.java).apply {
                 putExtra(EXTRA_RESULT_CODE, resultCode)
@@ -316,6 +351,9 @@ class AndroidHostService : Service(), KoinComponent {
                 putExtra(EXTRA_MAX_HEIGHT, maxHeight)
                 putExtra(EXTRA_BITRATE_KBPS, bitrateKbps)
                 putExtra(EXTRA_LIVE_NOTIFICATION, liveNotification)
+                putExtra(EXTRA_MDNS_ADVERTISE, mdnsAdvertise)
+                putExtra(EXTRA_ADVERTISE_HOST_ID, advertiseHostId)
+                putExtra(EXTRA_ADVERTISE_HOST_NAME, advertiseHostName)
             }
 
         fun stopIntent(context: Context): Intent =

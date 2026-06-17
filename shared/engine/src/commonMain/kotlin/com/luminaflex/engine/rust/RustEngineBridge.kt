@@ -66,6 +66,7 @@ expect class RustEngineBridge() {
     fun serializeInput(event: InputEvent): String
 
     fun webrtcConnect(signalingUrl: String, sessionId: String, certPath: String, stunUrl: String?)
+    fun webrtcConnectHost(signalingUrl: String, sessionId: String, stunUrl: String?)
     fun webrtcDisconnect()
     fun webrtcIsConnected(): Boolean
     fun webrtcSendInput(serialized: String)

@@ -3,6 +3,7 @@ package com.luminaflex.ui.viewmodel
 import com.luminaflex.connectivity.ConnectivityManager
 import com.luminaflex.connectivity.ConnectionMode
 import com.luminaflex.connectivity.relay.RelayDeviceRegistry
+import com.luminaflex.ui.relay.RelayHostSessionWatcher
 import com.luminaflex.domain.model.HostPowerAction
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.security.PinHasher
@@ -82,6 +83,7 @@ class HomeViewModel(
     private val connectivity: ConnectivityManager,
     private val configRepository: ConfigRepository,
     private val relayDeviceRegistry: RelayDeviceRegistry,
+    private val relayHostSessionWatcher: RelayHostSessionWatcher,
     private val hostPreviewStore: HostPreviewStore,
     private val interactionLogger: InteractionLogger,
     @Named("main") private val scope: CoroutineScope,
@@ -544,12 +546,14 @@ class HomeViewModel(
         if (!supportsHostMode) {
             relayHeartbeatJob?.cancel()
             relayHeartbeatJob = null
+            relayHostSessionWatcher.stop()
             return
         }
 
         val relayUrl = config.connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() } ?: run {
             relayHeartbeatJob?.cancel()
             relayHeartbeatJob = null
+            relayHostSessionWatcher.stop()
             return
         }
 
@@ -592,6 +596,7 @@ class HomeViewModel(
     private fun startRelayHeartbeat(relayUrl: String, deviceId: String, token: String) {
         if (token.isBlank()) return
         relayHeartbeatJob?.cancel()
+        relayHostSessionWatcher.start(scope)
         relayHeartbeatJob = scope.launch {
             while (isActive) {
                 runCatching {

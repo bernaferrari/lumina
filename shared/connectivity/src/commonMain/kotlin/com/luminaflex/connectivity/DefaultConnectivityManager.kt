@@ -5,6 +5,7 @@ import com.luminaflex.connectivity.registry.HostRegistry
 import com.luminaflex.connectivity.registry.RegisteredHost
 import com.luminaflex.connectivity.platform.platformSupportsMdnsDiscovery
 import com.luminaflex.connectivity.relay.RelayClient
+import com.luminaflex.connectivity.relay.RelayDeviceRegistry
 import com.luminaflex.connectivity.tailscale.TailscaleProbe
 import com.luminaflex.connectivity.util.formatHostPort
 import com.luminaflex.connectivity.util.parsePreconnectEntry
@@ -22,6 +23,7 @@ class DefaultConnectivityManager(
     private val configRepository: ConfigRepository,
     private val mdns: MdnsDiscovery,
     private val relay: RelayClient,
+    private val relayDeviceRegistry: RelayDeviceRegistry,
     private val hostRegistry: HostRegistry,
     private val tailscaleProbe: TailscaleProbe,
 ) : ConnectivityManager {
@@ -74,6 +76,23 @@ class DefaultConnectivityManager(
                     path = ConnectivityPath.PRECONNECT,
                 )
             }
+
+        connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { relayUrl ->
+            runCatching { relayDeviceRegistry.listDevices(relayUrl) }
+                .getOrDefault(emptyList())
+                .filter { it.online }
+                .forEach { device ->
+                    discovered += RegisteredHost(
+                        id = device.id,
+                        displayName = device.name.ifBlank { device.id },
+                        address = relayUrl,
+                        port = connectivity.defaultQuicPort,
+                        platform = runCatching { Platform.valueOf(device.platform.uppercase()) }
+                            .getOrDefault(Platform.LINUX),
+                        path = ConnectivityPath.RELAY,
+                    )
+                }
+        }
 
         if (connectivity.preferTailscaleOverLan && connectivity.tailscaleEnabled) {
             discovered.sortBy { if (it.path == ConnectivityPath.TAILSCALE) 0 else 1 }

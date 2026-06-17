@@ -1,6 +1,8 @@
 package com.luminaflex.ui.platform
 
+import com.luminaflex.connectivity.discovery.HostMdnsAdvertiser
 import com.luminaflex.domain.model.StreamingSettings
+import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.hostagent.HostAgentLauncher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -8,18 +10,30 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
 
-object DesktopHostLauncher {
+object DesktopHostLauncher : KoinComponent {
+    private val mdnsAdvertiser: HostMdnsAdvertiser by inject()
+    private val configRepository: ConfigRepository by inject()
     private var hostProcess: Process? = null
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
     fun startFromSettings(streaming: StreamingSettings) {
         stop()
-        val config = HostAgentLauncher.Config.fromStreaming(streaming)
+        val appConfig = runBlocking { configRepository.getConfig() }
+        val config = HostAgentLauncher.Config.fromStreaming(streaming).copy(
+            relayUrl = appConfig.connectivity.relayUrl,
+            onDisconnect = appConfig.security.onDisconnectAction,
+        )
         val process = HostAgentLauncher.start(config).start()
         hostProcess = process
         _isRunning.value = true
+        CoroutineScope(Dispatchers.IO).launch {
+            mdnsAdvertiser.start()
+        }
         CoroutineScope(Dispatchers.IO).launch {
             process.inputStream.bufferedReader().forEachLine { line ->
                 println("[lumina-host] $line")
@@ -35,5 +49,8 @@ object DesktopHostLauncher {
         hostProcess?.destroy()
         hostProcess = null
         _isRunning.value = false
+        CoroutineScope(Dispatchers.IO).launch {
+            mdnsAdvertiser.stop()
+        }
     }
 }

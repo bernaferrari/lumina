@@ -1,6 +1,7 @@
 package com.luminaflex.engine.host
 
 import com.luminaflex.engine.file.configureFileTransfer
+import com.luminaflex.engine.platform.PlatformRust
 import com.luminaflex.engine.rust.RustEngineBridge
 import kotlin.time.Clock
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,9 +17,24 @@ class HostSessionManager(
     private val _state = MutableStateFlow(HostSessionState())
     val state: StateFlow<HostSessionState> = _state.asStateFlow()
 
-    fun start(bindAddr: String, certPath: String, fps: Int = 30) {
+    fun start(
+        bindAddr: String,
+        certPath: String,
+        fps: Int = 30,
+        advertise: HostAdvertiseInfo? = null,
+    ) {
         bridge.configureFileTransfer()
         bridge.startHost(bindAddr, certPath, fps)
+        advertise?.let { info ->
+            runCatching {
+                PlatformRust.mdnsAdvertise(
+                    hostId = info.hostId,
+                    name = info.name,
+                    port = info.port,
+                    platform = info.platform,
+                )
+            }
+        }
         _state.value = HostSessionState(
             running = true,
             bindAddress = bindAddr,
@@ -29,6 +45,7 @@ class HostSessionManager(
     }
 
     fun stop() {
+        runCatching { PlatformRust.mdnsStopAdvertising() }
         bridge.stopHost()
         _state.value = HostSessionState()
     }

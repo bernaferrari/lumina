@@ -6,6 +6,10 @@ internal object RustEngineBridgeWebRtc {
         UniffiBridgeCore.webrtcConnect(signalingUrl, sessionId, certPath, stunUrl)
     }
 
+    fun connectHost(signalingUrl: String, sessionId: String, stunUrl: String?) {
+        UniffiBridgeCore.webrtcConnectHost(signalingUrl, sessionId, stunUrl)
+    }
+
     fun disconnect() {
         UniffiBridgeCore.webrtcDisconnect()
     }

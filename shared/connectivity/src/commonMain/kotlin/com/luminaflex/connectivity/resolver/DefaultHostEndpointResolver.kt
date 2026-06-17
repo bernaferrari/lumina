@@ -48,6 +48,8 @@ class DefaultHostEndpointResolver(
             return ResolvedEndpoint(
                 hostAddress = null,
                 relayEndpoint = connection.relayEndpoint,
+                relaySessionId = connection.sessionId,
+                relayToken = connection.token,
                 path = ConnectivityPath.RELAY,
             )
         }

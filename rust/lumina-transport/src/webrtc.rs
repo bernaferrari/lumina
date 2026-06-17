@@ -44,6 +44,7 @@ struct SignalEnvelope {
 pub struct WebRtcConnection {
     _peer: Arc<RTCPeerConnection>,
     video_rx: Mutex<mpsc::Receiver<Vec<u8>>>,
+    video_tx: Option<Arc<RTCDataChannel>>,
     control_rx: Mutex<mpsc::Receiver<Vec<u8>>>,
     control_tx: Arc<Mutex<Option<Arc<RTCDataChannel>>>>,
 }
@@ -51,6 +52,22 @@ pub struct WebRtcConnection {
 impl WebRtcConnection {
     pub async fn connect_viewer(config: WebRtcConfig) -> Result<Self> {
         connect(config, "viewer").await
+    }
+
+    pub async fn connect_host(config: WebRtcConfig) -> Result<Self> {
+        connect(config, "host").await
+    }
+
+    pub async fn send_video(&self, payload: &[u8]) -> Result<()> {
+        let channel = self
+            .video_tx
+            .as_ref()
+            .ok_or_else(|| LuminaError::Transport("webrtc video channel not ready".into()))?;
+        channel
+            .send(&Bytes::copy_from_slice(payload))
+            .await
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        Ok(())
     }
 
     pub async fn recv_video(&self) -> Result<Vec<u8>> {
@@ -114,6 +131,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
     let (video_tx, video_rx) = mpsc::channel(8);
     let (control_in_tx, control_rx) = mpsc::channel(32);
     let control_out = Arc::new(Mutex::new(None::<Arc<RTCDataChannel>>));
+    let mut host_video_out = None::<Arc<RTCDataChannel>>;
 
     if role == "host" {
         let video = peer
@@ -124,6 +142,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
             .create_data_channel(CONTROL_LABEL, None)
             .await
             .map_err(transport_err)?;
+        host_video_out = Some(Arc::clone(&video));
         wire_channel(&video, VIDEO_LABEL, video_tx.clone(), control_in_tx.clone());
         wire_channel(
             &control,
@@ -191,6 +210,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
     Ok(WebRtcConnection {
         _peer: peer,
         video_rx: Mutex::new(video_rx),
+        video_tx: host_video_out,
         control_rx: Mutex::new(control_rx),
         control_tx: control_out,
     })

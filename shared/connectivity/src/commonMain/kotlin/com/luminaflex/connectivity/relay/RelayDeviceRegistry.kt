@@ -6,6 +6,7 @@ import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.request.url
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
@@ -34,6 +35,12 @@ interface RelayDeviceRegistry {
         deviceId: String,
         token: String,
     ): Boolean
+
+    suspend fun fetchPendingSession(
+        relayUrl: String,
+        deviceId: String,
+        token: String,
+    ): RelayPendingSession?
 }
 
 @Serializable
@@ -48,6 +55,12 @@ data class RelayDeviceRegistration(
 data class RelayDeviceConnection(
     val sessionId: String,
     val token: String,
+    val relayEndpoint: String,
+)
+
+@Serializable
+data class RelayPendingSession(
+    val sessionId: String,
     val relayEndpoint: String,
 )
 
@@ -121,6 +134,19 @@ class KtorRelayDeviceRegistry : RelayDeviceRegistry {
         }.body()
         return response.ok
     }
+
+    override suspend fun fetchPendingSession(
+        relayUrl: String,
+        deviceId: String,
+        token: String,
+    ): RelayPendingSession? = runCatching {
+        client.get("$relayUrl/v1/devices/pending") {
+            url {
+                parameters.append("deviceId", deviceId)
+                parameters.append("token", token)
+            }
+        }.body<RelayPendingSession>()
+    }.getOrNull()
 }
 
 private val RELAY_DEVICE_ID_REGEX = Regex("^\\d{9}$")

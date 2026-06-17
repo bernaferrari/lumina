@@ -15,16 +15,24 @@ use lumina_decode::VideoDecoder;
 use crate::viewer_pump;
 use crate::{FrameCallback, LuminaFfiError, MetricsCallback};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WebRtcRole {
+    Viewer,
+    Host,
+}
+
 struct WebRtcEngineState {
     connection: Option<Arc<WebRtcConnection>>,
     runtime: Option<Arc<Runtime>>,
     decryptor: Option<Decryptor>,
+    role: Option<WebRtcRole>,
 }
 
 static WEBRTC: Mutex<WebRtcEngineState> = Mutex::new(WebRtcEngineState {
     connection: None,
     runtime: None,
     decryptor: None,
+    role: None,
 });
 
 #[uniffi::export]
@@ -57,7 +65,55 @@ pub fn webrtc_connect_viewer(
     state.connection = Some(Arc::new(connection));
     state.runtime = Some(runtime);
     state.decryptor = Some(Decryptor::new(&session_key));
+    state.role = Some(WebRtcRole::Viewer);
     Ok(())
+}
+
+#[uniffi::export]
+pub fn webrtc_connect_host(
+    signaling_url: String,
+    session_id: String,
+    stun_url: Option<String>,
+) -> Result<(), LuminaFfiError> {
+    if WEBRTC.lock().connection.is_some() {
+        return Err(LuminaFfiError::AlreadyConnected);
+    }
+
+    let runtime = Arc::new(
+        Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?,
+    );
+    let connection = runtime
+        .block_on(WebRtcConnection::connect_host(WebRtcConfig {
+            signaling_url,
+            session_id,
+            stun_url,
+        }))
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+
+    let mut state = WEBRTC.lock();
+    state.connection = Some(Arc::new(connection));
+    state.runtime = Some(runtime);
+    state.decryptor = None;
+    state.role = Some(WebRtcRole::Host);
+    Ok(())
+}
+
+pub(crate) fn host_send_video(encoded: &[u8]) -> Result<(), LuminaFfiError> {
+    let state = WEBRTC.lock();
+    if state.role != Some(WebRtcRole::Host) {
+        return Err(LuminaFfiError::NotInitialized);
+    }
+    let connection = state
+        .connection
+        .as_ref()
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    let runtime = state
+        .runtime
+        .as_ref()
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    runtime
+        .block_on(connection.send_video(encoded))
+        .map_err(|_| LuminaFfiError::Transport)
 }
 
 #[uniffi::export]
@@ -66,6 +122,7 @@ pub fn webrtc_disconnect() {
     state.connection = None;
     state.runtime = None;
     state.decryptor = None;
+    state.role = None;
 }
 
 #[uniffi::export]
