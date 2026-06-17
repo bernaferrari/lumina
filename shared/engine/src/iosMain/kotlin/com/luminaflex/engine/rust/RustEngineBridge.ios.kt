@@ -263,9 +263,17 @@ actual class RustEngineBridge actual constructor() {
 
     actual fun hostIsViewerConnected(): Boolean = bridge.hostIsViewerConnected()
 
-    actual fun hostCurtainEnabled(): Boolean = false
+    actual fun hostCurtainEnabled(): Boolean = bridge.hostCurtainEnabled()
 
-    actual fun hostStreamConfig(): HostStreamRuntimeConfig = HostStreamRuntimeConfig()
+    actual fun hostStreamConfig(): HostStreamRuntimeConfig {
+        val config = bridge.hostStreamConfig()
+        return HostStreamRuntimeConfig(
+            maxWidth = config.maxWidth.toInt(),
+            maxHeight = config.maxHeight.toInt(),
+            bitrateKbps = config.bitrateKbps.toInt(),
+            maxFps = config.maxFps.toInt(),
+        )
+    }
 
     actual fun hostSendEncodedPacket(
         width: Int,

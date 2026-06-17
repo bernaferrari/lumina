@@ -9,6 +9,7 @@ import com.luminaflex.engine.platform.PlatformRust
 import com.luminaflex.engine.protocol.AudioFrame
 import com.luminaflex.engine.protocol.ClipboardPayload
 import com.luminaflex.engine.protocol.FileTransferHandle
+import com.luminaflex.engine.protocol.FileTransferProgress
 import com.luminaflex.engine.protocol.FileTransferRequest
 import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.ProtocolEngine
@@ -29,7 +30,9 @@ import kotlinx.coroutines.launch
 import kotlin.time.Clock
 
 /** RFB 3.8 viewer — Rust [lumina-vnc] TCP client on every platform (Android, iOS, desktop). */
-class VncProtocolEngine : ProtocolEngine {
+class VncProtocolEngine(
+    private val fileChannel: VncFileChannel = VncFileChannel(),
+) : ProtocolEngine {
     override val transport: TransportType = TransportType.VNC
     override var isConnected: Boolean = false
         private set
@@ -45,8 +48,10 @@ class VncProtocolEngine : ProtocolEngine {
     private var pointerX = 0
     private var pointerY = 0
     private var buttonMask = 0
+    private var vncHostAddress: String? = null
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
+    override fun observeFileTransferProgress(): Flow<FileTransferProgress> = fileChannel.progress
     override fun observeClipboard(): Flow<String> = _clipboard.asSharedFlow()
     override fun observeMetrics(): Flow<StreamMetrics> = _metrics.asStateFlow()
     override fun observeDisplays(): Flow<List<RemoteDisplay>> = _displays.asStateFlow()
@@ -55,6 +60,7 @@ class VncProtocolEngine : ProtocolEngine {
         disconnect().getOrThrow()
         val endpoint = parseVncEndpoint(session.hostAddress)
             ?: error("VNC host address missing (expected vnc://host:5900 or host:5900)")
+        vncHostAddress = session.hostAddress
         val address = buildRustVncEndpoint(endpoint)
         PlatformRust.vncConnect(address, endpoint.password)
         isConnected = true
@@ -74,6 +80,7 @@ class VncProtocolEngine : ProtocolEngine {
         )
         _metrics.value = StreamMetrics(resolution = Resolution(width, height))
         sessionJob = scope.launch { pumpFrames() }
+        runCatching { fileChannel.open(vncHostAddress) }
     }
 
     override suspend fun disconnect(): Result<Unit> = runCatching {
@@ -87,6 +94,8 @@ class VncProtocolEngine : ProtocolEngine {
         pointerY = 0
         buttonMask = 0
         _displays.value = emptyList()
+        vncHostAddress = null
+        fileChannel.close()
     }
 
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
@@ -161,11 +170,25 @@ class VncProtocolEngine : ProtocolEngine {
     }
 
     override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
-        Result.failure(
-            UnsupportedOperationException(
-                "VNC file transfer requires a Lumina QUIC side channel (remote-c8s).",
-            ),
-        )
+        runCatching {
+            if (!fileChannel.isOpen()) {
+                fileChannel.open(vncHostAddress)
+            }
+            check(fileChannel.isOpen()) {
+                "File transfer requires a Lumina QUIC service on the same host (port $LUMINA_DEFAULT_PORT)."
+            }
+            val id = fileChannel.startTransfer(request.path, request.direction)
+            FileTransferHandle(id = id, totalBytes = 0)
+        }
+
+    override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> =
+        runCatching {
+            if (!fileChannel.isOpen()) {
+                fileChannel.open(vncHostAddress)
+            }
+            val id = fileChannel.requestDownload(remotePath)
+            FileTransferHandle(id = id, totalBytes = 0)
+        }
 
     override suspend fun startAudio(): Result<Unit> = Result.success(Unit)
     override suspend fun stopAudio(): Result<Unit> = Result.success(Unit)

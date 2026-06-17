@@ -9,6 +9,7 @@ use std::time::Instant;
 
 use lumina_core::capabilities::CapabilitySet;
 mod discovery;
+mod file_channel;
 mod host;
 mod vnc;
 
@@ -286,7 +287,7 @@ fn to_lumina_display(info: &DisplayInfo) -> LuminaDisplay {
     }
 }
 
-fn send_control_message(
+pub(crate) fn send_control_message(
     runtime: &Arc<tokio::runtime::Runtime>,
     control: &Arc<Mutex<ControlStream>>,
     message: ControlMessage,

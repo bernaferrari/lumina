@@ -38,7 +38,6 @@ kotlin {
         val desktopMain by getting {
             dependencies {
                 implementation(libs.ktor.client.cio)
-                implementation(libs.jmdns)
             }
         }
         iosMain.dependencies {

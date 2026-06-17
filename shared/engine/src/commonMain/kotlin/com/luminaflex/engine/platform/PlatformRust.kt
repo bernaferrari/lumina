@@ -26,4 +26,12 @@ expect object PlatformRust {
     fun vncSendPointer(x: Int, y: Int, buttonMask: Int)
     fun vncSendKey(keySym: Int, pressed: Boolean)
     fun vncSendClipboard(text: String)
+
+    fun vncFileChannelOpen(hostAddr: String, certPath: String)
+    fun vncFileChannelClose()
+    fun vncFileChannelIsOpen(): Boolean
+    fun vncFileChannelSetIncomingDirectory(path: String)
+    fun vncFileChannelStartProgressPump(onProgress: (String, Long, Long) -> Unit)
+    fun vncFileChannelStartTransfer(path: String, direction: String): String
+    fun vncFileChannelRequestDownload(remotePath: String): String
 }
