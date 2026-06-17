@@ -1,0 +1,109 @@
+plugins {
+    alias(libs.plugins.kotlin.multiplatform)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.android.kmp.library)
+    alias(libs.plugins.koin.compiler)
+    kotlin("native.cocoapods")
+}
+
+kotlin {
+    applyDefaultHierarchyTemplate()
+    jvmToolchain(17)
+
+    android {
+        namespace = "com.luminaflex.engine"
+        compileSdk = libs.versions.android.compileSdk.get().toInt()
+        minSdk = libs.versions.android.minSdk.get().toInt()
+        androidResources {
+            enable = true
+        }
+    }
+
+    jvm("desktop")
+
+    iosArm64()
+    iosSimulatorArm64()
+
+    targets.withType<org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget>().configureEach {
+        compilations.getByName("main") {
+            cinterops {
+                val luminaFfi by creating {
+                    defFile(project.file("src/nativeInterop/cinterop/lumina_ffi.def"))
+                    val frameworkSubdir = when (name) {
+                        "ios_arm64" -> "Debug-iphoneos"
+                        else -> "Debug-iphonesimulator"
+                    }
+                    val frameworkSearch = project.layout.buildDirectory
+                        .dir("cocoapods/synthetic/ios/build/$frameworkSubdir")
+                    val frameworkRoot = frameworkSearch.get().asFile.absolutePath
+                    compilerOpts("-F$frameworkRoot")
+                    compilerOpts("-I$frameworkRoot/LuminaFfi/LuminaFfi.framework/Headers")
+                }
+            }
+        }
+    }
+
+    cocoapods {
+        name = "LuminaEngine"
+        summary = "LuminaFlex Rust engine bindings"
+        homepage = "https://github.com/luminaflex/lumina-flex"
+        version = "0.1.0"
+        ios.deploymentTarget = "15.0"
+        pod("LuminaFfi") {
+            version = "0.1.0"
+            source = path(project.file("lumina-ffi-ios"))
+            linkOnly = true
+        }
+    }
+
+    sourceSets {
+        commonMain.dependencies {
+            implementation(project(":shared:domain"))
+            implementation(libs.kotlinx.coroutines.core)
+            implementation(libs.kotlinx.datetime)
+            implementation(libs.kotlinx.serialization.json)
+            implementation(libs.koin.core)
+            implementation(libs.koin.annotations)
+        }
+        commonTest.dependencies {
+            implementation(libs.kotlin.test)
+        }
+        val jvmShared by creating {
+            dependsOn(commonMain.get())
+            dependencies {
+                implementation(libs.jna)
+                implementation(libs.okio)
+            }
+        }
+        androidMain {
+            dependsOn(jvmShared)
+            dependencies {
+                implementation(libs.androidx.core.ktx)
+            }
+        }
+        val desktopMain by getting {
+            dependsOn(jvmShared)
+        }
+        iosMain {
+            resources.srcDir("src/iosMain/resources")
+        }
+    }
+}
+
+kotlin.sourceSets {
+    val jvmShared by getting {
+        kotlin.srcDir("generated/uniffi/uniffi/lumina_ffi")
+    }
+}
+
+tasks.named("cinteropLuminaFfiIosSimulatorArm64") {
+    dependsOn("podBuildLuminaFfiIosSimulator")
+}
+tasks.named("cinteropLuminaFfiIosArm64") {
+    dependsOn("podBuildLuminaFfiIos")
+}
+
+koinCompiler {
+    strictSafety = true
+}
+

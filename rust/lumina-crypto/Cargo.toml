@@ -1,0 +1,16 @@
+[package]
+name = "lumina-crypto"
+description = "E2EE crypto primitives for LuminaFlex"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lumina-core = { path = "../lumina-core" }
+ring = { workspace = true }
+chacha20poly1305 = { workspace = true }
+rand = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+base64 = "0.22"
+x25519-dalek = { version = "2", features = ["static_secrets"] }

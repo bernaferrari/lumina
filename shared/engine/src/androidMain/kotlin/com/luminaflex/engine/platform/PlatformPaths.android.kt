@@ -1,0 +1,32 @@
+package com.luminaflex.engine.platform
+
+import android.content.Context
+import java.io.File
+
+private var appContext: Context? = null
+
+fun initPlatformContext(context: Context) {
+    appContext = context.applicationContext
+}
+
+actual fun resolveHostCertPath(configPath: String): String {
+    val context = appContext ?: return configPath
+    val fileName = configPath.substringAfterLast('/')
+    val target = File(context.filesDir, fileName)
+    if (target.exists()) return target.absolutePath
+
+    context.assets.open(fileName).use { input ->
+        target.outputStream().use { output -> input.copyTo(output) }
+    }
+    return target.absolutePath
+}
+
+actual fun resolveIncomingDirectory(): String {
+    val context = appContext ?: return ensureDirectory(".luminaflex/incoming")
+    return ensureDirectory(File(context.filesDir, "incoming").absolutePath)
+}
+
+actual fun resolveUploadStagingDirectory(): String {
+    val context = appContext ?: return ensureDirectory(".luminaflex/upload-staging")
+    return ensureDirectory(File(context.cacheDir, "lumina_upload_staging").absolutePath)
+}

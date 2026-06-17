@@ -1,0 +1,127 @@
+package com.luminaflex.domain.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class LuminaConfig(
+    val version: Int = 1,
+    val app: AppSettings = AppSettings(),
+    val streaming: StreamingSettings = StreamingSettings(),
+    val connectivity: ConnectivitySettings = ConnectivitySettings(),
+    val security: SecuritySettings = SecuritySettings(),
+    val features: FeatureFlags = FeatureFlags(),
+    val plugins: PluginSettings = PluginSettings(),
+    val viewer: ViewerSettings = ViewerSettings(),
+)
+
+@Serializable
+data class AppSettings(
+    val theme: String = "system",
+    val language: String = "en",
+    val toolbarLayout: String = "default",
+    val savedLayouts: Map<String, String> = emptyMap(),
+    /** Android: promoted ongoing / live-update style host notification. */
+    val hostLiveNotification: Boolean = true,
+    /** Reconnect to [ViewerSettings.lastConnectedHostId] when the app opens. */
+    val autoConnectEnabled: Boolean = false,
+)
+
+@Serializable
+data class ViewerSettings(
+    val hostAddress: String = "127.0.0.1:4433",
+    val hostCertPath: String = "config/host-cert.der",
+    /** Last selected phone/tablet viewport preset id for session viewer. */
+    val lastViewportPresetId: String = ViewportPreset.Full.id,
+    /** Touch → mouse mapping: [RemotePointerMode.id]. */
+    val lastPointerMode: String = RemotePointerMode.TRACKPAD.id,
+    /** Most recently opened remote host (used for auto-connect). */
+    val lastConnectedHostId: String? = null,
+    val lastConnectedHostName: String? = null,
+    /** Password for the pending relay device connection (9-digit ID flow). */
+    val relayConnectPassword: String? = null,
+    /**
+     * Bilinear upscaling when the stream is scaled to fit the viewer window.
+     * Off uses nearest-neighbor for a crisp, pixel-aligned look.
+     */
+    val smoothScaling: Boolean = true,
+)
+
+@Serializable
+enum class FrameRateOption(val fps: Int, val label: String) {
+    FPS_30(30, "30"),
+    FPS_60(60, "60"),
+    FPS_120(120, "120"),
+    ;
+
+    companion object {
+        fun fromFps(fps: Int): FrameRateOption =
+            entries.find { it.fps == fps } ?: FPS_60
+    }
+}
+
+@Serializable
+data class StreamingSettings(
+    val targetFps: Int = 60,
+    /** When true, FPS stays at [targetFps]; adaptive quality only tunes resolution/bitrate. */
+    val frameRateLock: Boolean = true,
+    val targetBitrateKbps: Int = 12_000,
+    val qualityPreset: StreamQualityPreset = StreamQualityPreset.AUTO,
+    val wideColorEnabled: Boolean = false,
+    val adaptiveQuality: Boolean = true,
+    val preferredCodec: VideoCodec = VideoCodec.AV1,
+    val preferredTransport: TransportType = TransportType.QUIC,
+    val gpuAcceleration: Boolean = true,
+    val regionOfInterest: Boolean = true,
+    val forwardErrorCorrection: Boolean = true,
+)
+
+@Serializable
+data class ConnectivitySettings(
+    val relayUrl: String? = null,
+    val selfHostRelay: Boolean = false,
+    val relayDeviceId: String? = null,
+    val relayDevicePassword: String? = null,
+    val relayDeviceToken: String? = null,
+    val relayDeviceName: String? = null,
+    val directP2P: Boolean = true,
+    val mdnsDiscovery: Boolean = true,
+    val tailscaleEnabled: Boolean = false,
+    val wireguardEnabled: Boolean = false,
+    val preconnectHosts: List<String> = emptyList(),
+    val defaultQuicPort: Int = 4433,
+    val preferTailscaleOverLan: Boolean = true,
+    val relayFallback: Boolean = true,
+)
+
+@Serializable
+data class SecuritySettings(
+    val e2ee: Boolean = true,
+    val requirePin: Boolean = false,
+    /** SHA-style hash from [com.luminaflex.domain.security.PinHasher]; never store raw PIN. */
+    val pinHash: String? = null,
+    val biometricUnlock: Boolean = true,
+    val trustedHosts: List<String> = emptyList(),
+    val auditLogging: Boolean = true,
+    val onDisconnectAction: HostPowerAction = HostPowerAction.LOCK,
+)
+
+@Serializable
+data class FeatureFlags(
+    val curtainMode: Boolean = true,
+    val hotCorners: Boolean = true,
+    val onDisconnect: Boolean = true,
+    val multiDisplay: Boolean = true,
+    val fileDragDrop: Boolean = true,
+    val collaboration: Boolean = true,
+    val sessionRecording: Boolean = true,
+    val aiAssist: Boolean = false,
+    val printing: Boolean = false,
+    val usbPassthrough: Boolean = false,
+)
+
+@Serializable
+data class PluginSettings(
+    val enabled: List<String> = emptyList(),
+    val marketplaceUrl: String? = null,
+    val sandboxed: Boolean = true,
+)

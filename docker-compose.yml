@@ -1,0 +1,17 @@
+services:
+  lumina-relay:
+    build:
+      context: .
+      dockerfile: relay/Dockerfile
+    ports:
+      - "8080:8080"
+      - "4433:4433"
+    environment:
+      RELAY_PORT: 8080
+      QUIC_PORT: 4433
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

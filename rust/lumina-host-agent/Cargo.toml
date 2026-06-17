@@ -1,0 +1,27 @@
+[package]
+name = "lumina-host-agent"
+description = "Headless LuminaFlex host agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lumina-host-agent"
+path = "src/main.rs"
+
+[dependencies]
+lumina-core = { path = "../lumina-core" }
+lumina-capture = { path = "../lumina-capture" }
+lumina-encode = { path = "../lumina-encode" }
+lumina-transport = { path = "../lumina-transport" }
+lumina-crypto = { path = "../lumina-crypto" }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+clap = { version = "4.5", features = ["derive"] }
+anyhow = { workspace = true }
+arboard = "3.4"
+dirs = "6.0"
+enigo = "0.3"

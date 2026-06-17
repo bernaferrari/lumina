@@ -1,0 +1,35 @@
+package com.luminaflex.engine.platform
+
+import java.io.File
+import java.nio.file.Path
+import java.nio.file.Paths
+
+actual fun resolveHostCertPath(configPath: String): String {
+    val direct = File(configPath)
+    if (direct.isAbsolute && direct.exists()) return direct.absolutePath
+
+    val resolved = findProjectRoot().resolve(configPath)
+    if (resolved.toFile().exists()) return resolved.toAbsolutePath().toString()
+    return direct.absolutePath
+}
+
+private fun findProjectRoot(): Path {
+    var current = Paths.get(System.getProperty("user.dir")).toAbsolutePath()
+    repeat(6) {
+        if (current.resolve("rust/Cargo.toml").toFile().exists()) {
+            return current
+        }
+        current = current.parent ?: return Paths.get(System.getProperty("user.dir"))
+    }
+    return Paths.get(System.getProperty("user.dir"))
+}
+
+actual fun resolveIncomingDirectory(): String {
+    val home = System.getProperty("user.home") ?: "."
+    return ensureDirectory(File(home, ".luminaflex/incoming").absolutePath)
+}
+
+actual fun resolveUploadStagingDirectory(): String {
+    val home = System.getProperty("user.home") ?: "."
+    return ensureDirectory(File(home, ".luminaflex/upload-staging").absolutePath)
+}

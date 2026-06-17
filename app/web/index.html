@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f1419" />
+    <meta name="description" content="LuminaFlex — fast, beautiful remote desktop in your browser" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/icon-32.png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <title>LuminaFlex Remote</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles/main.css" />
+  </head>
+  <body>
+    <div id="app" class="app">
+      <header class="top-bar" id="top-bar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div>
+            <p class="brand-name">LuminaFlex</p>
+            <p class="brand-sub" id="status-label">Remote desktop</p>
+          </div>
+        </div>
+        <div class="metrics" id="metrics" hidden>
+          <span id="metric-fps">— fps</span>
+          <span class="dot">·</span>
+          <span id="metric-bitrate">— Mbps</span>
+          <span class="dot">·</span>
+          <span id="metric-latency">— ms</span>
+        </div>
+        <div class="top-actions">
+          <label class="toggle" title="Smooth scaling when resizing the stream">
+            <input type="checkbox" id="smooth-scaling" checked />
+            <span>Smooth</span>
+          </label>
+          <button type="button" class="btn ghost" id="btn-disconnect" hidden>Disconnect</button>
+        </div>
+      </header>
+
+      <main class="stage" id="stage">
+        <section class="connect-card" id="connect-card">
+          <h1>Connect to your computer</h1>
+          <p class="lede">
+            Enter the computer name or IP where Lumina is running. One click — like Chrome Remote Desktop.
+          </p>
+          <form id="connect-form" class="connect-form">
+            <label>
+              <span>Computer</span>
+              <input
+                type="text"
+                id="host-input"
+                name="host"
+                placeholder="127.0.0.1 or my-mac.local"
+                autocomplete="off"
+                required
+              />
+            </label>
+            <ul class="recent-hosts" id="recent-hosts" hidden></ul>
+            <button type="submit" class="btn primary btn-large" id="btn-connect">Connect</button>
+          </form>
+          <details class="advanced" id="advanced">
+            <summary>Advanced settings</summary>
+            <label>
+              <span>Gateway WebSocket</span>
+              <input
+                type="url"
+                id="ws-url"
+                name="wsUrl"
+                placeholder="ws://127.0.0.1:8090"
+                autocomplete="off"
+              />
+            </label>
+          </details>
+          <p class="hint" id="connect-hint">
+            Install the <a href="/install.html" id="extension-link">Chrome extension</a> for one-click access from the toolbar.
+            Local demo: <code>./scripts/demo-web.sh</code>
+          </p>
+          <button type="button" class="btn ghost btn-install" id="btn-install" hidden>
+            Install app
+          </button>
+        </section>
+
+        <div class="canvas-wrap" id="canvas-wrap" hidden>
+          <canvas id="stream-canvas" tabindex="0" aria-label="Remote desktop — click here, then type to control the remote keyboard"></canvas>
+          <div class="canvas-overlay" id="canvas-overlay" hidden>
+            <div class="overlay-content">
+              <p id="overlay-message">Connecting…</p>
+              <button type="button" class="btn primary" id="btn-reconnect" hidden>Reconnect</button>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <footer class="bottom-bar" id="bottom-bar" hidden>
+        <button type="button" class="tool-btn" id="btn-paste" title="Paste clipboard to remote">Paste</button>
+        <button type="button" class="tool-btn" id="btn-keyboard" title="Send text to remote">Type</button>
+        <button type="button" class="tool-btn" id="btn-watch" title="Watch only — no input sent">Watch only</button>
+        <span class="spacer"></span>
+        <span class="path-chip" id="path-chip">Direct</span>
+      </footer>
+    </div>
+
+    <dialog id="text-dialog" class="dialog">
+      <form method="dialog" id="text-form">
+        <h2>Send to remote</h2>
+        <textarea id="text-input" rows="6" placeholder="Type or paste text…"></textarea>
+        <div class="dialog-actions">
+          <button type="button" class="btn ghost" id="text-cancel">Cancel</button>
+          <button type="submit" class="btn primary">Send</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module" src="src/app.js"></script>
+  </body>
+</html>

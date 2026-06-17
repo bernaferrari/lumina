@@ -1,0 +1,17 @@
+[package]
+name = "lumina-decode"
+description = "AV1 video decoder for LuminaFlex"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["dav1d"]
+dav1d = ["dep:dav1d"]
+
+[dependencies]
+lumina-core = { path = "../lumina-core" }
+lumina-capture = { path = "../lumina-capture" }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+dav1d = { workspace = true, optional = true }

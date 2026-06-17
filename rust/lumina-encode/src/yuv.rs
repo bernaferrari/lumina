@@ -1,0 +1,143 @@
+use lumina_capture::{CapturedFrame, PixelFormat};
+use lumina_core::error::{LuminaError, Result};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColorMatrix {
+    Bt709,
+    DisplayP3,
+}
+
+impl ColorMatrix {
+    pub fn from_color_space(value: &str) -> Self {
+        if value.eq_ignore_ascii_case("DISPLAY_P3") {
+            Self::DisplayP3
+        } else {
+            Self::Bt709
+        }
+    }
+}
+
+pub struct Yuv420Frame {
+    pub y_plane: Vec<u8>,
+    pub u_plane: Vec<u8>,
+    pub v_plane: Vec<u8>,
+    pub y_stride: usize,
+    pub uv_stride: usize,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub fn rgba_to_yuv420(frame: &CapturedFrame) -> Result<Yuv420Frame> {
+    rgba_to_yuv420_with_matrix(frame, ColorMatrix::Bt709)
+}
+
+pub fn rgba_to_yuv420_with_matrix(
+    frame: &CapturedFrame,
+    matrix: ColorMatrix,
+) -> Result<Yuv420Frame> {
+    let width = frame.width;
+    let height = frame.height;
+    let y_len = usize::try_from(u64::from(width) * u64::from(height))
+        .map_err(|_| LuminaError::Codec("y plane overflow".into()))?;
+    let uv_width = (width + 1) / 2;
+    let uv_height = (height + 1) / 2;
+    let uv_len = usize::try_from(u64::from(uv_width) * u64::from(uv_height))
+        .map_err(|_| LuminaError::Codec("uv plane overflow".into()))?;
+
+    let mut y_plane = vec![0u8; y_len];
+    let mut u_plane = vec![0u8; uv_len];
+    let mut v_plane = vec![0u8; uv_len];
+
+    let stride = frame.stride;
+    for y in 0..height {
+        for x in 0..width {
+            let Some(offset) = pixel_offset(stride, x, y) else {
+                continue;
+            };
+            if offset + 2 >= frame.data.len() {
+                continue;
+            }
+            let (r, g, b) = match frame.format {
+                PixelFormat::Rgba | PixelFormat::Bgra => {
+                    if matches!(frame.format, PixelFormat::Bgra) {
+                        (frame.data[offset + 2], frame.data[offset + 1], frame.data[offset])
+                    } else {
+                        (frame.data[offset], frame.data[offset + 1], frame.data[offset + 2])
+                    }
+                }
+                PixelFormat::Nv12 => return Err(LuminaError::Codec("NV12 input unsupported".into())),
+            };
+
+            let Ok(y_index) =
+                usize::try_from(u64::from(y) * u64::from(width) + u64::from(x))
+            else {
+                continue;
+            };
+            y_plane[y_index] = rgb_to_y(r, g, b, matrix);
+
+            if x % 2 == 0 && y % 2 == 0 {
+                let Ok(uv_index) = usize::try_from(
+                    u64::from(y / 2) * u64::from(uv_width) + u64::from(x / 2),
+                ) else {
+                    continue;
+                };
+                u_plane[uv_index] = rgb_to_u(r, g, b, matrix);
+                v_plane[uv_index] = rgb_to_v(r, g, b, matrix);
+            }
+        }
+    }
+
+    Ok(Yuv420Frame {
+        y_plane,
+        u_plane,
+        v_plane,
+        y_stride: usize::try_from(width).expect("width fits usize"),
+        uv_stride: usize::try_from(uv_width).expect("uv width fits usize"),
+        width,
+        height,
+    })
+}
+
+fn rgb_to_y(r: u8, g: u8, b: u8, matrix: ColorMatrix) -> u8 {
+    let (kr, kg, kb) = matrix_coefficients(matrix);
+    let y = 16u32
+        .saturating_add((kr * u32::from(r) + kg * u32::from(g) + kb * u32::from(b)) >> 16);
+    u8::try_from(y.min(235)).unwrap_or(235)
+}
+
+fn rgb_to_u(r: u8, g: u8, b: u8, matrix: ColorMatrix) -> u8 {
+    let u = match matrix {
+        ColorMatrix::Bt709 => 128u32
+            .saturating_sub((38_018u32 * u32::from(r) + 75_422u32 * u32::from(g)) >> 16)
+            .saturating_add((112_438u32 * u32::from(b)) >> 16),
+        ColorMatrix::DisplayP3 => 128u32
+            .saturating_sub((39_266u32 * u32::from(r) + 76_940u32 * u32::from(g)) >> 16)
+            .saturating_add((112_438u32 * u32::from(b)) >> 16),
+    };
+    u8::try_from(u.min(240)).unwrap_or(240)
+}
+
+fn rgb_to_v(r: u8, g: u8, b: u8, matrix: ColorMatrix) -> u8 {
+    let v = match matrix {
+        ColorMatrix::Bt709 => 128u32
+            .saturating_add((112_438u32 * u32::from(r)) >> 16)
+            .saturating_sub((94_150u32 * u32::from(g) + 18_678u32 * u32::from(b)) >> 16),
+        ColorMatrix::DisplayP3 => 128u32
+            .saturating_add((112_438u32 * u32::from(r)) >> 16)
+            .saturating_sub((96_400u32 * u32::from(g) + 16_038u32 * u32::from(b)) >> 16),
+    };
+    u8::try_from(v.min(240)).unwrap_or(240)
+}
+
+/// Fixed-point BT.709 (sRGB) and BT.2020 (wide / Display P3) coefficients.
+fn matrix_coefficients(matrix: ColorMatrix) -> (u32, u32, u32) {
+    match matrix {
+        ColorMatrix::Bt709 => (65_738, 129_057, 25_020),
+        ColorMatrix::DisplayP3 => (68_492, 133_974, 21_026),
+    }
+}
+
+fn pixel_offset(stride: u32, x: u32, y: u32) -> Option<usize> {
+    let byte_offset = u64::from(y) * u64::from(stride) + u64::from(x) * 4;
+    usize::try_from(byte_offset).ok()
+}

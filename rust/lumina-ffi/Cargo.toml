@@ -1,0 +1,31 @@
+[package]
+name = "lumina-ffi"
+description = "UniFFI bindings layer between Kotlin and Rust for LuminaFlex"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "lib"]
+name = "lumina_ffi"
+
+[features]
+default = ["software-decode"]
+software-decode = ["lumina-decode/dav1d"]
+
+[dependencies]
+lumina-core = { path = "../lumina-core" }
+lumina-decode = { path = "../lumina-decode", default-features = false }
+lumina-transport = { path = "../lumina-transport" }
+lumina-crypto = { path = "../lumina-crypto" }
+uniffi = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+parking_lot = "0.12"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"

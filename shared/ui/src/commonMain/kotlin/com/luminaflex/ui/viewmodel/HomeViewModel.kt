@@ -1,0 +1,650 @@
+package com.luminaflex.ui.viewmodel
+
+import com.luminaflex.connectivity.ConnectivityManager
+import com.luminaflex.connectivity.ConnectionMode
+import com.luminaflex.connectivity.relay.RelayDeviceRegistry
+import com.luminaflex.domain.model.HostPowerAction
+import com.luminaflex.domain.model.ConnectionStatus
+import com.luminaflex.domain.security.PinHasher
+import com.luminaflex.domain.model.ConnectivityPath
+import com.luminaflex.domain.model.LuminaConfig
+import com.luminaflex.domain.model.RemoteHost
+import com.luminaflex.domain.model.FrameRateOption
+import com.luminaflex.domain.model.StreamQualityPreset
+import com.luminaflex.domain.model.StreamQualityProfiles
+import com.luminaflex.domain.model.ViewportPreset
+import com.luminaflex.domain.repository.ConfigRepository
+import com.luminaflex.eventlog.InteractionLogger
+import com.luminaflex.ui.preview.HostPreviewStore
+import com.luminaflex.ui.platform.interactionLogPlatformId
+import com.luminaflex.ui.platform.supportsHostMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import org.orbitmvi.orbit.Container
+import org.orbitmvi.orbit.ContainerHost
+import org.koin.core.annotation.Factory
+import org.koin.core.annotation.Named
+import org.orbitmvi.orbit.container
+
+data class HomeSettingsState(
+    val autoFindDevices: Boolean = true,
+    val autoConnectEnabled: Boolean = false,
+    val lastConnectedHostName: String? = null,
+    val tailscaleEnabled: Boolean = false,
+    val phoneViewportDefault: Boolean = false,
+    val hostLiveNotification: Boolean = true,
+    val theme: String = "system",
+    val streamQualityPreset: StreamQualityPreset = StreamQualityPreset.AUTO,
+    val highQualityColor: Boolean = false,
+    val smoothScaling: Boolean = true,
+    val streamQualitySummary: String = "Smart · 1080p",
+    val frameRateLock: Boolean = true,
+    val targetFps: Int = 60,
+    val requirePin: Boolean = false,
+    val hasPinSet: Boolean = false,
+    val biometricUnlock: Boolean = true,
+    val auditLogging: Boolean = true,
+    val hotCorners: Boolean = true,
+    val onDisconnectAction: HostPowerAction = HostPowerAction.LOCK,
+    val trustedHosts: List<String> = emptyList(),
+    val lastConnectedHostId: String? = null,
+)
+
+data class HomeState(
+    val hosts: List<RemoteHost> = emptyList(),
+    val isDiscovering: Boolean = false,
+    val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
+    val connectionMode: ConnectionMode = ConnectionMode.IDLE,
+    val tailscaleActive: Boolean = false,
+    val error: String? = null,
+    val settingsVisible: Boolean = false,
+    val settings: HomeSettingsState = HomeSettingsState(),
+    val statusMessage: String = "Find your computers and phones on this network.",
+    val isAutoConnecting: Boolean = false,
+    val relayUrl: String? = null,
+    val relayDeviceId: String? = null,
+    val relayDevicePassword: String? = null,
+    val relayDeviceName: String? = null,
+    val isRegisteringRelayDevice: Boolean = false,
+)
+
+sealed interface HomeSideEffect {
+    data class NavigateToSession(val hostId: String) : HomeSideEffect
+    data class ShowMessage(val message: String) : HomeSideEffect
+}
+
+@Factory
+class HomeViewModel(
+    private val connectivity: ConnectivityManager,
+    private val configRepository: ConfigRepository,
+    private val relayDeviceRegistry: RelayDeviceRegistry,
+    private val hostPreviewStore: HostPreviewStore,
+    private val interactionLogger: InteractionLogger,
+    @Named("main") private val scope: CoroutineScope,
+) : ContainerHost<HomeState, HomeSideEffect> {
+
+    override val container: Container<HomeState, HomeSideEffect> =
+        scope.container(HomeState())
+
+    private var autoConnectAttempted = false
+    private var relayHeartbeatJob: Job? = null
+
+    init {
+        scope.launch {
+            configRepository.observeConfig().collectLatest { config ->
+                intent {
+                    reduce {
+                        state.copy(
+                            settings = config.toHomeSettings(),
+                            relayUrl = config.connectivity.relayUrl,
+                            relayDeviceId = config.connectivity.relayDeviceId,
+                            relayDevicePassword = config.connectivity.relayDevicePassword,
+                            relayDeviceName = config.connectivity.relayDeviceName,
+                        )
+                    }
+                }
+                ensureRelayDeviceRegistered(config)
+            }
+        }
+        scope.launch {
+            connectivity.observeConnectionState().collect { connection ->
+                intent {
+                    reduce {
+                        state.copy(
+                            connectionMode = connection.mode,
+                            tailscaleActive = connection.mode == ConnectionMode.TAILSCALE,
+                        )
+                    }
+                }
+            }
+        }
+        scope.launch {
+            val config = configRepository.getConfig()
+            intent {
+                reduce {
+                    val settings = config.toHomeSettings()
+                    val welcome = settings.lastConnectedHostName?.let { name ->
+                        "Welcome back — continue with $name or find another device."
+                    } ?: "Find your computers and phones on this network."
+                    state.copy(
+                        settings = settings,
+                        statusMessage = welcome,
+                    )
+                }
+            }
+
+            val lastHostId = config.viewer.lastConnectedHostId
+            if (config.app.autoConnectEnabled && !lastHostId.isNullOrBlank() && !autoConnectAttempted) {
+                autoConnectAttempted = true
+                try {
+                    connectivity.discoverHosts()
+                } catch (_: Exception) {
+                    // Registry may still resolve via Tailscale or saved endpoints.
+                }
+                attemptAutoConnect(lastHostId, config.viewer.lastConnectedHostName)
+                return@launch
+            }
+
+            if (config.connectivity.mdnsDiscovery) {
+                discoverHosts(showErrors = false)
+            }
+        }
+    }
+
+    fun discoverHosts(showErrors: Boolean = true) = intent {
+        interactionLogger.action("screen.home", "hosts.discover")
+        reduce { state.copy(isDiscovering = true, error = null, statusMessage = "Looking for your computers…") }
+        try {
+            val hosts = connectivity.discoverHosts()
+            hostPreviewStore.warmCache(hosts.map { it.id })
+            val message = when {
+                hosts.isEmpty() -> "Nothing found yet. Open Lumina on the device you want, then try again."
+                hosts.size == 1 -> "1 device ready — tap Open."
+                else -> "${hosts.size} devices ready — tap one to open."
+            }
+            reduce {
+                state.copy(
+                    hosts = hosts,
+                    isDiscovering = false,
+                    statusMessage = message,
+                )
+            }
+        } catch (e: Exception) {
+            reduce {
+                state.copy(
+                    isDiscovering = false,
+                    error = e.message,
+                    statusMessage = "Couldn't find devices. Try again in a moment.",
+                )
+            }
+            if (showErrors) {
+                postSideEffect(HomeSideEffect.ShowMessage(e.message ?: "Something went wrong. Try again."))
+            }
+        }
+    }
+
+    fun enableTailscale() = intent {
+        connectivity.enableTailscale()
+            .onSuccess {
+                val hosts = connectivity.discoverHosts()
+                hostPreviewStore.warmCache(hosts.map { it.id })
+                reduce {
+                    state.copy(
+                        hosts = hosts,
+                        tailscaleActive = true,
+                        statusMessage = "Tailscale is on — you can connect from anywhere.",
+                    )
+                }
+                postSideEffect(HomeSideEffect.ShowMessage("Tailscale is ready."))
+            }
+            .onFailure { error ->
+                postSideEffect(HomeSideEffect.ShowMessage(error.message ?: "Tailscale isn't available on this device."))
+            }
+    }
+
+    fun clearError() = intent {
+        reduce { state.copy(error = null) }
+    }
+
+    fun onReturnedFromSession() = intent {
+        interactionLogger.lifecycle("returned_from_session")
+        reduce {
+            state.copy(
+                connectionStatus = ConnectionStatus.DISCONNECTED,
+                isAutoConnecting = false,
+            )
+        }
+        if (state.settings.autoFindDevices && state.hosts.isEmpty()) {
+            discoverHosts(showErrors = false)
+        }
+    }
+
+    fun connectToRelayDevice(deviceId: String, password: String) = intent {
+        val trimmedId = deviceId.trim()
+        val trimmedPassword = password.trim()
+        if (trimmedId.length != 9) {
+            postSideEffect(HomeSideEffect.ShowMessage("Enter a 9-digit device ID."))
+            return@intent
+        }
+        if (trimmedPassword.isEmpty()) {
+            postSideEffect(HomeSideEffect.ShowMessage("Enter the device password."))
+            return@intent
+        }
+        interactionLogger.action(
+            "screen.home",
+            "host.connect_relay",
+            mapOf("device_id" to trimmedId),
+        )
+        configRepository.updateConfig { config ->
+            config.copy(
+                viewer = config.viewer.copy(
+                    lastConnectedHostId = trimmedId,
+                    lastConnectedHostName = trimmedId,
+                    relayConnectPassword = trimmedPassword,
+                ),
+            )
+        }
+        reduce {
+            state.copy(
+                connectionStatus = ConnectionStatus.CONNECTING,
+                settings = state.settings.copy(lastConnectedHostName = trimmedId),
+            )
+        }
+        postSideEffect(HomeSideEffect.NavigateToSession(trimmedId))
+    }
+
+    fun connectToAddress(address: String) = intent {
+        val trimmed = address.trim()
+        if (trimmed.isEmpty()) {
+            postSideEffect(HomeSideEffect.ShowMessage("Enter an IP address or hostname."))
+            return@intent
+        }
+        interactionLogger.action("screen.home", "host.connect_manual", mapOf("address" to trimmed))
+        configRepository.updateConfig { config ->
+            config.copy(
+                viewer = config.viewer.copy(
+                    lastConnectedHostId = trimmed,
+                    lastConnectedHostName = trimmed,
+                ),
+            )
+        }
+        reduce {
+            state.copy(
+                connectionStatus = ConnectionStatus.CONNECTING,
+                settings = state.settings.copy(lastConnectedHostName = trimmed),
+            )
+        }
+        postSideEffect(HomeSideEffect.NavigateToSession(trimmed))
+    }
+
+    fun connectToHost(hostId: String) = intent {
+        val host = state.hosts.find { it.id == hostId }
+        val displayName = host?.displayName ?: hostId
+        interactionLogger.setSessionContext(hostId = hostId)
+        interactionLogger.action("screen.home", "host.connect", mapOf("host_id" to hostId, "host_name" to displayName))
+        configRepository.updateConfig { config ->
+            config.copy(
+                viewer = config.viewer.copy(
+                    lastConnectedHostId = hostId,
+                    lastConnectedHostName = displayName,
+                ),
+            )
+        }
+        reduce {
+            state.copy(
+                connectionStatus = ConnectionStatus.CONNECTING,
+                settings = state.settings.copy(lastConnectedHostName = displayName),
+            )
+        }
+        postSideEffect(HomeSideEffect.NavigateToSession(hostId))
+    }
+
+    private fun attemptAutoConnect(hostId: String, hostName: String?) = intent {
+        val label = hostName?.takeIf { it.isNotBlank() } ?: "your computer"
+        reduce {
+            state.copy(
+                isAutoConnecting = true,
+                connectionStatus = ConnectionStatus.CONNECTING,
+                statusMessage = "Opening $label…",
+            )
+        }
+        postSideEffect(HomeSideEffect.NavigateToSession(hostId))
+        reduce { state.copy(isAutoConnecting = false) }
+    }
+
+    fun openSettings() = intent {
+        interactionLogger.action("screen.home", "settings.open")
+        reduce { state.copy(settingsVisible = true) }
+    }
+
+    fun closeSettings() = intent {
+        interactionLogger.action("sheet.settings", "settings.close")
+        reduce { state.copy(settingsVisible = false) }
+    }
+
+    fun setAutoFindDevices(enabled: Boolean) = intent {
+        updateConfig { it.copy(connectivity = it.connectivity.copy(mdnsDiscovery = enabled)) }
+        reduce { state.copy(settings = state.settings.copy(autoFindDevices = enabled)) }
+        if (enabled) discoverHosts(showErrors = false)
+    }
+
+    fun setAutoConnectEnabled(enabled: Boolean) = intent {
+        updateConfig { it.copy(app = it.app.copy(autoConnectEnabled = enabled)) }
+        reduce { state.copy(settings = state.settings.copy(autoConnectEnabled = enabled)) }
+    }
+
+    fun setTailscaleEnabled(enabled: Boolean) = intent {
+        updateConfig { it.copy(connectivity = it.connectivity.copy(tailscaleEnabled = enabled)) }
+        reduce { state.copy(settings = state.settings.copy(tailscaleEnabled = enabled)) }
+        if (enabled) enableTailscale()
+    }
+
+    fun setPhoneViewportDefault(enabled: Boolean) = intent {
+        val presetId = if (enabled) ViewportPreset.IPhone15Pro.id else ViewportPreset.Full.id
+        updateConfig { it.copy(viewer = it.viewer.copy(lastViewportPresetId = presetId)) }
+        reduce { state.copy(settings = state.settings.copy(phoneViewportDefault = enabled)) }
+    }
+
+    fun setHostLiveNotification(enabled: Boolean) = intent {
+        updateConfig { it.copy(app = it.app.copy(hostLiveNotification = enabled)) }
+        reduce { state.copy(settings = state.settings.copy(hostLiveNotification = enabled)) }
+    }
+
+    fun setTheme(theme: String) = intent {
+        updateConfig { it.copy(app = it.app.copy(theme = theme)) }
+        reduce { state.copy(settings = state.settings.copy(theme = theme)) }
+    }
+
+    fun setStreamQualityPreset(preset: StreamQualityPreset) = intent {
+        val enableColor = preset == StreamQualityPreset.WIDE_P3 || state.settings.highQualityColor
+        val profile = StreamQualityProfiles.resolve(
+            configRepository.getConfig().streaming.copy(
+                qualityPreset = preset,
+                wideColorEnabled = enableColor,
+            ),
+        )
+        updateConfig { config ->
+            config.copy(
+                streaming = config.streaming.copy(
+                    qualityPreset = preset,
+                    wideColorEnabled = enableColor,
+                ),
+            )
+        }
+        reduce {
+            state.copy(
+                settings = state.settings.copy(
+                    streamQualityPreset = preset,
+                    highQualityColor = enableColor,
+                    streamQualitySummary = "${profile.label} · ${profile.detailLine}",
+                ),
+            )
+        }
+    }
+
+    fun setFrameRateLock(enabled: Boolean) = intent {
+        updateConfig { config ->
+            config.copy(streaming = config.streaming.copy(frameRateLock = enabled))
+        }
+        reduce { state.copy(settings = state.settings.copy(frameRateLock = enabled)) }
+    }
+
+    fun setRequirePin(enabled: Boolean) = intent {
+        updateConfig { config ->
+            config.copy(
+                security = config.security.copy(
+                    requirePin = enabled,
+                    pinHash = if (enabled) config.security.pinHash else null,
+                ),
+            )
+        }
+        reduce { state.copy(settings = state.settings.copy(requirePin = enabled, hasPinSet = enabled && state.settings.hasPinSet)) }
+    }
+
+    fun setBiometricUnlock(enabled: Boolean) = intent {
+        updateConfig { it.copy(security = it.security.copy(biometricUnlock = enabled)) }
+        reduce { state.copy(settings = state.settings.copy(biometricUnlock = enabled)) }
+    }
+
+    fun setAuditLogging(enabled: Boolean) = intent {
+        updateConfig { it.copy(security = it.security.copy(auditLogging = enabled)) }
+        reduce { state.copy(settings = state.settings.copy(auditLogging = enabled)) }
+    }
+
+    fun setHotCorners(enabled: Boolean) = intent {
+        updateConfig { it.copy(features = it.features.copy(hotCorners = enabled)) }
+        reduce { state.copy(settings = state.settings.copy(hotCorners = enabled)) }
+    }
+
+    fun setOnDisconnectAction(action: HostPowerAction) = intent {
+        updateConfig { it.copy(security = it.security.copy(onDisconnectAction = action)) }
+        reduce { state.copy(settings = state.settings.copy(onDisconnectAction = action)) }
+    }
+
+    fun addTrustedHost(hostId: String) = intent {
+        val normalized = hostId.trim()
+        if (normalized.isBlank()) return@intent
+        updateConfig { config ->
+            val hosts = config.security.trustedHosts
+            if (hosts.any { it.equals(normalized, ignoreCase = true) }) {
+                config
+            } else {
+                config.copy(security = config.security.copy(trustedHosts = hosts + normalized))
+            }
+        }
+        reduce {
+            val updated = state.settings.trustedHosts.toMutableList()
+            if (updated.none { it.equals(normalized, ignoreCase = true) }) {
+                updated += normalized
+            }
+            state.copy(settings = state.settings.copy(trustedHosts = updated))
+        }
+    }
+
+    fun removeTrustedHost(hostId: String) = intent {
+        updateConfig { config ->
+            config.copy(
+                security = config.security.copy(
+                    trustedHosts = config.security.trustedHosts.filterNot {
+                        it.equals(hostId, ignoreCase = true)
+                    },
+                ),
+            )
+        }
+        reduce {
+            state.copy(
+                settings = state.settings.copy(
+                    trustedHosts = state.settings.trustedHosts.filterNot {
+                        it.equals(hostId, ignoreCase = true)
+                    },
+                ),
+            )
+        }
+    }
+
+    fun trustLastConnectedHost() = intent {
+        val hostId = state.settings.lastConnectedHostId?.trim().orEmpty()
+        if (hostId.isBlank()) {
+            postSideEffect(HomeSideEffect.ShowMessage("Connect to a device first, then add it here."))
+            return@intent
+        }
+        updateConfig { config ->
+            val hosts = config.security.trustedHosts
+            if (hosts.any { it.equals(hostId, ignoreCase = true) }) {
+                config
+            } else {
+                config.copy(security = config.security.copy(trustedHosts = hosts + hostId))
+            }
+        }
+        reduce {
+            val updated = state.settings.trustedHosts.toMutableList()
+            if (updated.none { it.equals(hostId, ignoreCase = true) }) {
+                updated += hostId
+            }
+            state.copy(settings = state.settings.copy(trustedHosts = updated))
+        }
+        postSideEffect(HomeSideEffect.ShowMessage("Added \"$hostId\" to trusted devices."))
+    }
+
+    fun setAppPin(pin: String) = intent {
+        val hash = PinHasher.hash(pin)
+        updateConfig { it.copy(security = it.security.copy(requirePin = true, pinHash = hash)) }
+        reduce {
+            state.copy(
+                settings = state.settings.copy(requirePin = true, hasPinSet = true),
+            )
+        }
+        postSideEffect(HomeSideEffect.ShowMessage("PIN saved. LuminaFlex will lock on next launch."))
+    }
+
+    fun setTargetFps(fps: Int) = intent {
+        val option = FrameRateOption.fromFps(fps)
+        updateConfig { config ->
+            config.copy(streaming = config.streaming.copy(targetFps = option.fps))
+        }
+        reduce { state.copy(settings = state.settings.copy(targetFps = option.fps)) }
+    }
+
+    fun setHighQualityColor(enabled: Boolean) = intent {
+        interactionLogger.state("sheet.settings", "high_quality_color", mapOf("enabled" to enabled.toString()))
+        val config = configRepository.getConfig()
+        val profile = StreamQualityProfiles.resolve(
+            config.streaming.copy(wideColorEnabled = enabled),
+        )
+        updateConfig { current ->
+            current.copy(streaming = current.streaming.copy(wideColorEnabled = enabled))
+        }
+        reduce {
+            state.copy(
+                settings = state.settings.copy(
+                    highQualityColor = enabled,
+                    streamQualitySummary = "${profile.label} · ${profile.detailLine}",
+                ),
+            )
+        }
+    }
+
+    fun setSmoothScaling(enabled: Boolean) = intent {
+        interactionLogger.state("sheet.settings", "smooth_scaling", mapOf("enabled" to enabled.toString()))
+        updateConfig { config ->
+            config.copy(viewer = config.viewer.copy(smoothScaling = enabled))
+        }
+        reduce { state.copy(settings = state.settings.copy(smoothScaling = enabled)) }
+    }
+
+    private suspend fun updateConfig(transform: (LuminaConfig) -> LuminaConfig) {
+        configRepository.updateConfig(transform)
+    }
+
+    private suspend fun ensureRelayDeviceRegistered(config: LuminaConfig) {
+        if (!supportsHostMode) {
+            relayHeartbeatJob?.cancel()
+            relayHeartbeatJob = null
+            return
+        }
+
+        val relayUrl = config.connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() } ?: run {
+            relayHeartbeatJob?.cancel()
+            relayHeartbeatJob = null
+            return
+        }
+
+        val existingId = config.connectivity.relayDeviceId
+        val existingToken = config.connectivity.relayDeviceToken
+        if (!existingId.isNullOrBlank() && !existingToken.isNullOrBlank()) {
+            startRelayHeartbeat(relayUrl, existingId, existingToken)
+            return
+        }
+
+        intent { reduce { state.copy(isRegisteringRelayDevice = true) } }
+        try {
+            val registration = relayDeviceRegistry.registerDevice(
+                relayUrl = relayUrl,
+                name = config.connectivity.relayDeviceName ?: "Lumina device",
+                platform = interactionLogPlatformId,
+                deviceId = existingId,
+            )
+            configRepository.updateConfig { current ->
+                current.copy(
+                    connectivity = current.connectivity.copy(
+                        relayDeviceId = registration.deviceId,
+                        relayDevicePassword = registration.password,
+                        relayDeviceToken = registration.token,
+                        relayDeviceName = registration.name,
+                    ),
+                )
+            }
+            startRelayHeartbeat(relayUrl, registration.deviceId, registration.token)
+        } catch (e: Exception) {
+            intent {
+                reduce { state.copy(error = e.message) }
+                postSideEffect(HomeSideEffect.ShowMessage(e.message ?: "Couldn't register with relay."))
+            }
+        } finally {
+            intent { reduce { state.copy(isRegisteringRelayDevice = false) } }
+        }
+    }
+
+    private fun startRelayHeartbeat(relayUrl: String, deviceId: String, token: String) {
+        if (token.isBlank()) return
+        relayHeartbeatJob?.cancel()
+        relayHeartbeatJob = scope.launch {
+            while (isActive) {
+                runCatching {
+                    relayDeviceRegistry.heartbeat(relayUrl, deviceId, token)
+                }
+                delay(30_000)
+            }
+        }
+    }
+}
+
+private fun LuminaConfig.toHomeSettings(): HomeSettingsState {
+    val profile = StreamQualityProfiles.resolve(streaming)
+    return HomeSettingsState(
+        autoFindDevices = connectivity.mdnsDiscovery,
+        autoConnectEnabled = app.autoConnectEnabled,
+        lastConnectedHostName = viewer.lastConnectedHostName,
+        tailscaleEnabled = connectivity.tailscaleEnabled,
+        phoneViewportDefault = viewer.lastViewportPresetId != ViewportPreset.Full.id,
+        hostLiveNotification = app.hostLiveNotification,
+        theme = app.theme,
+        streamQualityPreset = streaming.qualityPreset,
+        highQualityColor = streaming.wideColorEnabled,
+        smoothScaling = viewer.smoothScaling,
+        streamQualitySummary = "${profile.label} · ${profile.detailLine}",
+        frameRateLock = streaming.frameRateLock,
+        targetFps = streaming.targetFps,
+        requirePin = security.requirePin,
+        hasPinSet = !security.pinHash.isNullOrBlank(),
+        biometricUnlock = security.biometricUnlock,
+        auditLogging = security.auditLogging,
+        hotCorners = features.hotCorners,
+        onDisconnectAction = security.onDisconnectAction,
+        trustedHosts = security.trustedHosts,
+        lastConnectedHostId = viewer.lastConnectedHostId,
+    )
+}
+
+fun connectivityPathLabel(path: ConnectivityPath): String = when (path) {
+    ConnectivityPath.TAILSCALE -> "Private network"
+    ConnectivityPath.MDNS -> "Nearby"
+    ConnectivityPath.RELAY -> "Internet"
+    ConnectivityPath.WIREGUARD -> "Private network"
+    ConnectivityPath.PRECONNECT -> "Saved"
+    ConnectivityPath.MANUAL -> "Saved"
+    ConnectivityPath.DIRECT_P2P -> "Direct"
+}
+
+fun friendlyPlatformLabel(platform: com.luminaflex.domain.model.Platform): String = when (platform) {
+    com.luminaflex.domain.model.Platform.MACOS -> "Mac"
+    com.luminaflex.domain.model.Platform.WINDOWS -> "Windows PC"
+    com.luminaflex.domain.model.Platform.LINUX -> "Linux PC"
+    com.luminaflex.domain.model.Platform.ANDROID -> "Android phone"
+    com.luminaflex.domain.model.Platform.IOS -> "iPhone"
+    com.luminaflex.domain.model.Platform.WEB -> "Web"
+}

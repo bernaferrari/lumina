@@ -1,0 +1,4 @@
+language = Objective-C
+headers = LuminaFfi-Swift.h
+headerFilter = LuminaFfi*
+linkerOpts = -framework LuminaFfi

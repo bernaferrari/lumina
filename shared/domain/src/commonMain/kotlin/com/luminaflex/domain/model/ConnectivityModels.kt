@@ -1,0 +1,23 @@
+package com.luminaflex.domain.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class ConnectivityPath {
+    MANUAL,
+    MDNS,
+    DIRECT_P2P,
+    TAILSCALE,
+    WIREGUARD,
+    RELAY,
+    PRECONNECT,
+}
+
+@Serializable
+data class ResolvedEndpoint(
+    val hostAddress: String?,
+    val relayEndpoint: String? = null,
+    val path: ConnectivityPath = ConnectivityPath.MANUAL,
+    val latencyMs: Double? = null,
+    val encrypted: Boolean = true,
+)

@@ -1,0 +1,60 @@
+version: 1
+
+app:
+  theme: system
+  language: en
+  toolbarLayout: default
+  hostLiveNotification: true
+
+streaming:
+  targetFps: 60
+  frameRateLock: true
+  targetBitrateKbps: 12000
+  qualityPreset: AUTO
+  wideColorEnabled: false
+  adaptiveQuality: true
+  preferredCodec: AV1
+  preferredTransport: QUIC
+  gpuAcceleration: true
+  regionOfInterest: true
+  forwardErrorCorrection: true
+
+connectivity:
+  relayUrl: null
+  selfHostRelay: false
+  directP2P: true
+  mdnsDiscovery: true
+  tailscaleEnabled: true
+  wireguardEnabled: false
+  preconnectHosts: []
+  defaultQuicPort: 4433
+  preferTailscaleOverLan: true
+  relayFallback: true
+
+security:
+  e2ee: true
+  requirePin: false
+  trustedHosts: []
+  auditLogging: true
+
+features:
+  curtainMode: true
+  hotCorners: true
+  onDisconnect: true
+  multiDisplay: true
+  fileDragDrop: true
+  collaboration: true
+  sessionRecording: true
+  aiAssist: false
+  printing: false
+  usbPassthrough: false
+
+plugins:
+  enabled: []
+  marketplaceUrl: null
+  sandboxed: true
+
+viewer:
+  hostAddress: "127.0.0.1:4433"
+  hostCertPath: "config/host-cert.der"
+  smoothScaling: true

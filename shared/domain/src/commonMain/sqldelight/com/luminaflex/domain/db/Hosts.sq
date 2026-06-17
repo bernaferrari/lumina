@@ -1,0 +1,21 @@
+CREATE TABLE remote_host (
+    id TEXT NOT NULL PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    online INTEGER NOT NULL DEFAULT 0,
+    last_seen TEXT,
+    capabilities_json TEXT NOT NULL DEFAULT '{}'
+);
+
+selectAll:
+SELECT * FROM remote_host ORDER BY display_name;
+
+selectById:
+SELECT * FROM remote_host WHERE id = ?;
+
+upsert:
+INSERT OR REPLACE INTO remote_host(id, display_name, platform, online, last_seen, capabilities_json)
+VALUES (?, ?, ?, ?, ?, ?);
+
+deleteById:
+DELETE FROM remote_host WHERE id = ?;

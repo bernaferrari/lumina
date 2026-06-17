@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# One-click Lumina host — share this screen on your LAN.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+HOST_BIND="${HOST_BIND:-0.0.0.0:4433}"
+WS_BIND="${WS_BIND:-0.0.0.0:8090}"
+CERT_PATH="${CERT_PATH:-config/host-cert.der}"
+HOST_ID="${HOST_ID:-$(hostname -s 2>/dev/null || hostname)}"
+FPS="${FPS:-60}"
+BITRATE="${BITRATE:-12000}"
+WITH_GATEWAY="${WITH_GATEWAY:-1}"
+
+echo "==> Building Rust host agent"
+cargo build --release -p lumina-host-agent --manifest-path rust/Cargo.toml
+
+HOST_BIN="rust/target/release/lumina-host-agent"
+GATEWAY_BIN="rust/target/release/lumina-web-gateway"
+
+cleanup() {
+  echo ""
+  echo "==> Stopping Lumina host"
+  if jobs -p >/dev/null 2>&1; then
+    kill $(jobs -p) 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT INT TERM
+
+echo "==> Starting host agent on ${HOST_BIND} (id: ${HOST_ID})"
+"$HOST_BIN" \
+  --bind "$HOST_BIND" \
+  --host-id "$HOST_ID" \
+  --fps "$FPS" \
+  --bitrate-kbps "$BITRATE" &
+sleep 1
+
+if [[ "$WITH_GATEWAY" == "1" ]]; then
+  echo "==> Building web gateway"
+  cargo build --release -p lumina-web-gateway --manifest-path rust/Cargo.toml
+  echo "==> Starting web gateway (WS ${WS_BIND} -> QUIC ${HOST_BIND})"
+  "$GATEWAY_BIN" --host "127.0.0.1:${HOST_BIND##*:}" --cert "$CERT_PATH" --ws-bind "$WS_BIND" &
+  sleep 1
+fi
+
+LAN_IP="$(ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "your-ip")"
+echo ""
+echo "Lumina host is running."
+echo "  Native app: connect to ${LAN_IP}:${HOST_BIND##*:}"
+if [[ "$WITH_GATEWAY" == "1" ]]; then
+  echo "  Web browser: ws://${LAN_IP}:${WS_BIND##*:} (or run ./scripts/demo-web.sh for full UI)"
+fi
+echo ""
+echo "Press Ctrl+C to stop."
+wait

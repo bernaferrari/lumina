@@ -1,0 +1,128 @@
+package com.luminaflex.connectivity.relay
+
+import io.ktor.client.HttpClient
+import io.ktor.client.call.body
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import io.ktor.serialization.kotlinx.json.json
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import org.koin.core.annotation.Singleton
+
+interface RelayDeviceRegistry {
+    suspend fun registerDevice(
+        relayUrl: String,
+        name: String,
+        platform: String,
+        deviceId: String? = null,
+    ): RelayDeviceRegistration
+
+    suspend fun connectToDevice(
+        relayUrl: String,
+        deviceId: String,
+        password: String,
+    ): RelayDeviceConnection
+
+    suspend fun listDevices(relayUrl: String): List<RelayDeviceInfo>
+
+    suspend fun heartbeat(
+        relayUrl: String,
+        deviceId: String,
+        token: String,
+    ): Boolean
+}
+
+@Serializable
+data class RelayDeviceRegistration(
+    val deviceId: String,
+    val password: String,
+    val token: String,
+    val name: String,
+)
+
+@Serializable
+data class RelayDeviceConnection(
+    val sessionId: String,
+    val token: String,
+    val relayEndpoint: String,
+)
+
+@Serializable
+data class RelayDeviceInfo(
+    val id: String,
+    val name: String,
+    val platform: String,
+    val lastSeen: Double = 0.0,
+    val online: Boolean = false,
+)
+
+@Serializable
+private data class RelayDeviceListResponse(
+    val devices: List<RelayDeviceInfo> = emptyList(),
+)
+
+@Serializable
+private data class RelayHeartbeatResponse(
+    val ok: Boolean = false,
+)
+
+@Singleton(binds = [RelayDeviceRegistry::class])
+class KtorRelayDeviceRegistry : RelayDeviceRegistry {
+    private val client = HttpClient {
+        install(ContentNegotiation) {
+            json(Json { ignoreUnknownKeys = true })
+        }
+    }
+
+    override suspend fun registerDevice(
+        relayUrl: String,
+        name: String,
+        platform: String,
+        deviceId: String?,
+    ): RelayDeviceRegistration =
+        client.post("$relayUrl/v1/devices/register") {
+            contentType(ContentType.Application.Json)
+            setBody(
+                buildMap {
+                    put("name", name)
+                    put("platform", platform)
+                    deviceId?.let { put("deviceId", it) }
+                },
+            )
+        }.body()
+
+    override suspend fun connectToDevice(
+        relayUrl: String,
+        deviceId: String,
+        password: String,
+    ): RelayDeviceConnection =
+        client.post("$relayUrl/v1/devices/connect") {
+            contentType(ContentType.Application.Json)
+            setBody(mapOf("deviceId" to deviceId, "password" to password))
+        }.body()
+
+    override suspend fun listDevices(relayUrl: String): List<RelayDeviceInfo> {
+        val response: RelayDeviceListResponse = client.get("$relayUrl/v1/devices").body()
+        return response.devices
+    }
+
+    override suspend fun heartbeat(
+        relayUrl: String,
+        deviceId: String,
+        token: String,
+    ): Boolean {
+        val response: RelayHeartbeatResponse = client.post("$relayUrl/v1/devices/heartbeat") {
+            contentType(ContentType.Application.Json)
+            setBody(mapOf("deviceId" to deviceId, "token" to token))
+        }.body()
+        return response.ok
+    }
+}
+
+private val RELAY_DEVICE_ID_REGEX = Regex("^\\d{9}$")
+
+fun isRelayDeviceId(hostId: String): Boolean = RELAY_DEVICE_ID_REGEX.matches(hostId.trim())

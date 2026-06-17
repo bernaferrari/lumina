@@ -1,0 +1,58 @@
+package com.luminaflex.domain.repository
+
+import com.luminaflex.domain.model.LuminaConfig
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import org.koin.core.annotation.Singleton
+
+@Singleton(binds = [ConfigRepository::class])
+class PersistentConfigRepository(
+    private val storage: ConfigStorage,
+) : ConfigRepository {
+    private val config = MutableStateFlow(LuminaConfig())
+    private val loadMutex = Mutex()
+    private var loaded = false
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        prettyPrint = true
+    }
+
+    override fun observeConfig(): Flow<LuminaConfig> = config.asStateFlow()
+
+    override suspend fun getConfig(): LuminaConfig {
+        ensureLoaded()
+        return config.value
+    }
+
+    override suspend fun updateConfig(transform: (LuminaConfig) -> LuminaConfig) {
+        ensureLoaded()
+        val updated = transform(config.value)
+        config.value = updated
+        storage.write(json.encodeToString(updated))
+    }
+
+    override suspend fun loadFromYaml(yaml: String): LuminaConfig {
+        ensureLoaded()
+        return config.value
+    }
+
+    override suspend fun exportToYaml(): String = ""
+
+    private suspend fun ensureLoaded() {
+        loadMutex.withLock {
+            if (loaded) return
+            storage.read()
+                ?.let { raw ->
+                    runCatching { json.decodeFromString<LuminaConfig>(raw) }
+                        .onSuccess { config.value = it }
+                }
+            loaded = true
+        }
+    }
+}

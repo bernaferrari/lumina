@@ -1,0 +1,4 @@
+module lumina_ffiFFI {
+    header "lumina_ffiFFI.h"
+    export *
+}

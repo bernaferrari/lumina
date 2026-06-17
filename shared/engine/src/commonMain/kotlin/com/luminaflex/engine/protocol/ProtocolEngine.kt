@@ -1,0 +1,164 @@
+package com.luminaflex.engine.protocol
+
+import com.luminaflex.domain.model.Capability
+import com.luminaflex.domain.model.NegotiatedSession
+import com.luminaflex.domain.model.RemoteDisplay
+import com.luminaflex.domain.model.StreamMetrics
+import com.luminaflex.domain.model.TransportType
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+
+/**
+ * Abstract protocol engine — concrete implementations delegate hot paths to Rust via FFI.
+ * Supports runtime swapping: QUIC+AV1 (native) ↔ VNC/RDP/WebRTC (fallback).
+ */
+interface ProtocolEngine {
+    val transport: TransportType
+    val isConnected: Boolean
+
+    suspend fun connect(session: NegotiatedSession): Result<Unit>
+    suspend fun disconnect(): Result<Unit>
+
+    /** Incoming decoded video frames (RGBA or GPU texture handle per platform). */
+    fun observeVideoFrames(): Flow<VideoFrame>
+
+    /** Stream health metrics updated every ~1s. */
+    fun observeMetrics(): Flow<StreamMetrics>
+
+    /** Remote host displays (populated after connect). */
+    fun observeDisplays(): Flow<List<RemoteDisplay>> = emptyFlow()
+
+    /** Clipboard text received from the remote host. */
+    fun observeClipboard(): Flow<String> = emptyFlow()
+
+    /** File transfer progress events. */
+    fun observeFileTransferProgress(): Flow<FileTransferProgress> = emptyFlow()
+
+    /** Remote collaborator cursor positions. */
+    fun observeCollaboratorCursors(): Flow<CollaboratorCursor> = emptyFlow()
+
+    /** Remote collaborator join/leave events. */
+    fun observeCollaboratorParticipants(): Flow<CollaboratorParticipant> = emptyFlow()
+
+    /** Incoming audio frames from the remote host. */
+    fun observeRemoteAudio(): Flow<AudioFrame> = emptyFlow()
+
+    suspend fun selectDisplay(index: Int): Result<Unit> = Result.success(Unit)
+
+    suspend fun sendCollaboratorCursor(
+        participantId: String,
+        name: String,
+        x: Float,
+        y: Float,
+        active: Boolean,
+    ): Result<Unit> = Result.success(Unit)
+
+    suspend fun sendInputEvent(event: InputEvent): Result<Unit>
+    suspend fun sendTextInput(text: String): Result<Unit> = sendInputEvent(InputEvent.Text(text))
+
+    suspend fun sendPasteText(text: String): Result<Unit> = sendInputEvent(InputEvent.PasteText(text))
+    suspend fun sendCurtain(enabled: Boolean): Result<Unit> = Result.success(Unit)
+    suspend fun sendStreamConfig(
+        maxWidth: Int,
+        maxHeight: Int,
+        bitrateKbps: Int,
+        maxFps: Int,
+        colorSpace: String,
+    ): Result<Unit> = Result.success(Unit)
+    suspend fun sendClipboard(data: ClipboardPayload): Result<Unit>
+    suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle>
+
+    suspend fun listRemoteDirectory(path: String = ""): Result<RemoteDirectoryListing> =
+        Result.failure(UnsupportedOperationException("Remote finder unavailable"))
+
+    suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> =
+        Result.failure(UnsupportedOperationException("Remote finder unavailable"))
+
+    suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> =
+        requestFileTransfer(FileTransferRequest(localPath, TransferDirection.UPLOAD))
+
+    suspend fun startAudio(): Result<Unit>
+    suspend fun stopAudio(): Result<Unit>
+    suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit>
+}
+
+interface ProtocolEngineFactory {
+    fun create(transport: TransportType, capabilities: Capability): ProtocolEngine
+    fun supportedTransports(): List<TransportType>
+}
+
+data class VideoFrame(
+    val width: Int,
+    val height: Int,
+    val timestampUs: Long,
+    val data: ByteArray,
+    val stride: Int,
+    val format: PixelFormat = PixelFormat.RGBA,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is VideoFrame) return false
+        return width == other.width && height == other.height && timestampUs == other.timestampUs
+    }
+
+    override fun hashCode(): Int = 31 * width + height + timestampUs.hashCode()
+}
+
+enum class PixelFormat { RGBA, NV12, BGRA }
+
+data class AudioFrame(
+    val samples: ByteArray,
+    val sampleRate: Int,
+    val channels: Int,
+    val timestampUs: Long,
+)
+
+sealed interface InputEvent {
+    data class MouseMove(val x: Int, val y: Int) : InputEvent
+    data class MouseButton(val button: Int, val pressed: Boolean) : InputEvent
+    data class MouseScroll(val deltaX: Int, val deltaY: Int) : InputEvent
+    data class Key(val keyCode: Int, val pressed: Boolean, val modifiers: Int = 0) : InputEvent
+    /** Unicode text typed on the remote host (virtual keyboard / IME). */
+    data class Text(val text: String) : InputEvent
+
+    /**
+     * Paste block onto the remote host (sets host clipboard + Cmd/Ctrl+V).
+     * Preserves newlines — ideal for terminals and multi-line snippets.
+     */
+    data class PasteText(val text: String) : InputEvent
+    data class Touch(val pointerId: Int, val x: Float, val y: Float, val action: TouchAction) : InputEvent
+    data class Stylus(
+        val x: Float,
+        val y: Float,
+        val pressure: Float,
+        val tiltX: Float,
+        val tiltY: Float,
+        val action: TouchAction,
+    ) : InputEvent
+}
+
+enum class TouchAction { DOWN, MOVE, UP, CANCEL }
+
+data class ClipboardPayload(
+    val text: String? = null,
+    val files: List<String> = emptyList(),
+    val imagePng: ByteArray? = null,
+)
+
+data class FileTransferRequest(
+    val path: String,
+    val direction: TransferDirection,
+)
+
+enum class TransferDirection { UPLOAD, DOWNLOAD }
+
+data class FileTransferHandle(
+    val id: String,
+    val totalBytes: Long,
+)
+
+data class FileTransferProgress(
+    val transferId: String,
+    val bytesTransferred: Long,
+    val totalBytes: Long,
+)

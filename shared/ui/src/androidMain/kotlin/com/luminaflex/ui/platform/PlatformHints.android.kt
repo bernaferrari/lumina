@@ -1,0 +1,13 @@
+package com.luminaflex.ui.platform
+
+actual val supportsHostNotificationSetting: Boolean = true
+
+actual val supportsHostMode: Boolean = true
+
+actual val supportsMdnsDiscovery: Boolean = true
+
+actual val prefersSettingsDialog: Boolean = false
+
+actual val supportsPhoneViewportSetting: Boolean = false
+
+actual val interactionLogPlatformId: String = "android"

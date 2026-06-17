@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Install LuminaFlex — Chrome extension</title>
+    <link rel="stylesheet" href="styles/main.css" />
+  </head>
+  <body>
+    <main class="stage">
+      <section class="connect-card">
+        <h1>Install the Chrome extension</h1>
+        <p class="lede">
+          Pin LuminaFlex to your toolbar for one-click remote access — like Chrome Remote Desktop.
+        </p>
+        <ol class="install-steps">
+          <li>From the repo root, run <code>python3 scripts/generate-web-icons.py</code> (once).</li>
+          <li>Open Chrome → <strong>Extensions</strong> → enable <strong>Developer mode</strong>.</li>
+          <li>Click <strong>Load unpacked</strong> and choose <code>app/web/extension</code> in this repo.</li>
+          <li>Pin <strong>LuminaFlex Remote</strong> to the toolbar.</li>
+        </ol>
+        <p class="hint">
+          Prefer no extension? Use <strong>Install app</strong> on the <a href="/">viewer home page</a> to add a PWA shortcut.
+        </p>
+        <a class="btn primary" href="/">Back to viewer</a>
+      </section>
+    </main>
+  </body>
+</html>
