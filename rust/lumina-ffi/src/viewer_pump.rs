@@ -9,13 +9,17 @@ use lumina_decode::VideoDecoder;
 
 use crate::{FrameCallback, LuminaStreamMetrics, LuminaVideoFrame, MetricsCallback};
 
-pub(crate) fn maybe_decrypt_packet(packet: &mut VideoPacket, decryptor: &Decryptor) {
+pub(crate) fn maybe_decrypt_packet(packet: &mut VideoPacket, decryptor: &Decryptor) -> bool {
     if !packet.encrypted {
-        return;
+        return true;
     }
-    if let Ok(plaintext) = decrypt_video_payload(decryptor, &packet.payload) {
-        packet.payload = plaintext;
-        packet.encrypted = false;
+    match decrypt_video_payload(decryptor, &packet.payload) {
+        Ok(plaintext) => {
+            packet.payload = plaintext;
+            packet.encrypted = false;
+            true
+        }
+        Err(_) => false,
     }
 }
 
@@ -48,22 +52,37 @@ pub(crate) fn process_video_packet(
     latency_ms: f64,
 ) {
     if let Some(decryptor) = decryptor {
-        maybe_decrypt_packet(packet, decryptor);
+        if !maybe_decrypt_packet(packet, decryptor) {
+            tracing::debug!("skipping encrypted frame: decrypt failed");
+            return;
+        }
+    } else if packet.encrypted {
+        tracing::debug!("skipping encrypted frame: no session decryptor");
+        return;
     }
+
     state.bytes = state
         .bytes
         .saturating_add(u64::try_from(packet.payload.len()).unwrap_or(u64::MAX));
+
     let Ok(Some(decoded)) = decoder.decode(&packet.payload, packet.timestamp_us) else {
         return;
     };
+
+    let Some(stride) = decoded.width.checked_mul(4) else {
+        tracing::warn!("decoded frame stride overflow for {}x{}", decoded.width, decoded.height);
+        return;
+    };
+
     state.frames += 1;
     frame_callback.on_frame(LuminaVideoFrame {
         width: decoded.width,
         height: decoded.height,
         timestamp_us: decoded.timestamp_us,
         data: decoded.rgba,
-        stride: decoded.width * 4,
+        stride,
     });
+
     if !state.frames.is_multiple_of(15) {
         return;
     }

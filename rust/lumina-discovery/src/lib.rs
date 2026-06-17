@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use lumina_core::error::{LuminaError, Result};
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 pub const SERVICE_TYPE: &str = "_lumina._tcp.local.";
@@ -45,13 +46,13 @@ impl MdnsRegistry {
                 match event {
                     ServiceEvent::ServiceResolved(info) => {
                         if let Some(host) = host_from_service(&info) {
-                            results_clone.lock().expect("results lock").insert(host.id.clone(), host);
+                            results_clone.lock().insert(host.id.clone(), host);
                         }
                     }
                     ServiceEvent::ServiceFound(_, _) => {}
                     ServiceEvent::ServiceRemoved(_, fullname) => {
                         let id = fullname.split('.').next().unwrap_or(&fullname).to_string();
-                        results_clone.lock().expect("results lock").remove(&id);
+                        results_clone.lock().remove(&id);
                     }
                     _ => {}
                 }
@@ -59,12 +60,7 @@ impl MdnsRegistry {
         });
         std::thread::sleep(timeout);
         drop(browse_handle);
-        let hosts = results
-            .lock()
-            .expect("results lock")
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
+        let hosts = results.lock().values().cloned().collect::<Vec<_>>();
         Ok(hosts)
     }
 
@@ -88,12 +84,12 @@ impl MdnsRegistry {
         self.daemon
             .register(info.clone())
             .map_err(|error| LuminaError::Transport(format!("mDNS register: {error}")))?;
-        *self.registered.lock().expect("registered lock") = Some(info);
+        *self.registered.lock() = Some(info);
         Ok(())
     }
 
     pub fn stop_advertising(&self) -> Result<()> {
-        if let Some(info) = self.registered.lock().expect("registered lock").take() {
+        if let Some(info) = self.registered.lock().take() {
             let fullname = info.get_fullname().to_string();
             self.daemon
                 .unregister(&fullname)

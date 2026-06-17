@@ -911,7 +911,11 @@ where
                     Err(_) => break,
                 };
                 if let Some(decryptor) = decryptor.as_ref() {
-                    viewer_pump::maybe_decrypt_packet(&mut packet, decryptor);
+                    if !viewer_pump::maybe_decrypt_packet(&mut packet, decryptor) {
+                        continue;
+                    }
+                } else if packet.encrypted {
+                    continue;
                 }
                 latest.publish(packet);
             }

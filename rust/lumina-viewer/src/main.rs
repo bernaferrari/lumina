@@ -65,7 +65,9 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    let mut decoder = VideoDecoder::new();
+    let mut decoder = VideoDecoder::try_new().map_err(|error| {
+        anyhow::anyhow!("software AV1 decoder unavailable: {error}")
+    })?;
     let started = Instant::now();
     let mut frames = 0u64;
     let mut bytes = 0u64;

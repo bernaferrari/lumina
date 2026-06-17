@@ -51,11 +51,18 @@ class JvmDynamicPluginLoader : PluginLoader {
     }
 
     private fun extractJarBytes(bytes: ByteArray): ByteArray {
+        require(bytes.size <= MAX_PLUGIN_JAR_BYTES) {
+            "Plugin bundle exceeds ${MAX_PLUGIN_JAR_BYTES} byte limit"
+        }
         val separator = bytes.indexOf(0)
         require(separator >= 0 && separator < bytes.lastIndex) {
             "Plugin bundle must be manifest\\0jar-bytes"
         }
-        return bytes.copyOfRange(separator + 1, bytes.size)
+        val jarBytes = bytes.copyOfRange(separator + 1, bytes.size)
+        require(jarBytes.size <= MAX_PLUGIN_JAR_BYTES) {
+            "Plugin JAR exceeds ${MAX_PLUGIN_JAR_BYTES} byte limit"
+        }
+        return jarBytes
     }
 
     private fun writeTempJar(pluginId: String, jarBytes: ByteArray): File {
@@ -72,6 +79,8 @@ class JvmDynamicPluginLoader : PluginLoader {
     )
 
     companion object {
+        private const val MAX_PLUGIN_JAR_BYTES = 32 * 1024 * 1024
+
         private val BLOCKED_ON_DYNAMIC_LOAD = setOf(
             PluginPermission.FILE_ACCESS,
             PluginPermission.NETWORK,

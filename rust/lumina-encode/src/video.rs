@@ -83,11 +83,11 @@ impl VideoEncoder {
         }
 
         let yuv = rgba_to_yuv420_with_matrix(frame, self.config.color_matrix)?;
-        let mut rav1e_frame = self
+        let context = self
             .context
             .as_ref()
-            .expect("encoder initialized")
-            .new_frame();
+            .ok_or_else(|| LuminaError::Codec("encoder not initialized".into()))?;
+        let mut rav1e_frame = context.new_frame();
         copy_yuv_to_frame(&yuv, &mut rav1e_frame)?;
 
         let context = self

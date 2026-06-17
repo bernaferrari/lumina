@@ -33,6 +33,8 @@ use tracing_subscriber::EnvFilter;
 /// Skip encode when fewer than this percent of pixels changed (static IDE/desktop UIs).
 const CHANGE_SKIP_THRESHOLD: f64 = 0.3;
 
+const CAPTURE_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+
 #[derive(Parser, Debug)]
 #[command(name = "lumina-host-agent", about = "LuminaFlex headless host agent")]
 struct Args {
@@ -229,6 +231,22 @@ async fn stream_to_client(
     Ok(())
 }
 
+fn open_capture_pipeline(display_index: usize, fps: u32) -> CapturePipeline {
+    loop {
+        match CapturePipeline::new(CaptureConfig {
+            display_index,
+            target_fps: fps,
+            ..Default::default()
+        }) {
+            Ok(pipeline) => return pipeline,
+            Err(error) => {
+                warn!("screen capture unavailable ({error}); retrying in 1s");
+                thread::sleep(CAPTURE_RETRY_INTERVAL);
+            }
+        }
+    }
+}
+
 fn run_capture_encode_loop(
     display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
@@ -243,12 +261,7 @@ fn run_capture_encode_loop(
     let mut active_bitrate = bitrate_kbps;
     let mut active_fps = fps;
     let mut active_matrix = color_matrix;
-    let mut capture = CapturePipeline::new(CaptureConfig {
-        display_index: active_display,
-        target_fps: active_fps,
-        ..Default::default()
-    })
-    .expect("screen capture backend failed to initialize");
+    let mut capture = open_capture_pipeline(active_display, active_fps);
     let mut encoder = VideoEncoder::new(VideoEncoderConfig {
         max_fps: active_fps,
         target_bitrate_kbps: active_bitrate,
@@ -276,12 +289,7 @@ fn run_capture_encode_loop(
             active_bitrate = bitrate_kbps;
             active_fps = fps;
             active_matrix = color_matrix;
-            capture = CapturePipeline::new(CaptureConfig {
-                display_index: active_display,
-                target_fps: active_fps,
-                ..Default::default()
-            })
-            .expect("screen capture backend failed to reinitialize");
+            capture = open_capture_pipeline(active_display, active_fps);
             encoder = VideoEncoder::new(VideoEncoderConfig {
                 max_fps: active_fps,
                 target_bitrate_kbps: active_bitrate,

@@ -15,19 +15,7 @@ pub struct VideoDecoder {
     rgba_buffer: Vec<u8>,
 }
 
-impl Default for VideoDecoder {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl VideoDecoder {
-    pub fn new() -> Self {
-        Self::try_new().unwrap_or_else(|error| {
-            panic!("software AV1 decode requires dav1d: {error}")
-        })
-    }
-
     pub fn try_new() -> Result<Self> {
         #[cfg(feature = "dav1d")]
         {
