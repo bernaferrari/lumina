@@ -1967,6 +1967,7 @@ dependencies = [
  "rand 0.8.6",
  "ring",
  "serde",
+ "serde_json",
  "thiserror 2.0.18",
  "x25519-dalek",
 ]

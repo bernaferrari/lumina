@@ -86,9 +86,34 @@ impl WebRtcConnection {
     }
 }
 
+fn wire_local_ice_candidates(peer: &Arc<RTCPeerConnection>, client: Client, config: WebRtcConfig) {
+    peer.on_ice_candidate(Box::new(move |candidate| {
+        let client = client.clone();
+        let config = config.clone();
+        Box::pin(async move {
+            let Some(candidate) = candidate else { return };
+            let Ok(init) = candidate.to_json() else { return };
+            let _ = post_signal(
+                &client,
+                &config,
+                SignalEnvelope {
+                    session_id: config.session_id.clone(),
+                    role: "ice".into(),
+                    sdp: None,
+                    candidate: Some(init.candidate),
+                    sdp_mid: init.sdp_mid,
+                    sdp_mline_index: init.sdp_mline_index,
+                },
+            )
+            .await;
+        })
+    }));
+}
+
 async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
     let client = Client::new();
     let peer = build_peer_connection(config.stun_url.as_deref()).await?;
+    wire_local_ice_candidates(&peer, client.clone(), config.clone());
 
     let (video_tx, video_rx) = mpsc::channel(8);
     let (control_in_tx, control_rx) = mpsc::channel(32);
@@ -137,10 +162,11 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
         )
         .await?;
 
-        let answer = wait_for_answer(&client, &config).await?;
+        let answer = wait_for_sdp(&client, &config, "answer", RTCSessionDescription::answer)
+            .await?;
         peer.set_remote_description(answer).await.map_err(transport_err)?;
     } else {
-        let offer = wait_for_offer(&client, &config).await?;
+        let offer = wait_for_sdp(&client, &config, "offer", RTCSessionDescription::offer).await?;
         peer.set_remote_description(offer.clone())
             .await
             .map_err(transport_err)?;
@@ -280,56 +306,49 @@ async fn post_signal(client: &Client, config: &WebRtcConfig, envelope: SignalEnv
     Ok(())
 }
 
-async fn wait_for_answer(client: &Client, config: &WebRtcConfig) -> Result<RTCSessionDescription> {
-    for _ in 0..120 {
-        let endpoint = format!(
-            "{}/v1/webrtc/signal?sessionId={}&role=answer",
-            config.signaling_url.trim_end_matches('/'),
-            config.session_id
-        );
-        let response = client
-            .get(endpoint)
-            .send()
-            .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        if response.status().is_success() {
-            let body: SignalEnvelope = response
-                .json()
-                .await
-                .map_err(|error| LuminaError::Transport(error.to_string()))?;
-            if let Some(sdp) = body.sdp {
-                return RTCSessionDescription::answer(sdp).map_err(transport_err);
-            }
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+async fn poll_signal(
+    client: &Client,
+    config: &WebRtcConfig,
+    role: &str,
+) -> Result<Option<serde_json::Value>> {
+    let endpoint = format!(
+        "{}/v1/webrtc/signal?sessionId={}&role={}",
+        config.signaling_url.trim_end_matches('/'),
+        config.session_id,
+        role
+    );
+    let response = client
+        .get(endpoint)
+        .send()
+        .await
+        .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    if !response.status().is_success() {
+        return Ok(None);
     }
-    Err(LuminaError::Transport("webrtc answer timed out".into()))
+    response
+        .json()
+        .await
+        .map(Some)
+        .map_err(|error| LuminaError::Transport(error.to_string()))
 }
 
-async fn wait_for_offer(client: &Client, config: &WebRtcConfig) -> Result<RTCSessionDescription> {
+async fn wait_for_sdp(
+    client: &Client,
+    config: &WebRtcConfig,
+    role: &str,
+    parse: fn(String) -> std::result::Result<RTCSessionDescription, webrtc::Error>,
+) -> Result<RTCSessionDescription> {
     for _ in 0..120 {
-        let endpoint = format!(
-            "{}/v1/webrtc/signal?sessionId={}&role=offer",
-            config.signaling_url.trim_end_matches('/'),
-            config.session_id
-        );
-        let response = client
-            .get(endpoint)
-            .send()
-            .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        if response.status().is_success() {
-            let body: SignalEnvelope = response
-                .json()
-                .await
+        if let Some(body) = poll_signal(client, config, role).await? {
+            let envelope: SignalEnvelope = serde_json::from_value(body)
                 .map_err(|error| LuminaError::Transport(error.to_string()))?;
-            if let Some(sdp) = body.sdp {
-                return RTCSessionDescription::offer(sdp).map_err(transport_err);
+            if let Some(sdp) = envelope.sdp {
+                return parse(sdp).map_err(transport_err);
             }
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    Err(LuminaError::Transport("webrtc offer timed out".into()))
+    Err(LuminaError::Transport(format!("webrtc {role} timed out")))
 }
 
 async fn collect_remote_ice(
@@ -338,21 +357,7 @@ async fn collect_remote_ice(
     peer: &Arc<RTCPeerConnection>,
 ) -> Result<()> {
     for _ in 0..50 {
-        let endpoint = format!(
-            "{}/v1/webrtc/signal?sessionId={}&role=ice",
-            config.signaling_url.trim_end_matches('/'),
-            config.session_id
-        );
-        let response = client
-            .get(endpoint)
-            .send()
-            .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        if response.status().is_success() {
-            let body: serde_json::Value = response
-                .json()
-                .await
-                .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        if let Some(body) = poll_signal(client, config, "ice").await? {
             if let Some(candidates) = body.get("candidates").and_then(|v| v.as_array()) {
                 for entry in candidates {
                     if let (Some(candidate), mid, index) = (

@@ -14,6 +14,7 @@ mod discovery;
 mod file_channel;
 mod host;
 mod vnc;
+mod viewer_pump;
 #[cfg(feature = "webrtc")]
 mod webrtc_transport;
 
@@ -70,7 +71,7 @@ use lumina_core::file_transfer::{
 use lumina_core::session::{SessionConfig, SessionManager, SessionState};
 #[cfg(feature = "software-decode")]
 use lumina_decode::VideoDecoder;
-use lumina_crypto::{decrypt_video_payload, session_key_from_cert, Decryptor};
+use lumina_crypto::{session_key_from_cert, Decryptor};
 use lumina_transport::quic::{ControlStream, QuicClient, QuicConfig, VideoStream};
 use lumina_transport::tls;
 use parking_lot::Mutex;
@@ -287,16 +288,6 @@ impl Default for EngineState {
             negotiated_caps: CapabilitySet::default(),
             decryptor: None,
         }
-    }
-}
-
-fn maybe_decrypt_packet(packet: &mut lumina_core::protocol::VideoPacket, decryptor: &Decryptor) {
-    if !packet.encrypted {
-        return;
-    }
-    if let Ok(plaintext) = decrypt_video_payload(decryptor, &packet.payload) {
-        packet.payload = plaintext;
-        packet.encrypted = false;
     }
 }
 
@@ -920,7 +911,7 @@ where
                     Err(_) => break,
                 };
                 if let Some(decryptor) = decryptor.as_ref() {
-                    maybe_decrypt_packet(&mut packet, decryptor);
+                    viewer_pump::maybe_decrypt_packet(&mut packet, decryptor);
                 }
                 latest.publish(packet);
             }
@@ -1019,9 +1010,7 @@ pub fn start_frame_pump(callback: Box<dyn FrameCallback>) {
             tracing::error!("failed to create software AV1 decoder");
             return;
         };
-        let started = Instant::now();
-        let mut frames = 0u64;
-        let mut bytes = 0u64;
+        let mut pump_state = viewer_pump::DecodePumpState::new();
 
         runtime.block_on(async move {
             loop {
@@ -1029,35 +1018,15 @@ pub fn start_frame_pump(callback: Box<dyn FrameCallback>) {
                     Ok(packet) => packet,
                     Err(_) => break,
                 };
-                if let Some(decryptor) = decryptor.as_ref() {
-                    maybe_decrypt_packet(&mut packet, decryptor);
-                }
-                bytes = bytes.saturating_add(u64::try_from(packet.payload.len()).unwrap_or(u64::MAX));
-                if let Ok(Some(decoded)) = decoder.decode(&packet.payload, packet.timestamp_us) {
-                    frames += 1;
-                    callback.on_frame(LuminaVideoFrame {
-                        width: decoded.width,
-                        height: decoded.height,
-                        timestamp_us: decoded.timestamp_us,
-                        data: decoded.rgba,
-                        stride: decoded.width * 4,
-                    });
-
-                    if frames.is_multiple_of(15) {
-                        if let Some(metrics_callback) = metrics_callback.clone() {
-                            let elapsed_secs = started.elapsed().as_secs_f64().max(0.001);
-                            let fps = f64::from(frames as u32) / elapsed_secs;
-                            let bitrate_kbps = (f64::from(bytes as u32) * 8.0) / elapsed_secs / 1000.0;
-                            metrics_callback.on_metrics(LuminaStreamMetrics {
-                                latency_ms,
-                                fps,
-                                bitrate_kbps,
-                                packet_loss: 0.0,
-                                jitter_ms: 1.0,
-                            });
-                        }
-                    }
-                }
+                viewer_pump::process_video_packet(
+                    &mut packet,
+                    decryptor.as_ref(),
+                    &mut decoder,
+                    &callback,
+                    metrics_callback.as_ref(),
+                    &mut pump_state,
+                    latency_ms,
+                );
             }
         });
     });

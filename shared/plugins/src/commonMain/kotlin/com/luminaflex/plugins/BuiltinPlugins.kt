@@ -80,12 +80,7 @@ class SessionPluginCoordinator(
 
     suspend fun ensureBuiltins() {
         BuiltinPluginCatalog.all.forEach { metadata ->
-            val manifest = kotlinx.serialization.json.Json.encodeToString(
-                PluginMetadata.serializer(),
-                metadata,
-            )
-            val bundle = "$manifest\u0000".encodeToByteArray()
-            registry.install(metadata.id, bundle).onSuccess {
+            registry.registerBuiltin(metadata).onSuccess {
                 registry.enable(metadata.id)
             }
         }

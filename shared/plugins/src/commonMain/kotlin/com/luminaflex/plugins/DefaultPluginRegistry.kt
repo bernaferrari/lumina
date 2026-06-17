@@ -9,6 +9,7 @@ import org.koin.core.annotation.Singleton
 @Singleton(binds = [PluginRegistry::class])
 class DefaultPluginRegistry(
     private val loader: PluginLoader,
+    private val builtins: BuiltinPluginLoader,
 ) : PluginRegistry {
 
     private val installed = mutableMapOf<String, PluginMetadata>()
@@ -18,9 +19,16 @@ class DefaultPluginRegistry(
     override fun observePlugins(): Flow<List<PluginMetadata>> = _plugins.asStateFlow()
 
     override suspend fun install(id: String, source: ByteArray): Result<PluginMetadata> = runCatching {
-        val metadata = parseManifest(source)
+        val metadata = parsePluginManifest(source)
         installed[id] = metadata
         loader.load(metadata, source)
+        emit()
+        metadata
+    }
+
+    override suspend fun registerBuiltin(metadata: PluginMetadata): Result<PluginMetadata> = runCatching {
+        installed[metadata.id] = metadata
+        builtins.load(metadata, byteArrayOf())
         emit()
         metadata
     }
@@ -47,11 +55,6 @@ class DefaultPluginRegistry(
         _plugins.value = installed.values.filter { enabled.contains(it.id) }.toList()
     }
 
-    private fun parseManifest(source: ByteArray): PluginMetadata {
-        // Manifest is JSON header prepended to plugin bundle
-        val json = source.decodeToString().substringBefore('\u0000')
-        return kotlinx.serialization.json.Json.decodeFromString(PluginMetadata.serializer(), json)
-    }
 }
 
 @Singleton

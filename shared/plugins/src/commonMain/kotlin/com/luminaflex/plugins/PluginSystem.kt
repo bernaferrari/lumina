@@ -27,7 +27,9 @@ data class PluginMetadata(
 @Serializable
 enum class PluginRuntime {
     KOTLIN_SCRIPT,
+    /** Reserved — no loader yet. */
     WASM,
+    /** Reserved — no loader yet. */
     RUST_DYLIB,
     NATIVE,
 }
@@ -81,6 +83,7 @@ interface PluginLoader {
 
 interface PluginRegistry {
     suspend fun install(id: String, source: ByteArray): Result<PluginMetadata>
+    suspend fun registerBuiltin(metadata: PluginMetadata): Result<PluginMetadata>
     suspend fun uninstall(id: String): Result<Unit>
     suspend fun enable(id: String): Result<Unit>
     suspend fun disable(id: String): Result<Unit>

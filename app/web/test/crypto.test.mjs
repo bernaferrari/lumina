@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createCipheriv, createDecipheriv, webcrypto } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 import {
   certDerFromBase64,
   decryptVideoPayload,
@@ -7,11 +10,12 @@ import {
   sessionKeyFromCert,
 } from "../src/crypto.js";
 
-const TEST_CERT_B64 = btoa("LuminaFlex-test-host-cert");
-const EXPECTED_SESSION_KEY = Uint8Array.from([
-  0x7b, 0x71, 0xf4, 0xca, 0x28, 0x57, 0xd7, 0x02, 0xfd, 0x33, 0xa9, 0xec, 0xcd, 0xb8, 0x48, 0x0d,
-  0x3a, 0xb7, 0x02, 0x3a, 0xe6, 0x71, 0xa7, 0x63, 0xdd, 0xc2, 0x21, 0x41, 0x24, 0x9b, 0x0e, 0x7c,
-]);
+const vectors = JSON.parse(
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../shared/test-vectors/e2ee.json"), "utf8"),
+);
+
+const TEST_CERT_B64 = Buffer.from(vectors.cert_der).toString("base64");
+const EXPECTED_SESSION_KEY = Uint8Array.from(vectors.expected_session_key);
 
 async function subtleSupportsChaCha() {
   try {
@@ -63,17 +67,17 @@ async function encryptLikeRustWeb(sessionKey, plaintext) {
 const sessionKey = await sessionKeyFromCert(certDerFromBase64(TEST_CERT_B64));
 assert.deepEqual(sessionKey, EXPECTED_SESSION_KEY);
 
-const plaintext = new TextEncoder().encode("av1-frame-payload");
+const plaintext = new TextEncoder().encode(vectors.plaintext);
 
 if (await subtleSupportsChaCha()) {
   const blob = await encryptLikeRustWeb(sessionKey, plaintext);
   const cryptoKey = await importSessionKey(sessionKey);
   const plain = await decryptVideoPayload(cryptoKey, blob.buffer);
-  assert.equal(new TextDecoder().decode(plain), "av1-frame-payload");
+  assert.equal(new TextDecoder().decode(plain), vectors.plaintext);
   console.log("crypto.test.mjs ok (WebCrypto roundtrip)");
 } else {
   const blob = encryptLikeRustNode(sessionKey, plaintext);
   const decoded = decryptLikeRustNode(sessionKey, blob);
-  assert.equal(decoded.toString(), "av1-frame-payload");
+  assert.equal(decoded.toString(), vectors.plaintext);
   console.log("crypto.test.mjs ok (session key + OpenSSL roundtrip)");
 }

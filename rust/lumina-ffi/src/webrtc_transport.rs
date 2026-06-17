@@ -3,18 +3,17 @@ use std::thread;
 
 use lumina_core::control::ControlMessage;
 use lumina_core::protocol::VideoPacket;
-use lumina_crypto::{decrypt_video_payload, session_key_from_cert, Decryptor};
+use lumina_crypto::{session_key_from_cert, Decryptor};
 use lumina_transport::tls;
 use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection};
 use parking_lot::Mutex;
 use tokio::runtime::Runtime;
 
-use std::time::Instant;
-
 #[cfg(feature = "software-decode")]
 use lumina_decode::VideoDecoder;
 
-use crate::{FrameCallback, LuminaFfiError, LuminaStreamMetrics, LuminaVideoFrame, MetricsCallback};
+use crate::viewer_pump;
+use crate::{FrameCallback, LuminaFfiError, MetricsCallback};
 
 struct WebRtcEngineState {
     connection: Option<Arc<WebRtcConnection>>,
@@ -124,9 +123,7 @@ pub fn webrtc_start_frame_pump(
             tracing::error!("failed to create webrtc software decoder");
             return;
         };
-        let started = Instant::now();
-        let mut frames = 0u64;
-        let mut bytes = 0u64;
+        let mut pump_state = viewer_pump::DecodePumpState::new();
         runtime.block_on(async move {
             loop {
                 let encoded = match connection.recv_video().await {
@@ -137,41 +134,15 @@ pub fn webrtc_start_frame_pump(
                     Ok(packet) => packet,
                     Err(_) => continue,
                 };
-                if packet.encrypted {
-                    if let Some(decryptor) = decryptor.as_ref() {
-                        match decrypt_video_payload(decryptor, &packet.payload) {
-                            Ok(plain) => {
-                                packet.payload = plain;
-                                packet.encrypted = false;
-                            }
-                            Err(_) => continue,
-                        }
-                    } else {
-                        continue;
-                    }
-                }
-                bytes = bytes.saturating_add(u64::try_from(packet.payload.len()).unwrap_or(u64::MAX));
-                let Ok(Some(decoded)) = decoder.decode(&packet.payload, packet.timestamp_us) else {
-                    continue;
-                };
-                frames += 1;
-                frame_callback.on_frame(LuminaVideoFrame {
-                    width: decoded.width,
-                    height: decoded.height,
-                    timestamp_us: decoded.timestamp_us,
-                    data: decoded.rgba,
-                    stride: decoded.width * 4,
-                });
-                if frames.is_multiple_of(15) {
-                        let elapsed = started.elapsed().as_secs_f64().max(0.001);
-                        metrics_callback.on_metrics(LuminaStreamMetrics {
-                            latency_ms: 0.0,
-                            fps: frames as f64 / elapsed,
-                            bitrate_kbps: bytes as f64 * 8.0 / elapsed / 1000.0,
-                            packet_loss: 0.0,
-                            jitter_ms: 1.0,
-                        });
-                }
+                viewer_pump::process_video_packet(
+                    &mut packet,
+                    decryptor.as_ref(),
+                    &mut decoder,
+                    &frame_callback,
+                    Some(&metrics_callback),
+                    &mut pump_state,
+                    0.0,
+                );
             }
         });
     });
