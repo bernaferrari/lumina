@@ -20,7 +20,7 @@ object CertTrustPolicy {
         trustedFingerprints: Map<String, String>,
     ) {
         if (!fingerprintMatches(hostId, observedFingerprint, trustedFingerprints)) {
-            throw SecurityException("Certificate fingerprint mismatch for $hostId")
+            throw CertTrustException("Certificate fingerprint mismatch for $hostId")
         }
     }
 }

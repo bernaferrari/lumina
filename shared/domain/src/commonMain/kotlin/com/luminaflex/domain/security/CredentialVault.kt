@@ -53,5 +53,5 @@ class CredentialVault(
         Base64.encode(value.encodeToByteArray())
 
     private fun deobfuscate(value: String): String? =
-        runCatching { String(Base64.decode(value)) }.getOrNull()
+        runCatching { Base64.decode(value).decodeToString() }.getOrNull()
 }

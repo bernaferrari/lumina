@@ -6,7 +6,7 @@ import com.luminaflex.domain.db.LuminaDatabase
 import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.RemoteHost
-import kotlinx.coroutines.Dispatchers
+import com.luminaflex.domain.platform.luminaDbDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -25,19 +25,19 @@ class SqlDelightHostRepository(
     }
 
     override fun observeHosts(): Flow<List<RemoteHost>> = combine(
-        database.hostsQueries.selectAll().asFlow().mapToList(Dispatchers.IO),
+        database.hostsQueries.selectAll().asFlow().mapToList(luminaDbDispatcher),
         discovered,
     ) { rows, live ->
         val saved = rows.map(::rowToHost)
         mergeHosts(saved, live)
     }
 
-    override suspend fun getHost(id: String): RemoteHost? = withContext(Dispatchers.IO) {
+    override suspend fun getHost(id: String): RemoteHost? = withContext(luminaDbDispatcher) {
         database.hostsQueries.selectById(id).executeAsOneOrNull()?.let(::rowToHost)
     }
 
     override suspend fun upsertHost(host: RemoteHost) {
-        withContext(Dispatchers.IO) {
+        withContext(luminaDbDispatcher) {
             database.hostsQueries.upsert(
                 id = host.id,
                 display_name = host.displayName,
@@ -50,7 +50,7 @@ class SqlDelightHostRepository(
     }
 
     override suspend fun removeHost(id: String) {
-        withContext(Dispatchers.IO) {
+        withContext(luminaDbDispatcher) {
             database.hostsQueries.deleteById(id)
         }
     }

@@ -22,15 +22,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.repository.ConfigRepository
-import kotlinx.coroutines.flow.map
 import org.koin.compose.koinInject
 
 @Composable
 actual fun HostModeButton(modifier: Modifier) {
     val configRepository: ConfigRepository = koinInject()
-    val streaming by configRepository.observeConfig()
-        .map { it.streaming }
-        .collectAsState(initial = com.luminaflex.domain.model.LuminaConfig().streaming)
+    val appConfig by configRepository.observeConfig().collectAsState(
+        initial = com.luminaflex.domain.model.LuminaConfig(),
+    )
+    val streaming = appConfig.streaming
     val profile = StreamQualityProfiles.resolve(streaming)
     val running by DesktopHostLauncher.isRunning.collectAsState()
     var showOnboarding by remember { mutableStateOf(false) }
@@ -39,6 +39,9 @@ actual fun HostModeButton(modifier: Modifier) {
         visible = showOnboarding,
         onDismiss = { showOnboarding = false },
         onStartSharing = { DesktopHostLauncher.startFromSettings(streaming) },
+        relayUrl = appConfig.connectivity.relayUrl,
+        relayDeviceId = appConfig.connectivity.relayDeviceId,
+        relayDevicePassword = appConfig.connectivity.relayDevicePassword,
     )
 
     Column(

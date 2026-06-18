@@ -176,8 +176,14 @@ import Foundation
         LuminaFfi.hostCurtainEnabled()
     }
 
-    @objc public func hostStreamConfig() -> HostStreamConfig {
-        LuminaFfi.hostStreamConfig()
+    @objc public func hostStreamConfigDictionary() -> NSDictionary {
+        let config = LuminaFfi.hostStreamConfig()
+        return [
+            "maxWidth": config.maxWidth,
+            "maxHeight": config.maxHeight,
+            "bitrateKbps": config.bitrateKbps,
+            "maxFps": config.maxFps,
+        ] as NSDictionary
     }
 
     @objc public func certFingerprintFromPath(_ certPath: String) throws -> String {
@@ -220,6 +226,35 @@ import Foundation
 
     @objc public func webrtcIsConnected() -> Bool {
         LuminaFfi.webrtcIsConnected()
+    }
+
+    @objc public func webrtcSendInputWithSerialized(_ serialized: String) throws {
+        try LuminaFfi.webrtcSendInput(serialized: serialized)
+    }
+
+    @objc public func startWebrtcFramePump(
+        frameDelegate: LuminaFrameDelegate,
+        metricsDelegate: LuminaMetricsDelegate
+    ) {
+        self.frameDelegate = frameDelegate
+        LuminaFfi.webrtcStartFramePump(
+            frameCallback: BridgeFrameCallback(delegate: frameDelegate),
+            metricsCallback: BridgeMetricsCallback(delegate: metricsDelegate)
+        )
+    }
+
+    @objc public func startWebrtcControlPump(
+        clipboardDelegate: LuminaClipboardDelegate,
+        fileDelegate: LuminaFileTransferDelegate,
+        collabDelegate: LuminaCollabDelegate,
+        audioDelegate: LuminaAudioDelegate
+    ) {
+        LuminaFfi.webrtcStartControlPump(
+            clipboardCallback: BridgeClipboardCallback(delegate: clipboardDelegate),
+            fileCallback: BridgeFileCallback(delegate: fileDelegate),
+            collabCallback: BridgeCollabCallback(delegate: collabDelegate),
+            audioCallback: BridgeAudioCallback(delegate: audioDelegate)
+        )
     }
 
     @objc public func startIosHostWithBindAddr(
@@ -549,6 +584,24 @@ import Foundation
             "name": display.name,
             "primary": display.primary,
         ]
+    }
+}
+
+private final class BridgeFrameCallback: FrameCallback {
+    private let delegate: LuminaFrameDelegate
+
+    init(delegate: LuminaFrameDelegate) {
+        self.delegate = delegate
+    }
+
+    func onFrame(frame: LuminaVideoFrame) {
+        delegate.onFrame(
+            width: frame.width,
+            height: frame.height,
+            timestampUs: frame.timestampUs,
+            rgba: frame.data,
+            stride: frame.stride
+        )
     }
 }
 

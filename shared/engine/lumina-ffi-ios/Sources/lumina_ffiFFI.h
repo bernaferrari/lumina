@@ -419,6 +419,11 @@ void uniffi_lumina_ffi_fn_init_callback_vtable_luminavncclipboardcallback(Uniffi
 void uniffi_lumina_ffi_fn_init_callback_vtable_metricscallback(UniffiVTableCallbackInterfaceMetricsCallback* _Nonnull vtable
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_CERT_FINGERPRINT_FROM_PATH
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_CERT_FINGERPRINT_FROM_PATH
+RustBuffer uniffi_lumina_ffi_fn_func_cert_fingerprint_from_path(RustBuffer cert_path, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_CONNECT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_CONNECT
 void uniffi_lumina_ffi_fn_func_connect(RustCallStatus *_Nonnull out_status
@@ -617,6 +622,48 @@ void uniffi_lumina_ffi_fn_func_vnc_disconnect(RustCallStatus *_Nonnull out_statu
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_CLOSE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_CLOSE
+void uniffi_lumina_ffi_fn_func_vnc_file_channel_close(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_IS_OPEN
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_IS_OPEN
+int8_t uniffi_lumina_ffi_fn_func_vnc_file_channel_is_open(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_OPEN
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_OPEN
+void uniffi_lumina_ffi_fn_func_vnc_file_channel_open(RustBuffer host_addr, RustBuffer cert_path, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_REQUEST_DOWNLOAD
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_REQUEST_DOWNLOAD
+RustBuffer uniffi_lumina_ffi_fn_func_vnc_file_channel_request_download(RustBuffer path, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_SET_INCOMING_DIRECTORY
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_SET_INCOMING_DIRECTORY
+void uniffi_lumina_ffi_fn_func_vnc_file_channel_set_incoming_directory(RustBuffer path, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_START_PROGRESS_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_START_PROGRESS_PUMP
+void uniffi_lumina_ffi_fn_func_vnc_file_channel_start_progress_pump(uint64_t callback, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_START_TRANSFER
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_START_TRANSFER
+RustBuffer uniffi_lumina_ffi_fn_func_vnc_file_channel_start_transfer(RustBuffer path, RustBuffer direction, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_START_TRANSFER_TO
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_START_TRANSFER_TO
+RustBuffer uniffi_lumina_ffi_fn_func_vnc_file_channel_start_transfer_to(RustBuffer path, RustBuffer direction, RustBuffer remote_path, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_HEIGHT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_HEIGHT
 uint32_t uniffi_lumina_ffi_fn_func_vnc_height(RustCallStatus *_Nonnull out_status
@@ -653,6 +700,43 @@ void uniffi_lumina_ffi_fn_func_vnc_send_pointer(uint16_t x, uint16_t y, uint8_t 
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_WIDTH
 uint32_t uniffi_lumina_ffi_fn_func_vnc_width(RustCallStatus *_Nonnull out_status
     
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_CONNECT_HOST
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_CONNECT_HOST
+void uniffi_lumina_ffi_fn_func_webrtc_connect_host(RustBuffer signaling_url, RustBuffer session_id, RustBuffer session_token, RustBuffer stun_url, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_CONNECT_VIEWER
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_CONNECT_VIEWER
+void uniffi_lumina_ffi_fn_func_webrtc_connect_viewer(RustBuffer signaling_url, RustBuffer session_id, RustBuffer session_token, RustBuffer cert_path, RustBuffer stun_url, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_DISCONNECT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_DISCONNECT
+void uniffi_lumina_ffi_fn_func_webrtc_disconnect(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_IS_CONNECTED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_IS_CONNECTED
+int8_t uniffi_lumina_ffi_fn_func_webrtc_is_connected(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_SEND_INPUT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_SEND_INPUT
+void uniffi_lumina_ffi_fn_func_webrtc_send_input(RustBuffer serialized, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_START_CONTROL_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_START_CONTROL_PUMP
+void uniffi_lumina_ffi_fn_func_webrtc_start_control_pump(uint64_t clipboard_callback, uint64_t file_callback, uint64_t collab_callback, uint64_t audio_callback, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_START_FRAME_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_START_FRAME_PUMP
+void uniffi_lumina_ffi_fn_func_webrtc_start_frame_pump(uint64_t frame_callback, uint64_t metrics_callback, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_LUMINA_FFI_RUSTBUFFER_ALLOC
@@ -935,6 +1019,12 @@ void ffi_lumina_ffi_rust_future_free_void(uint64_t handle
 void ffi_lumina_ffi_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_CERT_FINGERPRINT_FROM_PATH
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_CERT_FINGERPRINT_FROM_PATH
+uint16_t uniffi_lumina_ffi_checksum_func_cert_fingerprint_from_path(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_CONNECT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_CONNECT
 uint16_t uniffi_lumina_ffi_checksum_func_connect(void
@@ -1157,6 +1247,54 @@ uint16_t uniffi_lumina_ffi_checksum_func_vnc_disconnect(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_FILE_CHANNEL_CLOSE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_FILE_CHANNEL_CLOSE
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_file_channel_close(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_FILE_CHANNEL_IS_OPEN
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_FILE_CHANNEL_IS_OPEN
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_file_channel_is_open(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_FILE_CHANNEL_OPEN
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_FILE_CHANNEL_OPEN
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_file_channel_open(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_FILE_CHANNEL_REQUEST_DOWNLOAD
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_FILE_CHANNEL_REQUEST_DOWNLOAD
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_file_channel_request_download(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_FILE_CHANNEL_SET_INCOMING_DIRECTORY
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_FILE_CHANNEL_SET_INCOMING_DIRECTORY
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_file_channel_set_incoming_directory(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_FILE_CHANNEL_START_PROGRESS_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_FILE_CHANNEL_START_PROGRESS_PUMP
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_file_channel_start_progress_pump(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_FILE_CHANNEL_START_TRANSFER
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_FILE_CHANNEL_START_TRANSFER
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_file_channel_start_transfer(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_FILE_CHANNEL_START_TRANSFER_TO
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_FILE_CHANNEL_START_TRANSFER_TO
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_file_channel_start_transfer_to(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_HEIGHT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_HEIGHT
 uint16_t uniffi_lumina_ffi_checksum_func_vnc_height(void
@@ -1196,6 +1334,48 @@ uint16_t uniffi_lumina_ffi_checksum_func_vnc_send_pointer(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_WIDTH
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_WIDTH
 uint16_t uniffi_lumina_ffi_checksum_func_vnc_width(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_CONNECT_HOST
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_CONNECT_HOST
+uint16_t uniffi_lumina_ffi_checksum_func_webrtc_connect_host(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_CONNECT_VIEWER
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_CONNECT_VIEWER
+uint16_t uniffi_lumina_ffi_checksum_func_webrtc_connect_viewer(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_DISCONNECT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_DISCONNECT
+uint16_t uniffi_lumina_ffi_checksum_func_webrtc_disconnect(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_IS_CONNECTED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_IS_CONNECTED
+uint16_t uniffi_lumina_ffi_checksum_func_webrtc_is_connected(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_SEND_INPUT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_SEND_INPUT
+uint16_t uniffi_lumina_ffi_checksum_func_webrtc_send_input(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_START_CONTROL_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_START_CONTROL_PUMP
+uint16_t uniffi_lumina_ffi_checksum_func_webrtc_start_control_pump(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_START_FRAME_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_START_FRAME_PUMP
+uint16_t uniffi_lumina_ffi_checksum_func_webrtc_start_frame_pump(void
     
 );
 #endif
