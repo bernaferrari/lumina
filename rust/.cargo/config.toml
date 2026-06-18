@@ -1,0 +1,2 @@
+# Workspace-local cargo settings.
+# Artifact size: see [profile.dev] in Cargo.toml and scripts/prune-rust-target.sh.

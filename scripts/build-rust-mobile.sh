@@ -49,4 +49,7 @@ xcodebuild -create-xcframework \
   -headers "$BINDINGS_DIR" \
   -output "$IOS_DIR/LuminaRustFFI.xcframework"
 
+echo "==> Pruning mobile cross-target artifacts (outputs are in jniLibs/ + xcframework)..."
+"$ROOT/scripts/prune-rust-target.sh" mobile
+
 echo "Done."
