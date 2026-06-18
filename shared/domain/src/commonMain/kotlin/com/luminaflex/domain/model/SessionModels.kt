@@ -100,6 +100,9 @@ data class NegotiatedSession(
     val vncPassword: String? = null,
     val sshTunnel: SshTunnelConfig? = null,
     val useTls: Boolean = false,
+    val rdpUsername: String? = null,
+    val rdpPassword: String? = null,
+    val rdpDomain: String? = null,
 )
 
 @Serializable
@@ -117,6 +120,9 @@ data class ConnectionProfile(
     val vncUsername: String? = null,
     val sshTunnel: SshTunnelConfig? = null,
     val useTls: Boolean = false,
+    val rdpPort: Int = 3389,
+    val rdpUsername: String? = null,
+    val rdpDomain: String? = null,
 )
 
 @Serializable

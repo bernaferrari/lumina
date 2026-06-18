@@ -216,6 +216,32 @@ internal object UniffiBridgeCore {
 
     fun mdnsStopAdvertising() = ffiJvmCall { uniffi.lumina_ffi.mdnsStopAdvertising() }
 
+    fun rdpConnectConfig(config: uniffi.lumina_ffi.LuminaRdpConnectConfig) =
+        ffiJvmCall { uniffi.lumina_ffi.rdpConnectConfig(config) }
+
+    fun rdpDisconnect() {
+        uniffi.lumina_ffi.rdpDisconnect()
+    }
+
+    fun rdpWidth(): Int = ffiJvmCall { uniffi.lumina_ffi.rdpWidth().toInt() }
+
+    fun rdpHeight(): Int = ffiJvmCall { uniffi.lumina_ffi.rdpHeight().toInt() }
+
+    fun rdpDesktopName(): String = ffiJvmCall { uniffi.lumina_ffi.rdpDesktopName() }
+
+    fun rdpRequestFrame() = ffiJvmCall { uniffi.lumina_ffi.rdpRequestFrame() }
+
+    fun rdpPoll(): VideoFrame? =
+        ffiJvmCall { uniffi.lumina_ffi.rdpPoll()?.let(::toVideoFrame) }
+
+    fun rdpSendPointer(x: Int, y: Int, buttonMask: Int) =
+        ffiJvmCall {
+            uniffi.lumina_ffi.rdpSendPointer(x.toUShort(), y.toUShort(), buttonMask.toUByte())
+        }
+
+    fun rdpSendKey(keyCode: Int, pressed: Boolean) =
+        ffiJvmCall { uniffi.lumina_ffi.rdpSendKey(keyCode.toUInt(), pressed) }
+
     fun vncConnect(endpoint: String, password: String?) =
         ffiJvmCall { uniffi.lumina_ffi.vncConnect(endpoint, password) }
 

@@ -159,5 +159,22 @@ object StreamQualityProfiles {
 
     fun vncHostCapability(): Capability = vncClientCapability()
 
+    fun rdpClientCapability(): Capability = Capability(
+        transport = TransportType.RDP,
+        videoCodec = VideoCodec.H264,
+        bidirectionalAudio = false,
+        bidirectionalVideo = false,
+        fileTransfer = false,
+        clipboardFiles = false,
+        collaboration = false,
+        recording = false,
+        maxFps = 60,
+        maxResolution = Resolution.UHD_4K,
+        targetBitrateKbps = 0,
+        e2ee = false,
+    )
+
+    fun rdpHostCapability(): Capability = rdpClientCapability()
+
     val allPresets: List<StreamQualityPreset> = StreamQualityPreset.entries
 }

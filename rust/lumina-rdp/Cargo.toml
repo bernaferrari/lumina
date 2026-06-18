@@ -1,0 +1,21 @@
+[package]
+name = "lumina-rdp"
+description = "Cross-platform RDP client (IronRDP)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lumina-core = { path = "../lumina-core" }
+anyhow = { workspace = true }
+ironrdp = { version = "0.16", features = ["connector", "session", "graphics", "input"] }
+ironrdp-blocking = "0.9"
+ironrdp-graphics = "0.8"
+x509-cert = { version = "0.2", default-features = false, features = ["std"] }
+sspi = { version = "0.21", features = ["network_client"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio-rustls = "0.26"
+rustls = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+image = { workspace = true }

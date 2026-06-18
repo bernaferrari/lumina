@@ -100,4 +100,24 @@ actual object PlatformRust {
 
     actual fun vncSftpUpload(localPath: String, remotePath: String): Long =
         IosPlatformRustBridge.vncSftpUpload(localPath, remotePath)
+
+    actual fun rdpConnectConfig(options: RdpConnectOptions) {
+        error("RDP requires rebuilding the iOS Rust xcframework with lumina-rdp")
+    }
+
+    actual fun rdpDisconnect() = Unit
+
+    actual fun rdpWidth(): Int = 0
+
+    actual fun rdpHeight(): Int = 0
+
+    actual fun rdpDesktopName(): String = ""
+
+    actual fun rdpRequestFrame() = Unit
+
+    actual fun rdpPoll(): VideoFrame? = null
+
+    actual fun rdpSendPointer(x: Int, y: Int, buttonMask: Int) = Unit
+
+    actual fun rdpSendKey(keyCode: Int, pressed: Boolean) = Unit
 }

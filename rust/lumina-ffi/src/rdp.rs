@@ -1,0 +1,134 @@
+use std::sync::Mutex;
+
+use lumina_rdp::{RdpClient, RdpConnectOptions};
+
+use crate::{LuminaFfiError, LuminaVideoFrame};
+
+struct RdpSessionState {
+    client: RdpClient,
+    width: u16,
+    height: u16,
+    desktop_name: String,
+}
+
+static RDP: Mutex<Option<RdpSessionState>> = Mutex::new(None);
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaRdpConnectConfig {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub password: String,
+    pub domain: Option<String>,
+    pub width: u16,
+    pub height: u16,
+}
+
+#[uniffi::export]
+pub fn rdp_connect_config(config: LuminaRdpConnectConfig) -> Result<(), LuminaFfiError> {
+    let options = RdpConnectOptions {
+        host: config.host.clone(),
+        port: config.port,
+        username: config.username,
+        password: config.password,
+        domain: config.domain,
+        width: config.width.max(800),
+        height: config.height.max(600),
+    };
+    let client = RdpClient::connect(&options).map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let state = RdpSessionState {
+        width: client.width(),
+        height: client.height(),
+        desktop_name: client.desktop_name().to_string(),
+        client,
+    };
+    *RDP.lock().map_err(|_| LuminaFfiError::Transport)? = Some(state);
+    Ok(())
+}
+
+#[uniffi::export]
+pub fn rdp_disconnect() {
+    if let Ok(mut guard) = RDP.lock() {
+        *guard = None;
+    }
+}
+
+#[uniffi::export]
+pub fn rdp_width() -> Result<u32, LuminaFfiError> {
+    with_rdp(|state| Ok(state.width as u32))
+}
+
+#[uniffi::export]
+pub fn rdp_height() -> Result<u32, LuminaFfiError> {
+    with_rdp(|state| Ok(state.height as u32))
+}
+
+#[uniffi::export]
+pub fn rdp_desktop_name() -> Result<String, LuminaFfiError> {
+    with_rdp(|state| Ok(state.desktop_name.clone()))
+}
+
+#[uniffi::export]
+pub fn rdp_request_frame() -> Result<(), LuminaFfiError> {
+    with_rdp_mut(|state| {
+        state
+            .client
+            .poll_updates()
+            .map_err(|_| LuminaFfiError::Transport)?;
+        state.width = state.client.width();
+        state.height = state.client.height();
+        Ok(())
+    })
+}
+
+#[uniffi::export]
+pub fn rdp_poll() -> Result<Option<LuminaVideoFrame>, LuminaFfiError> {
+    let mut guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let state = guard.as_mut().ok_or(LuminaFfiError::NotInitialized)?;
+    let updated = state.client.poll_updates().map_err(|_| LuminaFfiError::Transport)?;
+    if !updated {
+        return Ok(None);
+    }
+    state.width = state.client.width();
+    state.height = state.client.height();
+    let rgba = state.client.copy_framebuffer_rgba();
+    Ok(Some(LuminaVideoFrame {
+        width: state.width as u32,
+        height: state.height as u32,
+        timestamp_us: 0,
+        data: rgba,
+        stride: (state.width as u32) * 4,
+    }))
+}
+
+#[uniffi::export]
+pub fn rdp_send_pointer(x: u16, y: u16, button_mask: u8) -> Result<(), LuminaFfiError> {
+    with_rdp_mut(|state| {
+        state
+            .client
+            .send_pointer_event(x, y, button_mask)
+            .map_err(|_| LuminaFfiError::Transport)
+    })
+}
+
+#[uniffi::export]
+pub fn rdp_send_key(key_code: u32, pressed: bool) -> Result<(), LuminaFfiError> {
+    with_rdp_mut(|state| {
+        state
+            .client
+            .send_key_event(key_code, pressed)
+            .map_err(|_| LuminaFfiError::Transport)
+    })
+}
+
+fn with_rdp<T>(f: impl FnOnce(&RdpSessionState) -> Result<T, LuminaFfiError>) -> Result<T, LuminaFfiError> {
+    let guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let state = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
+    f(state)
+}
+
+fn with_rdp_mut<T>(f: impl FnOnce(&mut RdpSessionState) -> Result<T, LuminaFfiError>) -> Result<T, LuminaFfiError> {
+    let mut guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let state = guard.as_mut().ok_or(LuminaFfiError::NotInitialized)?;
+    f(state)
+}

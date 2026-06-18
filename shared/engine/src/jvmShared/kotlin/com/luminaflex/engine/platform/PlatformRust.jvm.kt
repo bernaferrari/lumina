@@ -119,4 +119,42 @@ actual object PlatformRust {
 
     actual fun vncSftpUpload(localPath: String, remotePath: String): Long =
         UniffiBridgeCore.vncSftpUpload(localPath, remotePath)
+
+    actual fun rdpConnectConfig(options: RdpConnectOptions) {
+        UniffiBridgeCore.rdpConnectConfig(
+            uniffi.lumina_ffi.LuminaRdpConnectConfig(
+                host = options.host,
+                port = options.port.toUShort(),
+                username = options.username,
+                password = options.password,
+                domain = options.domain,
+                width = options.width.toUShort(),
+                height = options.height.toUShort(),
+            ),
+        )
+    }
+
+    actual fun rdpDisconnect() {
+        UniffiBridgeCore.rdpDisconnect()
+    }
+
+    actual fun rdpWidth(): Int = UniffiBridgeCore.rdpWidth()
+
+    actual fun rdpHeight(): Int = UniffiBridgeCore.rdpHeight()
+
+    actual fun rdpDesktopName(): String = UniffiBridgeCore.rdpDesktopName()
+
+    actual fun rdpRequestFrame() {
+        UniffiBridgeCore.rdpRequestFrame()
+    }
+
+    actual fun rdpPoll(): VideoFrame? = UniffiBridgeCore.rdpPoll()
+
+    actual fun rdpSendPointer(x: Int, y: Int, buttonMask: Int) {
+        UniffiBridgeCore.rdpSendPointer(x, y, buttonMask)
+    }
+
+    actual fun rdpSendKey(keyCode: Int, pressed: Boolean) {
+        UniffiBridgeCore.rdpSendKey(keyCode, pressed)
+    }
 }
