@@ -5,6 +5,9 @@ use lumina_core::error::{LuminaError, Result};
 #[cfg(feature = "vpx")]
 use crate::vpx::VpxDecoder;
 
+#[cfg(feature = "videotoolbox")]
+use crate::videotoolbox::VideoToolboxDecoder;
+
 #[derive(Debug, Clone)]
 pub struct DecodedFrame {
     pub width: u32,
@@ -14,6 +17,8 @@ pub struct DecodedFrame {
 }
 
 enum DecoderBackend {
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    VideoToolbox(VideoToolboxDecoder),
     #[cfg(feature = "dav1d")]
     Av1(dav1d::Decoder),
     #[cfg(feature = "vpx")]
@@ -24,44 +29,15 @@ pub struct VideoDecoder {
     codec: VideoCodec,
     backend: Option<DecoderBackend>,
     rgba_buffer: Vec<u8>,
+    vt_dimensions: Option<(u32, u32)>,
 }
 
 impl VideoDecoder {
     pub fn try_new(codec: VideoCodec) -> Result<Self> {
         let backend = match codec {
-            VideoCodec::Av1 => {
-                #[cfg(feature = "dav1d")]
-                {
-                    let mut settings = dav1d::Settings::default();
-                    let threads = std::thread::available_parallelism()
-                        .map(|count| count.get() as u32)
-                        .unwrap_or(4)
-                        .clamp(2, 8);
-                    settings.set_n_threads(threads);
-                    let decoder = dav1d::Decoder::with_settings(&settings).map_err(|error| {
-                        LuminaError::Codec(format!("dav1d decoder init failed: {error}"))
-                    })?;
-                    Some(DecoderBackend::Av1(decoder))
-                }
-                #[cfg(not(feature = "dav1d"))]
-                {
-                    return Err(LuminaError::Codec(
-                        "AV1 software decode disabled — use platform decoder".into(),
-                    ));
-                }
-            }
-            VideoCodec::Vp8 | VideoCodec::Vp9 => {
-                #[cfg(feature = "vpx")]
-                {
-                    Some(DecoderBackend::Vpx(VpxDecoder::new(codec)?))
-                }
-                #[cfg(not(feature = "vpx"))]
-                {
-                    return Err(LuminaError::Codec(format!(
-                        "{codec:?} software decode disabled — use platform decoder"
-                    )));
-                }
-            }
+            VideoCodec::Av1 => Self::try_av1_backend()?,
+            VideoCodec::Vp9 => Self::try_vp9_backend()?,
+            VideoCodec::Vp8 => Self::try_vp8_backend()?,
             other => {
                 return Err(LuminaError::Codec(format!(
                     "unsupported Lumina video codec: {other:?}"
@@ -73,6 +49,7 @@ impl VideoDecoder {
             codec,
             backend,
             rgba_buffer: Vec::new(),
+            vt_dimensions: None,
         })
     }
 
@@ -80,12 +57,50 @@ impl VideoDecoder {
         self.codec
     }
 
-    pub fn decode(&mut self, payload: &[u8], timestamp_us: u64) -> Result<Option<DecodedFrame>> {
+    pub fn uses_hardware_decode(&self) -> bool {
+        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        {
+            return matches!(self.backend, Some(DecoderBackend::VideoToolbox(_)));
+        }
+        #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+        {
+            false
+        }
+    }
+
+    pub fn decode(
+        &mut self,
+        payload: &[u8],
+        timestamp_us: u64,
+        width: u32,
+        height: u32,
+        keyframe: bool,
+    ) -> Result<Option<DecodedFrame>> {
+        self.ensure_vt_backend(width, height)?;
+
+        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        if let Some(DecoderBackend::VideoToolbox(decoder)) = &mut self.backend {
+            match decoder.decode(payload, timestamp_us, keyframe)? {
+                Some(frame) => return Ok(Some(frame)),
+                None if keyframe => {
+                    tracing::warn!(
+                        "VideoToolbox {:?} decode failed on keyframe; falling back to software",
+                        self.codec
+                    );
+                    self.backend = Self::software_backend_for(self.codec)?;
+                    self.vt_dimensions = None;
+                }
+                None => return Ok(None),
+            }
+        }
+
         let Some(backend) = &mut self.backend else {
             return Err(LuminaError::Codec("decoder not initialized".into()));
         };
 
         match backend {
+            #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+            DecoderBackend::VideoToolbox(_) => Ok(None),
             #[cfg(feature = "dav1d")]
             DecoderBackend::Av1(decoder) => {
                 decode_dav1d(decoder, &mut self.rgba_buffer, payload, timestamp_us)
@@ -93,6 +108,11 @@ impl VideoDecoder {
             #[cfg(feature = "vpx")]
             DecoderBackend::Vpx(decoder) => decoder.decode(payload, timestamp_us, &mut self.rgba_buffer),
         }
+    }
+
+    /// Backward-compatible decode without explicit dimensions (software paths only).
+    pub fn decode_packet(&mut self, payload: &[u8], timestamp_us: u64) -> Result<Option<DecodedFrame>> {
+        self.decode(payload, timestamp_us, 0, 0, true)
     }
 
     pub fn to_captured(&self, decoded: &DecodedFrame) -> CapturedFrame {
@@ -104,6 +124,103 @@ impl VideoDecoder {
             data: decoded.rgba.clone(),
             format: PixelFormat::Rgba,
         }
+    }
+
+    fn ensure_vt_backend(&mut self, width: u32, height: u32) -> Result<()> {
+        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        {
+            let Some(DecoderBackend::VideoToolbox(decoder)) = &mut self.backend else {
+                return Ok(());
+            };
+            if width == 0 || height == 0 {
+                return Ok(());
+            }
+            if self.vt_dimensions == Some((width, height)) {
+                return Ok(());
+            }
+            decoder.ensure_dimensions(width, height)?;
+            self.vt_dimensions = Some((width, height));
+        }
+        #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+        {
+            let _ = (width, height);
+        }
+        Ok(())
+    }
+
+    fn try_av1_backend() -> Result<Option<DecoderBackend>> {
+        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        if VideoToolboxDecoder::available(VideoCodec::Av1) {
+            if let Ok(decoder) = VideoToolboxDecoder::new(VideoCodec::Av1, 0, 0) {
+                return Ok(Some(DecoderBackend::VideoToolbox(decoder)));
+            }
+            tracing::warn!("VideoToolbox AV1 init failed; falling back to dav1d");
+        }
+        Self::try_av1_software_backend()
+    }
+
+    fn try_vp9_backend() -> Result<Option<DecoderBackend>> {
+        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        if VideoToolboxDecoder::available(VideoCodec::Vp9) {
+            if let Ok(decoder) = VideoToolboxDecoder::new(VideoCodec::Vp9, 0, 0) {
+                return Ok(Some(DecoderBackend::VideoToolbox(decoder)));
+            }
+            tracing::warn!("VideoToolbox VP9 init failed; falling back to libvpx");
+        }
+        Self::try_vp9_software_backend()
+    }
+
+    fn try_vp8_backend() -> Result<Option<DecoderBackend>> {
+        #[cfg(feature = "vpx")]
+        {
+            return Ok(Some(DecoderBackend::Vpx(VpxDecoder::new(VideoCodec::Vp8)?)));
+        }
+        #[cfg(not(feature = "vpx"))]
+        Err(LuminaError::Codec(
+            "VP8 software decode disabled — use platform decoder".into(),
+        ))
+    }
+
+    fn software_backend_for(codec: VideoCodec) -> Result<Option<DecoderBackend>> {
+        match codec {
+            VideoCodec::Av1 => Self::try_av1_software_backend(),
+            VideoCodec::Vp9 => Self::try_vp9_software_backend(),
+            VideoCodec::Vp8 => Self::try_vp8_backend(),
+            other => Err(LuminaError::Codec(format!(
+                "unsupported Lumina video codec: {other:?}"
+            ))),
+        }
+    }
+
+    fn try_av1_software_backend() -> Result<Option<DecoderBackend>> {
+        #[cfg(feature = "dav1d")]
+        {
+            let mut settings = dav1d::Settings::default();
+            let threads = std::thread::available_parallelism()
+                .map(|count| count.get() as u32)
+                .unwrap_or(4)
+                .clamp(2, 8);
+            settings.set_n_threads(threads);
+            let decoder = dav1d::Decoder::with_settings(&settings).map_err(|error| {
+                LuminaError::Codec(format!("dav1d decoder init failed: {error}"))
+            })?;
+            return Ok(Some(DecoderBackend::Av1(decoder)));
+        }
+        #[cfg(not(feature = "dav1d"))]
+        Err(LuminaError::Codec(
+            "AV1 software decode disabled — use platform decoder".into(),
+        ))
+    }
+
+    fn try_vp9_software_backend() -> Result<Option<DecoderBackend>> {
+        #[cfg(feature = "vpx")]
+        {
+            return Ok(Some(DecoderBackend::Vpx(VpxDecoder::new(VideoCodec::Vp9)?)));
+        }
+        #[cfg(not(feature = "vpx"))]
+        Err(LuminaError::Codec(
+            "VP9 software decode disabled — use platform decoder".into(),
+        ))
     }
 }
 
@@ -245,5 +362,14 @@ mod tests {
     fn rejects_h264() {
         let decoder = VideoDecoder::try_new(VideoCodec::H264);
         assert!(decoder.is_err());
+    }
+
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    #[test]
+    fn macos_av1_prefers_videotoolbox_when_available() {
+        let decoder = VideoDecoder::try_new(VideoCodec::Av1).expect("decoder");
+        if crate::videotoolbox::VideoToolboxDecoder::available(VideoCodec::Av1) {
+            assert!(decoder.uses_hardware_decode());
+        }
     }
 }

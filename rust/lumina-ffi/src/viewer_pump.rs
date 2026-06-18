@@ -60,7 +60,13 @@ pub(crate) fn process_video_packet(
         return;
     }
 
-    let Ok(Some(decoded)) = decoder.decode(&packet.payload, packet.timestamp_us) else {
+    let Ok(Some(decoded)) = decoder.decode(
+        &packet.payload,
+        packet.timestamp_us,
+        packet.width,
+        packet.height,
+        packet.keyframe,
+    ) else {
         return;
     };
 
