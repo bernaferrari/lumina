@@ -2,6 +2,7 @@ package com.luminaflex.ui.viewmodel
 
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.ConnectivityPath
+import com.luminaflex.domain.model.VncAuthMode
 import com.luminaflex.domain.model.RemoteDisplay
 import com.luminaflex.domain.model.RemotePointerMode
 import com.luminaflex.domain.model.StreamMetrics
@@ -56,12 +57,22 @@ data class SessionUiState(
     val viewportPanX: Float = 0f,
     val viewportPanY: Float = 0f,
     val pendingCertTrust: PendingCertTrust? = null,
+    val isVncSession: Boolean = false,
+    val vncSftpAvailable: Boolean = false,
+    val pendingVncAuth: PendingVncAuth? = null,
 )
 
 data class PendingCertTrust(
     val hostId: String,
     val displayName: String,
     val fingerprint: String,
+)
+
+data class PendingVncAuth(
+    val hostId: String,
+    val displayName: String,
+    val authMode: VncAuthMode,
+    val username: String? = null,
 )
 
 sealed interface SessionSideEffect {

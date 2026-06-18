@@ -63,8 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.luminaflex.connectivity.vnc.connectionProfileForHost
-import com.luminaflex.domain.model.ConnectionProfile
+import com.luminaflex.ui.components.LuminaVncPasswordDialog
 import com.luminaflex.domain.model.HotCornerAction
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.repository.ConfigRepository
@@ -183,6 +182,15 @@ fun SessionScreen(
         onSendSpecialKey = { keyCode -> viewModel.sendRemoteKey(keyCode) },
     )
 
+    LuminaVncPasswordDialog(
+        visible = state.pendingVncAuth != null,
+        displayName = state.pendingVncAuth?.displayName ?: state.hostDisplayName,
+        authMode = state.pendingVncAuth?.authMode ?: com.luminaflex.domain.model.VncAuthMode.AUTO,
+        initialUsername = state.pendingVncAuth?.username,
+        onDismiss = { viewModel.dismissVncAuth() },
+        onSubmit = { password, username -> viewModel.submitVncPassword(password, username) },
+    )
+
     state.pendingCertTrust?.let { pending ->
         AlertDialog(
             onDismissRequest = { viewModel.rejectCertTrust() },
@@ -234,10 +242,7 @@ fun SessionScreen(
     )
 
     LaunchedEffect(hostId) {
-        viewModel.connect(
-            hostId = hostId,
-            profile = connectionProfileForHost(hostId),
-        )
+        viewModel.connect(hostId = hostId)
     }
 
     LaunchedEffect(viewModel) {
@@ -413,6 +418,7 @@ fun SessionScreen(
                         LuminaSessionFloatingToolbar(
                             onDisconnect = { viewModel.disconnect() },
                             onToggleCurtain = { viewModel.toggleCurtainMode() },
+                            curtainSupported = !state.isVncSession,
                             onCycleDisplay = { viewModel.cycleDisplay() },
                             onToggleViewport = { viewModel.toggleViewportPresetBar() },
                             onCycleViewport = { viewModel.cycleViewportPreset() },

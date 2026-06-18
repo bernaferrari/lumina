@@ -1,0 +1,111 @@
+use std::path::Path;
+use std::sync::Mutex;
+
+use lumina_vnc::{SftpClient, SftpEntry};
+
+use crate::vnc::LuminaVncSshConfig;
+use crate::LuminaFfiError;
+
+static SFTP: Mutex<Option<SftpClient>> = Mutex::new(None);
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaSftpEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size_bytes: u64,
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaSftpListing {
+    pub current_path: String,
+    pub parent_path: Option<String>,
+    pub entries: Vec<LuminaSftpEntry>,
+}
+
+#[uniffi::export]
+pub fn vnc_sftp_open(config: crate::vnc::LuminaVncSshConfig) -> Result<(), LuminaFfiError> {
+    let options = lumina_vnc::SshTunnelOptions {
+        host: config.host,
+        port: config.port,
+        username: config.username,
+        password: config.password,
+        private_key_path: config.private_key_path,
+        remote_host: config.remote_host,
+        remote_port: config.remote_port,
+    };
+    let client = SftpClient::connect(&options).map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    *SFTP.lock().map_err(|_| LuminaFfiError::Transport)? = Some(client);
+    Ok(())
+}
+
+#[uniffi::export]
+pub fn vnc_sftp_close() {
+    if let Ok(mut guard) = SFTP.lock() {
+        *guard = None;
+    }
+}
+
+#[uniffi::export]
+pub fn vnc_sftp_is_open() -> bool {
+    SFTP.lock().ok().and_then(|guard| guard.as_ref().map(|_| true)).unwrap_or(false)
+}
+
+#[uniffi::export]
+pub fn vnc_sftp_list(path: String) -> Result<LuminaSftpListing, LuminaFfiError> {
+    let guard = SFTP.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let client = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
+    let current = if path.is_empty() { ".".to_string() } else { path.clone() };
+    let entries = client
+        .list_directory(&current)
+        .map_err(|_| LuminaFfiError::Transport)?
+        .into_iter()
+        .map(to_entry)
+        .collect();
+    let parent_path = parent_of(&current);
+    Ok(LuminaSftpListing {
+        current_path: current,
+        parent_path,
+        entries,
+    })
+}
+
+#[uniffi::export]
+pub fn vnc_sftp_download(remote_path: String, local_path: String) -> Result<u64, LuminaFfiError> {
+    let guard = SFTP.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let client = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
+    client
+        .download(&remote_path, Path::new(&local_path))
+        .map_err(|_| LuminaFfiError::Transport)
+}
+
+#[uniffi::export]
+pub fn vnc_sftp_upload(local_path: String, remote_path: String) -> Result<u64, LuminaFfiError> {
+    let guard = SFTP.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let client = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
+    client
+        .upload(Path::new(&local_path), &remote_path)
+        .map_err(|_| LuminaFfiError::Transport)
+}
+
+fn to_entry(entry: SftpEntry) -> LuminaSftpEntry {
+    LuminaSftpEntry {
+        name: entry.name,
+        path: entry.path,
+        is_dir: entry.is_dir,
+        size_bytes: entry.size_bytes,
+    }
+}
+
+fn parent_of(path: &str) -> Option<String> {
+    if path == "." || path == "/" || path.is_empty() {
+        return None;
+    }
+    let trimmed = path.trim_end_matches('/');
+    let parent = trimmed.rsplit_once('/').map(|(head, _)| head).unwrap_or(".");
+    if parent.is_empty() {
+        Some("/".to_string())
+    } else {
+        Some(parent.to_string())
+    }
+}

@@ -15,6 +15,7 @@ mod discovery;
 mod file_channel;
 mod host;
 mod vnc;
+mod vnc_sftp;
 mod viewer_pump;
 #[cfg(feature = "webrtc")]
 mod webrtc_transport;

@@ -13,11 +13,15 @@ import com.luminaflex.engine.platform.VncConnectOptions
 import com.luminaflex.engine.platform.toRemoteDisplay
 import com.luminaflex.engine.protocol.AudioFrame
 import com.luminaflex.engine.protocol.ClipboardPayload
+import com.luminaflex.engine.platform.resolveIncomingDirectory
 import com.luminaflex.engine.protocol.FileTransferHandle
 import com.luminaflex.engine.protocol.FileTransferProgress
 import com.luminaflex.engine.protocol.FileTransferRequest
 import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.ProtocolEngine
+import com.luminaflex.engine.protocol.RemoteDirectoryListing
+import com.luminaflex.engine.protocol.RemoteFileEntry
+import com.luminaflex.engine.protocol.TransferDirection
 import com.luminaflex.engine.protocol.VideoFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +59,7 @@ class VncProtocolEngine(
     private var pointerY = 0
     private var buttonMask = 0
     private var vncHostAddress: String? = null
+    private var sshTunnel: SshTunnelConfig? = null
     private var reconnectAttempts = 0
     private var lastSession: NegotiatedSession? = null
 
@@ -75,6 +80,7 @@ class VncProtocolEngine(
         val endpoint = parseVncEndpoint(session.hostAddress)
             ?: error("VNC host address missing (expected vnc://host:5900 or host:5900)")
         vncHostAddress = session.hostAddress
+        sshTunnel = session.sshTunnel
         val address = buildRustVncEndpoint(endpoint)
         val password = session.vncPassword ?: endpoint.password
         PlatformRust.vncConnectConfig(
@@ -84,12 +90,17 @@ class VncProtocolEngine(
                 username = session.vncUsername,
                 authMode = session.vncAuthMode.toRust(),
                 sshTunnel = session.sshTunnel?.toRust(),
+                useTls = session.useTls,
             ),
         )
         isConnected = true
         refreshDisplays()
         sessionJob = scope.launch { pumpFrames() }
-        runCatching { fileChannel.open(vncHostAddress) }
+        if (session.sshTunnel != null) {
+            runCatching { openSftp(session.sshTunnel!!) }
+        } else {
+            runCatching { fileChannel.open(vncHostAddress) }
+        }
     }
 
     override suspend fun disconnect(): Result<Unit> = runCatching {
@@ -104,6 +115,8 @@ class VncProtocolEngine(
         buttonMask = 0
         _displays.value = emptyList()
         vncHostAddress = null
+        sshTunnel = null
+        closeSftp()
         fileChannel.close()
     }
 
@@ -184,8 +197,32 @@ class VncProtocolEngine(
     override suspend fun sendCurtain(enabled: Boolean): Result<Unit> =
         Result.failure(UnsupportedOperationException("Curtain mode is not available over VNC"))
 
+    override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> =
+        runCatching {
+            ensureSftpOpen()
+            val listing = PlatformRust.vncSftpList(path)
+            RemoteDirectoryListing(
+                currentPath = listing.currentPath,
+                parentPath = listing.parentPath,
+                entries = listing.entries.map { entry ->
+                    RemoteFileEntry(
+                        name = entry.name,
+                        path = entry.path,
+                        isDirectory = entry.isDirectory,
+                        sizeBytes = entry.sizeBytes,
+                    )
+                },
+            )
+        }
+
     override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
         runCatching {
+            if (sshTunnel != null) {
+                val fileName = request.path.substringAfterLast('/').substringAfterLast('\\')
+                val remotePath = fileName
+                val bytes = PlatformRust.vncSftpUpload(request.path, remotePath)
+                return@runCatching FileTransferHandle(id = "sftp-upload-$remotePath", totalBytes = bytes)
+            }
             if (!fileChannel.isOpen()) {
                 fileChannel.open(vncHostAddress)
             }
@@ -198,12 +235,39 @@ class VncProtocolEngine(
 
     override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> =
         runCatching {
+            if (sshTunnel != null) {
+                val fileName = remotePath.substringAfterLast('/')
+                val localPath = "${resolveIncomingDirectory()}/$fileName"
+                val bytes = PlatformRust.vncSftpDownload(remotePath, localPath)
+                return@runCatching FileTransferHandle(id = "sftp-download-$remotePath", totalBytes = bytes)
+            }
             if (!fileChannel.isOpen()) {
                 fileChannel.open(vncHostAddress)
             }
             val id = fileChannel.requestDownload(remotePath)
             FileTransferHandle(id = id, totalBytes = 0)
         }
+
+    override suspend fun uploadFileToRemote(
+        localPath: String,
+        remoteDirectory: String,
+    ): Result<FileTransferHandle> = runCatching {
+        if (sshTunnel != null) {
+            ensureSftpOpen()
+            val fileName = localPath.substringAfterLast('/').substringAfterLast('\\')
+            val remotePath = if (remoteDirectory.isBlank()) {
+                fileName
+            } else {
+                "${remoteDirectory.trimEnd('/')}/$fileName"
+            }
+            val bytes = PlatformRust.vncSftpUpload(localPath, remotePath)
+            FileTransferHandle(id = "sftp-upload-$remotePath", totalBytes = bytes)
+        } else {
+            requestFileTransfer(
+                FileTransferRequest(localPath, TransferDirection.UPLOAD),
+            ).getOrThrow()
+        }
+    }
 
     override suspend fun startAudio(): Result<Unit> =
         Result.failure(UnsupportedOperationException("Audio is not available over VNC"))
@@ -212,6 +276,24 @@ class VncProtocolEngine(
 
     override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> =
         Result.failure(UnsupportedOperationException("Audio is not available over VNC"))
+
+    private fun openSftp(tunnel: SshTunnelConfig) {
+        PlatformRust.vncSftpOpen(tunnel.toRust())
+    }
+
+    private fun closeSftp() {
+        if (PlatformRust.vncSftpIsOpen()) {
+            PlatformRust.vncSftpClose()
+        }
+    }
+
+    private fun ensureSftpOpen() {
+        if (!PlatformRust.vncSftpIsOpen()) {
+            val tunnel = sshTunnel ?: error("SFTP requires an SSH tunnel")
+            openSftp(tunnel)
+        }
+        check(PlatformRust.vncSftpIsOpen()) { "SFTP session is not open" }
+    }
 
     private suspend fun pasteViaClipboard(text: String) {
         if (text.isBlank()) return

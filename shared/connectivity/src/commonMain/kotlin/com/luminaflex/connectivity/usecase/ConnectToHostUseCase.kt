@@ -95,6 +95,7 @@ class ConnectToHostUseCase(
             vncUsername = profile.vncUsername,
             vncPassword = vncPassword,
             sshTunnel = profile.sshTunnel,
+            useTls = profile.useTls,
         )
     }
 

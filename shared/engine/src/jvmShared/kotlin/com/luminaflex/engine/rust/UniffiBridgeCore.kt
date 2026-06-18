@@ -305,6 +305,50 @@ internal object UniffiBridgeCore {
     fun vncFileChannelRequestDownload(remotePath: String): String =
         ffiJvmCall { uniffi.lumina_ffi.vncFileChannelRequestDownload(remotePath) }
 
+    fun vncSftpOpen(config: com.luminaflex.engine.platform.VncSshConfig) =
+        ffiJvmCall {
+            uniffi.lumina_ffi.vncSftpOpen(
+                LuminaVncSshConfig(
+                    host = config.host,
+                    port = config.port.toUShort(),
+                    username = config.username,
+                    password = config.password,
+                    privateKeyPath = config.privateKeyPath,
+                    remoteHost = config.remoteHost,
+                    remotePort = config.remotePort.toUShort().takeIf { config.remotePort > 0 },
+                ),
+            )
+        }
+
+    fun vncSftpClose() {
+        uniffi.lumina_ffi.vncSftpClose()
+    }
+
+    fun vncSftpIsOpen(): Boolean = uniffi.lumina_ffi.vncSftpIsOpen()
+
+    fun vncSftpList(path: String): com.luminaflex.engine.platform.RustSftpListing =
+        ffiJvmCall {
+            val listing = uniffi.lumina_ffi.vncSftpList(path)
+            com.luminaflex.engine.platform.RustSftpListing(
+                currentPath = listing.currentPath,
+                parentPath = listing.parentPath,
+                entries = listing.entries.map { entry ->
+                    com.luminaflex.engine.platform.RustSftpEntry(
+                        name = entry.name,
+                        path = entry.path,
+                        isDirectory = entry.isDir,
+                        sizeBytes = entry.sizeBytes.toLong(),
+                    )
+                },
+            )
+        }
+
+    fun vncSftpDownload(remotePath: String, localPath: String): Long =
+        ffiJvmCall { uniffi.lumina_ffi.vncSftpDownload(remotePath, localPath).toLong() }
+
+    fun vncSftpUpload(localPath: String, remotePath: String): Long =
+        ffiJvmCall { uniffi.lumina_ffi.vncSftpUpload(localPath, remotePath).toLong() }
+
     fun certFingerprint(certPath: String): String =
         ffiJvmCall { uniffi.lumina_ffi.certFingerprintFromPath(certPath) }
 

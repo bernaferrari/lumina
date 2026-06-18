@@ -16,6 +16,8 @@ use crate::protocol::{
     write_u16_be, write_u32_be, PixelFormat, RFB_VERSION, SECURITY_NONE, SECURITY_VNC_AUTH,
     ServerInfo, VncAuthMode, VncConnectOptions, VncEndpoint,
 };
+use crate::tls_stream::TlsVncStream;
+use crate::vencrypt::{negotiate_vencrypt, SECURITY_VENCRYPT};
 
 #[cfg(feature = "ssh-tunnel")]
 use crate::tunnel::{SshTunnel, SshTunnelConfig};
@@ -35,6 +37,7 @@ pub struct VncDisplay {
 
 pub struct VncClient {
     stream: VncTransport,
+    tls_host: String,
     server: ServerInfo,
     framebuffer: Framebuffer,
     displays: Vec<VncDisplay>,
@@ -47,6 +50,7 @@ pub struct VncClient {
 
 enum VncTransport {
     Tcp(TcpStream),
+    Tls(TlsVncStream),
     #[cfg(feature = "ssh-tunnel")]
     Ssh(SshTunnel),
 }
@@ -55,6 +59,7 @@ impl Read for VncTransport {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         match self {
             Self::Tcp(stream) => stream.read(buf),
+            Self::Tls(stream) => stream.read(buf),
             #[cfg(feature = "ssh-tunnel")]
             Self::Ssh(tunnel) => tunnel.read(buf),
         }
@@ -65,6 +70,7 @@ impl Write for VncTransport {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         match self {
             Self::Tcp(stream) => stream.write(buf),
+            Self::Tls(stream) => stream.write(buf),
             #[cfg(feature = "ssh-tunnel")]
             Self::Ssh(tunnel) => tunnel.write(buf),
         }
@@ -73,6 +79,7 @@ impl Write for VncTransport {
     fn flush(&mut self) -> std::io::Result<()> {
         match self {
             Self::Tcp(stream) => stream.flush(),
+            Self::Tls(stream) => stream.flush(),
             #[cfg(feature = "ssh-tunnel")]
             Self::Ssh(tunnel) => tunnel.flush(),
         }
@@ -89,6 +96,7 @@ impl VncClient {
             username: None,
             auth_mode: VncAuthMode::Auto,
             ssh_tunnel: None,
+            use_tls: false,
         })
     }
 
@@ -97,6 +105,7 @@ impl VncClient {
         let stream = open_transport(endpoint, options.ssh_tunnel.as_ref())?;
         let mut client = Self {
             stream,
+            tls_host: endpoint.host.clone(),
             server: ServerInfo {
                 width: 0,
                 height: 0,
@@ -115,7 +124,12 @@ impl VncClient {
             .password
             .as_deref()
             .or(endpoint.password.as_deref());
-        client.handshake(password, options.username.as_deref(), options.auth_mode)?;
+        client.handshake(
+            password,
+            options.username.as_deref(),
+            options.auth_mode,
+            options.use_tls,
+        )?;
         Ok(client)
     }
 
@@ -240,17 +254,13 @@ impl VncClient {
         password: Option<&str>,
         username: Option<&str>,
         auth_mode: VncAuthMode,
+        use_tls: bool,
     ) -> Result<()> {
-        let mut server_version = [0u8; 12];
-        self.read_fully(&mut server_version)?;
-        let version = String::from_utf8_lossy(&server_version);
-        if !version.starts_with("RFB ") {
-            return Err(LuminaError::Other(format!("invalid RFB version: {version}")));
+        self.exchange_protocol_version()?;
+        if self.negotiate_security(password, username, auth_mode, use_tls)? {
+            self.exchange_protocol_version()?;
+            self.negotiate_security(password, username, auth_mode, false)?;
         }
-        self.stream
-            .write_all(RFB_VERSION.as_bytes())
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        self.negotiate_security(password, username, auth_mode)?;
         self.stream
             .write_all(&[1])
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
@@ -283,12 +293,26 @@ impl VncClient {
         Ok(())
     }
 
+    fn exchange_protocol_version(&mut self) -> Result<()> {
+        let mut server_version = [0u8; 12];
+        self.read_fully(&mut server_version)?;
+        let version = String::from_utf8_lossy(&server_version);
+        if !version.starts_with("RFB ") {
+            return Err(LuminaError::Other(format!("invalid RFB version: {version}")));
+        }
+        self.stream
+            .write_all(RFB_VERSION.as_bytes())
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    /// Returns true when VeNCrypt upgraded the stream and handshake must restart.
     fn negotiate_security(
         &mut self,
         password: Option<&str>,
         username: Option<&str>,
         auth_mode: VncAuthMode,
-    ) -> Result<()> {
+        use_tls: bool,
+    ) -> Result<bool> {
         let mut count_buf = [0u8; 1];
         self.read_fully(&mut count_buf)?;
         let count = count_buf[0] as usize;
@@ -297,12 +321,20 @@ impl VncClient {
         }
         let mut types = vec![0u8; count];
         self.read_fully(&mut types)?;
-        let selected = pick_security_type(&types, auth_mode, username, password)?;
+        let selected = pick_security_type(&types, auth_mode, username, password, use_tls)?;
         self.stream
             .write_all(&[selected])
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
         match selected {
-            SECURITY_NONE => self.verify_security_result(),
+            SECURITY_VENCRYPT => {
+                negotiate_vencrypt(&mut self.stream)?;
+                self.upgrade_stream_to_tls()?;
+                Ok(true)
+            }
+            SECURITY_NONE => {
+                self.verify_security_result()?;
+                Ok(false)
+            }
             SECURITY_VNC_AUTH => {
                 let mut challenge = [0u8; 16];
                 self.read_fully(&mut challenge)?;
@@ -310,17 +342,38 @@ impl VncClient {
                 self.stream
                     .write_all(&response)
                     .map_err(|error| LuminaError::Transport(error.to_string()))?;
-                self.verify_security_result()
+                self.verify_security_result()?;
+                Ok(false)
             }
             SECURITY_ARD => {
                 authenticate_ard(
                     &mut self.stream,
                     username.unwrap_or(""),
                     password.unwrap_or(""),
-                )
+                )?;
+                Ok(false)
             }
             other => Err(LuminaError::Other(format!("unsupported security type {other}"))),
         }
+    }
+
+    fn upgrade_stream_to_tls(&mut self) -> Result<()> {
+        let host = self.tls_host.clone();
+        let plain = match std::mem::replace(
+            &mut self.stream,
+            VncTransport::Tcp(placeholder_tcp_stream()?),
+        ) {
+            VncTransport::Tcp(stream) => stream,
+            #[cfg(feature = "ssh-tunnel")]
+            VncTransport::Ssh(_) => {
+                return Err(LuminaError::Other(
+                    "VeNCrypt TLS upgrade over SSH tunnel is not supported".into(),
+                ));
+            }
+            VncTransport::Tls(_) => return Ok(()),
+        };
+        self.stream = VncTransport::Tls(TlsVncStream::connect(&host, plain)?);
+        Ok(())
     }
 
     fn verify_security_result(&mut self) -> Result<()> {
@@ -621,10 +674,15 @@ fn pick_security_type(
     auth_mode: VncAuthMode,
     username: Option<&str>,
     password: Option<&str>,
+    use_tls: bool,
 ) -> Result<u8> {
+    let has_vencrypt = types.contains(&SECURITY_VENCRYPT);
     let has_ard = types.contains(&SECURITY_ARD);
     let has_vnc = types.contains(&SECURITY_VNC_AUTH);
     let has_none = types.contains(&SECURITY_NONE);
+    if use_tls && has_vencrypt {
+        return Ok(SECURITY_VENCRYPT);
+    }
     match auth_mode {
         VncAuthMode::None if has_none => Ok(SECURITY_NONE),
         VncAuthMode::VncPassword if has_vnc => Ok(SECURITY_VNC_AUTH),
@@ -700,6 +758,24 @@ fn open_transport(
         .set_nodelay(true)
         .map_err(|error| LuminaError::Transport(error.to_string()))?;
     Ok(VncTransport::Tcp(stream))
+}
+
+fn placeholder_tcp_stream() -> Result<TcpStream> {
+    TcpStream::connect_timeout(
+        &"127.0.0.1:9"
+            .parse()
+            .map_err(|error: std::net::AddrParseError| LuminaError::Transport(error.to_string()))?,
+        Duration::from_millis(1),
+    )
+    .or_else(|_| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        let addr = listener
+            .local_addr()
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        TcpStream::connect_timeout(&addr, Duration::from_millis(100))
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    })
 }
 
 fn write_pixel_format(out: &mut [u8], format: &PixelFormat) {

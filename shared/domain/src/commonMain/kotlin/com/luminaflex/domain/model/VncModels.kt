@@ -25,3 +25,30 @@ data class SshTunnelConfig(
     val remoteHost: String = "127.0.0.1",
     val remotePort: Int = 5900,
 )
+
+/** Saved VNC machine (Screens-style connection card). */
+@Serializable
+data class VncMachine(
+    val id: String,
+    val name: String,
+    val host: String,
+    val port: Int = 5900,
+    val authMode: VncAuthMode = VncAuthMode.AUTO,
+    val username: String? = null,
+    val useTls: Boolean = false,
+    val sshTunnel: SshTunnelConfig? = null,
+) {
+    fun toConnectionProfile(): ConnectionProfile = ConnectionProfile(
+        id = id,
+        name = name,
+        hostId = hostEndpointId(),
+        preferredTransport = com.luminaflex.domain.model.TransportType.VNC,
+        vncPort = port,
+        vncAuthMode = authMode,
+        vncUsername = username,
+        sshTunnel = sshTunnel,
+        useTls = useTls,
+    )
+
+    fun hostEndpointId(): String = "vnc://$host:$port"
+}

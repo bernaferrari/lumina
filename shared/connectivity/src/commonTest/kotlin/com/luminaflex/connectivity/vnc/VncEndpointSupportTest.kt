@@ -4,6 +4,7 @@ import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.TransportType
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class VncEndpointSupportTest {
@@ -23,6 +24,12 @@ class VncEndpointSupportTest {
     @Test
     fun formatsVncAddress() {
         assertEquals("vnc://host:5900", formatVncHostAddress("host", 5900))
+    }
+
+    @Test
+    fun bareHostIdIsNotVnc() {
+        assertFalse(isVncHostId("office-mac"))
+        assertFalse(isVncHostId("123456789"))
     }
 
     @Test

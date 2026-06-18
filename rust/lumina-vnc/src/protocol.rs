@@ -30,6 +30,7 @@ pub struct VncConnectOptions {
     pub username: Option<String>,
     pub auth_mode: VncAuthMode,
     pub ssh_tunnel: Option<SshTunnelOptions>,
+    pub use_tls: bool,
 }
 
 #[derive(Debug, Clone)]

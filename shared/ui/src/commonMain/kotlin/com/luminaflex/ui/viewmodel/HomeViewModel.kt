@@ -1,6 +1,10 @@
 package com.luminaflex.ui.viewmodel
 
 import com.luminaflex.connectivity.ConnectivityManager
+import com.luminaflex.connectivity.vnc.VncMachineStore
+import com.luminaflex.connectivity.vnc.toVncMachine
+import com.luminaflex.domain.model.VncMachine
+import com.luminaflex.domain.repository.SessionRepository
 import com.luminaflex.connectivity.ConnectionMode
 import com.luminaflex.connectivity.relay.RelayDeviceRegistry
 import com.luminaflex.ui.relay.RelayHostSessionWatcher
@@ -75,6 +79,8 @@ data class HomeState(
     val relayDevicePassword: String? = null,
     val relayDeviceName: String? = null,
     val isRegisteringRelayDevice: Boolean = false,
+    val vncMachines: List<VncMachine> = emptyList(),
+    val addVncMachineSheetVisible: Boolean = false,
 )
 
 sealed interface HomeSideEffect {
@@ -91,6 +97,8 @@ class HomeViewModel(
     private val relayHostSessionWatcher: RelayHostSessionWatcher,
     private val hostPreviewStore: HostPreviewStore,
     private val interactionLogger: InteractionLogger,
+    private val sessionRepository: SessionRepository,
+    private val vncMachineStore: VncMachineStore,
     @Named("main") private val scope: CoroutineScope,
 ) : ContainerHost<HomeState, HomeSideEffect> {
 
@@ -101,6 +109,9 @@ class HomeViewModel(
     private var relayHeartbeatJob: Job? = null
 
     init {
+        scope.launch {
+            refreshVncMachines()
+        }
         scope.launch {
             hostRepository.observeHosts().collectLatest { hosts ->
                 val nearby = hosts.filter { it.online }
@@ -301,6 +312,53 @@ class HomeViewModel(
             )
         }
         postSideEffect(HomeSideEffect.NavigateToSession(trimmed))
+    }
+
+    fun openAddVncMachineSheet() = intent {
+        reduce { state.copy(addVncMachineSheetVisible = true) }
+    }
+
+    fun closeAddVncMachineSheet() = intent {
+        reduce { state.copy(addVncMachineSheetVisible = false) }
+    }
+
+    fun saveVncMachine(machine: VncMachine) = intent {
+        vncMachineStore.saveMachine(machine)
+        refreshVncMachines()
+        reduce { state.copy(addVncMachineSheetVisible = false) }
+        postSideEffect(HomeSideEffect.ShowMessage("Saved ${machine.name}"))
+    }
+
+    fun connectToVncMachine(machine: VncMachine) = intent {
+        interactionLogger.action(
+            "screen.home",
+            "vnc.connect",
+            mapOf("host_id" to machine.hostEndpointId(), "name" to machine.name),
+        )
+        configRepository.updateConfig { config ->
+            config.copy(
+                viewer = config.viewer.copy(
+                    lastConnectedHostId = machine.hostEndpointId(),
+                    lastConnectedHostName = machine.name,
+                ),
+            )
+        }
+        reduce {
+            state.copy(
+                connectionStatus = ConnectionStatus.CONNECTING,
+                settings = state.settings.copy(lastConnectedHostName = machine.name),
+            )
+        }
+        postSideEffect(HomeSideEffect.NavigateToSession(machine.hostEndpointId()))
+    }
+
+    private suspend fun refreshVncMachines() {
+        val machines = sessionRepository.getProfiles()
+            .mapNotNull { it.toVncMachine() }
+            .sortedBy { it.name.lowercase() }
+        intent {
+            reduce { state.copy(vncMachines = machines) }
+        }
     }
 
     fun connectToHost(hostId: String) = intent {

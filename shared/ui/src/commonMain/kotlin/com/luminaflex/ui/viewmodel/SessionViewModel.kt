@@ -16,8 +16,14 @@ import com.luminaflex.ui.platform.readClipboardContent
 import com.luminaflex.ui.platform.stageClipboardImageForTransfer
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.connectivity.usecase.ConnectToHostUseCase
+import com.luminaflex.connectivity.vnc.VncMachineStore
+import com.luminaflex.connectivity.vnc.connectionProfileForHost
+import com.luminaflex.connectivity.vnc.isVncSession
 import com.luminaflex.domain.model.TransportType
+import com.luminaflex.domain.model.VncAuthMode
+import com.luminaflex.domain.repository.SessionRepository
 import com.luminaflex.domain.security.CredentialVault
+import com.luminaflex.engine.rust.FfiException
 import com.luminaflex.engine.protocol.ClipboardPayload
 import com.luminaflex.engine.protocol.FileTransferRequest
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
@@ -58,6 +64,8 @@ class SessionViewModel(
     private val interactionLogger: InteractionLogger,
     private val rustBridge: RustEngineBridge,
     private val credentialVault: CredentialVault,
+    private val sessionRepository: SessionRepository,
+    private val vncMachineStore: VncMachineStore,
     @Named("main") private val scope: CoroutineScope,
 ) : ContainerHost<SessionUiState, SessionSideEffect> {
 
@@ -80,6 +88,7 @@ class SessionViewModel(
     private var adaptiveQualityEnabled: Boolean = false
     private var lastAdaptiveTuneMs: Long = 0L
     private var pendingNegotiated: NegotiatedSession? = null
+    private var pendingVncNegotiated: NegotiatedSession? = null
     private var audioPlaybackEnabled = false
     private val remoteAudioPlayer = RemoteAudioPlayer()
     private val localAudioCapture = LocalAudioCapture()
@@ -156,7 +165,7 @@ class SessionViewModel(
         },
     )
 
-    fun connect(hostId: String, profile: ConnectionProfile) = intent {
+    fun connect(hostId: String, profile: ConnectionProfile? = null) = intent {
         if (state.connectionStatus == ConnectionStatus.CONNECTING ||
             state.connectionStatus == ConnectionStatus.NEGOTIATING ||
             state.connectionStatus == ConnectionStatus.CONNECTED
@@ -164,7 +173,8 @@ class SessionViewModel(
             return@intent
         }
 
-        lastProfile = profile
+        val resolvedProfile = profile ?: resolveProfile(hostId)
+        lastProfile = resolvedProfile
         interactionLogger.setSessionContext(hostId = hostId)
         interactionLogger.action("screen.session", "session.connect_start", mapOf("host_id" to hostId))
         val config = configRepository.getConfig()
@@ -175,15 +185,19 @@ class SessionViewModel(
             viewerConfig.lastConnectedHostId == hostId &&
                 !viewerConfig.lastConnectedHostName.isNullOrBlank() ->
                 viewerConfig.lastConnectedHostName!!
-            profile.name.isNotBlank() && profile.name != "Default" -> profile.name
+            resolvedProfile.name.isNotBlank() && resolvedProfile.name != "Default" -> resolvedProfile.name
             else -> hostId
         }
+        val vncCandidate = isVncSession(resolvedProfile, hostId)
         reduce {
             state.copy(
                 hostId = hostId,
                 hostDisplayName = displayName,
+                isVncSession = vncCandidate,
+                vncSftpAvailable = vncCandidate && resolvedProfile.sshTunnel != null,
                 connectionStatus = ConnectionStatus.CONNECTING,
                 errorMessage = null,
+                pendingVncAuth = null,
                 viewportPreset = ViewportPreset.byId(savedPresetId),
                 pointerMode = pointerMode,
                 trackpadCursorX = 0.5f,
@@ -196,9 +210,23 @@ class SessionViewModel(
         val streaming = config.streaming
         val qualityProfile = StreamQualityProfiles.resolve(streaming)
         val vncPassword = credentialVault.vncPassword(hostId)
+        if (vncCandidate && vncPassword.isNullOrBlank() && resolvedProfile.vncAuthMode != VncAuthMode.NONE) {
+            reduce {
+                state.copy(
+                    connectionStatus = ConnectionStatus.NEGOTIATING,
+                    pendingVncAuth = PendingVncAuth(
+                        hostId = hostId,
+                        displayName = displayName,
+                        authMode = resolvedProfile.vncAuthMode,
+                        username = resolvedProfile.vncUsername,
+                    ),
+                )
+            }
+            return@intent
+        }
         val negotiated = try {
             connectToHost(
-                profile = profile,
+                profile = resolvedProfile,
                 hostCaps = StreamQualityProfiles.hostCapability(),
                 clientCaps = StreamQualityProfiles.clientCapability(streaming),
                 vncPassword = vncPassword,
@@ -270,13 +298,68 @@ class SessionViewModel(
             }
         }
 
+        pendingVncNegotiated = negotiated
         openProtocolConnection(
             hostId = hostId,
+            profile = resolvedProfile,
+            negotiated = negotiated,
+            streaming = streaming,
+            qualityProfile = qualityProfile,
+        )
+    }
+
+    fun submitVncPassword(password: String, username: String? = null) = intent {
+        val pending = state.pendingVncAuth ?: return@intent
+        val profile = lastProfile ?: resolveProfile(pending.hostId)
+        val streaming = configRepository.getConfig().streaming
+        val qualityProfile = StreamQualityProfiles.resolve(streaming)
+        reduce {
+            state.copy(
+                pendingVncAuth = null,
+                connectionStatus = ConnectionStatus.CONNECTING,
+                errorMessage = null,
+            )
+        }
+        val negotiated = try {
+            connectToHost(
+                profile = profile.copy(
+                    vncUsername = username ?: profile.vncUsername,
+                ),
+                hostCaps = StreamQualityProfiles.hostCapability(),
+                clientCaps = StreamQualityProfiles.clientCapability(streaming),
+                vncPassword = password,
+            )
+        } catch (error: Exception) {
+            val message = error.message ?: "Couldn't connect. Check that the other device is online."
+            reduce {
+                state.copy(
+                    connectionStatus = ConnectionStatus.ERROR,
+                    errorMessage = message,
+                    pendingVncAuth = pending,
+                )
+            }
+            postSideEffect(SessionSideEffect.ShowToast(message))
+            return@intent
+        }
+        pendingVncNegotiated = negotiated
+        openProtocolConnection(
+            hostId = pending.hostId,
             profile = profile,
             negotiated = negotiated,
             streaming = streaming,
             qualityProfile = qualityProfile,
         )
+    }
+
+    fun dismissVncAuth() = intent {
+        reduce {
+            state.copy(
+                pendingVncAuth = null,
+                connectionStatus = ConnectionStatus.DISCONNECTED,
+                errorMessage = "Connection cancelled — credentials were not provided.",
+            )
+        }
+        postSideEffect(SessionSideEffect.ShowToast("Connection cancelled."))
     }
 
     fun confirmCertTrust() = intent {
@@ -336,6 +419,12 @@ class SessionViewModel(
         engine = protocolEngine
 
         val vncSession = negotiated.agreed.transport == TransportType.VNC
+        reduce {
+            state.copy(
+                isVncSession = vncSession,
+                vncSftpAvailable = vncSession && negotiated.sshTunnel != null,
+            )
+        }
         adaptiveQualityEnabled = streaming.adaptiveQuality && !vncSession
         adaptiveTuner = if (streaming.adaptiveQuality && !vncSession) {
             AdaptiveStreamTuner(
@@ -366,15 +455,25 @@ class SessionViewModel(
                     ),
                 )
             }
+            negotiated.vncPassword?.let { savedPassword ->
+                scope.launch {
+                    credentialVault.saveVncPassword(
+                        hostId = hostId,
+                        displayName = state.hostDisplayName,
+                        password = savedPassword,
+                    )
+                }
+            }
             reduce {
                 state.copy(
                     connectionStatus = ConnectionStatus.CONNECTED,
-                    collaborationSupported = negotiated.agreed.collaboration,
-                    collaborationEnabled = negotiated.agreed.collaboration,
-                    audioSupported = negotiated.agreed.bidirectionalAudio,
+                    collaborationSupported = negotiated.agreed.collaboration && !vncSession,
+                    collaborationEnabled = false,
+                    audioSupported = negotiated.agreed.bidirectionalAudio && !vncSession,
                     audioEnabled = false,
-                    recordingSupported = negotiated.agreed.recording,
+                    recordingSupported = negotiated.agreed.recording && !vncSession,
                     recordingEnabled = false,
+                    curtainMode = false,
                 )
             }
             audioPlaybackEnabled = false
@@ -392,6 +491,22 @@ class SessionViewModel(
                 },
             )
         }.onFailure { error ->
+            if (vncSession && isVncAuthFailure(error)) {
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.NEGOTIATING,
+                        errorMessage = null,
+                        pendingVncAuth = PendingVncAuth(
+                            hostId = hostId,
+                            displayName = state.hostDisplayName,
+                            authMode = profile.vncAuthMode,
+                            username = profile.vncUsername,
+                        ),
+                    )
+                }
+                pendingVncNegotiated = negotiated
+                return@intent
+            }
             val message = error.message ?: "Couldn't connect. Check that the other device is online."
             interactionLogger.state(
                 "screen.session",
@@ -407,6 +522,19 @@ class SessionViewModel(
             postSideEffect(SessionSideEffect.ShowToast(message))
         }
         pendingNegotiated = null
+        pendingVncNegotiated = null
+    }
+
+    private suspend fun resolveProfile(hostId: String): ConnectionProfile =
+        vncMachineStore.profileForHostId(hostId)
+            ?: connectionProfileForHost(hostId)
+
+    private fun isVncAuthFailure(error: Throwable): Boolean {
+        if (error is FfiException && error.code == "ConnectionFailed") return true
+        val message = error.message?.lowercase().orEmpty()
+        return message.contains("auth") ||
+            message.contains("password") ||
+            message.contains("connection failed")
     }
 
     fun retryConnect() = intent {

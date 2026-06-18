@@ -479,6 +479,101 @@ import Foundation
         }
     }
 
+    @objc public func vncSftpOpenWithConfig(
+        host: String,
+        port: UInt16,
+        username: String,
+        password: String?,
+        privateKeyPath: String?,
+        remoteHost: String?,
+        remotePort: UInt16?,
+        error: NSErrorPointer
+    ) -> Bool {
+        do {
+            let config = LuminaVncSshConfig(
+                host: host,
+                port: port,
+                username: username,
+                password: password,
+                privateKeyPath: privateKeyPath,
+                remoteHost: remoteHost,
+                remotePort: remotePort
+            )
+            try LuminaFfi.vncSftpOpen(config: config)
+            return true
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func vncSftpClose() {
+        LuminaFfi.vncSftpClose()
+    }
+
+    @objc public func vncSftpIsOpen() -> Bool {
+        LuminaFfi.vncSftpIsOpen()
+    }
+
+    @objc public func vncSftpListWithPath(_ path: String, error: NSErrorPointer) -> NSDictionary? {
+        do {
+            let listing = try LuminaFfi.vncSftpList(path: path)
+            return [
+                "currentPath": listing.currentPath,
+                "parentPath": listing.parentPath as Any,
+                "entries": listing.entries.map { entry in
+                    [
+                        "name": entry.name,
+                        "path": entry.path,
+                        "isDirectory": entry.isDir,
+                        "sizeBytes": entry.sizeBytes,
+                    ] as NSDictionary
+                },
+            ] as NSDictionary
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func vncSftpDownloadWithRemotePath(
+        _ remotePath: String,
+        localPath: String,
+        error: NSErrorPointer
+    ) -> NSNumber? {
+        do {
+            return NSNumber(value: try LuminaFfi.vncSftpDownload(remotePath: remotePath, localPath: localPath))
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func vncSftpUploadWithLocalPath(
+        _ localPath: String,
+        remotePath: String,
+        error: NSErrorPointer
+    ) -> NSNumber? {
+        do {
+            return NSNumber(value: try LuminaFfi.vncSftpUpload(localPath: localPath, remotePath: remotePath))
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
     @objc public func mdnsDiscoverHostsWithTimeoutMs(
         _ timeoutMs: UInt64,
         error: NSErrorPointer
@@ -563,6 +658,7 @@ import Foundation
         sshPrivateKeyPath: String?,
         sshRemoteHost: String?,
         sshRemotePort: UInt16?,
+        useTls: Bool,
         error: NSErrorPointer
     ) -> Bool {
         do {
@@ -583,7 +679,8 @@ import Foundation
                 password: password,
                 username: username,
                 authMode: authMode,
-                ssh: ssh
+                ssh: ssh,
+                useTls: useTls
             )
             try LuminaFfi.vncConnectConfig(config: config)
             return true

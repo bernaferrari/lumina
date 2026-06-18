@@ -1174,6 +1174,162 @@ public func FfiConverterTypeLuminaRemoteDirShortcut_lower(_ value: LuminaRemoteD
 }
 
 
+public struct LuminaSftpEntry {
+    public var name: String
+    public var path: String
+    public var isDir: Bool
+    public var sizeBytes: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, path: String, isDir: Bool, sizeBytes: UInt64) {
+        self.name = name
+        self.path = path
+        self.isDir = isDir
+        self.sizeBytes = sizeBytes
+    }
+}
+
+
+
+extension LuminaSftpEntry: Equatable, Hashable {
+    public static func ==(lhs: LuminaSftpEntry, rhs: LuminaSftpEntry) -> Bool {
+        if lhs.name != rhs.name {
+            return false
+        }
+        if lhs.path != rhs.path {
+            return false
+        }
+        if lhs.isDir != rhs.isDir {
+            return false
+        }
+        if lhs.sizeBytes != rhs.sizeBytes {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(name)
+        hasher.combine(path)
+        hasher.combine(isDir)
+        hasher.combine(sizeBytes)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaSftpEntry: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaSftpEntry {
+        return
+            try LuminaSftpEntry(
+                name: FfiConverterString.read(from: &buf), 
+                path: FfiConverterString.read(from: &buf), 
+                isDir: FfiConverterBool.read(from: &buf), 
+                sizeBytes: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LuminaSftpEntry, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.path, into: &buf)
+        FfiConverterBool.write(value.isDir, into: &buf)
+        FfiConverterUInt64.write(value.sizeBytes, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaSftpEntry_lift(_ buf: RustBuffer) throws -> LuminaSftpEntry {
+    return try FfiConverterTypeLuminaSftpEntry.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaSftpEntry_lower(_ value: LuminaSftpEntry) -> RustBuffer {
+    return FfiConverterTypeLuminaSftpEntry.lower(value)
+}
+
+
+public struct LuminaSftpListing {
+    public var currentPath: String
+    public var parentPath: String?
+    public var entries: [LuminaSftpEntry]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(currentPath: String, parentPath: String?, entries: [LuminaSftpEntry]) {
+        self.currentPath = currentPath
+        self.parentPath = parentPath
+        self.entries = entries
+    }
+}
+
+
+
+extension LuminaSftpListing: Equatable, Hashable {
+    public static func ==(lhs: LuminaSftpListing, rhs: LuminaSftpListing) -> Bool {
+        if lhs.currentPath != rhs.currentPath {
+            return false
+        }
+        if lhs.parentPath != rhs.parentPath {
+            return false
+        }
+        if lhs.entries != rhs.entries {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(currentPath)
+        hasher.combine(parentPath)
+        hasher.combine(entries)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaSftpListing: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaSftpListing {
+        return
+            try LuminaSftpListing(
+                currentPath: FfiConverterString.read(from: &buf), 
+                parentPath: FfiConverterOptionString.read(from: &buf), 
+                entries: FfiConverterSequenceTypeLuminaSftpEntry.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LuminaSftpListing, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.currentPath, into: &buf)
+        FfiConverterOptionString.write(value.parentPath, into: &buf)
+        FfiConverterSequenceTypeLuminaSftpEntry.write(value.entries, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaSftpListing_lift(_ buf: RustBuffer) throws -> LuminaSftpListing {
+    return try FfiConverterTypeLuminaSftpListing.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaSftpListing_lower(_ value: LuminaSftpListing) -> RustBuffer {
+    return FfiConverterTypeLuminaSftpListing.lower(value)
+}
+
+
 public struct LuminaStreamMetrics {
     public var latencyMs: Double
     public var fps: Double
@@ -1363,18 +1519,20 @@ public struct LuminaVncConnectConfig {
      */
     public var authMode: String
     public var ssh: LuminaVncSshConfig?
+    public var useTls: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(endpoint: String, password: String?, username: String?, 
         /**
          * AUTO | VNC_PASSWORD | MACOS_LOGIN | NONE
-         */authMode: String, ssh: LuminaVncSshConfig?) {
+         */authMode: String, ssh: LuminaVncSshConfig?, useTls: Bool) {
         self.endpoint = endpoint
         self.password = password
         self.username = username
         self.authMode = authMode
         self.ssh = ssh
+        self.useTls = useTls
     }
 }
 
@@ -1397,6 +1555,9 @@ extension LuminaVncConnectConfig: Equatable, Hashable {
         if lhs.ssh != rhs.ssh {
             return false
         }
+        if lhs.useTls != rhs.useTls {
+            return false
+        }
         return true
     }
 
@@ -1406,6 +1567,7 @@ extension LuminaVncConnectConfig: Equatable, Hashable {
         hasher.combine(username)
         hasher.combine(authMode)
         hasher.combine(ssh)
+        hasher.combine(useTls)
     }
 }
 
@@ -1421,7 +1583,8 @@ public struct FfiConverterTypeLuminaVncConnectConfig: FfiConverterRustBuffer {
                 password: FfiConverterOptionString.read(from: &buf), 
                 username: FfiConverterOptionString.read(from: &buf), 
                 authMode: FfiConverterString.read(from: &buf), 
-                ssh: FfiConverterOptionTypeLuminaVncSshConfig.read(from: &buf)
+                ssh: FfiConverterOptionTypeLuminaVncSshConfig.read(from: &buf), 
+                useTls: FfiConverterBool.read(from: &buf)
         )
     }
 
@@ -1431,6 +1594,7 @@ public struct FfiConverterTypeLuminaVncConnectConfig: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.username, into: &buf)
         FfiConverterString.write(value.authMode, into: &buf)
         FfiConverterOptionTypeLuminaVncSshConfig.write(value.ssh, into: &buf)
+        FfiConverterBool.write(value.useTls, into: &buf)
     }
 }
 
@@ -2770,6 +2934,31 @@ fileprivate struct FfiConverterSequenceTypeLuminaRemoteDirShortcut: FfiConverter
         return seq
     }
 }
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeLuminaSftpEntry: FfiConverterRustBuffer {
+    typealias SwiftType = [LuminaSftpEntry]
+
+    public static func write(_ value: [LuminaSftpEntry], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeLuminaSftpEntry.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [LuminaSftpEntry] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [LuminaSftpEntry]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeLuminaSftpEntry.read(from: &buf))
+        }
+        return seq
+    }
+}
 public func certFingerprintFromPath(certPath: String)throws  -> String {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError.lift) {
     uniffi_lumina_ffi_fn_func_cert_fingerprint_from_path(
@@ -3149,6 +3338,46 @@ public func vncSendPointer(x: UInt16, y: UInt16, buttonMask: UInt8)throws  {try 
     )
 }
 }
+public func vncSftpClose() {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_vnc_sftp_close($0
+    )
+}
+}
+public func vncSftpDownload(remotePath: String, localPath: String)throws  -> UInt64 {
+    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError.lift) {
+    uniffi_lumina_ffi_fn_func_vnc_sftp_download(
+        FfiConverterString.lower(remotePath),
+        FfiConverterString.lower(localPath),$0
+    )
+})
+}
+public func vncSftpIsOpen() -> Bool {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_func_vnc_sftp_is_open($0
+    )
+})
+}
+public func vncSftpList(path: String)throws  -> LuminaSftpListing {
+    return try  FfiConverterTypeLuminaSftpListing.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError.lift) {
+    uniffi_lumina_ffi_fn_func_vnc_sftp_list(
+        FfiConverterString.lower(path),$0
+    )
+})
+}
+public func vncSftpOpen(config: LuminaVncSshConfig)throws  {try rustCallWithError(FfiConverterTypeLuminaFfiError.lift) {
+    uniffi_lumina_ffi_fn_func_vnc_sftp_open(
+        FfiConverterTypeLuminaVncSshConfig.lower(config),$0
+    )
+}
+}
+public func vncSftpUpload(localPath: String, remotePath: String)throws  -> UInt64 {
+    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError.lift) {
+    uniffi_lumina_ffi_fn_func_vnc_sftp_upload(
+        FfiConverterString.lower(localPath),
+        FfiConverterString.lower(remotePath),$0
+    )
+})
+}
 public func vncWidth()throws  -> UInt32 {
     return try  FfiConverterUInt32.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError.lift) {
     uniffi_lumina_ffi_fn_func_vnc_width($0
@@ -3399,6 +3628,24 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_send_pointer() != 14987) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_close() != 63378) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_download() != 65277) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_is_open() != 54033) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_list() != 40000) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_open() != 42679) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_upload() != 47883) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_width() != 21356) {

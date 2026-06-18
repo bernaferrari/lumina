@@ -18,6 +18,20 @@ data class VncConnectOptions(
     val username: String? = null,
     val authMode: String = "AUTO",
     val sshTunnel: VncSshConfig? = null,
+    val useTls: Boolean = false,
+)
+
+data class RustSftpEntry(
+    val name: String,
+    val path: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long,
+)
+
+data class RustSftpListing(
+    val currentPath: String,
+    val parentPath: String?,
+    val entries: List<RustSftpEntry>,
 )
 
 data class RustVncDisplay(

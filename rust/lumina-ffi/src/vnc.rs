@@ -34,6 +34,7 @@ pub struct LuminaVncConnectConfig {
     /// AUTO | VNC_PASSWORD | MACOS_LOGIN | NONE
     pub auth_mode: String,
     pub ssh: Option<LuminaVncSshConfig>,
+    pub use_tls: bool,
 }
 
 #[uniffi::export(callback_interface)]
@@ -49,6 +50,7 @@ pub fn vnc_connect(endpoint: String, password: Option<String>) -> Result<(), Lum
         username: None,
         auth_mode: "AUTO".into(),
         ssh: None,
+        use_tls: false,
     })
 }
 
@@ -207,6 +209,7 @@ fn build_connect_options(config: &LuminaVncConnectConfig) -> Result<VncConnectOp
             remote_host: ssh.remote_host.clone(),
             remote_port: ssh.remote_port,
         }),
+        use_tls: config.use_tls,
     })
 }
 
