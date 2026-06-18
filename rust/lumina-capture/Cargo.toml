@@ -8,7 +8,7 @@ license.workspace = true
 [features]
 default = ["scrap-backend"]
 scrap-backend = []
-sck = []
+sck = ["dep:screencapturekit", "dep:parking_lot"]
 
 [dependencies]
 lumina-core = { path = "../lumina-core" }
@@ -16,6 +16,8 @@ serde = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 image = { workspace = true }
+screencapturekit = { version = "7.0.1", optional = true }
+parking_lot = { version = "0.12", optional = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 scrap = { workspace = true }

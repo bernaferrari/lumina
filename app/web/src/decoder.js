@@ -1,9 +1,8 @@
-/** Adaptive WebCodecs decoder — AV1 first, VP9/H264 fallback for broad HW decode. */
+/** Adaptive WebCodecs decoder — AV1 first, VP9 fallback (Chrome Remote Desktop parity). */
 
 const CODEC_CANDIDATES = [
   { codec: "av01.0.05M.08", label: "AV1" },
   { codec: "vp09.00.10.08", label: "VP9" },
-  { codec: "avc1.42E01E", label: "H264" },
 ];
 
 export class Av1Decoder {
