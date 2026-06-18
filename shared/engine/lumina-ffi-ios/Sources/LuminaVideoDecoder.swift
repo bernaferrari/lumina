@@ -17,16 +17,111 @@ import VideoToolbox
     }
 }
 
-@objc public class LuminaAv1Decoder: NSObject {
+private enum LuminaVideoCodecKind: String {
+    case av1 = "AV1"
+    case vp9 = "VP9"
+    case vp8 = "VP8"
+
+    init(capabilitiesJson: String) {
+        let pattern = #""video_codec"\s*:\s*"([A-Z0-9_]+)""#
+        guard
+            let regex = try? NSRegularExpression(pattern: pattern),
+            let match = regex.firstMatch(
+                in: capabilitiesJson,
+                range: NSRange(capabilitiesJson.startIndex..., in: capabilitiesJson)
+            ),
+            let range = Range(match.range(at: 1), in: capabilitiesJson)
+        else {
+            self = .av1
+            return
+        }
+        self = LuminaVideoCodecKind(rawValue: String(capabilitiesJson[range])) ?? .av1
+    }
+
+    var usesHardware: Bool {
+        switch self {
+        case .av1, .vp9:
+            return true
+        case .vp8:
+            return false
+        }
+    }
+
+    var cmCodecType: CMVideoCodecType? {
+        switch self {
+        case .av1:
+            return kCMVideoCodecType_AV1
+        case .vp9:
+            return kCMVideoCodecType_VP9
+        case .vp8:
+            return nil
+        }
+    }
+}
+
+@objc public class LuminaVideoDecoder: NSObject {
     private var session: VTDecompressionSession?
     private var width: Int32 = 0
     private var height: Int32 = 0
+    private var activeCodec: LuminaVideoCodecKind = .av1
     private var pending: [UInt64: DispatchSemaphore] = [:]
     private var latestFrame: LuminaDecodedFrame?
     private let lock = NSLock()
 
+    @objc public func configure(capabilitiesJson: String) {
+        activeCodec = LuminaVideoCodecKind(capabilitiesJson: capabilitiesJson)
+        if !activeCodec.usesHardware {
+            releaseDecoder()
+        }
+    }
+
     @objc(decodeWithPayload:width:height:timestampUs:keyframe:)
     public func decode(
+        payload: Data,
+        width: UInt32,
+        height: UInt32,
+        timestampUs: UInt64,
+        keyframe: Bool
+    ) -> LuminaDecodedFrame? {
+        if activeCodec.usesHardware {
+            return decodeHardware(
+                payload: payload,
+                width: width,
+                height: height,
+                timestampUs: timestampUs,
+                keyframe: keyframe
+            )
+        }
+        return decodeSoftware(payload: payload, timestampUs: timestampUs)
+    }
+
+    @objc public func releaseDecoder() {
+        if let session {
+            VTDecompressionSessionInvalidate(session)
+        }
+        session = nil
+        width = 0
+        height = 0
+        LuminaFfi.releaseVpxDecoder()
+    }
+
+    private func decodeSoftware(payload: Data, timestampUs: UInt64) -> LuminaDecodedFrame? {
+        guard let frame = LuminaFfi.decodeVpxFrame(
+            codec: activeCodec.rawValue,
+            payload: payload,
+            timestampUs: timestampUs
+        ) else {
+            return nil
+        }
+        return LuminaDecodedFrame(
+            width: frame.width,
+            height: frame.height,
+            timestampUs: frame.timestampUs,
+            rgba: frame.data
+        )
+    }
+
+    private func decodeHardware(
         payload: Data,
         width: UInt32,
         height: UInt32,
@@ -103,25 +198,18 @@ import VideoToolbox
         return frame
     }
 
-    @objc public func releaseDecoder() {
-        if let session {
-            VTDecompressionSessionInvalidate(session)
-        }
-        session = nil
-        width = 0
-        height = 0
-    }
-
     private func ensureSession(width: Int32, height: Int32) {
         if session != nil && self.width == width && self.height == height { return }
         releaseDecoder()
         self.width = width
         self.height = height
 
+        guard let codecType = activeCodec.cmCodecType else { return }
+
         var formatDescription: CMFormatDescription?
         CMVideoFormatDescriptionCreate(
             allocator: kCFAllocatorDefault,
-            codecType: kCMVideoCodecType_AV1,
+            codecType: codecType,
             width: width,
             height: height,
             extensions: nil,
@@ -133,7 +221,7 @@ import VideoToolbox
         var callback = VTDecompressionOutputCallbackRecord(
             decompressionOutputCallback: { refCon, _, status, _, imageBuffer, _, _ in
                 guard status == noErr, let imageBuffer, let refCon else { return }
-                let decoder = Unmanaged<LuminaAv1Decoder>.fromOpaque(refCon).takeUnretainedValue()
+                let decoder = Unmanaged<LuminaVideoDecoder>.fromOpaque(refCon).takeUnretainedValue()
                 decoder.handleDecodedFrame(imageBuffer)
             },
             decompressionOutputRefCon: UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
@@ -198,3 +286,5 @@ import VideoToolbox
         lock.unlock()
     }
 }
+
+@objc public class LuminaAv1Decoder: LuminaVideoDecoder {}

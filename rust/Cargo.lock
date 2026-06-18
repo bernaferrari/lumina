@@ -2259,6 +2259,7 @@ name = "lumina-decode"
 version = "0.1.0"
 dependencies = [
  "dav1d",
+ "env-libvpx-sys",
  "lumina-capture",
  "lumina-core",
  "thiserror 2.0.18",
