@@ -94,6 +94,32 @@ import Foundation
         try LuminaFfi.sendCurtain(enabled: enabled)
     }
 
+    @objc public func sendStreamConfigWithMaxWidth(
+        _ maxWidth: UInt32,
+        maxHeight: UInt32,
+        bitrateKbps: UInt32,
+        maxFps: UInt32,
+        colorSpace: String,
+        error: NSErrorPointer
+    ) -> Bool {
+        do {
+            try LuminaFfi.sendStreamConfig(
+                maxWidth: maxWidth,
+                maxHeight: maxHeight,
+                bitrateKbps: bitrateKbps,
+                maxFps: maxFps,
+                colorSpace: colorSpace
+            )
+            return true
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
     @objc public func sendClipboardWithText(_ text: String) throws {
         try LuminaFfi.sendClipboard(text: text)
     }
@@ -116,6 +142,37 @@ import Foundation
 
     @objc public func startFileTransferWithPath(_ path: String, direction: String) throws -> String {
         try LuminaFfi.startFileTransfer(path: path, direction: direction)
+    }
+
+    @objc public func fetchRemoteDirectoryWithPath(
+        _ path: String,
+        error: NSErrorPointer
+    ) -> NSDictionary? {
+        do {
+            let listing = try LuminaFfi.fetchRemoteDirectory(path: path)
+            return remoteDirectoryDictionary(listing)
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func requestRemoteFileDownloadWithPath(
+        _ path: String,
+        error: NSErrorPointer
+    ) -> String? {
+        do {
+            return try LuminaFfi.requestRemoteFileDownload(path: path)
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
     }
 
     @objc public func getDisplayList() -> [NSDictionary] {
@@ -237,8 +294,8 @@ import Foundation
         metricsDelegate: LuminaMetricsDelegate
     ) {
         self.frameDelegate = frameDelegate
-        LuminaFfi.webrtcStartFramePump(
-            frameCallback: BridgeFrameCallback(delegate: frameDelegate),
+        LuminaFfi.webrtcStartEncodedFramePump(
+            callback: BridgeDecodedPacketCallback(bridge: self),
             metricsCallback: BridgeMetricsCallback(delegate: metricsDelegate)
         )
     }
@@ -584,6 +641,29 @@ import Foundation
             "name": display.name,
             "primary": display.primary,
         ]
+    }
+
+    private func remoteDirectoryDictionary(_ listing: LuminaRemoteDirListing) -> NSDictionary {
+        [
+            "currentPath": listing.currentPath,
+            "parentPath": listing.parentPath as Any,
+            "entries": listing.entries.map { entry in
+                [
+                    "name": entry.name,
+                    "path": entry.path,
+                    "isDirectory": entry.isDir,
+                    "sizeBytes": entry.sizeBytes,
+                ] as NSDictionary
+            },
+            "shortcuts": listing.shortcuts.map { shortcut in
+                [
+                    "id": shortcut.id,
+                    "label": shortcut.label,
+                    "path": shortcut.path,
+                ] as NSDictionary
+            },
+            "error": listing.error as Any,
+        ] as NSDictionary
     }
 }
 

@@ -734,6 +734,11 @@ void uniffi_lumina_ffi_fn_func_webrtc_send_input(RustBuffer serialized, RustCall
 void uniffi_lumina_ffi_fn_func_webrtc_start_control_pump(uint64_t clipboard_callback, uint64_t file_callback, uint64_t collab_callback, uint64_t audio_callback, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_START_ENCODED_FRAME_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_START_ENCODED_FRAME_PUMP
+void uniffi_lumina_ffi_fn_func_webrtc_start_encoded_frame_pump(uint64_t callback, uint64_t metrics_callback, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_START_FRAME_PUMP
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_START_FRAME_PUMP
 void uniffi_lumina_ffi_fn_func_webrtc_start_frame_pump(uint64_t frame_callback, uint64_t metrics_callback, RustCallStatus *_Nonnull out_status
@@ -1370,6 +1375,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_webrtc_send_input(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_START_CONTROL_PUMP
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_START_CONTROL_PUMP
 uint16_t uniffi_lumina_ffi_checksum_func_webrtc_start_control_pump(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_START_ENCODED_FRAME_PUMP
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_START_ENCODED_FRAME_PUMP
+uint16_t uniffi_lumina_ffi_checksum_func_webrtc_start_encoded_frame_pump(void
     
 );
 #endif

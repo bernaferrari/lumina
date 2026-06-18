@@ -201,7 +201,28 @@ actual class RustEngineBridge actual constructor() {
     actual fun startWebrtcFramePump(
         frameCallback: (RustVideoFrame) -> Unit,
         metricsCallback: (RustStreamMetrics) -> Unit,
-    ) = RustEngineBridgeWebRtc.startFramePump(frameCallback, metricsCallback)
+    ) {
+        uniffi.lumina_ffi.webrtcStartEncodedFramePump(
+            object : EncodedPacketCallback {
+                override fun onPacket(packet: uniffi.lumina_ffi.LuminaEncodedPacket) {
+                    decoder.decode(packet.toEncodedVideoPacket())?.let(frameCallback)
+                }
+            },
+            object : uniffi.lumina_ffi.MetricsCallback {
+                override fun onMetrics(metrics: uniffi.lumina_ffi.LuminaStreamMetrics) {
+                    metricsCallback(
+                        RustStreamMetrics(
+                            latencyMs = metrics.latencyMs,
+                            fps = metrics.fps,
+                            bitrateKbps = metrics.bitrateKbps,
+                            packetLoss = metrics.packetLoss,
+                            jitterMs = metrics.jitterMs,
+                        ),
+                    )
+                }
+            },
+        )
+    }
 
     actual fun startWebrtcControlPump(
         clipboardCallback: (String) -> Unit,

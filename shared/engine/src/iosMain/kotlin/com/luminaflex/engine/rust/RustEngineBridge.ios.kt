@@ -1,10 +1,14 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
 package com.luminaflex.engine.rust
 
 import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.RemoteDisplay
 import com.luminaflex.engine.host.HostStreamRuntimeConfig
 import com.luminaflex.engine.protocol.InputEvent
+import com.luminaflex.engine.protocol.RemoteDirShortcut
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
+import com.luminaflex.engine.protocol.RemoteFileEntry
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
@@ -186,7 +190,16 @@ actual class RustEngineBridge actual constructor() {
         maxFps: Int,
         colorSpace: String,
     ) {
-        // Requires iOS FFI framework rebuild with send_stream_config export.
+        IosFfiInterop.runBool("sendStreamConfig") { errorPtr ->
+            bridge.sendStreamConfigWithMaxWidth(
+                maxWidth.toUInt(),
+                maxHeight = maxHeight.toUInt(),
+                bitrateKbps = bitrateKbps.toUInt(),
+                maxFps = maxFps.toUInt(),
+                colorSpace = colorSpace,
+                error = errorPtr,
+            )
+        }
     }
 
     actual fun sendClipboard(text: String) {
@@ -208,14 +221,16 @@ actual class RustEngineBridge actual constructor() {
         startFileTransfer(path, direction)
 
     actual fun fetchRemoteDirectory(path: String): RemoteDirectoryListing =
-        RemoteDirectoryListing(
-            currentPath = path,
-            error = "Remote finder will be available after rebuilding the iOS FFI framework",
+        toRemoteDirectoryListing(
+            IosFfiInterop.runResult("fetchRemoteDirectory") { errorPtr ->
+                bridge.fetchRemoteDirectoryWithPath(path, errorPtr) as NSDictionary
+            },
         )
 
-    actual fun requestRemoteFileDownload(path: String): String {
-        error("Remote file download requires an updated iOS FFI framework")
-    }
+    actual fun requestRemoteFileDownload(path: String): String =
+        IosFfiInterop.runResult("requestRemoteFileDownload") { errorPtr ->
+            bridge.requestRemoteFileDownloadWithPath(path, errorPtr)
+        } ?: error("Failed to request remote file download")
 
     actual fun getDisplays(): List<RemoteDisplay> =
         bridge.getDisplayList()
@@ -455,13 +470,11 @@ actual class RustEngineBridge actual constructor() {
                     channels: UByte,
                     samples: NSData,
                 ) {
-                    val bytes = ByteArray(samples.length.toInt())
-                    samples.getBytes(bytes, length = bytes.size.toULong())
                     audioCallback(
                         timestampUs.toLong(),
                         sampleRate.toInt(),
                         channels.toInt(),
-                        bytes,
+                        samples.toByteArray(),
                     )
                 }
             },
@@ -471,6 +484,32 @@ actual class RustEngineBridge actual constructor() {
 
 actual fun RustEngineBridge.sendTextInput(text: String) {
     sendInput(serializeInput(InputEvent.Text(text)))
+}
+
+@Suppress("UNCHECKED_CAST")
+private fun toRemoteDirectoryListing(dict: NSDictionary): RemoteDirectoryListing {
+    val entries = (dict.objectForKey("entries") as? List<NSDictionary>).orEmpty()
+    val shortcuts = (dict.objectForKey("shortcuts") as? List<NSDictionary>).orEmpty()
+    return RemoteDirectoryListing(
+        currentPath = dict.objectForKey("currentPath") as? String ?: "",
+        parentPath = dict.objectForKey("parentPath") as? String,
+        entries = entries.map { entry ->
+            RemoteFileEntry(
+                name = entry.objectForKey("name") as? String ?: "",
+                path = entry.objectForKey("path") as? String ?: "",
+                isDirectory = entry.objectForKey("isDirectory") as? Boolean ?: false,
+                sizeBytes = (entry.objectForKey("sizeBytes") as? Number)?.toLong() ?: 0L,
+            )
+        },
+        shortcuts = shortcuts.map { shortcut ->
+            RemoteDirShortcut(
+                id = shortcut.objectForKey("id") as? String ?: "",
+                label = shortcut.objectForKey("label") as? String ?: "",
+                path = shortcut.objectForKey("path") as? String ?: "",
+            )
+        },
+        error = dict.objectForKey("error") as? String,
+    )
 }
 
 private fun toRemoteDisplay(dict: NSDictionary): RemoteDisplay =

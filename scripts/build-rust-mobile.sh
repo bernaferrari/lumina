@@ -8,7 +8,7 @@ TARGET="${1:-release}"
 EXTRA=()
 [[ "$TARGET" == "release" ]] && EXTRA+=(--release)
 
-MOBILE_FLAGS=(-p lumina-ffi --features software-decode,webrtc)
+MOBILE_FLAGS=(-p lumina-ffi --no-default-features --features webrtc)
 IOS_DIR="$ROOT/shared/engine/lumina-ffi-ios"
 BINDINGS_DIR="$IOS_DIR/Sources"
 
@@ -24,14 +24,16 @@ done
 
 mkdir -p "$BINDINGS_DIR"
 
+echo "==> Desktop dylib for Kotlin UniFFI bindings..."
+if [[ ! -f "target/${TARGET}/liblumina_ffi.dylib" ]]; then
+  cargo build "${EXTRA[@]}" -p lumina-ffi
+fi
+
 echo "==> UniFFI bindings..."
 mkdir -p ../shared/engine/generated/uniffi
 cargo run --bin uniffi-bindgen -- generate --language kotlin --library \
   --out-dir ../shared/engine/generated/uniffi \
-  "target/${TARGET}/liblumina_ffi.dylib" 2>/dev/null \
-  || cargo run --bin uniffi-bindgen -- generate --language kotlin --library \
-    --out-dir ../shared/engine/generated/uniffi \
-    "target/aarch64-apple-ios-sim/${TARGET}/liblumina_ffi.a"
+  "target/${TARGET}/liblumina_ffi.dylib"
 
 cargo run --bin uniffi-bindgen -- generate --language swift --library \
   --out-dir "$BINDINGS_DIR" \
