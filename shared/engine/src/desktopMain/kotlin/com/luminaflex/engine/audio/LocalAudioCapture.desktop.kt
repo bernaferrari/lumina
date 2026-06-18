@@ -14,17 +14,19 @@ actual class LocalAudioCapture actual constructor() {
     actual fun start(sampleRate: Int, channels: Int, onPcm: (ByteArray) -> Unit) {
         stop()
         val format = AudioFormat(sampleRate.toFloat(), 16, channels.coerceIn(1, 2), true, false)
-        val info = DataLine.Info(TargetDataLine::class.java, format)
-        line = (AudioSystem.getLine(info) as TargetDataLine).apply {
-            open(format)
-            start()
-        }
+        val captureLine = runCatching {
+            val info = DataLine.Info(TargetDataLine::class.java, format)
+            (AudioSystem.getLine(info) as TargetDataLine).apply {
+                open(format)
+                start()
+            }
+        }.getOrNull() ?: return
+        line = captureLine
         running.set(true)
-        val captureLine = line ?: return
         thread = Thread {
             val buffer = ByteArray(4096)
             while (running.get()) {
-                val read = captureLine.read(buffer, 0, buffer.size)
+                val read = runCatching { captureLine.read(buffer, 0, buffer.size) }.getOrDefault(0)
                 if (read > 0) {
                     onPcm(buffer.copyOf(read))
                 }
@@ -40,7 +42,7 @@ actual class LocalAudioCapture actual constructor() {
         running.set(false)
         thread?.interrupt()
         thread = null
-        line?.run {
+        line?.runCatching {
             stop()
             close()
         }

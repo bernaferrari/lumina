@@ -425,6 +425,7 @@ fun SessionScreen(
                             fileTransferLabel = if (prefersOnScreenKeyboard) "Send photo" else "Send file",
                             clipboardLabel = if (prefersOnScreenKeyboard) "Paste photo" else "Paste now",
                             onToggleCollab = { viewModel.toggleCollaboration() },
+                            audioSupported = state.audioSupported,
                             onToggleAudio = { viewModel.toggleAudio() },
                             recordingSupported = state.recordingSupported,
                             recordingEnabled = state.recordingEnabled,

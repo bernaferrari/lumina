@@ -39,7 +39,9 @@ class NegotiateCapabilitiesUseCase(
                 config.streaming.preferredCodec,
             ),
             audioCodec = if (hostCaps.audioCodec == clientCaps.audioCodec) hostCaps.audioCodec else clientCaps.audioCodec,
-            bidirectionalAudio = hostCaps.bidirectionalAudio && clientCaps.bidirectionalAudio,
+            bidirectionalAudio = hostCaps.bidirectionalAudio &&
+                clientCaps.bidirectionalAudio &&
+                config.features.sessionAudio,
             bidirectionalVideo = hostCaps.bidirectionalVideo && clientCaps.bidirectionalVideo,
             fileTransfer = hostCaps.fileTransfer && clientCaps.fileTransfer,
             clipboardFiles = hostCaps.clipboardFiles && clientCaps.clipboardFiles,

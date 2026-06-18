@@ -107,6 +107,10 @@ struct Args {
     /// Action when the viewer disconnects: none, lock, sleep, shutdown.
     #[arg(long, default_value = "lock")]
     on_disconnect: String,
+
+    /// Capture and stream system audio to viewers (off by default).
+    #[arg(long, default_value_t = false)]
+    audio: bool,
 }
 
 #[tokio::main]
@@ -170,8 +174,12 @@ async fn main() -> anyhow::Result<()> {
     let display_index = Arc::new(AtomicUsize::new(args.display));
     let (packet_tx, _) = tokio::sync::broadcast::channel::<EncodedVideoFrame>(8);
     let (audio_tx, _) = tokio::sync::broadcast::channel::<lumina_encode::EncodedAudioFrame>(64);
-    let _audio_enabled = audio_capture::spawn_audio_capture(audio_tx.clone());
-    info!("host audio capture broadcaster ready");
+    if args.audio {
+        let _audio_enabled = audio_capture::spawn_audio_capture(audio_tx.clone());
+        info!("host audio capture enabled");
+    } else {
+        info!("host audio capture disabled (pass --audio to enable)");
+    }
     let capture_packet_tx = packet_tx.clone();
     let capture_stream_config = stream_config.clone();
     let capture_display = display_index.clone();

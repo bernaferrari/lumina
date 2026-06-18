@@ -21,22 +21,25 @@ actual class RemoteAudioPlayer actual constructor() {
             true,
             false,
         )
-        val info = DataLine.Info(SourceDataLine::class.java, format)
-        line = (AudioSystem.getLine(info) as SourceDataLine).apply {
-            open(format)
-            start()
-        }
+        line = runCatching {
+            val info = DataLine.Info(SourceDataLine::class.java, format)
+            (AudioSystem.getLine(info) as SourceDataLine).apply {
+                open(format)
+                start()
+            }
+        }.getOrNull()
     }
 
     actual fun playPcm(samples: ByteArray, sampleRate: Int, channels: Int) {
         if (line == null || sampleRate != activeSampleRate || channels != activeChannels) {
             start(sampleRate, channels)
         }
-        line?.write(samples, 0, samples.size)
+        val output = line ?: return
+        runCatching { output.write(samples, 0, samples.size) }
     }
 
     actual fun stop() {
-        line?.run {
+        line?.runCatching {
             drain()
             stop()
             close()

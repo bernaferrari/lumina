@@ -103,10 +103,6 @@ class LuminaProtocolEngine(
             },
         )
 
-        if (session.agreed.bidirectionalAudio) {
-            bridge.startAudio()
-        }
-
         bridge.startFramePump { frame ->
             _videoFrames.tryEmit(
                 VideoFrame(

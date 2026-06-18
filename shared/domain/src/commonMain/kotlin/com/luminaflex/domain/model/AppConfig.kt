@@ -120,6 +120,8 @@ data class FeatureFlags(
     val fileDragDrop: Boolean = true,
     val collaboration: Boolean = true,
     val sessionRecording: Boolean = true,
+    /** When false, sessions negotiate without bidirectional audio. */
+    val sessionAudio: Boolean = true,
     val aiAssist: Boolean = false,
     val printing: Boolean = false,
     val usbPassthrough: Boolean = false,
