@@ -20,7 +20,7 @@ use lumina_crypto::{encrypt_video_payload, session_key_from_cert, Encryptor};
 use lumina_core::file_transfer::set_incoming_directory;
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::keys::KeyPair;
-use lumina_encode::diff::compute_diff;
+use lumina_encode::{compute_motion_diff, MotionMetrics};
 use lumina_encode::video::{EncodedVideoFrame, VideoEncoderBackend, VideoEncoderConfig};
 use stream_runtime::StreamRuntimeConfig;
 use lumina_transport::quic::{QuicConfig, QuicServer};
@@ -365,15 +365,16 @@ fn run_capture_encode_loop(
             frame = black_frame(&frame);
         }
 
-        if let Some(ref prev) = previous {
-            let diff = compute_diff(prev, &frame);
-            if diff.change_percentage < CHANGE_SKIP_THRESHOLD {
-                next_frame += frame_interval;
-                thread::sleep(next_frame.saturating_duration_since(Instant::now()));
-                continue;
-            }
+        let motion = previous
+            .as_ref()
+            .map(|prev| MotionMetrics::from_diff(&compute_motion_diff(prev, &frame)))
+            .unwrap_or_default();
+        if motion.change_percentage < CHANGE_SKIP_THRESHOLD {
+            next_frame += frame_interval;
+            thread::sleep(next_frame.saturating_duration_since(Instant::now()));
+            continue;
         }
-        let Ok(mut encoded_packets) = encoder.encode(&frame, force_keyframe) else {
+        let Ok(mut encoded_packets) = encoder.encode(&frame, force_keyframe, &motion) else {
             continue;
         };
         if let Ok(extra) = encoder.drain_packets() {

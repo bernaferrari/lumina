@@ -81,8 +81,21 @@ class AndroidHardwareVideoDecoder(
 
     private fun resolveDecoderMime(preferred: VideoCodec): String {
         val candidates = when (preferred) {
-            VideoCodec.VP9 -> listOf(MediaFormat.MIMETYPE_VIDEO_VP9, MediaFormat.MIMETYPE_VIDEO_AV1)
-            else -> listOf(MediaFormat.MIMETYPE_VIDEO_AV1, MediaFormat.MIMETYPE_VIDEO_VP9)
+            VideoCodec.VP8 -> listOf(
+                MediaFormat.MIMETYPE_VIDEO_VP8,
+                MediaFormat.MIMETYPE_VIDEO_VP9,
+                MediaFormat.MIMETYPE_VIDEO_AV1,
+            )
+            VideoCodec.VP9 -> listOf(
+                MediaFormat.MIMETYPE_VIDEO_VP9,
+                MediaFormat.MIMETYPE_VIDEO_AV1,
+                MediaFormat.MIMETYPE_VIDEO_VP8,
+            )
+            else -> listOf(
+                MediaFormat.MIMETYPE_VIDEO_AV1,
+                MediaFormat.MIMETYPE_VIDEO_VP9,
+                MediaFormat.MIMETYPE_VIDEO_VP8,
+            )
         }
         return candidates.firstOrNull { isDecoderAvailable(it) }
             ?: MediaFormat.MIMETYPE_VIDEO_VP9

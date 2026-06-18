@@ -204,7 +204,7 @@ async function connectRelay(deviceId, password) {
   }
   const codecs = await probeDecoderSupport();
   if (codecs.length === 0) {
-    setStatus("This browser lacks WebCodecs (AV1/VP9)", "error");
+    setStatus("This browser lacks WebCodecs (AV1/VP9/VP8)", "error");
     return;
   }
 
@@ -288,7 +288,7 @@ async function connect(wsUrl, hostLabel) {
 
   const gatewayCodecs = await probeDecoderSupport();
   if (gatewayCodecs.length === 0) {
-    setStatus("This browser lacks WebCodecs (AV1/VP9)", "error");
+    setStatus("This browser lacks WebCodecs (AV1/VP9/VP8)", "error");
     return;
   }
 
