@@ -11,6 +11,9 @@ pub mod vpx;
 #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
 pub mod videotoolbox;
 
+#[cfg(all(feature = "windows-mf", target_os = "windows"))]
+pub mod mf_h264;
+
 pub use audio::{pcm_i16_to_le_bytes, AudioDecoder, AudioEncoder, EncodedAudioFrame};
 pub use diff::FrameDiff;
 pub use fast_av1::FastAv1Tuning;

@@ -1,4 +1,5 @@
-# Production coturn template — copy to turnserver.prod.conf and set EXTERNAL_IP.
+# Production coturn template — rendered to turnserver.prod.conf by scripts/onboard-relay-prod.sh.
+# STUN on 3478; TURN on 3478 (udp/tcp); TURNS on tls-listening-port 5349 (tcp).
 listening-port=3478
 tls-listening-port=5349
 fingerprint
@@ -10,5 +11,7 @@ min-port=49160
 max-port=49200
 no-multicast-peers
 no-cli
-cert=/etc/coturn/relay.crt
-pkey=/etc/coturn/relay.key
+no-tlsv1
+no-tlsv1_1
+cert=/etc/coturn/certs/relay.crt
+pkey=/etc/coturn/certs/relay.key

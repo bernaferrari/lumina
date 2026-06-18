@@ -30,6 +30,9 @@ DerivedData/
 # Dev TLS material (generate via scripts/generate-dev-certs.sh)
 infra/certs/
 
+# Generated production coturn config (contains TURN_SECRET)
+infra/coturn/turnserver.prod.conf
+
 # Rust
 rust/target/
 **/*.rs.bk

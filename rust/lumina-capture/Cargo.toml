@@ -23,5 +23,8 @@ parking_lot = { version = "0.12", optional = true }
 [target.'cfg(not(target_os = "android"))'.dependencies]
 scrap = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+xcap = "0.9.6"
+
 [build-dependencies]
 cc = "1.2"

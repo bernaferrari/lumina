@@ -59,5 +59,11 @@ if reg.get("password"):
     print(f"Password:  {reg['password']}")
 PY
 
+if [[ "$PLATFORM" == "linux" && -n "${WAYLAND_DISPLAY:-}" ]]; then
+  echo ""
+  echo "Wayland: approve the screen-capture portal prompt when the host agent starts."
+  echo "Requires xdg-desktop-portal, pipewire, and a compositor with ScreenCast (GNOME/KDE)."
+fi
+
 echo ""
 echo "Next: merge ${CONFIG_PATH} into your Lumina config, then Start sharing from the app."

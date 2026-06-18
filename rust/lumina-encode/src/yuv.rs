@@ -19,6 +19,16 @@ impl ColorMatrix {
 }
 
 #[derive(Clone)]
+pub struct Nv12Frame {
+    pub y_plane: Vec<u8>,
+    pub uv_plane: Vec<u8>,
+    pub y_stride: usize,
+    pub uv_stride: usize,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone)]
 pub struct Yuv420Frame {
     pub y_plane: Vec<u8>,
     pub u_plane: Vec<u8>,
@@ -31,6 +41,36 @@ pub struct Yuv420Frame {
 
 pub fn rgba_to_yuv420(frame: &CapturedFrame) -> Result<Yuv420Frame> {
     rgba_to_yuv420_with_matrix(frame, ColorMatrix::Bt709)
+}
+
+pub fn rgba_to_nv12(frame: &CapturedFrame) -> Result<Nv12Frame> {
+    rgba_to_nv12_with_matrix(frame, ColorMatrix::Bt709)
+}
+
+pub fn rgba_to_nv12_with_matrix(
+    frame: &CapturedFrame,
+    matrix: ColorMatrix,
+) -> Result<Nv12Frame> {
+    if matches!(frame.format, PixelFormat::Nv12) {
+        return captured_nv12_to_frame(frame);
+    }
+    let yuv = rgba_to_yuv420_with_matrix(frame, matrix)?;
+    Ok(yuv420_to_nv12(&yuv))
+}
+
+pub fn pack_nv12(nv12: &Nv12Frame) -> Vec<u8> {
+    let y_rows = usize::try_from(nv12.height).unwrap_or(0);
+    let uv_rows = y_rows / 2;
+    let mut buf = Vec::with_capacity(nv12.y_stride * y_rows + nv12.uv_stride * uv_rows);
+    for row in 0..y_rows {
+        let start = row * nv12.y_stride;
+        buf.extend_from_slice(&nv12.y_plane[start..start + nv12.y_stride]);
+    }
+    for row in 0..uv_rows {
+        let start = row * nv12.uv_stride;
+        buf.extend_from_slice(&nv12.uv_plane[start..start + nv12.uv_stride]);
+    }
+    buf
 }
 
 pub fn rgba_to_yuv420_with_matrix(
@@ -152,6 +192,60 @@ fn matrix_coefficients(matrix: ColorMatrix) -> (u32, u32, u32) {
     match matrix {
         ColorMatrix::Bt709 => (65_738, 129_057, 25_020),
         ColorMatrix::DisplayP3 => (68_492, 133_974, 21_026),
+    }
+}
+
+fn captured_nv12_to_frame(frame: &CapturedFrame) -> Result<Nv12Frame> {
+    let width = frame.width;
+    let height = frame.height;
+    let y_stride = usize::try_from(frame.stride).unwrap_or(width as usize);
+    let y_rows = usize::try_from(height).unwrap_or(0);
+    let y_size = y_stride.saturating_mul(y_rows);
+    if frame.data.len() < y_size {
+        return Err(LuminaError::Codec("NV12 frame truncated".into()));
+    }
+
+    let uv_rows = y_rows / 2;
+    let uv_stride = y_stride;
+    let uv_size = uv_stride.saturating_mul(uv_rows);
+    if frame.data.len() < y_size + uv_size {
+        return Err(LuminaError::Codec("NV12 chroma plane truncated".into()));
+    }
+
+    Ok(Nv12Frame {
+        y_plane: frame.data[..y_size].to_vec(),
+        uv_plane: frame.data[y_size..y_size + uv_size].to_vec(),
+        y_stride,
+        uv_stride,
+        width,
+        height,
+    })
+}
+
+fn yuv420_to_nv12(yuv: &Yuv420Frame) -> Nv12Frame {
+    let width = usize::try_from(yuv.width).unwrap_or(0);
+    let height = usize::try_from(yuv.height).unwrap_or(0);
+    let y_stride = yuv.y_stride;
+    let uv_stride = y_stride;
+    let uv_rows = height / 2;
+    let mut uv_plane = vec![128u8; uv_stride * uv_rows];
+
+    for row in 0..uv_rows {
+        for col in 0..width / 2 {
+            let uv_idx = row * uv_stride + col * 2;
+            let src_idx = row * yuv.uv_stride + col;
+            uv_plane[uv_idx] = yuv.u_plane[src_idx];
+            uv_plane[uv_idx + 1] = yuv.v_plane[src_idx];
+        }
+    }
+
+    Nv12Frame {
+        y_plane: yuv.y_plane.clone(),
+        uv_plane,
+        y_stride,
+        uv_stride,
+        width: yuv.width,
+        height: yuv.height,
     }
 }
 

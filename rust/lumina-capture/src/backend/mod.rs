@@ -4,6 +4,9 @@ mod sck;
 #[cfg(all(target_os = "windows", not(target_os = "android")))]
 mod dxgi;
 
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+mod linux;
+
 #[cfg(not(target_os = "android"))]
 mod scrap;
 
@@ -37,6 +40,16 @@ pub fn create(config: &CaptureConfig) -> Result<Box<dyn CaptureBackend>> {
     {
         let backend = dxgi::DxgiBackend::new(config)?;
         Ok(Box::new(backend))
+    }
+
+    #[cfg(all(target_os = "linux", not(target_os = "android")))]
+    {
+        match linux::LinuxBackend::new(config) {
+            Ok(backend) => return Ok(Box::new(backend)),
+            Err(error) => {
+                tracing::warn!("xcap linux capture failed ({error}); falling back to X11 scrap");
+            }
+        }
     }
 
     #[cfg(all(
