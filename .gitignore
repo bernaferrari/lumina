@@ -38,6 +38,9 @@ rust/target/
 **/generated/
 **/uniffi/
 
+# iOS Rust FFI (built via scripts/build-rust-mobile.sh)
+shared/engine/lumina-ffi-ios/LuminaRustFFI.xcframework/
+
 # OS
 .DS_Store
 Thumbs.db
