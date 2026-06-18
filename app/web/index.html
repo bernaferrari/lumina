@@ -98,6 +98,7 @@
 
         <div class="canvas-wrap" id="canvas-wrap" hidden>
           <canvas id="stream-canvas" tabindex="0" aria-label="Remote desktop — click here, then type to control the remote keyboard"></canvas>
+          <div class="collab-cursors" id="collab-cursors" aria-hidden="true"></div>
           <div class="canvas-overlay" id="canvas-overlay" hidden>
             <div class="overlay-content">
               <p id="overlay-message">Connecting…</p>
@@ -110,11 +111,27 @@
       <footer class="bottom-bar" id="bottom-bar" hidden>
         <button type="button" class="tool-btn" id="btn-paste" title="Paste clipboard to remote">Paste</button>
         <button type="button" class="tool-btn" id="btn-keyboard" title="Send text to remote">Type</button>
+        <button type="button" class="tool-btn" id="btn-audio" title="Mute remote audio" aria-pressed="false">Audio</button>
+        <button type="button" class="tool-btn" id="btn-display" title="Switch remote display" hidden>Display</button>
+        <button type="button" class="tool-btn" id="btn-files" title="Send a file to the remote computer">Files</button>
+        <button type="button" class="tool-btn" id="btn-collab" title="Share your cursor with collaborators" aria-pressed="false">Collab</button>
         <button type="button" class="tool-btn" id="btn-watch" title="Watch only — no input sent">Watch only</button>
+        <input type="file" id="file-input" hidden />
         <span class="spacer"></span>
+        <span class="file-status" id="file-status" hidden></span>
         <span class="path-chip" id="path-chip">Direct</span>
       </footer>
     </div>
+
+    <dialog id="display-dialog" class="dialog">
+      <form method="dialog" id="display-form">
+        <h2>Remote displays</h2>
+        <ul class="display-list" id="display-list"></ul>
+        <div class="dialog-actions">
+          <button type="button" class="btn ghost" id="display-cancel">Close</button>
+        </div>
+      </form>
+    </dialog>
 
     <dialog id="text-dialog" class="dialog">
       <form method="dialog" id="text-form">

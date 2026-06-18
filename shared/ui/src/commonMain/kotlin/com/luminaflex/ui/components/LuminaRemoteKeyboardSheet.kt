@@ -1,10 +1,14 @@
 package com.luminaflex.ui.components
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import com.luminaflex.ui.platform.luminaSafeDrawingPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -12,6 +16,7 @@ import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -42,13 +47,14 @@ enum class RemoteTextDeliveryMode {
  * Optional on-screen keyboard for typing into a remote session from touch devices.
  * Supports multi-line paste (terminal-style) without tapping Enter per line.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LuminaRemoteKeyboardSheet(
     visible: Boolean,
     onDismiss: () -> Unit,
     onSendText: (String, RemoteTextDeliveryMode) -> Unit,
     onReadClipboard: () -> String?,
+    onSendSpecialKey: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (!visible) return
@@ -93,6 +99,41 @@ fun LuminaRemoteKeyboardSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Special keys",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    (remoteNavigationKeys + remoteModifierKeys + remoteArrowKeys).forEach { key ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { onSendSpecialKey(key.keyCode) },
+                            label = { Text(key.label) },
+                        )
+                    }
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    remoteFunctionKeys.forEach { key ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { onSendSpecialKey(key.keyCode) },
+                            label = { Text(key.label) },
+                        )
+                    }
                 }
             }
 

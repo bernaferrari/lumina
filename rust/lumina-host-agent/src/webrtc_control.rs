@@ -11,7 +11,9 @@ use lumina_core::file_transfer::{
     finish_transfer, register_incoming_transfer_to, write_incoming_chunk,
 };
 use lumina_core::file_browser::resolve_upload_directory;
+use lumina_encode::EncodedAudioFrame;
 use lumina_transport::webrtc::WebRtcConnection;
+use tokio::sync::broadcast;
 use tracing::{info, warn};
 
 use crate::control::set_host_clipboard;
@@ -24,6 +26,7 @@ pub async fn run_webrtc_control_loop(
     connection: Arc<WebRtcConnection>,
     display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
+    mut audio_rx: broadcast::Receiver<EncodedAudioFrame>,
 ) {
     if let Ok(displays) = list_displays() {
         let payload = ControlMessage::display_list(&displays).encode();
@@ -32,30 +35,54 @@ pub async fn run_webrtc_control_loop(
     }
 
     loop {
-        let payload = match connection.recv_control().await {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                warn!("relay WebRTC control channel closed: {error}");
-                break;
+        tokio::select! {
+            audio_result = audio_rx.recv() => {
+                match audio_result {
+                    Ok(frame) => {
+                        let message = ControlMessage::audio_frame(
+                            &lumina_core::control::AudioFramePayload {
+                                timestamp_us: frame.timestamp_us,
+                                sample_rate: frame.sample_rate,
+                                channels: frame.channels,
+                                samples: frame.data,
+                            },
+                        );
+                        if let Err(error) = connection.send_control(&message.encode()).await {
+                            warn!("failed to send relay host audio frame: {error}");
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
             }
-        };
-        let message = match ControlMessage::decode(&payload) {
-            Ok(message) => message,
-            Err(error) => {
-                warn!("invalid WebRTC control payload: {error}");
-                continue;
-            }
-        };
+            payload_result = connection.recv_control() => {
+                let payload = match payload_result {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        warn!("relay WebRTC control channel closed: {error}");
+                        break;
+                    }
+                };
+                let message = match ControlMessage::decode(&payload) {
+                    Ok(message) => message,
+                    Err(error) => {
+                        warn!("invalid WebRTC control payload: {error}");
+                        continue;
+                    }
+                };
 
-        if let Err(error) = handle_message(
-            &connection,
-            message,
-            &display_index,
-            &stream_config,
-        )
-        .await
-        {
-            warn!("relay WebRTC control handler error: {error}");
+                if let Err(error) = handle_message(
+                    &connection,
+                    message,
+                    &display_index,
+                    &stream_config,
+                )
+                .await
+                {
+                    warn!("relay WebRTC control handler error: {error}");
+                }
+            }
         }
     }
 }

@@ -32,6 +32,7 @@ import Foundation
 @objc public class LuminaFfiBridge: NSObject {
     @objc public static let shared = LuminaFfiBridge()
     private let decoder = LuminaVideoDecoder()
+    private let pcmPlayer = LuminaPcmAudioPlayer()
     private var frameDelegate: LuminaFrameDelegate?
 
     @objc public func initializeWithSessionId(
@@ -207,6 +208,18 @@ import Foundation
 
     @objc public func selectDisplayWithIndex(_ index: UInt32) throws {
         try LuminaFfi.selectDisplay(index: index)
+    }
+
+    @objc public func startRemoteAudioPlayback(sampleRate: UInt32, channels: UInt8) {
+        pcmPlayer.start(sampleRate: sampleRate, channels: channels)
+    }
+
+    @objc public func playRemoteAudio(samples: Data, sampleRate: UInt32, channels: UInt8) {
+        pcmPlayer.play(samples: samples, sampleRate: sampleRate, channels: channels)
+    }
+
+    @objc public func stopRemoteAudioPlayback() {
+        pcmPlayer.stop()
     }
 
     @objc public func startAudioStream() {

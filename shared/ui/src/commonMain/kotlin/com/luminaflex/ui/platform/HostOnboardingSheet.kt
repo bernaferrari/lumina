@@ -36,6 +36,8 @@ fun HostOnboardingSheet(
     relayDevicePassword: String? = null,
     isRegisteringRelay: Boolean = false,
     onCopied: (String) -> Unit = {},
+    remoteControlHint: String? = null,
+    onOpenRemoteControlSettings: (() -> Unit)? = null,
 ) {
     if (!visible) return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -143,6 +145,26 @@ fun HostOnboardingSheet(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                }
+            }
+
+            if (!remoteControlHint.isNullOrBlank()) {
+                Text(
+                    text = "Remote control",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = remoteControlHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (onOpenRemoteControlSettings != null) {
+                    FilledTonalButton(
+                        onClick = onOpenRemoteControlSettings,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Open Accessibility settings")
                     }
                 }
             }

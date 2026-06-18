@@ -2429,6 +2429,7 @@ dependencies = [
  "lumina-encode",
  "lumina-transport",
  "reqwest",
+ "screencapturekit",
  "serde",
  "serde_json",
  "tokio",

@@ -5,6 +5,7 @@ use std::time::Duration;
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::{encrypt_video_payload, Encryptor};
 use lumina_encode::video::EncodedVideoFrame;
+use lumina_encode::EncodedAudioFrame;
 use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection};
 use serde::Deserialize;
 use serde_json::Value;
@@ -37,6 +38,7 @@ pub fn spawn_relay_poll(
     device_token: String,
     host_cert: Vec<u8>,
     mut packet_rx: broadcast::Receiver<EncodedVideoFrame>,
+    audio_rx: broadcast::Receiver<EncodedAudioFrame>,
     stream_config: Arc<StreamRuntimeConfig>,
     display_index: Arc<AtomicUsize>,
 ) {
@@ -79,11 +81,13 @@ pub fn spawn_relay_poll(
                                         let control_connection = connection.clone();
                                         let control_display = display_index.clone();
                                         let control_stream = stream_config.clone();
+                                        let control_audio = audio_rx.resubscribe();
                                         control_task = Some(tokio::spawn(async move {
                                             webrtc_control::run_webrtc_control_loop(
                                                 control_connection,
                                                 control_display,
                                                 control_stream,
+                                                control_audio,
                                             )
                                             .await;
                                         }));

@@ -9,11 +9,20 @@ use lumina_encode::{AudioEncoder, EncodedAudioFrame};
 use tokio::sync::broadcast;
 use tracing::{info, warn};
 
-const TARGET_SAMPLE_RATE: u32 = 48_000;
-const TARGET_CHANNELS: u8 = 2;
+pub(crate) const TARGET_SAMPLE_RATE: u32 = 48_000;
+pub(crate) const TARGET_CHANNELS: u8 = 2;
 
 pub fn spawn_audio_capture(sender: broadcast::Sender<EncodedAudioFrame>) -> Arc<AtomicBool> {
     let enabled = Arc::new(AtomicBool::new(true));
+
+    #[cfg(target_os = "macos")]
+    {
+        if crate::sck_audio::spawn(sender.clone(), enabled.clone()) {
+            return enabled;
+        }
+        info!("falling back to cpal audio capture");
+    }
+
     let enabled_flag = enabled.clone();
     thread::spawn(move || {
         if let Err(error) = run_capture_loop(sender, enabled_flag) {
@@ -137,7 +146,7 @@ fn append_samples_f32(data: &[f32], channels: u8, out: &mut Vec<i16>) {
     }
 }
 
-fn flush_pcm(
+pub(crate) fn flush_pcm(
     pcm_buffer: &mut Vec<i16>,
     frame_samples: usize,
     sample_rate: u32,
@@ -158,7 +167,7 @@ fn flush_pcm(
     }
 }
 
-fn resample_to_stereo_48k(input: &[i16], sample_rate: u32, channels: u8) -> Vec<i16> {
+pub(crate) fn resample_to_stereo_48k(input: &[i16], sample_rate: u32, channels: u8) -> Vec<i16> {
     let channel_count = usize::from(channels.max(1));
     if channel_count == 0 {
         return Vec::new();

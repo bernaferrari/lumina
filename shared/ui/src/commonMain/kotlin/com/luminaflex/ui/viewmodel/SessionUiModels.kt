@@ -29,6 +29,8 @@ data class SessionUiState(
     val collaborationEnabled: Boolean = false,
     val collaboratorCursors: Map<String, CollaboratorCursor> = emptyMap(),
     val audioEnabled: Boolean = false,
+    val recordingSupported: Boolean = false,
+    val recordingEnabled: Boolean = false,
     val clipboardPreview: String? = null,
     val clipboardSyncActive: Boolean = false,
     val fileTransferStatus: String? = null,

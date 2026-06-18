@@ -10,6 +10,12 @@ import {
   textInput,
   keyEvent,
   encodeControlInput,
+  encodeControlSelectDisplay,
+  encodeControlListDisplays,
+  encodeControlFileStart,
+  encodeControlFileChunk,
+  encodeControlCollabCursor,
+  FILE_CHUNK_SIZE,
 } from "./protocol.js";
 import { hostKeyCode, shouldCaptureKey } from "./keyboard.js";
 import {
@@ -38,7 +44,18 @@ const $ = (id) => document.getElementById(id);
 
 const remoteAudio = new RemoteAudioPlayer();
 let audioEnabled = true;
-let remoteDisplays = [];
+let collabEnabled = false;
+let selectedDisplayIndex = 0;
+let nextTransferId = 1;
+let participantId = `web-${Math.random().toString(36).slice(2, 10)}`;
+let participantName = "Web viewer";
+
+const sessionUi = {
+  displays: [],
+  collabCursors: new Map(),
+  fileTransfers: new Map(),
+  incomingFiles: new Map(),
+};
 
 const state = {
   socket: null,
@@ -57,6 +74,7 @@ const els = {
   connectCard: $("connect-card"),
   canvasWrap: $("canvas-wrap"),
   canvas: $("stream-canvas"),
+  collabCursors: $("collab-cursors"),
   overlay: $("canvas-overlay"),
   overlayMessage: $("overlay-message"),
   statusLabel: $("status-label"),
@@ -78,7 +96,17 @@ const els = {
   smoothScaling: $("smooth-scaling"),
   btnPaste: $("btn-paste"),
   btnKeyboard: $("btn-keyboard"),
+  btnAudio: $("btn-audio"),
+  btnDisplay: $("btn-display"),
+  btnFiles: $("btn-files"),
+  btnCollab: $("btn-collab"),
   btnWatch: $("btn-watch"),
+  fileInput: $("file-input"),
+  fileStatus: $("file-status"),
+  displayDialog: $("display-dialog"),
+  displayForm: $("display-form"),
+  displayList: $("display-list"),
+  displayCancel: $("display-cancel"),
   btnInstall: $("btn-install"),
   btnReconnect: $("btn-reconnect"),
   textDialog: $("text-dialog"),
@@ -97,6 +125,7 @@ async function ingestVideoPacket(packet) {
     if (!decoded) return;
     if (await decoder.decode(decoded)) {
       showOverlay("", false);
+      renderCollabCursors();
     }
   });
 }
@@ -141,6 +170,25 @@ function sendInput(payload) {
   }
 }
 
+function sendControlFrame(buffer) {
+  if (state.transport === "relay" && state.webrtc) {
+    return state.webrtc.sendControl(buffer);
+  }
+  return false;
+}
+
+function resetSessionUi() {
+  sessionUi.displays = [];
+  sessionUi.collabCursors.clear();
+  sessionUi.fileTransfers.clear();
+  sessionUi.incomingFiles.clear();
+  selectedDisplayIndex = 0;
+  renderCollabCursors();
+  renderDisplayPicker();
+  updateDisplayButton();
+  updateFileStatus("");
+}
+
 function setPathChip(label) {
   if (els.pathChip) els.pathChip.textContent = label;
 }
@@ -148,6 +196,301 @@ function setPathChip(label) {
 function updateRelayPasswordVisibility() {
   const show = isRelayDeviceId(els.hostInput.value.trim());
   els.relayPasswordRow.hidden = !show;
+}
+
+function updateDisplayButton() {
+  const count = sessionUi.displays.length;
+  els.btnDisplay.hidden = count <= 1;
+  if (count > 1) {
+    const current = sessionUi.displays.find((display) => display.index === selectedDisplayIndex);
+    els.btnDisplay.textContent = current?.name ? `Display · ${current.name}` : "Display";
+  }
+}
+
+function updateFileStatus(text) {
+  if (!els.fileStatus) return;
+  els.fileStatus.hidden = !text;
+  els.fileStatus.textContent = text;
+}
+
+function frameLayout() {
+  const rect = els.canvas.getBoundingClientRect();
+  const frameWidth = stream.frameWidth || rect.width;
+  const frameHeight = stream.frameHeight || rect.height;
+  const scale = Math.min(rect.width / frameWidth, rect.height / frameHeight);
+  const drawW = frameWidth * scale;
+  const drawH = frameHeight * scale;
+  return {
+    offsetX: (rect.width - drawW) / 2,
+    offsetY: (rect.height - drawH) / 2,
+    drawW,
+    drawH,
+  };
+}
+
+function renderCollabCursors() {
+  if (!els.collabCursors) return;
+  els.collabCursors.innerHTML = "";
+  const layout = frameLayout();
+  for (const cursor of sessionUi.collabCursors.values()) {
+    if (!cursor.active) continue;
+    const marker = document.createElement("div");
+    marker.className = "collab-cursor";
+    marker.style.left = `${layout.offsetX + cursor.x * layout.drawW}px`;
+    marker.style.top = `${layout.offsetY + cursor.y * layout.drawH}px`;
+
+    const dot = document.createElement("span");
+    dot.className = "collab-cursor-dot";
+    marker.appendChild(dot);
+
+    if (cursor.name) {
+      const label = document.createElement("span");
+      label.className = "collab-cursor-label";
+      label.textContent = cursor.name;
+      marker.appendChild(label);
+    }
+
+    els.collabCursors.appendChild(marker);
+  }
+}
+
+function renderDisplayPicker() {
+  if (!els.displayList) return;
+  els.displayList.innerHTML = "";
+  for (const display of sessionUi.displays) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "display-option";
+    button.setAttribute("aria-pressed", String(display.index === selectedDisplayIndex));
+    button.textContent = display.name || `Display ${display.index + 1}`;
+    const meta = document.createElement("span");
+    meta.className = "display-option-meta";
+    meta.textContent = `${display.width}×${display.height}${display.primary ? " · Primary" : ""}`;
+    button.appendChild(meta);
+    button.addEventListener("click", () => {
+      selectDisplay(display.index);
+      els.displayDialog.close();
+    });
+    item.appendChild(button);
+    els.displayList.appendChild(item);
+  }
+}
+
+function selectDisplay(index) {
+  selectedDisplayIndex = index;
+  updateDisplayButton();
+  renderDisplayPicker();
+  if (sendControlFrame(encodeControlSelectDisplay(index))) {
+    const current = sessionUi.displays.find((display) => display.index === index);
+    setStatus(`Switched to ${current?.name ?? `display ${index + 1}`}`, "ok");
+  }
+}
+
+function handleSessionEvent(event) {
+  switch (event.type) {
+    case "clipboard":
+      if (event.text) {
+        navigator.clipboard?.writeText(event.text).catch(() => {});
+      }
+      break;
+    case "audio_pcm":
+      if (audioEnabled) {
+        if (event.pcm) {
+          remoteAudio.playPcmInt16(event.pcm, event.sample_rate ?? 48_000, event.channels ?? 2);
+        } else if (event.pcm_b64) {
+          remoteAudio.playPcmBase64(event.pcm_b64, event.sample_rate ?? 48_000, event.channels ?? 2);
+        }
+      }
+      break;
+    case "displays": {
+      const displays = event.displays ?? (Array.isArray(event) ? event : []);
+      sessionUi.displays = displays;
+      if (!displays.some((display) => display.index === selectedDisplayIndex) && displays[0]) {
+        selectedDisplayIndex = displays[0].index;
+      }
+      updateDisplayButton();
+      renderDisplayPicker();
+      if (displays.length > 1) {
+        setStatus(`Connected · ${displays.length} displays`, "ok");
+      }
+      break;
+    }
+    case "collab_cursor": {
+      const id = event.participant_id || "unknown";
+      if (!event.active) {
+        sessionUi.collabCursors.delete(id);
+      } else {
+        sessionUi.collabCursors.set(id, {
+          participant_id: id,
+          name: event.name || "Collaborator",
+          x: Number(event.x ?? 0),
+          y: Number(event.y ?? 0),
+          active: true,
+        });
+      }
+      renderCollabCursors();
+      break;
+    }
+    case "collab_participant":
+      if (!event.joined && event.participant_id) {
+        sessionUi.collabCursors.delete(event.participant_id);
+        renderCollabCursors();
+      }
+      break;
+    case "file_start":
+      handleFileStart(event);
+      break;
+    case "file_chunk":
+      handleFileChunk(event);
+      break;
+    case "file_ack":
+      handleFileAck(event);
+      break;
+    default:
+      break;
+  }
+}
+
+function handleFileStart(start) {
+  const transferId = start.transfer_id;
+  if (!transferId) return;
+  if (String(start.direction).toUpperCase() === "DOWNLOAD") {
+    sessionUi.incomingFiles.set(transferId, {
+      fileName: start.file_name || "download.bin",
+      totalBytes: Number(start.total_bytes ?? 0),
+      chunks: new Map(),
+      received: 0,
+    });
+    updateFileStatus(`Receiving ${start.file_name ?? "file"}…`);
+    return;
+  }
+  sessionUi.fileTransfers.set(transferId, {
+    fileName: start.file_name || "upload.bin",
+    totalBytes: Number(start.total_bytes ?? 0),
+    sent: 0,
+  });
+  updateFileStatus(`Sending ${start.file_name ?? "file"}…`);
+}
+
+function handleFileChunk(chunk) {
+  const transferId = chunk.transfer_id;
+  if (!transferId) return;
+
+  if (chunk.data_b64) {
+    const binary = atob(chunk.data_b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    chunk.data = bytes;
+  }
+
+  const incoming = sessionUi.incomingFiles.get(transferId);
+  if (incoming && chunk.data) {
+    incoming.chunks.set(Number(chunk.offset ?? 0), chunk.data);
+    incoming.received = Array.from(incoming.chunks.values()).reduce((sum, part) => sum + part.length, 0);
+    const pct = incoming.totalBytes
+      ? Math.round((incoming.received / incoming.totalBytes) * 100)
+      : 0;
+    updateFileStatus(`Receiving ${incoming.fileName} · ${pct}%`);
+    if (chunk.eof) {
+      finishIncomingDownload(transferId, incoming);
+    }
+  }
+}
+
+function finishIncomingDownload(transferId, incoming) {
+  const parts = Array.from(incoming.chunks.entries()).sort((a, b) => a[0] - b[0]);
+  const blob = new Blob(parts.map(([, data]) => data));
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = incoming.fileName;
+  anchor.click();
+  URL.revokeObjectURL(url);
+  sessionUi.incomingFiles.delete(transferId);
+  updateFileStatus(`Saved ${incoming.fileName}`);
+  window.setTimeout(() => updateFileStatus(""), 4000);
+}
+
+function handleFileAck(ack) {
+  const transfer = sessionUi.fileTransfers.get(ack.transfer_id);
+  if (!transfer) return;
+  transfer.sent = Number(ack.bytes_received ?? transfer.sent);
+  const pct = transfer.totalBytes
+    ? Math.round((transfer.sent / transfer.totalBytes) * 100)
+    : 0;
+  updateFileStatus(`Sending ${transfer.fileName} · ${pct}%`);
+  if (transfer.sent >= transfer.totalBytes) {
+    sessionUi.fileTransfers.delete(ack.transfer_id);
+    updateFileStatus(`Sent ${transfer.fileName}`);
+    window.setTimeout(() => updateFileStatus(""), 4000);
+  }
+}
+
+async function uploadSelectedFile(file) {
+  if (!file || state.transport !== "relay" || !state.webrtc) {
+    setStatus("File transfer requires a relay session", "error");
+    return;
+  }
+
+  const transferId = `xfer_${nextTransferId}`;
+  nextTransferId += 1;
+  const buffer = await file.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const start = {
+    transfer_id: transferId,
+    file_name: file.name,
+    total_bytes: bytes.length,
+    direction: "UPLOAD",
+  };
+
+  if (!sendControlFrame(encodeControlFileStart(start))) {
+    setStatus("Could not start file transfer", "error");
+    return;
+  }
+
+  handleFileStart(start);
+  let offset = 0;
+  while (offset < bytes.length) {
+    const end = Math.min(offset + FILE_CHUNK_SIZE, bytes.length);
+    const chunk = bytes.slice(offset, end);
+    const eof = end >= bytes.length;
+    if (!sendControlFrame(encodeControlFileChunk(transferId, offset, chunk, eof))) {
+      setStatus("File transfer interrupted", "error");
+      return;
+    }
+    offset = end;
+  }
+}
+
+function reportCollabCursor(clientX, clientY, active) {
+  if (!collabEnabled || state.transport !== "relay" || !state.webrtc) return;
+  const mapped = stream.mapEventNormalized?.(clientX, clientY);
+  if (!mapped) {
+    if (!active) {
+      sendControlFrame(
+        encodeControlCollabCursor({
+          participant_id: participantId,
+          name: participantName,
+          x: 0,
+          y: 0,
+          active: false,
+        }),
+      );
+    }
+    return;
+  }
+  sendControlFrame(
+    encodeControlCollabCursor({
+      participant_id: participantId,
+      name: participantName,
+      x: mapped.x,
+      y: mapped.y,
+      active,
+    }),
+  );
 }
 
 function handleJsonMessage(data) {
@@ -173,28 +516,26 @@ function handleJsonMessage(data) {
       els.metricLatency.textContent = `${data.latency_ms ?? "—"} ms`;
       break;
     case "clipboard":
-      if (data.text) {
-        navigator.clipboard?.writeText(data.text).catch(() => {});
-      }
-      break;
     case "audio_pcm":
-      if (audioEnabled && data.pcm_b64) {
-        remoteAudio.playPcmBase64(data.pcm_b64, data.sample_rate ?? 48_000, data.channels ?? 2);
+    case "displays": {
+      let displays = [];
+      if (Array.isArray(data.displays)) {
+        displays = data.displays;
+      } else {
+        displays = Object.keys(data)
+          .filter((key) => /^\d+$/.test(key))
+          .sort((a, b) => Number(a) - Number(b))
+          .map((key) => data[key]);
       }
+      handleSessionEvent({ type: "displays", displays });
       break;
-    case "displays":
-      remoteDisplays = Array.isArray(data) ? data : [];
-      if (remoteDisplays.length > 1) {
-        setStatus(`Connected · ${remoteDisplays.length} displays`, "ok");
-      }
-      break;
+    }
     case "collab_cursor":
-      break;
     case "collab_participant":
-      break;
     case "file_start":
     case "file_chunk":
     case "file_ack":
+      handleSessionEvent(data);
       break;
     default:
       break;
@@ -245,6 +586,7 @@ async function connectRelay(deviceId, password) {
   }
 
   teardownTransports();
+  resetSessionUi();
   rememberRelayDevice(deviceId);
   state.transport = "relay";
   state.lastHostLabel = deviceId;
@@ -274,12 +616,25 @@ async function connectRelay(deviceId, password) {
         ingestVideoPacket(packet);
       },
       onClipboard: (text) => {
-        navigator.clipboard?.writeText(text).catch(() => {});
+        handleSessionEvent({ type: "clipboard", text });
+      },
+      onAudioPcm: ({ pcm, sample_rate, channels }) => {
+        handleSessionEvent({ type: "audio_pcm", pcm, sample_rate, channels });
+      },
+      onDisplays: (displays) => {
+        handleSessionEvent({ type: "displays", displays });
+      },
+      onCollabCursor: (cursor) => {
+        handleSessionEvent({ type: "collab_cursor", ...cursor });
+      },
+      onFileEvent: (event) => {
+        handleSessionEvent(event);
       },
       onConnectionState: (connectionState) => {
         if (connectionState === "connected") {
           state.connected = true;
           setStatus("Connected via relay", "ok");
+          sendControlFrame(encodeControlListDisplays());
           els.canvas.focus();
         }
         if (connectionState === "failed" || connectionState === "disconnected") {
@@ -303,6 +658,9 @@ async function connectRelay(deviceId, password) {
 }
 
 function teardownTransports() {
+  if (collabEnabled) {
+    reportCollabCursor(0, 0, false);
+  }
   state.socket?.close();
   state.socket = null;
   state.webrtc?.disconnect();
@@ -310,6 +668,7 @@ function teardownTransports() {
   latestVideoSlot.clear();
   decoder.close();
   remoteAudio.stop();
+  resetSessionUi();
 }
 
 async function connect(wsUrl, hostLabel) {
@@ -319,6 +678,7 @@ async function connect(wsUrl, hostLabel) {
   }
 
   teardownTransports();
+  resetSessionUi();
 
   const gatewayCodecs = await probeDecoderSupport();
   if (gatewayCodecs.length === 0) {
@@ -499,6 +859,7 @@ function bindInput() {
     activeButtons.set(event.pointerId, button);
     sendInput(mouseMove(mapped.x, mapped.y));
     sendInput(mouseButton(button, true));
+    if (collabEnabled) reportCollabCursor(event.clientX, event.clientY, true);
   });
 
   els.canvas.addEventListener("pointermove", (event) => {
@@ -506,6 +867,7 @@ function bindInput() {
     const mapped = pointer(event);
     if (!mapped) return;
     sendInput(mouseMove(mapped.x, mapped.y));
+    if (collabEnabled) reportCollabCursor(event.clientX, event.clientY, true);
   });
 
   const releasePointer = (event) => {
@@ -514,6 +876,7 @@ function bindInput() {
     if (button == null) return;
     activeButtons.delete(event.pointerId);
     sendInput(mouseButton(button, false));
+    if (collabEnabled) reportCollabCursor(event.clientX, event.clientY, false);
   };
 
   els.canvas.addEventListener("pointerup", releasePointer);
@@ -578,6 +941,38 @@ function bindChrome() {
     els.btnWatch.textContent = state.watchOnly ? "Watch only · on" : "Watch only";
   });
 
+  els.btnAudio.addEventListener("click", () => {
+    audioEnabled = !audioEnabled;
+    els.btnAudio.setAttribute("aria-pressed", String(!audioEnabled));
+    els.btnAudio.textContent = audioEnabled ? "Audio" : "Audio · muted";
+    if (!audioEnabled) remoteAudio.stop();
+  });
+
+  els.btnDisplay.addEventListener("click", () => {
+    renderDisplayPicker();
+    els.displayDialog.showModal();
+  });
+
+  els.displayCancel.addEventListener("click", () => els.displayDialog.close());
+
+  els.btnFiles.addEventListener("click", () => {
+    els.fileInput?.click();
+  });
+
+  els.fileInput?.addEventListener("change", async () => {
+    const file = els.fileInput.files?.[0];
+    els.fileInput.value = "";
+    if (!file) return;
+    await uploadSelectedFile(file);
+  });
+
+  els.btnCollab.addEventListener("click", () => {
+    collabEnabled = !collabEnabled;
+    els.btnCollab.setAttribute("aria-pressed", String(collabEnabled));
+    els.btnCollab.textContent = collabEnabled ? "Collab · on" : "Collab";
+    if (!collabEnabled) reportCollabCursor(0, 0, false);
+  });
+
   els.btnPaste.addEventListener("click", async () => {
     if (state.watchOnly) return;
     try {
@@ -603,7 +998,10 @@ function bindChrome() {
     els.textDialog.close();
   });
 
-  window.addEventListener("resize", () => stream.resizeToDisplay());
+  window.addEventListener("resize", () => {
+    stream.resizeToDisplay();
+    renderCollabCursors();
+  });
 
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault();

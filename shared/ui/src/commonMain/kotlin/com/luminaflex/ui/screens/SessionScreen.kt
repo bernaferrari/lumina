@@ -161,6 +161,14 @@ fun SessionScreen(
         onDispose { windowHost.resetToDefault() }
     }
 
+    DisposableEffect(state.connectionStatus, windowHost) {
+        val connected = state.connectionStatus == ConnectionStatus.CONNECTED
+        windowHost.setFileDropHandler(connected) { paths ->
+            paths.forEach { path -> viewModel.uploadFile(path) }
+        }
+        onDispose { windowHost.setFileDropHandler(enabled = false, onFilesDropped = null) }
+    }
+
     LuminaRemoteKeyboardSheet(
         visible = state.keyboardSheetVisible,
         onDismiss = { viewModel.closeKeyboardSheet() },
@@ -171,6 +179,7 @@ fun SessionScreen(
                 else -> null
             }
         },
+        onSendSpecialKey = { keyCode -> viewModel.sendRemoteKey(keyCode) },
     )
 
     state.pendingCertTrust?.let { pending ->
@@ -417,6 +426,9 @@ fun SessionScreen(
                             clipboardLabel = if (prefersOnScreenKeyboard) "Paste photo" else "Paste now",
                             onToggleCollab = { viewModel.toggleCollaboration() },
                             onToggleAudio = { viewModel.toggleAudio() },
+                            recordingSupported = state.recordingSupported,
+                            recordingEnabled = state.recordingEnabled,
+                            onToggleRecording = { viewModel.toggleRecording() },
                             onToggleWatchOnly = { viewModel.toggleWatchOnlyMode() },
                             onTogglePointerMode = { viewModel.togglePointerMode() },
                             pointerMode = state.pointerMode,

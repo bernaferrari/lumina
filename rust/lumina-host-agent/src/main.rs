@@ -1,4 +1,7 @@
 mod audio_capture;
+mod audio_playback;
+#[cfg(target_os = "macos")]
+mod sck_audio;
 mod control;
 mod curtain;
 mod file_ops;
@@ -196,6 +199,7 @@ async fn main() -> anyhow::Result<()> {
             device_token.clone(),
             host_cert.clone(),
             packet_tx.subscribe(),
+            audio_tx.subscribe(),
             stream_config.clone(),
             display_index.clone(),
         );

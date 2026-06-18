@@ -1,3 +1,5 @@
+import { decodeControlMessage } from "./control.js";
+
 const DEFAULT_ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
 const SIGNAL_POLL_MS = 200;
 
@@ -48,6 +50,10 @@ export class LuminaWebRtcViewer {
    * @param {string} options.token
    * @param {(packet: ArrayBuffer) => void} options.onVideoPacket
    * @param {(text: string) => void} [options.onClipboard]
+   * @param {(event: { pcm: Int16Array, sample_rate: number, channels: number }) => void} [options.onAudioPcm]
+   * @param {(displays: object[]) => void} [options.onDisplays]
+   * @param {(cursor: object) => void} [options.onCollabCursor]
+   * @param {(event: object) => void} [options.onFileEvent]
    * @param {(state: string) => void} [options.onConnectionState]
    */
   constructor({
@@ -57,6 +63,10 @@ export class LuminaWebRtcViewer {
     iceServers,
     onVideoPacket,
     onClipboard,
+    onAudioPcm,
+    onDisplays,
+    onCollabCursor,
+    onFileEvent,
     onConnectionState,
   }) {
     this.signalingUrl = signalingRoot(relayEndpoint);
@@ -65,6 +75,10 @@ export class LuminaWebRtcViewer {
     this.iceServers = normalizeIceServers(iceServers);
     this.onVideoPacket = onVideoPacket;
     this.onClipboard = onClipboard;
+    this.onAudioPcm = onAudioPcm;
+    this.onDisplays = onDisplays;
+    this.onCollabCursor = onCollabCursor;
+    this.onFileEvent = onFileEvent;
     this.onConnectionState = onConnectionState;
     this.pc = null;
     this.videoChannel = null;
@@ -167,26 +181,40 @@ export class LuminaWebRtcViewer {
   }
 
   handleControlMessage(buffer) {
-    if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 9) return;
-    const view = new DataView(buffer);
-    const magic = String.fromCharCode(
-      view.getUint8(0),
-      view.getUint8(1),
-      view.getUint8(2),
-      view.getUint8(3),
-    );
-    if (magic !== "LMNC") return;
-    const kind = view.getUint8(4);
-    const payloadLen = view.getUint32(5, true);
-    if (buffer.byteLength < 9 + payloadLen) return;
-    if (kind !== 1) return;
-    try {
-      const json = new TextDecoder().decode(buffer.slice(9, 9 + payloadLen));
-      const payload = JSON.parse(json);
-      if (payload.text) this.onClipboard?.(payload.text);
-    } catch (error) {
-      console.warn("control decode", error);
-    }
+    decodeControlMessage(buffer)
+      .then((event) => {
+        if (!event) return;
+        switch (event.type) {
+          case "clipboard":
+            if (event.text) this.onClipboard?.(event.text);
+            break;
+          case "audio_pcm":
+            if (event.pcm) {
+              this.onAudioPcm?.({
+                pcm: event.pcm,
+                sample_rate: event.sample_rate,
+                channels: event.channels,
+              });
+            }
+            break;
+          case "displays":
+            if (Array.isArray(event.displays)) this.onDisplays?.(event.displays);
+            break;
+          case "collab_cursor":
+            this.onCollabCursor?.(event);
+            break;
+          case "file_start":
+          case "file_chunk":
+          case "file_ack":
+            this.onFileEvent?.(event);
+            break;
+          default:
+            break;
+        }
+      })
+      .catch((error) => {
+        console.warn("control decode", error);
+      });
   }
 
   sendControl(buffer) {

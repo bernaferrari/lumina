@@ -36,6 +36,8 @@ import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.engine.host.AndroidHostService
 import com.luminaflex.engine.host.HostSessionManager
+import com.luminaflex.engine.host.isRemoteControlAccessibilityEnabled
+import com.luminaflex.engine.host.openAccessibilitySettings
 import com.luminaflex.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -88,6 +90,12 @@ actual fun HostModeButton(modifier: Modifier) {
         }
     }
 
+    var remoteControlEnabled by remember { mutableStateOf(isRemoteControlAccessibilityEnabled(context)) }
+    LaunchedEffect(showOnboarding) {
+        if (showOnboarding) {
+            remoteControlEnabled = isRemoteControlAccessibilityEnabled(context)
+        }
+    }
     HostOnboardingSheet(
         visible = showOnboarding,
         onDismiss = {
@@ -100,6 +108,12 @@ actual fun HostModeButton(modifier: Modifier) {
         relayDevicePassword = appConfig.connectivity.relayDevicePassword,
         isRegisteringRelay = homeState.isRegisteringRelayDevice,
         onCopied = { message -> homeViewModel.showCopiedMessage(message) },
+        remoteControlHint = if (remoteControlEnabled) {
+            "Accessibility control is enabled — viewers can tap and scroll on this device."
+        } else {
+            "Enable LuminaFlex Remote Control in Accessibility so viewers can control this phone while you host."
+        },
+        onOpenRemoteControlSettings = { openAccessibilitySettings(context) },
     )
 
     LaunchedEffect(pendingStartAfterOnboarding, showOnboarding) {
