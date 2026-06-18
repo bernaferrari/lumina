@@ -103,6 +103,10 @@ actual class RustEngineBridge actual constructor() {
         )
     }
 
+    actual fun hostSendAudio(samples: ByteArray) {
+        UniffiBridgeCore.hostSendAudio(samples)
+    }
+
     actual fun sendInput(serialized: String) {
         UniffiBridgeCore.sendInput(serialized)
     }

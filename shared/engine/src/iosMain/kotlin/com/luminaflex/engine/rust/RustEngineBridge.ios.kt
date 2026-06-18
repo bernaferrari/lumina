@@ -311,6 +311,12 @@ actual class RustEngineBridge actual constructor() {
         }
     }
 
+    actual fun hostSendAudio(samples: ByteArray) {
+        IosFfiInterop.runBool("hostSendAudio") { errorPtr ->
+            bridge.hostSendAudioWithSamples(samples.toNSData(), errorPtr)
+        }
+    }
+
     actual fun serializeCapabilities(
         capability: Capability,
         hostAddress: String?,

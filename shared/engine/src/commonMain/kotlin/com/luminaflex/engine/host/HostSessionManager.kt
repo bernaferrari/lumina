@@ -65,6 +65,11 @@ class HostSessionManager(
         )
     }
 
+    fun sendHostAudio(samples: ByteArray) {
+        if (!_state.value.running || samples.isEmpty()) return
+        bridge.hostSendAudio(samples)
+    }
+
     fun refresh() {
         if (!_state.value.running) return
         _state.value = _state.value.copy(viewerConnected = bridge.hostIsViewerConnected())

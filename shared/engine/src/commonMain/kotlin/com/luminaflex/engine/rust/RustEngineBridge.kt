@@ -41,6 +41,7 @@ expect class RustEngineBridge() {
     fun hostCurtainEnabled(): Boolean
     fun hostStreamConfig(): com.luminaflex.engine.host.HostStreamRuntimeConfig
     fun hostSendEncodedPacket(width: Int, height: Int, timestampUs: Long, keyframe: Boolean, payload: ByteArray)
+    fun hostSendAudio(samples: ByteArray)
     fun sendInput(serialized: String)
     fun sendCurtain(enabled: Boolean)
     fun sendStreamConfig(

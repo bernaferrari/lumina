@@ -228,13 +228,30 @@ async fn run_webrtc_host_control_loop(connection: Arc<WebRtcConnection>) {
                 }
             }
             MSG_INPUT => {
-                tracing::debug!(
-                    "webrtc relay host input ignored on mobile FFI path: {:?}",
-                    message.parse_input_json().ok()
-                );
+                if let Ok(json) = message.parse_input_json() {
+                    crate::host::host_forward_input(json);
+                }
             }
-            MSG_SELECT_DISPLAY | MSG_STREAM_CONFIG | MSG_CURTAIN => {
-                tracing::debug!("webrtc host control message {}", message.kind);
+            MSG_SELECT_DISPLAY => {
+                if let Ok(index) = message.parse_select_display_index() {
+                    tracing::info!("webrtc host display selected {index}");
+                }
+            }
+            MSG_STREAM_CONFIG => {
+                if let Ok(config) = message.parse_stream_config() {
+                    crate::host::host_apply_stream_config(
+                        config.max_width,
+                        config.max_height,
+                        config.bitrate_kbps,
+                        config.max_fps,
+                        &config.color_space,
+                    );
+                }
+            }
+            MSG_CURTAIN => {
+                if let Ok(enabled) = message.parse_curtain() {
+                    crate::host::host_apply_curtain(enabled);
+                }
             }
             MSG_FILE_START => {
                 if let Ok(start) = message.parse_file_start() {

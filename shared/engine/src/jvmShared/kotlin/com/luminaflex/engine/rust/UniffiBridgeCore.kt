@@ -192,6 +192,9 @@ internal object UniffiBridgeCore {
     fun hostSendVideoPacket(packet: LuminaEncodedPacket) =
         ffiJvmCall { uniffi.lumina_ffi.hostSendVideoPacket(packet) }
 
+    fun hostSendAudio(samples: ByteArray) =
+        ffiJvmCall { uniffi.lumina_ffi.hostSendAudio(samples) }
+
     fun toRemoteDisplay(display: LuminaDisplay): RemoteDisplay =
         RemoteDisplay(
             index = display.index.toInt(),
