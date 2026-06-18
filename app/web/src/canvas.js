@@ -1,11 +1,13 @@
 export class StreamCanvas {
   constructor(canvas, { smoothScaling = true } = {}) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext("2d", { alpha: false });
+    this.ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
     this.smoothScaling = smoothScaling;
     this.frameWidth = 0;
     this.frameHeight = 0;
     this.bitmap = null;
+    this.pendingFrame = null;
+    this.rafId = 0;
   }
 
   setSmoothScaling(enabled) {
@@ -26,6 +28,28 @@ export class StreamCanvas {
   }
 
   present(videoFrame) {
+    this.pendingFrame = videoFrame;
+    if (this.rafId) return;
+
+    if ("requestVideoFrameCallback" in this.canvas) {
+      this.rafId = this.canvas.requestVideoFrameCallback(() => {
+        this.rafId = 0;
+        this.drawPendingFrame();
+      });
+      return;
+    }
+
+    this.rafId = requestAnimationFrame(() => {
+      this.rafId = 0;
+      this.drawPendingFrame();
+    });
+  }
+
+  drawPendingFrame() {
+    const videoFrame = this.pendingFrame;
+    if (!videoFrame) return;
+    this.pendingFrame = null;
+
     if (this.bitmap) {
       this.bitmap.close();
     }

@@ -74,7 +74,7 @@ impl VpxDecoder {
             width,
             height,
             timestamp_us,
-            rgba: rgba_buffer.clone(),
+            rgba: std::mem::take(rgba_buffer),
         }))
     }
 }

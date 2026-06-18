@@ -155,7 +155,7 @@ fn decode_dav1d(
                 width,
                 height,
                 timestamp_us,
-                rgba: rgba_buffer.clone(),
+                rgba: std::mem::take(rgba_buffer),
             }))
         }
         Err(Dav1dError::Again) => Ok(None),

@@ -12,12 +12,24 @@ export class Av1Decoder {
     this.decoder = null;
     this.configured = false;
     this.activeCodec = null;
+    this.configuredWidth = 0;
+    this.configuredHeight = 0;
+    this.pendingChunks = [];
     this.supported = typeof VideoDecoder !== "undefined";
   }
 
   async ensure(width, height) {
     if (!this.supported) return false;
-    if (this.decoder && this.configured) return true;
+    if (
+      this.decoder &&
+      this.configured &&
+      this.configuredWidth === width &&
+      this.configuredHeight === height
+    ) {
+      return true;
+    }
+
+    this.close();
 
     for (const candidate of CODEC_CANDIDATES) {
       const config = {
@@ -25,6 +37,7 @@ export class Av1Decoder {
         codedWidth: width,
         codedHeight: height,
         optimizeForLatency: true,
+        hardwareAcceleration: "prefer-hardware",
       };
       let supported = false;
       try {
@@ -47,10 +60,22 @@ export class Av1Decoder {
       this.decoder.configure(config);
       this.activeCodec = candidate.label;
       this.configured = true;
+      this.configuredWidth = width;
+      this.configuredHeight = height;
+      this.flushPendingChunks();
       return true;
     }
 
     return false;
+  }
+
+  flushPendingChunks() {
+    if (!this.decoder || this.pendingChunks.length === 0) return;
+    const queued = this.pendingChunks;
+    this.pendingChunks = [];
+    for (const chunk of queued) {
+      this.decoder.decode(chunk);
+    }
   }
 
   async decode(packet) {
@@ -62,11 +87,18 @@ export class Av1Decoder {
       timestamp: packet.timestampUs,
       data: packet.payload,
     });
-    this.decoder.decode(chunk);
+
+    if (this.configured) {
+      this.decoder.decode(chunk);
+      return true;
+    }
+
+    this.pendingChunks.push(chunk);
     return true;
   }
 
   close() {
+    this.pendingChunks = [];
     if (this.decoder) {
       try {
         this.decoder.close();
@@ -76,6 +108,8 @@ export class Av1Decoder {
       this.decoder = null;
       this.configured = false;
       this.activeCodec = null;
+      this.configuredWidth = 0;
+      this.configuredHeight = 0;
     }
   }
 }
@@ -90,6 +124,7 @@ export async function probeDecoderSupport() {
         codedWidth: 1920,
         codedHeight: 1080,
         optimizeForLatency: true,
+        hardwareAcceleration: "prefer-hardware",
       });
       if (result.supported) supported.push(candidate.label);
     } catch {
