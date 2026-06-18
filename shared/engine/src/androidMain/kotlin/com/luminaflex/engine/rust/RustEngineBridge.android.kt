@@ -77,6 +77,7 @@ actual class RustEngineBridge actual constructor() {
     }
 
     actual fun startHost(bindAddr: String, certPath: String, fps: Int) {
+        UniffiBridgeCore.setHostInputCallback(com.luminaflex.engine.host.AndroidHostInputCallback())
         UniffiBridgeCore.startHost(bindAddr, certPath, fps)
     }
 

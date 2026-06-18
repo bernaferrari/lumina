@@ -21,6 +21,19 @@ use parking_lot::Mutex;
 
 use crate::{LuminaEncodedPacket, LuminaFfiError};
 
+#[uniffi::export(callback_interface)]
+pub trait HostInputCallback: Send + Sync {
+    fn on_input_json(&self, json: String);
+}
+
+static HOST_INPUT_CALLBACK: std::sync::LazyLock<Mutex<Option<Arc<dyn HostInputCallback>>>> =
+    std::sync::LazyLock::new(|| Mutex::new(None));
+
+#[uniffi::export]
+pub fn set_host_input_callback(callback: Box<dyn HostInputCallback>) {
+    *HOST_INPUT_CALLBACK.lock() = Some(Arc::from(callback));
+}
+
 const PACKET_QUEUE_DEPTH: usize = 4;
 
 struct HostSession {
@@ -139,8 +152,11 @@ async fn run_host_control_loop(
             },
             MSG_INPUT => match message.parse_input_json() {
                 Ok(json) => {
-                    tracing::debug!("mobile host input: {json}");
-                    // Platform injection (AccessibilityService / UITextInput) hooks in here.
+                    if let Some(callback) = HOST_INPUT_CALLBACK.lock().clone() {
+                        callback.on_input_json(json);
+                    } else {
+                        tracing::debug!("mobile host input (no injector): dropped");
+                    }
                 }
                 Err(error) => tracing::warn!("invalid input on mobile host: {error}"),
             },

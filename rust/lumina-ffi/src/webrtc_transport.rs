@@ -535,11 +535,17 @@ pub fn webrtc_start_control_pump(
                         if let (Some(callback), Ok(payload)) =
                             (audio, message.parse_audio_frame())
                         {
+                            let samples = crate::audio::decode_audio_payload(
+                                payload.sample_rate,
+                                payload.channels,
+                                &payload.samples,
+                            )
+                            .unwrap_or(payload.samples);
                             callback.on_audio_frame(
                                 payload.timestamp_us,
                                 payload.sample_rate,
                                 payload.channels,
-                                payload.samples,
+                                samples,
                             );
                         }
                     }

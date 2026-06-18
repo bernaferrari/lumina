@@ -1,5 +1,7 @@
 use lumina_core::error::{LuminaError, Result};
-use opus::{Application, Bitrate, Channels, Encoder as OpusEncoder};
+use opus::{
+    Application, Bitrate, Channels, Decoder as OpusDecoder, Encoder as OpusEncoder,
+};
 
 const FRAME_SAMPLES: usize = 960; // 20 ms @ 48 kHz
 
@@ -90,4 +92,60 @@ impl AudioEncoder {
 
         Ok(frames)
     }
+}
+
+pub struct AudioDecoder {
+    decoder: OpusDecoder,
+    sample_rate: u32,
+    channels: u8,
+}
+
+impl AudioDecoder {
+    pub fn new(sample_rate: u32, channels: u8) -> Result<Self> {
+        let opus_rate = match sample_rate {
+            8_000 | 12_000 | 16_000 | 24_000 | 48_000 => sample_rate,
+            _ => 48_000,
+        };
+        let opus_channels = if channels >= 2 {
+            Channels::Stereo
+        } else {
+            Channels::Mono
+        };
+        let decoder = OpusDecoder::new(opus_rate, opus_channels)
+            .map_err(|error| LuminaError::Codec(format!("opus decoder init failed: {error}")))?;
+        Ok(Self {
+            decoder,
+            sample_rate: opus_rate,
+            channels,
+        })
+    }
+
+    pub fn decode(&mut self, encoded: &[u8]) -> Result<Vec<i16>> {
+        if encoded.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut pcm = vec![0i16; FRAME_SAMPLES * usize::from(self.channels.max(1)) * 4];
+        let decoded = self
+            .decoder
+            .decode(encoded, &mut pcm, false)
+            .map_err(|error| LuminaError::Codec(format!("opus decode failed: {error}")))?;
+        pcm.truncate(decoded);
+        Ok(pcm)
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    pub fn channels(&self) -> u8 {
+        self.channels
+    }
+}
+
+pub fn pcm_i16_to_le_bytes(pcm: &[i16]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(pcm.len() * 2);
+    for sample in pcm {
+        out.extend_from_slice(&sample.to_le_bytes());
+    }
+    out
 }

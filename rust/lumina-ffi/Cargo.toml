@@ -22,6 +22,7 @@ lumina-transport = { path = "../lumina-transport" }
 lumina-crypto = { path = "../lumina-crypto" }
 lumina-discovery = { path = "../lumina-discovery" }
 lumina-vnc = { path = "../lumina-vnc" }
+lumina-encode = { path = "../lumina-encode", default-features = false }
 uniffi = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -1,3 +1,4 @@
+mod audio_capture;
 mod control;
 mod curtain;
 mod file_ops;
@@ -165,6 +166,9 @@ async fn main() -> anyhow::Result<()> {
     ));
     let display_index = Arc::new(AtomicUsize::new(args.display));
     let (packet_tx, _) = tokio::sync::broadcast::channel::<EncodedVideoFrame>(8);
+    let (audio_tx, _) = tokio::sync::broadcast::channel::<lumina_encode::EncodedAudioFrame>(64);
+    let _audio_enabled = audio_capture::spawn_audio_capture(audio_tx.clone());
+    info!("host audio capture broadcaster ready");
     let capture_packet_tx = packet_tx.clone();
     let capture_stream_config = stream_config.clone();
     let capture_display = display_index.clone();
@@ -212,6 +216,7 @@ async fn main() -> anyhow::Result<()> {
             true,
             on_disconnect,
             packet_tx.subscribe(),
+            audio_tx.subscribe(),
         )
         .await
         {
@@ -228,6 +233,7 @@ async fn stream_to_client(
     e2ee: bool,
     on_disconnect: power_action::DisconnectPowerAction,
     mut packet_rx: tokio::sync::broadcast::Receiver<EncodedVideoFrame>,
+    mut audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
 ) -> lumina_core::error::Result<()> {
     let control_display = display_index.clone();
     let control_stream_config = stream_config.clone();
@@ -239,6 +245,7 @@ async fn stream_to_client(
             control_display,
             control_stream_config,
             on_disconnect,
+            audio_rx,
         )
         .await
         {

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lumina_remote_input_description">Allows LuminaFlex viewers to control this device while screen sharing is active.</string>
+</resources>

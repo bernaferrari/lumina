@@ -11,6 +11,7 @@ import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.ui.components.RemoteTextDeliveryMode
 import com.luminaflex.ui.platform.ClipboardContent
+import com.luminaflex.ui.platform.SessionRecorder
 import com.luminaflex.ui.platform.readClipboardContent
 import com.luminaflex.ui.platform.stageClipboardImageForTransfer
 import com.luminaflex.ui.preview.HostPreviewStore
@@ -30,6 +31,7 @@ import com.luminaflex.domain.security.CertTrustException
 import com.luminaflex.domain.security.CertTrustPolicy
 import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.engine.platform.stageRelayHostCert
+import com.luminaflex.engine.audio.RemoteAudioPlayer
 import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.plugins.SessionPluginCoordinator
 import kotlinx.coroutines.CoroutineScope
@@ -73,11 +75,18 @@ class SessionViewModel(
     private var adaptiveQualityEnabled: Boolean = false
     private var lastAdaptiveTuneMs: Long = 0L
     private var pendingNegotiated: NegotiatedSession? = null
+    private var audioPlaybackEnabled = false
+    private val remoteAudioPlayer = RemoteAudioPlayer()
+    private val sessionRecorder = SessionRecorder()
+    private var sessionRecordingActive = false
     private val engineObserver = SessionEngineObserver(
         scope = scope,
         pluginCoordinator = pluginCoordinator,
         onMetrics = { metrics -> intent { reduce { state.copy(metrics = metrics) } } },
         onFrame = { frame, presets, resolved ->
+            if (sessionRecordingActive) {
+                sessionRecorder.recordVideoFrame(frame)
+            }
             intent {
                 reduce {
                     state.copy(
@@ -130,6 +139,14 @@ class SessionViewModel(
         },
         onClipboardSyncActive = { active ->
             intent { reduce { state.copy(clipboardSyncActive = active) } }
+        },
+        onRemoteAudio = { frame ->
+            if (sessionRecordingActive) {
+                sessionRecorder.recordAudioFrame(frame)
+            }
+            if (audioPlaybackEnabled) {
+                remoteAudioPlayer.playPcm(frame.samples, frame.sampleRate, frame.channels)
+            }
         },
     )
 
@@ -348,6 +365,15 @@ class SessionViewModel(
                     audioEnabled = negotiated.agreed.bidirectionalAudio,
                 )
             }
+            audioPlaybackEnabled = negotiated.agreed.bidirectionalAudio
+            if (audioPlaybackEnabled) {
+                remoteAudioPlayer.start(48_000, 2)
+                protocolEngine.startAudio()
+            }
+            sessionRecordingActive = negotiated.agreed.recording
+            if (sessionRecordingActive) {
+                sessionRecorder.start(negotiated.sessionId)
+            }
             pluginCoordinator.onSessionConnected(negotiated.sessionId)
             engineObserver.observe(
                 protocolEngine = protocolEngine,
@@ -398,6 +424,15 @@ class SessionViewModel(
         val frame = state.latestFrame
         interactionLogger.action("screen.session", "session.disconnect", mapOf("host_id" to hostId))
         engineObserver.stopClipboardSync()
+        audioPlaybackEnabled = false
+        remoteAudioPlayer.stop()
+        if (sessionRecordingActive) {
+            val path = sessionRecorder.stop()
+            sessionRecordingActive = false
+            if (path != null) {
+                postSideEffect(SessionSideEffect.ShowToast("Session saved to $path"))
+            }
+        }
         adaptiveTuner = null
         adaptiveQualityEnabled = false
         lastAdaptiveTuneMs = 0L
@@ -518,9 +553,12 @@ class SessionViewModel(
     fun toggleAudio() = intent {
         val enabled = !state.audioEnabled
         interactionLogger.action("screen.session", "audio.toggle", mapOf("enabled" to enabled.toString()))
+        audioPlaybackEnabled = enabled
         if (enabled) {
+            remoteAudioPlayer.start(48_000, 2)
             engine?.startAudio()
         } else {
+            remoteAudioPlayer.stop()
             engine?.stopAudio()
         }
         reduce { state.copy(audioEnabled = enabled) }
