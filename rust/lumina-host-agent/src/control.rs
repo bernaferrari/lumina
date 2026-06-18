@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use lumina_capture::list_displays;
@@ -13,9 +14,13 @@ use lumina_core::file_browser::{list_directory, resolve_upload_directory};
 use lumina_core::file_transfer::{
     finish_transfer, register_incoming_transfer_to, write_incoming_chunk,
 };
+use crate::audio_playback;
 use crate::curtain;
 use crate::file_ops;
 use crate::input_injection;
+
+static VIEWER_AUDIO_TX: LazyLock<SyncSender<(u32, u8, Vec<u8>)>> =
+    LazyLock::new(audio_playback::spawn_viewer_audio_playback);
 use crate::power_action::{self, DisconnectPowerAction};
 use crate::stream_runtime::StreamRuntimeConfig;
 use lumina_core::error::Result;
@@ -258,12 +263,13 @@ async fn handle_control_message(
                 Err(error) => warn!("invalid collab participant: {error}"),
             },
             MSG_AUDIO_FRAME => match message.parse_audio_frame() {
-                Ok(frame) => info!(
-                    "audio frame {} Hz {} ch ({} bytes)",
-                    frame.sample_rate,
-                    frame.channels,
-                    frame.samples.len()
-                ),
+                Ok(frame) => {
+                    let _ = VIEWER_AUDIO_TX.try_send((
+                        frame.sample_rate,
+                        frame.channels,
+                        frame.samples,
+                    ));
+                }
                 Err(error) => warn!("invalid audio frame: {error}"),
             },
             MSG_VIEWER_VIDEO => match message.parse_viewer_video() {

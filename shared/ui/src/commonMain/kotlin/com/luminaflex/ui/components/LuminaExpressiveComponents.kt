@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Mouse
@@ -90,6 +91,9 @@ fun LuminaSessionFloatingToolbar(
     onFileTransfer: () -> Unit,
     onToggleCollab: () -> Unit,
     onToggleAudio: () -> Unit,
+    recordingSupported: Boolean = false,
+    recordingEnabled: Boolean = false,
+    onToggleRecording: (() -> Unit)? = null,
     onToggleWatchOnly: () -> Unit,
     onTogglePointerMode: () -> Unit,
     pointerMode: RemotePointerMode,
@@ -190,6 +194,16 @@ fun LuminaSessionFloatingToolbar(
                 onClick = onToggleAudio,
             ),
         )
+        if (recordingSupported && onToggleRecording != null) {
+            add(
+                SessionOverflowAction(
+                    label = if (recordingEnabled) "Stop recording" else "Record session",
+                    icon = Icons.Rounded.FiberManualRecord,
+                    selected = recordingEnabled,
+                    onClick = onToggleRecording,
+                ),
+            )
+        }
     }
 
     HorizontalFloatingToolbar(

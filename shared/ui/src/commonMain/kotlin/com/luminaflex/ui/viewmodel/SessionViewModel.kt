@@ -21,6 +21,7 @@ import com.luminaflex.engine.protocol.FileTransferRequest
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
 import com.luminaflex.engine.protocol.RemoteFileEntry
 import com.luminaflex.engine.protocol.InputEvent
+import com.luminaflex.ui.platform.exportSessionRecording
 import com.luminaflex.engine.protocol.ProtocolEngine
 import com.luminaflex.engine.protocol.ProtocolEngineFactory
 import com.luminaflex.engine.protocol.TransferDirection
@@ -31,6 +32,7 @@ import com.luminaflex.domain.security.CertTrustException
 import com.luminaflex.domain.security.CertTrustPolicy
 import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.engine.platform.stageRelayHostCert
+import com.luminaflex.engine.audio.LocalAudioCapture
 import com.luminaflex.engine.audio.RemoteAudioPlayer
 import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.plugins.SessionPluginCoordinator
@@ -77,6 +79,7 @@ class SessionViewModel(
     private var pendingNegotiated: NegotiatedSession? = null
     private var audioPlaybackEnabled = false
     private val remoteAudioPlayer = RemoteAudioPlayer()
+    private val localAudioCapture = LocalAudioCapture()
     private val sessionRecorder = SessionRecorder()
     private var sessionRecordingActive = false
     private val engineObserver = SessionEngineObserver(
@@ -363,17 +366,17 @@ class SessionViewModel(
                     collaborationSupported = negotiated.agreed.collaboration,
                     collaborationEnabled = negotiated.agreed.collaboration,
                     audioEnabled = negotiated.agreed.bidirectionalAudio,
+                    recordingSupported = negotiated.agreed.recording,
+                    recordingEnabled = false,
                 )
             }
             audioPlaybackEnabled = negotiated.agreed.bidirectionalAudio
             if (audioPlaybackEnabled) {
                 remoteAudioPlayer.start(48_000, 2)
                 protocolEngine.startAudio()
+                startMicCaptureIfNeeded()
             }
-            sessionRecordingActive = negotiated.agreed.recording
-            if (sessionRecordingActive) {
-                sessionRecorder.start(negotiated.sessionId)
-            }
+            sessionRecordingActive = false
             pluginCoordinator.onSessionConnected(negotiated.sessionId)
             engineObserver.observe(
                 protocolEngine = protocolEngine,
@@ -426,11 +429,14 @@ class SessionViewModel(
         engineObserver.stopClipboardSync()
         audioPlaybackEnabled = false
         remoteAudioPlayer.stop()
+        localAudioCapture.stop()
         if (sessionRecordingActive) {
             val path = sessionRecorder.stop()
             sessionRecordingActive = false
-            if (path != null) {
-                postSideEffect(SessionSideEffect.ShowToast("Session saved to $path"))
+            val exported = path?.let { exportSessionRecording(it) }
+            when {
+                exported != null -> postSideEffect(SessionSideEffect.ShowToast("Session exported to $exported"))
+                path != null -> postSideEffect(SessionSideEffect.ShowToast("Session saved to $path"))
             }
         }
         adaptiveTuner = null
@@ -557,11 +563,58 @@ class SessionViewModel(
         if (enabled) {
             remoteAudioPlayer.start(48_000, 2)
             engine?.startAudio()
+            startMicCaptureIfNeeded()
         } else {
             remoteAudioPlayer.stop()
+            localAudioCapture.stop()
             engine?.stopAudio()
         }
         reduce { state.copy(audioEnabled = enabled) }
+    }
+
+    fun toggleRecording() = intent {
+        if (!state.recordingSupported) return@intent
+        val enabled = !state.recordingEnabled
+        sessionRecordingActive = enabled
+        if (enabled) {
+            sessionRecorder.start(state.hostId.ifBlank { "session" })
+            postSideEffect(SessionSideEffect.ShowToast("Recording started"))
+        } else {
+            val path = sessionRecorder.stop()
+            val exported = path?.let { exportSessionRecording(it) }
+            postSideEffect(
+                SessionSideEffect.ShowToast(
+                    when {
+                        exported != null -> "Recording exported to $exported"
+                        path != null -> "Recording saved to $path"
+                        else -> "Recording stopped"
+                    },
+                ),
+            )
+        }
+        reduce { state.copy(recordingEnabled = enabled) }
+    }
+
+    fun sendRemoteKey(keyCode: Int) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        engine?.sendInputEvent(InputEvent.Key(keyCode = keyCode, pressed = true))
+        engine?.sendInputEvent(InputEvent.Key(keyCode = keyCode, pressed = false))
+    }
+
+    private fun startMicCaptureIfNeeded() {
+        localAudioCapture.stop()
+        localAudioCapture.start(48_000, 1) { pcm ->
+            scope.launch {
+                engine?.sendAudioFrame(
+                    com.luminaflex.engine.protocol.AudioFrame(
+                        samples = pcm,
+                        sampleRate = 48_000,
+                        channels = 1,
+                        timestampUs = 0L,
+                    ),
+                )
+            }
+        }
     }
 
     fun reportCursor(x: Float, y: Float, active: Boolean) = intent {

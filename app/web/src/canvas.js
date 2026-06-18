@@ -77,6 +77,16 @@ export class StreamCanvas {
   }
 
   mapEvent(clientX, clientY) {
+    const normalized = this.mapEventNormalized(clientX, clientY);
+    if (!normalized) return null;
+    return {
+      x: Math.round(normalized.x * this.frameWidth),
+      y: Math.round(normalized.y * this.frameHeight),
+    };
+  }
+
+  mapEventNormalized(clientX, clientY) {
+    if (!this.frameWidth || !this.frameHeight) return null;
     const rect = this.canvas.getBoundingClientRect();
     const x = clientX - rect.left;
     const y = clientY - rect.top;
@@ -88,9 +98,6 @@ export class StreamCanvas {
     const nx = (x - offsetX) / drawW;
     const ny = (y - offsetY) / drawH;
     if (nx < 0 || ny < 0 || nx > 1 || ny > 1) return null;
-    return {
-      x: Math.round(nx * this.frameWidth),
-      y: Math.round(ny * this.frameHeight),
-    };
+    return { x: nx, y: ny };
   }
 }

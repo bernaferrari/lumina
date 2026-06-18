@@ -21,8 +21,8 @@ fun main() = application {
         title = "LuminaFlex",
         state = windowState,
     ) {
-        val sessionWindowHost = remember(windowState) {
-            DesktopSessionWindowHost(windowState)
+        val sessionWindowHost = remember(windowState, window) {
+            DesktopSessionWindowHost(windowState, window)
         }
         LuminaApp(sessionWindowHost = sessionWindowHost, logAppClose = true)
     }

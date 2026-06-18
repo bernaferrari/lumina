@@ -1,0 +1,233 @@
+export const MSG_CLIPBOARD = 1;
+export const MSG_FILE_START = 2;
+export const MSG_FILE_CHUNK = 3;
+export const MSG_FILE_ACK = 4;
+export const MSG_LIST_DISPLAYS = 5;
+export const MSG_DISPLAY_LIST = 6;
+export const MSG_SELECT_DISPLAY = 7;
+export const MSG_COLLAB_CURSOR = 8;
+export const MSG_COLLAB_PARTICIPANT = 9;
+export const MSG_AUDIO_FRAME = 10;
+export const MSG_INPUT = 13;
+
+const CONTROL_MAGIC = "LMNC";
+const OPUS_IMPORT_URL = "https://esm.sh/opus-decoder@0.7.11";
+
+/** @type {import("opus-decoder").OpusDecoder | null} */
+let opusDecoder = null;
+/** @type {string | null} */
+let opusDecoderKey = null;
+/** @type {Promise<typeof import("opus-decoder")> | null} */
+let opusModulePromise = null;
+
+function loadOpusModule() {
+  if (!opusModulePromise) {
+    opusModulePromise = import(OPUS_IMPORT_URL);
+  }
+  return opusModulePromise;
+}
+
+/**
+ * @param {number} sampleRate
+ * @param {number} channels
+ */
+async function getOpusDecoder(sampleRate, channels) {
+  const key = `${sampleRate}:${channels}`;
+  if (!opusDecoder || opusDecoderKey !== key) {
+    const { OpusDecoder } = await loadOpusModule();
+    opusDecoder?.free?.();
+    opusDecoder = new OpusDecoder({ sampleRate, channels });
+    await opusDecoder.ready;
+    opusDecoderKey = key;
+  }
+  return opusDecoder;
+}
+
+/**
+ * @param {ArrayBuffer} buffer
+ * @returns {{ kind: number, payload: Uint8Array } | null}
+ */
+export function parseControlEnvelope(buffer) {
+  if (!(buffer instanceof ArrayBuffer) || buffer.byteLength < 9) return null;
+  const view = new DataView(buffer);
+  const magic = String.fromCharCode(
+    view.getUint8(0),
+    view.getUint8(1),
+    view.getUint8(2),
+    view.getUint8(3),
+  );
+  if (magic !== CONTROL_MAGIC) return null;
+  const kind = view.getUint8(4);
+  const payloadLen = view.getUint32(5, true);
+  if (buffer.byteLength < 9 + payloadLen) return null;
+  return {
+    kind,
+    payload: new Uint8Array(buffer, 9, payloadLen),
+  };
+}
+
+/**
+ * @param {unknown} value
+ * @returns {Uint8Array}
+ */
+function samplesToBytes(value) {
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (Array.isArray(value)) {
+    return Uint8Array.from(value, (byte) => byte & 0xff);
+  }
+  if (typeof value === "string") {
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes;
+  }
+  return new Uint8Array(0);
+}
+
+/**
+ * @param {Float32Array[]} channelData
+ * @param {number} channels
+ * @returns {Int16Array}
+ */
+function floatChannelsToInt16(channelData, channels) {
+  const frameCount = channelData[0]?.length ?? 0;
+  if (frameCount <= 0) return new Int16Array(0);
+  const out = new Int16Array(frameCount * channels);
+  for (let ch = 0; ch < channels; ch += 1) {
+    const src = channelData[ch] ?? channelData[0];
+    for (let i = 0; i < frameCount; i += 1) {
+      const sample = Math.max(-1, Math.min(1, src[i]));
+      out[i * channels + ch] = sample < 0 ? sample * 32768 : sample * 32767;
+    }
+  }
+  return out;
+}
+
+/**
+ * @param {Uint8Array} payload
+ * @returns {{ transfer_id: string, offset: number, eof: boolean, data: Uint8Array } | null}
+ */
+export function parseFileChunkPayload(payload) {
+  if (payload.byteLength < 13) return null;
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  const idLen = view.getUint32(0, true);
+  if (payload.byteLength < 4 + idLen + 9) return null;
+  const transferId = new TextDecoder().decode(payload.slice(4, 4 + idLen));
+  const offsetStart = 4 + idLen;
+  const offset = Number(view.getBigUint64(offsetStart, true));
+  const eof = payload[offsetStart + 8] !== 0;
+  const data = payload.slice(offsetStart + 9);
+  return { transfer_id: transferId, offset, eof, data };
+}
+
+/**
+ * @param {Uint8Array} payload
+ * @returns {Promise<{ type: string, [key: string]: unknown } | null>}
+ */
+async function decodeAudioPayload(payload) {
+  let frame;
+  try {
+    frame = JSON.parse(new TextDecoder().decode(payload));
+  } catch {
+    return null;
+  }
+  const sampleRate = Number(frame.sample_rate ?? 48_000);
+  const channels = Number(frame.channels ?? 2);
+  const opusBytes = samplesToBytes(frame.samples);
+  if (!opusBytes.length) return null;
+
+  try {
+    const decoder = await getOpusDecoder(sampleRate, channels);
+    const { channelData, samplesDecoded } = decoder.decode(opusBytes);
+    if (!samplesDecoded) return null;
+    const pcm = floatChannelsToInt16(channelData, channels);
+    return {
+      type: "audio_pcm",
+      timestamp_us: Number(frame.timestamp_us ?? 0),
+      sample_rate: sampleRate,
+      channels,
+      pcm,
+    };
+  } catch (error) {
+    console.warn("opus decode failed", error);
+    return null;
+  }
+}
+
+/**
+ * Decode a lumina-control LMNC frame into a typed session event.
+ * @param {ArrayBuffer} buffer
+ * @returns {Promise<{ type: string, [key: string]: unknown } | null>}
+ */
+export async function decodeControlMessage(buffer) {
+  const envelope = parseControlEnvelope(buffer);
+  if (!envelope) return null;
+
+  const { kind, payload } = envelope;
+  const text = () => new TextDecoder().decode(payload);
+
+  switch (kind) {
+    case MSG_CLIPBOARD: {
+      try {
+        const data = JSON.parse(text());
+        if (!data?.text) return null;
+        return { type: "clipboard", text: data.text };
+      } catch {
+        return null;
+      }
+    }
+    case MSG_DISPLAY_LIST: {
+      try {
+        const displays = JSON.parse(text());
+        if (!Array.isArray(displays)) return null;
+        return { type: "displays", displays };
+      } catch {
+        return null;
+      }
+    }
+    case MSG_COLLAB_CURSOR: {
+      try {
+        const cursor = JSON.parse(text());
+        return { type: "collab_cursor", ...cursor };
+      } catch {
+        return null;
+      }
+    }
+    case MSG_COLLAB_PARTICIPANT: {
+      try {
+        const participant = JSON.parse(text());
+        return { type: "collab_participant", ...participant };
+      } catch {
+        return null;
+      }
+    }
+    case MSG_FILE_START: {
+      try {
+        const start = JSON.parse(text());
+        return { type: "file_start", ...start };
+      } catch {
+        return null;
+      }
+    }
+    case MSG_FILE_CHUNK: {
+      const chunk = parseFileChunkPayload(payload);
+      if (!chunk) return null;
+      return { type: "file_chunk", ...chunk };
+    }
+    case MSG_FILE_ACK: {
+      try {
+        const ack = JSON.parse(text());
+        return { type: "file_ack", ...ack };
+      } catch {
+        return null;
+      }
+    }
+    case MSG_AUDIO_FRAME:
+      return decodeAudioPayload(payload);
+    default:
+      return null;
+  }
+}

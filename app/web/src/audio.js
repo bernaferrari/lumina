@@ -19,6 +19,28 @@ export class RemoteAudioPlayer {
     this.nextStartTime = this.context.currentTime;
   }
 
+  playPcmInt16(samples, sampleRate, channels) {
+    if (!samples?.length) return;
+    if (!this.context || sampleRate !== this.sampleRate || channels !== this.channels) {
+      this.start(sampleRate, channels);
+    }
+    const frameCount = Math.floor(samples.length / channels);
+    if (frameCount <= 0) return;
+    const buffer = this.context.createBuffer(channels, frameCount, sampleRate);
+    for (let ch = 0; ch < channels; ch += 1) {
+      const channel = buffer.getChannelData(ch);
+      for (let i = 0; i < frameCount; i += 1) {
+        channel[i] = samples[i * channels + ch] / 32768;
+      }
+    }
+    const source = this.context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.gain);
+    const startAt = Math.max(this.context.currentTime, this.nextStartTime);
+    source.start(startAt);
+    this.nextStartTime = startAt + buffer.duration;
+  }
+
   playPcmBase64(pcmB64, sampleRate, channels) {
     if (!pcmB64) return;
     if (!this.context || sampleRate !== this.sampleRate || channels !== this.channels) {
