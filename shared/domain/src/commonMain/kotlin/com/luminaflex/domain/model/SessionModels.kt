@@ -95,6 +95,10 @@ data class NegotiatedSession(
     val hostCertB64: String? = null,
     val connectionPath: ConnectivityPath? = null,
     val iceServers: List<IceServerConfig> = emptyList(),
+    val vncAuthMode: VncAuthMode = VncAuthMode.AUTO,
+    val vncUsername: String? = null,
+    val vncPassword: String? = null,
+    val sshTunnel: SshTunnelConfig? = null,
 )
 
 @Serializable
@@ -107,6 +111,10 @@ data class ConnectionProfile(
     val relayUrl: String? = null,
     val directP2P: Boolean = true,
     val tailscaleEnabled: Boolean = false,
+    val vncPort: Int = 5900,
+    val vncAuthMode: VncAuthMode = VncAuthMode.AUTO,
+    val vncUsername: String? = null,
+    val sshTunnel: SshTunnelConfig? = null,
 )
 
 @Serializable

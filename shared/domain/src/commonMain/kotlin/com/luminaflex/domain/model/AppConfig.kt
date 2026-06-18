@@ -89,6 +89,7 @@ data class ConnectivitySettings(
     val wireguardEnabled: Boolean = false,
     val preconnectHosts: List<String> = emptyList(),
     val defaultQuicPort: Int = 4433,
+    val defaultVncPort: Int = 5900,
     val preferTailscaleOverLan: Boolean = true,
     val relayFallback: Boolean = true,
     val stunUrls: List<String> = listOf("stun:stun.l.google.com:19302"),

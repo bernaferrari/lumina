@@ -1,6 +1,8 @@
 use std::sync::Mutex;
 
-use lumina_vnc::VncClient;
+use lumina_vnc::{
+    VncAuthMode, VncClient, VncConnectOptions, VncDisplay, SshTunnelOptions, VncEndpoint,
+};
 
 use crate::{LuminaFfiError, LuminaVideoFrame};
 
@@ -13,6 +15,27 @@ struct VncSessionState {
 
 static VNC: Mutex<Option<VncSessionState>> = Mutex::new(None);
 
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaVncSshConfig {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub password: Option<String>,
+    pub private_key_path: Option<String>,
+    pub remote_host: Option<String>,
+    pub remote_port: Option<u16>,
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaVncConnectConfig {
+    pub endpoint: String,
+    pub password: Option<String>,
+    pub username: Option<String>,
+    /// AUTO | VNC_PASSWORD | MACOS_LOGIN | NONE
+    pub auth_mode: String,
+    pub ssh: Option<LuminaVncSshConfig>,
+}
+
 #[uniffi::export(callback_interface)]
 pub trait LuminaVncClipboardCallback: Send + Sync {
     fn on_clipboard(&self, text: String);
@@ -20,8 +43,19 @@ pub trait LuminaVncClipboardCallback: Send + Sync {
 
 #[uniffi::export]
 pub fn vnc_connect(endpoint: String, password: Option<String>) -> Result<(), LuminaFfiError> {
-    let client = VncClient::connect(&endpoint, password.as_deref())
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    vnc_connect_config(LuminaVncConnectConfig {
+        endpoint,
+        password,
+        username: None,
+        auth_mode: "AUTO".into(),
+        ssh: None,
+    })
+}
+
+#[uniffi::export]
+pub fn vnc_connect_config(config: LuminaVncConnectConfig) -> Result<(), LuminaFfiError> {
+    let options = build_connect_options(&config)?;
+    let client = VncClient::connect_options(&options).map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let state = VncSessionState {
         width: client.width(),
         height: client.height(),
@@ -52,6 +86,32 @@ pub fn vnc_height() -> Result<u32, LuminaFfiError> {
 #[uniffi::export]
 pub fn vnc_desktop_name() -> Result<String, LuminaFfiError> {
     with_vnc(|state| Ok(state.desktop_name.clone()))
+}
+
+#[uniffi::export]
+pub fn vnc_list_displays() -> Result<Vec<crate::LuminaDisplay>, LuminaFfiError> {
+    with_vnc(|state| {
+        Ok(state
+            .client
+            .displays()
+            .iter()
+            .enumerate()
+            .map(|(index, display)| to_lumina_display(index, display))
+            .collect())
+    })
+}
+
+#[uniffi::export]
+pub fn vnc_select_display(index: u32) -> Result<(), LuminaFfiError> {
+    with_vnc_mut(|state| {
+        state
+            .client
+            .select_display(index as usize)
+            .map_err(|_| LuminaFfiError::Transport)?;
+        state.width = state.client.width();
+        state.height = state.client.height();
+        Ok(())
+    })
 }
 
 #[uniffi::export]
@@ -120,6 +180,53 @@ pub fn vnc_send_clipboard(text: String) -> Result<(), LuminaFfiError> {
             .send_client_cut_text(&text)
             .map_err(|_| LuminaFfiError::Transport)
     })
+}
+
+fn build_connect_options(config: &LuminaVncConnectConfig) -> Result<VncConnectOptions, LuminaFfiError> {
+    let endpoint = lumina_vnc::parse_vnc_endpoint(&config.endpoint, lumina_vnc::DEFAULT_PORT)
+        .ok_or(LuminaFfiError::ConnectionFailed)?;
+    let password = config
+        .password
+        .clone()
+        .or(endpoint.password.clone());
+    Ok(VncConnectOptions {
+        endpoint: VncEndpoint {
+            host: endpoint.host,
+            port: endpoint.port,
+            password: endpoint.password,
+        },
+        password,
+        username: config.username.clone(),
+        auth_mode: parse_auth_mode(&config.auth_mode),
+        ssh_tunnel: config.ssh.as_ref().map(|ssh| SshTunnelOptions {
+            host: ssh.host.clone(),
+            port: ssh.port,
+            username: ssh.username.clone(),
+            password: ssh.password.clone(),
+            private_key_path: ssh.private_key_path.clone(),
+            remote_host: ssh.remote_host.clone(),
+            remote_port: ssh.remote_port,
+        }),
+    })
+}
+
+fn parse_auth_mode(raw: &str) -> VncAuthMode {
+    match raw.to_ascii_uppercase().as_str() {
+        "VNC_PASSWORD" => VncAuthMode::VncPassword,
+        "MACOS_LOGIN" => VncAuthMode::MacosLogin,
+        "NONE" => VncAuthMode::None,
+        _ => VncAuthMode::Auto,
+    }
+}
+
+fn to_lumina_display(index: usize, display: &VncDisplay) -> crate::LuminaDisplay {
+    crate::LuminaDisplay {
+        index: index as u32,
+        width: display.width as u32,
+        height: display.height as u32,
+        name: display.name.clone(),
+        primary: display.primary,
+    }
 }
 
 fn with_vnc<T>(operation: impl FnOnce(&VncSessionState) -> Result<T, LuminaFfiError>) -> Result<T, LuminaFfiError> {

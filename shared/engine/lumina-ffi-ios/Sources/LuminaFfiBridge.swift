@@ -551,6 +551,84 @@ import Foundation
         }
     }
 
+    @objc public func vncConnectWithConfig(
+        endpoint: String,
+        password: String?,
+        username: String?,
+        authMode: String,
+        sshHost: String?,
+        sshPort: UInt16?,
+        sshUsername: String?,
+        sshPassword: String?,
+        sshPrivateKeyPath: String?,
+        sshRemoteHost: String?,
+        sshRemotePort: UInt16?,
+        error: NSErrorPointer
+    ) -> Bool {
+        do {
+            let ssh: LuminaVncSshConfig? = {
+                guard let sshHost, let sshUsername else { return nil }
+                return LuminaVncSshConfig(
+                    host: sshHost,
+                    port: sshPort ?? 22,
+                    username: sshUsername,
+                    password: sshPassword,
+                    privateKeyPath: sshPrivateKeyPath,
+                    remoteHost: sshRemoteHost,
+                    remotePort: sshRemotePort
+                )
+            }()
+            let config = LuminaVncConnectConfig(
+                endpoint: endpoint,
+                password: password,
+                username: username,
+                authMode: authMode,
+                ssh: ssh
+            )
+            try LuminaFfi.vncConnectConfig(config: config)
+            return true
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func vncListDisplaysAndReturnError(_ error: NSErrorPointer) -> [NSDictionary]? {
+        do {
+            return try LuminaFfi.vncListDisplays().map { display in
+                [
+                    "index": display.index,
+                    "width": display.width,
+                    "height": display.height,
+                    "name": display.name,
+                    "primary": display.primary,
+                ] as NSDictionary
+            }
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func vncSelectDisplayWithIndex(_ index: UInt32, error: NSErrorPointer) -> Bool {
+        do {
+            try LuminaFfi.vncSelectDisplay(index: index)
+            return true
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
     @objc public func vncDisconnect() {
         LuminaFfi.vncDisconnect()
     }

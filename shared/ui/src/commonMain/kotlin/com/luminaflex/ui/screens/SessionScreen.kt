@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.luminaflex.connectivity.vnc.connectionProfileForHost
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.HotCornerAction
 import com.luminaflex.domain.model.LuminaConfig
@@ -235,11 +236,7 @@ fun SessionScreen(
     LaunchedEffect(hostId) {
         viewModel.connect(
             hostId = hostId,
-            profile = ConnectionProfile(
-                id = "default",
-                name = "Default",
-                hostId = hostId,
-            ),
+            profile = connectionProfileForHost(hostId),
         )
     }
 

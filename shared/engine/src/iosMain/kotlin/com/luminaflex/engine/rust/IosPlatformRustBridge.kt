@@ -1,6 +1,8 @@
 package com.luminaflex.engine.rust
 
 import com.luminaflex.engine.platform.RustDiscoveredHost
+import com.luminaflex.engine.platform.RustVncDisplay
+import com.luminaflex.engine.platform.VncConnectOptions
 import com.luminaflex.engine.protocol.VideoFrame
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
@@ -42,6 +44,25 @@ internal object IosPlatformRustBridge {
         }
     }
 
+    fun vncConnectConfig(options: VncConnectOptions) {
+        IosFfiInterop.runBool("vncConnectConfig") { errorPtr ->
+            bridge.vncConnectWithConfig(
+                endpoint = options.endpoint,
+                password = options.password,
+                username = options.username,
+                authMode = options.authMode,
+                sshHost = options.sshTunnel?.host,
+                sshPort = options.sshTunnel?.port?.toUShort(),
+                sshUsername = options.sshTunnel?.username,
+                sshPassword = options.sshTunnel?.password,
+                sshPrivateKeyPath = options.sshTunnel?.privateKeyPath,
+                sshRemoteHost = options.sshTunnel?.remoteHost,
+                sshRemotePort = options.sshTunnel?.remotePort?.toUShort(),
+                errorPtr,
+            )
+        }
+    }
+
     fun vncDisconnect() {
         bridge.vncDisconnect()
     }
@@ -60,6 +81,27 @@ internal object IosPlatformRustBridge {
         IosFfiInterop.runResult("vncDesktopName") { errorPtr ->
             bridge.vncDesktopNameAndReturnError(errorPtr)
         }
+
+    fun vncListDisplays(): List<RustVncDisplay> =
+        IosFfiInterop.runResult("vncListDisplays") { errorPtr ->
+            bridge.vncListDisplaysAndReturnError(errorPtr)
+                ?.filterIsInstance<NSDictionary>()
+                ?.mapIndexed { index, dict ->
+                    RustVncDisplay(
+                        index = (dict["index"] as? platform.Foundation.NSNumber)?.intValue ?: index,
+                        width = (dict["width"] as? platform.Foundation.NSNumber)?.intValue ?: 0,
+                        height = (dict["height"] as? platform.Foundation.NSNumber)?.intValue ?: 0,
+                        name = dict["name"] as? String ?: "Display",
+                        primary = (dict["primary"] as? platform.Foundation.NSNumber)?.boolValue ?: false,
+                    )
+                }
+        } ?: emptyList()
+
+    fun vncSelectDisplay(index: Int) {
+        IosFfiInterop.runBool("vncSelectDisplay") { errorPtr ->
+            bridge.vncSelectDisplayWithIndex(index.toUInt(), errorPtr)
+        }
+    }
 
     fun vncRequestFrame() {
         IosFfiInterop.runBool("vncRequestFrame") { errorPtr ->

@@ -13,6 +13,8 @@ import uniffi.lumina_ffi.LuminaDisplay
 import uniffi.lumina_ffi.LuminaEncodedPacket
 import uniffi.lumina_ffi.LuminaDiscoveredHost
 import uniffi.lumina_ffi.LuminaVncClipboardCallback
+import uniffi.lumina_ffi.LuminaVncConnectConfig
+import uniffi.lumina_ffi.LuminaVncSshConfig
 import uniffi.lumina_ffi.LuminaVideoFrame
 import uniffi.lumina_ffi.MetricsCallback
 import com.luminaflex.engine.platform.RustDiscoveredHost
@@ -217,6 +219,9 @@ internal object UniffiBridgeCore {
     fun vncConnect(endpoint: String, password: String?) =
         ffiJvmCall { uniffi.lumina_ffi.vncConnect(endpoint, password) }
 
+    fun vncConnectConfig(config: LuminaVncConnectConfig) =
+        ffiJvmCall { uniffi.lumina_ffi.vncConnectConfig(config) }
+
     fun vncDisconnect() {
         uniffi.lumina_ffi.vncDisconnect()
     }
@@ -226,6 +231,22 @@ internal object UniffiBridgeCore {
     fun vncHeight(): Int = ffiJvmCall { uniffi.lumina_ffi.vncHeight().toInt() }
 
     fun vncDesktopName(): String = ffiJvmCall { uniffi.lumina_ffi.vncDesktopName() }
+
+    fun vncListDisplays(): List<com.luminaflex.engine.platform.RustVncDisplay> =
+        ffiJvmCall {
+            uniffi.lumina_ffi.vncListDisplays().map { display ->
+                com.luminaflex.engine.platform.RustVncDisplay(
+                    index = display.index.toInt(),
+                    width = display.width.toInt(),
+                    height = display.height.toInt(),
+                    name = display.name,
+                    primary = display.primary,
+                )
+            }
+        }
+
+    fun vncSelectDisplay(index: Int) =
+        ffiJvmCall { uniffi.lumina_ffi.vncSelectDisplay(index.toUInt()) }
 
     fun vncRequestFrame() = ffiJvmCall { uniffi.lumina_ffi.vncRequestFrame() }
 

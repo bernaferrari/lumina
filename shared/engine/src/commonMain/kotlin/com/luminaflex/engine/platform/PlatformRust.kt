@@ -17,10 +17,13 @@ expect object PlatformRust {
     fun mdnsStopAdvertising()
 
     fun vncConnect(endpoint: String, password: String?)
+    fun vncConnectConfig(options: VncConnectOptions)
     fun vncDisconnect()
     fun vncWidth(): Int
     fun vncHeight(): Int
     fun vncDesktopName(): String
+    fun vncListDisplays(): List<RustVncDisplay>
+    fun vncSelectDisplay(index: Int)
     fun vncRequestFrame()
     fun vncPoll(onClipboard: (String) -> Unit): VideoFrame?
     fun vncSendPointer(x: Int, y: Int, buttonMask: Int)

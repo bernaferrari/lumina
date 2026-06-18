@@ -19,6 +19,28 @@ actual object PlatformRust {
         UniffiBridgeCore.vncConnect(endpoint, password)
     }
 
+    actual fun vncConnectConfig(options: VncConnectOptions) {
+        UniffiBridgeCore.vncConnectConfig(
+            uniffi.lumina_ffi.LuminaVncConnectConfig(
+                endpoint = options.endpoint,
+                password = options.password,
+                username = options.username,
+                authMode = options.authMode,
+                ssh = options.sshTunnel?.let { ssh ->
+                    uniffi.lumina_ffi.LuminaVncSshConfig(
+                        host = ssh.host,
+                        port = ssh.port.toUShort(),
+                        username = ssh.username,
+                        password = ssh.password,
+                        privateKeyPath = ssh.privateKeyPath,
+                        remoteHost = ssh.remoteHost,
+                        remotePort = ssh.remotePort.toUShort().takeIf { ssh.remotePort > 0 },
+                    )
+                },
+            ),
+        )
+    }
+
     actual fun vncDisconnect() {
         UniffiBridgeCore.vncDisconnect()
     }
@@ -28,6 +50,12 @@ actual object PlatformRust {
     actual fun vncHeight(): Int = UniffiBridgeCore.vncHeight()
 
     actual fun vncDesktopName(): String = UniffiBridgeCore.vncDesktopName()
+
+    actual fun vncListDisplays(): List<RustVncDisplay> = UniffiBridgeCore.vncListDisplays()
+
+    actual fun vncSelectDisplay(index: Int) {
+        UniffiBridgeCore.vncSelectDisplay(index)
+    }
 
     actual fun vncRequestFrame() {
         UniffiBridgeCore.vncRequestFrame()
