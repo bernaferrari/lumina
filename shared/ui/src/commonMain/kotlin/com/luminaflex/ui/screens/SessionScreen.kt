@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.luminaflex.ui.components.LuminaRdpPasswordDialog
 import com.luminaflex.ui.components.LuminaVncPasswordDialog
 import com.luminaflex.domain.model.HotCornerAction
 import com.luminaflex.domain.model.LuminaConfig
@@ -161,8 +162,9 @@ fun SessionScreen(
         onDispose { windowHost.resetToDefault() }
     }
 
-    DisposableEffect(state.connectionStatus, windowHost) {
-        val connected = state.connectionStatus == ConnectionStatus.CONNECTED
+    DisposableEffect(state.connectionStatus, windowHost, config.features.fileDragDrop) {
+        val connected = state.connectionStatus == ConnectionStatus.CONNECTED &&
+            config.features.fileDragDrop
         windowHost.setFileDropHandler(connected) { paths ->
             paths.forEach { path -> viewModel.uploadFile(path) }
         }
@@ -189,6 +191,17 @@ fun SessionScreen(
         initialUsername = state.pendingVncAuth?.username,
         onDismiss = { viewModel.dismissVncAuth() },
         onSubmit = { password, username -> viewModel.submitVncPassword(password, username) },
+    )
+
+    LuminaRdpPasswordDialog(
+        visible = state.pendingRdpAuth != null,
+        displayName = state.pendingRdpAuth?.displayName ?: state.hostDisplayName,
+        initialUsername = state.pendingRdpAuth?.username,
+        initialDomain = state.pendingRdpAuth?.domain,
+        onDismiss = { viewModel.dismissRdpAuth() },
+        onSubmit = { password, username, domain ->
+            viewModel.submitRdpPassword(password, username, domain)
+        },
     )
 
     state.pendingCertTrust?.let { pending ->
@@ -418,7 +431,7 @@ fun SessionScreen(
                         LuminaSessionFloatingToolbar(
                             onDisconnect = { viewModel.disconnect() },
                             onToggleCurtain = { viewModel.toggleCurtainMode() },
-                            curtainSupported = !state.isVncSession,
+                            curtainSupported = !state.isVncSession && !state.isRdpSession,
                             onCycleDisplay = { viewModel.cycleDisplay() },
                             onToggleViewport = { viewModel.toggleViewportPresetBar() },
                             onCycleViewport = { viewModel.cycleViewportPreset() },

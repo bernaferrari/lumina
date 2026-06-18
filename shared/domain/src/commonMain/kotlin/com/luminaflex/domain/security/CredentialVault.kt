@@ -17,6 +17,10 @@ class CredentialVault(
         savePassword(hostId, displayName, "RELAY", password, vnc = false)
     }
 
+    suspend fun saveRdpPassword(hostId: String, displayName: String, password: String) {
+        savePassword(hostId, displayName, "RDP", password, vnc = false)
+    }
+
     private suspend fun savePassword(
         hostId: String,
         displayName: String,

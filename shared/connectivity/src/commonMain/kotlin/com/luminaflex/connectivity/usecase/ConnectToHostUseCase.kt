@@ -1,5 +1,8 @@
 package com.luminaflex.connectivity.usecase
 
+import com.luminaflex.connectivity.rdp.formatRdpHostAddress
+import com.luminaflex.connectivity.rdp.isRdpSession
+import com.luminaflex.connectivity.rdp.resolveRdpPort
 import com.luminaflex.connectivity.vnc.formatVncHostAddress
 import com.luminaflex.connectivity.vnc.isVncSession
 import com.luminaflex.connectivity.vnc.resolveVncPort
@@ -27,30 +30,34 @@ class ConnectToHostUseCase(
         hostCaps: Capability,
         clientCaps: Capability,
         vncPassword: String? = null,
+        rdpPassword: String? = null,
     ): NegotiatedSession {
         val config = configRepository.getConfig()
         TrustedHostPolicy.verifyOrThrow(profile.hostId, config.security.trustedHosts)
         val resolved = endpointResolver.resolve(profile.hostId, profile).getOrThrow()
 
         val vncSession = isVncSession(profile, resolved.hostAddress)
-        val relayOnly = !vncSession &&
+        val rdpSession = !vncSession && isRdpSession(profile, resolved.hostAddress ?: profile.hostId)
+        val relayOnly = !vncSession && !rdpSession &&
             resolved.path == ConnectivityPath.RELAY &&
             resolved.hostAddress.isNullOrBlank()
         val effectiveHostCaps = when {
             vncSession -> com.luminaflex.domain.model.StreamQualityProfiles.vncHostCapability()
+            rdpSession -> com.luminaflex.domain.model.StreamQualityProfiles.rdpHostCapability()
             relayOnly -> hostCaps.copy(transport = TransportType.WEBRTC)
             else -> hostCaps
         }
         val effectiveClientCaps = when {
             vncSession -> com.luminaflex.domain.model.StreamQualityProfiles.vncClientCapability()
+            rdpSession -> com.luminaflex.domain.model.StreamQualityProfiles.rdpClientCapability()
             relayOnly -> clientCaps.copy(transport = TransportType.WEBRTC)
             else -> clientCaps
         }
         val negotiated = negotiateCapabilities(effectiveHostCaps, effectiveClientCaps)
-        val agreed = if (vncSession) {
-            negotiated.copy(transport = TransportType.VNC, e2ee = false)
-        } else {
-            negotiated
+        val agreed = when {
+            vncSession -> negotiated.copy(transport = TransportType.VNC, e2ee = false)
+            rdpSession -> negotiated.copy(transport = TransportType.RDP, e2ee = false)
+            else -> negotiated
         }
 
         val relayEndpoint = when {
@@ -72,6 +79,15 @@ class ConnectToHostUseCase(
                     .substringAfterLast('@')
                     .substringBeforeLast(':')
                 formatVncHostAddress(host, port)
+            }
+            rdpSession -> {
+                val raw = resolved.hostAddress ?: profile.hostId
+                val port = resolveRdpPort(profile, raw)
+                val host = raw
+                    .removePrefix("rdp://")
+                    .substringAfterLast('@')
+                    .substringBeforeLast(':')
+                formatRdpHostAddress(host, port)
             }
             else -> resolved.hostAddress ?: config.viewer.hostAddress
         }
@@ -96,6 +112,9 @@ class ConnectToHostUseCase(
             vncPassword = vncPassword,
             sshTunnel = profile.sshTunnel,
             useTls = profile.useTls,
+            rdpUsername = profile.rdpUsername,
+            rdpPassword = rdpPassword,
+            rdpDomain = profile.rdpDomain,
         )
     }
 

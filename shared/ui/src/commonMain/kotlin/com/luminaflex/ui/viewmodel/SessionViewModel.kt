@@ -18,6 +18,7 @@ import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.connectivity.usecase.ConnectToHostUseCase
 import com.luminaflex.connectivity.vnc.VncMachineStore
 import com.luminaflex.connectivity.vnc.connectionProfileForHost
+import com.luminaflex.connectivity.rdp.isRdpSession
 import com.luminaflex.connectivity.vnc.isVncSession
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.domain.model.VncAuthMode
@@ -189,15 +190,18 @@ class SessionViewModel(
             else -> hostId
         }
         val vncCandidate = isVncSession(resolvedProfile, hostId)
+        val rdpCandidate = !vncCandidate && isRdpSession(resolvedProfile, hostId)
         reduce {
             state.copy(
                 hostId = hostId,
                 hostDisplayName = displayName,
                 isVncSession = vncCandidate,
+                isRdpSession = rdpCandidate,
                 vncSftpAvailable = vncCandidate && resolvedProfile.sshTunnel != null,
                 connectionStatus = ConnectionStatus.CONNECTING,
                 errorMessage = null,
                 pendingVncAuth = null,
+                pendingRdpAuth = null,
                 viewportPreset = ViewportPreset.byId(savedPresetId),
                 pointerMode = pointerMode,
                 trackpadCursorX = 0.5f,
@@ -210,6 +214,7 @@ class SessionViewModel(
         val streaming = config.streaming
         val qualityProfile = StreamQualityProfiles.resolve(streaming)
         val vncPassword = credentialVault.vncPassword(hostId)
+        val rdpPassword = if (rdpCandidate) credentialVault.password(hostId) else null
         if (vncCandidate && vncPassword.isNullOrBlank() && resolvedProfile.vncAuthMode != VncAuthMode.NONE) {
             reduce {
                 state.copy(
@@ -224,12 +229,27 @@ class SessionViewModel(
             }
             return@intent
         }
+        if (rdpCandidate && rdpPassword.isNullOrBlank()) {
+            reduce {
+                state.copy(
+                    connectionStatus = ConnectionStatus.NEGOTIATING,
+                    pendingRdpAuth = PendingRdpAuth(
+                        hostId = hostId,
+                        displayName = displayName,
+                        username = resolvedProfile.rdpUsername,
+                        domain = resolvedProfile.rdpDomain,
+                    ),
+                )
+            }
+            return@intent
+        }
         val negotiated = try {
             connectToHost(
                 profile = resolvedProfile,
                 hostCaps = StreamQualityProfiles.hostCapability(),
                 clientCaps = StreamQualityProfiles.clientCapability(streaming),
                 vncPassword = vncPassword,
+                rdpPassword = rdpPassword,
             )
         } catch (error: Exception) {
             val message = error.message ?: "Couldn't connect. Check that the other device is online."
@@ -362,6 +382,63 @@ class SessionViewModel(
         postSideEffect(SessionSideEffect.ShowToast("Connection cancelled."))
     }
 
+    fun submitRdpPassword(password: String, username: String, domain: String?) = intent {
+        val pending = state.pendingRdpAuth ?: return@intent
+        val profile = lastProfile ?: resolveProfile(pending.hostId)
+        val streaming = configRepository.getConfig().streaming
+        val qualityProfile = StreamQualityProfiles.resolve(streaming)
+        reduce {
+            state.copy(
+                pendingRdpAuth = null,
+                connectionStatus = ConnectionStatus.CONNECTING,
+                errorMessage = null,
+            )
+        }
+        val negotiated = try {
+            connectToHost(
+                profile = profile.copy(
+                    rdpUsername = username,
+                    rdpDomain = domain,
+                ),
+                hostCaps = StreamQualityProfiles.hostCapability(),
+                clientCaps = StreamQualityProfiles.clientCapability(streaming),
+                rdpPassword = password,
+            )
+        } catch (error: Exception) {
+            val message = error.message ?: "Couldn't connect. Check that the other device is online."
+            reduce {
+                state.copy(
+                    connectionStatus = ConnectionStatus.ERROR,
+                    errorMessage = message,
+                    pendingRdpAuth = pending,
+                )
+            }
+            postSideEffect(SessionSideEffect.ShowToast(message))
+            return@intent
+        }
+        scope.launch {
+            credentialVault.saveRdpPassword(pending.hostId, pending.displayName, password)
+        }
+        openProtocolConnection(
+            hostId = pending.hostId,
+            profile = profile,
+            negotiated = negotiated,
+            streaming = streaming,
+            qualityProfile = qualityProfile,
+        )
+    }
+
+    fun dismissRdpAuth() = intent {
+        reduce {
+            state.copy(
+                pendingRdpAuth = null,
+                connectionStatus = ConnectionStatus.DISCONNECTED,
+                errorMessage = "Connection cancelled — credentials were not provided.",
+            )
+        }
+        postSideEffect(SessionSideEffect.ShowToast("Connection cancelled."))
+    }
+
     fun confirmCertTrust() = intent {
         val pending = state.pendingCertTrust ?: return@intent
         val negotiated = pendingNegotiated ?: return@intent
@@ -419,14 +496,17 @@ class SessionViewModel(
         engine = protocolEngine
 
         val vncSession = negotiated.agreed.transport == TransportType.VNC
+        val rdpSession = negotiated.agreed.transport == TransportType.RDP
+        val protocolBridgeSession = vncSession || rdpSession
         reduce {
             state.copy(
                 isVncSession = vncSession,
+                isRdpSession = rdpSession,
                 vncSftpAvailable = vncSession && negotiated.sshTunnel != null,
             )
         }
-        adaptiveQualityEnabled = streaming.adaptiveQuality && !vncSession
-        adaptiveTuner = if (streaming.adaptiveQuality && !vncSession) {
+        adaptiveQualityEnabled = streaming.adaptiveQuality && !protocolBridgeSession
+        adaptiveTuner = if (streaming.adaptiveQuality && !protocolBridgeSession) {
             AdaptiveStreamTuner(
                 ceiling = qualityProfile,
                 lockFrameRate = streaming.frameRateLock,
@@ -467,11 +547,11 @@ class SessionViewModel(
             reduce {
                 state.copy(
                     connectionStatus = ConnectionStatus.CONNECTED,
-                    collaborationSupported = negotiated.agreed.collaboration && !vncSession,
+                    collaborationSupported = negotiated.agreed.collaboration && !protocolBridgeSession,
                     collaborationEnabled = false,
-                    audioSupported = negotiated.agreed.bidirectionalAudio && !vncSession,
+                    audioSupported = negotiated.agreed.bidirectionalAudio && !protocolBridgeSession,
                     audioEnabled = false,
-                    recordingSupported = negotiated.agreed.recording && !vncSession,
+                    recordingSupported = negotiated.agreed.recording && !protocolBridgeSession,
                     recordingEnabled = false,
                     curtainMode = false,
                 )

@@ -44,4 +44,14 @@ expect object PlatformRust {
     fun vncSftpList(path: String): RustSftpListing
     fun vncSftpDownload(remotePath: String, localPath: String): Long
     fun vncSftpUpload(localPath: String, remotePath: String): Long
+
+    fun rdpConnectConfig(options: RdpConnectOptions)
+    fun rdpDisconnect()
+    fun rdpWidth(): Int
+    fun rdpHeight(): Int
+    fun rdpDesktopName(): String
+    fun rdpRequestFrame()
+    fun rdpPoll(): VideoFrame?
+    fun rdpSendPointer(x: Int, y: Int, buttonMask: Int)
+    fun rdpSendKey(keyCode: Int, pressed: Boolean)
 }

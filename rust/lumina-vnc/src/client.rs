@@ -359,20 +359,23 @@ impl VncClient {
 
     fn upgrade_stream_to_tls(&mut self) -> Result<()> {
         let host = self.tls_host.clone();
-        let plain = match std::mem::replace(
+        let transport = std::mem::replace(
             &mut self.stream,
             VncTransport::Tcp(placeholder_tcp_stream()?),
-        ) {
-            VncTransport::Tcp(stream) => stream,
-            #[cfg(feature = "ssh-tunnel")]
-            VncTransport::Ssh(_) => {
-                return Err(LuminaError::Other(
-                    "VeNCrypt TLS upgrade over SSH tunnel is not supported".into(),
-                ));
+        );
+        self.stream = match transport {
+            VncTransport::Tcp(stream) => {
+                VncTransport::Tls(TlsVncStream::connect(&host, stream)?)
             }
-            VncTransport::Tls(_) => return Ok(()),
+            #[cfg(feature = "ssh-tunnel")]
+            VncTransport::Ssh(tunnel) => {
+                VncTransport::Tls(TlsVncStream::connect(&host, tunnel)?)
+            }
+            VncTransport::Tls(tls) => {
+                self.stream = VncTransport::Tls(tls);
+                return Ok(());
+            }
         };
-        self.stream = VncTransport::Tls(TlsVncStream::connect(&host, plain)?);
         Ok(())
     }
 

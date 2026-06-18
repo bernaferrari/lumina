@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f1419" />
+    <meta name="description" content="LuminaFlex — VNC screen sharing in your browser" />
+    <link rel="icon" href="/icons/icon-32.png" sizes="32x32" />
+    <title>LuminaFlex VNC</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles/main.css" />
+    <style>
+      .vnc-stage { display: grid; place-items: center; min-height: calc(100vh - 72px); padding: 16px; }
+      #vnc-screen { max-width: 100%; max-height: calc(100vh - 120px); border-radius: 12px; background: #111; box-shadow: 0 8px 32px rgba(0,0,0,.35); }
+      .vnc-hint { color: var(--muted); font-size: 0.9rem; margin-top: 8px; text-align: center; }
+    </style>
+  </head>
+  <body>
+    <div id="app" class="app">
+      <header class="top-bar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <div>
+            <p class="brand-name">LuminaFlex</p>
+            <p class="brand-sub" id="status-label">VNC · Screen Sharing</p>
+          </div>
+        </div>
+        <div class="top-actions">
+          <a class="btn ghost" href="/">Lumina host</a>
+          <button type="button" class="btn ghost" id="btn-disconnect" hidden>Disconnect</button>
+        </div>
+      </header>
+
+      <main class="vnc-stage">
+        <section class="connect-card" id="connect-card">
+          <h1>Connect via VNC</h1>
+          <p class="lede">Reach Mac or PC Screen Sharing through the Lumina VNC gateway.</p>
+          <form id="connect-form" class="connect-form">
+            <label>
+              <span>Host</span>
+              <input type="text" id="host-input" placeholder="192.168.1.10 or my-mac.local" required />
+            </label>
+            <label>
+              <span>Port</span>
+              <input type="number" id="port-input" value="5900" min="1" max="65535" />
+            </label>
+            <label>
+              <span>Password</span>
+              <input type="password" id="password-input" placeholder="VNC or Mac password" />
+            </label>
+            <label>
+              <span>VNC gateway WebSocket</span>
+              <input type="text" id="gateway-input" value="ws://127.0.0.1:8091" />
+            </label>
+            <button type="submit" class="btn primary btn-large">Connect</button>
+          </form>
+        </section>
+        <div id="vnc-container" hidden>
+          <div id="vnc-screen"></div>
+          <p class="vnc-hint">Click the screen to type. Right-click for context menu on the remote Mac.</p>
+        </div>
+      </main>
+    </div>
+    <script type="module" src="src/vnc.js"></script>
+  </body>
+</html>

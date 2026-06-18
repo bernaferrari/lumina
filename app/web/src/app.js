@@ -990,6 +990,18 @@ function bindInput() {
 
   els.canvas.addEventListener("keydown", forwardKey);
   els.canvas.addEventListener("keyup", forwardKey);
+
+  els.canvas.addEventListener("dragover", (event) => {
+    if (!state.connected || state.watchOnly) return;
+    event.preventDefault();
+  });
+
+  els.canvas.addEventListener("drop", async (event) => {
+    if (!state.connected || state.watchOnly) return;
+    event.preventDefault();
+    const file = event.dataTransfer?.files?.[0];
+    if (file) await uploadSelectedFile(file);
+  });
 }
 
 function bindChrome() {

@@ -4,6 +4,7 @@ import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.NegotiatedSession
 import com.luminaflex.domain.model.StreamMetrics
 import com.luminaflex.domain.model.TransportType
+import com.luminaflex.engine.rdp.RdpProtocolEngine
 import com.luminaflex.engine.vnc.VncProtocolEngine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -19,7 +20,7 @@ class DefaultProtocolEngineFactory(
             TransportType.QUIC, TransportType.RELAY -> LuminaProtocolEngine(rustBridge)
             TransportType.VNC -> VncProtocolEngine()
             TransportType.WEBRTC, TransportType.WEBTRANSPORT -> WebRtcProtocolEngine(rustBridge)
-            TransportType.RDP -> error("RDP transport is not implemented")
+            TransportType.RDP -> RdpProtocolEngine()
         }
 
     override fun supportedTransports(): List<TransportType> = listOf(
@@ -27,5 +28,6 @@ class DefaultProtocolEngineFactory(
         TransportType.RELAY,
         TransportType.VNC,
         TransportType.WEBRTC,
+        TransportType.RDP,
     )
 }

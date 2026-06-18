@@ -58,8 +58,10 @@ data class SessionUiState(
     val viewportPanY: Float = 0f,
     val pendingCertTrust: PendingCertTrust? = null,
     val isVncSession: Boolean = false,
+    val isRdpSession: Boolean = false,
     val vncSftpAvailable: Boolean = false,
     val pendingVncAuth: PendingVncAuth? = null,
+    val pendingRdpAuth: PendingRdpAuth? = null,
 )
 
 data class PendingCertTrust(
@@ -73,6 +75,13 @@ data class PendingVncAuth(
     val displayName: String,
     val authMode: VncAuthMode,
     val username: String? = null,
+)
+
+data class PendingRdpAuth(
+    val hostId: String,
+    val displayName: String,
+    val username: String? = null,
+    val domain: String? = null,
 )
 
 sealed interface SessionSideEffect {
