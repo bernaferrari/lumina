@@ -1,5 +1,6 @@
 package com.luminaflex.plugins
 
+import com.luminaflex.domain.model.LuminaConfig
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -54,10 +55,44 @@ class CollaborationPlugin : LuminaPlugin {
     override suspend fun onUnload() {}
 }
 
+class AiAssistPlugin : LuminaPlugin {
+    override val metadata = PluginMetadata(
+        id = "builtin.ai_assist",
+        name = "AI Assist",
+        version = "0.1.0",
+        author = "LuminaFlex",
+        description = "Session-aware assist hooks (clipboard hints, connection tips)",
+        runtime = PluginRuntime.KOTLIN_SCRIPT,
+        permissions = listOf(PluginPermission.UI_OVERLAY),
+    )
+
+    override suspend fun onLoad(context: PluginContext) {}
+
+    override suspend fun onUnload() {}
+}
+
+class PrintingPlugin : LuminaPlugin {
+    override val metadata = PluginMetadata(
+        id = "builtin.printing",
+        name = "Remote Printing",
+        version = "0.1.0",
+        author = "LuminaFlex",
+        description = "Negotiates printing capability for supported hosts",
+        runtime = PluginRuntime.KOTLIN_SCRIPT,
+        permissions = listOf(PluginPermission.FILE_ACCESS),
+    )
+
+    override suspend fun onLoad(context: PluginContext) {}
+
+    override suspend fun onUnload() {}
+}
+
 object BuiltinPluginCatalog {
     val all: List<PluginMetadata> = listOf(
         MetricsOverlayPlugin().metadata,
         CollaborationPlugin().metadata,
+        AiAssistPlugin().metadata,
+        PrintingPlugin().metadata,
     )
 }
 
@@ -78,10 +113,15 @@ class SessionPluginCoordinator(
         eventBus.publish(PluginEvent.FrameCaptured(width, height))
     }
 
-    suspend fun ensureBuiltins() {
+    suspend fun ensureBuiltins(config: LuminaConfig? = null) {
         BuiltinPluginCatalog.all.forEach { metadata ->
+            val enabledByDefault = when (metadata.id) {
+                "builtin.ai_assist" -> config?.features?.aiAssist == true
+                "builtin.printing" -> config?.features?.printing == true
+                else -> true
+            }
             registry.registerBuiltin(metadata).onSuccess {
-                registry.enable(metadata.id)
+                if (enabledByDefault) registry.enable(metadata.id)
             }
         }
     }

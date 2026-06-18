@@ -1,4 +1,4 @@
-.PHONY: rust rust-release desktop android relay test demo-m2 demo-m3 demo-m4
+.PHONY: rust rust-release desktop android relay test demo-m2 demo-m3 demo-m4 init-repo ship demo-relay
 
 rust:
 	./scripts/build-rust.sh
@@ -26,6 +26,16 @@ demo-m3:
 	chmod +x scripts/demo-m3.sh
 	./scripts/demo-m3.sh
 
+init-repo:
+	chmod +x scripts/init-repo.sh && ./scripts/init-repo.sh
+
+ship:
+	chmod +x scripts/ship.sh && ./scripts/ship.sh
+
 demo-m4:
 	chmod +x scripts/demo-m4.sh
 	./scripts/demo-m4.sh
+
+demo-relay:
+	chmod +x scripts/demo-relay.sh
+	./scripts/demo-relay.sh

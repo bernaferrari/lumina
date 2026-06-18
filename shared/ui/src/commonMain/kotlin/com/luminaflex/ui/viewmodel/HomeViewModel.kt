@@ -18,6 +18,7 @@ import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.ui.platform.interactionLogPlatformId
+import com.luminaflex.ui.platform.readHostCertBase64
 import com.luminaflex.ui.platform.supportsHostMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -559,7 +560,20 @@ class HomeViewModel(
 
         val existingId = config.connectivity.relayDeviceId
         val existingToken = config.connectivity.relayDeviceToken
+        val hostCertB64 = readHostCertBase64(config.viewer.hostCertPath)
+
         if (!existingId.isNullOrBlank() && !existingToken.isNullOrBlank()) {
+            if (hostCertB64 != null) {
+                runCatching {
+                    relayDeviceRegistry.registerDevice(
+                        relayUrl = relayUrl,
+                        name = config.connectivity.relayDeviceName ?: "Lumina device",
+                        platform = interactionLogPlatformId,
+                        deviceId = existingId,
+                        hostCertB64 = hostCertB64,
+                    )
+                }
+            }
             startRelayHeartbeat(relayUrl, existingId, existingToken)
             return
         }
@@ -571,12 +585,14 @@ class HomeViewModel(
                 name = config.connectivity.relayDeviceName ?: "Lumina device",
                 platform = interactionLogPlatformId,
                 deviceId = existingId,
+                hostCertB64 = hostCertB64,
             )
             configRepository.updateConfig { current ->
                 current.copy(
                     connectivity = current.connectivity.copy(
                         relayDeviceId = registration.deviceId,
-                        relayDevicePassword = registration.password,
+                        relayDevicePassword = registration.password.takeIf { it.isNotBlank() }
+                            ?: current.connectivity.relayDevicePassword,
                         relayDeviceToken = registration.token,
                         relayDeviceName = registration.name,
                     ),

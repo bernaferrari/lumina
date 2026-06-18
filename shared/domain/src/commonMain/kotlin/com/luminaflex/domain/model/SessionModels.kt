@@ -91,7 +91,9 @@ data class NegotiatedSession(
     val relayToken: String? = null,
     val hostAddress: String? = null,
     val certPath: String? = null,
+    val hostCertB64: String? = null,
     val connectionPath: ConnectivityPath? = null,
+    val iceServers: List<IceServerConfig> = emptyList(),
 )
 
 @Serializable

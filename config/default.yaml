@@ -21,6 +21,12 @@ streaming:
 
 connectivity:
   relayUrl: null
+  # STUN/TURN for relay WebRTC (WAN NAT traversal). Set turnUrl for production relay.
+  stunUrls:
+    - "stun:stun.l.google.com:19302"
+  turnUrl: null
+  turnUsername: null
+  turnCredential: null
   selfHostRelay: false
   directP2P: true
   mdnsDiscovery: true

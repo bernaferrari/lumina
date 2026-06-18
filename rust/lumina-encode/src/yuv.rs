@@ -1,5 +1,6 @@
 use lumina_capture::{CapturedFrame, PixelFormat};
 use lumina_core::error::{LuminaError, Result};
+use rayon::prelude::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorMatrix {
@@ -49,41 +50,56 @@ pub fn rgba_to_yuv420_with_matrix(
     let mut v_plane = vec![0u8; uv_len];
 
     let stride = frame.stride;
-    for y in 0..height {
-        for x in 0..width {
+    let is_bgra = matches!(frame.format, PixelFormat::Bgra);
+    if matches!(frame.format, PixelFormat::Nv12) {
+        return Err(LuminaError::Codec("NV12 input unsupported".into()));
+    }
+
+    let width_usize = usize::try_from(width).expect("width fits usize");
+    let data = &frame.data;
+
+    y_plane
+        .par_chunks_mut(width_usize)
+        .enumerate()
+        .for_each(|(row, y_row)| {
+            let y = u32::try_from(row).expect("row index");
+            for (x, y_cell) in y_row.iter_mut().enumerate() {
+                let x = u32::try_from(x).expect("column index");
+                let Some(offset) = pixel_offset(stride, x, y) else {
+                    continue;
+                };
+                if offset + 2 >= data.len() {
+                    continue;
+                }
+                let (r, g, b) = if is_bgra {
+                    (data[offset + 2], data[offset + 1], data[offset])
+                } else {
+                    (data[offset], data[offset + 1], data[offset + 2])
+                };
+                *y_cell = rgb_to_y(r, g, b, matrix);
+            }
+        });
+
+    for y in (0..height).step_by(2) {
+        for x in (0..width).step_by(2) {
             let Some(offset) = pixel_offset(stride, x, y) else {
                 continue;
             };
-            if offset + 2 >= frame.data.len() {
+            if offset + 2 >= data.len() {
                 continue;
             }
-            let (r, g, b) = match frame.format {
-                PixelFormat::Rgba | PixelFormat::Bgra => {
-                    if matches!(frame.format, PixelFormat::Bgra) {
-                        (frame.data[offset + 2], frame.data[offset + 1], frame.data[offset])
-                    } else {
-                        (frame.data[offset], frame.data[offset + 1], frame.data[offset + 2])
-                    }
-                }
-                PixelFormat::Nv12 => return Err(LuminaError::Codec("NV12 input unsupported".into())),
+            let (r, g, b) = if is_bgra {
+                (data[offset + 2], data[offset + 1], data[offset])
+            } else {
+                (data[offset], data[offset + 1], data[offset + 2])
             };
-
-            let Ok(y_index) =
-                usize::try_from(u64::from(y) * u64::from(width) + u64::from(x))
+            let Ok(uv_index) =
+                usize::try_from(u64::from(y / 2) * u64::from(uv_width) + u64::from(x / 2))
             else {
                 continue;
             };
-            y_plane[y_index] = rgb_to_y(r, g, b, matrix);
-
-            if x % 2 == 0 && y % 2 == 0 {
-                let Ok(uv_index) = usize::try_from(
-                    u64::from(y / 2) * u64::from(uv_width) + u64::from(x / 2),
-                ) else {
-                    continue;
-                };
-                u_plane[uv_index] = rgb_to_u(r, g, b, matrix);
-                v_plane[uv_index] = rgb_to_v(r, g, b, matrix);
-            }
+            u_plane[uv_index] = rgb_to_u(r, g, b, matrix);
+            v_plane[uv_index] = rgb_to_v(r, g, b, matrix);
         }
     }
 

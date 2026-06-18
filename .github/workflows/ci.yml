@@ -133,3 +133,8 @@ jobs:
 
       - name: Web E2EE vector test
         run: node app/web/test/crypto.test.mjs
+
+      - name: Web protocol encode test
+        run: |
+          node app/web/test/protocol.test.mjs
+          node app/web/test/relay.test.mjs

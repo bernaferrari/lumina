@@ -21,13 +21,11 @@ use lumina_core::file_transfer::set_incoming_directory;
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::keys::KeyPair;
 use lumina_encode::diff::compute_diff;
-use lumina_encode::video::{EncodedVideoFrame, VideoEncoder, VideoEncoderConfig};
+use lumina_encode::video::{EncodedVideoFrame, VideoEncoderBackend, VideoEncoderConfig};
 use stream_runtime::StreamRuntimeConfig;
-use lumina_transport::latest::coalesce_latest;
 use lumina_transport::quic::{QuicConfig, QuicServer};
 use lumina_transport::relay::{RelayConfig, RelayConnector};
 use lumina_transport::tls;
-use tokio::sync::mpsc;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -129,55 +127,58 @@ async fn main() -> anyhow::Result<()> {
         args.cert_out.display()
     );
 
+    let stream_config = Arc::new(StreamRuntimeConfig::new(
+        args.max_width,
+        args.max_height,
+        args.bitrate_kbps,
+        args.fps,
+        &args.color_space,
+    ));
+    let display_index = Arc::new(AtomicUsize::new(args.display));
+    let (packet_tx, _) = tokio::sync::broadcast::channel::<EncodedVideoFrame>(8);
+    let capture_packet_tx = packet_tx.clone();
+    let capture_stream_config = stream_config.clone();
+    let capture_display = display_index.clone();
+    let capture_speed = args.speed_preset;
+    std::thread::spawn(move || {
+        run_capture_encode_loop(
+            capture_display,
+            capture_stream_config,
+            capture_packet_tx,
+            capture_speed,
+        );
+    });
+    info!("shared capture encoder started");
+
     if let (Some(relay_url), Some(device_id), Some(device_token)) = (
         args.relay.as_ref(),
         args.relay_device_id.as_ref(),
         args.relay_device_token.as_ref(),
     ) {
-        let (relay_packet_tx, relay_packet_rx) = mpsc::channel(8);
         relay_host::spawn_relay_poll(
             relay_url.clone(),
             device_id.clone(),
             device_token.clone(),
             host_cert.clone(),
-            relay_packet_rx,
+            packet_tx.subscribe(),
         );
-        let relay_stream_config = Arc::new(StreamRuntimeConfig::new(
-            args.max_width,
-            args.max_height,
-            args.bitrate_kbps,
-            args.fps,
-            &args.color_space,
-        ));
-        let relay_display = Arc::new(AtomicUsize::new(args.display));
-        let relay_speed = args.speed_preset;
-        std::thread::spawn(move || {
-            run_capture_encode_loop(relay_display, relay_stream_config, relay_packet_tx, relay_speed);
-        });
-        info!("relay capture + WebRTC poll enabled for device {device_id}");
+        info!("relay WebRTC poll enabled for device {device_id}");
     }
 
     loop {
         let connection = quic_server.accept().await?;
         info!("viewer connected from {}", connection.remote_address());
-        let stream_config = Arc::new(StreamRuntimeConfig::new(
-            args.max_width,
-            args.max_height,
-            args.bitrate_kbps,
-            args.fps,
-            &args.color_space,
-        ));
         let host_cert = quic_server.identity().cert().as_ref().to_vec();
         let on_disconnect =
             power_action::DisconnectPowerAction::from_cli(&args.on_disconnect);
         if let Err(error) = stream_to_client(
             connection,
-            args.display,
-            stream_config,
-            args.speed_preset,
+            display_index.clone(),
+            stream_config.clone(),
             &host_cert,
             true,
             on_disconnect,
+            packet_tx.subscribe(),
         )
         .await
         {
@@ -188,14 +189,13 @@ async fn main() -> anyhow::Result<()> {
 
 async fn stream_to_client(
     connection: lumina_transport::quic::QuicConnection,
-    initial_display: usize,
+    display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
-    speed_preset: u8,
     host_cert: &[u8],
     e2ee: bool,
     on_disconnect: power_action::DisconnectPowerAction,
+    mut packet_rx: tokio::sync::broadcast::Receiver<EncodedVideoFrame>,
 ) -> lumina_core::error::Result<()> {
-    let display_index = Arc::new(AtomicUsize::new(initial_display));
     let control_display = display_index.clone();
     let control_stream_config = stream_config.clone();
     let mut stream = connection.open_video_stream().await?;
@@ -214,15 +214,6 @@ async fn stream_to_client(
     });
     info!("video stream opened to {}", connection.remote_address());
 
-    let (packet_tx, packet_rx) = mpsc::channel::<EncodedVideoFrame>(1);
-    let mut packet_rx = packet_rx;
-    let capture_display = display_index.clone();
-
-    let capture_stream_config = stream_config.clone();
-    let capture_thread = thread::spawn(move || {
-        run_capture_encode_loop(capture_display, capture_stream_config, packet_tx, speed_preset);
-    });
-
     let (_, _, _, initial_fps, _) = stream_config.snapshot();
     let frame_interval = Duration::from_micros(1_000_000 / u64::from(initial_fps.max(1)));
     let mut next_send = Instant::now();
@@ -231,10 +222,12 @@ async fn stream_to_client(
     let mut encryptor = Encryptor::new(&session_key);
 
     loop {
-        let Some(mut encoded) = packet_rx.recv().await else {
-            break;
+        let mut encoded = match packet_rx.recv().await {
+            Ok(frame) => frame,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
         };
-        encoded = coalesce_latest(&mut packet_rx, encoded);
+        encoded = lumina_transport::latest::coalesce_latest_broadcast(&mut packet_rx, encoded);
 
         let mut payload = encoded.data;
         let mut encrypted = false;
@@ -263,7 +256,6 @@ async fn stream_to_client(
         }
     }
 
-    let _ = capture_thread.join();
     Ok(())
 }
 
@@ -286,7 +278,7 @@ fn open_capture_pipeline(display_index: usize, fps: u32) -> CapturePipeline {
 fn run_capture_encode_loop(
     display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
-    packet_tx: mpsc::Sender<EncodedVideoFrame>,
+    packet_tx: tokio::sync::broadcast::Sender<EncodedVideoFrame>,
     speed_preset: u8,
 ) {
     let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
@@ -298,12 +290,23 @@ fn run_capture_encode_loop(
     let mut active_fps = fps;
     let mut active_matrix = color_matrix;
     let mut capture = open_capture_pipeline(active_display, active_fps);
-    let mut encoder = VideoEncoder::new(VideoEncoderConfig {
+    let mut encoder = VideoEncoderBackend::open(VideoEncoderConfig {
         max_fps: active_fps,
         target_bitrate_kbps: active_bitrate,
         color_matrix: active_matrix,
         speed_preset,
         ..Default::default()
+    })
+    .unwrap_or_else(|error| {
+        warn!("encoder init failed ({error}); retrying with software AV1");
+        VideoEncoderBackend::open(VideoEncoderConfig {
+            max_fps: active_fps,
+            target_bitrate_kbps: active_bitrate,
+            color_matrix: active_matrix,
+            speed_preset,
+            ..Default::default()
+        })
+        .expect("software encoder must initialize")
     });
     let mut previous: Option<CapturedFrame> = None;
     let mut force_keyframe = true;
@@ -326,12 +329,22 @@ fn run_capture_encode_loop(
             active_fps = fps;
             active_matrix = color_matrix;
             capture = open_capture_pipeline(active_display, active_fps);
-            encoder = VideoEncoder::new(VideoEncoderConfig {
+            encoder = VideoEncoderBackend::open(VideoEncoderConfig {
                 max_fps: active_fps,
                 target_bitrate_kbps: active_bitrate,
                 color_matrix: active_matrix,
                 speed_preset,
                 ..Default::default()
+            })
+            .unwrap_or_else(|_| {
+                VideoEncoderBackend::open(VideoEncoderConfig {
+                    max_fps: active_fps,
+                    target_bitrate_kbps: active_bitrate,
+                    color_matrix: active_matrix,
+                    speed_preset,
+                    ..Default::default()
+                })
+                .expect("software encoder must initialize")
             });
             previous = None;
             force_keyframe = true;
@@ -372,12 +385,8 @@ fn run_capture_encode_loop(
 
         for mut encoded in encoded_packets {
             encoded.timestamp_us = frame_timestamp_us;
-            match packet_tx.try_send(encoded) {
-                Ok(()) => {}
-                Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => {
-                    // Viewer/network is behind — drop stale frame and keep capturing fresh pixels.
-                }
-                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => return,
+            if packet_tx.send(encoded).is_err() {
+                return;
             }
         }
 

@@ -1,0 +1,41 @@
+# LuminaFlex Competitive Roadmap
+
+> Goal: beat Chrome Remote Desktop and RustDesk on LAN latency, WAN connectivity, and polish.
+
+## Status (2026-06-18)
+
+| Phase | Focus | Status |
+|-------|-------|--------|
+| P0 | Build green, BBR QUIC, ICE/TURN plumbing, web codec fallback | **In progress** |
+| P1 | macOS HW capture (SCK) + encode (VideoToolbox H264) | Scaffolded |
+| P2 | GPU decode/present (Metal/D3D11), zero-copy NV12 pipeline | Planned |
+| P3 | Production relay (Rust, WSS, clustering), desktop onboarding | Planned |
+| P4 | WebRTC parity on relay, SessionViewModel split, integration tests | Planned |
+
+## Execution order
+
+```
+P0 (this session) → P1 macOS HW → P2 GPU present → P3 relay → P4 polish
+```
+
+## Beads tracking
+
+- `remote-1hi` — Epic: Beat Chrome RD / RustDesk
+- `remote-giu` — Fix host-agent compile break
+- `remote-3c1` — Wire QUIC BBR
+- `remote-6r7` — TURN/STUN ICE plumbing
+- `remote-0vl` — Web codec fallback
+- `remote-ala` — macOS HW encode path
+
+## Competitive gaps (prioritized)
+
+1. **Desktop HW capture/encode** — scrap+rav1e vs OS GPU paths
+2. **GPU texture presentation** — CPU RGBA upload today
+3. **TURN + NAT traversal** — STUN-only WebRTC fails on symmetric NAT
+4. **Zero-copy NV12 pipeline** — per-pixel YUV conversion bottleneck
+5. **Codec negotiation** — AV1-only web; need H264/VP9 fallback
+6. **Production relay** — Python in-memory demo server
+7. **QUIC tuning** — BBR now wired; FEC still config-only
+8. **WebRTC feature parity** — file/audio/displays stubbed on relay path
+9. **One-click host onboarding** — engineer-oriented setup today
+10. **Session polish** — collaboration toggle, metrics honesty

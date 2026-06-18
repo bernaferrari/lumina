@@ -25,14 +25,66 @@ fn signal_token(config: &WebRtcConfig) -> Option<String> {
 }
 
 #[derive(Debug, Clone)]
+pub struct IceServer {
+    pub urls: Vec<String>,
+    pub username: Option<String>,
+    pub credential: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct WebRtcConfig {
     pub signaling_url: String,
     pub session_id: String,
     pub session_token: Option<String>,
+    /// Single STUN URL, or JSON array of ICE server objects when relay supplies TURN.
     pub stun_url: Option<String>,
 }
 
+fn parse_ice_servers(stun_url: Option<&str>) -> Vec<IceServer> {
+    let Some(raw) = stun_url.map(str::trim).filter(|value| !value.is_empty()) else {
+        return default_ice_servers();
+    };
+    if raw.starts_with('[') {
+        #[derive(Deserialize)]
+        struct IceServerJson {
+            urls: Vec<String>,
+            #[serde(default)]
+            username: Option<String>,
+            #[serde(default)]
+            credential: Option<String>,
+        }
+        if let Ok(parsed) = serde_json::from_str::<Vec<IceServerJson>>(raw) {
+            let servers: Vec<IceServer> = parsed
+                .into_iter()
+                .filter(|entry| !entry.urls.is_empty())
+                .map(|entry| IceServer {
+                    urls: entry.urls,
+                    username: entry.username,
+                    credential: entry.credential,
+                })
+                .collect();
+            if !servers.is_empty() {
+                return servers;
+            }
+        }
+    }
+    vec![IceServer {
+        urls: vec![raw.to_string()],
+        username: None,
+        credential: None,
+    }]
+}
+
+fn default_ice_servers() -> Vec<IceServer> {
+    vec![IceServer {
+        urls: vec!["stun:stun.l.google.com:19302".to_string()],
+        username: None,
+        credential: None,
+    }]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SignalEnvelope {
     session_id: String,
     role: String,
@@ -133,7 +185,7 @@ fn wire_local_ice_candidates(peer: &Arc<RTCPeerConnection>, client: Client, conf
 
 async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
     let client = Client::new();
-    let peer = build_peer_connection(config.stun_url.as_deref()).await?;
+    let peer = build_peer_connection(&parse_ice_servers(config.stun_url.as_deref())).await?;
     wire_local_ice_candidates(&peer, client.clone(), config.clone());
 
     let (video_tx, video_rx) = mpsc::channel(8);
@@ -226,7 +278,7 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
     })
 }
 
-async fn build_peer_connection(stun_url: Option<&str>) -> Result<Arc<RTCPeerConnection>> {
+async fn build_peer_connection(ice_servers: &[IceServer]) -> Result<Arc<RTCPeerConnection>> {
     let mut media_engine = MediaEngine::default();
     media_engine.register_default_codecs().map_err(transport_err)?;
     let mut registry = Registry::new();
@@ -235,17 +287,21 @@ async fn build_peer_connection(stun_url: Option<&str>) -> Result<Arc<RTCPeerConn
         .with_media_engine(media_engine)
         .with_interceptor_registry(registry)
         .build();
-    let ice_servers = stun_url.map(|url| vec![RTCIceServer {
-        urls: vec![url.to_string()],
-        ..Default::default()
-    }]);
+    let servers = if ice_servers.is_empty() {
+        default_ice_servers()
+    } else {
+        ice_servers.to_vec()
+    };
+    let rtc_ice_servers: Vec<RTCIceServer> = servers
+        .into_iter()
+        .map(|server| RTCIceServer {
+            urls: server.urls,
+            username: server.username.unwrap_or_default(),
+            credential: server.credential.unwrap_or_default(),
+        })
+        .collect();
     let config = RTCConfiguration {
-        ice_servers: ice_servers.unwrap_or_else(|| {
-            vec![RTCIceServer {
-                urls: vec!["stun:stun.l.google.com:19302".to_string()],
-                ..Default::default()
-            }]
-        }),
+        ice_servers: rtc_ice_servers,
         ..Default::default()
     };
     api.new_peer_connection(config)

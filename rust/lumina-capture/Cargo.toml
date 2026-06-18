@@ -5,6 +5,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["scrap-backend"]
+scrap-backend = []
+sck = []
+
 [dependencies]
 lumina-core = { path = "../lumina-core" }
 serde = { workspace = true }

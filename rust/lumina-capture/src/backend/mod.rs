@@ -1,3 +1,6 @@
+#[cfg(all(not(target_os = "android"), feature = "sck", target_os = "macos"))]
+mod sck;
+
 #[cfg(not(target_os = "android"))]
 mod scrap;
 
@@ -13,6 +16,11 @@ pub trait CaptureBackend {
 }
 
 pub fn create(config: &CaptureConfig) -> Result<Box<dyn CaptureBackend>> {
+    #[cfg(all(not(target_os = "android"), feature = "sck", target_os = "macos"))]
+    {
+        let backend = sck::SckBackend::new(config)?;
+        return Ok(Box::new(backend));
+    }
     #[cfg(not(target_os = "android"))]
     {
         let backend = scrap::ScrapBackend::new(config)?;

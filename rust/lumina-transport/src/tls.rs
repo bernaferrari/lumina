@@ -1,8 +1,10 @@
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use lumina_core::error::{LuminaError, Result};
+use quinn::congestion::BbrConfig;
 use quinn::rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rcgen::{CertificateParams, DnType, KeyPair, SanType};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -54,16 +56,39 @@ pub fn load_certificate(path: &Path) -> Result<CertificateDer<'static>> {
     Ok(CertificateDer::from(bytes))
 }
 
+pub fn transport_config(enable_bbr: bool, max_idle_timeout_ms: u64) -> Arc<quinn::TransportConfig> {
+    let mut transport = quinn::TransportConfig::default();
+    if enable_bbr {
+        transport.congestion_controller_factory(Arc::new(BbrConfig::default()));
+    }
+    if max_idle_timeout_ms > 0 {
+        if let Ok(timeout) = quinn::IdleTimeout::try_from(Duration::from_millis(max_idle_timeout_ms)) {
+            transport.max_idle_timeout(Some(timeout));
+        }
+    }
+    transport.keep_alive_interval(Some(Duration::from_secs(2)));
+    Arc::new(transport)
+}
+
 pub fn server_config(identity: &SelfSigned) -> Result<quinn::ServerConfig> {
+    server_config_with_transport(identity, transport_config(true, 30_000))
+}
+
+pub fn server_config_with_transport(
+    identity: &SelfSigned,
+    transport: Arc<quinn::TransportConfig>,
+) -> Result<quinn::ServerConfig> {
     let mut server_crypto = rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(vec![identity.cert()], identity.key())
         .map_err(|error| LuminaError::Transport(error.to_string()))?;
     server_crypto.alpn_protocols = vec![b"lumina/1".to_vec()];
-    Ok(quinn::ServerConfig::with_crypto(Arc::new(
+    let mut server_config = quinn::ServerConfig::with_crypto(Arc::new(
         quinn::crypto::rustls::QuicServerConfig::try_from(server_crypto)
             .map_err(|error| LuminaError::Transport(error.to_string()))?,
-    )))
+    ));
+    server_config.transport_config(transport);
+    Ok(server_config)
 }
 
 pub fn client_config(identity: &SelfSigned) -> Result<quinn::ClientConfig> {
@@ -71,6 +96,13 @@ pub fn client_config(identity: &SelfSigned) -> Result<quinn::ClientConfig> {
 }
 
 pub fn client_config_from_cert(cert: &CertificateDer<'static>) -> Result<quinn::ClientConfig> {
+    client_config_from_cert_with_transport(cert, transport_config(true, 30_000))
+}
+
+pub fn client_config_from_cert_with_transport(
+    cert: &CertificateDer<'static>,
+    transport: Arc<quinn::TransportConfig>,
+) -> Result<quinn::ClientConfig> {
     let trusted = cert.as_ref().to_vec();
     let verifier = Arc::new(TrustedCertVerifier { trusted });
     let mut client_crypto = ClientConfig::builder()
@@ -79,10 +111,12 @@ pub fn client_config_from_cert(cert: &CertificateDer<'static>) -> Result<quinn::
         .with_no_client_auth();
     client_crypto.alpn_protocols = vec![b"lumina/1".to_vec()];
 
-    Ok(quinn::ClientConfig::new(Arc::new(
+    let mut client_config = quinn::ClientConfig::new(Arc::new(
         quinn::crypto::rustls::QuicClientConfig::try_from(client_crypto)
             .map_err(|error| LuminaError::Transport(error.to_string()))?,
-    )))
+    ));
+    client_config.transport_config(transport);
+    Ok(client_config)
 }
 
 #[derive(Debug, Clone)]

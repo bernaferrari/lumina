@@ -10,6 +10,7 @@ pub struct RelayConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RelaySessionResponse {
     pub session_id: String,
     pub token: String,

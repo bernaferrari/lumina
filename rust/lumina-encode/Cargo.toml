@@ -5,6 +5,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["rav1e-encode"]
+rav1e-encode = []
+videotoolbox = []
+
 [dependencies]
 lumina-core = { path = "../lumina-core" }
 lumina-capture = { path = "../lumina-capture" }
@@ -13,3 +18,4 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 rav1e = { workspace = true }
 opus = "0.3.1"
+rayon = "1.10"

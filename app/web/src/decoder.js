@@ -1,38 +1,61 @@
+/** Adaptive WebCodecs decoder — AV1 first, VP9/H264 fallback for broad HW decode. */
+
+const CODEC_CANDIDATES = [
+  { codec: "av01.0.05M.08", label: "AV1" },
+  { codec: "vp09.00.10.08", label: "VP9" },
+  { codec: "avc1.42E01E", label: "H264" },
+];
+
 export class Av1Decoder {
   constructor(onFrame) {
     this.onFrame = onFrame;
     this.decoder = null;
     this.configured = false;
+    this.activeCodec = null;
     this.supported = typeof VideoDecoder !== "undefined";
   }
 
-  ensure(width, height) {
+  async ensure(width, height) {
     if (!this.supported) return false;
     if (this.decoder && this.configured) return true;
 
-    this.decoder = new VideoDecoder({
-      output: (frame) => {
-        this.onFrame(frame);
-        frame.close();
-      },
-      error: (error) => {
-        console.error("AV1 decode error", error);
-      },
-    });
+    for (const candidate of CODEC_CANDIDATES) {
+      const config = {
+        codec: candidate.codec,
+        codedWidth: width,
+        codedHeight: height,
+        optimizeForLatency: true,
+      };
+      let supported = false;
+      try {
+        const result = await VideoDecoder.isConfigSupported(config);
+        supported = result.supported;
+      } catch {
+        supported = false;
+      }
+      if (!supported) continue;
 
-    this.decoder.configure({
-      codec: "av01.0.05M.08",
-      codedWidth: width,
-      codedHeight: height,
-      optimizeForLatency: true,
-    });
-    this.configured = true;
-    return true;
+      this.decoder = new VideoDecoder({
+        output: (frame) => {
+          this.onFrame(frame);
+          frame.close();
+        },
+        error: (error) => {
+          console.error(`${candidate.label} decode error`, error);
+        },
+      });
+      this.decoder.configure(config);
+      this.activeCodec = candidate.label;
+      this.configured = true;
+      return true;
+    }
+
+    return false;
   }
 
-  decode(packet) {
+  async decode(packet) {
     if (!this.supported || packet.encrypted) return false;
-    if (!this.ensure(packet.width, packet.height)) return false;
+    if (!(await this.ensure(packet.width, packet.height))) return false;
 
     const chunk = new EncodedVideoChunk({
       type: packet.keyframe ? "key" : "delta",
@@ -52,6 +75,26 @@ export class Av1Decoder {
       }
       this.decoder = null;
       this.configured = false;
+      this.activeCodec = null;
     }
   }
+}
+
+export async function probeDecoderSupport() {
+  if (typeof VideoDecoder === "undefined") return [];
+  const supported = [];
+  for (const candidate of CODEC_CANDIDATES) {
+    try {
+      const result = await VideoDecoder.isConfigSupported({
+        codec: candidate.codec,
+        codedWidth: 1920,
+        codedHeight: 1080,
+        optimizeForLatency: true,
+      });
+      if (result.supported) supported.push(candidate.label);
+    } catch {
+      /* unsupported */
+    }
+  }
+  return supported;
 }

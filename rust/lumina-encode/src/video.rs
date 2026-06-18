@@ -200,3 +200,43 @@ fn even_dimension(value: u32) -> u32 {
         value.saturating_sub(1).max(2)
     }
 }
+
+/// Selects the best available encoder for the host platform.
+pub enum VideoEncoderBackend {
+    Software(VideoEncoder),
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    VideoToolbox(crate::videotoolbox::VideoToolboxEncoder),
+}
+
+impl VideoEncoderBackend {
+    pub fn open(config: VideoEncoderConfig) -> Result<Self> {
+        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        {
+            if let Ok(hw) = crate::videotoolbox::VideoToolboxEncoder::new(config.clone()) {
+                tracing::info!("host encoder: VideoToolbox (feature videotoolbox)");
+                return Ok(Self::VideoToolbox(hw));
+            }
+        }
+        Ok(Self::Software(VideoEncoder::new(config)))
+    }
+
+    pub fn encode(
+        &mut self,
+        frame: &CapturedFrame,
+        force_keyframe: bool,
+    ) -> Result<Vec<EncodedVideoFrame>> {
+        match self {
+            Self::Software(encoder) => encoder.encode(frame, force_keyframe),
+            #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+            Self::VideoToolbox(encoder) => encoder.encode(frame, force_keyframe),
+        }
+    }
+
+    pub fn drain_packets(&mut self) -> Result<Vec<EncodedVideoFrame>> {
+        match self {
+            Self::Software(encoder) => encoder.drain_packets(),
+            #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+            Self::VideoToolbox(encoder) => encoder.drain_packets(),
+        }
+    }
+}

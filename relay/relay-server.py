@@ -41,6 +41,25 @@ _rate_hits: dict[str, list[float]] = defaultdict(list)
 SPA_FALLBACK = {"/"}
 
 
+def _ice_servers() -> list[dict]:
+    """STUN/TURN from env — set TURN_URL (+ TURN_USERNAME/TURN_CREDENTIAL) for WAN NAT traversal."""
+    servers: list[dict] = []
+    stun = os.environ.get("STUN_URL", "stun:stun.l.google.com:19302").strip()
+    if stun:
+        servers.append({"urls": [stun]})
+    turn = os.environ.get("TURN_URL", "").strip()
+    if turn:
+        entry: dict = {"urls": [turn]}
+        user = os.environ.get("TURN_USERNAME", "").strip()
+        cred = os.environ.get("TURN_CREDENTIAL", "").strip()
+        if user:
+            entry["username"] = user
+        if cred:
+            entry["credential"] = cred
+        servers.append(entry)
+    return servers
+
+
 def _relay_endpoint(handler: BaseHTTPRequestHandler) -> str:
     host = handler.headers.get("Host", f"localhost:{PORT}")
     return f"http://{host}"
@@ -291,6 +310,7 @@ class RelayHandler(BaseHTTPRequestHandler):
                 if device is None or device.get("token") != token:
                     self._json_response(401, {"error": "invalid device token"})
                     return
+                host_cert_b64 = device.get("host_cert_b64")
                 session_id = _pending_session_for_device(device_id)
             if session_id is None:
                 self._json_response(404, {"error": "no pending session"})
@@ -305,6 +325,7 @@ class RelayHandler(BaseHTTPRequestHandler):
                     "sessionId": session_id,
                     "sessionToken": session_token,
                     "relayEndpoint": _relay_endpoint(self),
+                    "hostCertB64": host_cert_b64,
                 },
             )
             return
@@ -329,6 +350,7 @@ class RelayHandler(BaseHTTPRequestHandler):
             name = data.get("name") or "Lumina device"
             platform = data.get("platform") or "unknown"
             requested_id = data.get("deviceId")
+            host_cert_b64 = str(data.get("hostCertB64", "")).strip() or None
             generated_password: str | None = None
 
             with _devices_lock:
@@ -338,17 +360,22 @@ class RelayHandler(BaseHTTPRequestHandler):
                     device["name"] = name
                     device["platform"] = platform
                     device["lastSeen"] = time.time()
+                    if host_cert_b64:
+                        device["host_cert_b64"] = host_cert_b64
                 else:
                     device_id = _generate_device_id()
                     generated_password = _generate_password()
                     token = str(uuid.uuid4())
-                    DEVICES[device_id] = {
+                    entry = {
                         "password_hash": _hash_password(generated_password),
                         "token": token,
                         "name": name,
                         "platform": platform,
                         "lastSeen": time.time(),
                     }
+                    if host_cert_b64:
+                        entry["host_cert_b64"] = host_cert_b64
+                    DEVICES[device_id] = entry
                 device = DEVICES[device_id]
                 _save_devices()
 
@@ -386,12 +413,15 @@ class RelayHandler(BaseHTTPRequestHandler):
                 SESSIONS[session_id] = device_id
                 SESSION_TOKENS[session_id] = token
 
+            host_cert_b64 = device.get("host_cert_b64") if device else None
             self._json_response(
                 200,
                 {
                     "sessionId": session_id,
                     "token": token,
                     "relayEndpoint": _relay_endpoint(self),
+                    "hostCertB64": host_cert_b64,
+                    "iceServers": _ice_servers(),
                 },
             )
             return
@@ -434,7 +464,7 @@ class RelayHandler(BaseHTTPRequestHandler):
             room = WEBRTC_SIGNALS.setdefault(session_id, {"ice": []})
             if role in {"offer", "answer"}:
                 room[role] = {
-                    "session_id": session_id,
+                    "sessionId": session_id,
                     "role": role,
                     "sdp": data.get("sdp"),
                 }

@@ -67,6 +67,12 @@ fun LuminaRelayConnectCard(
                             fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    } else {
+                        Text(
+                            text = "Password saved on this device — share the one you saved when you first registered.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     Text(
                         text = "Give this ID and password to the person who needs to connect to you.",
@@ -95,7 +101,7 @@ fun LuminaRelayConnectCard(
                 )
                 OutlinedTextField(
                     value = password,
-                    onValueChange = { password = it.take(6) },
+                    onValueChange = { password = it.take(32) },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                     label = { Text("Password") },

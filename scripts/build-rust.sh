@@ -10,8 +10,17 @@ if [[ "$TARGET" == "release" ]]; then
   EXTRA_ARGS=(--release)
 fi
 
+HOST_FEATURES=()
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  HOST_FEATURES=(--features macos-hw -p lumina-host-agent)
+  echo "==> macOS: enabling ScreenCaptureKit + VideoToolbox for host agent"
+fi
+
 echo "==> Building Rust workspace ($TARGET)..."
 cargo build "${EXTRA_ARGS[@]}" --workspace
+if ((${#HOST_FEATURES[@]} > 0)); then
+  cargo build "${EXTRA_ARGS[@]}" "${HOST_FEATURES[@]}"
+fi
 
 echo "==> Building Android arm64 FFI..."
 if command -v cargo-ndk &>/dev/null; then

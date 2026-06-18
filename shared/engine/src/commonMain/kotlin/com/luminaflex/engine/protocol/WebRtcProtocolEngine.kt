@@ -4,9 +4,12 @@ import com.luminaflex.domain.model.NegotiatedSession
 import com.luminaflex.domain.model.RemoteDisplay
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.engine.platform.resolveHostCertPath
+import com.luminaflex.engine.platform.stageRelayHostCert
 import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.engine.rust.sendTextInput
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -41,14 +44,17 @@ class WebRtcProtocolEngine(
     override suspend fun connect(session: NegotiatedSession): Result<Unit> = runCatching {
         val signalingUrl = session.relayEndpoint
             ?: error("WebRTC requires a relay signaling endpoint")
-        val certPath = session.certPath?.let(::resolveHostCertPath)
+        val certPath = session.hostCertB64?.let(::stageRelayHostCert)?.let(::resolveHostCertPath)
+            ?: session.certPath?.let(::resolveHostCertPath)
             ?: resolveHostCertPath("host-cert.der")
         bridge.webrtcConnect(
             signalingUrl = signalingUrl,
             sessionId = session.sessionId,
             sessionToken = session.relayToken,
             certPath = certPath,
-            stunUrl = null,
+            stunUrl = session.iceServers.takeIf { it.isNotEmpty() }?.let { servers ->
+                Json.encodeToString(servers)
+            },
         )
         isConnected = true
 

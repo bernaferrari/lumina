@@ -10,6 +10,7 @@ import io.ktor.client.request.url
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
+import com.luminaflex.domain.model.IceServerConfig
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.koin.core.annotation.Singleton
@@ -20,6 +21,7 @@ interface RelayDeviceRegistry {
         name: String,
         platform: String,
         deviceId: String? = null,
+        hostCertB64: String? = null,
     ): RelayDeviceRegistration
 
     suspend fun connectToDevice(
@@ -56,6 +58,8 @@ data class RelayDeviceConnection(
     val sessionId: String,
     val token: String,
     val relayEndpoint: String,
+    val hostCertB64: String? = null,
+    val iceServers: List<IceServerConfig> = emptyList(),
 )
 
 @Serializable
@@ -97,6 +101,7 @@ class KtorRelayDeviceRegistry : RelayDeviceRegistry {
         name: String,
         platform: String,
         deviceId: String?,
+        hostCertB64: String?,
     ): RelayDeviceRegistration =
         client.post("$relayUrl/v1/devices/register") {
             contentType(ContentType.Application.Json)
@@ -105,6 +110,7 @@ class KtorRelayDeviceRegistry : RelayDeviceRegistry {
                     put("name", name)
                     put("platform", platform)
                     deviceId?.let { put("deviceId", it) }
+                    hostCertB64?.let { put("hostCertB64", it) }
                 },
             )
         }.body()
