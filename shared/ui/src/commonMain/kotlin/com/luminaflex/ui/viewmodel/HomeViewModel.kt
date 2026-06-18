@@ -567,6 +567,11 @@ class HomeViewModel(
         configRepository.updateConfig(transform)
     }
 
+    /** Ensures relay registration and heartbeat before starting desktop host sharing. */
+    suspend fun ensureHostReady() {
+        ensureRelayDeviceRegistered(configRepository.getConfig())
+    }
+
     private suspend fun ensureRelayDeviceRegistered(config: LuminaConfig) {
         if (!supportsHostMode) {
             relayHeartbeatJob?.cancel()

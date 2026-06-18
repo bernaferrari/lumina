@@ -9,6 +9,7 @@ license.workspace = true
 default = ["scrap-backend"]
 scrap-backend = []
 sck = ["dep:screencapturekit", "dep:parking_lot"]
+dxgi = []
 
 [dependencies]
 lumina-core = { path = "../lumina-core" }

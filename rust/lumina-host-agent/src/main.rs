@@ -347,6 +347,8 @@ fn run_capture_encode_loop(
         video_codec,
         active_fps,
         active_bitrate,
+        active_max_width,
+        active_max_height,
         active_matrix,
         speed_preset,
     );
@@ -375,6 +377,8 @@ fn run_capture_encode_loop(
                 video_codec,
                 active_fps,
                 active_bitrate,
+                active_max_width,
+                active_max_height,
                 active_matrix,
                 speed_preset,
             );
@@ -435,10 +439,20 @@ fn run_capture_encode_loop(
     }
 }
 
+fn even_dimension(value: u32) -> u32 {
+    if value.is_multiple_of(2) {
+        value
+    } else {
+        value.saturating_sub(1).max(2)
+    }
+}
+
 fn open_encoder(
     codec: VideoCodec,
     max_fps: u32,
     target_bitrate_kbps: u32,
+    encode_width: u32,
+    encode_height: u32,
     color_matrix: lumina_encode::yuv::ColorMatrix,
     speed_preset: u8,
 ) -> VideoEncoderBackend {
@@ -446,6 +460,8 @@ fn open_encoder(
         codec,
         max_fps,
         target_bitrate_kbps,
+        encode_width: even_dimension(encode_width),
+        encode_height: even_dimension(encode_height),
         color_matrix,
         speed_preset,
     };
