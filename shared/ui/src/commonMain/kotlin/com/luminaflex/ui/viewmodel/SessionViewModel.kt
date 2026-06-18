@@ -119,9 +119,12 @@ class SessionViewModel(
         onCollabCursor = { cursor ->
             intent {
                 reduce {
-                    state.copy(
-                        collaboratorCursors = state.collaboratorCursors + (cursor.participantId to cursor),
-                    )
+                    val updated = if (cursor.active) {
+                        state.collaboratorCursors + (cursor.participantId to cursor)
+                    } else {
+                        state.collaboratorCursors - cursor.participantId
+                    }
+                    state.copy(collaboratorCursors = updated)
                 }
             }
         },
@@ -340,6 +343,7 @@ class SessionViewModel(
             reduce {
                 state.copy(
                     connectionStatus = ConnectionStatus.CONNECTED,
+                    collaborationSupported = negotiated.agreed.collaboration,
                     collaborationEnabled = negotiated.agreed.collaboration,
                     audioEnabled = negotiated.agreed.bidirectionalAudio,
                 )
@@ -482,6 +486,10 @@ class SessionViewModel(
     }
 
     fun toggleCollaboration() = intent {
+        if (!state.collaborationSupported) {
+            postSideEffect(SessionSideEffect.ShowToast("Together mode isn't available for this session"))
+            return@intent
+        }
         val enabled = !state.collaborationEnabled
         interactionLogger.action("screen.session", "collaboration.toggle", mapOf("enabled" to enabled.toString()))
         if (enabled) {

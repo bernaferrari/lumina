@@ -164,9 +164,10 @@ class WebRtcProtocolEngine(
     }
 
     override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
-        Result.failure(
-            UnsupportedOperationException("WebRTC file transfer uses the Lumina QUIC side channel."),
-        )
+        runCatching {
+            val id = bridge.startFileTransfer(request.path, request.direction.name)
+            FileTransferHandle(id = id, totalBytes = 0)
+        }
 
     override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
         bridge.selectDisplay(index)

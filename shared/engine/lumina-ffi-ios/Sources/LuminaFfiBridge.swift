@@ -144,6 +144,27 @@ import Foundation
         try LuminaFfi.startFileTransfer(path: path, direction: direction)
     }
 
+    @objc public func startFileTransferToWithPath(
+        _ path: String,
+        direction: String,
+        remotePath: String?,
+        error: NSErrorPointer
+    ) -> String? {
+        do {
+            return try LuminaFfi.startFileTransferTo(
+                path: path,
+                direction: direction,
+                remotePath: remotePath
+            )
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
     @objc public func fetchRemoteDirectoryWithPath(
         _ path: String,
         error: NSErrorPointer

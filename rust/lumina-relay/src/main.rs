@@ -552,6 +552,7 @@ async fn list_devices(State(state): State<AppState>) -> Json<Value> {
 
 async fn pending_session(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(query): Query<PendingQuery>,
 ) -> impl IntoResponse {
     if query.device_id.is_empty() || query.token.is_empty() {
@@ -579,13 +580,15 @@ async fn pending_session(
     let Some(session_token) = token else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "session expired" }))).into_response();
     };
+    let relay_endpoint = relay_endpoint(&headers, None, &state.public_scheme);
     (
         StatusCode::OK,
         Json(json!({
             "sessionId": session_id,
             "sessionToken": session_token,
-            "relayEndpoint": format!("{}://localhost:{}", state.public_scheme, std::env::var("RELAY_PORT").unwrap_or_else(|_| "8080".into())),
+            "relayEndpoint": relay_endpoint,
             "hostCertB64": device.host_cert_b64,
+            "iceServers": ice_servers(),
         })),
     )
         .into_response()
@@ -754,6 +757,25 @@ mod tests {
             connect_json["relayEndpoint"].as_str(),
             Some("http://relay.test:8080")
         );
+        assert!(connect_json["iceServers"].as_array().is_some());
+
+        let pending = Request::builder()
+            .method("GET")
+            .uri(format!(
+                "/v1/devices/pending?deviceId={device_id}&token={token}"
+            ))
+            .header("host", "relay.test:8080")
+            .body(Body::empty())
+            .unwrap();
+        let pending_response = app.clone().oneshot(pending).await.unwrap();
+        assert_eq!(pending_response.status(), StatusCode::OK);
+        let pending_body = pending_response.into_body().collect().await.unwrap().to_bytes();
+        let pending_json: Value = serde_json::from_slice(&pending_body).unwrap();
+        assert_eq!(
+            pending_json["relayEndpoint"].as_str(),
+            Some("http://relay.test:8080")
+        );
+        assert!(pending_json["iceServers"].as_array().is_some());
     }
 
     #[tokio::test]

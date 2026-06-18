@@ -1,7 +1,5 @@
 use std::sync::Arc;
 use std::thread;
-use std::time::Instant;
-
 use lumina_core::control::{
     ControlMessage, MSG_AUDIO_FRAME, MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
     MSG_DISPLAY_LIST,
@@ -16,6 +14,7 @@ use tokio::runtime::Runtime;
 use lumina_decode::VideoDecoder;
 
 use lumina_transport::latest::LatestSlot;
+use lumina_transport::StreamMetricsSampler;
 
 use crate::viewer_pump;
 use crate::{
@@ -168,13 +167,112 @@ pub fn webrtc_connect_host(
         }))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
 
+    let connection = Arc::new(connection);
     let mut state = WEBRTC.lock();
-    state.connection = Some(Arc::new(connection));
-    state.runtime = Some(runtime);
+    state.connection = Some(connection.clone());
+    state.runtime = Some(runtime.clone());
     state.decryptor = None;
     state.role = Some(WebRtcRole::Host);
     state.displays.clear();
+    drop(state);
+
+    thread::spawn(move || {
+        runtime.block_on(run_webrtc_host_control_loop(connection));
+    });
     Ok(())
+}
+
+async fn run_webrtc_host_control_loop(connection: Arc<WebRtcConnection>) {
+    use lumina_core::control::{
+        MSG_CLIPBOARD, MSG_CURTAIN, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START, MSG_INPUT,
+        MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY, MSG_STREAM_CONFIG,
+    };
+    use lumina_core::file_transfer::{
+        finish_transfer, register_incoming_transfer, write_incoming_chunk,
+    };
+
+    loop {
+        let payload = match connection.recv_control().await {
+            Ok(bytes) => bytes,
+            Err(_) => break,
+        };
+        let message = match ControlMessage::decode(&payload) {
+            Ok(message) => message,
+            Err(_) => continue,
+        };
+
+        match message.kind {
+            MSG_LIST_DISPLAYS => {
+                let displays = WEBRTC.lock().displays.clone();
+                if !displays.is_empty() {
+                    let converted = displays
+                        .iter()
+                        .map(|display| lumina_core::control::DisplayInfo {
+                            index: usize::try_from(display.index).unwrap_or(0),
+                            width: display.width,
+                            height: display.height,
+                            name: display.name.clone(),
+                            primary: display.primary,
+                        })
+                        .collect::<Vec<_>>();
+                    let _ = connection
+                        .send_control(&ControlMessage::display_list(&converted).encode())
+                        .await;
+                }
+            }
+            MSG_CLIPBOARD => {
+                if let Ok(text) = message.clipboard_text() {
+                    if let Some(callback) = WEBRTC.lock().clipboard_callback.clone() {
+                        callback.on_clipboard(text);
+                    }
+                }
+            }
+            MSG_INPUT => {
+                tracing::debug!(
+                    "webrtc relay host input ignored on mobile FFI path: {:?}",
+                    message.parse_input_json().ok()
+                );
+            }
+            MSG_SELECT_DISPLAY | MSG_STREAM_CONFIG | MSG_CURTAIN => {
+                tracing::debug!("webrtc host control message {}", message.kind);
+            }
+            MSG_FILE_START => {
+                if let Ok(start) = message.parse_file_start() {
+                    if let Ok(path) = register_incoming_transfer(&start) {
+                        tracing::info!(
+                            "webrtc relay host receiving {} -> {}",
+                            start.transfer_id,
+                            path.display()
+                        );
+                    }
+                }
+            }
+            MSG_FILE_CHUNK => {
+                if let Ok((transfer_id, offset, eof, data)) = message.parse_file_chunk() {
+                    let bytes_received = match write_incoming_chunk(&transfer_id, offset, &data) {
+                        Ok(received) => received,
+                        Err(error) => {
+                            tracing::warn!("webrtc relay host file chunk failed: {error}");
+                            offset.saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX))
+                        }
+                    };
+                    let _ = connection
+                        .send_control(&ControlMessage::file_ack(&transfer_id, bytes_received).encode())
+                        .await;
+                    if eof {
+                        if let Some(path) = finish_transfer(&transfer_id) {
+                            tracing::info!(
+                                "webrtc relay host file complete {transfer_id} -> {}",
+                                path.display()
+                            );
+                        }
+                    }
+                }
+            }
+            MSG_FILE_ACK => {}
+            _ => {}
+        }
+    }
 }
 
 pub(crate) fn host_send_video(encoded: &[u8]) -> Result<(), LuminaFfiError> {
@@ -235,11 +333,13 @@ pub fn webrtc_start_encoded_frame_pump(
 
     let latest = Arc::new(LatestSlot::new());
     let latest_reader = latest.clone();
+    let video_connection = connection.clone();
+    let metrics_connection = connection;
 
     thread::spawn(move || {
         runtime.block_on(async move {
             loop {
-                let encoded = match connection.recv_video().await {
+                let encoded = match video_connection.recv_video().await {
                     Ok(bytes) => bytes,
                     Err(_) => break,
                 };
@@ -260,9 +360,7 @@ pub fn webrtc_start_encoded_frame_pump(
     });
 
     thread::spawn(move || {
-        let started = Instant::now();
-        let mut frames = 0u64;
-        let mut bytes = 0u64;
+        let mut sampler = StreamMetricsSampler::new(0.0);
         let mut last_timestamp = 0u64;
 
         loop {
@@ -271,8 +369,8 @@ pub fn webrtc_start_encoded_frame_pump(
                 continue;
             }
             last_timestamp = packet.timestamp_us;
-            bytes = bytes.saturating_add(u64::try_from(packet.payload.len()).unwrap_or(u64::MAX));
-            frames += 1;
+            sampler.set_latency_ms(metrics_connection.rtt_ms());
+            sampler.record_frame(packet.timestamp_us, packet.payload.len());
             callback.on_packet(LuminaEncodedPacket {
                 width: packet.width,
                 height: packet.height,
@@ -281,14 +379,13 @@ pub fn webrtc_start_encoded_frame_pump(
                 payload: packet.payload,
             });
 
-            if frames.is_multiple_of(15) {
-                let elapsed_secs = started.elapsed().as_secs_f64().max(0.001);
+            if let Some(snapshot) = sampler.maybe_snapshot(15) {
                 metrics_callback.on_metrics(LuminaStreamMetrics {
-                    latency_ms: 0.0,
-                    fps: f64::from(frames as u32) / elapsed_secs,
-                    bitrate_kbps: (f64::from(bytes as u32) * 8.0) / elapsed_secs / 1000.0,
-                    packet_loss: 0.0,
-                    jitter_ms: 1.0,
+                    latency_ms: snapshot.latency_ms,
+                    fps: snapshot.fps,
+                    bitrate_kbps: snapshot.bitrate_kbps,
+                    packet_loss: snapshot.packet_loss,
+                    jitter_ms: snapshot.jitter_ms,
                 });
             }
         }
@@ -344,7 +441,7 @@ pub fn webrtc_start_frame_pump(
                     &frame_callback,
                     Some(&metrics_callback),
                     &mut pump_state,
-                    0.0,
+                    connection.rtt_ms(),
                 );
             }
         });

@@ -31,6 +31,7 @@ actual fun HostModeButton(modifier: Modifier) {
         .collectAsState(initial = LuminaConfig().streaming)
     val profile = StreamQualityProfiles.resolve(streaming)
     val running by IosHostLauncher.isRunning.collectAsState()
+    val hostError by IosHostLauncher.lastError.collectAsState()
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -70,5 +71,12 @@ actual fun HostModeButton(modifier: Modifier) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        hostError?.let { message ->
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
     }
 }

@@ -4,13 +4,21 @@ import java.io.File
 import java.nio.file.Path
 import java.nio.file.Paths
 
+private fun defaultHostCertPath(): File {
+    val home = System.getProperty("user.home") ?: "."
+    return File(home, ".luminaflex/host-cert.der").apply { parentFile?.mkdirs() }
+}
+
 actual fun resolveHostCertPath(configPath: String): String {
     val direct = File(configPath)
     if (direct.isAbsolute && direct.exists()) return direct.absolutePath
 
     val resolved = findProjectRoot().resolve(configPath)
     if (resolved.toFile().exists()) return resolved.toAbsolutePath().toString()
-    return direct.absolutePath
+
+    val userCert = defaultHostCertPath()
+    if (userCert.exists()) return userCert.absolutePath
+    return userCert.absolutePath
 }
 
 private fun findProjectRoot(): Path {

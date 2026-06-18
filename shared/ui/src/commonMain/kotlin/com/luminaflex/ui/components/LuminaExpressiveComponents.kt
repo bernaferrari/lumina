@@ -93,6 +93,7 @@ fun LuminaSessionFloatingToolbar(
     onToggleWatchOnly: () -> Unit,
     onTogglePointerMode: () -> Unit,
     pointerMode: RemotePointerMode,
+    collaborationSupported: Boolean,
     collaborationEnabled: Boolean,
     audioEnabled: Boolean,
     curtainEnabled: Boolean,
@@ -171,14 +172,16 @@ fun LuminaSessionFloatingToolbar(
                 ),
             )
         }
-        add(
-            SessionOverflowAction(
-                label = "Share control",
-                icon = Icons.Rounded.Groups,
-                selected = collaborationEnabled,
-                onClick = onToggleCollab,
-            ),
-        )
+        if (collaborationSupported) {
+            add(
+                SessionOverflowAction(
+                    label = "Share control",
+                    icon = Icons.Rounded.Groups,
+                    selected = collaborationEnabled,
+                    onClick = onToggleCollab,
+                ),
+            )
+        }
         add(
             SessionOverflowAction(
                 label = if (audioEnabled) "Mute sound" else "Play sound",

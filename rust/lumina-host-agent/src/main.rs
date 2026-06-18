@@ -5,6 +5,7 @@ mod input_injection;
 mod power_action;
 mod relay_host;
 mod stream_runtime;
+mod webrtc_control;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -191,6 +192,8 @@ async fn main() -> anyhow::Result<()> {
             device_token.clone(),
             host_cert.clone(),
             packet_tx.subscribe(),
+            stream_config.clone(),
+            display_index.clone(),
         );
         info!("relay WebRTC poll enabled for device {device_id}");
     }

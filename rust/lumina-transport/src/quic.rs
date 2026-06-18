@@ -33,6 +33,7 @@ impl Default for QuicConfig {
 pub struct QuicServer {
     endpoint: Endpoint,
     identity: SelfSigned,
+    enable_fec: bool,
 }
 
 impl QuicServer {
@@ -43,7 +44,11 @@ impl QuicServer {
         let server_config = tls::server_config_with_transport(&identity, transport)?;
         let endpoint = Endpoint::server(server_config, config.bind_addr)
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(Self { endpoint, identity })
+        Ok(Self {
+            endpoint,
+            identity,
+            enable_fec: config.enable_fec,
+        })
     }
 
     pub fn local_addr(&self) -> Result<SocketAddr> {
@@ -65,12 +70,13 @@ impl QuicServer {
         let connection = incoming
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(QuicConnection::new(connection))
+        Ok(QuicConnection::new(connection, self.enable_fec))
     }
 }
 
 pub struct QuicClient {
     endpoint: Endpoint,
+    enable_fec: bool,
 }
 
 impl QuicClient {
@@ -86,7 +92,10 @@ impl QuicClient {
         let mut endpoint = Endpoint::client(config.bind_addr)
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
         endpoint.set_default_client_config(client_config);
-        Ok(Self { endpoint })
+        Ok(Self {
+            endpoint,
+            enable_fec: config.enable_fec,
+        })
     }
 
     pub async fn connect(&self, remote: SocketAddr) -> Result<QuicConnection> {
@@ -96,17 +105,22 @@ impl QuicClient {
             .map_err(|error| LuminaError::Transport(error.to_string()))?
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(QuicConnection::new(connection))
+        Ok(QuicConnection::new(connection, self.enable_fec))
     }
 }
 
+#[derive(Clone)]
 pub struct QuicConnection {
     connection: Connection,
+    enable_fec: bool,
 }
 
 impl QuicConnection {
-    fn new(connection: Connection) -> Self {
-        Self { connection }
+    fn new(connection: Connection, enable_fec: bool) -> Self {
+        Self {
+            connection,
+            enable_fec,
+        }
     }
 
     pub fn remote_address(&self) -> SocketAddr {
@@ -119,7 +133,11 @@ impl QuicConnection {
             .open_bi()
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(VideoStream { send, recv })
+        Ok(VideoStream {
+            send,
+            recv,
+            enable_fec: self.enable_fec,
+        })
     }
 
     pub async fn accept_video_stream(&self) -> Result<VideoStream> {
@@ -128,7 +146,11 @@ impl QuicConnection {
             .accept_bi()
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(VideoStream { send, recv })
+        Ok(VideoStream {
+            send,
+            recv,
+            enable_fec: self.enable_fec,
+        })
     }
 
     pub async fn open_control_stream(&self) -> Result<ControlStream> {
@@ -157,6 +179,7 @@ impl QuicConnection {
 pub struct VideoStream {
     send: SendStream,
     recv: RecvStream,
+    enable_fec: bool,
 }
 
 impl VideoStream {
@@ -166,6 +189,12 @@ impl VideoStream {
             .write_all(&encoded)
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        if self.enable_fec && packet.keyframe {
+            self.send
+                .write_all(&encoded)
+                .await
+                .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        }
         Ok(())
     }
 

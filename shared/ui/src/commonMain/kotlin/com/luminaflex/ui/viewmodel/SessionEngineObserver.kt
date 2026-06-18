@@ -91,6 +91,21 @@ internal class SessionEngineObserver(
                 onCollabCursor(cursor)
             }
         }
+        scope.launch {
+            protocolEngine.observeCollaboratorParticipants().collectLatest { participant ->
+                if (!participant.joined) {
+                    onCollabCursor(
+                        CollaboratorCursor(
+                            participantId = participant.participantId,
+                            name = participant.name,
+                            x = 0f,
+                            y = 0f,
+                            active = false,
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     fun stopClipboardSync() {

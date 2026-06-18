@@ -1,0 +1,160 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use lumina_capture::list_displays;
+use lumina_core::control::{
+    ControlMessage, MSG_CLIPBOARD, MSG_CURTAIN, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST,
+    MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY, MSG_STREAM_CONFIG,
+};
+use lumina_core::file_browser::list_directory;
+use lumina_core::file_transfer::{
+    finish_transfer, register_incoming_transfer_to, write_incoming_chunk,
+};
+use lumina_core::file_browser::resolve_upload_directory;
+use lumina_transport::webrtc::WebRtcConnection;
+use tracing::{info, warn};
+
+use crate::control::set_host_clipboard;
+use crate::curtain::set_curtain;
+use crate::file_ops;
+use crate::input_injection;
+use crate::stream_runtime::StreamRuntimeConfig;
+
+pub async fn run_webrtc_control_loop(
+    connection: Arc<WebRtcConnection>,
+    display_index: Arc<AtomicUsize>,
+    stream_config: Arc<StreamRuntimeConfig>,
+) {
+    if let Ok(displays) = list_displays() {
+        let payload = ControlMessage::display_list(&displays).encode();
+        let _ = connection.send_control(&payload).await;
+        info!("relay WebRTC host sent {} display(s)", displays.len());
+    }
+
+    loop {
+        let payload = match connection.recv_control().await {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                warn!("relay WebRTC control channel closed: {error}");
+                break;
+            }
+        };
+        let message = match ControlMessage::decode(&payload) {
+            Ok(message) => message,
+            Err(error) => {
+                warn!("invalid WebRTC control payload: {error}");
+                continue;
+            }
+        };
+
+        if let Err(error) = handle_message(
+            &connection,
+            message,
+            &display_index,
+            &stream_config,
+        )
+        .await
+        {
+            warn!("relay WebRTC control handler error: {error}");
+        }
+    }
+}
+
+async fn handle_message(
+    connection: &WebRtcConnection,
+    message: ControlMessage,
+    display_index: &Arc<AtomicUsize>,
+    stream_config: &Arc<StreamRuntimeConfig>,
+) -> lumina_core::error::Result<()> {
+    match message.kind {
+        MSG_LIST_DISPLAYS => {
+            let displays = list_displays().unwrap_or_default();
+            connection
+                .send_control(&ControlMessage::display_list(&displays).encode())
+                .await?;
+        }
+        MSG_CLIPBOARD => {
+            if let Ok(text) = message.clipboard_text() {
+                set_host_clipboard(&text);
+                info!("clipboard updated from viewer ({} chars)", text.len());
+            }
+        }
+        MSG_SELECT_DISPLAY => {
+            if let Ok(index) = message.parse_select_display_index() {
+                display_index.store(index, Ordering::SeqCst);
+                info!("viewer selected display {index}");
+            }
+        }
+        MSG_STREAM_CONFIG => {
+            if let Ok(config) = message.parse_stream_config() {
+                stream_config.apply(
+                    config.max_width,
+                    config.max_height,
+                    config.bitrate_kbps,
+                    config.max_fps,
+                    &config.color_space,
+                );
+            }
+        }
+        MSG_INPUT => {
+            if let Ok(json) = message.parse_input_json() {
+                let (max_w, max_h, _, _, _) = stream_config.snapshot();
+                let displays = list_displays().unwrap_or_default();
+                let index = display_index.load(Ordering::SeqCst);
+                let (dw, dh) = displays
+                    .get(index)
+                    .map(|d| (d.width, d.height))
+                    .unwrap_or((max_w, max_h));
+                input_injection::inject_input(&json, max_w, max_h, dw, dh);
+            }
+        }
+        MSG_CURTAIN => {
+            if let Ok(enabled) = message.parse_curtain() {
+                set_curtain(enabled);
+            }
+        }
+        MSG_LIST_DIR => {
+            if let Ok(request) = message.parse_list_dir() {
+                let listing = list_directory(&request.path);
+                connection
+                    .send_control(&ControlMessage::dir_list(&listing).encode())
+                    .await?;
+            }
+        }
+        MSG_FILE_DOWNLOAD_REQUEST => {
+            if let Ok(request) = message.parse_file_download_request() {
+                let _ = file_ops::send_file_over_webrtc(connection, &request.path, &request.transfer_id)
+                    .await;
+            }
+        }
+        MSG_FILE_START => {
+            if let Ok(start) = message.parse_file_start() {
+                let destination = start
+                    .remote_path
+                    .as_deref()
+                    .and_then(|path| resolve_upload_directory(Some(path)).ok());
+                let _ = register_incoming_transfer_to(&start, destination.as_deref());
+            }
+        }
+        MSG_FILE_CHUNK => {
+            if let Ok((transfer_id, offset, eof, data)) = message.parse_file_chunk() {
+                let bytes_received = write_incoming_chunk(&transfer_id, offset, &data)
+                    .unwrap_or_else(|error| {
+                        warn!("failed to write file chunk: {error}");
+                        offset.saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX))
+                    });
+                connection
+                    .send_control(&ControlMessage::file_ack(&transfer_id, bytes_received).encode())
+                    .await?;
+                if eof {
+                    let _ = finish_transfer(&transfer_id);
+                }
+            }
+        }
+        MSG_FILE_ACK => {}
+        other => {
+            tracing::trace!("relay WebRTC host ignored control message {other}");
+        }
+    }
+    Ok(())
+}

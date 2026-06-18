@@ -420,6 +420,7 @@ fun SessionScreen(
                             onToggleWatchOnly = { viewModel.toggleWatchOnlyMode() },
                             onTogglePointerMode = { viewModel.togglePointerMode() },
                             pointerMode = state.pointerMode,
+                            collaborationSupported = state.collaborationSupported,
                             collaborationEnabled = state.collaborationEnabled,
                             audioEnabled = state.audioEnabled,
                             curtainEnabled = state.curtainMode,
