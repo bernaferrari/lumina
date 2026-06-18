@@ -1,6 +1,6 @@
 package com.luminaflex.engine.decode
 
-import android.graphics.SurfaceTexture
+import android.view.Surface
 import com.luminaflex.domain.model.VideoCodec
 
 private var activeDecoder: AndroidSurfaceVideoDecoder? = null
@@ -8,8 +8,8 @@ private var activeDecoder: AndroidSurfaceVideoDecoder? = null
 actual fun createPlatformVideoDecoder(preferredCodec: VideoCodec): PlatformVideoDecoder {
     val decoder = AndroidSurfaceVideoDecoder(preferredCodec)
     activeDecoder = decoder
-    VideoDecoderSurface.attachHandler = { surfaceTexture, width, height ->
-        decoder.attachSurface(surfaceTexture as SurfaceTexture, width, height)
+    VideoDecoderSurface.attachHandler = { surface, _, _ ->
+        decoder.attachSurface(surface as Surface)
     }
     VideoDecoderSurface.detachHandler = {
         decoder.detachSurface()

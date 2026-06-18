@@ -2,10 +2,9 @@ package com.luminaflex.engine.encode
 
 import android.media.Image
 import android.media.MediaCodec
-import android.media.MediaCodecInfo
-import android.media.MediaFormat
 import android.os.Build
 import com.luminaflex.domain.model.VideoCodec
+import com.luminaflex.engine.decode.AndroidMediaCodecSupport
 import uniffi.lumina_ffi.LuminaEncodedPacket
 
 /**
@@ -25,24 +24,27 @@ class AndroidHardwareVideoEncoder(
     private val yuvBuffer = ByteArray(width * height * 3 / 2)
 
     init {
-        val (mime, resolved) = resolveCodec(preferredCodec)
+        val (mime, resolved) = AndroidMediaCodecSupport.findEncoderMime(preferredCodec)
         mimeType = mime
         activeCodec = resolved
     }
 
     fun start() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && activeCodec == VideoCodec.AV1) return
-        val format = MediaFormat.createVideoFormat(mimeType, width, height).apply {
-            setInteger(MediaFormat.KEY_BIT_RATE, bitrateBps)
-            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-            setInteger(
-                MediaFormat.KEY_COLOR_FORMAT,
-                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible,
-            )
-            setInteger(MediaFormat.KEY_PRIORITY, 0)
-        }
-        codec = MediaCodec.createEncoderByType(mimeType).apply {
+        val format = AndroidMediaCodecSupport.createLowLatencyEncodeFormat(
+            mimeType = mimeType,
+            width = width,
+            height = height,
+            fps = fps,
+            bitrateBps = bitrateBps,
+        )
+        codec = AndroidMediaCodecSupport.openEncoder(
+            mimeType = mimeType,
+            width = width,
+            height = height,
+            fps = fps,
+            bitrateBps = bitrateBps,
+        ).apply {
             configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             start()
         }
@@ -158,38 +160,6 @@ class AndroidHardwareVideoEncoder(
             }
         }
     }
-
-    private fun resolveCodec(preferred: VideoCodec): Pair<String, VideoCodec> {
-        val candidates = when (preferred) {
-            VideoCodec.AV1 -> listOf(VideoCodec.AV1, VideoCodec.VP9)
-            VideoCodec.VP9 -> listOf(VideoCodec.VP9, VideoCodec.AV1)
-            else -> listOf(VideoCodec.AV1, VideoCodec.VP9)
-        }
-        for (candidate in candidates) {
-            val mime = mimeFor(candidate) ?: continue
-            if (isEncoderAvailable(mime)) {
-                return mime to candidate
-            }
-        }
-        return MediaFormat.MIMETYPE_VIDEO_VP9 to VideoCodec.VP9
-    }
-
-    private fun mimeFor(codec: VideoCodec): String? = when (codec) {
-        VideoCodec.AV1 -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            MediaFormat.MIMETYPE_VIDEO_AV1
-        } else {
-            null
-        }
-        VideoCodec.VP9 -> MediaFormat.MIMETYPE_VIDEO_VP9
-        else -> null
-    }
-
-    private fun isEncoderAvailable(mime: String): Boolean =
-        runCatching {
-            val codecInfo = MediaCodec.createEncoderByType(mime)
-            codecInfo.release()
-            true
-        }.getOrDefault(false)
 
     companion object {
         /** Migrate callers from [AndroidAv1Encoder]. */
