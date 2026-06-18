@@ -264,6 +264,8 @@ pub enum VideoEncoderBackend {
     Av1VideoToolbox(Box<crate::videotoolbox::VideoToolboxEncoder>),
     #[cfg(feature = "vpx")]
     Vpx(crate::vpx::VpxEncoder),
+    #[cfg(all(feature = "windows-mf", target_os = "windows"))]
+    MfH264(crate::mf_h264::MfH264Encoder),
 }
 
 impl VideoEncoderBackend {
@@ -283,8 +285,21 @@ impl VideoEncoderBackend {
                     )));
                 }
             }
+            VideoCodec::H264 => {
+                #[cfg(all(feature = "windows-mf", target_os = "windows"))]
+                {
+                    tracing::info!("host encoder: Media Foundation H264 hardware");
+                    return Ok(Self::MfH264(crate::mf_h264::MfH264Encoder::new(config)?));
+                }
+                #[cfg(not(all(feature = "windows-mf", target_os = "windows")))]
+                {
+                    return Err(LuminaError::Codec(
+                        "H264 encoding requires the windows-mf feature on Windows".into(),
+                    ));
+                }
+            }
             VideoCodec::Av1 => {}
-            VideoCodec::H264 | VideoCodec::H265 => {
+            VideoCodec::H265 => {
                 return Err(LuminaError::Codec(format!(
                     "{:?} host encoding is not implemented",
                     config.codec
@@ -315,6 +330,8 @@ impl VideoEncoderBackend {
             Self::Av1VideoToolbox(encoder) => encoder.encode(frame, force_keyframe, motion),
             #[cfg(feature = "vpx")]
             Self::Vpx(encoder) => encoder.encode(frame, force_keyframe, motion),
+            #[cfg(all(feature = "windows-mf", target_os = "windows"))]
+            Self::MfH264(encoder) => encoder.encode(frame, force_keyframe, motion),
         }
     }
 
@@ -325,6 +342,8 @@ impl VideoEncoderBackend {
             Self::Av1VideoToolbox(encoder) => encoder.drain_packets(),
             #[cfg(feature = "vpx")]
             Self::Vpx(encoder) => encoder.drain_packets(),
+            #[cfg(all(feature = "windows-mf", target_os = "windows"))]
+            Self::MfH264(encoder) => encoder.drain_packets(),
         }
     }
 }

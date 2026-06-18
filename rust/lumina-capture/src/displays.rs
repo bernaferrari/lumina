@@ -26,6 +26,31 @@ mod macos_name {
 }
 
 pub fn list_displays() -> Result<Vec<DisplayInfo>> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(monitors) = xcap::Monitor::all() {
+            return Ok(monitors
+                .into_iter()
+                .enumerate()
+                .map(|(index, monitor)| {
+                    let width = monitor.width().unwrap_or(1920);
+                    let height = monitor.height().unwrap_or(1080);
+                    let name = monitor
+                        .friendly_name()
+                        .or_else(|_| monitor.name())
+                        .unwrap_or_else(|_| format!("Display {}", index + 1));
+                    DisplayInfo {
+                        index,
+                        width,
+                        height,
+                        name,
+                        primary: monitor.is_primary().unwrap_or(index == 0),
+                    }
+                })
+                .collect());
+        }
+    }
+
     #[cfg(not(target_os = "android"))]
     {
         use scrap::Display;

@@ -25,7 +25,7 @@ object HostAgentLauncher {
         val colorSpace: String = "SRGB",
         /** rav1e 0 = best quality, 10 = fastest (default for remote desktop). */
         val speedPreset: Int = 10,
-        /** VP9 on Windows (libvpx) is faster than rav1e for realtime desktop capture. */
+        /** H264 on Windows (Media Foundation) is preferred for realtime desktop capture. */
         val codec: String = defaultHostCodec(),
         val onDisconnect: HostPowerAction = HostPowerAction.LOCK,
         val certOut: String? = null,
@@ -113,7 +113,7 @@ object HostAgentLauncher {
 
 private fun defaultHostCodec(): String {
     val os = System.getProperty("os.name").lowercase()
-    return if (os.contains("win")) "vp9" else "av1"
+    return if (os.contains("win")) "h264" else "av1"
 }
 
 private fun HostPowerAction.toCliFlag(): String = when (this) {

@@ -1,0 +1,31 @@
+# Production TLS relay stack (includes base + TLS overlays).
+#   ./scripts/onboard-relay-prod.sh
+# Manual:
+#   docker compose -f docker-compose.prod.yml --env-file infra/relay/prod.env up -d
+
+include:
+  - docker-compose.yml
+  - docker-compose.tls.yml
+
+services:
+  coturn:
+    volumes: !override
+      - ./infra/coturn/turnserver.prod.conf:/etc/coturn/turnserver.conf:ro
+      - ${RELAY_TLS_CERT_HOST:-./infra/certs/relay.crt}:/etc/coturn/certs/relay.crt:ro
+      - ${RELAY_TLS_KEY_HOST:-./infra/certs/relay.key}:/etc/coturn/certs/relay.key:ro
+
+  lumina-relay:
+    ports: !override
+      - "${RELAY_PUBLIC_PORT:-443}:8080"
+      - "4433:4433"
+    volumes: !override
+      - ${RELAY_TLS_CERT_HOST:-./infra/certs/relay.crt}:/certs/relay.crt:ro
+      - ${RELAY_TLS_KEY_HOST:-./infra/certs/relay.key}:/certs/relay.key:ro
+    environment:
+      RELAY_PUBLIC_SCHEME: https
+      RELAY_TLS_CERT: ${RELAY_TLS_CERT:-/certs/relay.crt}
+      RELAY_TLS_KEY: ${RELAY_TLS_KEY:-/certs/relay.key}
+      STUN_URLS: "stun:${DOMAIN}:3478"
+      TURN_URLS: "turn:${DOMAIN}:3478?transport=udp,turn:${DOMAIN}:3478?transport=tcp,turns:${DOMAIN}:5349?transport=tcp"
+      TURN_USERNAME: ${TURN_USERNAME:-lumina}
+      TURN_CREDENTIAL: ${TURN_SECRET}

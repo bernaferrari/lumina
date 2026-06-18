@@ -45,6 +45,7 @@ enum HostCodec {
     Av1,
     Vp9,
     Vp8,
+    H264,
 }
 
 impl From<HostCodec> for VideoCodec {
@@ -53,6 +54,7 @@ impl From<HostCodec> for VideoCodec {
             HostCodec::Av1 => VideoCodec::Av1,
             HostCodec::Vp9 => VideoCodec::Vp9,
             HostCodec::Vp8 => VideoCodec::Vp8,
+            HostCodec::H264 => VideoCodec::H264,
         }
     }
 }
@@ -97,7 +99,7 @@ struct Args {
     #[arg(long, default_value = "10")]
     speed_preset: u8,
 
-    /// Video codec: AV1 (default, motion-adaptive rav1e), VP9, or VP8.
+    /// Video codec: AV1 (default, motion-adaptive rav1e), VP9, VP8, or H264 (Windows MF).
     #[arg(long, value_enum, default_value_t = HostCodec::Av1)]
     codec: HostCodec,
 

@@ -12,6 +12,7 @@ path = "src/main.rs"
 [features]
 default = []
 macos-hw = ["lumina-capture/sck", "lumina-encode/videotoolbox", "lumina-encode/sck"]
+windows-hw = ["lumina-encode/windows-mf"]
 
 [dependencies]
 lumina-core = { path = "../lumina-core" }

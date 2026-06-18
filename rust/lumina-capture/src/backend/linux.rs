@@ -1,0 +1,98 @@
+//! Linux screen capture via [xcap]: PipeWire portal on Wayland, X11 video recorder on Xorg.
+//!
+//! Wayland is preferred when `WAYLAND_DISPLAY` is set; xcap falls back to X11 automatically.
+
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Duration;
+
+use lumina_core::error::{LuminaError, Result};
+use tracing::info;
+use xcap::video_recorder::Frame;
+use xcap::{Monitor, VideoRecorder};
+
+use crate::frame::{CapturedFrame, PixelFormat};
+use crate::pipeline::CaptureConfig;
+
+use super::CaptureBackend;
+
+pub struct LinuxBackend {
+    _recorder: VideoRecorder,
+    receiver: Receiver<Frame>,
+    width: u32,
+    height: u32,
+}
+
+impl LinuxBackend {
+    pub fn new(config: &CaptureConfig) -> Result<Self> {
+        let monitors = Monitor::all().map_err(map_xcap)?;
+        let monitor = monitors
+            .into_iter()
+            .nth(config.display_index)
+            .ok_or_else(|| {
+                LuminaError::Capture(format!("display {} not found", config.display_index))
+            })?;
+        let width = monitor.width().map_err(map_xcap)?;
+        let height = monitor.height().map_err(map_xcap)?;
+        let session = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            "Wayland (PipeWire portal)"
+        } else {
+            "X11"
+        };
+        info!(
+            "Linux capture via xcap ({session}) display {} — {width}x{height}",
+            config.display_index
+        );
+        let (recorder, receiver) = monitor.video_recorder().map_err(map_xcap)?;
+        recorder.start().map_err(map_xcap)?;
+        Ok(Self {
+            _recorder: recorder,
+            receiver,
+            width,
+            height,
+        })
+    }
+}
+
+impl CaptureBackend for LinuxBackend {
+    fn capture_frame(&mut self) -> Result<CapturedFrame> {
+        for _ in 0..8 {
+            match self.receiver.recv_timeout(Duration::from_millis(250)) {
+                Ok(frame) => {
+                    let width = frame.width.max(1);
+                    let height = frame.height.max(1);
+                    self.width = width;
+                    self.height = height;
+                    return Ok(CapturedFrame {
+                        width,
+                        height,
+                        stride: width.saturating_mul(4),
+                        timestamp_us: now_micros(),
+                        data: frame.raw,
+                        format: PixelFormat::Rgba,
+                        #[cfg(all(feature = "sck", target_os = "macos"))]
+                        pixel_buffer: None,
+                    });
+                }
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(LuminaError::Capture(
+                        "linux capture stream disconnected".into(),
+                    ));
+                }
+            }
+        }
+        Err(LuminaError::Capture("timed out waiting for linux capture frame".into()))
+    }
+}
+
+fn map_xcap(error: xcap::XCapError) -> LuminaError {
+    LuminaError::Capture(error.to_string())
+}
+
+fn now_micros() -> u64 {
+    let micros = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock after epoch")
+        .as_micros();
+    u64::try_from(micros).unwrap_or(u64::MAX)
+}
