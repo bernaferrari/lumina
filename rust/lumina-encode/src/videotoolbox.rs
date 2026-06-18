@@ -1,6 +1,8 @@
 //! macOS VideoToolbox encoder hook (feature `videotoolbox`).
 //!
-//! Delegates to rav1e until VTCompressionSession wiring is complete.
+//! Chrome RD parity: AV1-first (VP9 is web decode fallback only). Uses rav1e
+//! software AV1 today; VT hardware AV1 lands when `VTCompressionSession` wiring
+//! is complete on macOS 14+ Apple Silicon.
 
 use lumina_core::error::{LuminaError, Result};
 use lumina_capture::CapturedFrame;

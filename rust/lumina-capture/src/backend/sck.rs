@@ -1,30 +1,178 @@
 //! macOS ScreenCaptureKit backend (feature `sck`).
 //!
-//! Full SCK stream wiring lands here; today we delegate to scrap so hosts keep working
-//! while the HW capture path is built out behind the same `CaptureBackend` trait.
+//! GPU-accelerated display capture via Apple's ScreenCaptureKit. Falls back to
+//! scrap when permission is denied or the stream fails to start.
 
-use lumina_core::error::Result;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::frame::CapturedFrame;
+use lumina_core::error::{LuminaError, Result};
+use parking_lot::Mutex;
+use screencapturekit::cv::CVPixelBufferLockFlags;
+use screencapturekit::prelude::*;
+use screencapturekit::stream::configuration::pixel_format::PixelFormat as SckPixelFormat;
+use tracing::{info, warn};
+
+use crate::frame::{CapturedFrame, PixelFormat};
 use crate::pipeline::CaptureConfig;
 
 use super::scrap::ScrapBackend;
 use super::CaptureBackend;
 
+struct FrameSlot {
+    latest: Mutex<Option<CapturedFrame>>,
+}
+
+struct SckFrameHandler {
+    slot: Arc<FrameSlot>,
+}
+
+impl SCStreamOutputTrait for SckFrameHandler {
+    fn did_output_sample_buffer(&self, sample: CMSampleBuffer, of_type: SCStreamOutputType) {
+        if of_type != SCStreamOutputType::Screen {
+            return;
+        }
+        let Some(buffer) = sample.image_buffer() else {
+            return;
+        };
+        let Ok(guard) = buffer.lock(CVPixelBufferLockFlags::READ_ONLY) else {
+            return;
+        };
+
+        let width = u32::try_from(guard.width()).unwrap_or(0);
+        let height = u32::try_from(guard.height()).unwrap_or(0);
+        if width == 0 || height == 0 {
+            return;
+        }
+
+        let stride = u32::try_from(guard.bytes_per_row()).unwrap_or(width.saturating_mul(4));
+        let data = guard.as_slice().to_vec();
+        let timing = sample.presentation_timestamp();
+        let timestamp_us = cm_time_to_micros(timing.value, timing.timescale);
+
+        *self.slot.latest.lock() = Some(CapturedFrame {
+            width,
+            height,
+            stride,
+            timestamp_us,
+            data,
+            format: PixelFormat::Bgra,
+        });
+    }
+}
+
 pub struct SckBackend {
-    fallback: ScrapBackend,
+    slot: Arc<FrameSlot>,
+    stream: Option<SCStream>,
+    fallback: Option<ScrapBackend>,
 }
 
 impl SckBackend {
     pub fn new(config: &CaptureConfig) -> Result<Self> {
+        match Self::try_sck(config) {
+            Ok(backend) => {
+                info!(
+                    "ScreenCaptureKit capture active for display {}",
+                    config.display_index
+                );
+                Ok(backend)
+            }
+            Err(error) => {
+                warn!("ScreenCaptureKit unavailable ({error}); falling back to scrap");
+                Ok(Self {
+                    slot: Arc::new(FrameSlot {
+                        latest: Mutex::new(None),
+                    }),
+                    stream: None,
+                    fallback: Some(ScrapBackend::new(config)?),
+                })
+            }
+        }
+    }
+
+    fn try_sck(config: &CaptureConfig) -> Result<Self> {
+        let content = SCShareableContent::get()
+            .map_err(|error| LuminaError::Capture(format!("SCK shareable content: {error}")))?;
+        let displays = content.displays();
+        let display = displays
+            .get(config.display_index)
+            .ok_or_else(|| {
+                LuminaError::Capture(format!("SCK display {} not found", config.display_index))
+            })?;
+
+        let width = display.width();
+        let height = display.height();
+        let filter = SCContentFilter::create()
+            .with_display(display)
+            .with_excluding_windows(&[])
+            .build();
+
+        let stream_config = SCStreamConfiguration::new()
+            .with_width(width)
+            .with_height(height)
+            .with_pixel_format(SckPixelFormat::BGRA)
+            .with_shows_cursor(true);
+
+        let slot = Arc::new(FrameSlot {
+            latest: Mutex::new(None),
+        });
+        let handler = SckFrameHandler {
+            slot: slot.clone(),
+        };
+
+        let mut stream = SCStream::new(&filter, &stream_config);
+        stream.add_output_handler(handler, SCStreamOutputType::Screen);
+        stream
+            .start_capture()
+            .map_err(|error| LuminaError::Capture(format!("SCK start_capture: {error}")))?;
+
         Ok(Self {
-            fallback: ScrapBackend::new(config)?,
+            slot,
+            stream: Some(stream),
+            fallback: None,
         })
     }
 }
 
 impl CaptureBackend for SckBackend {
     fn capture_frame(&mut self) -> Result<CapturedFrame> {
-        self.fallback.capture_frame()
+        if let Some(fallback) = self.fallback.as_mut() {
+            return fallback.capture_frame();
+        }
+
+        for _ in 0..80 {
+            if let Some(frame) = self.slot.latest.lock().take() {
+                return Ok(frame);
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        Err(LuminaError::Capture(
+            "timed out waiting for ScreenCaptureKit frame".into(),
+        ))
     }
+}
+
+impl Drop for SckBackend {
+    fn drop(&mut self) {
+        if let Some(stream) = self.stream.as_mut() {
+            let _ = stream.stop_capture();
+        }
+    }
+}
+
+fn cm_time_to_micros(value: i64, timescale: i32) -> u64 {
+    if timescale <= 0 {
+        return now_micros();
+    }
+    let micros = (value as f64 / f64::from(timescale)) * 1_000_000.0;
+    u64::try_from(micros as i64).unwrap_or_else(|_| now_micros())
+}
+
+fn now_micros() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock after epoch")
+        .as_micros()
+        .min(u64::MAX as u128) as u64
 }
