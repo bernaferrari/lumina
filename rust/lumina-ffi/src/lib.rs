@@ -156,7 +156,9 @@ pub fn decode_vpx_frame(
         }
     };
 
-    let decoded = decoder.decode(&payload, timestamp_us).ok()??;
+    let decoded = decoder
+        .decode_packet(&payload, timestamp_us)
+        .ok()??;
     let stride = decoded.width.checked_mul(4)?;
     Some(LuminaVideoFrame {
         width: decoded.width,

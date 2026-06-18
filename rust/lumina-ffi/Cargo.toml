@@ -11,7 +11,7 @@ name = "lumina_ffi"
 
 [features]
 default = ["software-decode", "webrtc"]
-software-decode = ["dep:lumina-decode", "lumina-decode/dav1d", "lumina-decode/vpx"]
+software-decode = ["dep:lumina-decode", "lumina-decode/dav1d", "lumina-decode/vpx", "lumina-decode/videotoolbox"]
 mobile-vpx-decode = ["dep:lumina-decode", "lumina-decode/vpx"]
 webrtc = ["lumina-transport/webrtc"]
 

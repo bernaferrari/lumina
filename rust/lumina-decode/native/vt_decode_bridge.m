@@ -1,0 +1,375 @@
+#import "vt_decode_bridge.h"
+
+#import <Accelerate/Accelerate.h>
+#import <CoreMedia/CoreMedia.h>
+#import <CoreVideo/CoreVideo.h>
+#import <Foundation/Foundation.h>
+#import <VideoToolbox/VideoToolbox.h>
+#import <dispatch/dispatch.h>
+#import <stdlib.h>
+#import <string.h>
+
+struct VtDecodeSession {
+    VTDecompressionSessionRef session;
+    CMVideoCodecType codec_type;
+    int32_t width;
+    int32_t height;
+    dispatch_semaphore_t decode_sem;
+    uint8_t *rgba_buffer;
+    size_t rgba_len;
+    int32_t out_width;
+    int32_t out_height;
+    int64_t out_pts_us;
+    int has_frame;
+};
+
+static int32_t even_dim(int32_t value) {
+    return value - (value % 2);
+}
+
+static CMVideoCodecType codec_from_id(int32_t codec) {
+    switch (codec) {
+        case 1:
+            return kCMVideoCodecType_AV1;
+        case 2:
+            return kCMVideoCodecType_VP9;
+        default:
+            return 0;
+    }
+}
+
+static void bgra_to_rgba(const uint8_t *src, size_t src_stride, uint8_t *dst, int32_t width, int32_t height) {
+    vImage_Buffer src_buffer = {
+        .data = (void *)src,
+        .height = (vImagePixelCount)height,
+        .width = (vImagePixelCount)width,
+        .rowBytes = src_stride,
+    };
+    vImage_Buffer dst_buffer = {
+        .data = dst,
+        .height = (vImagePixelCount)height,
+        .width = (vImagePixelCount)width,
+        .rowBytes = (size_t)width * 4,
+    };
+    const uint8_t map[4] = {2, 1, 0, 3};
+    vImagePermuteChannels_ARGB8888(&src_buffer, &dst_buffer, map, kvImageNoFlags);
+}
+
+static void vt_decode_output_callback(
+    void *decompression_output_ref_con,
+    void *source_frame_ref_con,
+    OSStatus status,
+    VTDecodeInfoFlags info_flags,
+    CVImageBufferRef image_buffer,
+    CMTime presentation_time_stamp,
+    CMTime presentation_duration) {
+    (void)source_frame_ref_con;
+    (void)info_flags;
+    (void)presentation_duration;
+
+    struct VtDecodeSession *dec = (struct VtDecodeSession *)decompression_output_ref_con;
+    if (dec == NULL) {
+        return;
+    }
+
+    if (status != noErr || image_buffer == NULL) {
+        dispatch_semaphore_signal(dec->decode_sem);
+        return;
+    }
+
+    CVPixelBufferLockBaseAddress(image_buffer, kCVPixelBufferLock_ReadOnly);
+    const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddress(image_buffer);
+    if (base == NULL) {
+        CVPixelBufferUnlockBaseAddress(image_buffer, kCVPixelBufferLock_ReadOnly);
+        dispatch_semaphore_signal(dec->decode_sem);
+        return;
+    }
+
+    int32_t frame_width = (int32_t)CVPixelBufferGetWidth(image_buffer);
+    int32_t frame_height = (int32_t)CVPixelBufferGetHeight(image_buffer);
+    size_t bytes_per_row = CVPixelBufferGetBytesPerRow(image_buffer);
+    size_t needed = (size_t)frame_width * (size_t)frame_height * 4;
+
+    if (dec->rgba_buffer == NULL || dec->rgba_len < needed) {
+        free(dec->rgba_buffer);
+        dec->rgba_buffer = (uint8_t *)malloc(needed);
+        dec->rgba_len = dec->rgba_buffer != NULL ? needed : 0;
+    }
+
+    if (dec->rgba_buffer != NULL) {
+        bgra_to_rgba(base, bytes_per_row, dec->rgba_buffer, frame_width, frame_height);
+        dec->out_width = frame_width;
+        dec->out_height = frame_height;
+        if (presentation_time_stamp.timescale > 0) {
+            dec->out_pts_us =
+                (int64_t)((presentation_time_stamp.value * 1000000) / presentation_time_stamp.timescale);
+        } else {
+            dec->out_pts_us = (int64_t)presentation_time_stamp.value;
+        }
+        dec->has_frame = 1;
+    }
+
+    CVPixelBufferUnlockBaseAddress(image_buffer, kCVPixelBufferLock_ReadOnly);
+    dispatch_semaphore_signal(dec->decode_sem);
+}
+
+static int recreate_session(struct VtDecodeSession *dec, int32_t width, int32_t height) {
+    if (dec->session != NULL) {
+        VTDecompressionSessionInvalidate(dec->session);
+        CFRelease(dec->session);
+        dec->session = NULL;
+    }
+
+    int32_t w = even_dim(width);
+    int32_t h = even_dim(height);
+    if (w <= 0 || h <= 0) {
+        dec->width = 0;
+        dec->height = 0;
+        return 0;
+    }
+
+    dec->width = w;
+    dec->height = h;
+
+    CMFormatDescriptionRef format = NULL;
+    OSStatus fmt_status = CMVideoFormatDescriptionCreate(
+        kCFAllocatorDefault,
+        dec->codec_type,
+        w,
+        h,
+        NULL,
+        &format);
+    if (fmt_status != noErr || format == NULL) {
+        return 0;
+    }
+
+    VTDecompressionOutputCallbackRecord callback = {
+        .decompressionOutputCallback = vt_decode_output_callback,
+        .decompressionOutputRefCon = dec,
+    };
+
+    NSDictionary *decoder_spec = @{
+        (NSString *)kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder : @YES,
+    };
+    NSDictionary *image_attrs = @{
+        (NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+        (NSString *)kCVPixelBufferWidthKey : @(w),
+        (NSString *)kCVPixelBufferHeightKey : @(h),
+        (NSString *)kCVPixelBufferIOSurfacePropertiesKey : @{},
+    };
+
+    OSStatus status = VTDecompressionSessionCreate(
+        kCFAllocatorDefault,
+        format,
+        (__bridge CFDictionaryRef)decoder_spec,
+        (__bridge CFDictionaryRef)image_attrs,
+        &callback,
+        &dec->session);
+
+    if (format != NULL) {
+        CFRelease(format);
+    }
+
+    return status == noErr && dec->session != NULL;
+}
+
+int vt_decode_codec_available(int32_t codec) {
+    CMVideoCodecType codec_type = codec_from_id(codec);
+    if (codec_type == 0) {
+        return 0;
+    }
+
+    CMFormatDescriptionRef format = NULL;
+    if (CMVideoFormatDescriptionCreate(
+            kCFAllocatorDefault, codec_type, 640, 480, NULL, &format) != noErr ||
+        format == NULL) {
+        return 0;
+    }
+
+    NSDictionary *decoder_spec = @{
+        (NSString *)kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder : @YES,
+    };
+    NSDictionary *image_attrs = @{
+        (NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+        (NSString *)kCVPixelBufferWidthKey : @(640),
+        (NSString *)kCVPixelBufferHeightKey : @(480),
+    };
+
+    VTDecompressionSessionRef probe = NULL;
+    OSStatus status = VTDecompressionSessionCreate(
+        kCFAllocatorDefault,
+        format,
+        (__bridge CFDictionaryRef)decoder_spec,
+        (__bridge CFDictionaryRef)image_attrs,
+        NULL,
+        &probe);
+
+    if (format != NULL) {
+        CFRelease(format);
+    }
+    if (probe != NULL) {
+        VTDecompressionSessionInvalidate(probe);
+        CFRelease(probe);
+    }
+
+    return status == noErr;
+}
+
+VtDecodeSession *vt_decode_create(int32_t codec, int32_t width, int32_t height) {
+    CMVideoCodecType codec_type = codec_from_id(codec);
+    if (codec_type == 0) {
+        return NULL;
+    }
+
+    struct VtDecodeSession *dec = (struct VtDecodeSession *)calloc(1, sizeof(struct VtDecodeSession));
+    if (dec == NULL) {
+        return NULL;
+    }
+
+    dec->codec_type = codec_type;
+    dec->decode_sem = dispatch_semaphore_create(0);
+    if (dec->decode_sem == NULL) {
+        free(dec);
+        return NULL;
+    }
+
+    if (width > 0 && height > 0 && !recreate_session(dec, width, height)) {
+        free(dec->rgba_buffer);
+        free(dec);
+        return NULL;
+    }
+
+    return dec;
+}
+
+void vt_decode_destroy(VtDecodeSession *session) {
+    if (session == NULL) {
+        return;
+    }
+    if (session->session != NULL) {
+        VTDecompressionSessionInvalidate(session->session);
+        CFRelease(session->session);
+    }
+    free(session->rgba_buffer);
+    free(session);
+}
+
+int vt_decode_ensure_dimensions(VtDecodeSession *session, int32_t width, int32_t height) {
+    if (session == NULL) {
+        return 0;
+    }
+    int32_t w = even_dim(width);
+    int32_t h = even_dim(height);
+    if (w <= 0 || h <= 0) {
+        return 0;
+    }
+    if (session->width == w && session->height == h && session->session != NULL) {
+        return 1;
+    }
+    return recreate_session(session, w, h);
+}
+
+int vt_decode_frame(
+    VtDecodeSession *session,
+    const uint8_t *data,
+    size_t data_len,
+    int64_t pts_us,
+    int keyframe,
+    uint8_t **out_rgba,
+    size_t *out_len,
+    int32_t *out_width,
+    int32_t *out_height,
+    int64_t *out_pts_us) {
+    if (session == NULL || data == NULL || data_len == 0 || out_rgba == NULL || out_len == NULL ||
+        out_width == NULL || out_height == NULL || out_pts_us == NULL) {
+        return 0;
+    }
+
+    *out_rgba = NULL;
+    *out_len = 0;
+    session->has_frame = 0;
+
+    if (session->session == NULL) {
+        return 0;
+    }
+
+    CMBlockBufferRef block = NULL;
+    OSStatus block_status = CMBlockBufferCreateWithMemoryBlock(
+        kCFAllocatorDefault,
+        NULL,
+        data_len,
+        kCFAllocatorDefault,
+        NULL,
+        0,
+        data_len,
+        0,
+        &block);
+    if (block_status != kCMBlockBufferNoErr || block == NULL) {
+        return 0;
+    }
+
+    if (CMBlockBufferReplaceDataBytes(data, block, 0, data_len) != kCMBlockBufferNoErr) {
+        CFRelease(block);
+        return 0;
+    }
+
+    CMSampleBufferRef sample = NULL;
+    CMTime pts = CMTimeMake(pts_us, 1000000);
+    CMSampleTimingInfo timing = {
+        .duration = kCMTimeInvalid,
+        .presentationTimeStamp = pts,
+        .decodeTimeStamp = kCMTimeInvalid,
+    };
+
+    OSStatus sample_status = CMSampleBufferCreateReady(
+        kCFAllocatorDefault,
+        block,
+        NULL,
+        1,
+        1,
+        &timing,
+        0,
+        NULL,
+        &sample);
+    CFRelease(block);
+    if (sample_status != noErr || sample == NULL) {
+        return 0;
+    }
+
+    VTDecodeFrameFlags flags = keyframe ? 0 : kVTDecodeFrame_EnableAsynchronousDecompression;
+    OSStatus decode_status = VTDecompressionSessionDecodeFrame(
+        session->session,
+        sample,
+        flags,
+        NULL,
+        NULL);
+    CFRelease(sample);
+
+    if (decode_status != noErr) {
+        return 0;
+    }
+
+    dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC);
+    dispatch_semaphore_wait(session->decode_sem, timeout);
+
+    if (!session->has_frame || session->rgba_buffer == NULL || session->rgba_len == 0) {
+        return 0;
+    }
+
+    uint8_t *copy = (uint8_t *)malloc(session->rgba_len);
+    if (copy == NULL) {
+        return 0;
+    }
+    memcpy(copy, session->rgba_buffer, session->rgba_len);
+
+    *out_rgba = copy;
+    *out_len = session->rgba_len;
+    *out_width = session->out_width;
+    *out_height = session->out_height;
+    *out_pts_us = session->out_pts_us;
+    return 1;
+}
+
+void vt_decode_free_buffer(uint8_t *data) {
+    free(data);
+}

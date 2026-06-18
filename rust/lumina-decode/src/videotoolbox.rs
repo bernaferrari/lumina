@@ -1,0 +1,215 @@
+use lumina_core::capabilities::VideoCodec;
+use lumina_core::error::{LuminaError, Result};
+
+use crate::DecodedFrame;
+
+#[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+mod ffi {
+    use std::os::raw::c_int;
+
+    extern "C" {
+        pub fn vt_decode_codec_available(codec: i32) -> c_int;
+        pub fn vt_decode_create(codec: i32, width: i32, height: i32) -> *mut std::ffi::c_void;
+        pub fn vt_decode_destroy(session: *mut std::ffi::c_void);
+        pub fn vt_decode_ensure_dimensions(session: *mut std::ffi::c_void, width: i32, height: i32) -> c_int;
+        pub fn vt_decode_frame(
+            session: *mut std::ffi::c_void,
+            data: *const u8,
+            data_len: usize,
+            pts_us: i64,
+            keyframe: c_int,
+            out_rgba: *mut *mut u8,
+            out_len: *mut usize,
+            out_width: *mut i32,
+            out_height: *mut i32,
+            out_pts_us: *mut i64,
+        ) -> c_int;
+        pub fn vt_decode_free_buffer(data: *mut u8);
+    }
+}
+
+pub struct VideoToolboxDecoder {
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    handle: *mut std::ffi::c_void,
+    codec: VideoCodec,
+    width: u32,
+    height: u32,
+    rgba_scratch: Vec<u8>,
+    #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+    _unused: (),
+}
+
+impl VideoToolboxDecoder {
+    pub fn available(codec: VideoCodec) -> bool {
+        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        {
+            let codec_id = codec_id_for(codec);
+            if codec_id == 0 {
+                return false;
+            }
+            unsafe { ffi::vt_decode_codec_available(codec_id) != 0 }
+        }
+        #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+        {
+            let _ = codec;
+            false
+        }
+    }
+
+    /// Creates a decoder handle. Pass `width`/`height` of 0 to defer VT session creation until
+    /// the first frame dimensions are known.
+    pub fn new(codec: VideoCodec, width: u32, height: u32) -> Result<Self> {
+        if !Self::available(codec) {
+            return Err(LuminaError::Codec(format!(
+                "VideoToolbox decode unavailable for {codec:?}"
+            )));
+        }
+
+        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        {
+            let codec_id = codec_id_for(codec);
+            let init_width = i32::try_from(width).unwrap_or(0);
+            let init_height = i32::try_from(height).unwrap_or(0);
+            let handle = unsafe { ffi::vt_decode_create(codec_id, init_width, init_height) };
+            if handle.is_null() {
+                return Err(LuminaError::Codec(
+                    "VideoToolbox decode session init failed".into(),
+                ));
+            }
+            if width > 0 && height > 0 {
+                tracing::info!("VideoToolbox {codec:?} hardware decoder active ({width}x{height})");
+            } else {
+                tracing::info!("VideoToolbox {codec:?} hardware decoder pending stream dimensions");
+            }
+            Ok(Self {
+                handle,
+                codec,
+                width,
+                height,
+                rgba_scratch: Vec::new(),
+            })
+        }
+
+        #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+        {
+            let _ = (width, height);
+            Err(LuminaError::Codec(
+                "VideoToolbox decode only available on macOS".into(),
+            ))
+        }
+    }
+
+    pub fn ensure_dimensions(&mut self, width: u32, height: u32) -> Result<()> {
+        if width == 0 || height == 0 {
+            return Ok(());
+        }
+        if self.width == width && self.height == height {
+            return Ok(());
+        }
+        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        {
+            let w = i32::try_from(width).unwrap_or(i32::MAX);
+            let h = i32::try_from(height).unwrap_or(i32::MAX);
+            let ok = unsafe { ffi::vt_decode_ensure_dimensions(self.handle, w, h) };
+            if ok == 0 {
+                return Err(LuminaError::Codec(
+                    "VideoToolbox decode session resize failed".into(),
+                ));
+            }
+            if self.width == 0 || self.height == 0 {
+                tracing::info!(
+                    "VideoToolbox {:?} hardware decoder active ({width}x{height})",
+                    self.codec
+                );
+            }
+            self.width = width;
+            self.height = height;
+            self.rgba_scratch.clear();
+        }
+        Ok(())
+    }
+
+    pub fn decode(
+        &mut self,
+        payload: &[u8],
+        timestamp_us: u64,
+        keyframe: bool,
+    ) -> Result<Option<DecodedFrame>> {
+        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        {
+            let mut out_rgba: *mut u8 = std::ptr::null_mut();
+            let mut out_len: usize = 0;
+            let mut out_width: i32 = 0;
+            let mut out_height: i32 = 0;
+            let mut out_pts_us: i64 = 0;
+            let pts = i64::try_from(timestamp_us).unwrap_or(i64::MAX);
+            let keyframe_flag = i32::from(keyframe);
+
+            let ok = unsafe {
+                ffi::vt_decode_frame(
+                    self.handle,
+                    payload.as_ptr(),
+                    payload.len(),
+                    pts,
+                    keyframe_flag,
+                    &mut out_rgba,
+                    &mut out_len,
+                    &mut out_width,
+                    &mut out_height,
+                    &mut out_pts_us,
+                )
+            };
+            if ok == 0 || out_rgba.is_null() || out_len == 0 {
+                return Ok(None);
+            }
+
+            if self.rgba_scratch.len() != out_len {
+                self.rgba_scratch.resize(out_len, 0);
+            }
+            unsafe {
+                std::ptr::copy_nonoverlapping(out_rgba, self.rgba_scratch.as_mut_ptr(), out_len);
+                ffi::vt_decode_free_buffer(out_rgba);
+            }
+
+            let width = u32::try_from(out_width).unwrap_or(self.width);
+            let height = u32::try_from(out_height).unwrap_or(self.height);
+            let timestamp_us = u64::try_from(out_pts_us).unwrap_or(timestamp_us);
+
+            Ok(Some(DecodedFrame {
+                width,
+                height,
+                timestamp_us,
+                rgba: std::mem::take(&mut self.rgba_scratch),
+            }))
+        }
+
+        #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+        {
+            let _ = (payload, timestamp_us, keyframe);
+            Ok(None)
+        }
+    }
+}
+
+impl Drop for VideoToolboxDecoder {
+    fn drop(&mut self) {
+        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        if !self.handle.is_null() {
+            unsafe { ffi::vt_decode_destroy(self.handle) };
+        }
+    }
+}
+
+#[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+fn codec_id_for(codec: VideoCodec) -> i32 {
+    match codec {
+        VideoCodec::Av1 => 1,
+        VideoCodec::Vp9 => 2,
+        _ => 0,
+    }
+}
+
+#[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+fn codec_id_for(_codec: VideoCodec) -> i32 {
+    0
+}

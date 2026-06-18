@@ -69,6 +69,11 @@ async fn main() -> anyhow::Result<()> {
     let mut decoder = VideoDecoder::try_new(VideoCodec::Av1).map_err(|error| {
         anyhow::anyhow!("software AV1 decoder unavailable: {error}")
     })?;
+    if decoder.uses_hardware_decode() {
+        info!("macOS VideoToolbox hardware decode active");
+    } else {
+        info!("software decode active (dav1d/libvpx)");
+    }
     let started = Instant::now();
     let mut frames = 0u64;
     let mut bytes = 0u64;
@@ -87,7 +92,13 @@ async fn main() -> anyhow::Result<()> {
         }
         last_timestamp = packet.timestamp_us;
         bytes += u64::try_from(packet.payload.len()).unwrap_or(u64::MAX);
-        if let Some(decoded) = decoder.decode(&packet.payload, packet.timestamp_us)? {
+        if let Some(decoded) = decoder.decode(
+            &packet.payload,
+            packet.timestamp_us,
+            packet.width,
+            packet.height,
+            packet.keyframe,
+        )? {
             frames += 1;
             if frames.is_multiple_of(30) {
                 let elapsed_ms = started.elapsed().as_millis().max(1);
