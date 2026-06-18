@@ -28,6 +28,7 @@ data class SessionUiState(
     val collaborationSupported: Boolean = false,
     val collaborationEnabled: Boolean = false,
     val collaboratorCursors: Map<String, CollaboratorCursor> = emptyMap(),
+    val audioSupported: Boolean = false,
     val audioEnabled: Boolean = false,
     val recordingSupported: Boolean = false,
     val recordingEnabled: Boolean = false,

@@ -106,10 +106,6 @@ class WebRtcProtocolEngine(
             },
         )
 
-        if (session.agreed.bidirectionalAudio) {
-            bridge.startAudio()
-        }
-
         val displays = runCatching { bridge.fetchDisplays() }
             .getOrElse { bridge.getDisplays() }
         _displays.value = displays

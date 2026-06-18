@@ -31,6 +31,7 @@ object DesktopHostLauncher : KoinComponent {
             relayDeviceToken = appConfig.connectivity.relayDeviceToken,
             onDisconnect = appConfig.security.onDisconnectAction,
             certOut = resolveHostCertPath("host-cert.der"),
+            audio = appConfig.features.sessionAudio,
         )
         val process = HostAgentLauncher.start(config).start()
         hostProcess = process

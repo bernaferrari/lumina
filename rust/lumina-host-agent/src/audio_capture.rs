@@ -115,25 +115,57 @@ fn run_capture_loop(
 }
 
 fn select_capture_device(host: &cpal::Host) -> Option<cpal::Device> {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        if let Some(device) = select_loopback_device(host) {
+            return Some(device);
+        }
+    }
+    host.default_input_device()
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn select_loopback_device(host: &cpal::Host) -> Option<cpal::Device> {
     #[cfg(target_os = "windows")]
     {
-        return host.default_output_device().or_else(|| host.default_input_device());
+        if let Some(device) = host.default_output_device() {
+            return Some(device);
+        }
     }
-    #[cfg(not(target_os = "windows"))]
+
+    #[cfg(target_os = "linux")]
     {
-        host.default_input_device()
+        let devices: Vec<_> = host.devices().ok()?.collect();
+        for device in &devices {
+            let name = device.name().unwrap_or_default().to_lowercase();
+            if name.contains("monitor")
+                || name.contains("loopback")
+                || name.contains(".monitor")
+            {
+                return Some(device.clone());
+            }
+        }
+        for device in &devices {
+            if device.default_output_config().is_ok() {
+                return Some(device.clone());
+            }
+        }
+        if let Some(device) = host.default_output_device() {
+            return Some(device);
+        }
     }
+
+    None
 }
 
 fn preferred_stream_config(device: &cpal::Device) -> Option<cpal::SupportedStreamConfig> {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
-        return device.default_output_config().ok();
+        if let Ok(config) = device.default_output_config() {
+            return Some(config);
+        }
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        device.default_input_config().ok()
-    }
+    device.default_input_config().ok()
 }
 
 fn append_samples_f32(data: &[f32], channels: u8, out: &mut Vec<i16>) {
@@ -197,4 +229,16 @@ pub(crate) fn resample_to_stereo_48k(input: &[i16], sample_rate: u32, channels: 
         output.push(stereo.get(idx + 1).copied().unwrap_or(0));
     }
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resample_to_stereo_48k_duplicates_mono() {
+        let mono = vec![100i16, -100, 200];
+        let stereo = resample_to_stereo_48k(&mono, TARGET_SAMPLE_RATE, 1);
+        assert_eq!(stereo, vec![100, 100, -100, -100, 200, 200]);
+    }
 }

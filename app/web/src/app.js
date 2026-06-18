@@ -43,7 +43,29 @@ import {
 const $ = (id) => document.getElementById(id);
 
 const remoteAudio = new RemoteAudioPlayer();
-let audioEnabled = true;
+let audioSupported = false;
+let audioEnabled = false;
+
+function updateAudioUi() {
+  if (!els.btnAudio) return;
+  const available = audioSupported && state.connected;
+  els.btnAudio.hidden = !available;
+  els.btnAudio.disabled = !available;
+  els.btnAudio.setAttribute("aria-pressed", String(audioEnabled));
+  els.btnAudio.textContent = audioEnabled ? "Audio · on" : "Audio";
+}
+
+function resetAudioState() {
+  audioEnabled = false;
+  audioSupported = false;
+  remoteAudio.stop();
+  updateAudioUi();
+}
+
+function enableAudioSupport() {
+  audioSupported = true;
+  updateAudioUi();
+}
 let collabEnabled = false;
 let selectedDisplayIndex = 0;
 let nextTransferId = 1;
@@ -506,6 +528,7 @@ function handleJsonMessage(data) {
       break;
     case "connected":
       state.connected = true;
+      enableAudioSupport();
       setStatus("Connected", "ok");
       showOverlay("Waiting for video…", true);
       els.canvas.focus();
@@ -633,12 +656,14 @@ async function connectRelay(deviceId, password) {
       onConnectionState: (connectionState) => {
         if (connectionState === "connected") {
           state.connected = true;
+          enableAudioSupport();
           setStatus("Connected via relay", "ok");
           sendControlFrame(encodeControlListDisplays());
           els.canvas.focus();
         }
         if (connectionState === "failed" || connectionState === "disconnected") {
           state.connected = false;
+          resetAudioState();
           setStatus("Relay connection lost", "error");
           showOverlay("Relay connection lost — tap Reconnect", true, { showReconnect: true });
         }
@@ -648,6 +673,7 @@ async function connectRelay(deviceId, password) {
     state.webrtc = viewer;
     await viewer.connect();
     state.connected = true;
+    enableAudioSupport();
     setStatus("Connected via relay", "ok");
     els.canvas.focus();
   } catch (error) {
@@ -726,6 +752,7 @@ async function connect(wsUrl, hostLabel) {
 
   socket.addEventListener("close", () => {
     state.connected = false;
+    resetAudioState();
     decoder.close();
     setStatus("Disconnected", "error");
     showOverlay("Disconnected — tap Reconnect or go back", true, { showReconnect: true });
@@ -750,6 +777,7 @@ function reconnect() {
 
 function disconnect() {
   teardownTransports();
+  resetAudioState();
   state.connected = false;
   state.transport = "gateway";
   showSession(false);
@@ -942,10 +970,15 @@ function bindChrome() {
   });
 
   els.btnAudio.addEventListener("click", () => {
+    if (!audioSupported) return;
     audioEnabled = !audioEnabled;
-    els.btnAudio.setAttribute("aria-pressed", String(!audioEnabled));
-    els.btnAudio.textContent = audioEnabled ? "Audio" : "Audio · muted";
-    if (!audioEnabled) remoteAudio.stop();
+    els.btnAudio.setAttribute("aria-pressed", String(audioEnabled));
+    els.btnAudio.textContent = audioEnabled ? "Audio · on" : "Audio";
+    if (audioEnabled) {
+      remoteAudio.start();
+    } else {
+      remoteAudio.stop();
+    }
   });
 
   els.btnDisplay.addEventListener("click", () => {

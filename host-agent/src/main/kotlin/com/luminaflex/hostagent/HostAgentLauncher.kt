@@ -27,6 +27,7 @@ object HostAgentLauncher {
         val speedPreset: Int = 10,
         val onDisconnect: HostPowerAction = HostPowerAction.LOCK,
         val certOut: String? = null,
+        val audio: Boolean = false,
     ) {
         companion object {
             fun fromStreaming(settings: StreamingSettings): Config {
@@ -94,6 +95,9 @@ object HostAgentLauncher {
         config.relayDeviceToken?.let { token ->
             add("--relay-device-token")
             add(token)
+        }
+        if (config.audio) {
+            add("--audio")
         }
     }
 

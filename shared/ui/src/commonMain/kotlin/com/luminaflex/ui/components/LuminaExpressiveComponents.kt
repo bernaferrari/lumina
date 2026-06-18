@@ -99,6 +99,7 @@ fun LuminaSessionFloatingToolbar(
     pointerMode: RemotePointerMode,
     collaborationSupported: Boolean,
     collaborationEnabled: Boolean,
+    audioSupported: Boolean = false,
     audioEnabled: Boolean,
     curtainEnabled: Boolean,
     watchOnlyMode: Boolean,
@@ -186,14 +187,16 @@ fun LuminaSessionFloatingToolbar(
                 ),
             )
         }
-        add(
-            SessionOverflowAction(
-                label = if (audioEnabled) "Mute sound" else "Play sound",
-                icon = if (audioEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                selected = audioEnabled,
-                onClick = onToggleAudio,
-            ),
-        )
+        if (audioSupported) {
+            add(
+                SessionOverflowAction(
+                    label = if (audioEnabled) "Mute sound" else "Play sound",
+                    icon = if (audioEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                    selected = audioEnabled,
+                    onClick = onToggleAudio,
+                ),
+            )
+        }
         if (recordingSupported && onToggleRecording != null) {
             add(
                 SessionOverflowAction(

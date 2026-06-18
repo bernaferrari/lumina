@@ -365,17 +365,13 @@ class SessionViewModel(
                     connectionStatus = ConnectionStatus.CONNECTED,
                     collaborationSupported = negotiated.agreed.collaboration,
                     collaborationEnabled = negotiated.agreed.collaboration,
-                    audioEnabled = negotiated.agreed.bidirectionalAudio,
+                    audioSupported = negotiated.agreed.bidirectionalAudio,
+                    audioEnabled = false,
                     recordingSupported = negotiated.agreed.recording,
                     recordingEnabled = false,
                 )
             }
-            audioPlaybackEnabled = negotiated.agreed.bidirectionalAudio
-            if (audioPlaybackEnabled) {
-                remoteAudioPlayer.start(48_000, 2)
-                protocolEngine.startAudio()
-                startMicCaptureIfNeeded()
-            }
+            audioPlaybackEnabled = false
             sessionRecordingActive = false
             pluginCoordinator.onSessionConnected(negotiated.sessionId)
             engineObserver.observe(
@@ -557,6 +553,7 @@ class SessionViewModel(
     }
 
     fun toggleAudio() = intent {
+        if (!state.audioSupported) return@intent
         val enabled = !state.audioEnabled
         interactionLogger.action("screen.session", "audio.toggle", mapOf("enabled" to enabled.toString()))
         audioPlaybackEnabled = enabled
