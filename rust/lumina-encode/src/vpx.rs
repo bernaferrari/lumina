@@ -1,0 +1,300 @@
+//! libvpx VP8/VP9 encoder with motion-adaptive bitrate (√motion curve).
+
+use std::mem::MaybeUninit;
+use std::os::raw::{c_int, c_long, c_ulong};
+use std::ptr;
+use std::slice;
+
+use lumina_capture::CapturedFrame;
+use lumina_core::capabilities::VideoCodec;
+use lumina_core::error::{LuminaError, Result};
+use vpx_sys::vp8e_enc_control_id::*;
+use vpx_sys::vpx_codec_cx_pkt_kind::VPX_CODEC_CX_FRAME_PKT;
+use vpx_sys::*;
+
+use crate::fast_av1::tune_from_metrics;
+use crate::motion::MotionMetrics;
+use crate::video::{EncodedVideoFrame, VideoEncoderConfig};
+use crate::yuv::{rgba_to_yuv420_with_matrix, Yuv420Frame};
+
+macro_rules! call_vpx {
+    ($x:expr) => {{
+        let result = unsafe { $x };
+        let code =
+            unsafe { std::mem::transmute::<vpx_sys::vpx_codec_err_t, i32>(result) };
+        if code != 0 {
+            Err(LuminaError::Codec(format!("libvpx call failed ({code})")))
+        } else {
+            Ok(())
+        }
+    }};
+}
+
+macro_rules! call_vpx_ptr {
+    ($x:expr) => {{
+        let result = unsafe { $x };
+        if result.is_null() {
+            Err(LuminaError::Codec("libvpx returned null".into()))
+        } else {
+            Ok(result)
+        }
+    }};
+}
+
+pub struct VpxEncoder {
+    config: VideoEncoderConfig,
+    codec: VideoCodec,
+    ctx: vpx_codec_ctx_t,
+    width: u32,
+    height: u32,
+    thread_count: usize,
+    motion_bucket: Option<u8>,
+    frame_count: u64,
+}
+
+impl VpxEncoder {
+    pub fn new(config: VideoEncoderConfig) -> Result<Self> {
+        let codec = config.codec;
+        if !matches!(codec, VideoCodec::Vp8 | VideoCodec::Vp9) {
+            return Err(LuminaError::Codec(format!(
+                "vpx encoder does not support {codec:?}"
+            )));
+        }
+        let thread_count = std::thread::available_parallelism()
+            .map(std::num::NonZeroUsize::get)
+            .unwrap_or(4);
+        let mut encoder = Self {
+            config,
+            codec,
+            ctx: unsafe { MaybeUninit::zeroed().assume_init() },
+            width: 0,
+            height: 0,
+            thread_count,
+            motion_bucket: None,
+            frame_count: 0,
+        };
+        encoder.init_context(640, 480, 4_000, 8)?;
+        Ok(encoder)
+    }
+
+    pub fn encode(
+        &mut self,
+        frame: &CapturedFrame,
+        force_keyframe: bool,
+        motion: &MotionMetrics,
+    ) -> Result<Vec<EncodedVideoFrame>> {
+        let encode_width = even_dimension(frame.width);
+        let encode_height = even_dimension(frame.height);
+        let tuning = tune_from_metrics(
+            self.config.target_bitrate_kbps,
+            self.config.speed_preset,
+            motion,
+            self.thread_count,
+        );
+        let cpuused = vpx_cpuused(motion.motion_score);
+        let bucket = motion_bucket(motion.motion_score);
+        let needs_reinit = self.width != encode_width
+            || self.height != encode_height
+            || self.motion_bucket != Some(bucket);
+        if needs_reinit {
+            self.destroy_context();
+            self.init_context(encode_width, encode_height, tuning.bitrate_kbps, cpuused)?;
+            self.motion_bucket = Some(bucket);
+        }
+
+        let yuv = rgba_to_yuv420_with_matrix(frame, self.config.color_matrix)?;
+        let i420 = pack_i420(&yuv);
+        let flags = if force_keyframe {
+            VPX_EFLAG_FORCE_KF as c_long
+        } else {
+            0
+        };
+        let pts = i64::try_from(self.frame_count).unwrap_or(i64::MAX);
+        self.frame_count = self.frame_count.saturating_add(1);
+
+        let image = MaybeUninit::zeroed();
+        let mut image = unsafe { image.assume_init() };
+        let image_ptr = call_vpx_ptr!(vpx_img_wrap(
+            &mut image,
+            vpx_img_fmt::VPX_IMG_FMT_I420,
+            self.width as _,
+            self.height as _,
+            1,
+            i420.as_ptr() as _,
+        ))?;
+        call_vpx!(vpx_codec_encode(
+            &mut self.ctx,
+            image_ptr,
+            pts,
+            1,
+            flags,
+            VPX_DL_REALTIME as c_ulong,
+        ))?;
+
+        collect_packets(
+            &mut self.ctx,
+            frame.width,
+            frame.height,
+            self.codec,
+        )
+    }
+
+    pub fn drain_packets(&mut self) -> Result<Vec<EncodedVideoFrame>> {
+        collect_packets(&mut self.ctx, self.width, self.height, self.codec)
+    }
+
+    fn init_context(
+        &mut self,
+        width: u32,
+        height: u32,
+        bitrate_kbps: u32,
+        cpuused: c_int,
+    ) -> Result<()> {
+        if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+            return Err(LuminaError::Codec("vpx requires even dimensions".into()));
+        }
+
+        let iface = match self.codec {
+            VideoCodec::Vp8 => call_vpx_ptr!(vpx_codec_vp8_cx())?,
+            VideoCodec::Vp9 => call_vpx_ptr!(vpx_codec_vp9_cx())?,
+            _ => return Err(LuminaError::Codec("unsupported vpx codec".into())),
+        };
+
+        let mut enc_cfg = unsafe { MaybeUninit::zeroed().assume_init() };
+        call_vpx!(vpx_codec_enc_config_default(iface, &mut enc_cfg, 0))?;
+
+        enc_cfg.g_w = width;
+        enc_cfg.g_h = height;
+        enc_cfg.g_timebase.num = 1;
+        enc_cfg.g_timebase.den = i32::try_from(self.config.max_fps.max(1)).unwrap_or(60);
+        enc_cfg.rc_target_bitrate = bitrate_kbps;
+        enc_cfg.g_threads = u32::try_from(self.thread_count.min(8)).unwrap_or(4);
+        enc_cfg.g_error_resilient = VPX_ERROR_RESILIENT_DEFAULT;
+        enc_cfg.g_lag_in_frames = 0;
+        enc_cfg.rc_end_usage = vpx_rc_mode::VPX_CBR;
+        enc_cfg.kf_mode = vpx_kf_mode::VPX_KF_AUTO;
+        enc_cfg.kf_max_dist = self.config.max_fps.saturating_mul(2).max(1);
+
+        call_vpx!(vpx_codec_enc_init_ver(
+            &mut self.ctx,
+            iface,
+            &enc_cfg,
+            0,
+            VPX_ENCODER_ABI_VERSION as i32,
+        ))?;
+
+        call_vpx!(vpx_codec_control_(
+            &mut self.ctx,
+            VP8E_SET_CPUUSED as _,
+            cpuused,
+        ))?;
+
+        if self.codec == VideoCodec::Vp9 {
+            call_vpx!(vpx_codec_control_(
+                &mut self.ctx,
+                VP9E_SET_ROW_MT as _,
+                1 as c_int,
+            ))?;
+        }
+
+        self.width = width;
+        self.height = height;
+        Ok(())
+    }
+
+    fn destroy_context(&mut self) {
+        unsafe {
+            let _ = vpx_codec_destroy(&mut self.ctx);
+        }
+    }
+}
+
+impl Drop for VpxEncoder {
+    fn drop(&mut self) {
+        self.destroy_context();
+    }
+}
+
+fn vpx_cpuused(motion_score: f64) -> c_int {
+    // Static UIs: cpuused 8 (fastest). Full motion: 5 (better quality, still realtime).
+    if motion_score < 0.12 {
+        8
+    } else if motion_score < 0.45 {
+        7
+    } else {
+        5
+    }
+}
+
+fn motion_bucket(motion_score: f64) -> u8 {
+    if motion_score < 0.12 {
+        0
+    } else if motion_score < 0.45 {
+        1
+    } else {
+        2
+    }
+}
+
+fn even_dimension(value: u32) -> u32 {
+    if value.is_multiple_of(2) {
+        value
+    } else {
+        value.saturating_sub(1).max(2)
+    }
+}
+
+fn pack_i420(yuv: &Yuv420Frame) -> Vec<u8> {
+    let w = usize::try_from(yuv.width).unwrap_or(0);
+    let h = usize::try_from(yuv.height).unwrap_or(0);
+    let uv_w = w.div_ceil(2);
+    let uv_h = h.div_ceil(2);
+    let mut buf = vec![0u8; w * h + 2 * uv_w * uv_h];
+    let (y_out, rest) = buf.split_at_mut(w * h);
+    let (u_out, v_out) = rest.split_at_mut(uv_w * uv_h);
+
+    for row in 0..h {
+        let src = row * yuv.y_stride;
+        let dst = row * w;
+        y_out[dst..dst + w].copy_from_slice(&yuv.y_plane[src..src + w]);
+    }
+    for row in 0..uv_h {
+        let src = row * yuv.uv_stride;
+        let dst = row * uv_w;
+        u_out[dst..dst + uv_w].copy_from_slice(&yuv.u_plane[src..src + uv_w]);
+        v_out[dst..dst + uv_w].copy_from_slice(&yuv.v_plane[src..src + uv_w]);
+    }
+    buf
+}
+
+fn collect_packets(
+    ctx: &mut vpx_codec_ctx_t,
+    width: u32,
+    height: u32,
+    codec: VideoCodec,
+) -> Result<Vec<EncodedVideoFrame>> {
+    let mut packets = Vec::new();
+    let mut iter: vpx_codec_iter_t = ptr::null();
+    loop {
+        let pkt = unsafe { vpx_codec_get_cx_data(ctx, &mut iter) };
+        if pkt.is_null() {
+            break;
+        }
+        let pkt = unsafe { &*pkt };
+        if pkt.kind != VPX_CODEC_CX_FRAME_PKT {
+            continue;
+        }
+        let frame = unsafe { pkt.data.frame };
+        let data =
+            unsafe { slice::from_raw_parts(frame.buf as *const u8, frame.sz as usize).to_vec() };
+        packets.push(EncodedVideoFrame {
+            data,
+            is_keyframe: (frame.flags & VPX_FRAME_IS_KEY) != 0,
+            timestamp_us: 0,
+            width,
+            height,
+            codec,
+        });
+    }
+    Ok(packets)
+}

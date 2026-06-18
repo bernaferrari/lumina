@@ -252,23 +252,52 @@ fn even_dimension(value: u32) -> u32 {
     }
 }
 
-/// Selects the best available encoder for the host platform.
+/// Selects the best available encoder for the host platform and negotiated codec.
 pub enum VideoEncoderBackend {
-    Software(VideoEncoder),
+    Av1Software(Box<VideoEncoder>),
     #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
-    VideoToolbox(crate::videotoolbox::VideoToolboxEncoder),
+    Av1VideoToolbox(crate::videotoolbox::VideoToolboxEncoder),
+    #[cfg(feature = "vpx")]
+    Vpx(crate::vpx::VpxEncoder),
 }
 
 impl VideoEncoderBackend {
     pub fn open(config: VideoEncoderConfig) -> Result<Self> {
+        match config.codec {
+            VideoCodec::Vp8 | VideoCodec::Vp9 => {
+                #[cfg(feature = "vpx")]
+                {
+                    tracing::info!("host encoder: libvpx {:?}", config.codec);
+                    return Ok(Self::Vpx(crate::vpx::VpxEncoder::new(config)?));
+                }
+                #[cfg(not(feature = "vpx"))]
+                {
+                    return Err(LuminaError::Codec(format!(
+                        "{:?} encoding requires the vpx feature",
+                        config.codec
+                    )));
+                }
+            }
+            VideoCodec::Av1 => {}
+            VideoCodec::H264 | VideoCodec::H265 => {
+                return Err(LuminaError::Codec(format!(
+                    "{:?} host encoding is not implemented",
+                    config.codec
+                )));
+            }
+        }
+
         #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
         {
             if let Ok(hw) = crate::videotoolbox::VideoToolboxEncoder::new(config.clone()) {
-                tracing::info!("host encoder: VideoToolbox AV1 path (rav1e fallback until VT session wired)");
-                return Ok(Self::VideoToolbox(hw));
+                tracing::info!(
+                    "host encoder: VideoToolbox AV1 path (rav1e fallback until VT session wired)"
+                );
+                return Ok(Self::Av1VideoToolbox(hw));
             }
         }
-        Ok(Self::Software(VideoEncoder::new(config)))
+        tracing::info!("host encoder: rav1e AV1 (motion-adaptive)");
+        Ok(Self::Av1Software(Box::new(VideoEncoder::new(config))))
     }
 
     pub fn encode(
@@ -278,17 +307,21 @@ impl VideoEncoderBackend {
         motion: &MotionMetrics,
     ) -> Result<Vec<EncodedVideoFrame>> {
         match self {
-            Self::Software(encoder) => encoder.encode(frame, force_keyframe, motion),
+            Self::Av1Software(encoder) => encoder.encode(frame, force_keyframe, motion),
             #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
-            Self::VideoToolbox(encoder) => encoder.encode(frame, force_keyframe, motion),
+            Self::Av1VideoToolbox(encoder) => encoder.encode(frame, force_keyframe, motion),
+            #[cfg(feature = "vpx")]
+            Self::Vpx(encoder) => encoder.encode(frame, force_keyframe, motion),
         }
     }
 
     pub fn drain_packets(&mut self) -> Result<Vec<EncodedVideoFrame>> {
         match self {
-            Self::Software(encoder) => encoder.drain_packets(),
+            Self::Av1Software(encoder) => encoder.drain_packets(),
             #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
-            Self::VideoToolbox(encoder) => encoder.drain_packets(),
+            Self::Av1VideoToolbox(encoder) => encoder.drain_packets(),
+            #[cfg(feature = "vpx")]
+            Self::Vpx(encoder) => encoder.drain_packets(),
         }
     }
 }

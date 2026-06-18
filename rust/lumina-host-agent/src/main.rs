@@ -13,8 +13,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use lumina_capture::pipeline::{CaptureConfig, CapturePipeline};
+use lumina_core::capabilities::VideoCodec;
 use lumina_capture::{black_frame, downscale_for_encode, CapturedFrame};
 use lumina_crypto::{encrypt_video_payload, session_key_from_cert, Encryptor};
 use lumina_core::file_transfer::set_incoming_directory;
@@ -33,6 +34,23 @@ use tracing_subscriber::EnvFilter;
 const CHANGE_SKIP_THRESHOLD: f64 = 0.3;
 
 const CAPTURE_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum HostCodec {
+    Av1,
+    Vp9,
+    Vp8,
+}
+
+impl From<HostCodec> for VideoCodec {
+    fn from(value: HostCodec) -> Self {
+        match value {
+            HostCodec::Av1 => VideoCodec::Av1,
+            HostCodec::Vp9 => VideoCodec::Vp9,
+            HostCodec::Vp8 => VideoCodec::Vp8,
+        }
+    }
+}
 
 #[derive(Parser, Debug)]
 #[command(name = "lumina-host-agent", about = "LuminaFlex headless host agent")]
@@ -74,6 +92,10 @@ struct Args {
     #[arg(long, default_value = "10")]
     speed_preset: u8,
 
+    /// Video codec: AV1 (default, motion-adaptive rav1e), VP9, or VP8.
+    #[arg(long, value_enum, default_value_t = HostCodec::Av1)]
+    codec: HostCodec,
+
     #[arg(long, default_value = "config/host-cert.der")]
     cert_out: PathBuf,
 
@@ -98,8 +120,14 @@ async fn main() -> anyhow::Result<()> {
     }
     info!("incoming files directory: {}", incoming.display());
     info!(
-        "LuminaFlex host agent — bind={} fps={} bitrate={}kbps max={}x{} speed={}",
-        args.bind, args.fps, args.bitrate_kbps, args.max_width, args.max_height, args.speed_preset
+        "LuminaFlex host agent — bind={} codec={:?} fps={} bitrate={}kbps max={}x{} speed={}",
+        args.bind,
+        args.codec,
+        args.fps,
+        args.bitrate_kbps,
+        args.max_width,
+        args.max_height,
+        args.speed_preset
     );
 
     let keypair = KeyPair::generate()?;
@@ -140,12 +168,14 @@ async fn main() -> anyhow::Result<()> {
     let capture_stream_config = stream_config.clone();
     let capture_display = display_index.clone();
     let capture_speed = args.speed_preset;
+    let capture_codec = VideoCodec::from(args.codec);
     std::thread::spawn(move || {
         run_capture_encode_loop(
             capture_display,
             capture_stream_config,
             capture_packet_tx,
             capture_speed,
+            capture_codec,
         );
     });
     info!("shared capture encoder started");
@@ -246,7 +276,7 @@ async fn stream_to_client(
         stream.send_packet(&packet).await?;
         frames_sent += 1;
         if frames_sent.is_multiple_of(60) {
-            info!("streamed {frames_sent} AV1 packets to viewer");
+            info!("streamed {frames_sent} video packets to viewer");
         }
 
         next_send += frame_interval;
@@ -280,6 +310,7 @@ fn run_capture_encode_loop(
     stream_config: Arc<StreamRuntimeConfig>,
     packet_tx: tokio::sync::broadcast::Sender<EncodedVideoFrame>,
     speed_preset: u8,
+    video_codec: VideoCodec,
 ) {
     let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
     let frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
@@ -290,24 +321,13 @@ fn run_capture_encode_loop(
     let mut active_fps = fps;
     let mut active_matrix = color_matrix;
     let mut capture = open_capture_pipeline(active_display, active_fps);
-    let mut encoder = VideoEncoderBackend::open(VideoEncoderConfig {
-        max_fps: active_fps,
-        target_bitrate_kbps: active_bitrate,
-        color_matrix: active_matrix,
+    let mut encoder = open_encoder(
+        video_codec,
+        active_fps,
+        active_bitrate,
+        active_matrix,
         speed_preset,
-        ..Default::default()
-    })
-    .unwrap_or_else(|error| {
-        warn!("encoder init failed ({error}); retrying with software AV1");
-        VideoEncoderBackend::open(VideoEncoderConfig {
-            max_fps: active_fps,
-            target_bitrate_kbps: active_bitrate,
-            color_matrix: active_matrix,
-            speed_preset,
-            ..Default::default()
-        })
-        .expect("software encoder must initialize")
-    });
+    );
     let mut previous: Option<CapturedFrame> = None;
     let mut force_keyframe = true;
     let mut next_frame = Instant::now();
@@ -329,23 +349,13 @@ fn run_capture_encode_loop(
             active_fps = fps;
             active_matrix = color_matrix;
             capture = open_capture_pipeline(active_display, active_fps);
-            encoder = VideoEncoderBackend::open(VideoEncoderConfig {
-                max_fps: active_fps,
-                target_bitrate_kbps: active_bitrate,
-                color_matrix: active_matrix,
+            encoder = open_encoder(
+                video_codec,
+                active_fps,
+                active_bitrate,
+                active_matrix,
                 speed_preset,
-                ..Default::default()
-            })
-            .unwrap_or_else(|_| {
-                VideoEncoderBackend::open(VideoEncoderConfig {
-                    max_fps: active_fps,
-                    target_bitrate_kbps: active_bitrate,
-                    color_matrix: active_matrix,
-                    speed_preset,
-                    ..Default::default()
-                })
-                .expect("software encoder must initialize")
-            });
+            );
             previous = None;
             force_keyframe = true;
             info!(
@@ -394,4 +404,31 @@ fn run_capture_encode_loop(
         next_frame += frame_interval;
         thread::sleep(next_frame.saturating_duration_since(Instant::now()));
     }
+}
+
+fn open_encoder(
+    codec: VideoCodec,
+    max_fps: u32,
+    target_bitrate_kbps: u32,
+    color_matrix: lumina_encode::yuv::ColorMatrix,
+    speed_preset: u8,
+) -> VideoEncoderBackend {
+    let config = VideoEncoderConfig {
+        codec,
+        max_fps,
+        target_bitrate_kbps,
+        color_matrix,
+        speed_preset,
+    };
+    VideoEncoderBackend::open(config.clone()).unwrap_or_else(|error| {
+        if codec != VideoCodec::Av1 {
+            warn!("{codec:?} encoder failed ({error}); falling back to motion-adaptive AV1");
+            let mut fallback = config;
+            fallback.codec = VideoCodec::Av1;
+            VideoEncoderBackend::open(fallback)
+        } else {
+            Err(error)
+        }
+        .expect("software AV1 encoder must initialize")
+    })
 }
