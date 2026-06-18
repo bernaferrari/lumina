@@ -256,7 +256,7 @@ fn even_dimension(value: u32) -> u32 {
 pub enum VideoEncoderBackend {
     Av1Software(Box<VideoEncoder>),
     #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
-    Av1VideoToolbox(crate::videotoolbox::VideoToolboxEncoder),
+    Av1VideoToolbox(Box<crate::videotoolbox::VideoToolboxEncoder>),
     #[cfg(feature = "vpx")]
     Vpx(crate::vpx::VpxEncoder),
 }
@@ -293,7 +293,7 @@ impl VideoEncoderBackend {
                 tracing::info!(
                     "host encoder: VideoToolbox AV1 path (rav1e fallback until VT session wired)"
                 );
-                return Ok(Self::Av1VideoToolbox(hw));
+                return Ok(Self::Av1VideoToolbox(Box::new(hw)));
             }
         }
         tracing::info!("host encoder: rav1e AV1 (motion-adaptive)");
