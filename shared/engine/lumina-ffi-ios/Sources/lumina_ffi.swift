@@ -2821,6 +2821,13 @@ public func webrtcStartControlPump(clipboardCallback: ClipboardCallback, fileCal
     )
 }
 }
+public func webrtcStartEncodedFramePump(callback: EncodedPacketCallback, metricsCallback: MetricsCallback) {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_webrtc_start_encoded_frame_pump(
+        FfiConverterCallbackInterfaceEncodedPacketCallback.lower(callback),
+        FfiConverterCallbackInterfaceMetricsCallback.lower(metricsCallback),$0
+    )
+}
+}
 public func webrtcStartFramePump(frameCallback: FrameCallback, metricsCallback: MetricsCallback) {try! rustCall() {
     uniffi_lumina_ffi_fn_func_webrtc_start_frame_pump(
         FfiConverterCallbackInterfaceFrameCallback.lower(frameCallback),
@@ -3019,6 +3026,9 @@ private var initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_webrtc_start_control_pump() != 23751) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_webrtc_start_encoded_frame_pump() != 31201) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_webrtc_start_frame_pump() != 62570) {

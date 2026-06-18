@@ -67,6 +67,14 @@ fn webrtc_start_frame_pump(
 
 #[cfg(not(feature = "webrtc"))]
 #[uniffi::export]
+fn webrtc_start_encoded_frame_pump(
+    _callback: Box<dyn EncodedPacketCallback>,
+    _metrics_callback: Box<dyn MetricsCallback>,
+) {
+}
+
+#[cfg(not(feature = "webrtc"))]
+#[uniffi::export]
 fn webrtc_start_control_pump(
     _clipboard_callback: Box<dyn ClipboardCallback>,
     _file_callback: Box<dyn FileTransferCallback>,
@@ -945,7 +953,7 @@ pub fn start_frame_pump(callback: Box<dyn FrameCallback>) {
 
     #[cfg(not(feature = "software-decode"))]
     {
-        let _ = (stream, callback, metrics_callback, latency_ms);
+        let _ = (stream, callback, metrics_callback, latency_ms, decryptor);
         tracing::warn!("start_frame_pump requires software-decode feature; use start_encoded_frame_pump");
         return;
     }

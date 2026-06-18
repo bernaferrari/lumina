@@ -38,6 +38,7 @@ kotlin {
                     val frameworkRoot = frameworkSearch.get().asFile.absolutePath
                     compilerOpts("-F$frameworkRoot")
                     compilerOpts("-I$frameworkRoot/LuminaFfi/LuminaFfi.framework/Headers")
+                    compilerOpts("-I${project.file("src/nativeInterop/cinterop").absolutePath}")
                 }
             }
         }

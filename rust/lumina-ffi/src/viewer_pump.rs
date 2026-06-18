@@ -1,12 +1,15 @@
-use std::sync::Arc;
-use std::time::Instant;
-
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::{decrypt_video_payload, Decryptor};
 
 #[cfg(feature = "software-decode")]
+use std::sync::Arc;
+#[cfg(feature = "software-decode")]
+use std::time::Instant;
+
+#[cfg(feature = "software-decode")]
 use lumina_decode::VideoDecoder;
 
+#[cfg(feature = "software-decode")]
 use crate::{FrameCallback, LuminaStreamMetrics, LuminaVideoFrame, MetricsCallback};
 
 pub(crate) fn maybe_decrypt_packet(packet: &mut VideoPacket, decryptor: &Decryptor) -> bool {

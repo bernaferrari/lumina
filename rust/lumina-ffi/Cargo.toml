@@ -11,12 +11,12 @@ name = "lumina_ffi"
 
 [features]
 default = ["software-decode", "webrtc"]
-software-decode = ["lumina-decode/dav1d"]
+software-decode = ["dep:lumina-decode", "lumina-decode/dav1d"]
 webrtc = ["lumina-transport/webrtc"]
 
 [dependencies]
 lumina-core = { path = "../lumina-core" }
-lumina-decode = { path = "../lumina-decode", default-features = false }
+lumina-decode = { path = "../lumina-decode", default-features = false, optional = true }
 lumina-transport = { path = "../lumina-transport" }
 lumina-crypto = { path = "../lumina-crypto" }
 lumina-discovery = { path = "../lumina-discovery" }

@@ -19,7 +19,9 @@ internal object IosPlatformRustBridge {
 
     fun mdnsDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> =
         IosFfiInterop.runResult("mdnsDiscoverHosts") { errorPtr ->
-            bridge.mdnsDiscoverHostsWithTimeoutMs(timeoutMs.toULong(), errorPtr)?.map(::toDiscoveredHost)
+            bridge.mdnsDiscoverHostsWithTimeoutMs(timeoutMs.toULong(), errorPtr)
+                ?.filterIsInstance<NSDictionary>()
+                ?.map(::toDiscoveredHost)
         }
 
     fun mdnsAdvertise(hostId: String, name: String, port: Int, platform: String) {
@@ -67,14 +69,14 @@ internal object IosPlatformRustBridge {
 
     fun vncPoll(onClipboard: (String) -> Unit): VideoFrame? =
         IosFfiInterop.runResult("vncPoll") { errorPtr ->
-            bridge.vncPollWithClipboardDelegate(
+            bridge.vncPollWithClipboardDelegateWithClipboardDelegate(
                 clipboardDelegate = object : NSObject(), LuminaVncClipboardDelegateProtocol {
                     override fun onClipboardWithText(text: String) {
                         onClipboard(text)
                     }
                 },
                 errorPtr,
-            )?.let(::toVideoFrame)
+            )?.let { toVideoFrame(it as NSDictionary) }
         }
 
     fun vncSendPointer(x: Int, y: Int, buttonMask: Int) {
@@ -108,7 +110,7 @@ internal object IosPlatformRustBridge {
     fun vncFileChannelIsOpen(): Boolean = bridge.vncFileChannelIsOpen()
 
     fun vncFileChannelSetIncomingDirectory(path: String) {
-        bridge.vncFileChannelSetIncomingDirectory(path)
+        bridge.vncFileChannelSetIncomingDirectoryWithPath(path)
     }
 
     fun vncFileChannelStartProgressPump(onProgress: (String, Long, Long) -> Unit) {

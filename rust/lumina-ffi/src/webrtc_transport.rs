@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use std::thread;
+use std::time::Instant;
 
 use lumina_core::control::{
     ControlMessage, MSG_AUDIO_FRAME, MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
@@ -14,10 +15,13 @@ use tokio::runtime::Runtime;
 #[cfg(feature = "software-decode")]
 use lumina_decode::VideoDecoder;
 
+use lumina_transport::latest::LatestSlot;
+
 use crate::viewer_pump;
 use crate::{
-    AudioCallback, ClipboardCallback, CollabCallback, FileTransferCallback, FrameCallback,
-    LuminaDisplay, LuminaFfiError, MetricsCallback,
+    AudioCallback, ClipboardCallback, CollabCallback, EncodedPacketCallback, FileTransferCallback,
+    FrameCallback, LuminaDisplay, LuminaEncodedPacket, LuminaFfiError, LuminaStreamMetrics,
+    MetricsCallback,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -209,6 +213,86 @@ pub fn webrtc_is_connected() -> bool {
 #[uniffi::export]
 pub fn webrtc_send_input(serialized: String) -> Result<(), LuminaFfiError> {
     send_control(ControlMessage::input(&serialized))
+}
+
+#[uniffi::export]
+pub fn webrtc_start_encoded_frame_pump(
+    callback: Box<dyn EncodedPacketCallback>,
+    metrics_callback: Box<dyn MetricsCallback>,
+) {
+    let (connection, runtime, decryptor) = {
+        let state = WEBRTC.lock();
+        (
+            state.connection.clone(),
+            state.runtime.clone(),
+            state.decryptor.clone(),
+        )
+    };
+    let Some(connection) = connection else { return };
+    let Some(runtime) = runtime else { return };
+    let callback: Arc<dyn EncodedPacketCallback> = Arc::from(callback);
+    let metrics_callback: Arc<dyn MetricsCallback> = Arc::from(metrics_callback);
+
+    let latest = Arc::new(LatestSlot::new());
+    let latest_reader = latest.clone();
+
+    thread::spawn(move || {
+        runtime.block_on(async move {
+            loop {
+                let encoded = match connection.recv_video().await {
+                    Ok(bytes) => bytes,
+                    Err(_) => break,
+                };
+                let mut packet = match lumina_core::protocol::VideoPacket::decode(&encoded) {
+                    Ok(packet) => packet,
+                    Err(_) => continue,
+                };
+                if let Some(decryptor) = decryptor.as_ref() {
+                    if !viewer_pump::maybe_decrypt_packet(&mut packet, decryptor) {
+                        continue;
+                    }
+                } else if packet.encrypted {
+                    continue;
+                }
+                latest.publish(packet);
+            }
+        });
+    });
+
+    thread::spawn(move || {
+        let started = Instant::now();
+        let mut frames = 0u64;
+        let mut bytes = 0u64;
+        let mut last_timestamp = 0u64;
+
+        loop {
+            let packet = latest_reader.wait_take();
+            if packet.timestamp_us <= last_timestamp {
+                continue;
+            }
+            last_timestamp = packet.timestamp_us;
+            bytes = bytes.saturating_add(u64::try_from(packet.payload.len()).unwrap_or(u64::MAX));
+            frames += 1;
+            callback.on_packet(LuminaEncodedPacket {
+                width: packet.width,
+                height: packet.height,
+                timestamp_us: packet.timestamp_us,
+                keyframe: packet.keyframe,
+                payload: packet.payload,
+            });
+
+            if frames.is_multiple_of(15) {
+                let elapsed_secs = started.elapsed().as_secs_f64().max(0.001);
+                metrics_callback.on_metrics(LuminaStreamMetrics {
+                    latency_ms: 0.0,
+                    fps: f64::from(frames as u32) / elapsed_secs,
+                    bitrate_kbps: (f64::from(bytes as u32) * 8.0) / elapsed_secs / 1000.0,
+                    packet_loss: 0.0,
+                    jitter_ms: 1.0,
+                });
+            }
+        }
+    });
 }
 
 #[uniffi::export]
