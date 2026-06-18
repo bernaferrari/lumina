@@ -291,6 +291,11 @@ async fn handle_client(
                 let mut guard = control.lock().await;
                 guard.send_message(&control_msg).await?;
             }
+            Message::Binary(data) => {
+                let control_msg = ControlMessage::decode(&data)?;
+                let mut guard = control.lock().await;
+                guard.send_message(&control_msg).await?;
+            }
             Message::Close(_) => break,
             _ => {}
         }

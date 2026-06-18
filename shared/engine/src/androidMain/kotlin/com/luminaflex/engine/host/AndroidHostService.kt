@@ -36,6 +36,7 @@ class AndroidHostService : Service(), KoinComponent {
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
     private var encoder: AndroidHardwareVideoEncoder? = null
+    private val hostAudioCapture = AndroidHostAudioCapture()
     private var captureThread: HandlerThread? = null
     private var captureHandler: Handler? = null
 
@@ -273,9 +274,16 @@ class AndroidHostService : Service(), KoinComponent {
             null,
             captureHandler,
         )
+
+        projection?.let { mediaProjection ->
+            hostAudioCapture.start(mediaProjection) { pcm ->
+                hostManager.sendHostAudio(pcm)
+            }
+        }
     }
 
     private fun stopStreaming() {
+        hostAudioCapture.stop()
         virtualDisplay?.release()
         virtualDisplay = null
         imageReader?.close()

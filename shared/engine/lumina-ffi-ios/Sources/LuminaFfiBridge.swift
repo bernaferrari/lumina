@@ -25,6 +25,10 @@ import Foundation
     func onAudioFrame(timestampUs: UInt64, sampleRate: UInt32, channels: UInt8, samples: Data)
 }
 
+@objc public protocol LuminaMicCaptureDelegate {
+    func onMicPcm(samples: Data)
+}
+
 @objc public protocol LuminaVncClipboardDelegate {
     func onClipboard(text: String)
 }
@@ -33,6 +37,8 @@ import Foundation
     @objc public static let shared = LuminaFfiBridge()
     private let decoder = LuminaVideoDecoder()
     private let pcmPlayer = LuminaPcmAudioPlayer()
+    private let micCapture = LuminaMicCapture()
+    private var micCaptureDelegate: LuminaMicCaptureDelegate?
     private var frameDelegate: LuminaFrameDelegate?
 
     @objc public func initializeWithSessionId(
@@ -232,6 +238,26 @@ import Foundation
 
     @objc public func sendAudioWithSamples(_ samples: Data) throws {
         try LuminaFfi.sendAudio(samples: samples)
+    }
+
+    @objc public func startLocalMicCapture(
+        sampleRate: UInt32,
+        channels: UInt8,
+        delegate: LuminaMicCaptureDelegate
+    ) {
+        micCaptureDelegate = delegate
+        micCapture.start(sampleRate: sampleRate, channels: channels) { [weak self] samples in
+            self?.micCaptureDelegate?.onMicPcm(samples: samples)
+        }
+    }
+
+    @objc public func stopLocalMicCapture() {
+        micCapture.stop()
+        micCaptureDelegate = nil
+    }
+
+    @objc public func hostSendAudioWithSamples(_ samples: Data) throws {
+        try LuminaFfi.hostSendAudio(samples: samples)
     }
 
     @objc public func startHost(bindAddr: String, certPath: String, fps: UInt32) throws {

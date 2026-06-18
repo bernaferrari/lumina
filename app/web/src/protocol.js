@@ -51,6 +51,7 @@ export function textInput(text) {
 }
 
 import {
+  MSG_AUDIO_FRAME,
   MSG_FILE_CHUNK,
   MSG_FILE_START,
   MSG_INPUT,
@@ -104,6 +105,25 @@ export function encodeControlFileStart(start) {
 export function encodeControlCollabCursor(cursor) {
   const payload = new TextEncoder().encode(JSON.stringify(cursor));
   return encodeControlMessage(MSG_COLLAB_CURSOR, payload);
+}
+
+/**
+ * Send a bidirectional audio frame (MSG_AUDIO_FRAME / 10).
+ * @param {{ timestamp_us?: number, sample_rate?: number, channels?: number, samples: Int16Array | Uint8Array }} frame
+ */
+export function encodeControlAudioFrame(frame) {
+  const samples = frame.samples instanceof Int16Array
+    ? new Uint8Array(frame.samples.buffer, frame.samples.byteOffset, frame.samples.byteLength)
+    : frame.samples;
+  const payload = new TextEncoder().encode(
+    JSON.stringify({
+      timestamp_us: frame.timestamp_us ?? 0,
+      sample_rate: frame.sample_rate ?? 48_000,
+      channels: frame.channels ?? 1,
+      samples: Array.from(samples),
+    }),
+  );
+  return encodeControlMessage(MSG_AUDIO_FRAME, payload);
 }
 
 /**

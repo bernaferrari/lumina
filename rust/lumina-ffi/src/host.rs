@@ -6,9 +6,10 @@ use std::sync::Arc;
 use std::thread;
 
 use lumina_core::control::{
-    ControlMessage, DisplayInfo, MSG_AUDIO_FRAME, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
-    MSG_CLIPBOARD, MSG_CURTAIN, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START,
-    MSG_INPUT, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY, MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO,
+    AudioFramePayload, ControlMessage, DisplayInfo, MSG_AUDIO_FRAME, MSG_COLLAB_CURSOR,
+    MSG_COLLAB_PARTICIPANT, MSG_CLIPBOARD, MSG_CURTAIN, MSG_DISPLAY_LIST, MSG_FILE_ACK,
+    MSG_FILE_CHUNK, MSG_FILE_START, MSG_INPUT, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY,
+    MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO,
 };
 use lumina_core::file_transfer::{
     finish_transfer, register_incoming_transfer, write_incoming_chunk,
@@ -105,17 +106,67 @@ impl HostEngineState {
 static HOST: std::sync::LazyLock<Mutex<HostEngineState>> =
     std::sync::LazyLock::new(|| Mutex::new(HostEngineState::default()));
 
+static HOST_AUDIO_TX: std::sync::LazyLock<
+    Mutex<Option<tokio::sync::mpsc::Sender<AudioFramePayload>>>,
+> = std::sync::LazyLock::new(|| Mutex::new(None));
+
+pub(crate) fn host_forward_input(json: String) {
+    if let Some(callback) = HOST_INPUT_CALLBACK.lock().clone() {
+        callback.on_input_json(json);
+    } else {
+        tracing::debug!("host input dropped (no injector registered)");
+    }
+}
+
+pub(crate) fn host_apply_curtain(enabled: bool) {
+    HOST.lock()
+        .curtain_enabled
+        .store(enabled, Ordering::SeqCst);
+    tracing::info!(
+        "host privacy curtain {}",
+        if enabled { "enabled" } else { "disabled" }
+    );
+}
+
+pub(crate) fn host_apply_stream_config(
+    max_width: u32,
+    max_height: u32,
+    bitrate_kbps: u32,
+    max_fps: u32,
+    color_space: &str,
+) {
+    HOST.lock().apply_stream_config(max_width, max_height, bitrate_kbps, max_fps);
+    tracing::info!(
+        "host stream config {max_width}x{max_height} {bitrate_kbps}kbps {max_fps}fps {color_space}"
+    );
+}
+
 async fn run_host_control_loop(
     mut stream: ControlStream,
     displays: Vec<DisplayInfo>,
 ) -> lumina_core::error::Result<()> {
+    let (audio_tx, mut audio_rx) = tokio::sync::mpsc::channel(8);
+    *HOST_AUDIO_TX.lock() = Some(audio_tx);
+
     stream
         .send_message(&ControlMessage::display_list(&displays))
         .await?;
 
     loop {
-        let message = stream.recv_message().await?;
-        match message.kind {
+        tokio::select! {
+            audio = audio_rx.recv() => {
+                match audio {
+                    Some(frame) => {
+                        stream
+                            .send_message(&ControlMessage::audio_frame(&frame))
+                            .await?;
+                    }
+                    None => return Ok(()),
+                }
+            }
+            message_result = stream.recv_message() => {
+                let message = message_result?;
+                match message.kind {
             MSG_LIST_DISPLAYS => {
                 stream
                     .send_message(&ControlMessage::display_list(&displays))
@@ -132,32 +183,17 @@ async fn run_host_control_loop(
                 }
             }
             MSG_STREAM_CONFIG => match message.parse_stream_config() {
-                Ok(config) => {
-                    HOST.lock().apply_stream_config(
-                        config.max_width,
-                        config.max_height,
-                        config.bitrate_kbps,
-                        config.max_fps,
-                    );
-                    tracing::info!(
-                        "mobile host stream config {}x{} {}kbps {}fps {}",
-                        config.max_width,
-                        config.max_height,
-                        config.bitrate_kbps,
-                        config.max_fps,
-                        config.color_space
-                    );
-                }
+                Ok(config) => host_apply_stream_config(
+                    config.max_width,
+                    config.max_height,
+                    config.bitrate_kbps,
+                    config.max_fps,
+                    &config.color_space,
+                ),
                 Err(error) => tracing::warn!("invalid stream config on mobile host: {error}"),
             },
             MSG_INPUT => match message.parse_input_json() {
-                Ok(json) => {
-                    if let Some(callback) = HOST_INPUT_CALLBACK.lock().clone() {
-                        callback.on_input_json(json);
-                    } else {
-                        tracing::debug!("mobile host input (no injector): dropped");
-                    }
-                }
+                Ok(json) => host_forward_input(json),
                 Err(error) => tracing::warn!("invalid input on mobile host: {error}"),
             },
             MSG_COLLAB_CURSOR => match message.parse_collab_cursor() {
@@ -177,15 +213,7 @@ async fn run_host_control_loop(
                 Err(error) => tracing::warn!("invalid collab participant on mobile host: {error}"),
             },
             MSG_CURTAIN => match message.parse_curtain() {
-                Ok(enabled) => {
-                    HOST.lock()
-                        .curtain_enabled
-                        .store(enabled, Ordering::SeqCst);
-                    tracing::info!(
-                        "mobile host privacy curtain {}",
-                        if enabled { "enabled" } else { "disabled" }
-                    );
-                }
+                Ok(enabled) => host_apply_curtain(enabled),
                 Err(error) => tracing::warn!("invalid curtain on mobile host: {error}"),
             },
             MSG_FILE_START => match message.parse_file_start() {
@@ -229,6 +257,8 @@ async fn run_host_control_loop(
             }
             MSG_FILE_ACK | MSG_DISPLAY_LIST => {}
             other => tracing::warn!("host ignoring control message {other}"),
+                }
+            }
         }
     }
 }
@@ -425,4 +455,34 @@ pub fn host_send_video_packet(packet: LuminaEncodedPacket) -> Result<(), LuminaF
     {
         Err(LuminaFfiError::NotInitialized)
     }
+}
+
+#[uniffi::export]
+pub fn host_send_audio(samples: Vec<u8>) -> Result<(), LuminaFfiError> {
+    if samples.is_empty() {
+        return Ok(());
+    }
+    let frame = AudioFramePayload {
+        timestamp_us: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_micros().min(u64::MAX as u128) as u64)
+            .unwrap_or(0),
+        sample_rate: 48_000,
+        channels: 1,
+        samples,
+    };
+
+    if let Some(tx) = HOST_AUDIO_TX.lock().clone() {
+        let _ = tx.try_send(frame.clone());
+        return Ok(());
+    }
+
+    #[cfg(feature = "webrtc")]
+    {
+        return crate::webrtc_transport::send_control(ControlMessage::audio_frame(&frame))
+            .map_err(|_| LuminaFfiError::Transport);
+    }
+
+    #[cfg(not(feature = "webrtc"))]
+    Ok(())
 }

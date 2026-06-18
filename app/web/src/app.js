@@ -15,6 +15,7 @@ import {
   encodeControlFileStart,
   encodeControlFileChunk,
   encodeControlCollabCursor,
+  encodeControlAudioFrame,
   FILE_CHUNK_SIZE,
 } from "./protocol.js";
 import { hostKeyCode, shouldCaptureKey } from "./keyboard.js";
@@ -45,6 +46,9 @@ const $ = (id) => document.getElementById(id);
 const remoteAudio = new RemoteAudioPlayer();
 let audioSupported = false;
 let audioEnabled = false;
+let micStream = null;
+let micContext = null;
+let micProcessor = null;
 
 function updateAudioUi() {
   if (!els.btnAudio) return;
@@ -55,9 +59,52 @@ function updateAudioUi() {
   els.btnAudio.textContent = audioEnabled ? "Audio · on" : "Audio";
 }
 
+function stopMicCapture() {
+  micProcessor?.disconnect();
+  micProcessor = null;
+  micStream?.getTracks().forEach((track) => track.stop());
+  micStream = null;
+  if (micContext) {
+    micContext.close().catch(() => {});
+    micContext = null;
+  }
+}
+
+async function startMicCapture() {
+  stopMicCapture();
+  if (!navigator.mediaDevices?.getUserMedia) return;
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    micContext = new AudioContext({ sampleRate: 48_000 });
+    const source = micContext.createMediaStreamSource(micStream);
+    micProcessor = micContext.createScriptProcessor(4096, 1, 1);
+    micProcessor.onaudioprocess = (event) => {
+      const input = event.inputBuffer.getChannelData(0);
+      const pcm = new Int16Array(input.length);
+      for (let i = 0; i < input.length; i += 1) {
+        const sample = Math.max(-1, Math.min(1, input[i]));
+        pcm[i] = sample < 0 ? sample * 32768 : sample * 32767;
+      }
+      sendControlFrame(
+        encodeControlAudioFrame({
+          timestamp_us: Math.round(performance.now() * 1000),
+          sample_rate: 48_000,
+          channels: 1,
+          samples: pcm,
+        }),
+      );
+    };
+    source.connect(micProcessor);
+    micProcessor.connect(micContext.destination);
+  } catch (error) {
+    console.warn("mic capture failed", error);
+  }
+}
+
 function resetAudioState() {
   audioEnabled = false;
   audioSupported = false;
+  stopMicCapture();
   remoteAudio.stop();
   updateAudioUi();
 }
@@ -195,6 +242,10 @@ function sendInput(payload) {
 function sendControlFrame(buffer) {
   if (state.transport === "relay" && state.webrtc) {
     return state.webrtc.sendControl(buffer);
+  }
+  if (state.socket && state.socket.readyState === WebSocket.OPEN) {
+    state.socket.send(buffer);
+    return true;
   }
   return false;
 }
@@ -452,8 +503,12 @@ function handleFileAck(ack) {
 }
 
 async function uploadSelectedFile(file) {
-  if (!file || state.transport !== "relay" || !state.webrtc) {
-    setStatus("File transfer requires a relay session", "error");
+  if (!file) return;
+  const canTransfer =
+    (state.transport === "relay" && state.webrtc) ||
+    (state.transport === "gateway" && state.socket?.readyState === WebSocket.OPEN);
+  if (!canTransfer) {
+    setStatus("Connect to a host before sending files", "error");
     return;
   }
 
@@ -488,7 +543,9 @@ async function uploadSelectedFile(file) {
 }
 
 function reportCollabCursor(clientX, clientY, active) {
-  if (!collabEnabled || state.transport !== "relay" || !state.webrtc) return;
+  if (!collabEnabled) return;
+  if (state.transport === "relay" && !state.webrtc) return;
+  if (state.transport === "gateway" && state.socket?.readyState !== WebSocket.OPEN) return;
   const mapped = stream.mapEventNormalized?.(clientX, clientY);
   if (!mapped) {
     if (!active) {
@@ -976,7 +1033,9 @@ function bindChrome() {
     els.btnAudio.textContent = audioEnabled ? "Audio · on" : "Audio";
     if (audioEnabled) {
       remoteAudio.start();
+      startMicCapture();
     } else {
+      stopMicCapture();
       remoteAudio.stop();
     }
   });
