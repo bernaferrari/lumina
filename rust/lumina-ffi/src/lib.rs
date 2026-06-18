@@ -10,6 +10,7 @@ use std::thread;
 use std::time::Duration;
 
 use lumina_core::capabilities::CapabilitySet;
+mod audio;
 mod discovery;
 mod file_channel;
 mod host;
@@ -1189,11 +1190,17 @@ pub fn start_control_pump(
                         if let (Some(callback), Ok(payload)) =
                             (audio.clone(), message.parse_audio_frame())
                         {
+                            let samples = audio::decode_audio_payload(
+                                payload.sample_rate,
+                                payload.channels,
+                                &payload.samples,
+                            )
+                            .unwrap_or(payload.samples);
                             callback.on_audio_frame(
                                 payload.timestamp_us,
                                 payload.sample_rate,
                                 payload.channels,
-                                payload.samples,
+                                samples,
                             );
                         }
                     }

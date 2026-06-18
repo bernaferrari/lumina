@@ -65,7 +65,7 @@ impl Default for CapabilitySet {
             file_transfer: true,
             clipboard_files: true,
             collaboration: false,
-            recording: false,
+            recording: true,
             printing: false,
             max_fps: 120,
             max_width: 3840,

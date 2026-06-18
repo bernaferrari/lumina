@@ -25,6 +25,7 @@ import {
 } from "./connect.js";
 import { connectToRelayDevice, listRelayDevices } from "./relay.js";
 import { LuminaWebRtcViewer } from "./webrtc.js";
+import { RemoteAudioPlayer } from "./audio.js";
 import {
   certDerFromBase64,
   decryptVideoPayload,
@@ -34,6 +35,10 @@ import {
 } from "./crypto.js";
 
 const $ = (id) => document.getElementById(id);
+
+const remoteAudio = new RemoteAudioPlayer();
+let audioEnabled = true;
+let remoteDisplays = [];
 
 const state = {
   socket: null,
@@ -172,6 +177,25 @@ function handleJsonMessage(data) {
         navigator.clipboard?.writeText(data.text).catch(() => {});
       }
       break;
+    case "audio_pcm":
+      if (audioEnabled && data.pcm_b64) {
+        remoteAudio.playPcmBase64(data.pcm_b64, data.sample_rate ?? 48_000, data.channels ?? 2);
+      }
+      break;
+    case "displays":
+      remoteDisplays = Array.isArray(data) ? data : [];
+      if (remoteDisplays.length > 1) {
+        setStatus(`Connected · ${remoteDisplays.length} displays`, "ok");
+      }
+      break;
+    case "collab_cursor":
+      break;
+    case "collab_participant":
+      break;
+    case "file_start":
+    case "file_chunk":
+    case "file_ack":
+      break;
     default:
       break;
   }
@@ -285,6 +309,7 @@ function teardownTransports() {
   state.webrtc = null;
   latestVideoSlot.clear();
   decoder.close();
+  remoteAudio.stop();
 }
 
 async function connect(wsUrl, hostLabel) {

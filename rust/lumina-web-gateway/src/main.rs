@@ -7,7 +7,11 @@ use std::time::{Duration, Instant};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use clap::Parser;
 use futures_util::{SinkExt, StreamExt};
-use lumina_core::control::{ClipboardPayload, ControlMessage, MSG_CLIPBOARD};
+use lumina_core::control::{
+    ClipboardPayload, ControlMessage, MSG_AUDIO_FRAME, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
+    MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START,
+};
+use lumina_encode::{pcm_i16_to_le_bytes, AudioDecoder};
 use lumina_crypto::session_key_from_cert;
 use lumina_transport::latest::LatestSlot;
 use lumina_transport::quic::{QuicClient, QuicConfig};
@@ -158,6 +162,7 @@ async fn handle_client(
 
     let control_sink = Arc::clone(&sink);
     let control_recv = Arc::clone(&control);
+    let audio_decoder = Arc::new(parking_lot::Mutex::new(None::<AudioDecoder>));
     let control_task = tokio::spawn(async move {
         loop {
             let message = {
@@ -170,17 +175,87 @@ async fn handle_client(
                     }
                 }
             };
-            if message.kind == MSG_CLIPBOARD {
-                if let Ok(payload) = serde_json::from_slice::<ClipboardPayload>(&message.payload) {
-                    let _ = send_json(
-                        &control_sink,
-                        GatewayEvent {
-                            event_type: "clipboard",
-                            data: serde_json::json!({ "text": payload.text }),
-                        },
-                    )
-                    .await;
-                }
+            let event = match message.kind {
+                MSG_CLIPBOARD => serde_json::from_slice::<ClipboardPayload>(&message.payload)
+                    .ok()
+                    .map(|payload| ("clipboard", serde_json::json!({ "text": payload.text }))),
+                MSG_DISPLAY_LIST => message
+                    .parse_display_list()
+                    .ok()
+                    .map(|displays| ("displays", serde_json::to_value(displays).unwrap_or_default())),
+                MSG_COLLAB_CURSOR => message
+                    .parse_collab_cursor()
+                    .ok()
+                    .map(|cursor| ("collab_cursor", serde_json::to_value(cursor).unwrap_or_default())),
+                MSG_COLLAB_PARTICIPANT => message
+                    .parse_collab_participant()
+                    .ok()
+                    .map(|participant| {
+                        (
+                            "collab_participant",
+                            serde_json::to_value(participant).unwrap_or_default(),
+                        )
+                    }),
+                MSG_FILE_START => message
+                    .parse_file_start()
+                    .ok()
+                    .map(|start| ("file_start", serde_json::to_value(start).unwrap_or_default())),
+                MSG_FILE_CHUNK => message
+                    .parse_file_chunk()
+                    .ok()
+                    .map(|(transfer_id, offset, eof, data)| {
+                        (
+                            "file_chunk",
+                            serde_json::json!({
+                                "transfer_id": transfer_id,
+                                "offset": offset,
+                                "eof": eof,
+                                "data_b64": STANDARD.encode(data),
+                            }),
+                        )
+                    }),
+                MSG_FILE_ACK => message
+                    .parse_file_ack()
+                    .ok()
+                    .map(|ack| ("file_ack", serde_json::to_value(ack).unwrap_or_default())),
+                MSG_AUDIO_FRAME => message.parse_audio_frame().ok().and_then(|payload| {
+                    let mut guard = audio_decoder.lock();
+                    let needs_new = guard
+                        .as_ref()
+                        .map(|decoder| {
+                            decoder.sample_rate() != payload.sample_rate
+                                || decoder.channels() != payload.channels
+                        })
+                        .unwrap_or(true);
+                    if needs_new {
+                        *guard = AudioDecoder::new(payload.sample_rate, payload.channels).ok();
+                    }
+                    let decoder = guard.as_mut()?;
+                    let pcm = decoder.decode(&payload.samples).ok()?;
+                    if pcm.is_empty() {
+                        return None;
+                    }
+                    Some((
+                        "audio_pcm",
+                        serde_json::json!({
+                            "timestamp_us": payload.timestamp_us,
+                            "sample_rate": payload.sample_rate,
+                            "channels": payload.channels,
+                            "pcm_b64": STANDARD.encode(pcm_i16_to_le_bytes(&pcm)),
+                        }),
+                    ))
+                }),
+                _ => None,
+            };
+            if let Some((event_type, data)) = event {
+                let _ = send_json(
+                    &control_sink,
+                    GatewayEvent {
+                        event_type,
+                        data,
+                    },
+                )
+                .await;
             }
         }
     });

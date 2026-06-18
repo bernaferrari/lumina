@@ -19,7 +19,9 @@ use crate::input_injection;
 use crate::power_action::{self, DisconnectPowerAction};
 use crate::stream_runtime::StreamRuntimeConfig;
 use lumina_core::error::Result;
+use lumina_encode::EncodedAudioFrame;
 use lumina_transport::quic::ControlStream;
+use tokio::sync::broadcast;
 use tokio::time;
 use tracing::{info, warn};
 
@@ -33,6 +35,7 @@ pub async fn run_control_loop(
     display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
     on_disconnect: DisconnectPowerAction,
+    mut audio_rx: broadcast::Receiver<EncodedAudioFrame>,
 ) -> Result<()> {
     if let Ok(displays) = list_displays() {
         stream
@@ -50,6 +53,26 @@ pub async fn run_control_loop(
 
     loop {
         tokio::select! {
+            audio_result = audio_rx.recv() => {
+                match audio_result {
+                    Ok(frame) => {
+                        let message = ControlMessage::audio_frame(
+                            &lumina_core::control::AudioFramePayload {
+                                timestamp_us: frame.timestamp_us,
+                                sample_rate: frame.sample_rate,
+                                channels: frame.channels,
+                                samples: frame.data,
+                            },
+                        );
+                        if let Err(error) = stream.send_message(&message).await {
+                            warn!("failed to send host audio frame: {error}");
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
             message_result = stream.recv_message() => {
                 let message = match message_result {
                     Ok(message) => message,

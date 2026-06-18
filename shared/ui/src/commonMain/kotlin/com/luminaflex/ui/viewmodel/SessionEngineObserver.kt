@@ -3,6 +3,7 @@ package com.luminaflex.ui.viewmodel
 import com.luminaflex.domain.model.AdaptiveStreamTuner
 import com.luminaflex.domain.model.StreamMetrics
 import com.luminaflex.domain.model.ViewportPreset
+import com.luminaflex.engine.protocol.AudioFrame
 import com.luminaflex.engine.protocol.ClipboardPayload
 import com.luminaflex.engine.protocol.CollaboratorCursor
 import com.luminaflex.engine.protocol.FileTransferProgress
@@ -27,6 +28,7 @@ internal class SessionEngineObserver(
     private val onFileTransfer: suspend (String?, FileTransferProgress?) -> Unit,
     private val onCollabCursor: suspend (CollaboratorCursor) -> Unit,
     private val onClipboardSyncActive: suspend (Boolean) -> Unit,
+    private val onRemoteAudio: suspend (AudioFrame) -> Unit,
 ) {
     private var clipboardSyncJob: Job? = null
     private var lastLocalClipboardSent: String? = null
@@ -89,6 +91,11 @@ internal class SessionEngineObserver(
         scope.launch {
             protocolEngine.observeCollaboratorCursors().collectLatest { cursor ->
                 onCollabCursor(cursor)
+            }
+        }
+        scope.launch {
+            protocolEngine.observeRemoteAudio().collectLatest { frame ->
+                onRemoteAudio(frame)
             }
         }
         scope.launch {

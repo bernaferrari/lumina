@@ -11,7 +11,7 @@ pub mod vpx;
 #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
 pub mod videotoolbox;
 
-pub use audio::{AudioEncoder, EncodedAudioFrame};
+pub use audio::{pcm_i16_to_le_bytes, AudioDecoder, AudioEncoder, EncodedAudioFrame};
 pub use diff::FrameDiff;
 pub use fast_av1::FastAv1Tuning;
 pub use motion::{compute_motion_diff, MotionMetrics};

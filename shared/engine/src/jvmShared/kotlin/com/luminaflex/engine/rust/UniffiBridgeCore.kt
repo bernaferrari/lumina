@@ -170,6 +170,9 @@ internal object UniffiBridgeCore {
     fun startHost(bindAddr: String, certPath: String, fps: Int) =
         ffiJvmCall { uniffi.lumina_ffi.startHost(bindAddr, certPath, fps.toUInt()) }
 
+    fun setHostInputCallback(callback: uniffi.lumina_ffi.HostInputCallback) =
+        ffiJvmCall { uniffi.lumina_ffi.setHostInputCallback(callback) }
+
     fun stopHost() = ffiJvmCall { uniffi.lumina_ffi.stopHost() }
 
     fun hostIsViewerConnected(): Boolean = uniffi.lumina_ffi.hostIsViewerConnected()
