@@ -299,6 +299,23 @@ fun HomeScreen(
                                 )
                             }
                         } else {
+                            if (state.savedHosts.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = "My computers",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                                    )
+                                }
+                                items(state.savedHosts, key = { "saved-${it.id}" }) { host ->
+                                    HostPreviewItem(
+                                        host = host.copy(online = false),
+                                        previewStore = previewStore,
+                                        onConnect = { viewModel.connectToHost(host.id) },
+                                    )
+                                }
+                            }
                             item {
                                 Text(
                                     text = "Nearby",

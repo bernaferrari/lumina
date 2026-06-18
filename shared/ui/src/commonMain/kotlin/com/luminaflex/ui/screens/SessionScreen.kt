@@ -80,6 +80,7 @@ import com.luminaflex.ui.components.LuminaPathChip
 import com.luminaflex.ui.components.LuminaRemoteFinderSheet
 import com.luminaflex.ui.components.LuminaRemoteKeyboardSheet
 import com.luminaflex.ui.components.LuminaSessionFloatingToolbar
+import com.luminaflex.ui.components.LuminaDisplayPickerSheet
 import com.luminaflex.ui.components.LuminaViewportPresetBar
 import com.luminaflex.ui.platform.ObserveSessionPictureInPicture
 import com.luminaflex.ui.platform.FILE_PICKER_UNAVAILABLE
@@ -207,6 +208,14 @@ fun SessionScreen(
         onOpenPath = { viewModel.openRemoteFinderPath(it) },
         onDownloadFile = { viewModel.downloadRemoteFinderFile(it) },
         onUploadHere = pickFileForFinder,
+    )
+
+    LuminaDisplayPickerSheet(
+        visible = state.displayPickerVisible,
+        displays = state.displays,
+        selectedIndex = state.selectedDisplayIndex,
+        onDismiss = { viewModel.dismissDisplayPicker() },
+        onSelect = { viewModel.selectDisplay(it) },
     )
 
     LaunchedEffect(hostId) {

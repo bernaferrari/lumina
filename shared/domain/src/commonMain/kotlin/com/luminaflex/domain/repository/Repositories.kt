@@ -21,6 +21,7 @@ interface HostRepository {
     suspend fun upsertHost(host: RemoteHost)
     suspend fun removeHost(id: String)
     suspend fun discoverLocalHosts(): List<RemoteHost>
+    suspend fun publishDiscovered(hosts: List<RemoteHost>)
 }
 
 interface SessionRepository {

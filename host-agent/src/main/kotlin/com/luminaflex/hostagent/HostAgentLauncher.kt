@@ -26,6 +26,7 @@ object HostAgentLauncher {
         /** rav1e 0 = best quality, 10 = fastest (default for remote desktop). */
         val speedPreset: Int = 10,
         val onDisconnect: HostPowerAction = HostPowerAction.LOCK,
+        val certOut: String? = null,
     ) {
         companion object {
             fun fromStreaming(settings: StreamingSettings): Config {
@@ -78,6 +79,10 @@ object HostAgentLauncher {
         add(config.speedPreset.coerceIn(0, 10).toString())
         add("--on-disconnect")
         add(config.onDisconnect.toCliFlag())
+        config.certOut?.let { path ->
+            add("--cert-out")
+            add(path)
+        }
         config.relayUrl?.let { url ->
             add("--relay")
             add(url)

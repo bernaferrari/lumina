@@ -29,6 +29,7 @@ object DesktopHostLauncher : KoinComponent {
             relayDeviceId = appConfig.connectivity.relayDeviceId,
             relayDeviceToken = appConfig.connectivity.relayDeviceToken,
             onDisconnect = appConfig.security.onDisconnectAction,
+            certOut = defaultHostCertPath().absolutePath,
         )
         val process = HostAgentLauncher.start(config).start()
         hostProcess = process

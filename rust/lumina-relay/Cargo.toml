@@ -1,0 +1,23 @@
+[package]
+name = "lumina-relay"
+description = "Production LuminaFlex relay (HTTP signaling + device registry)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lumina-relay"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8", features = ["json"] }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+tower-http = { version = "0.6", features = ["fs", "cors"] }
+uuid = { version = "1.16", features = ["v4"] }
+parking_lot = "0.12"
+anyhow = { workspace = true }
+rand = { workspace = true }
