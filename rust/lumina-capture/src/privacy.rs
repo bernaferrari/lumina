@@ -12,5 +12,7 @@ pub fn black_frame(template: &CapturedFrame) -> CapturedFrame {
         timestamp_us: template.timestamp_us,
         data: vec![0u8; byte_len],
         format: PixelFormat::Rgba,
+        #[cfg(all(feature = "sck", target_os = "macos"))]
+        pixel_buffer: None,
     }
 }

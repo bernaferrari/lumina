@@ -9,6 +9,7 @@ license.workspace = true
 default = ["rav1e-encode", "vpx"]
 rav1e-encode = []
 videotoolbox = []
+sck = ["lumina-capture/sck"]
 vpx = ["dep:env-libvpx-sys"]
 
 [build-dependencies]

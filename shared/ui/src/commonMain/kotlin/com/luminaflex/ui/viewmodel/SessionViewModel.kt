@@ -86,6 +86,10 @@ data class SessionUiState(
     val watchOnlyMode: Boolean = false,
     /** Bilinear filtering when scaling the stream to the viewer window. */
     val smoothScaling: Boolean = true,
+    /** Pinch-zoom scale for tablet viewport (1 = fit). */
+    val viewportZoom: Float = 1f,
+    val viewportPanX: Float = 0f,
+    val viewportPanY: Float = 0f,
     val pendingCertTrust: PendingCertTrust? = null,
 )
 
@@ -818,6 +822,42 @@ class SessionViewModel(
     fun sendAbsoluteDragEnd() = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         engine?.sendInputEvent(InputEvent.MouseButton(button = 0, pressed = false))
+    }
+
+    fun sendRightClick(normalizedX: Float, normalizedY: Float) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        val frame = state.latestFrame ?: return@intent
+        val x = (normalizedX * frame.width).toInt().coerceIn(0, frame.width - 1)
+        val y = (normalizedY * frame.height).toInt().coerceIn(0, frame.height - 1)
+        engine?.sendInputEvent(InputEvent.MouseMove(x, y))
+        engine?.sendInputEvent(InputEvent.MouseButton(button = 1, pressed = true))
+        engine?.sendInputEvent(InputEvent.MouseButton(button = 1, pressed = false))
+    }
+
+    fun sendMouseScroll(deltaX: Int, deltaY: Int) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        if (deltaX == 0 && deltaY == 0) return@intent
+        engine?.sendInputEvent(InputEvent.MouseScroll(deltaX, deltaY))
+    }
+
+    fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) = intent {
+        reduce {
+            state.copy(
+                viewportZoom = zoom.coerceIn(1f, 4f),
+                viewportPanX = panX,
+                viewportPanY = panY,
+            )
+        }
+    }
+
+    fun resetViewportTransform() = intent {
+        reduce {
+            state.copy(
+                viewportZoom = 1f,
+                viewportPanX = 0f,
+                viewportPanY = 0f,
+            )
+        }
     }
 
     fun showDisplayPicker() = intent {

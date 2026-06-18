@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +90,9 @@ import com.luminaflex.ui.platform.TrackInteractionSurface
 import com.luminaflex.ui.platform.FILE_STAGING_FAILED
 import com.luminaflex.ui.platform.luminaSafeDrawingPadding
 import com.luminaflex.ui.platform.prefersOnScreenKeyboard
+import com.luminaflex.ui.platform.supportsTabletViewportGestures
+import com.luminaflex.ui.platform.usesGpuVideoSurface
+import com.luminaflex.ui.render.GpuVideoSurface
 import com.luminaflex.ui.platform.rememberFilePickerLauncher
 import com.luminaflex.ui.platform.rememberSessionWindowHost
 import com.luminaflex.ui.render.toImageBitmap
@@ -272,6 +277,9 @@ fun SessionScreen(
                     frame = state.latestFrame,
                     viewportPreset = state.viewportPreset,
                     smoothScaling = state.smoothScaling,
+                    viewportZoom = state.viewportZoom,
+                    viewportPanX = state.viewportPanX,
+                    viewportPanY = state.viewportPanY,
                     collaboratorCursors = state.collaboratorCursors.values.toList(),
                     connectionStatus = state.connectionStatus,
                     remoteInputEnabled = remoteInputEnabled,
@@ -288,6 +296,11 @@ fun SessionScreen(
                     onTrackpadTap = { viewModel.sendTrackpadTap() },
                     onTrackpadDrag = { dx, dy, w, h ->
                         viewModel.sendTrackpadDrag(dx, dy, w, h)
+                    },
+                    onRightClick = { x, y -> viewModel.sendRightClick(x, y) },
+                    onMouseScroll = { dx, dy -> viewModel.sendMouseScroll(dx, dy) },
+                    onViewportTransform = { zoom, panX, panY ->
+                        viewModel.updateViewportTransform(zoom, panX, panY)
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -558,6 +571,9 @@ private fun RemoteDesktopCanvas(
     frame: VideoFrame?,
     viewportPreset: ViewportPreset,
     smoothScaling: Boolean = true,
+    viewportZoom: Float = 1f,
+    viewportPanX: Float = 0f,
+    viewportPanY: Float = 0f,
     collaboratorCursors: List<CollaboratorCursor> = emptyList(),
     connectionStatus: ConnectionStatus,
     remoteInputEnabled: Boolean = false,
@@ -572,19 +588,33 @@ private fun RemoteDesktopCanvas(
     onAbsoluteDragEnd: () -> Unit = {},
     onTrackpadTap: () -> Unit = {},
     onTrackpadDrag: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
+    onRightClick: (Float, Float) -> Unit = { _, _ -> },
+    onMouseScroll: (Int, Int) -> Unit = { _, _ -> },
+    onViewportTransform: (Float, Float, Float) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
-    val imageBitmap = remember(frame?.timestampUs, frame?.width, frame?.height) {
-        frame?.toImageBitmap()
+    val imageBitmap = remember(frame?.timestampUs) {
+        frame?.takeUnless { usesGpuVideoSurface && it.data.isEmpty() }?.toImageBitmap()
     }
+    val gpuSurfaceFrame = frame != null && usesGpuVideoSurface && frame.data.isEmpty()
     val phoneFrame = !viewportPreset.isFull
     val tokens = LocalLuminaExpressiveTokens.current
+    val transformModifier = if (supportsTabletViewportGestures && viewportZoom > 1f) {
+        Modifier.graphicsLayer {
+            scaleX = viewportZoom
+            scaleY = viewportZoom
+            translationX = viewportPanX
+            translationY = viewportPanY
+        }
+    } else {
+        Modifier
+    }
 
     Box(
         modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerLowest),
         contentAlignment = Alignment.Center,
     ) {
-        if (imageBitmap != null && frame != null) {
+        if ((imageBitmap != null || gpuSurfaceFrame) && frame != null) {
             val streamModifier = if (phoneFrame) {
                 Modifier
                     .width(viewportPreset.widthDp.dp)
@@ -604,11 +634,16 @@ private fun RemoteDesktopCanvas(
                     shadowElevation = 12.dp,
                     tonalElevation = 2.dp,
                 ) {
-                    VideoFrameCanvas(
-                        bitmap = imageBitmap,
+                    SessionVideoLayer(
+                        frame = frame,
+                        imageBitmap = imageBitmap,
+                        gpuSurface = gpuSurfaceFrame,
                         frameWidth = frame.width,
                         frameHeight = frame.height,
                         smoothScaling = smoothScaling,
+                        viewportZoom = viewportZoom,
+                        viewportPanX = viewportPanX,
+                        viewportPanY = viewportPanY,
                         collaboratorCursors = collaboratorCursors,
                         remoteInputEnabled = remoteInputEnabled,
                         pointerMode = pointerMode,
@@ -624,15 +659,23 @@ private fun RemoteDesktopCanvas(
                         onAbsoluteDragEnd = onAbsoluteDragEnd,
                         onTrackpadTap = onTrackpadTap,
                         onTrackpadDrag = onTrackpadDrag,
-                        modifier = Modifier.fillMaxSize(),
+                        onRightClick = onRightClick,
+                        onMouseScroll = onMouseScroll,
+                        onViewportTransform = onViewportTransform,
+                        modifier = Modifier.fillMaxSize().then(transformModifier),
                     )
                 }
             } else {
-                VideoFrameCanvas(
-                    bitmap = imageBitmap,
+                SessionVideoLayer(
+                    frame = frame,
+                    imageBitmap = imageBitmap,
+                    gpuSurface = gpuSurfaceFrame,
                     frameWidth = frame.width,
                     frameHeight = frame.height,
                     smoothScaling = smoothScaling,
+                    viewportZoom = viewportZoom,
+                    viewportPanX = viewportPanX,
+                    viewportPanY = viewportPanY,
                     collaboratorCursors = collaboratorCursors,
                     remoteInputEnabled = remoteInputEnabled,
                     pointerMode = pointerMode,
@@ -648,7 +691,10 @@ private fun RemoteDesktopCanvas(
                     onAbsoluteDragEnd = onAbsoluteDragEnd,
                     onTrackpadTap = onTrackpadTap,
                     onTrackpadDrag = onTrackpadDrag,
-                    modifier = streamModifier,
+                    onRightClick = onRightClick,
+                    onMouseScroll = onMouseScroll,
+                    onViewportTransform = onViewportTransform,
+                    modifier = streamModifier.then(transformModifier),
                 )
             }
         } else {
@@ -677,11 +723,115 @@ private fun RemoteDesktopCanvas(
 }
 
 @Composable
+private fun SessionVideoLayer(
+    frame: VideoFrame,
+    imageBitmap: ImageBitmap?,
+    gpuSurface: Boolean,
+    frameWidth: Int,
+    frameHeight: Int,
+    smoothScaling: Boolean,
+    viewportZoom: Float,
+    viewportPanX: Float,
+    viewportPanY: Float,
+    collaboratorCursors: List<CollaboratorCursor>,
+    remoteInputEnabled: Boolean,
+    pointerMode: RemotePointerMode,
+    trackpadCursorX: Float,
+    trackpadCursorY: Float,
+    collaborationPointerEnabled: Boolean,
+    cursorColor: androidx.compose.ui.graphics.Color,
+    trackpadCursorColor: androidx.compose.ui.graphics.Color,
+    onPointerMove: (Float, Float, Boolean) -> Unit,
+    onAbsoluteTap: (Float, Float) -> Unit,
+    onAbsoluteMove: (Float, Float) -> Unit,
+    onAbsoluteDragStart: (Float, Float) -> Unit,
+    onAbsoluteDragEnd: () -> Unit,
+    onTrackpadTap: () -> Unit,
+    onTrackpadDrag: (Float, Float, Float, Float) -> Unit,
+    onRightClick: (Float, Float) -> Unit,
+    onMouseScroll: (Int, Int) -> Unit,
+    onViewportTransform: (Float, Float, Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier) {
+        if (gpuSurface) {
+            GpuVideoSurface(
+                width = frame.width,
+                height = frame.height,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (imageBitmap != null) {
+            VideoFrameCanvas(
+                bitmap = imageBitmap,
+                frameWidth = frameWidth,
+                frameHeight = frameHeight,
+                smoothScaling = smoothScaling,
+                viewportZoom = viewportZoom,
+                viewportPanX = viewportPanX,
+                viewportPanY = viewportPanY,
+                collaboratorCursors = collaboratorCursors,
+                remoteInputEnabled = remoteInputEnabled,
+                pointerMode = pointerMode,
+                trackpadCursorX = trackpadCursorX,
+                trackpadCursorY = trackpadCursorY,
+                collaborationPointerEnabled = collaborationPointerEnabled,
+                cursorColor = cursorColor,
+                trackpadCursorColor = trackpadCursorColor,
+                onPointerMove = onPointerMove,
+                onAbsoluteTap = onAbsoluteTap,
+                onAbsoluteMove = onAbsoluteMove,
+                onAbsoluteDragStart = onAbsoluteDragStart,
+                onAbsoluteDragEnd = onAbsoluteDragEnd,
+                onTrackpadTap = onTrackpadTap,
+                onTrackpadDrag = onTrackpadDrag,
+                onRightClick = onRightClick,
+                onMouseScroll = onMouseScroll,
+                onViewportTransform = onViewportTransform,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (gpuSurface) {
+            VideoFrameCanvas(
+                bitmap = null,
+                frameWidth = frameWidth,
+                frameHeight = frameHeight,
+                smoothScaling = smoothScaling,
+                viewportZoom = viewportZoom,
+                viewportPanX = viewportPanX,
+                viewportPanY = viewportPanY,
+                collaboratorCursors = collaboratorCursors,
+                remoteInputEnabled = remoteInputEnabled,
+                pointerMode = pointerMode,
+                trackpadCursorX = trackpadCursorX,
+                trackpadCursorY = trackpadCursorY,
+                collaborationPointerEnabled = collaborationPointerEnabled,
+                cursorColor = cursorColor,
+                trackpadCursorColor = trackpadCursorColor,
+                onPointerMove = onPointerMove,
+                onAbsoluteTap = onAbsoluteTap,
+                onAbsoluteMove = onAbsoluteMove,
+                onAbsoluteDragStart = onAbsoluteDragStart,
+                onAbsoluteDragEnd = onAbsoluteDragEnd,
+                onTrackpadTap = onTrackpadTap,
+                onTrackpadDrag = onTrackpadDrag,
+                onRightClick = onRightClick,
+                onMouseScroll = onMouseScroll,
+                onViewportTransform = onViewportTransform,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
 private fun VideoFrameCanvas(
-    bitmap: ImageBitmap,
+    bitmap: ImageBitmap?,
     frameWidth: Int,
     frameHeight: Int,
     smoothScaling: Boolean = true,
+    viewportZoom: Float = 1f,
+    viewportPanX: Float = 0f,
+    viewportPanY: Float = 0f,
     collaboratorCursors: List<CollaboratorCursor> = emptyList(),
     remoteInputEnabled: Boolean,
     pointerMode: RemotePointerMode,
@@ -697,10 +847,43 @@ private fun VideoFrameCanvas(
     onAbsoluteDragEnd: () -> Unit = {},
     onTrackpadTap: () -> Unit = {},
     onTrackpadDrag: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
+    onRightClick: (Float, Float) -> Unit = { _, _ -> },
+    onMouseScroll: (Int, Int) -> Unit = { _, _ -> },
+    onViewportTransform: (Float, Float, Float) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
+    var zoomState by remember { mutableStateOf(viewportZoom) }
+    var panXState by remember { mutableStateOf(viewportPanX) }
+    var panYState by remember { mutableStateOf(viewportPanY) }
+    LaunchedEffect(viewportZoom, viewportPanX, viewportPanY) {
+        zoomState = viewportZoom
+        panXState = viewportPanX
+        panYState = viewportPanY
+    }
+
     Canvas(
-        modifier = modifier.pointerInput(
+        modifier = modifier
+            .pointerInput(
+                frameWidth,
+                frameHeight,
+                remoteInputEnabled,
+                collaborationPointerEnabled,
+                pointerMode,
+                supportsTabletViewportGestures,
+            ) {
+                if (supportsTabletViewportGestures && remoteInputEnabled) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val nextZoom = (zoomState * zoom).coerceIn(1f, 4f)
+                        val nextPanX = if (nextZoom > 1f) panXState + pan.x else 0f
+                        val nextPanY = if (nextZoom > 1f) panYState + pan.y else 0f
+                        zoomState = nextZoom
+                        panXState = nextPanX
+                        panYState = nextPanY
+                        onViewportTransform(nextZoom, nextPanX, nextPanY)
+                    }
+                }
+            }
+            .pointerInput(
             frameWidth,
             frameHeight,
             remoteInputEnabled,
@@ -715,7 +898,12 @@ private fun VideoFrameCanvas(
 
             when {
                 remoteInputEnabled && pointerMode == RemotePointerMode.ABSOLUTE -> {
-                    detectTapGestures { offset ->
+                    detectTapGestures(
+                        onLongPress = { offset ->
+                            val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
+                            onRightClick(x, y)
+                        },
+                    ) { offset ->
                         val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
                         onAbsoluteTap(x, y)
                     }
@@ -745,6 +933,10 @@ private fun VideoFrameCanvas(
                 }
                 remoteInputEnabled && pointerMode == RemotePointerMode.TRACKPAD -> {
                     detectTapGestures(
+                        onLongPress = { offset ->
+                            val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
+                            onRightClick(x, y)
+                        },
                         onTap = { onTrackpadTap() },
                     )
                     detectDragGestures(
@@ -754,7 +946,15 @@ private fun VideoFrameCanvas(
                         },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            onTrackpadDrag(dragAmount.x, dragAmount.y, canvasWidth, canvasHeight)
+                            if (supportsTabletViewportGestures) {
+                                val scrollY = (-dragAmount.y / 4f).roundToInt()
+                                val scrollX = (dragAmount.x / 4f).roundToInt()
+                                if (scrollX != 0 || scrollY != 0) {
+                                    onMouseScroll(scrollX, scrollY)
+                                }
+                            } else {
+                                onTrackpadDrag(dragAmount.x, dragAmount.y, canvasWidth, canvasHeight)
+                            }
                             if (collaborationPointerEnabled) {
                                 val (x, y) = mapToFrame(
                                     change.position.x,
@@ -799,12 +999,14 @@ private fun VideoFrameCanvas(
         val drawHeight = frameHeight * scale
         val offsetX = (size.width - drawWidth) / 2f
         val offsetY = (size.height - drawHeight) / 2f
-        drawImage(
-            image = bitmap,
-            dstOffset = IntOffset(offsetX.roundToInt(), offsetY.roundToInt()),
-            dstSize = IntSize(drawWidth.roundToInt(), drawHeight.roundToInt()),
-            filterQuality = if (smoothScaling) FilterQuality.High else FilterQuality.None,
-        )
+        bitmap?.let { image ->
+            drawImage(
+                image = image,
+                dstOffset = IntOffset(offsetX.roundToInt(), offsetY.roundToInt()),
+                dstSize = IntSize(drawWidth.roundToInt(), drawHeight.roundToInt()),
+                filterQuality = if (smoothScaling) FilterQuality.High else FilterQuality.None,
+            )
+        }
         if (remoteInputEnabled && pointerMode == RemotePointerMode.TRACKPAD) {
             val cx = offsetX + trackpadCursorX * drawWidth
             val cy = offsetY + trackpadCursorY * drawHeight

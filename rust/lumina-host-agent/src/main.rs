@@ -364,9 +364,13 @@ fn run_capture_encode_loop(
             );
         }
 
-        let Ok(raw_frame) = capture.capture_frame() else {
+        let Ok(mut raw_frame) = capture.capture_frame() else {
             continue;
         };
+        raw_frame.ensure_cpu_pixels();
+        if let Some(ref mut prev) = previous {
+            prev.ensure_cpu_pixels();
+        }
         let Ok(mut frame) = downscale_for_encode(raw_frame, active_max_width, active_max_height) else {
             continue;
         };

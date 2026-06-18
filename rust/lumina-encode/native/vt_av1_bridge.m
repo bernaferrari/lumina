@@ -197,18 +197,17 @@ static CVPixelBufferRef create_pixel_buffer_from_bgra(
     return pixel_buffer;
 }
 
-int vt_av1_encoder_encode(
+static int vt_encode_pixel_buffer_internal(
     VtAv1Encoder *encoder,
-    const uint8_t *bgra,
+    CVPixelBufferRef pixel_buffer,
     int32_t width,
     int32_t height,
-    int32_t stride,
     int64_t pts_us,
     int force_keyframe,
     uint8_t **out_data,
     size_t *out_len,
     int *is_keyframe) {
-    if (encoder == NULL || bgra == NULL || out_data == NULL || out_len == NULL || is_keyframe == NULL) {
+    if (encoder == NULL || pixel_buffer == NULL || out_data == NULL || out_len == NULL || is_keyframe == NULL) {
         return 0;
     }
 
@@ -222,11 +221,6 @@ int vt_av1_encoder_encode(
         if (!recreate_session(encoder, w, h)) {
             return 0;
         }
-    }
-
-    CVPixelBufferRef pixel_buffer = create_pixel_buffer_from_bgra(bgra, w, h, stride);
-    if (pixel_buffer == NULL) {
-        return 0;
     }
 
     encoder->has_packet = 0;
@@ -250,7 +244,6 @@ int vt_av1_encoder_encode(
         frame_props,
         NULL,
         NULL);
-    CVPixelBufferRelease(pixel_buffer);
     if (frame_props != NULL) {
         CFRelease(frame_props);
     }
@@ -275,6 +268,56 @@ int vt_av1_encoder_encode(
     *out_len = encoder->latest_len;
     *is_keyframe = encoder->latest_keyframe;
     return 1;
+}
+
+int vt_av1_encoder_encode(
+    VtAv1Encoder *encoder,
+    const uint8_t *bgra,
+    int32_t width,
+    int32_t height,
+    int32_t stride,
+    int64_t pts_us,
+    int force_keyframe,
+    uint8_t **out_data,
+    size_t *out_len,
+    int *is_keyframe) {
+    if (bgra == NULL) {
+        return 0;
+    }
+
+    int32_t w = even_dim(width);
+    int32_t h = even_dim(height);
+    CVPixelBufferRef pixel_buffer = create_pixel_buffer_from_bgra(bgra, w, h, stride);
+    if (pixel_buffer == NULL) {
+        return 0;
+    }
+
+    int ok = vt_encode_pixel_buffer_internal(
+        encoder, pixel_buffer, w, h, pts_us, force_keyframe, out_data, out_len, is_keyframe);
+    CVPixelBufferRelease(pixel_buffer);
+    return ok;
+}
+
+int vt_av1_encoder_encode_pixel_buffer(
+    VtAv1Encoder *encoder,
+    void *pixel_buffer,
+    int32_t width,
+    int32_t height,
+    int64_t pts_us,
+    int force_keyframe,
+    uint8_t **out_data,
+    size_t *out_len,
+    int *is_keyframe) {
+    return vt_encode_pixel_buffer_internal(
+        encoder,
+        (CVPixelBufferRef)pixel_buffer,
+        width,
+        height,
+        pts_us,
+        force_keyframe,
+        out_data,
+        out_len,
+        is_keyframe);
 }
 
 void vt_av1_free_buffer(uint8_t *data) {
