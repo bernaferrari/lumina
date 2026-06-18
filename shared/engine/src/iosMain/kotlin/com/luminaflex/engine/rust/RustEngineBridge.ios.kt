@@ -218,7 +218,9 @@ actual class RustEngineBridge actual constructor() {
         }
 
     actual fun startFileTransferTo(path: String, direction: String, remotePath: String?): String =
-        startFileTransfer(path, direction)
+        IosFfiInterop.runResult("startFileTransferTo") { errorPtr ->
+            bridge.startFileTransferToWithPath(path, direction, remotePath, errorPtr)
+        } ?: startFileTransfer(path, direction)
 
     actual fun fetchRemoteDirectory(path: String): RemoteDirectoryListing =
         toRemoteDirectoryListing(

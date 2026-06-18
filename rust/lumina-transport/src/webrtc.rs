@@ -1,4 +1,6 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use lumina_core::error::{LuminaError, Result};
@@ -16,6 +18,7 @@ use webrtc::peer_connection::configuration::RTCConfiguration;
 use webrtc::peer_connection::peer_connection_state::RTCPeerConnectionState;
 use webrtc::peer_connection::sdp::session_description::RTCSessionDescription;
 use webrtc::peer_connection::RTCPeerConnection;
+use webrtc::stats::StatsReportType;
 
 const VIDEO_LABEL: &str = "lumina-video";
 const CONTROL_LABEL: &str = "lumina-control";
@@ -106,9 +109,14 @@ pub struct WebRtcConnection {
     video_tx: Option<Arc<RTCDataChannel>>,
     control_rx: Mutex<mpsc::Receiver<Vec<u8>>>,
     control_tx: Arc<Mutex<Option<Arc<RTCDataChannel>>>>,
+    rtt_ms: Arc<AtomicU64>,
 }
 
 impl WebRtcConnection {
+    pub fn rtt_ms(&self) -> f64 {
+        f64::from_bits(self.rtt_ms.load(Ordering::Relaxed))
+    }
+
     pub async fn connect_viewer(config: WebRtcConfig) -> Result<Self> {
         connect(config, "viewer").await
     }
@@ -269,13 +277,40 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
     collect_remote_ice(&client, &config, &peer).await?;
     wait_until_connected(&peer).await?;
 
+    let rtt_ms = Arc::new(AtomicU64::new(0));
+    spawn_rtt_sampler(Arc::clone(&peer), Arc::clone(&rtt_ms));
+
     Ok(WebRtcConnection {
         _peer: peer,
         video_rx: Mutex::new(video_rx),
         video_tx: host_video_out,
         control_rx: Mutex::new(control_rx),
         control_tx: control_out,
+        rtt_ms,
     })
+}
+
+fn spawn_rtt_sampler(peer: Arc<RTCPeerConnection>, rtt_ms: Arc<AtomicU64>) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if peer.connection_state() != RTCPeerConnectionState::Connected {
+                continue;
+            }
+            let report = peer.get_stats().await;
+            let mut best_rtt = 0.0f64;
+            for stat in report.reports.values() {
+                if let StatsReportType::CandidatePair(pair) = stat {
+                    if pair.current_round_trip_time > 0.0 {
+                        best_rtt = best_rtt.max(pair.current_round_trip_time * 1000.0);
+                    }
+                }
+            }
+            if best_rtt > 0.0 {
+                rtt_ms.store(best_rtt.to_bits(), Ordering::Relaxed);
+            }
+        }
+    });
 }
 
 async fn build_peer_connection(ice_servers: &[IceServer]) -> Result<Arc<RTCPeerConnection>> {

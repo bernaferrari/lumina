@@ -1,3 +1,4 @@
+use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -6,8 +7,12 @@ use lumina_crypto::{encrypt_video_payload, Encryptor};
 use lumina_encode::video::EncodedVideoFrame;
 use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection};
 use serde::Deserialize;
+use serde_json::Value;
 use tokio::sync::broadcast;
 use tracing::{info, warn};
+
+use crate::stream_runtime::StreamRuntimeConfig;
+use crate::webrtc_control;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,6 +20,15 @@ struct PendingSession {
     session_id: String,
     session_token: String,
     relay_endpoint: String,
+    #[serde(default)]
+    ice_servers: Vec<Value>,
+}
+
+fn ice_servers_json(servers: &[Value]) -> Option<String> {
+    if servers.is_empty() {
+        return None;
+    }
+    serde_json::to_string(servers).ok()
 }
 
 pub fn spawn_relay_poll(
@@ -23,11 +37,14 @@ pub fn spawn_relay_poll(
     device_token: String,
     host_cert: Vec<u8>,
     mut packet_rx: broadcast::Receiver<EncodedVideoFrame>,
+    stream_config: Arc<StreamRuntimeConfig>,
+    display_index: Arc<AtomicUsize>,
 ) {
     tokio::spawn(async move {
         let client = reqwest::Client::new();
         let mut active_session: Option<String> = None;
         let mut webrtc: Option<Arc<WebRtcConnection>> = None;
+        let mut control_task: Option<tokio::task::JoinHandle<()>> = None;
         let mut encryptor = Encryptor::new(&lumina_crypto::session_key_from_cert(&host_cert));
 
         loop {
@@ -40,11 +57,12 @@ pub fn spawn_relay_poll(
                     Ok(response) if response.status().is_success() => {
                         if let Ok(pending) = response.json::<PendingSession>().await {
                             if active_session.as_deref() != Some(pending.session_id.as_str()) {
+                                let stun_url = ice_servers_json(&pending.ice_servers);
                                 match WebRtcConnection::connect_host(WebRtcConfig {
                                     signaling_url: pending.relay_endpoint.clone(),
                                     session_id: pending.session_id.clone(),
                                     session_token: Some(pending.session_token),
-                                    stun_url: None,
+                                    stun_url,
                                 })
                                 .await
                                 {
@@ -54,7 +72,22 @@ pub fn spawn_relay_poll(
                                             pending.session_id
                                         );
                                         active_session = Some(pending.session_id);
-                                        webrtc = Some(Arc::new(connection));
+                                        let connection = Arc::new(connection);
+                                        if let Some(task) = control_task.take() {
+                                            task.abort();
+                                        }
+                                        let control_connection = connection.clone();
+                                        let control_display = display_index.clone();
+                                        let control_stream = stream_config.clone();
+                                        control_task = Some(tokio::spawn(async move {
+                                            webrtc_control::run_webrtc_control_loop(
+                                                control_connection,
+                                                control_display,
+                                                control_stream,
+                                            )
+                                            .await;
+                                        }));
+                                        webrtc = Some(connection);
                                     }
                                     Err(error) => {
                                         warn!("relay WebRTC host connect failed: {error}");
@@ -93,6 +126,9 @@ pub fn spawn_relay_poll(
                         };
                         let bytes = packet.encode();
                         if connection.send_video(&bytes).await.is_err() {
+                            if let Some(task) = control_task.take() {
+                                task.abort();
+                            }
                             webrtc = None;
                             active_session = None;
                         }

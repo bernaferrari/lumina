@@ -4,6 +4,7 @@ const CODEC_CANDIDATES = [
   { codec: "av01.0.05M.08", label: "AV1" },
   { codec: "vp09.00.10.08", label: "VP9" },
   { codec: "vp8", label: "VP8" },
+  { codec: "avc1.42E01E", label: "H264" },
 ];
 
 export class Av1Decoder {

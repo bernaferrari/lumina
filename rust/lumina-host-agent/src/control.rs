@@ -293,7 +293,7 @@ async fn handle_control_message(
     Ok(())
 }
 
-fn read_host_clipboard() -> Option<String> {
+pub(crate) fn read_host_clipboard() -> Option<String> {
     match arboard::Clipboard::new() {
         Ok(mut clipboard) => clipboard.get_text().ok().map(|text| text.trim().to_owned()).filter(|text| !text.is_empty()),
         Err(error) => {
@@ -303,7 +303,7 @@ fn read_host_clipboard() -> Option<String> {
     }
 }
 
-fn set_host_clipboard(text: &str) {
+pub(crate) fn set_host_clipboard(text: &str) {
     match arboard::Clipboard::new() {
         Ok(mut clipboard) => {
             if let Err(error) = clipboard.set_text(text.to_owned()) {

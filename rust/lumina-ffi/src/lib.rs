@@ -7,7 +7,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
-use std::time::Instant;
+use std::time::Duration;
 
 use lumina_core::capabilities::CapabilitySet;
 mod discovery;
@@ -273,6 +273,7 @@ struct EngineState {
     runtime: Option<Arc<tokio::runtime::Runtime>>,
     video_stream: Option<VideoStream>,
     control_stream: Option<Arc<Mutex<ControlStream>>>,
+    quic_connection: Option<lumina_transport::quic::QuicConnection>,
     displays: Vec<LuminaDisplay>,
     latency_ms: f64,
     frame_callback: Option<Arc<dyn FrameCallback>>,
@@ -299,6 +300,7 @@ impl Default for EngineState {
             runtime: None,
             video_stream: None,
             control_stream: None,
+            quic_connection: None,
             displays: Vec::new(),
             latency_ms: 0.0,
             frame_callback: None,
@@ -441,6 +443,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
         .block_on(client.connect(host_addr))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let latency_ms = connection.rtt_ms();
+    let quic_connection = connection.clone();
 
     let video_stream = runtime
         .block_on(connection.accept_video_stream())
@@ -488,8 +491,10 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     state.runtime = Some(runtime);
     state.video_stream = Some(video_stream);
     state.control_stream = Some(control);
+    state.quic_connection = Some(quic_connection);
     state.displays = displays;
     state.latency_ms = latency_ms;
+    spawn_quic_rtt_poller();
     state.decryptor = if negotiated_caps.e2ee {
         tls::load_certificate(&cert_path)
             .ok()
@@ -510,6 +515,7 @@ pub fn disconnect() -> Result<(), LuminaFfiError> {
     state.connected = false;
     state.video_stream = None;
     state.control_stream = None;
+    state.quic_connection = None;
     state.runtime = None;
     state.displays.clear();
     state.decryptor = None;
@@ -836,6 +842,23 @@ pub fn send_audio(samples: Vec<u8>) -> Result<(), LuminaFfiError> {
     }))
 }
 
+fn spawn_quic_rtt_poller() {
+    thread::spawn(|| {
+        loop {
+            thread::sleep(Duration::from_secs(2));
+            let rtt_ms = ENGINE
+                .lock()
+                .quic_connection
+                .as_ref()
+                .map(lumina_transport::quic::QuicConnection::rtt_ms)
+                .unwrap_or(0.0);
+            if rtt_ms > 0.0 {
+                ENGINE.lock().latency_ms = rtt_ms;
+            }
+        }
+    });
+}
+
 fn spawn_packet_pump<F>(
     stream: VideoStream,
     latency_ms: f64,
@@ -847,7 +870,7 @@ where
     F: Fn(LuminaEncodedPacket) + Send + 'static,
 {
     use lumina_transport::latest::LatestSlot;
-    use std::sync::Arc;
+    use lumina_transport::StreamMetricsSampler;
 
     let latest = Arc::new(LatestSlot::new());
     let latest_reader = latest.clone();
@@ -878,9 +901,7 @@ where
     });
 
     thread::spawn(move || {
-        let started = Instant::now();
-        let mut frames = 0u64;
-        let mut bytes = 0u64;
+        let mut sampler = StreamMetricsSampler::new(latency_ms);
         let mut last_timestamp = 0u64;
 
         loop {
@@ -889,8 +910,8 @@ where
                 continue;
             }
             last_timestamp = packet.timestamp_us;
-            bytes = bytes.saturating_add(u64::try_from(packet.payload.len()).unwrap_or(u64::MAX));
-            frames += 1;
+            sampler.set_latency_ms(ENGINE.lock().latency_ms);
+            sampler.record_frame(packet.timestamp_us, packet.payload.len());
             on_packet(LuminaEncodedPacket {
                 width: packet.width,
                 height: packet.height,
@@ -899,19 +920,16 @@ where
                 payload: packet.payload,
             });
 
-            if frames.is_multiple_of(15) {
-                if let Some(metrics_callback) = metrics_callback.clone() {
-                    let elapsed_secs = started.elapsed().as_secs_f64().max(0.001);
-                    let fps = f64::from(frames as u32) / elapsed_secs;
-                    let bitrate_kbps = (f64::from(bytes as u32) * 8.0) / elapsed_secs / 1000.0;
-                    metrics_callback.on_metrics(LuminaStreamMetrics {
-                        latency_ms,
-                        fps,
-                        bitrate_kbps,
-                        packet_loss: 0.0,
-                        jitter_ms: 1.0,
-                    });
-                }
+            if let (Some(metrics_callback), Some(snapshot)) =
+                (metrics_callback.as_ref(), sampler.maybe_snapshot(15))
+            {
+                metrics_callback.on_metrics(LuminaStreamMetrics {
+                    latency_ms: snapshot.latency_ms,
+                    fps: snapshot.fps,
+                    bitrate_kbps: snapshot.bitrate_kbps,
+                    packet_loss: snapshot.packet_loss,
+                    jitter_ms: snapshot.jitter_ms,
+                });
             }
         }
     });

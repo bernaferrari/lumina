@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.luminaflex.ui.viewmodel.HomeViewModel
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.StreamQualityProfiles
@@ -27,6 +28,8 @@ import org.koin.compose.koinInject
 @Composable
 actual fun HostModeButton(modifier: Modifier) {
     val configRepository: ConfigRepository = koinInject()
+    val homeViewModel: HomeViewModel = koinInject()
+    val homeState by homeViewModel.container.stateFlow.collectAsState()
     val appConfig by configRepository.observeConfig().collectAsState(
         initial = com.luminaflex.domain.model.LuminaConfig(),
     )
@@ -42,6 +45,8 @@ actual fun HostModeButton(modifier: Modifier) {
         relayUrl = appConfig.connectivity.relayUrl,
         relayDeviceId = appConfig.connectivity.relayDeviceId,
         relayDevicePassword = appConfig.connectivity.relayDevicePassword,
+        isRegisteringRelay = homeState.isRegisteringRelayDevice,
+        onCopied = { message -> homeViewModel.showCopiedMessage(message) },
     )
 
     Column(

@@ -1,10 +1,13 @@
 package com.luminaflex.ui.relay
 
 import com.luminaflex.connectivity.relay.RelayDeviceRegistry
+import com.luminaflex.domain.model.iceServersFromConfig
 import com.luminaflex.domain.repository.ConfigRepository
-import com.luminaflex.engine.host.HostSessionManager
 import com.luminaflex.engine.rust.RustEngineBridge
+import com.luminaflex.ui.platform.isLocalHostRunning
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -16,7 +19,6 @@ import org.koin.core.annotation.Singleton
 class RelayHostSessionWatcher(
     private val relayDeviceRegistry: RelayDeviceRegistry,
     private val configRepository: ConfigRepository,
-    private val hostSessionManager: HostSessionManager,
     private val rustBridge: RustEngineBridge,
 ) {
     private var job: Job? = null
@@ -39,7 +41,7 @@ class RelayHostSessionWatcher(
     }
 
     private suspend fun pollPendingSession() {
-        if (!hostSessionManager.state.value.running) return
+        if (!isLocalHostRunning()) return
 
         val config = configRepository.getConfig()
         val relayUrl = config.connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return
@@ -49,12 +51,15 @@ class RelayHostSessionWatcher(
         val pending = relayDeviceRegistry.fetchPendingSession(relayUrl, deviceId, token) ?: return
         if (pending.sessionId == activeSessionId) return
 
+        val iceServers = pending.iceServers.ifEmpty { config.connectivity.iceServersFromConfig() }
+        val stunUrl = iceServers.takeIf { it.isNotEmpty() }?.let { Json.encodeToString(it) }
+
         runCatching {
             rustBridge.webrtcConnectHost(
                 signalingUrl = pending.relayEndpoint,
                 sessionId = pending.sessionId,
                 sessionToken = pending.sessionToken,
-                stunUrl = null,
+                stunUrl = stunUrl,
             )
             activeSessionId = pending.sessionId
         }

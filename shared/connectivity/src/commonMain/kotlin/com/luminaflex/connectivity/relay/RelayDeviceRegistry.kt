@@ -67,6 +67,7 @@ data class RelayPendingSession(
     val sessionId: String,
     val sessionToken: String,
     val relayEndpoint: String,
+    val iceServers: List<IceServerConfig> = emptyList(),
 )
 
 @Serializable

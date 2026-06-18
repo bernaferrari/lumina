@@ -513,6 +513,10 @@ class HomeViewModel(
         postSideEffect(HomeSideEffect.ShowMessage("Added \"$hostId\" to trusted devices."))
     }
 
+    fun showCopiedMessage(message: String) = intent {
+        postSideEffect(HomeSideEffect.ShowMessage(message))
+    }
+
     fun setAppPin(pin: String) = intent {
         val hash = PinHasher.hash(pin)
         updateConfig { it.copy(security = it.security.copy(requirePin = true, pinHash = hash)) }
