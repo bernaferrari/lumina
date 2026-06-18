@@ -26,6 +26,7 @@ import com.luminaflex.engine.protocol.TransferDirection
 import com.luminaflex.domain.model.NegotiatedSession
 import com.luminaflex.domain.model.StreamQualityProfile
 import com.luminaflex.domain.model.StreamingSettings
+import com.luminaflex.domain.security.CertTrustException
 import com.luminaflex.domain.security.CertTrustPolicy
 import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.engine.platform.stageRelayHostCert
@@ -217,7 +218,7 @@ class SessionViewModel(
                     observedFingerprint = fingerprint,
                     trustedFingerprints = config.security.trustedCertFingerprints,
                 )
-            } catch (error: SecurityException) {
+            } catch (error: CertTrustException) {
                 val message = error.message ?: "Host certificate fingerprint mismatch."
                 reduce {
                     state.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = message)

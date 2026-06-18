@@ -89,14 +89,11 @@ import VideoToolbox
         self.width = width
         self.height = height
 
-        var callback = VTCompressionOutputCallbackRecord(
-            compressionOutputCallback: { refCon, _, status, _, sampleBuffer in
-                guard status == noErr, let sampleBuffer, let refCon else { return }
-                let encoder = Unmanaged<LuminaAv1Encoder>.fromOpaque(refCon).takeUnretainedValue()
-                encoder.handleEncodedSample(sampleBuffer)
-            },
-            compressionOutputRefCon: UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
-        )
+        let callback: VTCompressionOutputCallback = { refCon, _, status, _, sampleBuffer in
+            guard status == noErr, let sampleBuffer, let refCon else { return }
+            let encoder = Unmanaged<LuminaAv1Encoder>.fromOpaque(refCon).takeUnretainedValue()
+            encoder.handleEncodedSample(sampleBuffer)
+        }
 
         var newSession: VTCompressionSession?
         let status = VTCompressionSessionCreate(
@@ -109,13 +106,13 @@ import VideoToolbox
                 kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
             ] as CFDictionary,
             compressedDataAllocator: nil,
-            outputCallback: &callback,
+            outputCallback: callback,
+            refcon: UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque()),
             compressionSessionOut: &newSession
         )
         guard status == noErr, let newSession else { return }
         session = newSession
         VTSessionSetProperty(session!, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
-        VTSessionSetProperty(session!, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_AV1_Main_AutoLevel)
         VTSessionSetProperty(session!, key: kVTCompressionPropertyKey_AverageBitRate, value: bitrateBps as CFNumber)
         VTSessionSetProperty(session!, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: fps as CFNumber)
         VTSessionSetProperty(session!, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: fps as CFNumber)

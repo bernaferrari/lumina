@@ -2,6 +2,7 @@ package com.luminaflex.domain.security
 
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UByteVar
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.reinterpret
@@ -28,22 +29,20 @@ internal actual object PinHasherPlatform {
         keyLength: Int,
     ): ByteArray = memScoped {
         val derived = ByteArray(keyLength)
-        password.usePinned { passwordPinned ->
-            salt.usePinned { saltPinned ->
-                derived.usePinned { derivedPinned ->
-                    val status = CCKeyDerivationPBKDF(
-                        algorithm = kCCPBKDF2,
-                        password = passwordPinned.addressOf(0).reinterpret(),
-                        passwordLen = password.size.convert(),
-                        salt = saltPinned.addressOf(0).reinterpret(),
-                        saltLen = salt.size.convert(),
+        salt.usePinned { saltPinned ->
+            derived.usePinned { derivedPinned ->
+                val status = CCKeyDerivationPBKDF(
+                    algorithm = kCCPBKDF2,
+                    password = password.decodeToString(),
+                    passwordLen = password.size.convert(),
+                    salt = saltPinned.addressOf(0).reinterpret(),
+                    saltLen = salt.size.convert(),
                         prf = kCCPRFHmacAlgSHA256,
                         rounds = iterations.convert(),
                         derivedKey = derivedPinned.addressOf(0).reinterpret<UByteVar>(),
                         derivedKeyLen = keyLength.convert(),
                     )
-                    check(status == 0) { "PBKDF2 derivation failed (status=$status)" }
-                }
+                check(status == 0) { "PBKDF2 derivation failed (status=$status)" }
             }
         }
         derived

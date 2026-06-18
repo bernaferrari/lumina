@@ -34,7 +34,7 @@ class CertTrustPolicyTest {
 
     @Test
     fun verifyOrThrowRejectsMismatch() {
-        assertFailsWith<SecurityException> {
+        assertFailsWith<CertTrustException> {
             CertTrustPolicy.verifyOrThrow(
                 hostId = "host",
                 observedFingerprint = "aaa",

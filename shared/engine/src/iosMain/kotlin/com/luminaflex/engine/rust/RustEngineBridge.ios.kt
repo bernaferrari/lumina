@@ -266,12 +266,12 @@ actual class RustEngineBridge actual constructor() {
     actual fun hostCurtainEnabled(): Boolean = bridge.hostCurtainEnabled()
 
     actual fun hostStreamConfig(): HostStreamRuntimeConfig {
-        val config = bridge.hostStreamConfig()
+        val config = bridge.hostStreamConfigDictionary() as Map<*, *>
         return HostStreamRuntimeConfig(
-            maxWidth = config.maxWidth.toInt(),
-            maxHeight = config.maxHeight.toInt(),
-            bitrateKbps = config.bitrateKbps.toInt(),
-            maxFps = config.maxFps.toInt(),
+            maxWidth = (config["maxWidth"] as? Number)?.toInt() ?: 0,
+            maxHeight = (config["maxHeight"] as? Number)?.toInt() ?: 0,
+            bitrateKbps = (config["bitrateKbps"] as? Number)?.toInt() ?: 0,
+            maxFps = (config["maxFps"] as? Number)?.toInt() ?: 0,
         )
     }
 
@@ -353,7 +353,7 @@ actual class RustEngineBridge actual constructor() {
 
     actual fun webrtcSendInput(serialized: String) {
         IosFfiInterop.runBool("webrtcSendInput") { errorPtr ->
-            bridge.sendInputWithSerialized(serialized, errorPtr)
+            bridge.webrtcSendInputWithSerialized(serialized, errorPtr)
         }
     }
 
@@ -361,7 +361,7 @@ actual class RustEngineBridge actual constructor() {
         frameCallback: (RustVideoFrame) -> Unit,
         metricsCallback: (RustStreamMetrics) -> Unit,
     ) {
-        bridge.startDecodedFramePumpWithDelegate(
+        bridge.startWebrtcFramePumpWithFrameDelegate(
             object : NSObject(), LuminaFrameDelegateProtocol {
                 override fun onFrameWithWidth(
                     width: UInt,
@@ -381,9 +381,7 @@ actual class RustEngineBridge actual constructor() {
                     )
                 }
             },
-        )
-        bridge.startMetricsPumpWithDelegate(
-            object : NSObject(), LuminaMetricsDelegateProtocol {
+            metricsDelegate = object : NSObject(), LuminaMetricsDelegateProtocol {
                 override fun onMetricsWithLatencyMs(
                     latencyMs: Double,
                     fps: Double,
@@ -412,7 +410,7 @@ actual class RustEngineBridge actual constructor() {
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
     ) {
-        bridge.startControlPumpWithClipboardDelegate(
+        bridge.startWebrtcControlPumpWithClipboardDelegate(
             object : NSObject(), LuminaClipboardDelegateProtocol {
                 override fun onClipboardWithText(text: String) {
                     clipboardCallback(text)
