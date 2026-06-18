@@ -14,12 +14,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ScreenShare
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,18 +31,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.engine.host.AndroidHostService
+import com.luminaflex.engine.host.HostSessionManager
+import com.luminaflex.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
+import org.koin.java.KoinJavaComponent.getKoin
 
 @Composable
 actual fun HostModeButton(modifier: Modifier) {
     val context = LocalContext.current
     val configRepository: ConfigRepository = koinInject()
+    val homeViewModel: HomeViewModel = koinInject()
+    val homeState by homeViewModel.container.stateFlow.collectAsState()
+    val appConfig by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
+    val profile = StreamQualityProfiles.resolve(appConfig.streaming)
+    val hostManager = remember { getKoin().get<HostSessionManager>() }
+    val running by hostManager.state.collectAsState()
     val scope = rememberCoroutineScope()
     var liveNotification by remember { mutableStateOf(true) }
+    var showOnboarding by remember { mutableStateOf(false) }
+    var pendingStartAfterOnboarding by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         liveNotification = configRepository.getConfig().app.hostLiveNotification
@@ -61,34 +76,74 @@ actual fun HostModeButton(modifier: Modifier) {
         launchScreenCapture(context, screenCaptureLauncher)
     }
 
+    fun beginScreenCapture() {
+        scope.launch {
+            val notificationEnabled = configRepository.getConfig().app.hostLiveNotification
+            liveNotification = notificationEnabled
+            if (notificationEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                launchScreenCapture(context, screenCaptureLauncher)
+            }
+        }
+    }
+
+    HostOnboardingSheet(
+        visible = showOnboarding,
+        onDismiss = {
+            showOnboarding = false
+            pendingStartAfterOnboarding = false
+        },
+        onStartSharing = { pendingStartAfterOnboarding = true },
+        relayUrl = appConfig.connectivity.relayUrl,
+        relayDeviceId = appConfig.connectivity.relayDeviceId,
+        relayDevicePassword = appConfig.connectivity.relayDevicePassword,
+        isRegisteringRelay = homeState.isRegisteringRelayDevice,
+        onCopied = { message -> homeViewModel.showCopiedMessage(message) },
+    )
+
+    LaunchedEffect(pendingStartAfterOnboarding, showOnboarding) {
+        if (pendingStartAfterOnboarding && !showOnboarding) {
+            pendingStartAfterOnboarding = false
+            beginScreenCapture()
+        }
+    }
+
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            text = "Tap the button below and allow screen sharing when asked.",
-            style = MaterialTheme.typography.bodyMedium,
+            text = "Quality: ${profile.label} (${profile.detailLine})",
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-
-        Button(
-            onClick = {
-                scope.launch {
-                    val notificationEnabled = configRepository.getConfig().app.hostLiveNotification
-                    liveNotification = notificationEnabled
-                    if (notificationEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        launchScreenCapture(context, screenCaptureLauncher)
-                    }
-                }
-            },
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-        ) {
-            Icon(Icons.Rounded.ScreenShare, contentDescription = "Start sharing this screen")
-            Text("Start sharing", modifier = Modifier.padding(start = 8.dp))
+        if (running.running) {
+            FilledTonalButton(
+                onClick = {
+                    context.startService(AndroidHostService.stopIntent(context))
+                },
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+            ) {
+                Icon(Icons.Rounded.Stop, contentDescription = "Stop sharing")
+                Text("Stop sharing", modifier = Modifier.padding(start = 8.dp))
+            }
+        } else {
+            Button(
+                onClick = { showOnboarding = true },
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+            ) {
+                Icon(Icons.Rounded.ScreenShare, contentDescription = "Start sharing this screen")
+                Text("Start sharing", modifier = Modifier.padding(start = 8.dp))
+            }
         }
+        Text(
+            text = hostOnboardingFooterHint(),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
