@@ -13,7 +13,7 @@ data class EncodedVideoPacket(
 
 /**
  * Platform hardware (or software) decoder for encoded Lumina video packets.
- * Implementations: Android MediaCodec, iOS VideoToolbox, desktop dav1d (future: VT/MF).
+ * Implementations: Android MediaCodec+Surface, iOS VideoToolbox/libvpx, desktop dav1d/libvpx.
  */
 interface PlatformVideoDecoder {
     fun decode(packet: EncodedVideoPacket): RustVideoFrame?

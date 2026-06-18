@@ -1,4 +1,5 @@
 import { Av1Decoder, probeDecoderSupport } from "./decoder.js";
+import { LatestVideoSlot } from "./latest-slot.js";
 import { StreamCanvas } from "./canvas.js";
 import {
   parseVideoPacket,
@@ -83,6 +84,17 @@ const els = {
 
 const stream = new StreamCanvas(els.canvas, { smoothScaling: true });
 const decoder = new Av1Decoder((frame) => stream.present(frame));
+const latestVideoSlot = new LatestVideoSlot();
+
+async function ingestVideoPacket(packet) {
+  latestVideoSlot.publish(packet, async (latest) => {
+    const decoded = await decodePacket(latest);
+    if (!decoded) return;
+    if (await decoder.decode(decoded)) {
+      showOverlay("", false);
+    }
+  });
+}
 
 let deferredInstallPrompt = null;
 
@@ -232,14 +244,10 @@ async function connectRelay(deviceId, password) {
       sessionId: session.sessionId,
       token: session.token,
       iceServers: session.iceServers,
-      onVideoPacket: async (buffer) => {
+      onVideoPacket: (buffer) => {
         const packet = parseVideoPacket(buffer);
         if (!packet) return;
-        const decoded = await decodePacket(packet);
-        if (!decoded) return;
-        if (await decoder.decode(decoded)) {
-          showOverlay("", false);
-        }
+        ingestVideoPacket(packet);
       },
       onClipboard: (text) => {
         navigator.clipboard?.writeText(text).catch(() => {});
@@ -275,6 +283,7 @@ function teardownTransports() {
   state.socket = null;
   state.webrtc?.disconnect();
   state.webrtc = null;
+  latestVideoSlot.clear();
   decoder.close();
 }
 
@@ -327,11 +336,7 @@ async function connect(wsUrl, hostLabel) {
 
     const packet = parseVideoPacket(event.data);
     if (!packet) return;
-    const decoded = await decodePacket(packet);
-    if (!decoded) return;
-    if (await decoder.decode(decoded)) {
-      showOverlay("", false);
-    }
+    ingestVideoPacket(packet);
   });
 
   socket.addEventListener("close", () => {

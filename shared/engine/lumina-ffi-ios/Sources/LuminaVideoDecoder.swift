@@ -1,3 +1,4 @@
+import Accelerate
 import CoreMedia
 import CoreVideo
 import Foundation
@@ -38,15 +39,6 @@ private enum LuminaVideoCodecKind: String {
         self = LuminaVideoCodecKind(rawValue: String(capabilitiesJson[range])) ?? .av1
     }
 
-    var usesHardware: Bool {
-        switch self {
-        case .av1, .vp9:
-            return true
-        case .vp8:
-            return false
-        }
-    }
-
     var cmCodecType: CMVideoCodecType? {
         switch self {
         case .av1:
@@ -64,13 +56,18 @@ private enum LuminaVideoCodecKind: String {
     private var width: Int32 = 0
     private var height: Int32 = 0
     private var activeCodec: LuminaVideoCodecKind = .av1
+    private var hardwareCodec: LuminaVideoCodecKind?
+    private var rgbaScratch = Data()
+    private var currentTimestampUs: UInt64 = 0
     private var pending: [UInt64: DispatchSemaphore] = [:]
     private var latestFrame: LuminaDecodedFrame?
     private let lock = NSLock()
+    private let decodeQueue = DispatchQueue(label: "com.luminaflex.video-decode", qos: .userInteractive)
 
     @objc public func configure(capabilitiesJson: String) {
         activeCodec = LuminaVideoCodecKind(capabilitiesJson: capabilitiesJson)
-        if !activeCodec.usesHardware {
+        hardwareCodec = resolveHardwareCodec(for: activeCodec)
+        if hardwareCodec == nil {
             releaseDecoder()
         }
     }
@@ -83,26 +80,85 @@ private enum LuminaVideoCodecKind: String {
         timestampUs: UInt64,
         keyframe: Bool
     ) -> LuminaDecodedFrame? {
-        if activeCodec.usesHardware {
-            return decodeHardware(
-                payload: payload,
-                width: width,
-                height: height,
-                timestampUs: timestampUs,
-                keyframe: keyframe
-            )
+        decodeQueue.sync {
+            if let hardwareCodec {
+                return decodeHardware(
+                    payload: payload,
+                    width: width,
+                    height: height,
+                    timestampUs: timestampUs,
+                    keyframe: keyframe,
+                    codec: hardwareCodec
+                )
+            }
+            return decodeSoftware(payload: payload, timestampUs: timestampUs)
         }
-        return decodeSoftware(payload: payload, timestampUs: timestampUs)
     }
 
     @objc public func releaseDecoder() {
+        decodeQueue.sync {
+            if let session {
+                VTDecompressionSessionInvalidate(session)
+            }
+            session = nil
+            width = 0
+            height = 0
+            hardwareCodec = nil
+            rgbaScratch.removeAll(keepingCapacity: true)
+            LuminaFfi.releaseVpxDecoder()
+        }
+    }
+
+    private func resolveHardwareCodec(for preferred: LuminaVideoCodecKind) -> LuminaVideoCodecKind? {
+        let candidates: [LuminaVideoCodecKind]
+        switch preferred {
+        case .vp8:
+            candidates = [.vp9, .av1]
+        case .vp9:
+            candidates = [.vp9, .av1]
+        case .av1:
+            candidates = [.av1, .vp9]
+        }
+
+        for candidate in candidates {
+            guard let codecType = candidate.cmCodecType else { continue }
+            if canCreateHardwareSession(codecType: codecType) {
+                return candidate
+            }
+        }
+        return nil
+    }
+
+    private func canCreateHardwareSession(codecType: CMVideoCodecType) -> Bool {
+        var formatDescription: CMFormatDescription?
+        let status = CMVideoFormatDescriptionCreate(
+            allocator: kCFAllocatorDefault,
+            codecType: codecType,
+            width: 640,
+            height: 480,
+            extensions: nil,
+            formatDescriptionOut: &formatDescription
+        )
+        guard status == noErr, formatDescription != nil else { return false }
+
+        var session: VTDecompressionSession?
+        let attr: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey: 640,
+            kCVPixelBufferHeightKey: 480,
+        ]
+        let vtStatus = VTDecompressionSessionCreate(
+            allocator: kCFAllocatorDefault,
+            formatDescription: formatDescription,
+            decoderSpecification: [kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true] as CFDictionary,
+            imageBufferAttributes: attr as CFDictionary,
+            outputCallback: nil,
+            decompressionSessionOut: &session
+        )
         if let session {
             VTDecompressionSessionInvalidate(session)
         }
-        session = nil
-        width = 0
-        height = 0
-        LuminaFfi.releaseVpxDecoder()
+        return vtStatus == noErr
     }
 
     private func decodeSoftware(payload: Data, timestampUs: UInt64) -> LuminaDecodedFrame? {
@@ -126,10 +182,11 @@ private enum LuminaVideoCodecKind: String {
         width: UInt32,
         height: UInt32,
         timestampUs: UInt64,
-        keyframe: Bool
+        keyframe: Bool,
+        codec: LuminaVideoCodecKind
     ) -> LuminaDecodedFrame? {
-        ensureSession(width: Int32(width), height: Int32(height))
-        guard let session else { return nil }
+        ensureSession(width: Int32(width), height: Int32(height), codec: codec)
+        guard let session else { return decodeSoftware(payload: payload, timestampUs: timestampUs) }
 
         var blockBuffer: CMBlockBuffer?
         payload.withUnsafeBytes { rawBuffer in
@@ -177,19 +234,26 @@ private enum LuminaVideoCodecKind: String {
 
         let semaphore = DispatchSemaphore(value: 0)
         lock.lock()
+        currentTimestampUs = timestampUs
         pending[timestampUs] = semaphore
         lock.unlock()
 
         let flags: VTDecodeFrameFlags = keyframe ? [] : ._EnableAsynchronousDecompression
-        VTDecompressionSessionDecodeFrame(
+        let decodeStatus = VTDecompressionSessionDecodeFrame(
             session,
             sampleBuffer: sampleBuffer,
             flags: flags,
             frameRefcon: nil,
             infoFlagsOut: nil
         )
+        if decodeStatus != noErr {
+            lock.lock()
+            pending.removeValue(forKey: timestampUs)
+            lock.unlock()
+            return decodeSoftware(payload: payload, timestampUs: timestampUs)
+        }
 
-        _ = semaphore.wait(timeout: .now() + .milliseconds(50))
+        _ = semaphore.wait(timeout: .now() + .milliseconds(16))
 
         lock.lock()
         let frame = latestFrame
@@ -198,13 +262,17 @@ private enum LuminaVideoCodecKind: String {
         return frame
     }
 
-    private func ensureSession(width: Int32, height: Int32) {
-        if session != nil && self.width == width && self.height == height { return }
-        releaseDecoder()
+    private func ensureSession(width: Int32, height: Int32, codec: LuminaVideoCodecKind) {
+        if session != nil && self.width == width && self.height == height && hardwareCodec == codec { return }
+        if let session {
+            VTDecompressionSessionInvalidate(session)
+        }
+        session = nil
         self.width = width
         self.height = height
+        hardwareCodec = codec
 
-        guard let codecType = activeCodec.cmCodecType else { return }
+        guard let codecType = codec.cmCodecType else { return }
 
         var formatDescription: CMFormatDescription?
         CMVideoFormatDescriptionCreate(
@@ -227,14 +295,19 @@ private enum LuminaVideoCodecKind: String {
             decompressionOutputRefCon: UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
         )
 
+        let decoderSpecification: [CFString: Any] = [
+            kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true,
+        ]
+
         VTDecompressionSessionCreate(
             allocator: kCFAllocatorDefault,
             formatDescription: formatDescription,
-            decoderSpecification: nil,
+            decoderSpecification: decoderSpecification as CFDictionary,
             imageBufferAttributes: [
                 kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
                 kCVPixelBufferWidthKey: width,
                 kCVPixelBufferHeightKey: height,
+                kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
             ] as CFDictionary,
             outputCallback: &callback,
             decompressionSessionOut: &session
@@ -250,35 +323,44 @@ private enum LuminaVideoCodecKind: String {
         let frameHeight = CVPixelBufferGetHeight(imageBuffer)
         let bytesPerRow = CVPixelBufferGetBytesPerRow(imageBuffer)
         let rgbaSize = frameWidth * frameHeight * 4
-        var rgba = Data(count: rgbaSize)
 
-        rgba.withUnsafeMutableBytes { destRaw in
-            guard let dest = destRaw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-            let src = base.assumingMemoryBound(to: UInt8.self)
-            for row in 0..<frameHeight {
-                for col in 0..<frameWidth {
-                    let srcOffset = row * bytesPerRow + col * 4
-                    let destOffset = (row * frameWidth + col) * 4
-                    let b = src[srcOffset]
-                    let g = src[srcOffset + 1]
-                    let r = src[srcOffset + 2]
-                    let a = src[srcOffset + 3]
-                    dest[destOffset] = r
-                    dest[destOffset + 1] = g
-                    dest[destOffset + 2] = b
-                    dest[destOffset + 3] = a
-                }
+        if rgbaScratch.count != rgbaSize {
+            rgbaScratch.count = rgbaSize
+        }
+
+        rgbaScratch.withUnsafeMutableBytes { destRaw in
+            guard let destBase = destRaw.baseAddress else { return }
+            var srcBuffer = vImage_Buffer(
+                data: base,
+                height: vImagePixelCount(frameHeight),
+                width: vImagePixelCount(frameWidth),
+                rowBytes: bytesPerRow
+            )
+            var destBuffer = vImage_Buffer(
+                data: destBase,
+                height: vImagePixelCount(frameHeight),
+                width: vImagePixelCount(frameWidth),
+                rowBytes: frameWidth * 4
+            )
+            var map: [UInt8] = [2, 1, 0, 3]
+            map.withUnsafeMutableBufferPointer { pointer in
+                vImagePermuteChannels_ARGB8888(
+                    &srcBuffer,
+                    &destBuffer,
+                    pointer.baseAddress!,
+                    vImage_Flags(kvImageNoFlags)
+                )
             }
         }
 
+        lock.lock()
+        let timestampUs = currentTimestampUs
         let frame = LuminaDecodedFrame(
             width: UInt32(frameWidth),
             height: UInt32(frameHeight),
-            timestampUs: 0,
-            rgba: rgba
+            timestampUs: timestampUs,
+            rgba: Data(rgbaScratch)
         )
-
-        lock.lock()
         latestFrame = frame
         for semaphore in pending.values {
             semaphore.signal()
@@ -286,5 +368,3 @@ private enum LuminaVideoCodecKind: String {
         lock.unlock()
     }
 }
-
-@objc public class LuminaAv1Decoder: LuminaVideoDecoder {}
