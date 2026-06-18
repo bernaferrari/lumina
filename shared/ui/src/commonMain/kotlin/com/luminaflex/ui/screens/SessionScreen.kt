@@ -760,6 +760,9 @@ private fun SessionVideoLayer(
                 width = frame.width,
                 height = frame.height,
                 modifier = Modifier.fillMaxSize(),
+                viewportZoom = viewportZoom,
+                viewportPanX = viewportPanX,
+                viewportPanY = viewportPanY,
             )
         }
         if (imageBitmap != null) {

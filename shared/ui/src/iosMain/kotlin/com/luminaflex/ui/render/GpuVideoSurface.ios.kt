@@ -8,4 +8,7 @@ actual fun GpuVideoSurface(
     width: Int,
     height: Int,
     modifier: Modifier,
+    viewportZoom: Float,
+    viewportPanX: Float,
+    viewportPanY: Float,
 ) = Unit

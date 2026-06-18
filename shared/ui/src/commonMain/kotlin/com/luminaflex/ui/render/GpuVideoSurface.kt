@@ -8,4 +8,7 @@ expect fun GpuVideoSurface(
     width: Int,
     height: Int,
     modifier: Modifier = Modifier,
+    viewportZoom: Float = 1f,
+    viewportPanX: Float = 0f,
+    viewportPanY: Float = 0f,
 )

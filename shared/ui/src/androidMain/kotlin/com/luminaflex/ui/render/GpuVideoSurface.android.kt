@@ -1,7 +1,7 @@
 package com.luminaflex.ui.render
 
-import android.graphics.SurfaceTexture
-import android.view.TextureView
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
@@ -13,6 +13,9 @@ actual fun GpuVideoSurface(
     width: Int,
     height: Int,
     modifier: Modifier,
+    viewportZoom: Float,
+    viewportPanX: Float,
+    viewportPanY: Float,
 ) {
     DisposableEffect(Unit) {
         onDispose { VideoDecoderSurface.detach() }
@@ -21,51 +24,49 @@ actual fun GpuVideoSurface(
     AndroidView(
         modifier = modifier,
         factory = { context ->
-            TextureView(context).apply {
-                isOpaque = true
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    override fun onSurfaceTextureAvailable(
-                        surfaceTexture: SurfaceTexture,
-                        viewWidth: Int,
-                        viewHeight: Int,
-                    ) {
-                        VideoDecoderSurface.attach(
-                            surfaceTexture,
-                            width.coerceAtLeast(1),
-                            height.coerceAtLeast(1),
-                        )
-                    }
+            SurfaceView(context).apply {
+                setZOrderOnTop(false)
+                holder.addCallback(
+                    object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(holder: SurfaceHolder) {
+                            VideoDecoderSurface.attach(
+                                holder.surface,
+                                width.coerceAtLeast(1),
+                                height.coerceAtLeast(1),
+                            )
+                        }
 
-                    override fun onSurfaceTextureSizeChanged(
-                        surfaceTexture: SurfaceTexture,
-                        viewWidth: Int,
-                        viewHeight: Int,
-                    ) {
-                        VideoDecoderSurface.attach(
-                            surfaceTexture,
-                            width.coerceAtLeast(1),
-                            height.coerceAtLeast(1),
-                        )
-                    }
+                        override fun surfaceChanged(
+                            holder: SurfaceHolder,
+                            format: Int,
+                            viewWidth: Int,
+                            viewHeight: Int,
+                        ) {
+                            VideoDecoderSurface.attach(
+                                holder.surface,
+                                width.coerceAtLeast(1),
+                                height.coerceAtLeast(1),
+                            )
+                        }
 
-                    override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
-                        VideoDecoderSurface.detach()
-                        return true
-                    }
-
-                    override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
-                }
+                        override fun surfaceDestroyed(holder: SurfaceHolder) {
+                            VideoDecoderSurface.detach()
+                        }
+                    },
+                )
             }
         },
         update = { view ->
-            if (view.isAvailable) {
-                view.surfaceTexture?.let { texture ->
-                    VideoDecoderSurface.attach(
-                        texture,
-                        width.coerceAtLeast(1),
-                        height.coerceAtLeast(1),
-                    )
-                }
+            view.scaleX = viewportZoom
+            view.scaleY = viewportZoom
+            view.translationX = viewportPanX
+            view.translationY = viewportPanY
+            if (view.holder.surface.isValid) {
+                VideoDecoderSurface.attach(
+                    view.holder.surface,
+                    width.coerceAtLeast(1),
+                    height.coerceAtLeast(1),
+                )
             }
         },
     )
