@@ -23,8 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import java.io.File
-import java.security.MessageDigest
+import com.luminaflex.engine.platform.resolveHostCertPath
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,7 +60,7 @@ fun HostOnboardingSheet(
                 style = MaterialTheme.typography.headlineSmall,
             )
             Text(
-                text = "Lumina generates a trust certificate on this Mac. " +
+                text = "Lumina generates a trust certificate on ${hostOnboardingDeviceLabel()}. " +
                     "Viewers verify the fingerprint on first connect.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -74,7 +73,7 @@ fun HostOnboardingSheet(
                 )
             }
             Text(
-                text = "Certificate: ${defaultHostCertPath().absolutePath}",
+                text = "Certificate: ${resolveHostCertPath("host-cert.der")}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -160,16 +159,4 @@ fun HostOnboardingSheet(
             }
         }
     }
-}
-
-fun defaultHostCertPath(): File {
-    val home = System.getProperty("user.home") ?: "."
-    return File(home, ".luminaflex/host-cert.der").apply { parentFile?.mkdirs() }
-}
-
-fun readHostCertFingerprint(): String? {
-    val cert = defaultHostCertPath()
-    if (!cert.exists()) return null
-    val digest = MessageDigest.getInstance("SHA-256").digest(cert.readBytes())
-    return digest.joinToString(":") { byte -> "%02X".format(byte) }
 }

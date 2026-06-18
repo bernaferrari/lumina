@@ -78,7 +78,7 @@ actual fun HostModeButton(modifier: Modifier) {
             }
         }
         Text(
-            text = "Works on Mac, Windows, and Linux. Others tap Find my devices to connect.",
+            text = hostOnboardingFooterHint(),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

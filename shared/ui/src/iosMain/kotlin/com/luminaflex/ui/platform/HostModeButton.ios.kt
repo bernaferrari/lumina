@@ -15,23 +15,39 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.repository.ConfigRepository
-import kotlinx.coroutines.flow.map
+import com.luminaflex.ui.viewmodel.HomeViewModel
 import org.koin.compose.koinInject
 
 @Composable
 actual fun HostModeButton(modifier: Modifier) {
     val configRepository: ConfigRepository = koinInject()
-    val streaming by configRepository.observeConfig()
-        .map { it.streaming }
-        .collectAsState(initial = LuminaConfig().streaming)
+    val homeViewModel: HomeViewModel = koinInject()
+    val homeState by homeViewModel.container.stateFlow.collectAsState()
+    val appConfig by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
+    val streaming = appConfig.streaming
     val profile = StreamQualityProfiles.resolve(streaming)
     val running by IosHostLauncher.isRunning.collectAsState()
     val hostError by IosHostLauncher.lastError.collectAsState()
+    var showOnboarding by remember { mutableStateOf(false) }
+
+    HostOnboardingSheet(
+        visible = showOnboarding,
+        onDismiss = { showOnboarding = false },
+        onStartSharing = { IosHostLauncher.startFromSettings(streaming) },
+        relayUrl = appConfig.connectivity.relayUrl,
+        relayDeviceId = appConfig.connectivity.relayDeviceId,
+        relayDevicePassword = appConfig.connectivity.relayDevicePassword,
+        isRegisteringRelay = homeState.isRegisteringRelayDevice,
+        onCopied = { message -> homeViewModel.showCopiedMessage(message) },
+    )
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -58,7 +74,7 @@ actual fun HostModeButton(modifier: Modifier) {
             }
         } else {
             Button(
-                onClick = { IosHostLauncher.startFromSettings(streaming) },
+                onClick = { showOnboarding = true },
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
             ) {
@@ -67,7 +83,7 @@ actual fun HostModeButton(modifier: Modifier) {
             }
         }
         Text(
-            text = "Other devices on your network can connect via Find my devices.",
+            text = hostOnboardingFooterHint(),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

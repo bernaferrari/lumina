@@ -3,6 +3,7 @@ package com.luminaflex.ui.platform
 import com.luminaflex.connectivity.discovery.HostMdnsAdvertiser
 import com.luminaflex.domain.model.StreamingSettings
 import com.luminaflex.domain.repository.ConfigRepository
+import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.hostagent.HostAgentLauncher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +30,7 @@ object DesktopHostLauncher : KoinComponent {
             relayDeviceId = appConfig.connectivity.relayDeviceId,
             relayDeviceToken = appConfig.connectivity.relayDeviceToken,
             onDisconnect = appConfig.security.onDisconnectAction,
-            certOut = defaultHostCertPath().absolutePath,
+            certOut = resolveHostCertPath("host-cert.der"),
         )
         val process = HostAgentLauncher.start(config).start()
         hostProcess = process
