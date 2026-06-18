@@ -49,6 +49,8 @@ impl CaptureBackend for ScrapBackend {
                         timestamp_us: now_micros(),
                         data: frame.to_vec(),
                         format: PixelFormat::Bgra,
+                        #[cfg(all(feature = "sck", target_os = "macos"))]
+                        pixel_buffer: None,
                     });
                 }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {

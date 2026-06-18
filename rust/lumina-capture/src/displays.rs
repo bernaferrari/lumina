@@ -1,12 +1,42 @@
 use lumina_core::control::DisplayInfo;
 use lumina_core::error::{LuminaError, Result};
 
+#[cfg(target_os = "macos")]
+mod macos_name {
+    use std::ffi::CStr;
+    use std::os::raw::c_char;
+
+    extern "C" {
+        fn lumina_cg_display_copy_name(display_id: u32) -> *mut c_char;
+        fn lumina_cg_display_free_name(name: *mut c_char);
+    }
+
+    pub fn copy_name(display_id: u32) -> Option<String> {
+        // SAFETY: FFI returns malloc'd UTF-8 or null.
+        let ptr = unsafe { lumina_cg_display_copy_name(display_id) };
+        if ptr.is_null() {
+            return None;
+        }
+        let name = unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned();
+        unsafe { lumina_cg_display_free_name(ptr) };
+        if name.is_empty() { None } else { Some(name) }
+    }
+}
+
 pub fn list_displays() -> Result<Vec<DisplayInfo>> {
     #[cfg(not(target_os = "android"))]
     {
         use scrap::Display;
 
         let displays = Display::all().map_err(|error| LuminaError::Capture(error.to_string()))?;
+        #[cfg(target_os = "macos")]
+        let quartz_displays = scrap::quartz::Display::online()
+            .map_err(|error| LuminaError::Capture(format!("quartz displays: {error:?}")))?;
+        #[cfg(target_os = "macos")]
+        let primary_id = scrap::quartz::Display::primary().id();
+
         Ok(displays
             .into_iter()
             .enumerate()
@@ -15,11 +45,22 @@ pub fn list_displays() -> Result<Vec<DisplayInfo>> {
                     .unwrap_or(u32::MAX);
                 let height = u32::try_from(display.height())
                     .unwrap_or(u32::MAX);
+                #[cfg(target_os = "macos")]
+                let (display_id, builtin) = quartz_displays
+                    .get(index)
+                    .map(|value| (value.id(), value.is_builtin()))
+                    .unwrap_or((0, false));
+                #[cfg(not(target_os = "macos"))]
+                let (display_id, builtin) = (0u32, false);
+                let name = display_name(index, display_id, builtin);
                 DisplayInfo {
                     index,
                     width,
                     height,
-                    name: format!("Display {}", index + 1),
+                    name,
+                    #[cfg(target_os = "macos")]
+                    primary: display_id == primary_id,
+                    #[cfg(not(target_os = "macos"))]
                     primary: index == 0,
                 }
             })
@@ -36,4 +77,22 @@ pub fn list_displays() -> Result<Vec<DisplayInfo>> {
             primary: true,
         }])
     }
+}
+
+#[cfg(not(target_os = "android"))]
+fn display_name(index: usize, display_id: u32, builtin: bool) -> String {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(name) = macos_name::copy_name(display_id) {
+            return name;
+        }
+        if builtin {
+            return "Built-in Display".into();
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (display_id, builtin);
+    }
+    format!("Display {}", index + 1)
 }

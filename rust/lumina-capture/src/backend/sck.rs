@@ -9,7 +9,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lumina_core::error::{LuminaError, Result};
 use parking_lot::Mutex;
-use screencapturekit::cv::CVPixelBufferLockFlags;
 use screencapturekit::prelude::*;
 use screencapturekit::stream::configuration::pixel_format::PixelFormat as SckPixelFormat;
 use tracing::{info, warn};
@@ -33,21 +32,17 @@ impl SCStreamOutputTrait for SckFrameHandler {
         if of_type != SCStreamOutputType::Screen {
             return;
         }
-        let Some(buffer) = sample.image_buffer() else {
-            return;
-        };
-        let Ok(guard) = buffer.lock(CVPixelBufferLockFlags::READ_ONLY) else {
+        let Some(pixel_buffer) = sample.image_buffer() else {
             return;
         };
 
-        let width = u32::try_from(guard.width()).unwrap_or(0);
-        let height = u32::try_from(guard.height()).unwrap_or(0);
+        let width = u32::try_from(pixel_buffer.width()).unwrap_or(0);
+        let height = u32::try_from(pixel_buffer.height()).unwrap_or(0);
         if width == 0 || height == 0 {
             return;
         }
 
-        let stride = u32::try_from(guard.bytes_per_row()).unwrap_or(width.saturating_mul(4));
-        let data = guard.as_slice().to_vec();
+        let stride = u32::try_from(pixel_buffer.bytes_per_row()).unwrap_or(width.saturating_mul(4));
         let timing = sample.presentation_timestamp();
         let timestamp_us = cm_time_to_micros(timing.value, timing.timescale);
 
@@ -56,8 +51,9 @@ impl SCStreamOutputTrait for SckFrameHandler {
             height,
             stride,
             timestamp_us,
-            data,
+            data: Vec::new(),
             format: PixelFormat::Bgra,
+            pixel_buffer: Some(pixel_buffer),
         });
     }
 }

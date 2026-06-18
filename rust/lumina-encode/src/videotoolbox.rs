@@ -33,6 +33,17 @@ mod ffi {
             out_len: *mut usize,
             is_keyframe: *mut c_int,
         ) -> c_int;
+        pub fn vt_av1_encoder_encode_pixel_buffer(
+            encoder: *mut std::ffi::c_void,
+            pixel_buffer: *mut std::ffi::c_void,
+            width: i32,
+            height: i32,
+            pts_us: i64,
+            force_keyframe: c_int,
+            out_data: *mut *mut u8,
+            out_len: *mut usize,
+            is_keyframe: *mut c_int,
+        ) -> c_int;
         pub fn vt_av1_free_buffer(data: *mut u8);
     }
 }
@@ -126,18 +137,48 @@ impl VideoToolboxEncoder {
         let mut out_len: usize = 0;
         let mut is_keyframe: i32 = 0;
         let ok = unsafe {
-            ffi::vt_av1_encoder_encode(
-                self.handle,
-                frame.data.as_ptr(),
-                width,
-                height,
-                stride,
-                pts,
-                i32::from(force_keyframe),
-                &mut out_ptr,
-                &mut out_len,
-                &mut is_keyframe,
-            )
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            if let Some(pixel_buffer) = frame.pixel_buffer_ptr() {
+                ffi::vt_av1_encoder_encode_pixel_buffer(
+                    self.handle,
+                    pixel_buffer,
+                    width,
+                    height,
+                    pts,
+                    i32::from(force_keyframe),
+                    &mut out_ptr,
+                    &mut out_len,
+                    &mut is_keyframe,
+                )
+            } else {
+                ffi::vt_av1_encoder_encode(
+                    self.handle,
+                    frame.data.as_ptr(),
+                    width,
+                    height,
+                    stride,
+                    pts,
+                    i32::from(force_keyframe),
+                    &mut out_ptr,
+                    &mut out_len,
+                    &mut is_keyframe,
+                )
+            }
+            #[cfg(not(all(feature = "sck", target_os = "macos")))]
+            {
+                ffi::vt_av1_encoder_encode(
+                    self.handle,
+                    frame.data.as_ptr(),
+                    width,
+                    height,
+                    stride,
+                    pts,
+                    i32::from(force_keyframe),
+                    &mut out_ptr,
+                    &mut out_len,
+                    &mut is_keyframe,
+                )
+            }
         };
         if ok == 0 || out_ptr.is_null() || out_len == 0 {
             return self.fallback.encode(frame, force_keyframe, motion);

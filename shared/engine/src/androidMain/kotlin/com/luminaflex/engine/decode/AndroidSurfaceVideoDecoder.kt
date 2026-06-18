@@ -71,8 +71,18 @@ class AndroidSurfaceVideoDecoder(
         if (outputIndex < 0) return null
         val render = bufferInfo.size > 0
         codec.releaseOutputBuffer(outputIndex, render)
-        return null
+        if (!render) return null
+        return RustVideoFrame(
+            width = packet.width,
+            height = packet.height,
+            timestampUs = packet.timestampUs,
+            data = ByteArray(0),
+            stride = 0,
+        )
     }
+
+    val rendersToSurface: Boolean
+        get() = surface != null
 
     override fun release() {
         detachSurface()

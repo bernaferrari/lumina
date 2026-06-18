@@ -28,6 +28,18 @@ int vt_av1_encoder_encode(
     size_t *out_len,
     int *is_keyframe);
 
+/// Zero-copy encode from an existing BGRA CVPixelBuffer (caller retains buffer).
+int vt_av1_encoder_encode_pixel_buffer(
+    VtAv1Encoder *encoder,
+    void *pixel_buffer,
+    int32_t width,
+    int32_t height,
+    int64_t pts_us,
+    int force_keyframe,
+    uint8_t **out_data,
+    size_t *out_len,
+    int *is_keyframe);
+
 void vt_av1_free_buffer(uint8_t *data);
 
 #ifdef __cplusplus

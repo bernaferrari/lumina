@@ -36,6 +36,8 @@ pub fn downscale_for_encode(
         timestamp_us: frame.timestamp_us,
         data,
         format: PixelFormat::Rgba,
+        #[cfg(all(feature = "sck", target_os = "macos"))]
+        pixel_buffer: frame.pixel_buffer.clone(),
     })
 }
 
