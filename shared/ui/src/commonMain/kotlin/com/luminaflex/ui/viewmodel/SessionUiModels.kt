@@ -1,0 +1,66 @@
+package com.luminaflex.ui.viewmodel
+
+import com.luminaflex.domain.model.ConnectionStatus
+import com.luminaflex.domain.model.ConnectivityPath
+import com.luminaflex.domain.model.RemoteDisplay
+import com.luminaflex.domain.model.RemotePointerMode
+import com.luminaflex.domain.model.StreamMetrics
+import com.luminaflex.domain.model.ViewportPreset
+import com.luminaflex.engine.protocol.CollaboratorCursor
+import com.luminaflex.engine.protocol.FileTransferProgress
+import com.luminaflex.engine.protocol.RemoteDirectoryListing
+import com.luminaflex.engine.protocol.VideoFrame
+
+data class SessionUiState(
+    val hostId: String = "",
+    val hostDisplayName: String = "",
+    val connectionPath: ConnectivityPath? = null,
+    val resolvedEndpoint: String? = null,
+    val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
+    val errorMessage: String? = null,
+    val metrics: StreamMetrics = StreamMetrics(),
+    val latestFrame: VideoFrame? = null,
+    val displays: List<RemoteDisplay> = emptyList(),
+    val selectedDisplayIndex: Int = 0,
+    val displayPickerVisible: Boolean = false,
+    val toolbarVisible: Boolean = true,
+    val curtainMode: Boolean = false,
+    val collaborationEnabled: Boolean = false,
+    val collaboratorCursors: Map<String, CollaboratorCursor> = emptyMap(),
+    val audioEnabled: Boolean = false,
+    val clipboardPreview: String? = null,
+    val clipboardSyncActive: Boolean = false,
+    val fileTransferStatus: String? = null,
+    val fileTransferProgress: FileTransferProgress? = null,
+    val viewportPreset: ViewportPreset = ViewportPreset.Full,
+    val viewportPresetBarVisible: Boolean = false,
+    val availableViewportPresets: List<ViewportPreset> = ViewportPreset.defaults,
+    val streamQualityLabel: String = "Smart · 1080p",
+    val keyboardSheetVisible: Boolean = false,
+    val finderVisible: Boolean = false,
+    val finderLoading: Boolean = false,
+    val finderListing: RemoteDirectoryListing? = null,
+    val pointerMode: RemotePointerMode = RemotePointerMode.TRACKPAD,
+    val trackpadCursorX: Float = 0.5f,
+    val trackpadCursorY: Float = 0.5f,
+    /** When true, the stream is view-only — no mouse, tap, or keyboard input is sent to the host. */
+    val watchOnlyMode: Boolean = false,
+    /** Bilinear filtering when scaling the stream to the viewer window. */
+    val smoothScaling: Boolean = true,
+    /** Pinch-zoom scale for tablet viewport (1 = fit). */
+    val viewportZoom: Float = 1f,
+    val viewportPanX: Float = 0f,
+    val viewportPanY: Float = 0f,
+    val pendingCertTrust: PendingCertTrust? = null,
+)
+
+data class PendingCertTrust(
+    val hostId: String,
+    val displayName: String,
+    val fingerprint: String,
+)
+
+sealed interface SessionSideEffect {
+    data object Disconnected : SessionSideEffect
+    data class ShowToast(val message: String) : SessionSideEffect
+}

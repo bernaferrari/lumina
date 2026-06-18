@@ -1,8 +1,10 @@
 use std::sync::Arc;
 use std::thread;
 
-use lumina_core::control::ControlMessage;
-use lumina_core::protocol::VideoPacket;
+use lumina_core::control::{
+    ControlMessage, MSG_AUDIO_FRAME, MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
+    MSG_DISPLAY_LIST,
+};
 use lumina_crypto::{session_key_from_cert, Decryptor};
 use lumina_transport::tls;
 use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection};
@@ -13,7 +15,10 @@ use tokio::runtime::Runtime;
 use lumina_decode::VideoDecoder;
 
 use crate::viewer_pump;
-use crate::{FrameCallback, LuminaFfiError, MetricsCallback};
+use crate::{
+    AudioCallback, ClipboardCallback, CollabCallback, FileTransferCallback, FrameCallback,
+    LuminaDisplay, LuminaFfiError, MetricsCallback,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum WebRtcRole {
@@ -26,6 +31,11 @@ struct WebRtcEngineState {
     runtime: Option<Arc<Runtime>>,
     decryptor: Option<Decryptor>,
     role: Option<WebRtcRole>,
+    displays: Vec<LuminaDisplay>,
+    clipboard_callback: Option<Arc<dyn ClipboardCallback>>,
+    file_callback: Option<Arc<dyn FileTransferCallback>>,
+    collab_callback: Option<Arc<dyn CollabCallback>>,
+    audio_callback: Option<Arc<dyn AudioCallback>>,
 }
 
 static WEBRTC: Mutex<WebRtcEngineState> = Mutex::new(WebRtcEngineState {
@@ -33,7 +43,70 @@ static WEBRTC: Mutex<WebRtcEngineState> = Mutex::new(WebRtcEngineState {
     runtime: None,
     decryptor: None,
     role: None,
+    displays: Vec::new(),
+    clipboard_callback: None,
+    file_callback: None,
+    collab_callback: None,
+    audio_callback: None,
 });
+
+pub(crate) fn is_connected() -> bool {
+    WEBRTC.lock().connection.is_some()
+}
+
+pub(crate) fn get_displays() -> Vec<LuminaDisplay> {
+    WEBRTC.lock().displays.clone()
+}
+
+pub(crate) fn send_control(message: ControlMessage) -> Result<(), LuminaFfiError> {
+    let state = WEBRTC.lock();
+    let connection = state
+        .connection
+        .as_ref()
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    let runtime = state
+        .runtime
+        .as_ref()
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    let payload = message.encode();
+    runtime
+        .block_on(connection.send_control(&payload))
+        .map_err(|_| LuminaFfiError::Transport)
+}
+
+pub(crate) fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
+    send_control(ControlMessage::list_displays())?;
+    let (connection, runtime) = {
+        let state = WEBRTC.lock();
+        let connection = state
+            .connection
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        (connection, runtime)
+    };
+    runtime.block_on(async move {
+        for _ in 0..8 {
+            let payload = connection
+                .recv_control()
+                .await
+                .map_err(|_| LuminaFfiError::Transport)?;
+            let message = ControlMessage::decode(&payload).map_err(|_| LuminaFfiError::Transport)?;
+            if message.kind == MSG_DISPLAY_LIST {
+                let displays = message
+                    .parse_display_list()
+                    .map_err(|_| LuminaFfiError::Transport)?;
+                let converted = displays.iter().map(crate::to_lumina_display).collect::<Vec<_>>();
+                WEBRTC.lock().displays = converted.clone();
+                return Ok(converted);
+            }
+        }
+        Err(LuminaFfiError::Transport)
+    })
+}
 
 #[uniffi::export]
 pub fn webrtc_connect_viewer(
@@ -51,9 +124,7 @@ pub fn webrtc_connect_viewer(
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let session_key = session_key_from_cert(cert.as_ref());
 
-    let runtime = Arc::new(
-        Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?,
-    );
+    let runtime = Arc::new(Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
     let connection = runtime
         .block_on(WebRtcConnection::connect_viewer(WebRtcConfig {
             signaling_url,
@@ -68,6 +139,7 @@ pub fn webrtc_connect_viewer(
     state.runtime = Some(runtime);
     state.decryptor = Some(Decryptor::new(&session_key));
     state.role = Some(WebRtcRole::Viewer);
+    state.displays.clear();
     Ok(())
 }
 
@@ -82,9 +154,7 @@ pub fn webrtc_connect_host(
         return Err(LuminaFfiError::AlreadyConnected);
     }
 
-    let runtime = Arc::new(
-        Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?,
-    );
+    let runtime = Arc::new(Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
     let connection = runtime
         .block_on(WebRtcConnection::connect_host(WebRtcConfig {
             signaling_url,
@@ -99,6 +169,7 @@ pub fn webrtc_connect_host(
     state.runtime = Some(runtime);
     state.decryptor = None;
     state.role = Some(WebRtcRole::Host);
+    state.displays.clear();
     Ok(())
 }
 
@@ -127,30 +198,17 @@ pub fn webrtc_disconnect() {
     state.runtime = None;
     state.decryptor = None;
     state.role = None;
+    state.displays.clear();
 }
 
 #[uniffi::export]
 pub fn webrtc_is_connected() -> bool {
-    WEBRTC.lock().connection.is_some()
+    is_connected()
 }
 
 #[uniffi::export]
 pub fn webrtc_send_input(serialized: String) -> Result<(), LuminaFfiError> {
-    let state = WEBRTC.lock();
-    let connection = state
-        .connection
-        .as_ref()
-        .ok_or(LuminaFfiError::NotInitialized)?;
-    let runtime = state
-        .runtime
-        .as_ref()
-        .ok_or(LuminaFfiError::NotInitialized)?;
-    let message = ControlMessage::input(&serialized);
-    let payload = message.encode();
-    runtime
-        .block_on(connection.send_control(&payload))
-        .map_err(|_| LuminaFfiError::Transport)?;
-    Ok(())
+    send_control(ControlMessage::input(&serialized))
 }
 
 #[uniffi::export]
@@ -191,7 +249,7 @@ pub fn webrtc_start_frame_pump(
                     Ok(bytes) => bytes,
                     Err(_) => break,
                 };
-                let mut packet = match VideoPacket::decode(&encoded) {
+                let mut packet = match lumina_core::protocol::VideoPacket::decode(&encoded) {
                     Ok(packet) => packet,
                     Err(_) => continue,
                 };
@@ -210,7 +268,20 @@ pub fn webrtc_start_frame_pump(
 }
 
 #[uniffi::export]
-pub fn webrtc_start_control_pump(callback: Box<dyn crate::ClipboardCallback>) {
+pub fn webrtc_start_control_pump(
+    clipboard_callback: Box<dyn ClipboardCallback>,
+    file_callback: Box<dyn FileTransferCallback>,
+    collab_callback: Box<dyn CollabCallback>,
+    audio_callback: Box<dyn AudioCallback>,
+) {
+    {
+        let mut state = WEBRTC.lock();
+        state.clipboard_callback = Some(Arc::from(clipboard_callback));
+        state.file_callback = Some(Arc::from(file_callback));
+        state.collab_callback = Some(Arc::from(collab_callback));
+        state.audio_callback = Some(Arc::from(audio_callback));
+    }
+
     let (connection, runtime) = {
         let state = WEBRTC.lock();
         (state.connection.clone(), state.runtime.clone())
@@ -225,13 +296,73 @@ pub fn webrtc_start_control_pump(callback: Box<dyn crate::ClipboardCallback>) {
                     Ok(bytes) => bytes,
                     Err(_) => break,
                 };
-                let message = match lumina_core::control::ControlMessage::decode(&payload) {
+                let message = match ControlMessage::decode(&payload) {
                     Ok(message) => message,
                     Err(_) => continue,
                 };
-                if message.kind == lumina_core::control::MSG_CLIPBOARD {
-                    if let Ok(text) = message.clipboard_text() {
-                        callback.on_clipboard(text);
+
+                let (clipboard, file, collab, audio) = {
+                    let state = WEBRTC.lock();
+                    (
+                        state.clipboard_callback.clone(),
+                        state.file_callback.clone(),
+                        state.collab_callback.clone(),
+                        state.audio_callback.clone(),
+                    )
+                };
+
+                match message.kind {
+                    MSG_CLIPBOARD => {
+                        if let (Some(callback), Ok(text)) =
+                            (clipboard, message.clipboard_text())
+                        {
+                            callback.on_clipboard(text);
+                        }
+                    }
+                    MSG_DISPLAY_LIST => {
+                        if let Ok(displays) = message.parse_display_list() {
+                            WEBRTC.lock().displays =
+                                displays.iter().map(crate::to_lumina_display).collect();
+                        }
+                    }
+                    MSG_COLLAB_CURSOR => {
+                        if let (Some(callback), Ok(payload)) =
+                            (collab, message.parse_collab_cursor())
+                        {
+                            callback.on_cursor(
+                                payload.participant_id,
+                                payload.name,
+                                payload.x,
+                                payload.y,
+                                payload.active,
+                            );
+                        }
+                    }
+                    MSG_COLLAB_PARTICIPANT => {
+                        if let (Some(callback), Ok(payload)) =
+                            (collab, message.parse_collab_participant())
+                        {
+                            callback.on_participant(
+                                payload.participant_id,
+                                payload.name,
+                                payload.joined,
+                            );
+                        }
+                    }
+                    MSG_AUDIO_FRAME => {
+                        if let (Some(callback), Ok(payload)) =
+                            (audio, message.parse_audio_frame())
+                        {
+                            callback.on_audio_frame(
+                                payload.timestamp_us,
+                                payload.sample_rate,
+                                payload.channels,
+                                payload.samples,
+                            );
+                        }
+                    }
+                    _ => {
+                        let _ = file;
                     }
                 }
             }

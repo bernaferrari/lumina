@@ -349,11 +349,60 @@ internal object UniffiBridgeCore {
         )
     }
 
-    fun startWebrtcControlPump(clipboardCallback: (String) -> Unit) {
+    fun startWebrtcControlPump(
+        clipboardCallback: (String) -> Unit,
+        fileProgressCallback: (String, Long, Long) -> Unit,
+        collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
+        collabParticipantCallback: (String, String, Boolean) -> Unit,
+        audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+    ) {
         uniffi.lumina_ffi.webrtcStartControlPump(
             object : ClipboardCallback {
                 override fun onClipboard(text: String) {
                     clipboardCallback(text)
+                }
+            },
+            object : FileTransferCallback {
+                override fun onProgress(
+                    transferId: String,
+                    bytesTransferred: ULong,
+                    totalBytes: ULong,
+                ) {
+                    fileProgressCallback(
+                        transferId,
+                        bytesTransferred.toLong(),
+                        totalBytes.toLong(),
+                    )
+                }
+            },
+            object : CollabCallback {
+                override fun onCursor(
+                    participantId: String,
+                    name: String,
+                    x: Float,
+                    y: Float,
+                    active: Boolean,
+                ) {
+                    collabCursorCallback(participantId, name, x, y, active)
+                }
+
+                override fun onParticipant(participantId: String, name: String, joined: Boolean) {
+                    collabParticipantCallback(participantId, name, joined)
+                }
+            },
+            object : AudioCallback {
+                override fun onAudioFrame(
+                    timestampUs: ULong,
+                    sampleRate: UInt,
+                    channels: UByte,
+                    samples: ByteArray,
+                ) {
+                    audioCallback(
+                        timestampUs.toLong(),
+                        sampleRate.toInt(),
+                        channels.toInt(),
+                        samples,
+                    )
                 }
             },
         )

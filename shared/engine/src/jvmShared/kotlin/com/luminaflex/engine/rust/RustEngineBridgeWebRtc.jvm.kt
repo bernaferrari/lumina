@@ -38,7 +38,19 @@ internal object RustEngineBridgeWebRtc {
         UniffiBridgeCore.startWebrtcFramePump(frameCallback, metricsCallback)
     }
 
-    fun startControlPump(clipboardCallback: (String) -> Unit) {
-        UniffiBridgeCore.startWebrtcControlPump(clipboardCallback)
+    fun startControlPump(
+        clipboardCallback: (String) -> Unit,
+        fileProgressCallback: (String, Long, Long) -> Unit,
+        collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
+        collabParticipantCallback: (String, String, Boolean) -> Unit,
+        audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+    ) {
+        UniffiBridgeCore.startWebrtcControlPump(
+            clipboardCallback = clipboardCallback,
+            fileProgressCallback = fileProgressCallback,
+            collabCursorCallback = collabCursorCallback,
+            collabParticipantCallback = collabParticipantCallback,
+            audioCallback = audioCallback,
+        )
     }
 }

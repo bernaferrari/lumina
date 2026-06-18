@@ -1,7 +1,9 @@
 //! LuminaFlex relay — Rust replacement for relay-server.py (device registry + WebRTC signaling).
 
 use std::collections::HashMap;
+use std::fs;
 use std::net::SocketAddr;
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -27,18 +29,22 @@ struct AppState {
     webrtc_signals: Arc<Mutex<HashMap<String, WebRtcRoom>>>,
     rate_hits: Arc<Mutex<HashMap<String, Vec<Instant>>>>,
     web_root: String,
+    devices_file: PathBuf,
+    public_scheme: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct DeviceRecord {
     id: String,
     name: String,
     platform: String,
-    #[allow(dead_code)]
+    #[serde(default)]
     public_key: String,
     password_hash: String,
     token: String,
+    #[serde(default, rename = "hostCertB64")]
     host_cert_b64: Option<String>,
+    #[serde(rename = "lastSeen")]
     last_seen: f64,
 }
 
@@ -127,6 +133,76 @@ const RATE_WINDOW: Duration = Duration::from_secs(60);
 const RATE_MAX_DEFAULT: usize = 60;
 const RATE_MAX_CONNECT: usize = 8;
 
+fn devices_file_path() -> PathBuf {
+    std::env::var("RELAY_DEVICES_FILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("relay/devices.json"))
+}
+
+fn load_devices(path: &FsPath) -> HashMap<String, DeviceRecord> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return HashMap::new();
+    };
+    let mut devices: HashMap<String, DeviceRecord> = serde_json::from_str(&raw).unwrap_or_default();
+    for (id, record) in &mut devices {
+        record.id.clone_from(id);
+    }
+    devices
+}
+
+fn save_devices(path: &FsPath, devices: &HashMap<String, DeviceRecord>) {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if let Ok(payload) = serde_json::to_string_pretty(devices) {
+        if fs::write(&tmp, payload).is_ok() {
+            let _ = fs::rename(tmp, path);
+        }
+    }
+}
+
+fn persist_devices(state: &AppState) {
+    let devices = state.devices.lock().clone();
+    save_devices(&state.devices_file, &devices);
+}
+
+fn relay_endpoint(headers: &HeaderMap, addr: Option<SocketAddr>, scheme: &str) -> String {
+    let host = headers
+        .get("host")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            addr.map(|socket| format!("{}:{}", socket.ip(), socket.port()))
+                .unwrap_or_else(|| "localhost:8080".into())
+        });
+    format!("{scheme}://{host}")
+}
+
+fn build_router(state: AppState, serve_web: bool) -> Router {
+    let router = Router::new()
+        .route("/health", get(health))
+        .route("/v1/hosts/register", post(register_host))
+        .route("/v1/devices/register", post(register_device))
+        .route("/v1/devices/connect", post(connect_device))
+        .route("/v1/devices/heartbeat", post(device_heartbeat))
+        .route("/v1/devices", get(list_devices))
+        .route("/v1/devices/pending", get(pending_session))
+        .route("/v1/sessions", post(create_session))
+        .route("/v1/sessions/{id}", get(get_session))
+        .route("/v1/webrtc/signal", get(webrtc_signal_get).post(webrtc_signal_post))
+        .layer(CorsLayer::permissive())
+        .with_state(state.clone());
+    if serve_web {
+        router.fallback_service(
+            ServeDir::new(state.web_root).append_index_html_on_directories(true),
+        )
+    } else {
+        router
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -139,39 +215,43 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or(8080);
     let web_root = std::env::var("LUMINA_WEB_ROOT")
         .unwrap_or_else(|_| "../app/web".into());
+    let devices_file = devices_file_path();
+    let tls_cert = std::env::var("RELAY_TLS_CERT").ok();
+    let tls_key = std::env::var("RELAY_TLS_KEY").ok();
+    let public_scheme = std::env::var("RELAY_PUBLIC_SCHEME").unwrap_or_else(|_| {
+        if tls_cert.is_some() && tls_key.is_some() {
+            "https".into()
+        } else {
+            "http".into()
+        }
+    });
 
     let state = AppState {
-        devices: Arc::new(Mutex::new(HashMap::new())),
+        devices: Arc::new(Mutex::new(load_devices(&devices_file))),
         sessions: Arc::new(Mutex::new(HashMap::new())),
         session_tokens: Arc::new(Mutex::new(HashMap::new())),
         webrtc_signals: Arc::new(Mutex::new(HashMap::new())),
         rate_hits: Arc::new(Mutex::new(HashMap::new())),
         web_root,
+        devices_file,
+        public_scheme,
     };
 
-    let app = Router::new()
-        .route("/health", get(health))
-        .route("/v1/hosts/register", post(register_host))
-        .route("/v1/devices/register", post(register_device))
-        .route("/v1/devices/connect", post(connect_device))
-        .route("/v1/devices/heartbeat", post(device_heartbeat))
-        .route("/v1/devices", get(list_devices))
-        .route("/v1/devices/pending", get(pending_session))
-        .route("/v1/sessions", post(create_session))
-        .route("/v1/sessions/{id}", get(get_session))
-        .route("/v1/webrtc/signal", get(webrtc_signal_get).post(webrtc_signal_post))
-        .nest_service("/", ServeDir::new(state.web_root.clone()).append_index_html_on_directories(true))
-        .layer(CorsLayer::permissive())
-        .with_state(state);
-
+    let app = build_router(state, true);
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
-    info!("lumina-relay listening on http://{addr}");
-    let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await?;
+    let make_service = app.into_make_service_with_connect_info::<SocketAddr>();
+
+    match (tls_cert, tls_key) {
+        (Some(cert_path), Some(key_path)) => {
+            let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert_path, key_path).await?;
+            info!("lumina-relay listening on https://{addr}");
+            axum_server::bind_rustls(addr, tls).serve(make_service).await?;
+        }
+        _ => {
+            info!("lumina-relay listening on http://{addr}");
+            axum_server::bind(addr).serve(make_service).await?;
+        }
+    }
     Ok(())
 }
 
@@ -190,7 +270,7 @@ fn device_online(last_seen: f64) -> bool {
     now_epoch() - last_seen < ONLINE_TIMEOUT_SEC
 }
 
-fn client_ip(headers: &HeaderMap, addr: SocketAddr) -> String {
+fn client_ip(headers: &HeaderMap, addr: Option<SocketAddr>) -> String {
     headers
         .get("x-forwarded-for")
         .and_then(|value| value.to_str().ok())
@@ -198,7 +278,10 @@ fn client_ip(headers: &HeaderMap, addr: SocketAddr) -> String {
         .map(str::trim)
         .filter(|ip| !ip.is_empty())
         .map(str::to_string)
-        .unwrap_or_else(|| addr.ip().to_string())
+        .unwrap_or_else(|| {
+            addr.map(|socket| socket.ip().to_string())
+                .unwrap_or_else(|| "127.0.0.1".into())
+        })
 }
 
 fn rate_limited(state: &AppState, ip: &str, max_requests: usize) -> bool {
@@ -301,10 +384,9 @@ fn generate_password() -> String {
 async fn register_host(
     State(state): State<AppState>,
     headers: HeaderMap,
-    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<SocketAddr>,
     Json(body): Json<RegisterHostRequest>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, addr), RATE_MAX_DEFAULT) {
+    if rate_limited(&state, &client_ip(&headers, None), RATE_MAX_DEFAULT) {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
     }
     let token = uuid::Uuid::new_v4().to_string();
@@ -329,10 +411,9 @@ async fn register_host(
 async fn register_device(
     State(state): State<AppState>,
     headers: HeaderMap,
-    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<SocketAddr>,
     Json(body): Json<RegisterDeviceRequest>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, addr), RATE_MAX_DEFAULT) {
+    if rate_limited(&state, &client_ip(&headers, None), RATE_MAX_DEFAULT) {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
     }
     let mut devices = state.devices.lock();
@@ -384,6 +465,8 @@ async fn register_device(
         (id, Some(password))
     };
     let device = devices.get(&device_id).cloned().expect("device exists");
+    drop(devices);
+    persist_devices(&state);
     (
         StatusCode::OK,
         Json(json!({
@@ -399,10 +482,9 @@ async fn register_device(
 async fn connect_device(
     State(state): State<AppState>,
     headers: HeaderMap,
-    axum::extract::ConnectInfo(addr): axum::extract::ConnectInfo<SocketAddr>,
     Json(body): Json<ConnectDeviceRequest>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, addr), RATE_MAX_CONNECT) {
+    if rate_limited(&state, &client_ip(&headers, None), RATE_MAX_CONNECT) {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
     }
     let device = {
@@ -422,7 +504,7 @@ async fn connect_device(
     let token = uuid::Uuid::new_v4().to_string();
     state.sessions.lock().insert(session_id.clone(), device.id.clone());
     state.session_tokens.lock().insert(session_id.clone(), token.clone());
-    let relay_endpoint = format!("http://{}", headers.get("host").and_then(|h| h.to_str().ok()).unwrap_or("localhost:8080"));
+    let relay_endpoint = relay_endpoint(&headers, None, &state.public_scheme);
     (
         StatusCode::OK,
         Json(json!({
@@ -502,7 +584,7 @@ async fn pending_session(
         Json(json!({
             "sessionId": session_id,
             "sessionToken": session_token,
-            "relayEndpoint": "http://localhost:8080",
+            "relayEndpoint": format!("{}://localhost:{}", state.public_scheme, std::env::var("RELAY_PORT").unwrap_or_else(|_| "8080".into())),
             "hostCertB64": device.host_cert_b64,
         })),
     )
@@ -598,4 +680,119 @@ async fn webrtc_signal_post(
         _ => {}
     }
     (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    fn test_state() -> AppState {
+        AppState {
+            devices: Arc::new(Mutex::new(HashMap::new())),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            session_tokens: Arc::new(Mutex::new(HashMap::new())),
+            webrtc_signals: Arc::new(Mutex::new(HashMap::new())),
+            rate_hits: Arc::new(Mutex::new(HashMap::new())),
+            web_root: ".".into(),
+            devices_file: PathBuf::from("/tmp/lumina-relay-test-devices.json"),
+            public_scheme: "http".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn register_and_connect_device() {
+        let state = test_state();
+        let app = build_router(state.clone(), false);
+
+        let register = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/register")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"test-host","platform":"macos"}"#))
+            .unwrap();
+        let register_response = app.clone().oneshot(register).await.unwrap();
+        assert_eq!(register_response.status(), StatusCode::OK);
+        let register_body = register_response.into_body().collect().await.unwrap().to_bytes();
+        let register_json: Value = serde_json::from_slice(&register_body).unwrap();
+        let device_id = register_json["deviceId"].as_str().unwrap().to_string();
+        let password = register_json["password"].as_str().unwrap().to_string();
+        let token = register_json["token"].as_str().unwrap().to_string();
+        assert!(!device_id.is_empty());
+        assert!(!password.is_empty());
+
+        let heartbeat = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/heartbeat")
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","token":"{token}"}}"#
+            )))
+            .unwrap();
+        let heartbeat_response = app.clone().oneshot(heartbeat).await.unwrap();
+        assert_eq!(heartbeat_response.status(), StatusCode::OK);
+
+        let connect = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/connect")
+            .header("content-type", "application/json")
+            .header("host", "relay.test:8080")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","password":"{password}"}}"#
+            )))
+            .unwrap();
+        let connect_response = app.clone().oneshot(connect).await.unwrap();
+        assert_eq!(connect_response.status(), StatusCode::OK);
+        let connect_body = connect_response.into_body().collect().await.unwrap().to_bytes();
+        let connect_json: Value = serde_json::from_slice(&connect_body).unwrap();
+        assert!(connect_json["sessionId"].as_str().is_some());
+        assert!(connect_json["token"].as_str().is_some());
+        assert_eq!(
+            connect_json["relayEndpoint"].as_str(),
+            Some("http://relay.test:8080")
+        );
+    }
+
+    #[tokio::test]
+    async fn webrtc_signal_requires_session_token() {
+        let state = test_state();
+        state
+            .session_tokens
+            .lock()
+            .insert("sess_1".into(), "tok_1".into());
+        let app = build_router(state, false);
+
+        let unauthorized = Request::builder()
+            .method("POST")
+            .uri("/v1/webrtc/signal")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"sessionId":"sess_1","token":"wrong","role":"offer","sdp":"v=0"}"#,
+            ))
+            .unwrap();
+        let response = app.clone().oneshot(unauthorized).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        let authorized = Request::builder()
+            .method("POST")
+            .uri("/v1/webrtc/signal")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"sessionId":"sess_1","token":"tok_1","role":"offer","sdp":"v=0"}"#,
+            ))
+            .unwrap();
+        let response = app.oneshot(authorized).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn password_hash_roundtrip() {
+        let plain = "test-password-123";
+        let stored = hash_password(plain);
+        assert!(verify_password(plain, &stored));
+        assert!(!verify_password("wrong", &stored));
+    }
 }

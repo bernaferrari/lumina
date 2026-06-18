@@ -23,3 +23,6 @@ anyhow = { workspace = true }
 rand = { workspace = true }
 base64 = "0.22"
 scrypt = "0.11"
+axum-server = { version = "0.7", features = ["tls-rustls"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

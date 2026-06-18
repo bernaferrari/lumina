@@ -8,9 +8,18 @@ HOST_BIND="${HOST_BIND:-127.0.0.1:4433}"
 RELAY_PORT="${RELAY_PORT:-8080}"
 RELAY_URL="${RELAY_URL:-http://127.0.0.1:${RELAY_PORT}}"
 CERT_PATH="${CERT_PATH:-config/host-cert.der}"
+USE_RUST_RELAY="${USE_RUST_RELAY:-0}"
 
 echo "==> Building Rust (host agent)"
 cargo build --release -p lumina-host-agent --manifest-path rust/Cargo.toml
+
+if [[ "$USE_RUST_RELAY" == "1" ]]; then
+  echo "==> Building Rust relay"
+  cargo build --release -p lumina-relay --manifest-path rust/Cargo.toml
+  RELAY_BIN="rust/target/release/lumina-relay"
+else
+  RELAY_BIN=""
+fi
 
 HOST_BIN="rust/target/release/lumina-host-agent"
 
@@ -22,7 +31,14 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "==> Starting relay on ${RELAY_URL}"
-LUMINA_WEB_ROOT="$ROOT/app/web" RELAY_PORT="$RELAY_PORT" python3 relay/relay-server.py &
+if [[ "$USE_RUST_RELAY" == "1" ]]; then
+  RELAY_DEVICES_FILE="$ROOT/relay/devices.json" \
+    LUMINA_WEB_ROOT="$ROOT/app/web" \
+    RELAY_PORT="$RELAY_PORT" \
+    "$RELAY_BIN" &
+else
+  LUMINA_WEB_ROOT="$ROOT/app/web" RELAY_PORT="$RELAY_PORT" python3 relay/relay-server.py &
+fi
 sleep 1
 
 HOST_CERT_B64=""
@@ -66,6 +82,11 @@ echo ""
 echo "Relay demo ready."
 echo "  Web viewer:  ${VIEWER_URL}"
 echo "  Native app:  connect to device ID ${DEVICE_ID} with password ${PASSWORD}"
+if [[ "$USE_RUST_RELAY" == "1" ]]; then
+  echo "  Relay:       lumina-relay (Rust)"
+else
+  echo "  Relay:       relay-server.py (set USE_RUST_RELAY=1 for Rust)"
+fi
 echo ""
 echo "Press Ctrl+C to stop."
 wait

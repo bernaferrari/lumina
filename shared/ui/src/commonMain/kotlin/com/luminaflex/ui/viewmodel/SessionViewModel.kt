@@ -4,24 +4,18 @@ import com.luminaflex.connectivity.ConnectivityManager
 import com.luminaflex.domain.model.AdaptiveStreamTuner
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.ConnectionStatus
-import com.luminaflex.domain.model.RemoteDisplay
 import com.luminaflex.domain.model.RemotePointerMode
-import com.luminaflex.domain.model.StreamMetrics
 import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.ui.components.RemoteTextDeliveryMode
 import com.luminaflex.ui.platform.ClipboardContent
-import com.luminaflex.ui.platform.observeLocalClipboardChanges
 import com.luminaflex.ui.platform.readClipboardContent
 import com.luminaflex.ui.platform.stageClipboardImageForTransfer
-import com.luminaflex.ui.platform.writeClipboardText
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.connectivity.usecase.ConnectToHostUseCase
 import com.luminaflex.engine.protocol.ClipboardPayload
-import com.luminaflex.engine.protocol.CollaboratorCursor
-import com.luminaflex.engine.protocol.FileTransferProgress
 import com.luminaflex.engine.protocol.FileTransferRequest
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
 import com.luminaflex.engine.protocol.RemoteFileEntry
@@ -35,13 +29,9 @@ import com.luminaflex.domain.model.StreamingSettings
 import com.luminaflex.domain.security.CertTrustPolicy
 import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.engine.platform.stageRelayHostCert
-import com.luminaflex.engine.protocol.VideoFrame
 import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.plugins.SessionPluginCoordinator
-import kotlin.time.Clock
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.orbitmvi.orbit.Container
@@ -49,60 +39,6 @@ import org.orbitmvi.orbit.ContainerHost
 import org.koin.core.annotation.Factory
 import org.koin.core.annotation.Named
 import org.orbitmvi.orbit.container
-
-data class SessionUiState(
-    val hostId: String = "",
-    val hostDisplayName: String = "",
-    val connectionPath: com.luminaflex.domain.model.ConnectivityPath? = null,
-    val resolvedEndpoint: String? = null,
-    val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
-    val errorMessage: String? = null,
-    val metrics: StreamMetrics = StreamMetrics(),
-    val latestFrame: VideoFrame? = null,
-    val displays: List<RemoteDisplay> = emptyList(),
-    val selectedDisplayIndex: Int = 0,
-    val displayPickerVisible: Boolean = false,
-    val toolbarVisible: Boolean = true,
-    val curtainMode: Boolean = false,
-    val collaborationEnabled: Boolean = false,
-    val collaboratorCursors: Map<String, CollaboratorCursor> = emptyMap(),
-    val audioEnabled: Boolean = false,
-    val clipboardPreview: String? = null,
-    val clipboardSyncActive: Boolean = false,
-    val fileTransferStatus: String? = null,
-    val fileTransferProgress: FileTransferProgress? = null,
-    val viewportPreset: ViewportPreset = ViewportPreset.Full,
-    val viewportPresetBarVisible: Boolean = false,
-    val availableViewportPresets: List<ViewportPreset> = ViewportPreset.defaults,
-    val streamQualityLabel: String = "Smart · 1080p",
-    val keyboardSheetVisible: Boolean = false,
-    val finderVisible: Boolean = false,
-    val finderLoading: Boolean = false,
-    val finderListing: RemoteDirectoryListing? = null,
-    val pointerMode: RemotePointerMode = RemotePointerMode.TRACKPAD,
-    val trackpadCursorX: Float = 0.5f,
-    val trackpadCursorY: Float = 0.5f,
-    /** When true, the stream is view-only — no mouse, tap, or keyboard input is sent to the host. */
-    val watchOnlyMode: Boolean = false,
-    /** Bilinear filtering when scaling the stream to the viewer window. */
-    val smoothScaling: Boolean = true,
-    /** Pinch-zoom scale for tablet viewport (1 = fit). */
-    val viewportZoom: Float = 1f,
-    val viewportPanX: Float = 0f,
-    val viewportPanY: Float = 0f,
-    val pendingCertTrust: PendingCertTrust? = null,
-)
-
-data class PendingCertTrust(
-    val hostId: String,
-    val displayName: String,
-    val fingerprint: String,
-)
-
-sealed interface SessionSideEffect {
-    data object Disconnected : SessionSideEffect
-    data class ShowToast(val message: String) : SessionSideEffect
-}
 
 @Factory
 class SessionViewModel(
@@ -135,11 +71,63 @@ class SessionViewModel(
     private var adaptiveTuner: AdaptiveStreamTuner? = null
     private var adaptiveQualityEnabled: Boolean = false
     private var lastAdaptiveTuneMs: Long = 0L
-    private var clipboardSyncJob: Job? = null
-    private var lastLocalClipboardSent: String? = null
-    private var lastRemoteClipboardReceived: String? = null
-    private var suppressLocalClipboardSyncUntil = kotlin.time.Instant.DISTANT_PAST
     private var pendingNegotiated: NegotiatedSession? = null
+    private val engineObserver = SessionEngineObserver(
+        scope = scope,
+        pluginCoordinator = pluginCoordinator,
+        onMetrics = { metrics -> intent { reduce { state.copy(metrics = metrics) } } },
+        onFrame = { frame, presets, resolved ->
+            intent {
+                reduce {
+                    state.copy(
+                        latestFrame = frame,
+                        availableViewportPresets = presets,
+                        viewportPreset = resolved,
+                    )
+                }
+            }
+        },
+        onDisplays = { displays ->
+            intent {
+                reduce {
+                    state.copy(
+                        displays = displays,
+                        selectedDisplayIndex = displays.firstOrNull()?.index ?: 0,
+                    )
+                }
+            }
+        },
+        onClipboardPreview = { preview, showToast ->
+            intent {
+                reduce { state.copy(clipboardPreview = preview) }
+                if (showToast) {
+                    postSideEffect(SessionSideEffect.ShowToast("Clipboard synced from remote"))
+                }
+            }
+        },
+        onFileTransfer = { status, progress ->
+            intent {
+                reduce {
+                    state.copy(
+                        fileTransferStatus = status,
+                        fileTransferProgress = progress,
+                    )
+                }
+            }
+        },
+        onCollabCursor = { cursor ->
+            intent {
+                reduce {
+                    state.copy(
+                        collaboratorCursors = state.collaboratorCursors + (cursor.participantId to cursor),
+                    )
+                }
+            }
+        },
+        onClipboardSyncActive = { active ->
+            intent { reduce { state.copy(clipboardSyncActive = active) } }
+        },
+    )
 
     fun connect(hostId: String, profile: ConnectionProfile) = intent {
         if (state.connectionStatus == ConnectionStatus.CONNECTING ||
@@ -356,7 +344,17 @@ class SessionViewModel(
                 )
             }
             pluginCoordinator.onSessionConnected(negotiated.sessionId)
-            observeEngine(protocolEngine)
+            engineObserver.observe(
+                protocolEngine = protocolEngine,
+                adaptiveQualityEnabled = adaptiveQualityEnabled,
+                adaptiveTuner = adaptiveTuner,
+                lastAdaptiveTuneMsProvider = { lastAdaptiveTuneMs },
+                lastAdaptiveTuneMsUpdater = { lastAdaptiveTuneMs = it },
+                currentViewportPreset = { state.viewportPreset },
+                onStreamQualityLabel = { label ->
+                    intent { reduce { state.copy(streamQualityLabel = label) } }
+                },
+            )
         }.onFailure { error ->
             val message = error.message ?: "Couldn't connect. Check that the other device is online."
             interactionLogger.state(
@@ -390,145 +388,11 @@ class SessionViewModel(
         connect(hostId, profile)
     }
 
-    private fun observeEngine(protocolEngine: ProtocolEngine) {
-        scope.launch {
-            protocolEngine.observeMetrics().collectLatest { metrics ->
-                intent { reduce { state.copy(metrics = metrics) } }
-                if (adaptiveQualityEnabled) {
-                    maybeTuneStreamQuality(protocolEngine, metrics)
-                }
-            }
-        }
-        scope.launch {
-            protocolEngine.observeVideoFrames().collectLatest { frame ->
-                intent {
-                    val streamPreset = if (frame.height > frame.width) {
-                        ViewportPreset.matchStream(frame.width, frame.height)
-                    } else {
-                        null
-                    }
-                    val presets = buildAvailablePresets(streamPreset)
-                    reduce {
-                        state.copy(
-                            latestFrame = frame,
-                            availableViewportPresets = presets,
-                            viewportPreset = resolveActivePreset(state.viewportPreset, streamPreset),
-                        )
-                    }
-                }
-                pluginCoordinator.onFrameCaptured(frame.width, frame.height)
-            }
-        }
-        scope.launch {
-            protocolEngine.observeDisplays().collectLatest { displays ->
-                intent {
-                    reduce {
-                        state.copy(
-                            displays = displays,
-                            selectedDisplayIndex = displays.firstOrNull()?.index ?: 0,
-                        )
-                    }
-                }
-            }
-        }
-        scope.launch {
-            protocolEngine.observeClipboard().collectLatest { text ->
-                applyRemoteClipboard(text, showToast = true)
-            }
-        }
-        startLocalClipboardSync(protocolEngine)
-        scope.launch {
-            protocolEngine.observeFileTransferProgress().collectLatest { progress ->
-                intent {
-                    reduce {
-                        state.copy(
-                            fileTransferStatus = formatFileTransferProgress(progress),
-                            fileTransferProgress = progress,
-                        )
-                    }
-                }
-            }
-        }
-        scope.launch {
-            protocolEngine.observeCollaboratorCursors().collectLatest { cursor ->
-                intent {
-                    reduce {
-                        state.copy(
-                            collaboratorCursors = state.collaboratorCursors + (cursor.participantId to cursor),
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private fun startLocalClipboardSync(protocolEngine: ProtocolEngine) {
-        clipboardSyncJob?.cancel()
-        clipboardSyncJob = scope.launch {
-            observeLocalClipboardChanges().collectLatest { text ->
-                if (Clock.System.now() < suppressLocalClipboardSyncUntil) return@collectLatest
-                if (text == lastRemoteClipboardReceived || text == lastLocalClipboardSent) return@collectLatest
-                lastLocalClipboardSent = text
-                protocolEngine.sendClipboard(ClipboardPayload(text = text))
-            }
-        }
-        intent { reduce { state.copy(clipboardSyncActive = true) } }
-    }
-
-    private fun stopClipboardSync() {
-        clipboardSyncJob?.cancel()
-        clipboardSyncJob = null
-        lastLocalClipboardSent = null
-        lastRemoteClipboardReceived = null
-        suppressLocalClipboardSyncUntil = kotlin.time.Instant.DISTANT_PAST
-    }
-
-    private suspend fun applyRemoteClipboard(text: String, showToast: Boolean) {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        lastRemoteClipboardReceived = trimmed
-        lastLocalClipboardSent = trimmed
-        suppressLocalClipboardSyncUntil = Clock.System.now() + 2.seconds
-        writeClipboardText(trimmed)
-        intent {
-            reduce { state.copy(clipboardPreview = trimmed.take(80)) }
-            if (showToast) {
-                postSideEffect(SessionSideEffect.ShowToast("Clipboard synced from remote"))
-            }
-        }
-    }
-
-    private suspend fun maybeTuneStreamQuality(
-        protocolEngine: ProtocolEngine,
-        metrics: StreamMetrics,
-    ) {
-        val tuner = adaptiveTuner ?: return
-        val now = Clock.System.now().toEpochMilliseconds()
-        if (now - lastAdaptiveTuneMs < 3_000) return
-        lastAdaptiveTuneMs = now
-
-        val tuned = tuner.tune(metrics) ?: return
-        protocolEngine.sendStreamConfig(
-            maxWidth = tuned.resolution.width,
-            maxHeight = tuned.resolution.height,
-            bitrateKbps = tuned.targetBitrateKbps,
-            maxFps = tuned.targetFps,
-            colorSpace = tuned.colorSpace.name,
-        )
-        intent {
-            reduce {
-                state.copy(
-                    streamQualityLabel = "${tuned.label} · ${tuned.resolution.width}×${tuned.resolution.height}",
-                )
-            }
-        }
-    }
-
     fun disconnect() = intent {
         val hostId = state.hostId
         val frame = state.latestFrame
         interactionLogger.action("screen.session", "session.disconnect", mapOf("host_id" to hostId))
-        stopClipboardSync()
+        engineObserver.stopClipboardSync()
         adaptiveTuner = null
         adaptiveQualityEnabled = false
         lastAdaptiveTuneMs = 0L
@@ -587,21 +451,6 @@ class SessionViewModel(
                 viewer = config.viewer.copy(lastPointerMode = mode.id),
             )
         }
-    }
-
-    private fun buildAvailablePresets(streamPreset: ViewportPreset?): List<ViewportPreset> =
-        buildList {
-            addAll(ViewportPreset.defaults)
-            streamPreset?.let { add(it) }
-        }.distinctBy { it.id }
-
-    private fun resolveActivePreset(
-        current: ViewportPreset,
-        streamPreset: ViewportPreset?,
-    ): ViewportPreset = when {
-        current.id == ViewportPreset.Full.id -> current
-        current.id == "match_stream" && streamPreset != null -> streamPreset
-        else -> current
     }
 
     fun toggleToolbar() = intent {
@@ -908,7 +757,6 @@ class SessionViewModel(
                     notifyClipboardEmpty()
                     return@intent
                 }
-                lastLocalClipboardSent = text
                 engine?.sendPasteText(text)
                     ?.onSuccess {
                         postSideEffect(SessionSideEffect.ShowToast("Pasted to remote"))
@@ -1084,20 +932,4 @@ class SessionViewModel(
             postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't send file"))
         }
     }
-}
-
-private fun formatFileTransferProgress(progress: FileTransferProgress): String {
-    val total = progress.totalBytes
-    val transferred = progress.bytesTransferred
-    if (total > 0) {
-        val percent = (transferred * 100 / total).coerceIn(0, 100)
-        return "$percent% · ${formatBytes(transferred)} of ${formatBytes(total)}"
-    }
-    return formatBytes(transferred)
-}
-
-private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1_000_000 -> "${bytes / 1_000_000} MB"
-    bytes >= 1_000 -> "${bytes / 1_000} KB"
-    else -> "$bytes B"
 }
