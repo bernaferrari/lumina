@@ -742,6 +742,38 @@ void uniffi_lumina_ffi_fn_func_vnc_send_key(uint32_t key_sym, int8_t pressed, Ru
 void uniffi_lumina_ffi_fn_func_vnc_send_pointer(uint16_t x, uint16_t y, uint8_t button_mask, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_CLOSE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_CLOSE
+void uniffi_lumina_ffi_fn_func_vnc_sftp_close(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_DOWNLOAD
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_DOWNLOAD
+uint64_t uniffi_lumina_ffi_fn_func_vnc_sftp_download(RustBuffer remote_path, RustBuffer local_path, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_IS_OPEN
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_IS_OPEN
+int8_t uniffi_lumina_ffi_fn_func_vnc_sftp_is_open(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_LIST
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_LIST
+RustBuffer uniffi_lumina_ffi_fn_func_vnc_sftp_list(RustBuffer path, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_OPEN
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_OPEN
+void uniffi_lumina_ffi_fn_func_vnc_sftp_open(RustBuffer config, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_UPLOAD
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_UPLOAD
+uint64_t uniffi_lumina_ffi_fn_func_vnc_sftp_upload(RustBuffer local_path, RustBuffer remote_path, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_WIDTH
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_WIDTH
 uint32_t uniffi_lumina_ffi_fn_func_vnc_width(RustCallStatus *_Nonnull out_status
@@ -1409,6 +1441,42 @@ uint16_t uniffi_lumina_ffi_checksum_func_vnc_send_key(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SEND_POINTER
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SEND_POINTER
 uint16_t uniffi_lumina_ffi_checksum_func_vnc_send_pointer(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_CLOSE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_CLOSE
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_sftp_close(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_DOWNLOAD
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_DOWNLOAD
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_sftp_download(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_IS_OPEN
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_IS_OPEN
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_sftp_is_open(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_LIST
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_LIST
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_sftp_list(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_OPEN
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_OPEN
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_sftp_open(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_UPLOAD
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_UPLOAD
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_sftp_upload(void
     
 );
 #endif

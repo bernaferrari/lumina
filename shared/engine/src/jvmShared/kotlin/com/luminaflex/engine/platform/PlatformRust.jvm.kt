@@ -37,6 +37,7 @@ actual object PlatformRust {
                         remotePort = ssh.remotePort.toUShort().takeIf { ssh.remotePort > 0 },
                     )
                 },
+                useTls = options.useTls,
             ),
         )
     }
@@ -99,4 +100,23 @@ actual object PlatformRust {
 
     actual fun vncFileChannelRequestDownload(remotePath: String): String =
         UniffiBridgeCore.vncFileChannelRequestDownload(remotePath)
+
+    actual fun vncSftpOpen(config: VncSshConfig) {
+        UniffiBridgeCore.vncSftpOpen(config)
+    }
+
+    actual fun vncSftpClose() {
+        UniffiBridgeCore.vncSftpClose()
+    }
+
+    actual fun vncSftpIsOpen(): Boolean = UniffiBridgeCore.vncSftpIsOpen()
+
+    actual fun vncSftpList(path: String): RustSftpListing =
+        UniffiBridgeCore.vncSftpList(path)
+
+    actual fun vncSftpDownload(remotePath: String, localPath: String): Long =
+        UniffiBridgeCore.vncSftpDownload(remotePath, localPath)
+
+    actual fun vncSftpUpload(localPath: String, remotePath: String): Long =
+        UniffiBridgeCore.vncSftpUpload(localPath, remotePath)
 }

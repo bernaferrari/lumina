@@ -99,6 +99,7 @@ data class NegotiatedSession(
     val vncUsername: String? = null,
     val vncPassword: String? = null,
     val sshTunnel: SshTunnelConfig? = null,
+    val useTls: Boolean = false,
 )
 
 @Serializable
@@ -115,6 +116,7 @@ data class ConnectionProfile(
     val vncAuthMode: VncAuthMode = VncAuthMode.AUTO,
     val vncUsername: String? = null,
     val sshTunnel: SshTunnelConfig? = null,
+    val useTls: Boolean = false,
 )
 
 @Serializable

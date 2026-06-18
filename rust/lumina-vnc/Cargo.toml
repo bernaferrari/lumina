@@ -13,9 +13,12 @@ flate2 = "1.0"
 getrandom = "0.2"
 md5 = "0.7"
 ssh2 = { version = "0.9", optional = true }
+rustls = { workspace = true }
+jpeg-decoder = "0.3"
 thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [features]
-default = ["ssh-tunnel"]
+default = ["ssh-tunnel", "sftp"]
 ssh-tunnel = ["dep:ssh2"]
+sftp = ["ssh-tunnel"]

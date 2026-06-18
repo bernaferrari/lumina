@@ -58,6 +58,7 @@ internal object IosPlatformRustBridge {
                 sshPrivateKeyPath = options.sshTunnel?.privateKeyPath,
                 sshRemoteHost = options.sshTunnel?.remoteHost,
                 sshRemotePort = options.sshTunnel?.remotePort?.toUShort(),
+                useTls = options.useTls,
                 errorPtr,
             )
         }
@@ -178,6 +179,59 @@ internal object IosPlatformRustBridge {
         IosFfiInterop.runResult("vncFileChannelRequestDownload") { errorPtr ->
             bridge.vncFileChannelRequestDownloadWithPath(remotePath, errorPtr)
         }
+
+    fun vncSftpOpen(config: com.luminaflex.engine.platform.VncSshConfig) {
+        IosFfiInterop.runBool("vncSftpOpen") { errorPtr ->
+            bridge.vncSftpOpenWithConfig(
+                host = config.host,
+                port = config.port.toUShort(),
+                username = config.username,
+                password = config.password,
+                privateKeyPath = config.privateKeyPath,
+                remoteHost = config.remoteHost,
+                remotePort = config.remotePort.toUShort().takeIf { config.remotePort > 0 },
+                errorPtr,
+            )
+        }
+    }
+
+    fun vncSftpClose() {
+        bridge.vncSftpClose()
+    }
+
+    fun vncSftpIsOpen(): Boolean = bridge.vncSftpIsOpen()
+
+    fun vncSftpList(path: String): com.luminaflex.engine.platform.RustSftpListing =
+        IosFfiInterop.runResult("vncSftpList") { errorPtr ->
+            bridge.vncSftpListWithPath(path, errorPtr)?.let(::toSftpListing)
+        } ?: com.luminaflex.engine.platform.RustSftpListing(path, null, emptyList())
+
+    fun vncSftpDownload(remotePath: String, localPath: String): Long =
+        IosFfiInterop.runResult("vncSftpDownload") { errorPtr ->
+            bridge.vncSftpDownloadWithRemotePath(remotePath, localPath, errorPtr)?.longValue
+        } ?: 0L
+
+    fun vncSftpUpload(localPath: String, remotePath: String): Long =
+        IosFfiInterop.runResult("vncSftpUpload") { errorPtr ->
+            bridge.vncSftpUploadWithLocalPath(localPath, remotePath, errorPtr)?.longValue
+        } ?: 0L
+
+    private fun toSftpListing(dict: NSDictionary): com.luminaflex.engine.platform.RustSftpListing {
+        val entries = (dict.objectForKey("entries") as? List<*>)?.mapNotNull { item ->
+            val entry = item as? NSDictionary ?: return@mapNotNull null
+            com.luminaflex.engine.platform.RustSftpEntry(
+                name = entry.objectForKey("name") as? String ?: "",
+                path = entry.objectForKey("path") as? String ?: "",
+                isDirectory = (entry.objectForKey("isDirectory") as? platform.Foundation.NSNumber)?.boolValue ?: false,
+                sizeBytes = (entry.objectForKey("sizeBytes") as? Number)?.toLong() ?: 0L,
+            )
+        } ?: emptyList()
+        return com.luminaflex.engine.platform.RustSftpListing(
+            currentPath = dict.objectForKey("currentPath") as? String ?: "",
+            parentPath = dict.objectForKey("parentPath") as? String,
+            entries = entries,
+        )
+    }
 
     private fun toDiscoveredHost(dict: NSDictionary): RustDiscoveredHost =
         RustDiscoveredHost(

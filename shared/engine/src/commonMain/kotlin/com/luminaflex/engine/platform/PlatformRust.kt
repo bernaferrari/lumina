@@ -37,4 +37,11 @@ expect object PlatformRust {
     fun vncFileChannelStartProgressPump(onProgress: (String, Long, Long) -> Unit)
     fun vncFileChannelStartTransfer(path: String, direction: String): String
     fun vncFileChannelRequestDownload(remotePath: String): String
+
+    fun vncSftpOpen(config: VncSshConfig)
+    fun vncSftpClose()
+    fun vncSftpIsOpen(): Boolean
+    fun vncSftpList(path: String): RustSftpListing
+    fun vncSftpDownload(remotePath: String, localPath: String): Long
+    fun vncSftpUpload(localPath: String, remotePath: String): Long
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -19,6 +20,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
+import com.luminaflex.connectivity.vnc.parseVncDeepLinkHost
 import com.luminaflex.ui.platform.LuminaBackHandler
 import com.luminaflex.ui.platform.luminaPlatformBackShortcuts
 import com.luminaflex.ui.screens.HomeScreen
@@ -26,9 +28,10 @@ import com.luminaflex.ui.screens.SessionScreen
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun LuminaNavHost() {
+fun LuminaNavHost(initialDeepLinkHost: String? = null) {
     var homeResumeToken by remember { mutableIntStateOf(0) }
     val backStack = rememberNavBackStack(luminaNavSavedStateConfig, LuminaHomeRoute)
+    val deepLinkHostId = remember(initialDeepLinkHost) { initialDeepLinkHost?.let(::parseVncDeepLinkHost) }
     val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
 
@@ -40,6 +43,13 @@ fun LuminaNavHost() {
     }
 
     LuminaBackHandler(enabled = backStack.size > 1, onBack = navigateBack)
+
+    LaunchedEffect(deepLinkHostId) {
+        val hostId = deepLinkHostId ?: return@LaunchedEffect
+        if (backStack.none { it is LuminaSessionRoute && it.hostId == hostId }) {
+            backStack.add(LuminaSessionRoute(hostId))
+        }
+    }
 
     Box(
         modifier = Modifier

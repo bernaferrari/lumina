@@ -20,10 +20,12 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,7 +48,10 @@ import com.luminaflex.ui.security.SetPinDialog
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
+import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.RemoteHost
+import com.luminaflex.domain.model.VncMachine
+import com.luminaflex.ui.components.LuminaAddVncMachineSheet
 import com.luminaflex.ui.components.LuminaAmbientBackground
 import com.luminaflex.ui.components.LuminaErrorCard
 import com.luminaflex.ui.components.LuminaExpressiveSurface
@@ -139,6 +144,12 @@ fun HomeScreen(
         onConfirm = viewModel::setAppPin,
     )
 
+    LuminaAddVncMachineSheet(
+        visible = state.addVncMachineSheetVisible,
+        onDismiss = { viewModel.closeAddVncMachineSheet() },
+        onSave = { viewModel.saveVncMachine(it) },
+    )
+
     LuminaAmbientBackground {
         Scaffold(
             modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -172,22 +183,34 @@ fun HomeScreen(
                 )
             },
             floatingActionButton = {
-                ExtendedFloatingActionButton(
-                    onClick = { viewModel.discoverHosts() },
-                    icon = {
-                        if (state.isDiscovering) {
-                            LuminaLoadingIndicator(
-                                size = 24.dp,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
-                        } else {
-                            Icon(Icons.Rounded.Radar, contentDescription = "Find devices")
-                        }
-                    },
-                    text = { Text(if (state.isDiscovering) "Searching…" else "Find my devices") },
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    FloatingActionButton(
+                        onClick = { viewModel.openAddVncMachineSheet() },
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Add VNC computer")
+                    }
+                    ExtendedFloatingActionButton(
+                        onClick = { viewModel.discoverHosts() },
+                        icon = {
+                            if (state.isDiscovering) {
+                                LuminaLoadingIndicator(
+                                    size = 24.dp,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Radar, contentDescription = "Find devices")
+                            }
+                        },
+                        text = { Text(if (state.isDiscovering) "Searching…" else "Find my devices") },
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
             },
         ) { padding ->
             val safePadding = rememberLuminaSafePadding()
@@ -222,6 +245,12 @@ fun HomeScreen(
                             onManualConnect = { viewModel.connectToAddress(it) },
                             onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
                             onContinueLastDevice = { viewModel.connectToHost(it) },
+                        )
+
+                        vncMachineGridItems(
+                            machines = state.vncMachines,
+                            previewStore = previewStore,
+                            onConnect = { viewModel.connectToVncMachine(it) },
                         )
 
                         if (state.isDiscovering) {
@@ -267,6 +296,12 @@ fun HomeScreen(
                             onManualConnect = { viewModel.connectToAddress(it) },
                             onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
                             onContinueLastDevice = { viewModel.connectToHost(it) },
+                        )
+
+                        vncMachineListItems(
+                            machines = state.vncMachines,
+                            previewStore = previewStore,
+                            onConnect = { viewModel.connectToVncMachine(it) },
                         )
 
                         if (state.isAutoConnecting) {
@@ -578,4 +613,72 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.homeHeaderItems(
 private fun friendlyHostStatus(host: RemoteHost): String {
     val platform = friendlyPlatformLabel(host.platform)
     return if (host.online) "$platform · Available now" else platform
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.vncMachineListItems(
+    machines: List<VncMachine>,
+    previewStore: HostPreviewStore,
+    onConnect: (VncMachine) -> Unit,
+) {
+    if (machines.isEmpty()) return
+    item {
+        Text(
+            text = "VNC computers",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+        )
+    }
+    items(machines, key = { "vnc-${it.id}" }) { machine ->
+        VncMachinePreviewItem(
+            machine = machine,
+            previewStore = previewStore,
+            onConnect = { onConnect(machine) },
+        )
+    }
+}
+
+private fun androidx.compose.foundation.lazy.grid.LazyGridScope.vncMachineGridItems(
+    machines: List<VncMachine>,
+    previewStore: HostPreviewStore,
+    onConnect: (VncMachine) -> Unit,
+) {
+    if (machines.isEmpty()) return
+    item(span = { GridItemSpan(2) }) {
+        Text(
+            text = "VNC computers",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+        )
+    }
+    items(machines, key = { "vnc-${it.id}" }) { machine ->
+        VncMachinePreviewItem(
+            machine = machine,
+            previewStore = previewStore,
+            onConnect = { onConnect(machine) },
+        )
+    }
+}
+
+@Composable
+private fun VncMachinePreviewItem(
+    machine: VncMachine,
+    previewStore: HostPreviewStore,
+    onConnect: () -> Unit,
+) {
+    val status = buildString {
+        append("VNC · ${machine.host}:${machine.port}")
+        if (machine.useTls) append(" · TLS")
+        if (machine.sshTunnel != null) append(" · SSH")
+    }
+    LuminaHostPreviewCard(
+        hostId = machine.hostEndpointId(),
+        displayName = machine.name,
+        statusLine = status,
+        pathLabel = "Saved",
+        platform = Platform.MACOS,
+        previewStore = previewStore,
+        onConnect = onConnect,
+    )
 }

@@ -1,0 +1,23 @@
+CREATE TABLE connection_profile (
+    id TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    host_id TEXT NOT NULL,
+    profile_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+selectAllProfiles:
+SELECT * FROM connection_profile ORDER BY name;
+
+selectProfileById:
+SELECT * FROM connection_profile WHERE id = ?;
+
+selectProfileByHostId:
+SELECT * FROM connection_profile WHERE host_id = ?;
+
+upsertProfile:
+INSERT OR REPLACE INTO connection_profile(id, name, host_id, profile_json, updated_at)
+VALUES (?, ?, ?, ?, ?);
+
+deleteProfileById:
+DELETE FROM connection_profile WHERE id = ?;

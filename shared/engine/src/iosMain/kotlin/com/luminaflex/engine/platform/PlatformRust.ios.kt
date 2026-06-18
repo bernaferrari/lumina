@@ -81,4 +81,23 @@ actual object PlatformRust {
 
     actual fun vncFileChannelRequestDownload(remotePath: String): String =
         IosPlatformRustBridge.vncFileChannelRequestDownload(remotePath)
+
+    actual fun vncSftpOpen(config: VncSshConfig) {
+        IosPlatformRustBridge.vncSftpOpen(config)
+    }
+
+    actual fun vncSftpClose() {
+        IosPlatformRustBridge.vncSftpClose()
+    }
+
+    actual fun vncSftpIsOpen(): Boolean = IosPlatformRustBridge.vncSftpIsOpen()
+
+    actual fun vncSftpList(path: String): RustSftpListing =
+        IosPlatformRustBridge.vncSftpList(path)
+
+    actual fun vncSftpDownload(remotePath: String, localPath: String): Long =
+        IosPlatformRustBridge.vncSftpDownload(remotePath, localPath)
+
+    actual fun vncSftpUpload(localPath: String, remotePath: String): Long =
+        IosPlatformRustBridge.vncSftpUpload(localPath, remotePath)
 }

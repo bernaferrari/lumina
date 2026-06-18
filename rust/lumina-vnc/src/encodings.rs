@@ -444,10 +444,6 @@ pub fn decode_tight_basic(
     }
     let control = data[offset];
     offset += 1;
-    if control & 0x08 != 0 {
-        return Err(LuminaError::Other("Tight JPEG subencoding not supported".into()));
-    }
-    let stream_id = control & 0x03;
     let mut length = 0usize;
     loop {
         if offset >= data.len() {
@@ -460,19 +456,81 @@ pub fn decode_tight_basic(
             break;
         }
     }
-    let _ = stream_id;
     if data.len() < offset + length {
-        return Err(LuminaError::Other("Tight zlib payload truncated".into()));
+        return Err(LuminaError::Other("Tight payload truncated".into()));
     }
-    let compressed = &data[offset..offset + length];
+    let payload = &data[offset..offset + length];
     offset += length;
-    let mut decoder = ZlibDecoder::new(compressed);
-    let bpp = framebuffer.bpp();
-    let bytes = w as usize * h as usize * bpp;
-    let mut raw = vec![0u8; bytes];
-    decoder
-        .read_exact(&mut raw)
-        .map_err(|error| LuminaError::Other(format!("Tight inflate failed: {error}")))?;
-    framebuffer.blit_raw(x, y, w, h, &raw);
+    if control & 0x08 != 0 {
+        decode_tight_jpeg(framebuffer, x, y, w, h, payload)?;
+    } else {
+        let _stream_id = control & 0x03;
+        let mut decoder = ZlibDecoder::new(payload);
+        let bpp = framebuffer.bpp();
+        let bytes = w as usize * h as usize * bpp;
+        let mut raw = vec![0u8; bytes];
+        decoder
+            .read_exact(&mut raw)
+            .map_err(|error| LuminaError::Other(format!("Tight inflate failed: {error}")))?;
+        framebuffer.blit_raw(x, y, w, h, &raw);
+    }
     Ok(offset)
+}
+
+fn decode_tight_jpeg(
+    framebuffer: &mut Framebuffer,
+    x: u16,
+    y: u16,
+    w: u16,
+    h: u16,
+    jpeg: &[u8],
+) -> Result<()> {
+    let mut decoder = jpeg_decoder::Decoder::new(jpeg);
+    let pixels = decoder
+        .decode()
+        .map_err(|error| LuminaError::Other(format!("Tight JPEG decode failed: {error}")))?;
+    let info = decoder.info().ok_or_else(|| LuminaError::Other("JPEG missing info".into()))?;
+    let bpp = framebuffer.bpp();
+    let mut raw = vec![0u8; w as usize * h as usize * bpp];
+    match info.pixel_format {
+        jpeg_decoder::PixelFormat::RGB24 => {
+            for row in 0..h as usize {
+                for col in 0..w as usize {
+                    let src = (row * info.width as usize + col) * 3;
+                    if src + 3 > pixels.len() {
+                        continue;
+                    }
+                    let dst = (row * w as usize + col) * bpp;
+                    raw[dst] = pixels[src];
+                    raw[dst + 1] = pixels[src + 1];
+                    raw[dst + 2] = pixels[src + 2];
+                    if bpp == 4 {
+                        raw[dst + 3] = 255;
+                    }
+                }
+            }
+        }
+        jpeg_decoder::PixelFormat::L8
+        | jpeg_decoder::PixelFormat::L16
+        | jpeg_decoder::PixelFormat::CMYK32 => {
+            for row in 0..h as usize {
+                for col in 0..w as usize {
+                    let src = row * info.width as usize + col;
+                    if src >= pixels.len() {
+                        continue;
+                    }
+                    let value = pixels[src];
+                    let dst = (row * w as usize + col) * bpp;
+                    raw[dst] = value;
+                    raw[dst + 1] = value;
+                    raw[dst + 2] = value;
+                    if bpp == 4 {
+                        raw[dst + 3] = 255;
+                    }
+                }
+            }
+        }
+    }
+    framebuffer.blit_raw(x, y, w, h, &raw);
+    Ok(())
 }

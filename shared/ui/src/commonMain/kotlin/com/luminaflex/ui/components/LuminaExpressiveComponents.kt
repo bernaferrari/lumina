@@ -101,6 +101,7 @@ fun LuminaSessionFloatingToolbar(
     collaborationEnabled: Boolean,
     audioSupported: Boolean = false,
     audioEnabled: Boolean,
+    curtainSupported: Boolean = true,
     curtainEnabled: Boolean,
     watchOnlyMode: Boolean,
     viewportBarVisible: Boolean,
@@ -236,7 +237,9 @@ fun LuminaSessionFloatingToolbar(
                     selected = pointerMode == RemotePointerMode.ABSOLUTE,
                     onClick = onTogglePointerMode,
                 )
-                LuminaToolbarAction("Privacy", Icons.Rounded.Theaters, curtainEnabled, onToggleCurtain)
+                if (curtainSupported) {
+                    LuminaToolbarAction("Privacy", Icons.Rounded.Theaters, curtainEnabled, onToggleCurtain)
+                }
 
                 Box {
                     LuminaToolbarAction(
