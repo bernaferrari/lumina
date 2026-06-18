@@ -16,6 +16,7 @@ pub enum TransportKind {
 pub enum VideoCodec {
     Av1,
     Vp9,
+    Vp8,
     H265,
     H264,
 }
@@ -136,19 +137,34 @@ fn pick_video_codec(host: VideoCodec, client: VideoCodec) -> VideoCodec {
     }
 }
 
-/// Lower rank = preferred. AV1 primary; VP9 HW fallback; H.265/H.264 legacy.
+/// Lower rank = preferred. AV1 → VP9 → VP8 (Chrome RD family); H.265/H.264 legacy.
 fn codec_rank(codec: VideoCodec) -> u8 {
     match codec {
         VideoCodec::Av1 => 0,
         VideoCodec::Vp9 => 1,
-        VideoCodec::H265 => 2,
-        VideoCodec::H264 => 3,
+        VideoCodec::Vp8 => 2,
+        VideoCodec::H265 => 3,
+        VideoCodec::H264 => 4,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picks_vp8_when_only_common_legacy() {
+        let host = CapabilitySet {
+            video_codec: VideoCodec::Vp8,
+            ..Default::default()
+        };
+        let client = CapabilitySet {
+            video_codec: VideoCodec::H264,
+            ..Default::default()
+        };
+        let agreed = negotiate(&host, &client);
+        assert_eq!(agreed.video_codec, VideoCodec::Vp8);
+    }
 
     #[test]
     fn picks_vp9_when_av1_unavailable() {

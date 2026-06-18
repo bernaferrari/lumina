@@ -7,6 +7,7 @@
 use lumina_core::error::{LuminaError, Result};
 use lumina_capture::CapturedFrame;
 
+use crate::motion::MotionMetrics;
 use crate::video::{EncodedVideoFrame, VideoEncoder, VideoEncoderConfig};
 
 pub struct VideoToolboxEncoder {
@@ -24,8 +25,9 @@ impl VideoToolboxEncoder {
         &mut self,
         frame: &CapturedFrame,
         force_keyframe: bool,
+        motion: &MotionMetrics,
     ) -> Result<Vec<EncodedVideoFrame>> {
-        self.fallback.encode(frame, force_keyframe)
+        self.fallback.encode(frame, force_keyframe, motion)
     }
 
     pub fn drain_packets(&mut self) -> Result<Vec<EncodedVideoFrame>> {

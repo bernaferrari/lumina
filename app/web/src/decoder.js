@@ -1,8 +1,9 @@
-/** Adaptive WebCodecs decoder — AV1 first, VP9 fallback (Chrome Remote Desktop parity). */
+/** Adaptive WebCodecs decoder — AV1 → VP9 → VP8 (Chrome Remote Desktop family). */
 
 const CODEC_CANDIDATES = [
   { codec: "av01.0.05M.08", label: "AV1" },
   { codec: "vp09.00.10.08", label: "VP9" },
+  { codec: "vp8", label: "VP8" },
 ];
 
 export class Av1Decoder {

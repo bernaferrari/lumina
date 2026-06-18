@@ -16,6 +16,7 @@ enum class TransportType {
 enum class VideoCodec {
     AV1,
     VP9,
+    VP8,
     H265,
     H264,
 }

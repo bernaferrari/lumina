@@ -81,7 +81,8 @@ class NegotiateCapabilitiesUseCase(
     private fun codecRank(codec: com.luminaflex.domain.model.VideoCodec): Int = when (codec) {
         com.luminaflex.domain.model.VideoCodec.AV1 -> 0
         com.luminaflex.domain.model.VideoCodec.VP9 -> 1
-        com.luminaflex.domain.model.VideoCodec.H265 -> 2
-        com.luminaflex.domain.model.VideoCodec.H264 -> 3
+        com.luminaflex.domain.model.VideoCodec.VP8 -> 2
+        com.luminaflex.domain.model.VideoCodec.H265 -> 3
+        com.luminaflex.domain.model.VideoCodec.H264 -> 4
     }
 }

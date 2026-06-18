@@ -3,12 +3,14 @@ use lumina_capture::CapturedFrame;
 #[derive(Debug, Clone)]
 pub struct FrameDiff {
     pub change_percentage: f64,
+    pub luma_change_percentage: f64,
 }
 
 pub fn compute_diff(previous: &CapturedFrame, current: &CapturedFrame) -> FrameDiff {
     if previous.width != current.width || previous.height != current.height {
         return FrameDiff {
             change_percentage: 100.0,
+            luma_change_percentage: 100.0,
         };
     }
 
@@ -40,7 +42,10 @@ pub fn compute_diff(previous: &CapturedFrame, current: &CapturedFrame) -> FrameD
         f64::from(u32::try_from(basis_points).unwrap_or(u32::MAX)) / 100.0
     };
 
-    FrameDiff { change_percentage }
+    FrameDiff {
+        change_percentage,
+        luma_change_percentage: change_percentage,
+    }
 }
 
 fn block_changed(

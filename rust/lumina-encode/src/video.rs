@@ -7,6 +7,8 @@ use rav1e::prelude::{
     FrameTypeOverride, Packet, SceneDetectionSpeed,
 };
 
+use crate::fast_av1::{tune_from_metrics, FastAv1Tuning};
+use crate::motion::MotionMetrics;
 use crate::yuv::{rgba_to_yuv420_with_matrix, ColorMatrix, Yuv420Frame};
 
 #[derive(Debug, Clone)]
@@ -46,15 +48,26 @@ pub struct VideoEncoder {
     context: Option<Context<u8>>,
     width: u32,
     height: u32,
+    active_tuning: Option<FastAv1Tuning>,
+    motion_bucket: Option<u8>,
+    previous_yuv: Option<Yuv420Frame>,
+    thread_count: usize,
 }
 
 impl VideoEncoder {
     pub fn new(config: VideoEncoderConfig) -> Self {
+        let thread_count = std::thread::available_parallelism()
+            .map(std::num::NonZeroUsize::get)
+            .unwrap_or(4);
         Self {
             config,
             context: None,
             width: 0,
             height: 0,
+            active_tuning: None,
+            motion_bucket: None,
+            previous_yuv: None,
+            thread_count,
         }
     }
 
@@ -71,18 +84,45 @@ impl VideoEncoder {
         Ok(packets)
     }
 
-    pub fn encode(&mut self, frame: &CapturedFrame, force_keyframe: bool) -> Result<Vec<EncodedVideoFrame>> {
+    pub fn encode(
+        &mut self,
+        frame: &CapturedFrame,
+        force_keyframe: bool,
+        motion: &MotionMetrics,
+    ) -> Result<Vec<EncodedVideoFrame>> {
         if self.config.codec != VideoCodec::Av1 {
             return Err(LuminaError::Codec("only AV1 encoder is implemented".into()));
         }
 
         let encode_width = even_dimension(frame.width);
         let encode_height = even_dimension(frame.height);
-        if self.context.is_none() || self.width != encode_width || self.height != encode_height {
-            self.init_context(encode_width, encode_height)?;
+        let tuning = tune_from_metrics(
+            self.config.target_bitrate_kbps,
+            self.config.speed_preset,
+            motion,
+            self.thread_count,
+        );
+        let bucket = motion_bucket(motion.motion_score);
+        let needs_reinit = self.context.is_none()
+            || self.width != encode_width
+            || self.height != encode_height
+            || self.motion_bucket != Some(bucket);
+        if needs_reinit {
+            self.init_context(encode_width, encode_height, &tuning)?;
+            self.motion_bucket = Some(bucket);
         }
+        self.active_tuning = Some(tuning);
 
-        let yuv = rgba_to_yuv420_with_matrix(frame, self.config.color_matrix)?;
+        let mut yuv = rgba_to_yuv420_with_matrix(frame, self.config.color_matrix)?;
+        if tuning.reuse_chroma {
+            if let Some(ref previous) = self.previous_yuv {
+                if previous.width == yuv.width && previous.height == yuv.height {
+                    yuv.u_plane.clone_from(&previous.u_plane);
+                    yuv.v_plane.clone_from(&previous.v_plane);
+                }
+            }
+        }
+        self.previous_yuv = Some(yuv.clone());
         let context = self
             .context
             .as_ref()
@@ -121,13 +161,12 @@ impl VideoEncoder {
         Ok(packets)
     }
 
-    fn init_context(&mut self, width: u32, height: u32) -> Result<()> {
+    fn init_context(&mut self, width: u32, height: u32, tuning: &FastAv1Tuning) -> Result<()> {
         let width_usize = usize::try_from(width).map_err(|_| LuminaError::Codec("width overflow".into()))?;
         let height_usize = usize::try_from(height).map_err(|_| LuminaError::Codec("height overflow".into()))?;
-        let bitrate = i32::try_from(self.config.target_bitrate_kbps.saturating_mul(1000))
-            .unwrap_or(i32::MAX);
+        let bitrate = i32::try_from(tuning.bitrate_kbps.saturating_mul(1000)).unwrap_or(i32::MAX);
 
-        let preset = self.config.speed_preset.min(10);
+        let preset = tuning.speed_preset.min(10);
         let mut encoder_config = EncoderConfig::with_speed_preset(preset);
         encoder_config.width = width_usize;
         encoder_config.height = height_usize;
@@ -137,25 +176,37 @@ impl VideoEncoder {
         encoder_config.max_key_frame_interval = u64::from(self.config.max_fps.saturating_mul(2).max(1));
         encoder_config.chroma_sampling = ChromaSampling::Cs420;
 
-        // Preset 10 still leaves 10-frame RDO lookahead; minimum valid value is 1.
+        // Interactive remote-desktop cheats: beat average AV1 latency.
         encoder_config.speed_settings.rdo_lookahead_frames = 1;
         encoder_config.speed_settings.scene_detection_mode = SceneDetectionSpeed::None;
+        encoder_config.speed_settings.multiref = false;
+        encoder_config.speed_settings.fast_deblock = true;
+        encoder_config.speed_settings.cdef = false;
+        encoder_config.speed_settings.lrf = false;
 
-        let threads = std::thread::available_parallelism()
-            .map(std::num::NonZeroUsize::get)
-            .unwrap_or(4);
-        encoder_config.tiles = threads.clamp(1, 16);
+        encoder_config.tiles = tuning.tile_count;
 
         let cfg = Config::new()
             .with_encoder_config(encoder_config)
-            .with_threads(threads);
+            .with_threads(self.thread_count);
         let context = cfg
             .new_context()
             .map_err(|error| LuminaError::Codec(error.to_string()))?;
         self.context = Some(context);
         self.width = width;
         self.height = height;
+        self.previous_yuv = None;
         Ok(())
+    }
+}
+
+fn motion_bucket(motion_score: f64) -> u8 {
+    if motion_score < 0.12 {
+        0
+    } else if motion_score < 0.45 {
+        1
+    } else {
+        2
     }
 }
 
@@ -224,11 +275,12 @@ impl VideoEncoderBackend {
         &mut self,
         frame: &CapturedFrame,
         force_keyframe: bool,
+        motion: &MotionMetrics,
     ) -> Result<Vec<EncodedVideoFrame>> {
         match self {
-            Self::Software(encoder) => encoder.encode(frame, force_keyframe),
+            Self::Software(encoder) => encoder.encode(frame, force_keyframe, motion),
             #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
-            Self::VideoToolbox(encoder) => encoder.encode(frame, force_keyframe),
+            Self::VideoToolbox(encoder) => encoder.encode(frame, force_keyframe, motion),
         }
     }
 

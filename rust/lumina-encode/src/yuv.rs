@@ -18,6 +18,7 @@ impl ColorMatrix {
     }
 }
 
+#[derive(Clone)]
 pub struct Yuv420Frame {
     pub y_plane: Vec<u8>,
     pub u_plane: Vec<u8>,
