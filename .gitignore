@@ -39,8 +39,9 @@ rust/target/
 .DS_Store
 Thumbs.db
 
-# Config secrets
+# Config secrets / generated certs
 config/local.*
+config/host-cert.der
 *.env
 .env.*
 

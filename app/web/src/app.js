@@ -1,4 +1,4 @@
-import { Av1Decoder } from "./decoder.js";
+import { Av1Decoder, probeDecoderSupport } from "./decoder.js";
 import { StreamCanvas } from "./canvas.js";
 import {
   parseVideoPacket,
@@ -8,6 +8,7 @@ import {
   pasteText,
   textInput,
   keyEvent,
+  encodeControlInput,
 } from "./protocol.js";
 import { hostKeyCode, shouldCaptureKey } from "./keyboard.js";
 import {
@@ -17,7 +18,12 @@ import {
   getRecentHosts,
   rememberHost,
   gatewayUrlForHost,
+  isRelayDeviceId,
+  rememberRelayDevice,
+  getRecentRelayDevices,
 } from "./connect.js";
+import { connectToRelayDevice, listRelayDevices } from "./relay.js";
+import { LuminaWebRtcViewer } from "./webrtc.js";
 import {
   certDerFromBase64,
   decryptVideoPayload,
@@ -30,10 +36,13 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   socket: null,
+  webrtc: null,
+  transport: "gateway",
   watchOnly: false,
   connected: false,
   lastWsUrl: null,
   lastHostLabel: null,
+  lastRelayPassword: null,
   sessionCryptoKey: null,
   e2eeReady: false,
 };
@@ -54,6 +63,10 @@ const els = {
   connectForm: $("connect-form"),
   hostInput: $("host-input"),
   recentHosts: $("recent-hosts"),
+  relayDevices: $("relay-devices"),
+  relayPasswordRow: $("relay-password-row"),
+  relayPassword: $("relay-password"),
+  pathChip: $("path-chip"),
   wsUrl: $("ws-url"),
   advanced: $("advanced"),
   smoothScaling: $("smooth-scaling"),
@@ -101,10 +114,23 @@ function showOverlay(message, visible = true, { showReconnect = false } = {}) {
 }
 
 function sendInput(payload) {
-  if (!state.socket || state.socket.readyState !== WebSocket.OPEN || state.watchOnly) {
+  if (state.watchOnly) return;
+  if (state.transport === "relay" && state.webrtc) {
+    state.webrtc.sendControl(encodeControlInput(payload));
     return;
   }
-  state.socket.send(payload);
+  if (state.socket && state.socket.readyState === WebSocket.OPEN) {
+    state.socket.send(payload);
+  }
+}
+
+function setPathChip(label) {
+  if (els.pathChip) els.pathChip.textContent = label;
+}
+
+function updateRelayPasswordVisibility() {
+  const show = isRelayDeviceId(els.hostInput.value.trim());
+  els.relayPasswordRow.hidden = !show;
 }
 
 function handleJsonMessage(data) {
@@ -171,31 +197,114 @@ async function decodePacket(packet) {
   }
 }
 
-function connect(wsUrl, hostLabel) {
+async function connectRelay(deviceId, password) {
+  if (!isRelayDeviceId(deviceId) || !password) {
+    setStatus("Enter a 9-digit device ID and password", "error");
+    return;
+  }
+  const codecs = await probeDecoderSupport();
+  if (codecs.length === 0) {
+    setStatus("This browser lacks WebCodecs (AV1/VP9/H264)", "error");
+    return;
+  }
+
+  teardownTransports();
+  rememberRelayDevice(deviceId);
+  state.transport = "relay";
+  state.lastHostLabel = deviceId;
+  state.lastRelayPassword = password;
+  state.sessionCryptoKey = null;
+  state.e2eeReady = false;
+
+  showSession(true);
+  showOverlay("Connecting via relay…", true);
+  setStatus(`Connecting to ${deviceId}…`);
+  setPathChip("Relay");
+
+  try {
+    const session = await connectToRelayDevice(deviceId, password);
+    if (session.hostCertB64) {
+      await prepareE2ee(session.hostCertB64);
+    }
+
+    const viewer = new LuminaWebRtcViewer({
+      relayEndpoint: session.relayEndpoint,
+      sessionId: session.sessionId,
+      token: session.token,
+      iceServers: session.iceServers,
+      onVideoPacket: async (buffer) => {
+        const packet = parseVideoPacket(buffer);
+        if (!packet) return;
+        const decoded = await decodePacket(packet);
+        if (!decoded) return;
+        if (await decoder.decode(decoded)) {
+          showOverlay("", false);
+        }
+      },
+      onClipboard: (text) => {
+        navigator.clipboard?.writeText(text).catch(() => {});
+      },
+      onConnectionState: (connectionState) => {
+        if (connectionState === "connected") {
+          state.connected = true;
+          setStatus("Connected via relay", "ok");
+          els.canvas.focus();
+        }
+        if (connectionState === "failed" || connectionState === "disconnected") {
+          state.connected = false;
+          setStatus("Relay connection lost", "error");
+          showOverlay("Relay connection lost — tap Reconnect", true, { showReconnect: true });
+        }
+      },
+    });
+
+    state.webrtc = viewer;
+    await viewer.connect();
+    state.connected = true;
+    setStatus("Connected via relay", "ok");
+    els.canvas.focus();
+  } catch (error) {
+    console.warn("relay connect failed", error);
+    setStatus(error.message || "Relay connect failed", "error");
+    showOverlay(error.message || "Could not connect via relay", true, { showReconnect: true });
+  }
+}
+
+function teardownTransports() {
+  state.socket?.close();
+  state.socket = null;
+  state.webrtc?.disconnect();
+  state.webrtc = null;
+  decoder.close();
+}
+
+async function connect(wsUrl, hostLabel) {
   if (!wsUrl) {
     setStatus("Enter a computer name or IP", "error");
     return;
   }
 
-  if (state.socket) {
-    state.socket.close();
-  }
+  teardownTransports();
 
-  if (!("VideoDecoder" in window)) {
-    setStatus("This browser lacks WebCodecs AV1 support", "error");
+  const gatewayCodecs = await probeDecoderSupport();
+  if (gatewayCodecs.length === 0) {
+    setStatus("This browser lacks WebCodecs (AV1/VP9/H264)", "error");
     return;
   }
 
   if (hostLabel) rememberHost(hostLabel);
 
+  state.transport = "gateway";
   state.lastWsUrl = wsUrl;
   state.lastHostLabel = hostLabel || wsUrl;
+  state.lastRelayPassword = null;
   state.sessionCryptoKey = null;
   state.e2eeReady = false;
 
   showSession(true);
   showOverlay("Connecting…", true);
   setStatus(`Connecting to ${hostLabel || wsUrl}…`);
+  setPathChip("Direct");
 
   const socket = new WebSocket(wsUrl);
   socket.binaryType = "arraybuffer";
@@ -220,7 +329,7 @@ function connect(wsUrl, hostLabel) {
     if (!packet) return;
     const decoded = await decodePacket(packet);
     if (!decoded) return;
-    if (decoder.decode(decoded)) {
+    if (await decoder.decode(decoded)) {
       showOverlay("", false);
     }
   });
@@ -241,17 +350,74 @@ function connect(wsUrl, hostLabel) {
 }
 
 function reconnect() {
+  if (state.transport === "relay" && state.lastHostLabel && state.lastRelayPassword) {
+    connectRelay(state.lastHostLabel, state.lastRelayPassword);
+    return;
+  }
   if (!state.lastWsUrl) return;
   connect(state.lastWsUrl, state.lastHostLabel);
 }
 
 function disconnect() {
-  state.socket?.close();
-  state.socket = null;
-  decoder.close();
+  teardownTransports();
+  state.connected = false;
+  state.transport = "gateway";
   showSession(false);
   setStatus("Remote desktop");
+  setPathChip("Direct");
   renderRecentHosts();
+  renderRelayDevices();
+  loadRelayDeviceList().catch(() => {});
+}
+
+async function loadRelayDeviceList() {
+  const devices = await listRelayDevices();
+  const online = devices.filter((device) => device.online);
+  els.relayDevices.innerHTML = "";
+  if (!online.length) {
+    els.relayDevices.hidden = true;
+    return;
+  }
+  els.relayDevices.hidden = false;
+  for (const device of online) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "recent-chip";
+    button.textContent = `${device.name} · ${device.id}`;
+    button.addEventListener("click", () => {
+      els.hostInput.value = device.id;
+      updateRelayPasswordVisibility();
+      els.relayPassword.focus();
+    });
+    item.appendChild(button);
+    els.relayDevices.appendChild(item);
+  }
+}
+
+function renderRelayDevices() {
+  const recents = getRecentRelayDevices();
+  if (els.relayDevices.childElementCount > 0) return;
+  els.relayDevices.innerHTML = "";
+  if (!recents.length) {
+    els.relayDevices.hidden = true;
+    return;
+  }
+  els.relayDevices.hidden = false;
+  for (const entry of recents) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "recent-chip";
+    button.textContent = entry.deviceId;
+    button.addEventListener("click", () => {
+      els.hostInput.value = entry.deviceId;
+      updateRelayPasswordVisibility();
+      els.relayPassword.focus();
+    });
+    item.appendChild(button);
+    els.relayDevices.appendChild(item);
+  }
 }
 
 function renderRecentHosts() {
@@ -353,13 +519,20 @@ function bindChrome() {
     event.preventDefault();
     const parsed = parseHostInput(els.hostInput.value.trim());
     if (!parsed) return;
+    if (parsed.mode === "relay") {
+      connectRelay(parsed.deviceId, els.relayPassword.value.trim());
+      return;
+    }
     const wsUrl = resolveWsUrl() || parsed.wsUrl;
     connect(wsUrl, parsed.host);
   });
 
   els.hostInput.addEventListener("input", () => {
+    updateRelayPasswordVisibility();
     const parsed = parseHostInput(els.hostInput.value.trim());
-    if (parsed) els.wsUrl.value = parsed.wsUrl;
+    if (parsed?.mode === "gateway" && parsed.wsUrl) {
+      els.wsUrl.value = parsed.wsUrl;
+    }
   });
 
   els.btnDisconnect.addEventListener("click", disconnect);
@@ -425,18 +598,31 @@ function registerServiceWorker() {
 }
 
 function bootstrap() {
-  const host = defaultHost();
+  const params = new URLSearchParams(location.search);
+  const host = params.get("device") || defaultHost();
   els.hostInput.value = host;
   els.wsUrl.value = localStorage.getItem("lumina.wsUrl") || gatewayUrlForHost(host) || "";
+  if (params.get("password")) {
+    els.relayPassword.value = params.get("password");
+  }
+  updateRelayPasswordVisibility();
 
   renderRecentHosts();
+  renderRelayDevices();
+  loadRelayDeviceList().catch(() => {});
   bindInput();
   bindChrome();
   registerServiceWorker();
 
   if (shouldAutoConnect()) {
     const parsed = parseHostInput(host);
-    if (parsed) connect(resolveWsUrl() || parsed.wsUrl, parsed.host);
+    if (!parsed) return;
+    if (parsed.mode === "relay") {
+      const password = params.get("password") || els.relayPassword.value.trim();
+      if (password) connectRelay(parsed.deviceId, password);
+      return;
+    }
+    connect(resolveWsUrl() || parsed.wsUrl, parsed.host);
   }
 }
 

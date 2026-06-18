@@ -6,10 +6,11 @@ use lumina_crypto::{encrypt_video_payload, Encryptor};
 use lumina_encode::video::EncodedVideoFrame;
 use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection};
 use serde::Deserialize;
-use tokio::sync::mpsc;
+use tokio::sync::broadcast;
 use tracing::{info, warn};
 
 #[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PendingSession {
     session_id: String,
     session_token: String,
@@ -21,7 +22,7 @@ pub fn spawn_relay_poll(
     device_id: String,
     device_token: String,
     host_cert: Vec<u8>,
-    mut packet_rx: mpsc::Receiver<EncodedVideoFrame>,
+    mut packet_rx: broadcast::Receiver<EncodedVideoFrame>,
 ) {
     tokio::spawn(async move {
         let client = reqwest::Client::new();
@@ -68,20 +69,26 @@ pub fn spawn_relay_poll(
             }
 
             if let Some(connection) = webrtc.as_ref() {
-                match packet_rx.try_recv() {
-                    Ok(encoded) => {
+                match packet_rx.recv().await {
+                    Ok(mut encoded) => {
+                        encoded = lumina_transport::latest::coalesce_latest_broadcast(
+                            &mut packet_rx,
+                            encoded,
+                        );
                         let mut payload = encoded.data;
-                        let ciphertext = encrypt_video_payload(&mut encryptor, &payload)
-                            .unwrap_or_default();
-                        if !payload.is_empty() {
-                            payload = ciphertext;
+                        match encrypt_video_payload(&mut encryptor, &payload) {
+                            Ok(ciphertext) => payload = ciphertext,
+                            Err(error) => {
+                                warn!("relay video encrypt failed: {error}");
+                                continue;
+                            }
                         }
                         let packet = VideoPacket {
                             width: encoded.width,
                             height: encoded.height,
                             timestamp_us: encoded.timestamp_us,
                             keyframe: encoded.is_keyframe,
-                            encrypted: !payload.is_empty(),
+                            encrypted: true,
                             payload,
                         };
                         let bytes = packet.encode();
@@ -90,10 +97,8 @@ pub fn spawn_relay_poll(
                             active_session = None;
                         }
                     }
-                    Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {
-                        tokio::time::sleep(Duration::from_millis(5)).await;
-                    }
-                    Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => break,
+                    Err(broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(broadcast::error::RecvError::Closed) => break,
                 }
             } else {
                 tokio::time::sleep(Duration::from_secs(2)).await;

@@ -9,6 +9,10 @@ license.workspace = true
 name = "lumina-host-agent"
 path = "src/main.rs"
 
+[features]
+default = []
+macos-hw = ["lumina-capture/sck", "lumina-encode/videotoolbox"]
+
 [dependencies]
 lumina-core = { path = "../lumina-core" }
 lumina-capture = { path = "../lumina-capture" }

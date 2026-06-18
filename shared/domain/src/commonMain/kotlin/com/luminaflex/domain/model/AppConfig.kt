@@ -91,6 +91,10 @@ data class ConnectivitySettings(
     val defaultQuicPort: Int = 4433,
     val preferTailscaleOverLan: Boolean = true,
     val relayFallback: Boolean = true,
+    val stunUrls: List<String> = listOf("stun:stun.l.google.com:19302"),
+    val turnUrl: String? = null,
+    val turnUsername: String? = null,
+    val turnCredential: String? = null,
 )
 
 @Serializable

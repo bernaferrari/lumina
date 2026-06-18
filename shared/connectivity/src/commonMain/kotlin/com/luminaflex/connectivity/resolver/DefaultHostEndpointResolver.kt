@@ -12,6 +12,7 @@ import com.luminaflex.domain.connectivity.HostEndpointResolver
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.ConnectivityPath
 import com.luminaflex.domain.model.ResolvedEndpoint
+import com.luminaflex.domain.model.iceServersFromConfig
 import com.luminaflex.domain.repository.ConfigRepository
 
 import org.koin.core.annotation.Singleton
@@ -45,11 +46,16 @@ class DefaultHostEndpointResolver(
                 deviceId = hostId,
                 password = password,
             )
+            val iceServers = connection.iceServers.ifEmpty {
+                connectivity.iceServersFromConfig()
+            }
             return ResolvedEndpoint(
                 hostAddress = null,
                 relayEndpoint = connection.relayEndpoint,
                 relaySessionId = connection.sessionId,
                 relayToken = connection.token,
+                hostCertB64 = connection.hostCertB64,
+                iceServers = iceServers,
                 path = ConnectivityPath.RELAY,
             )
         }

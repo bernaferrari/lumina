@@ -47,3 +47,18 @@ pub fn coalesce_latest<T>(receiver: &mut tokio::sync::mpsc::Receiver<T>, mut lat
     }
     latest
 }
+
+pub fn coalesce_latest_broadcast<T: Clone>(
+    receiver: &mut tokio::sync::broadcast::Receiver<T>,
+    mut latest: T,
+) -> T {
+    loop {
+        match receiver.try_recv() {
+            Ok(next) => latest = next,
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+            Err(tokio::sync::broadcast::error::TryRecvError::Closed) => break,
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty) => break,
+        }
+    }
+    latest
+}

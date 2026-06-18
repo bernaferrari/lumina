@@ -34,6 +34,7 @@ import com.luminaflex.domain.model.StreamQualityProfile
 import com.luminaflex.domain.model.StreamingSettings
 import com.luminaflex.domain.security.CertTrustPolicy
 import com.luminaflex.engine.platform.resolveHostCertPath
+import com.luminaflex.engine.platform.stageRelayHostCert
 import com.luminaflex.engine.protocol.VideoFrame
 import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.plugins.SessionPluginCoordinator
@@ -206,7 +207,8 @@ class SessionViewModel(
         }
 
         if (negotiated.agreed.e2ee) {
-            val certPath = negotiated.certPath?.let(::resolveHostCertPath)
+            val certPath = negotiated.hostCertB64?.let(::stageRelayHostCert)?.let(::resolveHostCertPath)
+                ?: negotiated.certPath?.let(::resolveHostCertPath)
                 ?: resolveHostCertPath(config.viewer.hostCertPath)
             val fingerprint = runCatching { rustBridge.certFingerprint(certPath) }.getOrElse {
                 val message = "Couldn't verify host certificate."
@@ -627,6 +629,24 @@ class SessionViewModel(
     fun toggleCollaboration() = intent {
         val enabled = !state.collaborationEnabled
         interactionLogger.action("screen.session", "collaboration.toggle", mapOf("enabled" to enabled.toString()))
+        if (enabled) {
+            engine?.sendCollaboratorCursor(
+                participantId = "local",
+                name = "You",
+                x = state.trackpadCursorX,
+                y = state.trackpadCursorY,
+                active = true,
+            )
+        } else {
+            engine?.sendCollaboratorCursor(
+                participantId = "local",
+                name = "You",
+                x = 0f,
+                y = 0f,
+                active = false,
+            )
+            reduce { state.copy(collaboratorCursors = emptyMap()) }
+        }
         reduce { state.copy(collaborationEnabled = enabled) }
         val message = if (enabled) "Together mode on" else "Together mode off"
         postSideEffect(SessionSideEffect.ShowToast(message))

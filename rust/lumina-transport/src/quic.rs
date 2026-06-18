@@ -38,7 +38,9 @@ pub struct QuicServer {
 impl QuicServer {
     pub fn new(config: QuicConfig) -> Result<Self> {
         let identity = tls::generate_self_signed()?;
-        let server_config = tls::server_config(&identity)?;
+        let transport =
+            tls::transport_config(config.enable_bbr, config.max_idle_timeout_ms);
+        let server_config = tls::server_config_with_transport(&identity, transport)?;
         let endpoint = Endpoint::server(server_config, config.bind_addr)
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
         Ok(Self { endpoint, identity })
@@ -78,7 +80,9 @@ impl QuicClient {
     }
 
     pub fn with_trusted_cert(config: QuicConfig, cert: &CertificateDer<'static>) -> Result<Self> {
-        let client_config = tls::client_config_from_cert(cert)?;
+        let transport =
+            tls::transport_config(config.enable_bbr, config.max_idle_timeout_ms);
+        let client_config = tls::client_config_from_cert_with_transport(cert, transport)?;
         let mut endpoint = Endpoint::client(config.bind_addr)
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
         endpoint.set_default_client_config(client_config);

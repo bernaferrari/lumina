@@ -50,17 +50,28 @@
           </p>
           <form id="connect-form" class="connect-form">
             <label>
-              <span>Computer</span>
+              <span>Computer or device ID</span>
               <input
                 type="text"
                 id="host-input"
                 name="host"
-                placeholder="127.0.0.1 or my-mac.local"
+                placeholder="127.0.0.1, my-mac.local, or 9-digit relay ID"
                 autocomplete="off"
                 required
               />
             </label>
+            <label id="relay-password-row" hidden>
+              <span>Relay password</span>
+              <input
+                type="password"
+                id="relay-password"
+                name="relayPassword"
+                placeholder="From the person hosting"
+                autocomplete="current-password"
+              />
+            </label>
             <ul class="recent-hosts" id="recent-hosts" hidden></ul>
+            <ul class="recent-hosts" id="relay-devices" hidden></ul>
             <button type="submit" class="btn primary btn-large" id="btn-connect">Connect</button>
           </form>
           <details class="advanced" id="advanced">
@@ -78,7 +89,7 @@
           </details>
           <p class="hint" id="connect-hint">
             Install the <a href="/install.html" id="extension-link">Chrome extension</a> for one-click access from the toolbar.
-            Local demo: <code>./scripts/demo-web.sh</code>
+            LAN: <code>./scripts/demo-web.sh</code> · Relay: <code>./scripts/demo-relay.sh</code>
           </p>
           <button type="button" class="btn ghost btn-install" id="btn-install" hidden>
             Install app

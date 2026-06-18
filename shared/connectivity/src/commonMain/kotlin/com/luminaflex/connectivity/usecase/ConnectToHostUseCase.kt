@@ -7,6 +7,7 @@ import com.luminaflex.domain.model.ConnectivityPath
 import com.luminaflex.domain.model.NegotiatedSession
 import com.luminaflex.domain.model.SessionRole
 import com.luminaflex.domain.model.TransportType
+import com.luminaflex.domain.model.iceServersFromConfig
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.security.TrustedHostPolicy
 import com.luminaflex.domain.usecase.NegotiateCapabilitiesUseCase
@@ -54,6 +55,8 @@ class ConnectToHostUseCase(
             else -> resolved.hostAddress ?: config.viewer.hostAddress
         }
 
+        val iceServers = resolved.iceServers.ifEmpty { config.connectivity.iceServersFromConfig() }
+
         return NegotiatedSession(
             sessionId = sessionId,
             role = SessionRole.VIEWER,
@@ -64,7 +67,9 @@ class ConnectToHostUseCase(
             relayToken = resolved.relayToken,
             hostAddress = hostAddress,
             certPath = config.viewer.hostCertPath,
+            hostCertB64 = resolved.hostCertB64,
             connectionPath = resolved.path,
+            iceServers = iceServers,
         )
     }
 

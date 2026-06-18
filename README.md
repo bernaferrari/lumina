@@ -32,6 +32,28 @@ Rust Core (rust/*) — capture, AV1 encode, quinn transport, E2EE
 | `:host-agent` | Kotlin launcher for Rust headless agent |
 | `rust/lumina-*` | Rust performance core crates |
 
+## Repository setup
+
+Local git is already initialized. To normalize the branch, build, and create the first commit:
+
+```bash
+chmod +x scripts/init-repo.sh
+./scripts/init-repo.sh
+```
+
+When you are ready to publish (no remote is configured yet):
+
+```bash
+# GitHub CLI
+gh repo create luminaflex --private --source=. --remote=origin --push
+
+# or manual
+git remote add origin https://github.com/<you>/luminaflex.git
+git push -u origin main
+```
+
+Quality gate before every push: `./scripts/ship.sh`
+
 ## Quick Start
 
 ### Prerequisites
@@ -45,8 +67,15 @@ Rust Core (rust/*) — capture, AV1 encode, quinn transport, E2EE
 ### Build Rust core
 
 ```bash
-chmod +x scripts/build-rust.sh
+chmod +x scripts/build-rust.sh scripts/clean-artifacts.sh
 ./scripts/build-rust.sh
+```
+
+After `./scripts/clean-artifacts.sh`, rebuild before running demos. On macOS, optional HW paths:
+
+```bash
+cargo build --release -p lumina-host-agent --manifest-path rust/Cargo.toml \
+  --features lumina-capture/sck,lumina-encode/videotoolbox
 ```
 
 ### Run desktop client
@@ -123,7 +152,16 @@ Full steps: [app/web/install.html](app/web/install.html) (also served at `/insta
 | `lumina-web-gateway` | Rust bridge: one WS client ↔ QUIC viewer session to the host |
 | `relay/relay-server.py` | Serves the static web app + PWA manifest on `:8080` |
 
-Best experience: Chrome or Edge on desktop/laptop with hardware AV1 decode. Encrypted (E2EE) streams require the native app today.
+Best experience: Chrome or Edge on desktop/laptop with hardware AV1 decode. **LAN** uses the web gateway (`demo-web.sh`). **Relay** (9-digit device ID) uses WebRTC in the browser (`demo-relay.sh`) with E2EE when the host registers its certificate.
+
+### Relay demo (WebRTC + 9-digit device ID)
+
+```bash
+chmod +x scripts/demo-relay.sh
+./scripts/demo-relay.sh
+```
+
+Opens the web viewer with a registered device ID and password. The host shares one capture pipeline for QUIC and relay WebRTC.
 
 ### Self-host relay (Docker)
 
@@ -212,7 +250,8 @@ Runtime config lives in `config/default.yaml`. All settings are overridable via 
 - [x] **M3 parity** — QUIC control channel, clipboard/file transfer, multi-display, Compose RGBA canvas, UniFFI desktop bridge
 - [x] **M4 features** — bidirectional A/V (control-channel + negotiation), collab cursors, builtin plugins, Android host (MediaProjection + AV1)
 - [x] **M5 web viewer (beta)** — `app/web` + `lumina-web-gateway` (WebSocket bridge; Compose Wasm later)
-- [ ] **M5 release** — AI assist, printing, full Compose Wasm parity
+- [x] **M5 relay web** — browser WebRTC viewer, relay E2EE cert, `demo-relay.sh`
+- [ ] **M5 release** — AI assist (plugin stub), printing (plugin stub), full Compose Wasm parity
 
 ## License
 

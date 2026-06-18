@@ -49,3 +49,19 @@ export function pasteText(text) {
 export function textInput(text) {
   return JSON.stringify({ type: "text", text });
 }
+
+const CONTROL_MAGIC = [0x4c, 0x4d, 0x4e, 0x43];
+const MSG_INPUT = 13;
+
+/** Wrap JSON input for lumina-control WebRTC data channel (LMNC + MSG_INPUT). */
+export function encodeControlInput(jsonPayload) {
+  const payload = new TextEncoder().encode(jsonPayload);
+  const buffer = new ArrayBuffer(9 + payload.length);
+  const view = new DataView(buffer);
+  const bytes = new Uint8Array(buffer);
+  bytes.set(CONTROL_MAGIC, 0);
+  view.setUint8(4, MSG_INPUT);
+  view.setUint32(5, payload.length, true);
+  bytes.set(payload, 9);
+  return buffer;
+}

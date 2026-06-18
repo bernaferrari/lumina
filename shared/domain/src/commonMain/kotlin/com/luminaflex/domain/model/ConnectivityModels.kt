@@ -19,6 +19,8 @@ data class ResolvedEndpoint(
     val relayEndpoint: String? = null,
     val relaySessionId: String? = null,
     val relayToken: String? = null,
+    val hostCertB64: String? = null,
+    val iceServers: List<IceServerConfig> = emptyList(),
     val path: ConnectivityPath = ConnectivityPath.MANUAL,
     val latencyMs: Double? = null,
     val encrypted: Boolean = true,
