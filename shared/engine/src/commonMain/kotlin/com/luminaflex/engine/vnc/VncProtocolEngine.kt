@@ -3,9 +3,14 @@ package com.luminaflex.engine.vnc
 import com.luminaflex.domain.model.NegotiatedSession
 import com.luminaflex.domain.model.RemoteDisplay
 import com.luminaflex.domain.model.Resolution
+import com.luminaflex.domain.model.SshTunnelConfig
 import com.luminaflex.domain.model.StreamMetrics
 import com.luminaflex.domain.model.TransportType
+import com.luminaflex.domain.model.VncAuthMode
 import com.luminaflex.engine.platform.PlatformRust
+import com.luminaflex.engine.platform.RustVncDisplay
+import com.luminaflex.engine.platform.VncConnectOptions
+import com.luminaflex.engine.platform.toRemoteDisplay
 import com.luminaflex.engine.protocol.AudioFrame
 import com.luminaflex.engine.protocol.ClipboardPayload
 import com.luminaflex.engine.protocol.FileTransferHandle
@@ -27,9 +32,10 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.min
 import kotlin.time.Clock
 
-/** RFB 3.8 viewer — Rust [lumina-vnc] TCP client on every platform (Android, iOS, desktop). */
+/** RFB 3.8 viewer — Rust [lumina-vnc] TCP/SSH client on every platform. */
 class VncProtocolEngine(
     private val fileChannel: VncFileChannel = VncFileChannel(),
 ) : ProtocolEngine {
@@ -49,6 +55,8 @@ class VncProtocolEngine(
     private var pointerY = 0
     private var buttonMask = 0
     private var vncHostAddress: String? = null
+    private var reconnectAttempts = 0
+    private var lastSession: NegotiatedSession? = null
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
     override fun observeFileTransferProgress(): Flow<FileTransferProgress> = fileChannel.progress
@@ -58,27 +66,28 @@ class VncProtocolEngine(
 
     override suspend fun connect(session: NegotiatedSession): Result<Unit> = runCatching {
         disconnect().getOrThrow()
+        lastSession = session
+        reconnectAttempts = 0
+        openSession(session)
+    }
+
+    private suspend fun openSession(session: NegotiatedSession) {
         val endpoint = parseVncEndpoint(session.hostAddress)
             ?: error("VNC host address missing (expected vnc://host:5900 or host:5900)")
         vncHostAddress = session.hostAddress
         val address = buildRustVncEndpoint(endpoint)
-        PlatformRust.vncConnect(address, endpoint.password)
-        isConnected = true
-
-        val width = PlatformRust.vncWidth()
-        val height = PlatformRust.vncHeight()
-        val name = PlatformRust.vncDesktopName()
-
-        _displays.value = listOf(
-            RemoteDisplay(
-                index = 0,
-                width = width,
-                height = height,
-                name = name.ifBlank { "VNC Display" },
-                primary = true,
+        val password = session.vncPassword ?: endpoint.password
+        PlatformRust.vncConnectConfig(
+            VncConnectOptions(
+                endpoint = address,
+                password = password,
+                username = session.vncUsername,
+                authMode = session.vncAuthMode.toRust(),
+                sshTunnel = session.sshTunnel?.toRust(),
             ),
         )
-        _metrics.value = StreamMetrics(resolution = Resolution(width, height))
+        isConnected = true
+        refreshDisplays()
         sessionJob = scope.launch { pumpFrames() }
         runCatching { fileChannel.open(vncHostAddress) }
     }
@@ -96,6 +105,12 @@ class VncProtocolEngine(
         _displays.value = emptyList()
         vncHostAddress = null
         fileChannel.close()
+    }
+
+    override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
+        check(isConnected) { "VNC not connected" }
+        PlatformRust.vncSelectDisplay(index)
+        refreshDisplays()
     }
 
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
@@ -126,10 +141,7 @@ class VncProtocolEngine(
                 PlatformRust.vncSendKey(ch.code, true)
                 PlatformRust.vncSendKey(ch.code, false)
             }
-            is InputEvent.PasteText -> event.text.forEach { ch ->
-                PlatformRust.vncSendKey(ch.code, true)
-                PlatformRust.vncSendKey(ch.code, false)
-            }
+            is InputEvent.PasteText -> pasteViaClipboard(event.text)
             is InputEvent.Touch -> {
                 when (event.action) {
                     com.luminaflex.engine.protocol.TouchAction.DOWN,
@@ -169,6 +181,9 @@ class VncProtocolEngine(
         }
     }
 
+    override suspend fun sendCurtain(enabled: Boolean): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Curtain mode is not available over VNC"))
+
     override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
         runCatching {
             if (!fileChannel.isOpen()) {
@@ -190,9 +205,49 @@ class VncProtocolEngine(
             FileTransferHandle(id = id, totalBytes = 0)
         }
 
-    override suspend fun startAudio(): Result<Unit> = Result.success(Unit)
+    override suspend fun startAudio(): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Audio is not available over VNC"))
+
     override suspend fun stopAudio(): Result<Unit> = Result.success(Unit)
-    override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = Result.success(Unit)
+
+    override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Audio is not available over VNC"))
+
+    private suspend fun pasteViaClipboard(text: String) {
+        if (text.isBlank()) return
+        PlatformRust.vncSendClipboard(text)
+        // Screens-style paste: clipboard sync + Cmd+V (macOS targets) / Ctrl+V (others).
+        val modifier = KEY_SUPER_L
+        PlatformRust.vncSendKey(modifier, true)
+        PlatformRust.vncSendKey(KEY_V, true)
+        PlatformRust.vncSendKey(KEY_V, false)
+        PlatformRust.vncSendKey(modifier, false)
+    }
+
+    private fun refreshDisplays() {
+        val displays: List<RustVncDisplay> = PlatformRust.vncListDisplays()
+        if (displays.isNotEmpty()) {
+            _displays.value = displays.map { it.toRemoteDisplay() }
+            val primary = displays.firstOrNull { it.primary } ?: displays.first()
+            _metrics.value = _metrics.value.copy(
+                resolution = Resolution(primary.width, primary.height),
+            )
+            return
+        }
+        val width = PlatformRust.vncWidth()
+        val height = PlatformRust.vncHeight()
+        val name = PlatformRust.vncDesktopName()
+        _displays.value = listOf(
+            RemoteDisplay(
+                index = 0,
+                width = width,
+                height = height,
+                name = name.ifBlank { "VNC Display" },
+                primary = true,
+            ),
+        )
+        _metrics.value = _metrics.value.copy(resolution = Resolution(width, height))
+    }
 
     private suspend fun pumpFrames() {
         var frames = 0
@@ -227,8 +282,26 @@ class VncProtocolEngine(
         } catch (error: Throwable) {
             isConnected = false
             _metrics.value = _metrics.value.copy(fps = 0.0)
-            throw error
+            attemptReconnect(error)
         }
+    }
+
+    private suspend fun attemptReconnect(cause: Throwable) {
+        val session = lastSession ?: throw cause
+        if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+            throw cause
+        }
+        reconnectAttempts++
+        val backoffMs = min(30_000L, 1_000L shl (reconnectAttempts - 1))
+        delay(backoffMs)
+        runCatching { openSession(session) }
+            .onFailure { throw cause }
+    }
+
+    companion object {
+        private const val MAX_RECONNECT_ATTEMPTS = 5
+        private const val KEY_SUPER_L = 0xFFEB
+        private const val KEY_V = 0x0076
     }
 }
 
@@ -236,3 +309,20 @@ private fun buildRustVncEndpoint(endpoint: VncEndpoint): String {
     val passwordPrefix = endpoint.password?.let { "$it@" }.orEmpty()
     return "vnc://$passwordPrefix${endpoint.host}:${endpoint.port}"
 }
+
+private fun VncAuthMode.toRust(): String = when (this) {
+    VncAuthMode.AUTO -> "AUTO"
+    VncAuthMode.VNC_PASSWORD -> "VNC_PASSWORD"
+    VncAuthMode.MACOS_LOGIN -> "MACOS_LOGIN"
+    VncAuthMode.NONE -> "NONE"
+}
+
+private fun SshTunnelConfig.toRust() = com.luminaflex.engine.platform.VncSshConfig(
+        host = host,
+        port = port,
+        username = username,
+        password = password,
+        privateKeyPath = privateKeyPath,
+        remoteHost = remoteHost,
+        remotePort = remotePort,
+    )

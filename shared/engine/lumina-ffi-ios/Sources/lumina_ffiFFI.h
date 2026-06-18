@@ -300,6 +300,13 @@ typedef void (*UniffiCallbackInterfaceFrameCallbackMethod0)(uint64_t, RustBuffer
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_HOST_INPUT_CALLBACK_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_HOST_INPUT_CALLBACK_METHOD0
+typedef void (*UniffiCallbackInterfaceHostInputCallbackMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_LUMINA_VNC_CLIPBOARD_CALLBACK_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_LUMINA_VNC_CLIPBOARD_CALLBACK_METHOD0
 typedef void (*UniffiCallbackInterfaceLuminaVncClipboardCallbackMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
@@ -363,6 +370,14 @@ typedef struct UniffiVTableCallbackInterfaceFrameCallback {
 } UniffiVTableCallbackInterfaceFrameCallback;
 
 #endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_HOST_INPUT_CALLBACK
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_HOST_INPUT_CALLBACK
+typedef struct UniffiVTableCallbackInterfaceHostInputCallback {
+    UniffiCallbackInterfaceHostInputCallbackMethod0 _Nonnull onInputJson;
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+} UniffiVTableCallbackInterfaceHostInputCallback;
+
+#endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_LUMINA_VNC_CLIPBOARD_CALLBACK
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_LUMINA_VNC_CLIPBOARD_CALLBACK
 typedef struct UniffiVTableCallbackInterfaceLuminaVncClipboardCallback {
@@ -407,6 +422,11 @@ void uniffi_lumina_ffi_fn_init_callback_vtable_filetransfercallback(UniffiVTable
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_FRAMECALLBACK
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_FRAMECALLBACK
 void uniffi_lumina_ffi_fn_init_callback_vtable_framecallback(UniffiVTableCallbackInterfaceFrameCallback* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_HOSTINPUTCALLBACK
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_HOSTINPUTCALLBACK
+void uniffi_lumina_ffi_fn_init_callback_vtable_hostinputcallback(UniffiVTableCallbackInterfaceHostInputCallback* _Nonnull vtable
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_LUMINAVNCCLIPBOARDCALLBACK
@@ -463,6 +483,11 @@ int8_t uniffi_lumina_ffi_fn_func_host_curtain_enabled(RustCallStatus *_Nonnull o
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_IS_VIEWER_CONNECTED
 int8_t uniffi_lumina_ffi_fn_func_host_is_viewer_connected(RustCallStatus *_Nonnull out_status
     
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_SEND_AUDIO
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_SEND_AUDIO
+void uniffi_lumina_ffi_fn_func_host_send_audio(RustBuffer samples, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_SEND_VIDEO_PACKET
@@ -547,6 +572,11 @@ void uniffi_lumina_ffi_fn_func_send_text_input(RustBuffer text, RustCallStatus *
 void uniffi_lumina_ffi_fn_func_send_viewer_video(uint32_t width, uint32_t height, uint64_t timestamp_us, int8_t keyframe, RustBuffer payload, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SET_HOST_INPUT_CALLBACK
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SET_HOST_INPUT_CALLBACK
+void uniffi_lumina_ffi_fn_func_set_host_input_callback(uint64_t callback, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SET_INCOMING_DIRECTORY
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SET_INCOMING_DIRECTORY
 void uniffi_lumina_ffi_fn_func_set_incoming_directory(RustBuffer path, RustCallStatus *_Nonnull out_status
@@ -610,6 +640,11 @@ void uniffi_lumina_ffi_fn_func_stop_host(RustCallStatus *_Nonnull out_status
 void uniffi_lumina_ffi_fn_func_vnc_connect(RustBuffer endpoint, RustBuffer password, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_CONNECT_CONFIG
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_CONNECT_CONFIG
+void uniffi_lumina_ffi_fn_func_vnc_connect_config(RustBuffer config, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_DESKTOP_NAME
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_DESKTOP_NAME
 RustBuffer uniffi_lumina_ffi_fn_func_vnc_desktop_name(RustCallStatus *_Nonnull out_status
@@ -670,6 +705,12 @@ uint32_t uniffi_lumina_ffi_fn_func_vnc_height(RustCallStatus *_Nonnull out_statu
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_LIST_DISPLAYS
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_LIST_DISPLAYS
+RustBuffer uniffi_lumina_ffi_fn_func_vnc_list_displays(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_POLL
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_POLL
 RustBuffer uniffi_lumina_ffi_fn_func_vnc_poll(uint64_t clipboard_callback, RustCallStatus *_Nonnull out_status
@@ -679,6 +720,11 @@ RustBuffer uniffi_lumina_ffi_fn_func_vnc_poll(uint64_t clipboard_callback, RustC
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_REQUEST_FRAME
 void uniffi_lumina_ffi_fn_func_vnc_request_frame(RustCallStatus *_Nonnull out_status
     
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SELECT_DISPLAY
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SELECT_DISPLAY
+void uniffi_lumina_ffi_fn_func_vnc_select_display(uint32_t index, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SEND_CLIPBOARD
@@ -1072,6 +1118,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_host_is_viewer_connected(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_SEND_AUDIO
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_SEND_AUDIO
+uint16_t uniffi_lumina_ffi_checksum_func_host_send_audio(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_SEND_VIDEO_PACKET
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_SEND_VIDEO_PACKET
 uint16_t uniffi_lumina_ffi_checksum_func_host_send_video_packet(void
@@ -1168,6 +1220,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_send_viewer_video(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SET_HOST_INPUT_CALLBACK
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SET_HOST_INPUT_CALLBACK
+uint16_t uniffi_lumina_ffi_checksum_func_set_host_input_callback(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SET_INCOMING_DIRECTORY
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SET_INCOMING_DIRECTORY
 uint16_t uniffi_lumina_ffi_checksum_func_set_incoming_directory(void
@@ -1240,6 +1298,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_vnc_connect(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_CONNECT_CONFIG
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_CONNECT_CONFIG
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_connect_config(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_DESKTOP_NAME
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_DESKTOP_NAME
 uint16_t uniffi_lumina_ffi_checksum_func_vnc_desktop_name(void
@@ -1306,6 +1370,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_vnc_height(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_LIST_DISPLAYS
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_LIST_DISPLAYS
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_list_displays(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_POLL
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_POLL
 uint16_t uniffi_lumina_ffi_checksum_func_vnc_poll(void
@@ -1315,6 +1385,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_vnc_poll(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_REQUEST_FRAME
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_REQUEST_FRAME
 uint16_t uniffi_lumina_ffi_checksum_func_vnc_request_frame(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SELECT_DISPLAY
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SELECT_DISPLAY
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_select_display(void
     
 );
 #endif
@@ -1429,6 +1505,12 @@ uint16_t uniffi_lumina_ffi_checksum_method_filetransfercallback_on_progress(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_FRAMECALLBACK_ON_FRAME
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_FRAMECALLBACK_ON_FRAME
 uint16_t uniffi_lumina_ffi_checksum_method_framecallback_on_frame(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_HOSTINPUTCALLBACK_ON_INPUT_JSON
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_HOSTINPUTCALLBACK_ON_INPUT_JSON
+uint16_t uniffi_lumina_ffi_checksum_method_hostinputcallback_on_input_json(void
     
 );
 #endif

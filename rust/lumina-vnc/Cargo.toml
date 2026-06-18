@@ -9,5 +9,13 @@ license.workspace = true
 lumina-core = { path = "../lumina-core" }
 des = "0.8"
 generic-array = "0.14"
+flate2 = "1.0"
+getrandom = "0.2"
+md5 = "0.7"
+ssh2 = { version = "0.9", optional = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+
+[features]
+default = ["ssh-tunnel"]
+ssh-tunnel = ["dep:ssh2"]

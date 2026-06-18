@@ -19,6 +19,10 @@ actual object PlatformRust {
         IosPlatformRustBridge.vncConnect(endpoint, password)
     }
 
+    actual fun vncConnectConfig(options: VncConnectOptions) {
+        IosPlatformRustBridge.vncConnectConfig(options)
+    }
+
     actual fun vncDisconnect() {
         IosPlatformRustBridge.vncDisconnect()
     }
@@ -28,6 +32,12 @@ actual object PlatformRust {
     actual fun vncHeight(): Int = IosPlatformRustBridge.vncHeight()
 
     actual fun vncDesktopName(): String = IosPlatformRustBridge.vncDesktopName()
+
+    actual fun vncListDisplays(): List<RustVncDisplay> = IosPlatformRustBridge.vncListDisplays()
+
+    actual fun vncSelectDisplay(index: Int) {
+        IosPlatformRustBridge.vncSelectDisplay(index)
+    }
 
     actual fun vncRequestFrame() {
         IosPlatformRustBridge.vncRequestFrame()

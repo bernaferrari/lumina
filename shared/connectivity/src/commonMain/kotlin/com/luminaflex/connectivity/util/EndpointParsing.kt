@@ -35,6 +35,17 @@ internal fun parsePreconnectEntry(raw: String, defaultPort: Int): PreconnectEntr
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return null
 
+    if (trimmed.startsWith("vnc://", ignoreCase = true)) {
+        val hostPort = parseHostPort(trimmed.removePrefix("vnc://").removePrefix("VNC://"), 5900)
+            ?: return null
+        return PreconnectEntry(
+            id = "vnc_${hostPort.host}",
+            displayName = hostPort.host,
+            host = hostPort.host,
+            port = hostPort.port,
+        )
+    }
+
     val at = trimmed.indexOf('@')
     if (at > 0) {
         val name = trimmed.substring(0, at)

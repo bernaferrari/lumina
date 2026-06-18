@@ -5,43 +5,96 @@ use std::time::Duration;
 use lumina_core::error::{LuminaError, Result};
 
 use crate::auth::encrypt_challenge;
+use crate::auth_ard::{authenticate_ard, SECURITY_ARD};
+use crate::encodings::{
+    decode_hextile, decode_rre, decode_tight_basic, decode_zrle, Framebuffer, CLIENT_ENCODINGS,
+    ENCODING_COPY_RECT, ENCODING_HEXTILE, ENCODING_RAW, ENCODING_RRE, ENCODING_TIGHT, ENCODING_ZRLE,
+    PSEUDO_CURSOR, PSEUDO_DESKTOP_SIZE, PSEUDO_EXTENDED_DESKTOP_SIZE,
+};
 use crate::protocol::{
     decode_cut_text, encode_client_cut_text, parse_server_init, parse_vnc_endpoint,
-    write_u16_be, write_u32_be, PixelFormat, RFB_VERSION, SECURITY_NONE, SECURITY_VNC_AUTH, ServerInfo,
-    VncEndpoint,
+    write_u16_be, write_u32_be, PixelFormat, RFB_VERSION, SECURITY_NONE, SECURITY_VNC_AUTH,
+    ServerInfo, VncAuthMode, VncConnectOptions, VncEndpoint,
 };
+
+#[cfg(feature = "ssh-tunnel")]
+use crate::tunnel::{SshTunnel, SshTunnelConfig};
 
 pub const DEFAULT_PORT: u16 = 5900;
 
+#[derive(Debug, Clone)]
+pub struct VncDisplay {
+    pub id: u32,
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
+    pub name: String,
+    pub primary: bool,
+}
+
 pub struct VncClient {
-    stream: TcpStream,
+    stream: VncTransport,
     server: ServerInfo,
-    pixel_format: PixelFormat,
-    framebuffer: Vec<u8>,
+    framebuffer: Framebuffer,
+    displays: Vec<VncDisplay>,
+    selected_display: usize,
+    viewport_x: u16,
+    viewport_y: u16,
+    viewport_w: u16,
+    viewport_h: u16,
+}
+
+enum VncTransport {
+    Tcp(TcpStream),
+    #[cfg(feature = "ssh-tunnel")]
+    Ssh(SshTunnel),
+}
+
+impl Read for VncTransport {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Tcp(stream) => stream.read(buf),
+            #[cfg(feature = "ssh-tunnel")]
+            Self::Ssh(tunnel) => tunnel.read(buf),
+        }
+    }
+}
+
+impl Write for VncTransport {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Tcp(stream) => stream.write(buf),
+            #[cfg(feature = "ssh-tunnel")]
+            Self::Ssh(tunnel) => tunnel.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Tcp(stream) => stream.flush(),
+            #[cfg(feature = "ssh-tunnel")]
+            Self::Ssh(tunnel) => tunnel.flush(),
+        }
+    }
 }
 
 impl VncClient {
     pub fn connect(raw_endpoint: &str, password: Option<&str>) -> Result<Self> {
         let endpoint = parse_vnc_endpoint(raw_endpoint, DEFAULT_PORT)
             .ok_or_else(|| LuminaError::Other("invalid VNC endpoint".into()))?;
-        Self::connect_endpoint(&endpoint, password)
+        Self::connect_options(&VncConnectOptions {
+            endpoint,
+            password: password.map(str::to_string),
+            username: None,
+            auth_mode: VncAuthMode::Auto,
+            ssh_tunnel: None,
+        })
     }
 
-    pub fn connect_endpoint(endpoint: &VncEndpoint, password: Option<&str>) -> Result<Self> {
-        let addr: SocketAddr = format!("{}:{}", endpoint.host, endpoint.port)
-            .parse::<SocketAddr>()
-            .map_err(|error: std::net::AddrParseError| LuminaError::Transport(error.to_string()))?;
-        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(10))
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        stream
-            .set_read_timeout(Some(Duration::from_secs(30)))
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        stream
-            .set_write_timeout(Some(Duration::from_secs(10)))
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        stream
-            .set_nodelay(true)
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    pub fn connect_options(options: &VncConnectOptions) -> Result<Self> {
+        let endpoint = &options.endpoint;
+        let stream = open_transport(endpoint, options.ssh_tunnel.as_ref())?;
         let mut client = Self {
             stream,
             server: ServerInfo {
@@ -50,23 +103,49 @@ impl VncClient {
                 pixel_format: PixelFormat::RGBA_32,
                 name: String::new(),
             },
-            pixel_format: PixelFormat::RGBA_32,
-            framebuffer: Vec::new(),
+            framebuffer: Framebuffer::new(0, 0, PixelFormat::RGBA_32),
+            displays: Vec::new(),
+            selected_display: 0,
+            viewport_x: 0,
+            viewport_y: 0,
+            viewport_w: 0,
+            viewport_h: 0,
         };
-        client.handshake(password.or(endpoint.password.as_deref()))?;
+        let password = options
+            .password
+            .as_deref()
+            .or(endpoint.password.as_deref());
+        client.handshake(password, options.username.as_deref(), options.auth_mode)?;
         Ok(client)
     }
 
     pub fn width(&self) -> u16 {
-        self.server.width
+        self.viewport_w
     }
 
     pub fn height(&self) -> u16 {
-        self.server.height
+        self.viewport_h
     }
 
     pub fn desktop_name(&self) -> &str {
         &self.server.name
+    }
+
+    pub fn displays(&self) -> &[VncDisplay] {
+        &self.displays
+    }
+
+    pub fn select_display(&mut self, index: usize) -> Result<()> {
+        let display = self
+            .displays
+            .get(index)
+            .ok_or_else(|| LuminaError::Other(format!("invalid display index {index}")))?;
+        self.selected_display = index;
+        self.viewport_x = display.x;
+        self.viewport_y = display.y;
+        self.viewport_w = display.width;
+        self.viewport_h = display.height;
+        self.request_framebuffer_update(false)
     }
 
     pub fn send_client_cut_text(&mut self, text: &str) -> Result<()> {
@@ -79,8 +158,11 @@ impl VncClient {
         let mut msg = [0u8; 6];
         msg[0] = 5;
         msg[1] = button_mask;
-        write_u16_be(&mut msg[2..4], x.min(self.server.width));
-        write_u16_be(&mut msg[4..6], y.min(self.server.height));
+        write_u16_be(&mut msg[2..4], x.saturating_add(self.viewport_x).min(self.server.width));
+        write_u16_be(
+            &mut msg[4..6],
+            y.saturating_add(self.viewport_y).min(self.server.height),
+        );
         self.stream
             .write_all(&msg)
             .map_err(|error| LuminaError::Transport(error.to_string()))
@@ -100,8 +182,10 @@ impl VncClient {
         let mut msg = [0u8; 10];
         msg[0] = 3;
         msg[1] = u8::from(incremental);
-        write_u16_be(&mut msg[6..8], self.server.width);
-        write_u16_be(&mut msg[8..10], self.server.height);
+        write_u16_be(&mut msg[2..4], self.viewport_x);
+        write_u16_be(&mut msg[4..6], self.viewport_y);
+        write_u16_be(&mut msg[6..8], self.viewport_w);
+        write_u16_be(&mut msg[8..10], self.viewport_h);
         self.stream
             .write_all(&msg)
             .map_err(|error| LuminaError::Transport(error.to_string()))
@@ -129,15 +213,18 @@ impl VncClient {
     }
 
     pub fn copy_framebuffer_rgba(&self) -> Vec<u8> {
-        let width = self.server.width as usize;
-        let height = self.server.height as usize;
+        let width = self.viewport_w as usize;
+        let height = self.viewport_h as usize;
         let mut rgba = vec![0u8; width * height * 4];
-        let bpp = self.pixel_format.bits_per_pixel as usize;
-        let stride = width * bpp;
+        let bpp = self.framebuffer.bpp();
+        let stride = self.framebuffer.stride();
+        let format = &self.framebuffer.pixel_format;
         for y in 0..height {
             for x in 0..width {
-                let offset = y * stride + x * bpp;
-                let pixel = read_pixel(&self.framebuffer, offset, &self.pixel_format);
+                let src_y = self.viewport_y as usize + y;
+                let src_x = self.viewport_x as usize + x;
+                let offset = src_y * stride + src_x * bpp;
+                let pixel = read_pixel(&self.framebuffer.data, offset, format);
                 let out = (y * width + x) * 4;
                 rgba[out] = pixel[0];
                 rgba[out + 1] = pixel[1];
@@ -148,7 +235,12 @@ impl VncClient {
         rgba
     }
 
-    fn handshake(&mut self, password: Option<&str>) -> Result<()> {
+    fn handshake(
+        &mut self,
+        password: Option<&str>,
+        username: Option<&str>,
+        auth_mode: VncAuthMode,
+    ) -> Result<()> {
         let mut server_version = [0u8; 12];
         self.read_fully(&mut server_version)?;
         let version = String::from_utf8_lossy(&server_version);
@@ -158,7 +250,7 @@ impl VncClient {
         self.stream
             .write_all(RFB_VERSION.as_bytes())
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        self.negotiate_security(password)?;
+        self.negotiate_security(password, username, auth_mode)?;
         self.stream
             .write_all(&[1])
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
@@ -170,15 +262,33 @@ impl VncClient {
         let mut payload = init.to_vec();
         payload.extend_from_slice(&name_bytes);
         self.server = parse_server_init(&payload)?;
-        self.pixel_format = self.server.pixel_format.clone();
-        let bpp = self.pixel_format.bits_per_pixel as usize;
-        self.framebuffer = vec![0u8; self.server.width as usize * self.server.height as usize * bpp];
+        self.framebuffer = Framebuffer::new(
+            self.server.width,
+            self.server.height,
+            self.server.pixel_format.clone(),
+        );
+        self.viewport_w = self.server.width;
+        self.viewport_h = self.server.height;
+        self.displays = vec![VncDisplay {
+            id: 0,
+            x: 0,
+            y: 0,
+            width: self.server.width,
+            height: self.server.height,
+            name: self.server.name.clone(),
+            primary: true,
+        }];
         self.set_pixel_format(PixelFormat::RGBA_32)?;
-        self.set_encodings(&[0])?;
+        self.set_encodings(CLIENT_ENCODINGS)?;
         Ok(())
     }
 
-    fn negotiate_security(&mut self, password: Option<&str>) -> Result<()> {
+    fn negotiate_security(
+        &mut self,
+        password: Option<&str>,
+        username: Option<&str>,
+        auth_mode: VncAuthMode,
+    ) -> Result<()> {
         let mut count_buf = [0u8; 1];
         self.read_fully(&mut count_buf)?;
         let count = count_buf[0] as usize;
@@ -187,15 +297,7 @@ impl VncClient {
         }
         let mut types = vec![0u8; count];
         self.read_fully(&mut types)?;
-        let selected = if types.contains(&SECURITY_NONE) {
-            SECURITY_NONE
-        } else if types.contains(&SECURITY_VNC_AUTH) {
-            SECURITY_VNC_AUTH
-        } else {
-            return Err(LuminaError::Other(format!(
-                "unsupported security types: {types:?}"
-            )));
-        };
+        let selected = pick_security_type(&types, auth_mode, username, password)?;
         self.stream
             .write_all(&[selected])
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
@@ -210,7 +312,14 @@ impl VncClient {
                     .map_err(|error| LuminaError::Transport(error.to_string()))?;
                 self.verify_security_result()
             }
-            _ => unreachable!(),
+            SECURITY_ARD => {
+                authenticate_ard(
+                    &mut self.stream,
+                    username.unwrap_or(""),
+                    password.unwrap_or(""),
+                )
+            }
+            other => Err(LuminaError::Other(format!("unsupported security type {other}"))),
         }
     }
 
@@ -246,7 +355,7 @@ impl VncClient {
         self.stream
             .write_all(&msg)
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        self.pixel_format = format;
+        self.framebuffer.pixel_format = format;
         Ok(())
     }
 
@@ -273,30 +382,147 @@ impl VncClient {
             let y = crate::protocol::read_u16_be(&rect, 2);
             let w = crate::protocol::read_u16_be(&rect, 4);
             let h = crate::protocol::read_u16_be(&rect, 6);
-            let encoding = crate::protocol::read_u32_be(&rect, 8);
-            if encoding != 0 {
-                return Err(LuminaError::Other(format!(
-                    "unsupported VNC encoding {encoding}"
-                )));
-            }
-            let bytes = w as usize * h as usize * self.pixel_format.bits_per_pixel as usize;
-            let mut raw = vec![0u8; bytes];
-            self.read_fully(&mut raw)?;
-            self.blit_raw(x, y, w, h, &raw);
-            on_frame(&self.framebuffer, self.server.width, self.server.height);
+            let encoding = crate::protocol::read_u32_be(&rect, 8) as i32;
+            self.decode_rectangle(x, y, w, h, encoding)?;
+            on_frame(
+                &self.framebuffer.data,
+                self.viewport_w,
+                self.viewport_h,
+            );
         }
         Ok(())
     }
 
-    fn blit_raw(&mut self, x: u16, y: u16, w: u16, h: u16, raw: &[u8]) {
-        let bpp = self.pixel_format.bits_per_pixel as usize;
-        let stride = self.server.width as usize * bpp;
-        for row in 0..h as usize {
-            let src = row * w as usize * bpp;
-            let dst = (y as usize + row) * stride + x as usize * bpp;
-            let len = w as usize * bpp;
-            self.framebuffer[dst..dst + len].copy_from_slice(&raw[src..src + len]);
+    fn decode_rectangle(&mut self, x: u16, y: u16, w: u16, h: u16, encoding: i32) -> Result<()> {
+        match encoding {
+            ENCODING_RAW => {
+                let bytes = w as usize * h as usize * self.framebuffer.bpp();
+                let mut raw = vec![0u8; bytes];
+                self.read_fully(&mut raw)?;
+                self.framebuffer.blit_raw(x, y, w, h, &raw);
+            }
+            ENCODING_COPY_RECT => {
+                let mut coords = [0u8; 4];
+                self.read_fully(&mut coords)?;
+                let src_x = crate::protocol::read_u16_be(&coords, 0);
+                let src_y = crate::protocol::read_u16_be(&coords, 2);
+                self.framebuffer.copy_rect(src_x, src_y, x, y, w, h);
+            }
+            ENCODING_RRE => {
+                let bpp = self.framebuffer.bpp();
+                let mut header = vec![0u8; 4 + bpp];
+                self.read_fully(&mut header)?;
+                let subrect_count = crate::protocol::read_u32_be(&header, 0) as usize;
+                let mut data = header;
+                data.reserve(subrect_count * (bpp + 8));
+                for _ in 0..subrect_count {
+                    let mut chunk = vec![0u8; bpp + 8];
+                    self.read_fully(&mut chunk)?;
+                    data.extend_from_slice(&chunk);
+                }
+                decode_rre(&mut self.framebuffer, x, y, w, h, &data, 0)?;
+            }
+            ENCODING_HEXTILE => {
+                let bpp = self.framebuffer.bpp();
+                let mut data = Vec::new();
+                self.read_hextile_data(x, y, w, h, bpp, &mut data)?;
+                decode_hextile(&mut self.framebuffer, x, y, w, h, &data, 0)?;
+            }
+            ENCODING_ZRLE => {
+                let mut len_buf = [0u8; 4];
+                self.read_fully(&mut len_buf)?;
+                let length = crate::protocol::read_u32_be(&len_buf, 0) as usize;
+                let mut data = vec![0u8; 4 + length];
+                data[..4].copy_from_slice(&len_buf);
+                self.read_fully(&mut data[4..])?;
+                decode_zrle(&mut self.framebuffer, x, y, w, h, &data)?;
+            }
+            ENCODING_TIGHT => {
+                let max = w as usize * h as usize * self.framebuffer.bpp() + 1024;
+                let mut data = vec![0u8; max];
+                self.read_fully(&mut data)?;
+                decode_tight_basic(&mut self.framebuffer, x, y, w, h, &data, 0)?;
+            }
+            PSEUDO_DESKTOP_SIZE => {
+                self.server.width = w;
+                self.server.height = h;
+                self.framebuffer.resize(w, h);
+                if self.displays.len() == 1 {
+                    self.displays[0].width = w;
+                    self.displays[0].height = h;
+                }
+                self.viewport_w = self.viewport_w.min(w);
+                self.viewport_h = self.viewport_h.min(h);
+            }
+            PSEUDO_EXTENDED_DESKTOP_SIZE => {
+                self.decode_extended_desktop_size(w, h)?;
+            }
+            PSEUDO_CURSOR => {
+                let bpp = self.framebuffer.bpp();
+                let bytes = w as usize * h as usize * bpp + ((w as usize + 7) / 8) * h as usize;
+                let mut skip = vec![0u8; bytes];
+                self.read_fully(&mut skip)?;
+            }
+            other => {
+                return Err(LuminaError::Other(format!(
+                    "unsupported VNC encoding {other}"
+                )));
+            }
         }
+        Ok(())
+    }
+
+    fn decode_extended_desktop_size(&mut self, _w: u16, _h: u16) -> Result<()> {
+        let mut header = [0u8; 4];
+        self.read_fully(&mut header)?;
+        let number_of_screens = crate::protocol::read_u8(&header, 0) as usize;
+        self.displays.clear();
+        for index in 0..number_of_screens {
+            let mut screen = [0u8; 16];
+            self.read_fully(&mut screen)?;
+            let id = crate::protocol::read_u32_be(&screen, 0);
+            let sx = crate::protocol::read_u16_be(&screen, 4);
+            let sy = crate::protocol::read_u16_be(&screen, 6);
+            let sw = crate::protocol::read_u16_be(&screen, 8);
+            let sh = crate::protocol::read_u16_be(&screen, 10);
+            let flags = crate::protocol::read_u32_be(&screen, 12);
+            let mut name_len_buf = [0u8; 4];
+            self.read_fully(&mut name_len_buf)?;
+            let name_len = crate::protocol::read_u32_be(&name_len_buf, 0) as usize;
+            let mut name_bytes = vec![0u8; name_len];
+            if name_len > 0 {
+                self.read_fully(&mut name_bytes)?;
+            }
+            let name = String::from_utf8_lossy(&name_bytes).to_string();
+            self.displays.push(VncDisplay {
+                id,
+                x: sx,
+                y: sy,
+                width: sw,
+                height: sh,
+                name: if name.is_empty() {
+                    format!("Display {}", index + 1)
+                } else {
+                    name
+                },
+                primary: flags & 1 != 0,
+            });
+        }
+        if self.displays.is_empty() {
+            self.displays.push(VncDisplay {
+                id: 0,
+                x: 0,
+                y: 0,
+                width: self.server.width,
+                height: self.server.height,
+                name: self.server.name.clone(),
+                primary: true,
+            });
+        }
+        if let Some(primary) = self.displays.iter().position(|display| display.primary) {
+            self.select_display(primary)?;
+        }
+        Ok(())
     }
 
     fn skip_color_map_entries(&mut self) -> Result<()> {
@@ -320,11 +546,160 @@ impl VncClient {
         Ok(Some(decode_cut_text(&bytes)))
     }
 
+    fn read_hextile_data(
+        &mut self,
+        x: u16,
+        y: u16,
+        w: u16,
+        h: u16,
+        bpp: usize,
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
+        const TILE: u16 = 16;
+        let mut ty = y;
+        while ty < y + h {
+            let th = TILE.min(y + h - ty);
+            let mut tx = x;
+            while tx < x + w {
+                let tw = TILE.min(x + w - tx);
+                let mut mask_buf = [0u8; 1];
+                self.read_fully(&mut mask_buf)?;
+                out.extend_from_slice(&mask_buf);
+                let mask = mask_buf[0];
+                if mask & 0x01 != 0 {
+                    let bytes = tw as usize * th as usize * bpp;
+                    let mut raw = vec![0u8; bytes];
+                    self.read_fully(&mut raw)?;
+                    out.extend_from_slice(&raw);
+                } else {
+                    if mask & 0x02 != 0 {
+                        let mut bg = vec![0u8; bpp];
+                        self.read_fully(&mut bg)?;
+                        out.extend_from_slice(&bg);
+                    }
+                    if mask & 0x04 != 0 {
+                        let mut fg = vec![0u8; bpp];
+                        self.read_fully(&mut fg)?;
+                        out.extend_from_slice(&fg);
+                    }
+                    if mask & 0x08 != 0 {
+                        let mut count_buf = [0u8; 1];
+                        self.read_fully(&mut count_buf)?;
+                        out.extend_from_slice(&count_buf);
+                        let subrect_count = count_buf[0] as usize;
+                        for _ in 0..subrect_count {
+                            if mask & 0x10 != 0 {
+                                let mut color = vec![0u8; bpp];
+                                self.read_fully(&mut color)?;
+                                out.extend_from_slice(&color);
+                            }
+                            let mut xy = [0u8; 1];
+                            self.read_fully(&mut xy)?;
+                            out.extend_from_slice(&xy);
+                            let mut wh = [0u8; 1];
+                            self.read_fully(&mut wh)?;
+                            out.extend_from_slice(&wh);
+                        }
+                    }
+                }
+                tx += tw;
+            }
+            ty += th;
+        }
+        Ok(())
+    }
+
     fn read_fully(&mut self, buffer: &mut [u8]) -> Result<()> {
         self.stream
             .read_exact(buffer)
             .map_err(|error| LuminaError::Transport(error.to_string()))
     }
+}
+
+fn pick_security_type(
+    types: &[u8],
+    auth_mode: VncAuthMode,
+    username: Option<&str>,
+    password: Option<&str>,
+) -> Result<u8> {
+    let has_ard = types.contains(&SECURITY_ARD);
+    let has_vnc = types.contains(&SECURITY_VNC_AUTH);
+    let has_none = types.contains(&SECURITY_NONE);
+    match auth_mode {
+        VncAuthMode::None if has_none => Ok(SECURITY_NONE),
+        VncAuthMode::VncPassword if has_vnc => Ok(SECURITY_VNC_AUTH),
+        VncAuthMode::MacosLogin if has_ard => {
+            if username.is_none() || password.is_none() {
+                return Err(LuminaError::Other(
+                    "macOS login requires username and password".into(),
+                ));
+            }
+            Ok(SECURITY_ARD)
+        }
+        VncAuthMode::Auto => {
+            if has_ard && username.is_some() && password.is_some() {
+                Ok(SECURITY_ARD)
+            } else if has_vnc && password.is_some() {
+                Ok(SECURITY_VNC_AUTH)
+            } else if has_none {
+                Ok(SECURITY_NONE)
+            } else if has_vnc {
+                Ok(SECURITY_VNC_AUTH)
+            } else if has_ard {
+                Ok(SECURITY_ARD)
+            } else {
+                Err(LuminaError::Other(format!(
+                    "unsupported security types: {types:?}"
+                )))
+            }
+        }
+        _ => Err(LuminaError::Other(format!(
+            "unsupported security types: {types:?}"
+        ))),
+    }
+}
+
+fn open_transport(
+    endpoint: &VncEndpoint,
+    ssh_tunnel: Option<&crate::protocol::SshTunnelOptions>,
+) -> Result<VncTransport> {
+    if let Some(ssh) = ssh_tunnel {
+        #[cfg(feature = "ssh-tunnel")]
+        {
+            let config = SshTunnelConfig {
+                host: ssh.host.clone(),
+                port: ssh.port,
+                username: ssh.username.clone(),
+                password: ssh.password.clone(),
+                private_key_path: ssh.private_key_path.clone(),
+                remote_host: ssh.remote_host.clone().unwrap_or_else(|| endpoint.host.clone()),
+                remote_port: ssh.remote_port.unwrap_or(endpoint.port),
+            };
+            let tunnel = SshTunnel::connect(&config)?;
+            return Ok(VncTransport::Ssh(tunnel));
+        }
+        #[cfg(not(feature = "ssh-tunnel"))]
+        {
+            let _ = ssh;
+            return Err(LuminaError::Other("SSH tunnel support not compiled".into()));
+        }
+    }
+
+    let addr: SocketAddr = format!("{}:{}", endpoint.host, endpoint.port)
+        .parse::<SocketAddr>()
+        .map_err(|error: std::net::AddrParseError| LuminaError::Transport(error.to_string()))?;
+    let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(10))
+        .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(30)))
+        .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(10)))
+        .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    stream
+        .set_nodelay(true)
+        .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    Ok(VncTransport::Tcp(stream))
 }
 
 fn write_pixel_format(out: &mut [u8], format: &PixelFormat) {

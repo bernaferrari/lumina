@@ -1354,6 +1354,208 @@ public func FfiConverterTypeLuminaVideoFrame_lower(_ value: LuminaVideoFrame) ->
 }
 
 
+public struct LuminaVncConnectConfig {
+    public var endpoint: String
+    public var password: String?
+    public var username: String?
+    /**
+     * AUTO | VNC_PASSWORD | MACOS_LOGIN | NONE
+     */
+    public var authMode: String
+    public var ssh: LuminaVncSshConfig?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(endpoint: String, password: String?, username: String?, 
+        /**
+         * AUTO | VNC_PASSWORD | MACOS_LOGIN | NONE
+         */authMode: String, ssh: LuminaVncSshConfig?) {
+        self.endpoint = endpoint
+        self.password = password
+        self.username = username
+        self.authMode = authMode
+        self.ssh = ssh
+    }
+}
+
+
+
+extension LuminaVncConnectConfig: Equatable, Hashable {
+    public static func ==(lhs: LuminaVncConnectConfig, rhs: LuminaVncConnectConfig) -> Bool {
+        if lhs.endpoint != rhs.endpoint {
+            return false
+        }
+        if lhs.password != rhs.password {
+            return false
+        }
+        if lhs.username != rhs.username {
+            return false
+        }
+        if lhs.authMode != rhs.authMode {
+            return false
+        }
+        if lhs.ssh != rhs.ssh {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(endpoint)
+        hasher.combine(password)
+        hasher.combine(username)
+        hasher.combine(authMode)
+        hasher.combine(ssh)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaVncConnectConfig: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaVncConnectConfig {
+        return
+            try LuminaVncConnectConfig(
+                endpoint: FfiConverterString.read(from: &buf), 
+                password: FfiConverterOptionString.read(from: &buf), 
+                username: FfiConverterOptionString.read(from: &buf), 
+                authMode: FfiConverterString.read(from: &buf), 
+                ssh: FfiConverterOptionTypeLuminaVncSshConfig.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LuminaVncConnectConfig, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.endpoint, into: &buf)
+        FfiConverterOptionString.write(value.password, into: &buf)
+        FfiConverterOptionString.write(value.username, into: &buf)
+        FfiConverterString.write(value.authMode, into: &buf)
+        FfiConverterOptionTypeLuminaVncSshConfig.write(value.ssh, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaVncConnectConfig_lift(_ buf: RustBuffer) throws -> LuminaVncConnectConfig {
+    return try FfiConverterTypeLuminaVncConnectConfig.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaVncConnectConfig_lower(_ value: LuminaVncConnectConfig) -> RustBuffer {
+    return FfiConverterTypeLuminaVncConnectConfig.lower(value)
+}
+
+
+public struct LuminaVncSshConfig {
+    public var host: String
+    public var port: UInt16
+    public var username: String
+    public var password: String?
+    public var privateKeyPath: String?
+    public var remoteHost: String?
+    public var remotePort: UInt16?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(host: String, port: UInt16, username: String, password: String?, privateKeyPath: String?, remoteHost: String?, remotePort: UInt16?) {
+        self.host = host
+        self.port = port
+        self.username = username
+        self.password = password
+        self.privateKeyPath = privateKeyPath
+        self.remoteHost = remoteHost
+        self.remotePort = remotePort
+    }
+}
+
+
+
+extension LuminaVncSshConfig: Equatable, Hashable {
+    public static func ==(lhs: LuminaVncSshConfig, rhs: LuminaVncSshConfig) -> Bool {
+        if lhs.host != rhs.host {
+            return false
+        }
+        if lhs.port != rhs.port {
+            return false
+        }
+        if lhs.username != rhs.username {
+            return false
+        }
+        if lhs.password != rhs.password {
+            return false
+        }
+        if lhs.privateKeyPath != rhs.privateKeyPath {
+            return false
+        }
+        if lhs.remoteHost != rhs.remoteHost {
+            return false
+        }
+        if lhs.remotePort != rhs.remotePort {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(host)
+        hasher.combine(port)
+        hasher.combine(username)
+        hasher.combine(password)
+        hasher.combine(privateKeyPath)
+        hasher.combine(remoteHost)
+        hasher.combine(remotePort)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaVncSshConfig: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaVncSshConfig {
+        return
+            try LuminaVncSshConfig(
+                host: FfiConverterString.read(from: &buf), 
+                port: FfiConverterUInt16.read(from: &buf), 
+                username: FfiConverterString.read(from: &buf), 
+                password: FfiConverterOptionString.read(from: &buf), 
+                privateKeyPath: FfiConverterOptionString.read(from: &buf), 
+                remoteHost: FfiConverterOptionString.read(from: &buf), 
+                remotePort: FfiConverterOptionUInt16.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LuminaVncSshConfig, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.host, into: &buf)
+        FfiConverterUInt16.write(value.port, into: &buf)
+        FfiConverterString.write(value.username, into: &buf)
+        FfiConverterOptionString.write(value.password, into: &buf)
+        FfiConverterOptionString.write(value.privateKeyPath, into: &buf)
+        FfiConverterOptionString.write(value.remoteHost, into: &buf)
+        FfiConverterOptionUInt16.write(value.remotePort, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaVncSshConfig_lift(_ buf: RustBuffer) throws -> LuminaVncSshConfig {
+    return try FfiConverterTypeLuminaVncSshConfig.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaVncSshConfig_lower(_ value: LuminaVncSshConfig) -> RustBuffer {
+    return FfiConverterTypeLuminaVncSshConfig.lower(value)
+}
+
+
 public enum LuminaFfiError {
 
     
@@ -2079,6 +2281,105 @@ extension FfiConverterCallbackInterfaceFrameCallback : FfiConverter {
 
 
 
+public protocol HostInputCallback : AnyObject {
+    
+    func onInputJson(json: String) 
+    
+}
+
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceHostInputCallback {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    static var vtable: UniffiVTableCallbackInterfaceHostInputCallback = UniffiVTableCallbackInterfaceHostInputCallback(
+        onInputJson: { (
+            uniffiHandle: UInt64,
+            json: RustBuffer,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceHostInputCallback.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onInputJson(
+                     json: try FfiConverterString.lift(json)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            let result = try? FfiConverterCallbackInterfaceHostInputCallback.handleMap.remove(handle: uniffiHandle)
+            if result == nil {
+                print("Uniffi callback interface HostInputCallback: handle missing in uniffiFree")
+            }
+        }
+    )
+}
+
+private func uniffiCallbackInitHostInputCallback() {
+    uniffi_lumina_ffi_fn_init_callback_vtable_hostinputcallback(&UniffiCallbackInterfaceHostInputCallback.vtable)
+}
+
+// FfiConverter protocol for callback interfaces
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterCallbackInterfaceHostInputCallback {
+    fileprivate static var handleMap = UniffiHandleMap<HostInputCallback>()
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+extension FfiConverterCallbackInterfaceHostInputCallback : FfiConverter {
+    typealias SwiftType = HostInputCallback
+    typealias FfiType = UInt64
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lift(_ handle: UInt64) throws -> SwiftType {
+        try handleMap.get(handle: handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lower(_ v: SwiftType) -> UInt64 {
+        return handleMap.insert(obj: v)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func write(_ v: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(v))
+    }
+}
+
+
+
+
 public protocol LuminaVncClipboardCallback : AnyObject {
     
     func onClipboard(text: String) 
@@ -2277,6 +2578,30 @@ extension FfiConverterCallbackInterfaceMetricsCallback : FfiConverter {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionUInt16: FfiConverterRustBuffer {
+    typealias SwiftType = UInt16?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt16.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt16.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -2317,6 +2642,30 @@ fileprivate struct FfiConverterOptionTypeLuminaVideoFrame: FfiConverterRustBuffe
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeLuminaVideoFrame.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeLuminaVncSshConfig: FfiConverterRustBuffer {
+    typealias SwiftType = LuminaVncSshConfig?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeLuminaVncSshConfig.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeLuminaVncSshConfig.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -2469,6 +2818,12 @@ public func hostIsViewerConnected() -> Bool {
     )
 })
 }
+public func hostSendAudio(samples: Data)throws  {try rustCallWithError(FfiConverterTypeLuminaFfiError.lift) {
+    uniffi_lumina_ffi_fn_func_host_send_audio(
+        FfiConverterData.lower(samples),$0
+    )
+}
+}
 public func hostSendVideoPacket(packet: LuminaEncodedPacket)throws  {try rustCallWithError(FfiConverterTypeLuminaFfiError.lift) {
     uniffi_lumina_ffi_fn_func_host_send_video_packet(
         FfiConverterTypeLuminaEncodedPacket.lower(packet),$0
@@ -2586,6 +2941,12 @@ public func sendViewerVideo(width: UInt32, height: UInt32, timestampUs: UInt64, 
     )
 }
 }
+public func setHostInputCallback(callback: HostInputCallback) {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_set_host_input_callback(
+        FfiConverterCallbackInterfaceHostInputCallback.lower(callback),$0
+    )
+}
+}
 public func setIncomingDirectory(path: String) {try! rustCall() {
     uniffi_lumina_ffi_fn_func_set_incoming_directory(
         FfiConverterString.lower(path),$0
@@ -2666,6 +3027,12 @@ public func vncConnect(endpoint: String, password: String?)throws  {try rustCall
     )
 }
 }
+public func vncConnectConfig(config: LuminaVncConnectConfig)throws  {try rustCallWithError(FfiConverterTypeLuminaFfiError.lift) {
+    uniffi_lumina_ffi_fn_func_vnc_connect_config(
+        FfiConverterTypeLuminaVncConnectConfig.lower(config),$0
+    )
+}
+}
 public func vncDesktopName()throws  -> String {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError.lift) {
     uniffi_lumina_ffi_fn_func_vnc_desktop_name($0
@@ -2737,6 +3104,12 @@ public func vncHeight()throws  -> UInt32 {
     )
 })
 }
+public func vncListDisplays()throws  -> [LuminaDisplay] {
+    return try  FfiConverterSequenceTypeLuminaDisplay.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError.lift) {
+    uniffi_lumina_ffi_fn_func_vnc_list_displays($0
+    )
+})
+}
 public func vncPoll(clipboardCallback: LuminaVncClipboardCallback)throws  -> LuminaVideoFrame? {
     return try  FfiConverterOptionTypeLuminaVideoFrame.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError.lift) {
     uniffi_lumina_ffi_fn_func_vnc_poll(
@@ -2746,6 +3119,12 @@ public func vncPoll(clipboardCallback: LuminaVncClipboardCallback)throws  -> Lum
 }
 public func vncRequestFrame()throws  {try rustCallWithError(FfiConverterTypeLuminaFfiError.lift) {
     uniffi_lumina_ffi_fn_func_vnc_request_frame($0
+    )
+}
+}
+public func vncSelectDisplay(index: UInt32)throws  {try rustCallWithError(FfiConverterTypeLuminaFfiError.lift) {
+    uniffi_lumina_ffi_fn_func_vnc_select_display(
+        FfiConverterUInt32.lower(index),$0
     )
 }
 }
@@ -2875,6 +3254,9 @@ private var initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_host_is_viewer_connected() != 34233) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_host_send_audio() != 39173) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_host_send_video_packet() != 37532) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2923,6 +3305,9 @@ private var initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_send_viewer_video() != 24117) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_set_host_input_callback() != 42068) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_set_incoming_directory() != 10883) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2959,6 +3344,9 @@ private var initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_vnc_connect() != 30937) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_vnc_connect_config() != 21571) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_vnc_desktop_name() != 45338) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -2992,10 +3380,16 @@ private var initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_vnc_height() != 55276) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_vnc_list_displays() != 51822) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_vnc_poll() != 7144) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_request_frame() != 54897) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_vnc_select_display() != 63001) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_send_clipboard() != 24843) {
@@ -3055,6 +3449,9 @@ private var initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_method_framecallback_on_frame() != 31423) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_method_hostinputcallback_on_input_json() != 16363) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_method_luminavncclipboardcallback_on_clipboard() != 24695) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3068,6 +3465,7 @@ private var initializationResult: InitializationResult = {
     uniffiCallbackInitEncodedPacketCallback()
     uniffiCallbackInitFileTransferCallback()
     uniffiCallbackInitFrameCallback()
+    uniffiCallbackInitHostInputCallback()
     uniffiCallbackInitLuminaVncClipboardCallback()
     uniffiCallbackInitMetricsCallback()
     return InitializationResult.ok

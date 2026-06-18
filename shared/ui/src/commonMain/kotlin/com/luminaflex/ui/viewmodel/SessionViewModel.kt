@@ -16,6 +16,8 @@ import com.luminaflex.ui.platform.readClipboardContent
 import com.luminaflex.ui.platform.stageClipboardImageForTransfer
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.connectivity.usecase.ConnectToHostUseCase
+import com.luminaflex.domain.model.TransportType
+import com.luminaflex.domain.security.CredentialVault
 import com.luminaflex.engine.protocol.ClipboardPayload
 import com.luminaflex.engine.protocol.FileTransferRequest
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
@@ -55,6 +57,7 @@ class SessionViewModel(
     private val hostPreviewStore: HostPreviewStore,
     private val interactionLogger: InteractionLogger,
     private val rustBridge: RustEngineBridge,
+    private val credentialVault: CredentialVault,
     @Named("main") private val scope: CoroutineScope,
 ) : ContainerHost<SessionUiState, SessionSideEffect> {
 
@@ -192,11 +195,13 @@ class SessionViewModel(
 
         val streaming = config.streaming
         val qualityProfile = StreamQualityProfiles.resolve(streaming)
+        val vncPassword = credentialVault.vncPassword(hostId)
         val negotiated = try {
             connectToHost(
                 profile = profile,
                 hostCaps = StreamQualityProfiles.hostCapability(),
                 clientCaps = StreamQualityProfiles.clientCapability(streaming),
+                vncPassword = vncPassword,
             )
         } catch (error: Exception) {
             val message = error.message ?: "Couldn't connect. Check that the other device is online."
@@ -223,7 +228,7 @@ class SessionViewModel(
             )
         }
 
-        if (negotiated.agreed.e2ee) {
+        if (negotiated.agreed.e2ee && negotiated.agreed.transport != TransportType.VNC) {
             val certPath = negotiated.hostCertB64?.let(::stageRelayHostCert)?.let(::resolveHostCertPath)
                 ?: negotiated.certPath?.let(::resolveHostCertPath)
                 ?: resolveHostCertPath(config.viewer.hostCertPath)
@@ -330,8 +335,9 @@ class SessionViewModel(
         )
         engine = protocolEngine
 
-        adaptiveQualityEnabled = streaming.adaptiveQuality
-        adaptiveTuner = if (streaming.adaptiveQuality) {
+        val vncSession = negotiated.agreed.transport == TransportType.VNC
+        adaptiveQualityEnabled = streaming.adaptiveQuality && !vncSession
+        adaptiveTuner = if (streaming.adaptiveQuality && !vncSession) {
             AdaptiveStreamTuner(
                 ceiling = qualityProfile,
                 lockFrameRate = streaming.frameRateLock,

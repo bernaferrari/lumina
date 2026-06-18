@@ -142,5 +142,22 @@ object StreamQualityProfiles {
         clipboardFiles = true,
     )
 
+    fun vncClientCapability(): Capability = Capability(
+        transport = TransportType.VNC,
+        videoCodec = VideoCodec.H264,
+        bidirectionalAudio = false,
+        bidirectionalVideo = false,
+        fileTransfer = true,
+        clipboardFiles = false,
+        collaboration = false,
+        recording = false,
+        maxFps = 60,
+        maxResolution = Resolution.UHD_5K,
+        targetBitrateKbps = 0,
+        e2ee = false,
+    )
+
+    fun vncHostCapability(): Capability = vncClientCapability()
+
     val allPresets: List<StreamQualityPreset> = StreamQualityPreset.entries
 }

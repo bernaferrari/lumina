@@ -4,6 +4,34 @@ pub const RFB_VERSION: &str = "RFB 003.008\n";
 pub const SECURITY_NONE: u8 = 1;
 pub const SECURITY_VNC_AUTH: u8 = 2;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VncAuthMode {
+    Auto,
+    VncPassword,
+    MacosLogin,
+    None,
+}
+
+#[derive(Debug, Clone)]
+pub struct SshTunnelOptions {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub password: Option<String>,
+    pub private_key_path: Option<String>,
+    pub remote_host: Option<String>,
+    pub remote_port: Option<u16>,
+}
+
+#[derive(Debug, Clone)]
+pub struct VncConnectOptions {
+    pub endpoint: VncEndpoint,
+    pub password: Option<String>,
+    pub username: Option<String>,
+    pub auth_mode: VncAuthMode,
+    pub ssh_tunnel: Option<SshTunnelOptions>,
+}
+
 #[derive(Debug, Clone)]
 pub struct VncEndpoint {
     pub host: String,
@@ -137,6 +165,10 @@ pub fn decode_cut_text(bytes: &[u8]) -> String {
         bytes
     };
     String::from_utf8_lossy(trimmed).to_string()
+}
+
+pub fn read_u8(bytes: &[u8], offset: usize) -> u8 {
+    bytes[offset]
 }
 
 pub fn read_u16_be(bytes: &[u8], offset: usize) -> u16 {
