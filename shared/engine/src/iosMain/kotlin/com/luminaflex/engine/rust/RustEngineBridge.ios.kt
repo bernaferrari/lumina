@@ -405,7 +405,13 @@ actual class RustEngineBridge actual constructor() {
         )
     }
 
-    actual fun startWebrtcControlPump(clipboardCallback: (String) -> Unit) {
+    actual fun startWebrtcControlPump(
+        clipboardCallback: (String) -> Unit,
+        fileProgressCallback: (String, Long, Long) -> Unit,
+        collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
+        collabParticipantCallback: (String, String, Boolean) -> Unit,
+        audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+    ) {
         bridge.startControlPumpWithClipboardDelegate(
             object : NSObject(), LuminaClipboardDelegateProtocol {
                 override fun onClipboardWithText(text: String) {
@@ -417,7 +423,13 @@ actual class RustEngineBridge actual constructor() {
                     transferId: String,
                     bytesTransferred: ULong,
                     totalBytes: ULong,
-                ) = Unit
+                ) {
+                    fileProgressCallback(
+                        transferId,
+                        bytesTransferred.toLong(),
+                        totalBytes.toLong(),
+                    )
+                }
             },
             collabDelegate = object : NSObject(), LuminaCollabDelegateProtocol {
                 override fun onCursorWithParticipantId(
@@ -426,13 +438,17 @@ actual class RustEngineBridge actual constructor() {
                     x: Float,
                     y: Float,
                     active: Boolean,
-                ) = Unit
+                ) {
+                    collabCursorCallback(participantId, name, x, y, active)
+                }
 
                 override fun onParticipantWithParticipantId(
                     participantId: String,
                     name: String,
                     joined: Boolean,
-                ) = Unit
+                ) {
+                    collabParticipantCallback(participantId, name, joined)
+                }
             },
             audioDelegate = object : NSObject(), LuminaAudioDelegateProtocol {
                 override fun onAudioFrameWithTimestampUs(
@@ -440,7 +456,16 @@ actual class RustEngineBridge actual constructor() {
                     sampleRate: UInt,
                     channels: UByte,
                     samples: NSData,
-                ) = Unit
+                ) {
+                    val bytes = ByteArray(samples.length.toInt())
+                    samples.getBytes(bytes, length = bytes.size.toULong())
+                    audioCallback(
+                        timestampUs.toLong(),
+                        sampleRate.toInt(),
+                        channels.toInt(),
+                        bytes,
+                    )
+                }
             },
         )
     }

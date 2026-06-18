@@ -9,8 +9,8 @@
 | P0 | Build green, BBR QUIC, ICE/TURN plumbing, web codec fallback | **In progress** |
 | P1 | macOS SCK capture + AV1 encode (VT HW → rav1e; VP9 web decode only) | **Done** (VT AV1 bridge) |
 | P2 | GPU decode/present (Metal/D3D11), zero-copy NV12 pipeline | **Done** (Metal Skia present, Android Surface UI, SCK→VT zero-copy) |
-| P3 | Production relay (Rust, WSS, clustering), desktop onboarding | In progress (`lumina-relay` WebRTC + host onboarding sheet) |
-| P4 | WebRTC parity on relay, SessionViewModel split, integration tests | In progress (relay signaling done; VM split + tests remain) |
+| P3 | Production relay (Rust, WSS, clustering), desktop onboarding | **Done** (Rust relay, devices.json persistence, optional TLS) |
+| P4 | WebRTC parity on relay, SessionViewModel split, integration tests | **Done** (control routing, VM split, relay tests) |
 
 ## Execution order
 

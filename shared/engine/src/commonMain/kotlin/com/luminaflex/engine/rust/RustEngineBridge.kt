@@ -86,7 +86,13 @@ expect class RustEngineBridge() {
         frameCallback: (RustVideoFrame) -> Unit,
         metricsCallback: (RustStreamMetrics) -> Unit,
     )
-    fun startWebrtcControlPump(clipboardCallback: (String) -> Unit)
+    fun startWebrtcControlPump(
+        clipboardCallback: (String) -> Unit,
+        fileProgressCallback: (String, Long, Long) -> Unit,
+        collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
+        collabParticipantCallback: (String, String, Boolean) -> Unit,
+        audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+    )
 }
 
 /** Sends Unicode text to the remote host via the FFI text-input path. */

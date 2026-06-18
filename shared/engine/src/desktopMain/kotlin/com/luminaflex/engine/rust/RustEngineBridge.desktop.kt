@@ -198,8 +198,19 @@ actual class RustEngineBridge actual constructor() {
         metricsCallback: (RustStreamMetrics) -> Unit,
     ) = RustEngineBridgeWebRtc.startFramePump(frameCallback, metricsCallback)
 
-    actual fun startWebrtcControlPump(clipboardCallback: (String) -> Unit) =
-        RustEngineBridgeWebRtc.startControlPump(clipboardCallback)
+    actual fun startWebrtcControlPump(
+        clipboardCallback: (String) -> Unit,
+        fileProgressCallback: (String, Long, Long) -> Unit,
+        collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
+        collabParticipantCallback: (String, String, Boolean) -> Unit,
+        audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+    ) = RustEngineBridgeWebRtc.startControlPump(
+        clipboardCallback,
+        fileProgressCallback,
+        collabCursorCallback,
+        collabParticipantCallback,
+        audioCallback,
+    )
 }
 
 actual fun RustEngineBridge.sendTextInput(text: String) {

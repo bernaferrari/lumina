@@ -67,7 +67,12 @@ fn webrtc_start_frame_pump(
 
 #[cfg(not(feature = "webrtc"))]
 #[uniffi::export]
-fn webrtc_start_control_pump(_callback: Box<dyn ClipboardCallback>) {}
+fn webrtc_start_control_pump(
+    _clipboard_callback: Box<dyn ClipboardCallback>,
+    _file_callback: Box<dyn FileTransferCallback>,
+    _collab_callback: Box<dyn CollabCallback>,
+    _audio_callback: Box<dyn AudioCallback>,
+) {}
 
 use lumina_core::control::{
     AudioFramePayload, CollabCursorPayload, ControlMessage, DisplayInfo,
@@ -321,7 +326,7 @@ struct CapabilityJson {
     cert_path: Option<String>,
 }
 
-fn to_lumina_display(info: &DisplayInfo) -> LuminaDisplay {
+pub(crate) fn to_lumina_display(info: &DisplayInfo) -> LuminaDisplay {
     LuminaDisplay {
         index: u32::try_from(info.index).unwrap_or(u32::MAX),
         width: info.width,
@@ -343,6 +348,26 @@ pub(crate) fn send_control_message(
             .await
             .map_err(|_| LuminaFfiError::Transport)
     })
+}
+
+fn dispatch_control_message(message: ControlMessage) -> Result<(), LuminaFfiError> {
+    #[cfg(feature = "webrtc")]
+    if webrtc_transport::is_connected() {
+        return webrtc_transport::send_control(message);
+    }
+    let (runtime, control) = {
+        let state = ENGINE.lock();
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let control = state
+            .control_stream
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        (runtime, control)
+    };
+    send_control_message(&runtime, &control, message)
 }
 
 #[uniffi::export]
@@ -485,11 +510,19 @@ pub fn disconnect() -> Result<(), LuminaFfiError> {
 
 #[uniffi::export]
 pub fn get_displays() -> Vec<LuminaDisplay> {
+    #[cfg(feature = "webrtc")]
+    if webrtc_transport::is_connected() {
+        return webrtc_transport::get_displays();
+    }
     ENGINE.lock().displays.clone()
 }
 
 #[uniffi::export]
 pub fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
+    #[cfg(feature = "webrtc")]
+    if webrtc_transport::is_connected() {
+        return webrtc_transport::fetch_displays();
+    }
     let (runtime, control) = {
         let state = ENGINE.lock();
         let runtime = state
@@ -520,24 +553,8 @@ pub fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
 
 #[uniffi::export]
 pub fn select_display(index: u32) -> Result<(), LuminaFfiError> {
-    let (runtime, control) = {
-        let state = ENGINE.lock();
-        let runtime = state
-            .runtime
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let control = state
-            .control_stream
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        (runtime, control)
-    };
     let display_index = usize::try_from(index).map_err(|_| LuminaFfiError::Transport)?;
-    send_control_message(
-        &runtime,
-        &control,
-        ControlMessage::select_display(display_index),
-    )
+    dispatch_control_message(ControlMessage::select_display(display_index))
 }
 
 /// Send Unicode text to the remote host (virtual keyboard / IME).
@@ -549,36 +566,12 @@ pub fn send_text_input(text: String) -> Result<(), LuminaFfiError> {
 
 #[uniffi::export]
 pub fn send_input(serialized: String) -> Result<(), LuminaFfiError> {
-    let (runtime, control) = {
-        let state = ENGINE.lock();
-        let runtime = state
-            .runtime
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let control = state
-            .control_stream
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        (runtime, control)
-    };
-    send_control_message(&runtime, &control, ControlMessage::input(&serialized))
+    dispatch_control_message(ControlMessage::input(&serialized))
 }
 
 #[uniffi::export]
 pub fn send_curtain(enabled: bool) -> Result<(), LuminaFfiError> {
-    let (runtime, control) = {
-        let state = ENGINE.lock();
-        let runtime = state
-            .runtime
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let control = state
-            .control_stream
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        (runtime, control)
-    };
-    send_control_message(&runtime, &control, ControlMessage::curtain(enabled))
+    dispatch_control_message(ControlMessage::curtain(enabled))
 }
 
 #[uniffi::export]
@@ -589,46 +582,18 @@ pub fn send_stream_config(
     max_fps: u32,
     color_space: String,
 ) -> Result<(), LuminaFfiError> {
-    let (runtime, control) = {
-        let state = ENGINE.lock();
-        let runtime = state
-            .runtime
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let control = state
-            .control_stream
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        (runtime, control)
-    };
-    send_control_message(
-        &runtime,
-        &control,
-        ControlMessage::stream_config(&StreamConfigPayload {
-            max_width,
-            max_height,
-            bitrate_kbps,
-            max_fps,
-            color_space,
-        }),
-    )
+    dispatch_control_message(ControlMessage::stream_config(&StreamConfigPayload {
+        max_width,
+        max_height,
+        bitrate_kbps,
+        max_fps,
+        color_space,
+    }))
 }
 
 #[uniffi::export]
 pub fn send_clipboard(text: String) -> Result<(), LuminaFfiError> {
-    let (runtime, control) = {
-        let state = ENGINE.lock();
-        let runtime = state
-            .runtime
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let control = state
-            .control_stream
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        (runtime, control)
-    };
-    send_control_message(&runtime, &control, ControlMessage::clipboard(text))
+    dispatch_control_message(ControlMessage::clipboard(text))
 }
 
 #[uniffi::export]
@@ -798,29 +763,13 @@ pub fn send_collab_cursor(
     y: f32,
     active: bool,
 ) -> Result<(), LuminaFfiError> {
-    let (runtime, control) = {
-        let state = ENGINE.lock();
-        let runtime = state
-            .runtime
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let control = state
-            .control_stream
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        (runtime, control)
-    };
-    send_control_message(
-        &runtime,
-        &control,
-        ControlMessage::collab_cursor(&CollabCursorPayload {
-            participant_id,
-            name,
-            x,
-            y,
-            active,
-        }),
-    )
+    dispatch_control_message(ControlMessage::collab_cursor(&CollabCursorPayload {
+        participant_id,
+        name,
+        x,
+        y,
+        active,
+    }))
 }
 
 #[uniffi::export]
@@ -868,32 +817,15 @@ pub fn stop_audio() {
 
 #[uniffi::export]
 pub fn send_audio(samples: Vec<u8>) -> Result<(), LuminaFfiError> {
-    let (runtime, control, enabled) = {
-        let state = ENGINE.lock();
-        if !state.audio_enabled {
-            return Ok(());
-        }
-        let runtime = state
-            .runtime
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let control = state
-            .control_stream
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        (runtime, control, state.audio_enabled)
-    };
-    let _ = enabled;
-    send_control_message(
-        &runtime,
-        &control,
-        ControlMessage::audio_frame(&AudioFramePayload {
-            timestamp_us: 0,
-            sample_rate: 48_000,
-            channels: 1,
-            samples,
-        }),
-    )
+    if !ENGINE.lock().audio_enabled {
+        return Ok(());
+    }
+    dispatch_control_message(ControlMessage::audio_frame(&AudioFramePayload {
+        timestamp_us: 0,
+        sample_rate: 48_000,
+        channels: 1,
+        samples,
+    }))
 }
 
 fn spawn_packet_pump<F>(
