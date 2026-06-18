@@ -389,9 +389,12 @@ fn run_capture_encode_loop(
         let Ok(mut raw_frame) = capture.capture_frame() else {
             continue;
         };
-        raw_frame.ensure_cpu_pixels();
-        if let Some(ref mut prev) = previous {
-            prev.ensure_cpu_pixels();
+        let zero_copy = raw_frame.prefers_zero_copy_encode(active_max_width, active_max_height);
+        if !zero_copy {
+            raw_frame.ensure_cpu_pixels();
+            if let Some(ref mut prev) = previous {
+                prev.ensure_cpu_pixels();
+            }
         }
         let Ok(mut frame) = downscale_for_encode(raw_frame, active_max_width, active_max_height) else {
             continue;
@@ -447,14 +450,6 @@ fn open_encoder(
         speed_preset,
     };
     VideoEncoderBackend::open(config.clone()).unwrap_or_else(|error| {
-        if codec != VideoCodec::Av1 {
-            warn!("{codec:?} encoder failed ({error}); falling back to motion-adaptive AV1");
-            let mut fallback = config;
-            fallback.codec = VideoCodec::Av1;
-            VideoEncoderBackend::open(fallback)
-        } else {
-            Err(error)
-        }
-        .expect("software AV1 encoder must initialize")
+        panic!("{codec:?} encoder failed ({error}); pick a supported codec via --codec");
     })
 }

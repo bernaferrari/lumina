@@ -306,14 +306,31 @@ fn validate_session_token(state: &AppState, session_id: &str, token: &str) -> bo
 
 fn ice_servers() -> Vec<Value> {
     let mut servers = Vec::new();
-    let stun = std::env::var("STUN_URL")
-        .unwrap_or_else(|_| "stun:stun.l.google.com:19302".into());
-    if !stun.trim().is_empty() {
-        servers.push(json!({ "urls": [stun.trim()] }));
+
+    let stun_urls = std::env::var("STUN_URLS")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            std::env::var("STUN_URL")
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        })
+        .unwrap_or_else(|| "stun:stun.l.google.com:19302".into());
+    for url in split_ice_urls(&stun_urls) {
+        servers.push(json!({ "urls": [url] }));
     }
-    let turn = std::env::var("TURN_URL").unwrap_or_default();
-    if !turn.trim().is_empty() {
-        let mut entry = json!({ "urls": [turn.trim()] });
+
+    let turn_urls = std::env::var("TURN_URLS")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            std::env::var("TURN_URL")
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        })
+        .unwrap_or_default();
+    if !turn_urls.trim().is_empty() {
+        let mut entry = json!({ "urls": split_ice_urls(&turn_urls) });
         if let Ok(user) = std::env::var("TURN_USERNAME") {
             if !user.trim().is_empty() {
                 entry["username"] = json!(user.trim());
@@ -327,6 +344,14 @@ fn ice_servers() -> Vec<Value> {
         servers.push(entry);
     }
     servers
+}
+
+fn split_ice_urls(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn hash_password(plain: &str) -> String {
@@ -776,6 +801,17 @@ mod tests {
             Some("http://relay.test:8080")
         );
         assert!(pending_json["iceServers"].as_array().is_some());
+    }
+
+    #[test]
+    fn split_ice_urls_parses_comma_separated_entries() {
+        assert_eq!(
+            split_ice_urls("stun:127.0.0.1:3478, stun:stun.l.google.com:19302"),
+            vec![
+                "stun:127.0.0.1:3478".to_string(),
+                "stun:stun.l.google.com:19302".to_string(),
+            ]
+        );
     }
 
     #[tokio::test]

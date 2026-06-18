@@ -46,6 +46,13 @@ pub fn compute_motion_diff(previous: &CapturedFrame, current: &CapturedFrame) ->
         };
     }
 
+    if previous.data.is_empty() || current.data.is_empty() {
+        return FrameDiff {
+            change_percentage: 100.0,
+            luma_change_percentage: 100.0,
+        };
+    }
+
     let block_size = 64u32;
     let mut changed_pixels = 0u64;
     let mut luma_changed_pixels = 0u64;

@@ -50,11 +50,12 @@ pub fn rgba_to_yuv420_with_matrix(
     let mut u_plane = vec![0u8; uv_len];
     let mut v_plane = vec![0u8; uv_len];
 
+    if matches!(frame.format, PixelFormat::Nv12) {
+        return nv12_to_yuv420(frame);
+    }
+
     let stride = frame.stride;
     let is_bgra = matches!(frame.format, PixelFormat::Bgra);
-    if matches!(frame.format, PixelFormat::Nv12) {
-        return Err(LuminaError::Codec("NV12 input unsupported".into()));
-    }
 
     let width_usize = usize::try_from(width).expect("width fits usize");
     let data = &frame.data;
@@ -152,6 +153,58 @@ fn matrix_coefficients(matrix: ColorMatrix) -> (u32, u32, u32) {
         ColorMatrix::Bt709 => (65_738, 129_057, 25_020),
         ColorMatrix::DisplayP3 => (68_492, 133_974, 21_026),
     }
+}
+
+fn nv12_to_yuv420(frame: &CapturedFrame) -> Result<Yuv420Frame> {
+    let width = frame.width;
+    let height = frame.height;
+    let y_stride = usize::try_from(frame.stride).unwrap_or(width as usize);
+    let y_rows = usize::try_from(height).unwrap_or(0);
+    let y_size = y_stride.saturating_mul(y_rows);
+    if frame.data.len() < y_size {
+        return Err(LuminaError::Codec("NV12 frame truncated".into()));
+    }
+
+    let uv_width = width.div_ceil(2);
+    let uv_height = height.div_ceil(2);
+    let uv_stride = y_stride;
+    let uv_rows = y_rows / 2;
+    let uv_offset = y_size;
+    if frame.data.len() < uv_offset + uv_stride.saturating_mul(uv_rows) {
+        return Err(LuminaError::Codec("NV12 chroma plane truncated".into()));
+    }
+
+    let mut y_plane = vec![0u8; y_size];
+    for row in 0..y_rows {
+        let src = row * y_stride;
+        let dst = row * y_stride;
+        y_plane[dst..dst + y_stride]
+            .copy_from_slice(&frame.data[src..src + y_stride]);
+    }
+
+    let uv_len = usize::try_from(u64::from(uv_width) * u64::from(uv_height))
+        .map_err(|_| LuminaError::Codec("uv plane overflow".into()))?;
+    let mut u_plane = vec![128u8; uv_len];
+    let mut v_plane = vec![128u8; uv_len];
+
+    for row in 0..uv_rows {
+        for col in 0..uv_width as usize {
+            let uv_idx = uv_offset + row * uv_stride + col * 2;
+            let out_idx = row * uv_width as usize + col;
+            u_plane[out_idx] = frame.data.get(uv_idx).copied().unwrap_or(128);
+            v_plane[out_idx] = frame.data.get(uv_idx + 1).copied().unwrap_or(128);
+        }
+    }
+
+    Ok(Yuv420Frame {
+        y_plane,
+        u_plane,
+        v_plane,
+        y_stride,
+        uv_stride: usize::try_from(uv_width).expect("uv width fits usize"),
+        width,
+        height,
+    })
 }
 
 fn pixel_offset(stride: u32, x: u32, y: u32) -> Option<usize> {

@@ -13,7 +13,7 @@ use screencapturekit::prelude::*;
 use screencapturekit::stream::configuration::pixel_format::PixelFormat as SckPixelFormat;
 use tracing::{info, warn};
 
-use crate::frame::{CapturedFrame, PixelFormat};
+use crate::frame::{pixel_format_from_cv, CapturedFrame, PixelFormat};
 use crate::pipeline::CaptureConfig;
 
 use super::scrap::ScrapBackend;
@@ -42,7 +42,13 @@ impl SCStreamOutputTrait for SckFrameHandler {
             return;
         }
 
-        let stride = u32::try_from(pixel_buffer.bytes_per_row()).unwrap_or(width.saturating_mul(4));
+        let format = pixel_format_from_cv(pixel_buffer.pixel_format());
+        let stride = if format == PixelFormat::Nv12 {
+            u32::try_from(pixel_buffer.bytes_per_row_of_plane(0))
+                .unwrap_or(width)
+        } else {
+            u32::try_from(pixel_buffer.bytes_per_row()).unwrap_or(width.saturating_mul(4))
+        };
         let timing = sample.presentation_timestamp();
         let timestamp_us = cm_time_to_micros(timing.value, timing.timescale);
 
@@ -52,7 +58,7 @@ impl SCStreamOutputTrait for SckFrameHandler {
             stride,
             timestamp_us,
             data: Vec::new(),
-            format: PixelFormat::Bgra,
+            format,
             pixel_buffer: Some(pixel_buffer),
         });
     }
@@ -87,6 +93,14 @@ impl SckBackend {
         }
     }
 
+    fn stream_configuration(width: u32, height: u32) -> SCStreamConfiguration {
+        SCStreamConfiguration::new()
+            .with_width(width)
+            .with_height(height)
+            .with_pixel_format(SckPixelFormat::YCbCr_420v)
+            .with_shows_cursor(true)
+    }
+
     fn try_sck(config: &CaptureConfig) -> Result<Self> {
         let content = SCShareableContent::get()
             .map_err(|error| LuminaError::Capture(format!("SCK shareable content: {error}")))?;
@@ -104,11 +118,7 @@ impl SckBackend {
             .with_excluding_windows(&[])
             .build();
 
-        let stream_config = SCStreamConfiguration::new()
-            .with_width(width)
-            .with_height(height)
-            .with_pixel_format(SckPixelFormat::BGRA)
-            .with_shows_cursor(true);
+        let stream_config = Self::stream_configuration(width, height);
 
         let slot = Arc::new(FrameSlot {
             latest: Mutex::new(None),
@@ -119,9 +129,29 @@ impl SckBackend {
 
         let mut stream = SCStream::new(&filter, &stream_config);
         stream.add_output_handler(handler, SCStreamOutputType::Screen);
-        stream
-            .start_capture()
-            .map_err(|error| LuminaError::Capture(format!("SCK start_capture: {error}")))?;
+        if let Err(nv12_error) = stream.start_capture() {
+            warn!("SCK NV12 capture failed ({nv12_error}); retrying with BGRA");
+            let bgra_config = SCStreamConfiguration::new()
+                .with_width(width)
+                .with_height(height)
+                .with_pixel_format(SckPixelFormat::BGRA)
+                .with_shows_cursor(true);
+            let bgra_handler = SckFrameHandler {
+                slot: slot.clone(),
+            };
+            let mut stream = SCStream::new(&filter, &bgra_config);
+            stream.add_output_handler(bgra_handler, SCStreamOutputType::Screen);
+            stream.start_capture().map_err(|error| {
+                LuminaError::Capture(format!("SCK start_capture: {error}"))
+            })?;
+            info!("ScreenCaptureKit capture using BGRA fallback");
+            return Ok(Self {
+                slot,
+                stream: Some(stream),
+                fallback: None,
+            });
+        }
+        info!("ScreenCaptureKit capture using NV12 (YCbCr 420v)");
 
         Ok(Self {
             slot,

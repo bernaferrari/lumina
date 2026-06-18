@@ -7,13 +7,16 @@ use crate::frame::{CapturedFrame, PixelFormat};
 /// Downscale frames that exceed encoder limits. Large Retina/4K captures are the
 /// main reason software AV1 encode falls behind hardware paths (Screen Sharing, Screens).
 pub fn downscale_for_encode(
-    frame: CapturedFrame,
+    mut frame: CapturedFrame,
     max_width: u32,
     max_height: u32,
 ) -> Result<CapturedFrame> {
     if frame.width <= max_width && frame.height <= max_height {
         return Ok(frame);
     }
+
+    frame.ensure_cpu_pixels();
+    frame.release_pixel_buffer();
 
     let scale_w = f64::from(max_width) / f64::from(frame.width);
     let scale_h = f64::from(max_height) / f64::from(frame.height);
@@ -26,22 +29,74 @@ pub fn downscale_for_encode(
     }
 
     let rgba = to_rgba_buffer(&frame)?;
-    let resized = image::imageops::resize(&rgba, target_w, target_h, FilterType::Triangle);
-    let data = resized.into_raw();
+    downscale_rgba_frame(frame.timestamp_us, rgba, target_w, target_h)
+}
 
+fn downscale_rgba_frame(
+    timestamp_us: u64,
+    rgba: ImageBuffer<Rgba<u8>, Vec<u8>>,
+    target_w: u32,
+    target_h: u32,
+) -> Result<CapturedFrame> {
+    let resized = image::imageops::resize(&rgba, target_w, target_h, FilterType::Triangle);
     Ok(CapturedFrame {
         width: target_w,
         height: target_h,
         stride: target_w * 4,
-        timestamp_us: frame.timestamp_us,
-        data,
+        timestamp_us,
+        data: resized.into_raw(),
         format: PixelFormat::Rgba,
         #[cfg(all(feature = "sck", target_os = "macos"))]
-        pixel_buffer: frame.pixel_buffer.clone(),
+        pixel_buffer: None,
     })
 }
 
+fn nv12_to_rgba_buffer(frame: &CapturedFrame) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>>> {
+    let y_stride = usize::try_from(frame.stride).unwrap_or(frame.width as usize);
+    let y_rows = usize::try_from(frame.height).unwrap_or(0);
+    let y_size = y_stride.saturating_mul(y_rows);
+    if frame.data.len() < y_size {
+        return Err(LuminaError::Capture("NV12 frame truncated".into()));
+    }
+    let uv_rows = y_rows / 2;
+    let uv_stride = y_stride;
+    let uv_offset = y_size;
+    if frame.data.len() < uv_offset + uv_stride.saturating_mul(uv_rows) {
+        return Err(LuminaError::Capture("NV12 chroma plane truncated".into()));
+    }
+
+    let mut buffer = ImageBuffer::new(frame.width, frame.height);
+    for y in 0..frame.height {
+        for x in 0..frame.width {
+            let y_idx = usize::try_from(y).unwrap() * y_stride + usize::try_from(x).unwrap();
+            let y_val = frame.data.get(y_idx).copied().unwrap_or(16);
+            let uv_row = usize::try_from(y / 2).unwrap();
+            let uv_col = usize::try_from((x / 2) * 2).unwrap();
+            let uv_idx = uv_offset + uv_row * uv_stride + uv_col;
+            let u = frame.data.get(uv_idx).copied().unwrap_or(128);
+            let v = frame.data.get(uv_idx + 1).copied().unwrap_or(128);
+            let (r, g, b) = yuv_to_rgb(y_val, u, v);
+            buffer.put_pixel(x, y, Rgba([r, g, b, 255]));
+        }
+    }
+    Ok(buffer)
+}
+
+fn yuv_to_rgb(y: u8, u: u8, v: u8) -> (u8, u8, u8) {
+    let y = i32::from(y) - 16;
+    let u = i32::from(u) - 128;
+    let v = i32::from(v) - 128;
+    let r = ((298 * y + 409 * v + 128) >> 8).clamp(0, 255) as u8;
+    let g = ((298 * y - 100 * u - 208 * v + 128) >> 8).clamp(0, 255) as u8;
+    let b = ((298 * y + 516 * u + 128) >> 8).clamp(0, 255) as u8;
+    (r, g, b)
+}
+
 fn to_rgba_buffer(frame: &CapturedFrame) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>>> {
+    if matches!(frame.format, PixelFormat::Nv12) {
+        return nv12_to_rgba_buffer(frame);
+    }
+
     let mut buffer = ImageBuffer::new(frame.width, frame.height);
     for y in 0..frame.height {
         for x in 0..frame.width {
@@ -64,9 +119,7 @@ fn to_rgba_buffer(frame: &CapturedFrame) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>
                     frame.data[offset],
                     255,
                 ]),
-                PixelFormat::Nv12 => {
-                    return Err(LuminaError::Capture("NV12 downscale unsupported".into()))
-                }
+                PixelFormat::Nv12 => unreachable!("handled above"),
             };
             buffer.put_pixel(x, y, pixel);
         }
