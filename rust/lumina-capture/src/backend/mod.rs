@@ -1,6 +1,9 @@
 #[cfg(all(not(target_os = "android"), feature = "sck", target_os = "macos"))]
 mod sck;
 
+#[cfg(all(target_os = "windows", not(target_os = "android")))]
+mod dxgi;
+
 #[cfg(not(target_os = "android"))]
 mod scrap;
 
@@ -30,7 +33,17 @@ pub fn create(config: &CaptureConfig) -> Result<Box<dyn CaptureBackend>> {
         Ok(Box::new(backend))
     }
 
-    #[cfg(all(not(target_os = "android"), any(not(feature = "sck"), not(target_os = "macos"))))]
+    #[cfg(all(target_os = "windows", not(target_os = "android")))]
+    {
+        let backend = dxgi::DxgiBackend::new(config)?;
+        Ok(Box::new(backend))
+    }
+
+    #[cfg(all(
+        not(target_os = "android"),
+        not(target_os = "windows"),
+        any(not(feature = "sck"), not(target_os = "macos"))
+    ))]
     {
         let backend = scrap::ScrapBackend::new(config)?;
         Ok(Box::new(backend))

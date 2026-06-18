@@ -16,6 +16,9 @@ pub struct VideoEncoderConfig {
     pub codec: VideoCodec,
     pub target_bitrate_kbps: u32,
     pub max_fps: u32,
+    /// Expected encode frame size (even dimensions); VT session is created at this resolution.
+    pub encode_width: u32,
+    pub encode_height: u32,
     /// rav1e speed preset 0 (slowest/best) – 10 (fastest). 10 targets interactive latency.
     pub speed_preset: u8,
     pub color_matrix: ColorMatrix,
@@ -27,6 +30,8 @@ impl Default for VideoEncoderConfig {
             codec: VideoCodec::Av1,
             target_bitrate_kbps: 12_000,
             max_fps: 60,
+            encode_width: 1920,
+            encode_height: 1080,
             speed_preset: 10,
             color_matrix: ColorMatrix::Bt709,
         }

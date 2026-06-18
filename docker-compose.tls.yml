@@ -1,0 +1,21 @@
+# TLS overlay: run `./scripts/generate-dev-certs.sh` then
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up
+services:
+  coturn:
+    ports:
+      - "5349:5349/tcp"
+      - "5349:5349/udp"
+    volumes:
+      - ./infra/coturn/turnserver.tls.conf:/etc/coturn/turnserver.conf:ro
+      - ./infra/certs:/etc/coturn/certs:ro
+
+  lumina-relay:
+    ports:
+      - "8443:8080"
+    volumes:
+      - ./infra/certs:/certs:ro
+    environment:
+      RELAY_TLS_CERT: /certs/relay.crt
+      RELAY_TLS_KEY: /certs/relay.key
+      RELAY_PUBLIC_SCHEME: https
+      TURN_URLS: "turn:127.0.0.1:3478?transport=udp,turns:127.0.0.1:5349?transport=tcp"

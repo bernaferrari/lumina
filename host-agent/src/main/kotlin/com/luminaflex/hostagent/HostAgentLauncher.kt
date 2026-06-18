@@ -25,6 +25,8 @@ object HostAgentLauncher {
         val colorSpace: String = "SRGB",
         /** rav1e 0 = best quality, 10 = fastest (default for remote desktop). */
         val speedPreset: Int = 10,
+        /** VP9 on Windows (libvpx) is faster than rav1e for realtime desktop capture. */
+        val codec: String = defaultHostCodec(),
         val onDisconnect: HostPowerAction = HostPowerAction.LOCK,
         val certOut: String? = null,
         val audio: Boolean = false,
@@ -78,6 +80,8 @@ object HostAgentLauncher {
         add(config.displayIndex.toString())
         add("--speed-preset")
         add(config.speedPreset.coerceIn(0, 10).toString())
+        add("--codec")
+        add(config.codec.lowercase())
         add("--on-disconnect")
         add(config.onDisconnect.toCliFlag())
         config.certOut?.let { path ->
@@ -105,6 +109,11 @@ object HostAgentLauncher {
         ProcessBuilder(buildCommand(config))
             .redirectErrorStream(true)
             .directory(File("."))
+}
+
+private fun defaultHostCodec(): String {
+    val os = System.getProperty("os.name").lowercase()
+    return if (os.contains("win")) "vp9" else "av1"
 }
 
 private fun HostPowerAction.toCliFlag(): String = when (this) {

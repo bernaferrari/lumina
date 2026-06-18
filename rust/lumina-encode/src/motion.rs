@@ -46,6 +46,21 @@ pub fn compute_motion_diff(previous: &CapturedFrame, current: &CapturedFrame) ->
         };
     }
 
+    #[cfg(all(feature = "sck", target_os = "macos"))]
+    if previous.data.is_empty() || current.data.is_empty() {
+        if let Some(gpu) = lumina_capture::gpu_motion::compute_gpu_motion_diff(previous, current) {
+            return FrameDiff {
+                change_percentage: gpu.change_percentage,
+                luma_change_percentage: gpu.luma_change_percentage,
+            };
+        }
+        return FrameDiff {
+            change_percentage: 100.0,
+            luma_change_percentage: 100.0,
+        };
+    }
+
+    #[cfg(not(all(feature = "sck", target_os = "macos")))]
     if previous.data.is_empty() || current.data.is_empty() {
         return FrameDiff {
             change_percentage: 100.0,

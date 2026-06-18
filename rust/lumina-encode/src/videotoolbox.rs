@@ -66,7 +66,11 @@ impl VideoToolboxEncoder {
             if unsafe { ffi::vt_av1_available() } != 0 {
                 let fps = i32::try_from(config.max_fps.max(1)).unwrap_or(60);
                 let bitrate = i32::try_from(config.target_bitrate_kbps.max(800)).unwrap_or(12_000);
-                let handle = unsafe { ffi::vt_av1_encoder_create(1920, 1080, fps, bitrate) };
+                let width =
+                    i32::try_from(config.encode_width.max(2)).unwrap_or(1920);
+                let height =
+                    i32::try_from(config.encode_height.max(2)).unwrap_or(1080);
+                let handle = unsafe { ffi::vt_av1_encoder_create(width, height, fps, bitrate) };
                 if !handle.is_null() {
                     tracing::info!("VideoToolbox AV1 hardware encoder active");
                     return Ok(Self {

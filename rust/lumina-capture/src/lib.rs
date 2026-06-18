@@ -1,5 +1,8 @@
 mod backend;
 
+#[cfg(all(feature = "sck", target_os = "macos"))]
+pub mod gpu_motion;
+
 pub mod displays;
 pub mod frame;
 pub mod pipeline;

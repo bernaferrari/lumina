@@ -17,7 +17,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import com.luminaflex.ui.viewmodel.HomeViewModel
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -37,11 +39,17 @@ actual fun HostModeButton(modifier: Modifier) {
     val profile = StreamQualityProfiles.resolve(streaming)
     val running by DesktopHostLauncher.isRunning.collectAsState()
     var showOnboarding by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     HostOnboardingSheet(
         visible = showOnboarding,
         onDismiss = { showOnboarding = false },
-        onStartSharing = { DesktopHostLauncher.startFromSettings(streaming) },
+        onStartSharing = {
+            scope.launch {
+                homeViewModel.ensureHostReady()
+                DesktopHostLauncher.startFromSettings(streaming)
+            }
+        },
         relayUrl = appConfig.connectivity.relayUrl,
         relayDeviceId = appConfig.connectivity.relayDeviceId,
         relayDevicePassword = appConfig.connectivity.relayDevicePassword,

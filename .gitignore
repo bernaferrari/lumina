@@ -27,6 +27,9 @@ DerivedData/
 *.dSYM.zip
 *.dSYM
 
+# Dev TLS material (generate via scripts/generate-dev-certs.sh)
+infra/certs/
+
 # Rust
 rust/target/
 **/*.rs.bk
