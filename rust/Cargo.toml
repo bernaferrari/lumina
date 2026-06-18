@@ -74,3 +74,12 @@ strip = true
 
 [profile.dev]
 opt-level = 1
+# Line tables only — stack traces without multi-GB DWARF per crate.
+debug = 1
+# macOS: smaller debug artifacts (ignored on unsupported platforms).
+split-debuginfo = "packed"
+
+# Dependencies don't need full debug info (saves several GB in target/debug/deps).
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

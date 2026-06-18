@@ -5,9 +5,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-echo "==> Rust (cargo clean)..."
+echo "==> Rust..."
 if [[ -f rust/Cargo.toml ]]; then
-  (cd rust && cargo clean)
+  if [[ "${1:-}" == "--keep-release" ]]; then
+    "$ROOT/scripts/prune-rust-target.sh" all
+  else
+    (cd rust && cargo clean)
+  fi
 fi
 
 echo "==> Gradle..."
