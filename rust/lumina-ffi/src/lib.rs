@@ -94,8 +94,10 @@ use lumina_core::file_transfer::{
     transfer_total_bytes, write_incoming_chunk,
 };
 use lumina_core::session::{SessionConfig, SessionManager, SessionState};
-#[cfg(feature = "software-decode")]
+#[cfg(any(feature = "software-decode", feature = "mobile-vpx-decode"))]
 use lumina_decode::VideoDecoder;
+#[cfg(feature = "mobile-vpx-decode")]
+use lumina_core::capabilities::VideoCodec;
 use lumina_crypto::{session_key_from_cert, Decryptor};
 use lumina_transport::quic::{ControlStream, QuicClient, QuicConfig, VideoStream};
 use lumina_transport::tls;
@@ -123,6 +125,52 @@ pub struct LuminaEncodedPacket {
     pub timestamp_us: u64,
     pub keyframe: bool,
     pub payload: Vec<u8>,
+}
+
+#[cfg(feature = "mobile-vpx-decode")]
+static MOBILE_VPX_DECODER: std::sync::LazyLock<Mutex<Option<VideoDecoder>>> =
+    std::sync::LazyLock::new(|| Mutex::new(None));
+
+#[cfg(feature = "mobile-vpx-decode")]
+#[uniffi::export]
+pub fn decode_vpx_frame(
+    codec: String,
+    payload: Vec<u8>,
+    timestamp_us: u64,
+) -> Option<LuminaVideoFrame> {
+    let video_codec = match codec.to_ascii_uppercase().as_str() {
+        "VP8" => VideoCodec::Vp8,
+        "VP9" => VideoCodec::Vp9,
+        _ => return None,
+    };
+
+    let mut guard = MOBILE_VPX_DECODER.lock();
+    let decoder = match guard.as_mut() {
+        Some(decoder) if decoder.codec() == video_codec => decoder,
+        slot => {
+            let Ok(decoder) = VideoDecoder::try_new(video_codec) else {
+                return None;
+            };
+            *slot = Some(decoder);
+            slot.as_mut().expect("decoder slot")
+        }
+    };
+
+    let decoded = decoder.decode(&payload, timestamp_us).ok()??;
+    let stride = decoded.width.checked_mul(4)?;
+    Some(LuminaVideoFrame {
+        width: decoded.width,
+        height: decoded.height,
+        timestamp_us: decoded.timestamp_us,
+        data: decoded.rgba,
+        stride,
+    })
+}
+
+#[cfg(feature = "mobile-vpx-decode")]
+#[uniffi::export]
+pub fn release_vpx_decoder() {
+    *MOBILE_VPX_DECODER.lock() = None;
 }
 
 #[derive(uniffi::Record, Clone)]
@@ -325,7 +373,7 @@ pub fn set_incoming_directory(path: String) {
     }
 }
 
-static ENGINE: std::sync::LazyLock<Mutex<EngineState>> =
+pub(crate) static ENGINE: std::sync::LazyLock<Mutex<EngineState>> =
     std::sync::LazyLock::new(|| Mutex::new(EngineState::default()));
 
 #[derive(Deserialize)]
@@ -983,8 +1031,9 @@ pub fn start_frame_pump(callback: Box<dyn FrameCallback>) {
             return;
         };
         let mut stream = stream;
-        let Ok(mut decoder) = VideoDecoder::try_new() else {
-            tracing::error!("failed to create software AV1 decoder");
+        let negotiated_codec = ENGINE.lock().negotiated_caps.video_codec;
+        let Ok(mut decoder) = VideoDecoder::try_new(negotiated_codec) else {
+            tracing::error!("failed to create software {:?} decoder", negotiated_codec);
             return;
         };
         let mut pump_state = viewer_pump::DecodePumpState::new();

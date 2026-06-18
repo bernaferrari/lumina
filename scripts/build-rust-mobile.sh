@@ -8,18 +8,19 @@ TARGET="${1:-release}"
 EXTRA=()
 [[ "$TARGET" == "release" ]] && EXTRA+=(--release)
 
-MOBILE_FLAGS=(-p lumina-ffi --no-default-features --features webrtc)
+ANDROID_FLAGS=(-p lumina-ffi --no-default-features --features webrtc)
+IOS_FLAGS=(-p lumina-ffi --no-default-features --features webrtc,mobile-vpx-decode)
 IOS_DIR="$ROOT/shared/engine/lumina-ffi-ios"
 BINDINGS_DIR="$IOS_DIR/Sources"
 
 echo "==> Android JNI (arm64 + x86_64)..."
 cargo ndk -t arm64-v8a -t x86_64 \
   -o ../shared/engine/src/androidMain/jniLibs \
-  build "${EXTRA[@]}" "${MOBILE_FLAGS[@]}"
+  build "${EXTRA[@]}" "${ANDROID_FLAGS[@]}"
 
 echo "==> iOS static libraries (arm64 device + arm64 simulator)..."
 for arch in aarch64-apple-ios-sim aarch64-apple-ios; do
-  cargo build "${EXTRA[@]}" "${MOBILE_FLAGS[@]}" --target "$arch"
+  cargo build "${EXTRA[@]}" "${IOS_FLAGS[@]}" --target "$arch"
 done
 
 mkdir -p "$BINDINGS_DIR"

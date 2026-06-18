@@ -20,18 +20,7 @@ class AndroidSurfaceVideoDecoder(
     private var surfaceCodec: MediaCodec? = null
     private var configuredWidth = 0
     private var configuredHeight = 0
-    private val mimeType: String = fallback.run {
-        when (preferredCodec) {
-            VideoCodec.VP8 -> MediaFormat.MIMETYPE_VIDEO_VP8
-            VideoCodec.VP9 -> MediaFormat.MIMETYPE_VIDEO_VP9
-            VideoCodec.AV1 -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MediaFormat.MIMETYPE_VIDEO_AV1
-            } else {
-                MediaFormat.MIMETYPE_VIDEO_VP9
-            }
-            else -> MediaFormat.MIMETYPE_VIDEO_VP9
-        }
-    }
+    private val mimeType: String = resolveSurfaceMime(preferredCodec)
 
     fun attachSurface(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
         releaseSurfaceCodec()
@@ -95,6 +84,9 @@ class AndroidSurfaceVideoDecoder(
         if (mimeType == MediaFormat.MIMETYPE_VIDEO_AV1 && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             return
         }
+        if (!isDecoderAvailable(mimeType)) {
+            return
+        }
         val format = MediaFormat.createVideoFormat(mimeType, width, height)
         surfaceCodec = MediaCodec.createDecoderByType(mimeType).apply {
             configure(format, outputSurface, null, 0)
@@ -111,6 +103,35 @@ class AndroidSurfaceVideoDecoder(
         configuredWidth = 0
         configuredHeight = 0
     }
+
+    private fun resolveSurfaceMime(preferred: VideoCodec): String {
+        val candidates = when (preferred) {
+            VideoCodec.VP8 -> listOf(
+                MediaFormat.MIMETYPE_VIDEO_VP8,
+                MediaFormat.MIMETYPE_VIDEO_VP9,
+                MediaFormat.MIMETYPE_VIDEO_AV1,
+            )
+            VideoCodec.VP9 -> listOf(
+                MediaFormat.MIMETYPE_VIDEO_VP9,
+                MediaFormat.MIMETYPE_VIDEO_AV1,
+                MediaFormat.MIMETYPE_VIDEO_VP8,
+            )
+            else -> listOf(
+                MediaFormat.MIMETYPE_VIDEO_AV1,
+                MediaFormat.MIMETYPE_VIDEO_VP9,
+                MediaFormat.MIMETYPE_VIDEO_VP8,
+            )
+        }
+        return candidates.firstOrNull { isDecoderAvailable(it) }
+            ?: MediaFormat.MIMETYPE_VIDEO_VP9
+    }
+
+    private fun isDecoderAvailable(mime: String): Boolean =
+        runCatching {
+            val info = MediaCodec.createDecoderByType(mime)
+            info.release()
+            true
+        }.getOrDefault(false)
 
     private companion object {
         const val TIMEOUT_US = 8_000L

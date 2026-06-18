@@ -31,7 +31,7 @@ import Foundation
 
 @objc public class LuminaFfiBridge: NSObject {
     @objc public static let shared = LuminaFfiBridge()
-    private let decoder = LuminaAv1Decoder()
+    private let decoder = LuminaVideoDecoder()
     private var frameDelegate: LuminaFrameDelegate?
 
     @objc public func initializeWithSessionId(
@@ -44,6 +44,7 @@ import Foundation
             relayEndpoint: relayEndpoint,
             capabilitiesJson: capabilitiesJson
         )
+        decoder.configure(capabilitiesJson: capabilitiesJson)
     }
 
     @objc public func connectViewer() throws {

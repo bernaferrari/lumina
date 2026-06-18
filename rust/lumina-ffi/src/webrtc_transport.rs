@@ -419,8 +419,9 @@ pub fn webrtc_start_frame_pump(
 
     #[cfg(feature = "software-decode")]
     thread::spawn(move || {
-        let Ok(mut decoder) = VideoDecoder::try_new() else {
-            tracing::error!("failed to create webrtc software decoder");
+        let negotiated_codec = crate::ENGINE.lock().negotiated_caps.video_codec;
+        let Ok(mut decoder) = VideoDecoder::try_new(negotiated_codec) else {
+            tracing::error!("failed to create webrtc software {:?} decoder", negotiated_codec);
             return;
         };
         let mut pump_state = viewer_pump::DecodePumpState::new();

@@ -65,7 +65,8 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
-    let mut decoder = VideoDecoder::try_new().map_err(|error| {
+    use lumina_core::capabilities::VideoCodec;
+    let mut decoder = VideoDecoder::try_new(VideoCodec::Av1).map_err(|error| {
         anyhow::anyhow!("software AV1 decoder unavailable: {error}")
     })?;
     let started = Instant::now();

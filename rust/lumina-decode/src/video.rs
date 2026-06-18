@@ -1,5 +1,9 @@
 use lumina_capture::{CapturedFrame, PixelFormat};
+use lumina_core::capabilities::VideoCodec;
 use lumina_core::error::{LuminaError, Result};
+
+#[cfg(feature = "vpx")]
+use crate::vpx::VpxDecoder;
 
 #[derive(Debug, Clone)]
 pub struct DecodedFrame {
@@ -9,54 +13,85 @@ pub struct DecodedFrame {
     pub rgba: Vec<u8>,
 }
 
-pub struct VideoDecoder {
+enum DecoderBackend {
     #[cfg(feature = "dav1d")]
-    decoder: dav1d::Decoder,
+    Av1(dav1d::Decoder),
+    #[cfg(feature = "vpx")]
+    Vpx(VpxDecoder),
+}
+
+pub struct VideoDecoder {
+    codec: VideoCodec,
+    backend: Option<DecoderBackend>,
     rgba_buffer: Vec<u8>,
 }
 
 impl VideoDecoder {
-    pub fn try_new() -> Result<Self> {
-        #[cfg(feature = "dav1d")]
-        {
-            let mut settings = dav1d::Settings::default();
-            let threads = std::thread::available_parallelism()
-                .map(|count| count.get() as u32)
-                .unwrap_or(4)
-                .clamp(2, 8);
-            settings.set_n_threads(threads);
-            let decoder = dav1d::Decoder::with_settings(&settings).map_err(|error| {
-                LuminaError::Codec(format!("dav1d decoder init failed: {error}"))
-            })?;
-            Ok(Self {
-                decoder,
-                rgba_buffer: Vec::new(),
-            })
-        }
-        #[cfg(not(feature = "dav1d"))]
-        {
-            Ok(Self {
-                rgba_buffer: Vec::new(),
-            })
-        }
+    pub fn try_new(codec: VideoCodec) -> Result<Self> {
+        let backend = match codec {
+            VideoCodec::Av1 => {
+                #[cfg(feature = "dav1d")]
+                {
+                    let mut settings = dav1d::Settings::default();
+                    let threads = std::thread::available_parallelism()
+                        .map(|count| count.get() as u32)
+                        .unwrap_or(4)
+                        .clamp(2, 8);
+                    settings.set_n_threads(threads);
+                    let decoder = dav1d::Decoder::with_settings(&settings).map_err(|error| {
+                        LuminaError::Codec(format!("dav1d decoder init failed: {error}"))
+                    })?;
+                    Some(DecoderBackend::Av1(decoder))
+                }
+                #[cfg(not(feature = "dav1d"))]
+                {
+                    return Err(LuminaError::Codec(
+                        "AV1 software decode disabled — use platform decoder".into(),
+                    ));
+                }
+            }
+            VideoCodec::Vp8 | VideoCodec::Vp9 => {
+                #[cfg(feature = "vpx")]
+                {
+                    Some(DecoderBackend::Vpx(VpxDecoder::new(codec)?))
+                }
+                #[cfg(not(feature = "vpx"))]
+                {
+                    return Err(LuminaError::Codec(format!(
+                        "{codec:?} software decode disabled — use platform decoder"
+                    )));
+                }
+            }
+            other => {
+                return Err(LuminaError::Codec(format!(
+                    "unsupported Lumina video codec: {other:?}"
+                )));
+            }
+        };
+
+        Ok(Self {
+            codec,
+            backend,
+            rgba_buffer: Vec::new(),
+        })
+    }
+
+    pub fn codec(&self) -> VideoCodec {
+        self.codec
     }
 
     pub fn decode(&mut self, payload: &[u8], timestamp_us: u64) -> Result<Option<DecodedFrame>> {
-        #[cfg(feature = "dav1d")]
-        {
-            decode_dav1d(
-                &mut self.decoder,
-                &mut self.rgba_buffer,
-                payload,
-                timestamp_us,
-            )
-        }
-        #[cfg(not(feature = "dav1d"))]
-        {
-            let _ = (payload, timestamp_us);
-            Err(LuminaError::Codec(
-                "software AV1 decode disabled — use platform decoder".into(),
-            ))
+        let Some(backend) = &mut self.backend else {
+            return Err(LuminaError::Codec("decoder not initialized".into()));
+        };
+
+        match backend {
+            #[cfg(feature = "dav1d")]
+            DecoderBackend::Av1(decoder) => {
+                decode_dav1d(decoder, &mut self.rgba_buffer, payload, timestamp_us)
+            }
+            #[cfg(feature = "vpx")]
+            DecoderBackend::Vpx(decoder) => decoder.decode(payload, timestamp_us, &mut self.rgba_buffer),
         }
     }
 
@@ -128,9 +163,8 @@ fn decode_dav1d(
     }
 }
 
-#[cfg(feature = "dav1d")]
 #[allow(clippy::too_many_arguments)]
-fn yuv420_to_rgba_into(
+pub(crate) fn yuv420_to_rgba_into(
     y_plane: &[u8],
     u_plane: &[u8],
     v_plane: &[u8],
@@ -180,4 +214,36 @@ fn clamp_u8(value: i32) -> u8 {
 fn pixel_offset(stride: u32, x: u32, y: u32) -> Option<usize> {
     let byte_offset = u64::from(y) * u64::from(stride) + u64::from(x) * 4;
     usize::try_from(byte_offset).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn av1_decoder_constructs() {
+        let decoder = VideoDecoder::try_new(VideoCodec::Av1);
+        assert!(decoder.is_ok());
+        assert_eq!(decoder.unwrap().codec(), VideoCodec::Av1);
+    }
+
+    #[test]
+    fn vp9_decoder_constructs() {
+        let decoder = VideoDecoder::try_new(VideoCodec::Vp9);
+        assert!(decoder.is_ok());
+        assert_eq!(decoder.unwrap().codec(), VideoCodec::Vp9);
+    }
+
+    #[test]
+    fn vp8_decoder_constructs() {
+        let decoder = VideoDecoder::try_new(VideoCodec::Vp8);
+        assert!(decoder.is_ok());
+        assert_eq!(decoder.unwrap().codec(), VideoCodec::Vp8);
+    }
+
+    #[test]
+    fn rejects_h264() {
+        let decoder = VideoDecoder::try_new(VideoCodec::H264);
+        assert!(decoder.is_err());
+    }
 }
