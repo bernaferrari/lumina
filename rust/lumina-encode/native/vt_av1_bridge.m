@@ -12,6 +12,7 @@ struct VtAv1Encoder {
     VTCompressionSessionRef session;
     int32_t width;
     int32_t height;
+    OSType pixel_format;
     int32_t fps;
     int32_t bitrate_bps;
     dispatch_semaphore_t encode_sem;
@@ -87,7 +88,7 @@ static void vt_output_callback(
     dispatch_semaphore_signal(enc->encode_sem);
 }
 
-static int recreate_session(struct VtAv1Encoder *enc, int32_t width, int32_t height) {
+static int recreate_session(struct VtAv1Encoder *enc, int32_t width, int32_t height, OSType pixel_format) {
     if (enc->session != NULL) {
         VTCompressionSessionInvalidate(enc->session);
         CFRelease(enc->session);
@@ -96,10 +97,11 @@ static int recreate_session(struct VtAv1Encoder *enc, int32_t width, int32_t hei
 
     enc->width = width;
     enc->height = height;
+    enc->pixel_format = pixel_format;
 
     VTCompressionOutputCallback callback = vt_output_callback;
     NSDictionary *attrs = @{
-        (NSString *)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+        (NSString *)kCVPixelBufferPixelFormatTypeKey : @(pixel_format),
     };
 
     OSStatus status = VTCompressionSessionCreate(
@@ -150,7 +152,7 @@ VtAv1Encoder *vt_av1_encoder_create(int32_t width, int32_t height, int32_t fps, 
     }
     int32_t w = even_dim(width > 0 ? width : 1280);
     int32_t h = even_dim(height > 0 ? height : 720);
-    if (!recreate_session(enc, w, h)) {
+    if (!recreate_session(enc, w, h, kCVPixelFormatType_32BGRA)) {
         free(enc);
         return NULL;
     }
@@ -217,8 +219,13 @@ static int vt_encode_pixel_buffer_internal(
         return 0;
     }
 
-    if (encoder->session == NULL || encoder->width != w || encoder->height != h) {
-        if (!recreate_session(encoder, w, h)) {
+    OSType pixel_format = CVPixelBufferGetPixelFormatType(pixel_buffer);
+    if (pixel_format == 0) {
+        pixel_format = kCVPixelFormatType_32BGRA;
+    }
+    if (encoder->session == NULL || encoder->width != w || encoder->height != h ||
+        encoder->pixel_format != pixel_format) {
+        if (!recreate_session(encoder, w, h, pixel_format)) {
             return 0;
         }
     }

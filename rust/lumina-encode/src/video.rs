@@ -290,9 +290,7 @@ impl VideoEncoderBackend {
         #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
         {
             if let Ok(hw) = crate::videotoolbox::VideoToolboxEncoder::new(config.clone()) {
-                tracing::info!(
-                    "host encoder: VideoToolbox AV1 path (rav1e fallback until VT session wired)"
-                );
+                tracing::info!("host encoder: VideoToolbox AV1 hardware (rav1e fallback on VT miss)");
                 return Ok(Self::Av1VideoToolbox(Box::new(hw)));
             }
         }

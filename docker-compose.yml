@@ -1,14 +1,31 @@
 services:
+  coturn:
+    image: coturn/coturn:4.6.2-r10
+    restart: unless-stopped
+    ports:
+      - "3478:3478/tcp"
+      - "3478:3478/udp"
+      - "49160-49200:49160-49200/udp"
+    volumes:
+      - ./infra/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+
   lumina-relay:
     build:
       context: .
       dockerfile: relay/Dockerfile
+    depends_on:
+      - coturn
     ports:
       - "8080:8080"
       - "4433:4433"
     environment:
       RELAY_PORT: 8080
       QUIC_PORT: 4433
+      STUN_URL: "stun:127.0.0.1:3478"
+      TURN_URL: "turn:127.0.0.1:3478"
+      TURN_USERNAME: lumina
+      TURN_CREDENTIAL: devturnsecret
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080')"]
