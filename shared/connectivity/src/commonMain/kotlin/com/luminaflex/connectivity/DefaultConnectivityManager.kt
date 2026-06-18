@@ -13,6 +13,7 @@ import com.luminaflex.domain.model.ConnectivityPath
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.repository.ConfigRepository
+import com.luminaflex.domain.repository.HostRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +27,7 @@ class DefaultConnectivityManager(
     private val relayDeviceRegistry: RelayDeviceRegistry,
     private val hostRegistry: HostRegistry,
     private val tailscaleProbe: TailscaleProbe,
+    private val hostRepository: HostRepository,
 ) : ConnectivityManager {
 
     private val _state = MutableStateFlow(ConnectionState())
@@ -101,6 +103,7 @@ class DefaultConnectivityManager(
         hostRegistry.upsertAll(discovered.distinctBy { it.id })
 
         val hosts = hostRegistry.toRemoteHosts()
+        hostRepository.publishDiscovered(hosts)
         _state.value = _state.value.copy(
             mode = if (hosts.isEmpty()) ConnectionMode.IDLE else ConnectionMode.MDNS_DISCOVERY,
             endpoint = hosts.firstOrNull()?.address,

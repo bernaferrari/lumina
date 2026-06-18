@@ -13,6 +13,7 @@ members = [
     "lumina-host-agent",
     "lumina-viewer",
     "lumina-web-gateway",
+    "lumina-relay",
 ]
 
 [workspace.package]

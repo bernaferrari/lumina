@@ -15,6 +15,7 @@ import com.luminaflex.domain.model.StreamQualityPreset
 import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.domain.repository.ConfigRepository
+import com.luminaflex.domain.repository.HostRepository
 import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.ui.platform.interactionLogPlatformId
@@ -58,6 +59,8 @@ data class HomeSettingsState(
 
 data class HomeState(
     val hosts: List<RemoteHost> = emptyList(),
+    val savedHosts: List<RemoteHost> = emptyList(),
+    val nearbyHosts: List<RemoteHost> = emptyList(),
     val isDiscovering: Boolean = false,
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val connectionMode: ConnectionMode = ConnectionMode.IDLE,
@@ -83,6 +86,7 @@ sealed interface HomeSideEffect {
 class HomeViewModel(
     private val connectivity: ConnectivityManager,
     private val configRepository: ConfigRepository,
+    private val hostRepository: HostRepository,
     private val relayDeviceRegistry: RelayDeviceRegistry,
     private val relayHostSessionWatcher: RelayHostSessionWatcher,
     private val hostPreviewStore: HostPreviewStore,
@@ -97,6 +101,21 @@ class HomeViewModel(
     private var relayHeartbeatJob: Job? = null
 
     init {
+        scope.launch {
+            hostRepository.observeHosts().collectLatest { hosts ->
+                val nearby = hosts.filter { it.online }
+                val saved = hosts.filter { !it.online }
+                intent {
+                    reduce {
+                        state.copy(
+                            hosts = hosts,
+                            nearbyHosts = nearby,
+                            savedHosts = saved,
+                        )
+                    }
+                }
+            }
+        }
         scope.launch {
             configRepository.observeConfig().collectLatest { config ->
                 intent {
@@ -287,6 +306,7 @@ class HomeViewModel(
     fun connectToHost(hostId: String) = intent {
         val host = state.hosts.find { it.id == hostId }
         val displayName = host?.displayName ?: hostId
+        host?.let { hostRepository.upsertHost(it.copy(online = true)) }
         interactionLogger.setSessionContext(hostId = hostId)
         interactionLogger.action("screen.home", "host.connect", mapOf("host_id" to hostId, "host_name" to displayName))
         configRepository.updateConfig { config ->

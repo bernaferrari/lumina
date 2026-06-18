@@ -11,6 +11,9 @@ rav1e-encode = []
 videotoolbox = []
 vpx = ["dep:env-libvpx-sys"]
 
+[build-dependencies]
+cc = "1.2"
+
 [dependencies]
 lumina-core = { path = "../lumina-core" }
 lumina-capture = { path = "../lumina-capture" }

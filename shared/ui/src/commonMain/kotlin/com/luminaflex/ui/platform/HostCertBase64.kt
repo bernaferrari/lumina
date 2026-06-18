@@ -2,7 +2,8 @@ package com.luminaflex.ui.platform
 
 import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.engine.platform.resolveUploadStagingDirectory
-import okio.ByteString.Companion.decodeBase64
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 import okio.ByteString.Companion.toByteString
 import okio.FileSystem
 import okio.Path.Companion.toPath
@@ -13,8 +14,9 @@ fun readHostCertBase64(certPath: String): String? = runCatching {
     bytes.toByteString().base64()
 }.getOrNull()
 
+@OptIn(ExperimentalEncodingApi::class)
 fun stageHostCertFromBase64(base64: String): String? = runCatching {
-    val bytes = decodeBase64(base64.trim())
+    val bytes = Base64.decode(base64.trim())
     val stagingDir = resolveUploadStagingDirectory().toPath()
     FileSystem.SYSTEM.createDirectories(stagingDir)
     val target = stagingDir / "relay_host_cert.der"

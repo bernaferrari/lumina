@@ -61,6 +61,7 @@ data class SessionUiState(
     val latestFrame: VideoFrame? = null,
     val displays: List<RemoteDisplay> = emptyList(),
     val selectedDisplayIndex: Int = 0,
+    val displayPickerVisible: Boolean = false,
     val toolbarVisible: Boolean = true,
     val curtainMode: Boolean = false,
     val collaborationEnabled: Boolean = false,
@@ -819,9 +820,29 @@ class SessionViewModel(
         engine?.sendInputEvent(InputEvent.MouseButton(button = 0, pressed = false))
     }
 
+    fun showDisplayPicker() = intent {
+        if (state.displays.size <= 1) return@intent
+        reduce { state.copy(displayPickerVisible = true) }
+    }
+
+    fun dismissDisplayPicker() = intent {
+        reduce { state.copy(displayPickerVisible = false) }
+    }
+
+    fun selectDisplay(index: Int) = intent {
+        val display = state.displays.find { it.index == index } ?: return@intent
+        engine?.selectDisplay(display.index)
+        reduce { state.copy(selectedDisplayIndex = display.index, displayPickerVisible = false) }
+        postSideEffect(SessionSideEffect.ShowToast("Showing ${display.name}"))
+    }
+
     fun cycleDisplay() = intent {
         val displays = state.displays
         if (displays.isEmpty()) return@intent
+        if (displays.size > 2) {
+            reduce { state.copy(displayPickerVisible = true) }
+            return@intent
+        }
         val currentIndex = displays.indexOfFirst { it.index == state.selectedDisplayIndex }.coerceAtLeast(0)
         val next = displays[(currentIndex + 1) % displays.size]
         engine?.selectDisplay(next.index)
