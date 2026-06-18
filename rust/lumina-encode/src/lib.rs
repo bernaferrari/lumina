@@ -5,6 +5,9 @@ pub mod motion;
 pub mod video;
 pub mod yuv;
 
+#[cfg(feature = "vpx")]
+pub mod vpx;
+
 #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
 pub mod videotoolbox;
 
