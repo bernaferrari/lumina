@@ -7,6 +7,7 @@ import com.luminaflex.domain.model.StreamMetrics
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.engine.platform.PlatformRust
 import com.luminaflex.engine.platform.RdpConnectOptions
+import com.luminaflex.engine.platform.toRemoteDisplay
 import com.luminaflex.engine.protocol.AudioFrame
 import com.luminaflex.engine.protocol.ClipboardPayload
 import com.luminaflex.engine.protocol.FileTransferHandle
@@ -44,8 +45,10 @@ class RdpProtocolEngine : ProtocolEngine {
     private var sessionJob: Job? = null
 
     private val _videoFrames = MutableSharedFlow<VideoFrame>(extraBufferCapacity = 2)
+    private val _clipboard = MutableSharedFlow<ClipboardPayload>(extraBufferCapacity = 4)
     private val _metrics = MutableStateFlow(StreamMetrics())
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
+    private var audioEnabled = false
 
     private var pointerX = 0
     private var pointerY = 0
@@ -53,7 +56,7 @@ class RdpProtocolEngine : ProtocolEngine {
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
     override fun observeFileTransferProgress(): Flow<FileTransferProgress> = emptyFlow()
-    override fun observeClipboard(): Flow<ClipboardPayload> = emptyFlow()
+    override fun observeClipboard(): Flow<ClipboardPayload> = _clipboard.asSharedFlow()
     override fun observeMetrics(): Flow<StreamMetrics> = _metrics.asStateFlow()
     override fun observeDisplays(): Flow<List<RemoteDisplay>> = _displays.asStateFlow()
 
@@ -88,8 +91,11 @@ class RdpProtocolEngine : ProtocolEngine {
         _displays.value = emptyList()
     }
 
-    override suspend fun selectDisplay(index: Int): Result<Unit> =
-        Result.failure(UnsupportedOperationException("RDP multi-monitor switching is not implemented yet"))
+    override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
+        check(isConnected) { "RDP not connected" }
+        PlatformRust.rdpSelectDisplay(index)
+        refreshDisplays()
+    }
 
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
         check(isConnected) { "RDP not connected" }
@@ -151,8 +157,13 @@ class RdpProtocolEngine : ProtocolEngine {
         }
     }
 
-    override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> =
-        Result.failure(UnsupportedOperationException("RDP clipboard sync is not wired yet"))
+    override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
+        check(isConnected) { "RDP not connected" }
+        val text = data.text?.trim().orEmpty()
+        if (text.isNotEmpty()) {
+            PlatformRust.rdpSendClipboardText(text)
+        }
+    }
 
     override suspend fun sendCurtain(enabled: Boolean): Result<Unit> =
         Result.failure(UnsupportedOperationException("Curtain mode is not available over RDP"))
@@ -166,15 +177,25 @@ class RdpProtocolEngine : ProtocolEngine {
     override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> =
         Result.failure(UnsupportedOperationException("RDP file transfer is not available"))
 
-    override suspend fun startAudio(): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Audio is not available over RDP"))
+    override suspend fun startAudio(): Result<Unit> = runCatching {
+        audioEnabled = true
+    }
 
-    override suspend fun stopAudio(): Result<Unit> = Result.success(Unit)
+    override suspend fun stopAudio(): Result<Unit> = runCatching {
+        audioEnabled = false
+    }
 
     override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> =
         Result.failure(UnsupportedOperationException("Audio is not available over RDP"))
 
     private fun refreshDisplays() {
+        val displays = PlatformRust.rdpListDisplays()
+        if (displays.isNotEmpty()) {
+            _displays.value = displays.map { it.toRemoteDisplay() }
+            val primary = displays.firstOrNull { it.primary } ?: displays.first()
+            _metrics.value = _metrics.value.copy(resolution = Resolution(primary.width, primary.height))
+            return
+        }
         val width = PlatformRust.rdpWidth()
         val height = PlatformRust.rdpHeight()
         val name = PlatformRust.rdpDesktopName()
@@ -196,6 +217,15 @@ class RdpProtocolEngine : ProtocolEngine {
         try {
             while (scope.isActive && isConnected) {
                 PlatformRust.rdpRequestFrame()
+                PlatformRust.rdpRequestRemoteClipboard()
+                PlatformRust.rdpPollClipboardText()?.let { text ->
+                    if (text.isNotBlank()) {
+                        _clipboard.tryEmit(ClipboardPayload(text = text))
+                    }
+                }
+                if (audioEnabled) {
+                    PlatformRust.rdpPollAudioPcm()
+                }
                 val frame = PlatformRust.rdpPoll()
                 if (frame != null) {
                     val timestampUs = Clock.System.now().toEpochMilliseconds() * 1_000

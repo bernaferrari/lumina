@@ -1,9 +1,13 @@
 package com.luminaflex.ui.viewmodel
 
 import com.luminaflex.connectivity.ConnectivityManager
+import com.luminaflex.connectivity.rdp.RdpMachineStore
+import com.luminaflex.connectivity.rdp.toRdpMachine
 import com.luminaflex.connectivity.vnc.VncMachineStore
 import com.luminaflex.connectivity.vnc.toVncMachine
+import com.luminaflex.domain.model.RdpMachine
 import com.luminaflex.domain.model.VncMachine
+import com.luminaflex.domain.security.CredentialVault
 import com.luminaflex.domain.repository.SessionRepository
 import com.luminaflex.connectivity.ConnectionMode
 import com.luminaflex.connectivity.relay.RelayDeviceRegistry
@@ -81,6 +85,8 @@ data class HomeState(
     val isRegisteringRelayDevice: Boolean = false,
     val vncMachines: List<VncMachine> = emptyList(),
     val addVncMachineSheetVisible: Boolean = false,
+    val rdpMachines: List<RdpMachine> = emptyList(),
+    val addRdpMachineSheetVisible: Boolean = false,
 )
 
 sealed interface HomeSideEffect {
@@ -99,6 +105,8 @@ class HomeViewModel(
     private val interactionLogger: InteractionLogger,
     private val sessionRepository: SessionRepository,
     private val vncMachineStore: VncMachineStore,
+    private val rdpMachineStore: RdpMachineStore,
+    private val credentialVault: CredentialVault,
     @Named("main") private val scope: CoroutineScope,
 ) : ContainerHost<HomeState, HomeSideEffect> {
 
@@ -111,6 +119,7 @@ class HomeViewModel(
     init {
         scope.launch {
             refreshVncMachines()
+            refreshRdpMachines()
         }
         scope.launch {
             hostRepository.observeHosts().collectLatest { hosts ->
@@ -352,12 +361,60 @@ class HomeViewModel(
         postSideEffect(HomeSideEffect.NavigateToSession(machine.hostEndpointId()))
     }
 
+    fun openAddRdpMachineSheet() = intent {
+        reduce { state.copy(addRdpMachineSheetVisible = true) }
+    }
+
+    fun closeAddRdpMachineSheet() = intent {
+        reduce { state.copy(addRdpMachineSheetVisible = false) }
+    }
+
+    fun saveRdpMachine(machine: RdpMachine, password: String? = null) = intent {
+        rdpMachineStore.saveMachine(machine)
+        if (!password.isNullOrBlank()) {
+            credentialVault.saveRdpPassword(machine.hostEndpointId(), machine.name, password)
+        }
+        refreshRdpMachines()
+        reduce { state.copy(addRdpMachineSheetVisible = false) }
+        postSideEffect(HomeSideEffect.ShowMessage("Saved ${machine.name}"))
+    }
+
+    fun connectToRdpMachine(machine: RdpMachine) = intent {
+        interactionLogger.action(
+            "screen.home",
+            "rdp.connect",
+            mapOf("host_id" to machine.hostEndpointId(), "name" to machine.name),
+        )
+        configRepository.updateConfig { config ->
+            config.copy(
+                viewer = config.viewer.copy(
+                    lastConnectedHostId = machine.hostEndpointId(),
+                    lastConnectedHostName = machine.name,
+                ),
+            )
+        }
+        reduce {
+            state.copy(
+                connectionStatus = ConnectionStatus.CONNECTING,
+                settings = state.settings.copy(lastConnectedHostName = machine.name),
+            )
+        }
+        postSideEffect(HomeSideEffect.NavigateToSession(machine.hostEndpointId()))
+    }
+
     private suspend fun refreshVncMachines() {
         val machines = sessionRepository.getProfiles()
             .mapNotNull { it.toVncMachine() }
             .sortedBy { it.name.lowercase() }
         intent {
             reduce { state.copy(vncMachines = machines) }
+        }
+    }
+
+    private suspend fun refreshRdpMachines() {
+        val machines = rdpMachineStore.loadMachines()
+        intent {
+            reduce { state.copy(rdpMachines = machines) }
         }
     }
 

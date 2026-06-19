@@ -121,6 +121,73 @@ pub fn rdp_send_key(key_code: u32, pressed: bool) -> Result<(), LuminaFfiError> 
     })
 }
 
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaRdpDisplay {
+    pub index: u32,
+    pub width: u32,
+    pub height: u32,
+    pub name: String,
+    pub primary: bool,
+}
+
+#[uniffi::export]
+pub fn rdp_list_displays() -> Result<Vec<LuminaRdpDisplay>, LuminaFfiError> {
+    with_rdp(|state| {
+        Ok(state
+            .client
+            .displays()
+            .iter()
+            .map(|display| LuminaRdpDisplay {
+                index: display.index,
+                width: display.width,
+                height: display.height,
+                name: display.name.clone(),
+                primary: display.primary,
+            })
+            .collect())
+    })
+}
+
+#[uniffi::export]
+pub fn rdp_select_display(index: u32) -> Result<(), LuminaFfiError> {
+    with_rdp_mut(|state| {
+        state
+            .client
+            .select_display(index)
+            .map_err(|_| LuminaFfiError::Transport)
+    })
+}
+
+#[uniffi::export]
+pub fn rdp_send_clipboard_text(text: String) -> Result<(), LuminaFfiError> {
+    with_rdp_mut(|state| {
+        state
+            .client
+            .send_clipboard_text(text)
+            .map_err(|_| LuminaFfiError::Transport)
+    })
+}
+
+#[uniffi::export]
+pub fn rdp_request_remote_clipboard() -> Result<(), LuminaFfiError> {
+    with_rdp_mut(|state| {
+        state
+            .client
+            .request_remote_clipboard()
+            .map_err(|_| LuminaFfiError::Transport)
+    })
+}
+
+#[uniffi::export]
+pub fn rdp_poll_clipboard_text() -> Result<Option<String>, LuminaFfiError> {
+    with_rdp_mut(|state| Ok(state.client.take_remote_clipboard_text()))
+}
+
+#[uniffi::export]
+pub fn rdp_poll_audio_pcm() -> Result<Vec<Vec<u8>>, LuminaFfiError> {
+    with_rdp_mut(|state| Ok(state.client.take_audio_pcm()))
+}
+
 fn with_rdp<T>(f: impl FnOnce(&RdpSessionState) -> Result<T, LuminaFfiError>) -> Result<T, LuminaFfiError> {
     let guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
     let state = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;

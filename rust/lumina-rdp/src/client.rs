@@ -1,7 +1,9 @@
 use std::io::{ErrorKind, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ironrdp::cliprdr::CliprdrClient;
 use ironrdp::connector::{self, ClientConnector, ConnectionResult, Credentials};
 use ironrdp::graphics::image_processing::PixelFormat;
 use ironrdp::pdu::gcc::KeyboardType;
@@ -13,10 +15,14 @@ use ironrdp::pdu::rdp::client_info::{CompressionType, PerformanceFlags, Timezone
 use ironrdp::session::image::DecodedImage;
 use ironrdp::session::{ActiveStage, ActiveStageOutput};
 use ironrdp_blocking::Framed;
+use ironrdp_svc::{SvcProcessor, SvcProcessorMessages};
 use lumina_core::error::{LuminaError, Result};
 use sspi::network_client::reqwest_network_client::ReqwestNetworkClient;
 use tracing::debug;
 
+use crate::channels::{
+    build_cliprdr, build_rdpdr, build_rdpsnd, unicode_text_format, RdpAudioState, RdpClipboardState,
+};
 use crate::tls::{self, TlsStream};
 
 pub struct RdpConnectOptions {
@@ -29,33 +35,66 @@ pub struct RdpConnectOptions {
     pub height: u16,
 }
 
+pub struct RdpDisplayInfo {
+    pub index: u32,
+    pub width: u32,
+    pub height: u32,
+    pub name: String,
+    pub primary: bool,
+}
+
 pub struct RdpClient {
     framed: Framed<TlsStream>,
     active_stage: ActiveStage,
     image: DecodedImage,
     desktop_name: String,
+    clipboard: Arc<Mutex<RdpClipboardState>>,
+    audio: Arc<Mutex<RdpAudioState>>,
+    displays: Vec<RdpDisplayInfo>,
+    selected_display: u32,
 }
 
 impl RdpClient {
     pub fn connect(options: &RdpConnectOptions) -> Result<Self> {
         let connector_config = build_config(options)?;
-        let (connection_result, framed) =
-            connect_session(connector_config, options.host.clone(), options.port)
-                .map_err(|error| LuminaError::Other(error.to_string()))?;
+        let clipboard = Arc::new(Mutex::new(RdpClipboardState::default()));
+        let audio = Arc::new(Mutex::new(RdpAudioState::default()));
 
-        let mut image = DecodedImage::new(
+        let (connection_result, framed) = connect_session(
+            connector_config,
+            options.host.clone(),
+            options.port,
+            clipboard.clone(),
+            audio.clone(),
+        )
+        .map_err(|error| LuminaError::Other(error.to_string()))?;
+
+        let image = DecodedImage::new(
             PixelFormat::RgbA32,
             connection_result.desktop_size.width,
             connection_result.desktop_size.height,
         );
         let active_stage = ActiveStage::new(connection_result);
         let desktop_name = options.host.clone();
+        let width = image.width() as u32;
+        let height = image.height() as u32;
+        let displays = vec![RdpDisplayInfo {
+            index: 0,
+            width,
+            height,
+            name: desktop_name.clone(),
+            primary: true,
+        }];
 
         let mut client = Self {
             framed,
             active_stage,
             image,
             desktop_name,
+            clipboard,
+            audio,
+            displays,
+            selected_display: 0,
         };
         client.drain_updates(false)?;
         Ok(client)
@@ -73,12 +112,135 @@ impl RdpClient {
         &self.desktop_name
     }
 
+    pub fn displays(&self) -> &[RdpDisplayInfo] {
+        &self.displays
+    }
+
     pub fn copy_framebuffer_rgba(&self) -> Vec<u8> {
         self.image.data().to_vec()
     }
 
     pub fn poll_updates(&mut self) -> Result<bool> {
         self.drain_updates(true)
+    }
+
+    pub fn take_remote_clipboard_text(&mut self) -> Option<String> {
+        self.clipboard
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.remote_text.take())
+    }
+
+    pub fn take_audio_pcm(&mut self) -> Vec<Vec<u8>> {
+        self.audio
+            .lock()
+            .ok()
+            .map(|mut guard| std::mem::take(&mut guard.pcm_frames))
+            .unwrap_or_default()
+    }
+
+    pub fn send_clipboard_text(&mut self, text: String) -> Result<()> {
+        {
+            let mut guard = self
+                .clipboard
+                .lock()
+                .map_err(|_| LuminaError::Other("clipboard lock poisoned".into()))?;
+            guard.local_text = Some(text);
+        }
+        let Some(cliprdr) = self
+            .active_stage
+            .get_svc_processor_mut::<CliprdrClient>()
+        else {
+            return Err(LuminaError::Other("RDP clipboard channel unavailable".into()));
+        };
+        let messages = cliprdr
+            .initiate_copy(&[unicode_text_format()])
+            .map_err(|error| LuminaError::Other(error.to_string()))?;
+        self.write_svc_messages(messages)?;
+        Ok(())
+    }
+
+    pub fn request_remote_clipboard(&mut self) -> Result<()> {
+        let format = {
+            let guard = self
+                .clipboard
+                .lock()
+                .map_err(|_| LuminaError::Other("clipboard lock poisoned".into()))?;
+            guard
+                .remote_text_format
+                .or_else(|| Some(unicode_text_format().id))
+        };
+        let Some(format) = format else {
+            return Ok(());
+        };
+        let Some(cliprdr) = self
+            .active_stage
+            .get_svc_processor_mut::<CliprdrClient>()
+        else {
+            return Err(LuminaError::Other("RDP clipboard channel unavailable".into()));
+        };
+        let messages = cliprdr
+            .initiate_paste(format)
+            .map_err(|error| LuminaError::Other(error.to_string()))?;
+        self.write_svc_messages(messages)?;
+        Ok(())
+    }
+
+    pub fn select_display(&mut self, index: u32) -> Result<()> {
+        let display = self
+            .displays
+            .iter()
+            .find(|display| display.index == index)
+            .ok_or_else(|| LuminaError::Other(format!("RDP display {index} not found")))?;
+        let width = display.width;
+        let height = display.height;
+        let Some(encoded) = self.active_stage.encode_resize(width, height, None, None) else {
+            return Err(LuminaError::Other(
+                "RDP display control channel unavailable".into(),
+            ));
+        };
+        let frame = encoded.map_err(|error| LuminaError::Other(error.to_string()))?;
+        self.framed
+            .write_all(&frame)
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        self.selected_display = index;
+        Ok(())
+    }
+
+    fn flush_clipboard_responses(&mut self) -> Result<()> {
+        let pending = self
+            .clipboard
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.pending_submit.take());
+        let Some(response) = pending else {
+            return Ok(());
+        };
+        let Some(cliprdr) = self
+            .active_stage
+            .get_svc_processor_mut::<CliprdrClient>()
+        else {
+            return Ok(());
+        };
+        let messages = cliprdr
+            .submit_format_data(response)
+            .map_err(|error| LuminaError::Other(error.to_string()))?;
+        self.write_svc_messages(messages)?;
+        Ok(())
+    }
+
+    fn write_svc_messages<C: SvcProcessor + 'static>(
+        &mut self,
+        messages: SvcProcessorMessages<C>,
+    ) -> Result<()> {
+        let frame = self
+            .active_stage
+            .process_svc_processor_messages(messages)
+            .map_err(|error| LuminaError::Other(error.to_string()))?;
+        self.framed
+            .write_all(&frame)
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        Ok(())
     }
 
     fn drain_updates(&mut self, non_blocking: bool) -> Result<bool> {
@@ -111,7 +273,9 @@ impl RdpClient {
                     _ => {}
                 }
             }
+            self.flush_clipboard_responses()?;
         }
+        self.flush_clipboard_responses()?;
         Ok(updated)
     }
 
@@ -195,7 +359,7 @@ fn build_config(options: &RdpConnectOptions) -> Result<connector::Config> {
         enable_server_pointer: false,
         request_data: None,
         autologon: false,
-        enable_audio_playback: false,
+        enable_audio_playback: true,
         compression_type: Some(CompressionType::Rdp61),
         pointer_software_rendering: true,
         multitransport_flags: None,
@@ -215,6 +379,8 @@ fn connect_session(
     config: connector::Config,
     server_name: String,
     port: u16,
+    clipboard: Arc<Mutex<RdpClipboardState>>,
+    audio: Arc<Mutex<RdpAudioState>>,
 ) -> anyhow::Result<(ConnectionResult, UpgradedFramed)> {
     let server_addr = lookup_addr(&server_name, port)?;
     debug!(%server_addr, "RDP target resolved");
@@ -224,7 +390,11 @@ fn connect_session(
     let client_addr = tcp_stream.local_addr()?;
 
     let mut framed = Framed::new(tcp_stream);
-    let mut connector = ClientConnector::new(config, client_addr);
+    let connector = ClientConnector::new(config, client_addr)
+        .with_static_channel(build_cliprdr(clipboard))
+        .with_static_channel(build_rdpdr())
+        .with_static_channel(build_rdpsnd(audio));
+    let mut connector = connector;
     let should_upgrade = ironrdp_blocking::connect_begin(&mut framed, &mut connector)?;
     let initial_stream = framed.into_inner_no_leftover();
     let (upgraded_stream, server_public_key) = tls::upgrade(initial_stream, server_name.clone())?;

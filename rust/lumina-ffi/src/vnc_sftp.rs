@@ -88,6 +88,29 @@ pub fn vnc_sftp_upload(local_path: String, remote_path: String) -> Result<u64, L
         .map_err(|_| LuminaFfiError::Transport)
 }
 
+#[uniffi::export]
+pub fn vnc_sftp_upload_bytes(data: Vec<u8>, remote_path: String) -> Result<u64, LuminaFfiError> {
+    let guard = SFTP.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let client = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
+    client
+        .upload_bytes(&data, &remote_path)
+        .map_err(|_| LuminaFfiError::Transport)
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaSshExecResult {
+    pub exit_code: i32,
+    pub output: String,
+}
+
+#[uniffi::export]
+pub fn vnc_ssh_exec(command: String) -> Result<LuminaSshExecResult, LuminaFfiError> {
+    let guard = SFTP.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let client = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
+    let (exit_code, output) = client.exec(&command).map_err(|_| LuminaFfiError::Transport)?;
+    Ok(LuminaSshExecResult { exit_code, output })
+}
+
 fn to_entry(entry: SftpEntry) -> LuminaSftpEntry {
     LuminaSftpEntry {
         name: entry.name,

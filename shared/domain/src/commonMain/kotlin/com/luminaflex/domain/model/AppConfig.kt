@@ -123,8 +123,8 @@ data class FeatureFlags(
     val sessionRecording: Boolean = true,
     /** When false, sessions negotiate without bidirectional audio. */
     val sessionAudio: Boolean = true,
-    val aiAssist: Boolean = false,
-    val printing: Boolean = false,
+    val aiAssist: Boolean = true,
+    val printing: Boolean = true,
     val usbPassthrough: Boolean = false,
 )
 

@@ -49,3 +49,24 @@ fun RustVncDisplay.toRemoteDisplay(): RemoteDisplay = RemoteDisplay(
     name = name,
     primary = primary,
 )
+
+data class RustRdpDisplay(
+    val index: Int,
+    val width: Int,
+    val height: Int,
+    val name: String,
+    val primary: Boolean,
+)
+
+fun RustRdpDisplay.toRemoteDisplay(): RemoteDisplay = RemoteDisplay(
+    index = index,
+    width = width,
+    height = height,
+    name = name,
+    primary = primary,
+)
+
+data class RustSshExecResult(
+    val exitCode: Int,
+    val output: String,
+)
