@@ -59,7 +59,8 @@ data class HomeSettingsState(
     val requirePin: Boolean = false,
     val hasPinSet: Boolean = false,
     val biometricUnlock: Boolean = true,
-    val auditLogging: Boolean = true,
+    val auditLogging: Boolean = false,
+    val developerMode: Boolean = false,
     val hotCorners: Boolean = true,
     val onDisconnectAction: HostPowerAction = HostPowerAction.LOCK,
     val trustedHosts: List<String> = emptyList(),
@@ -582,6 +583,11 @@ class HomeViewModel(
         reduce { state.copy(settings = state.settings.copy(auditLogging = enabled)) }
     }
 
+    fun setDeveloperMode(enabled: Boolean) = intent {
+        updateConfig { it.copy(features = it.features.copy(developerMode = enabled)) }
+        reduce { state.copy(settings = state.settings.copy(developerMode = enabled)) }
+    }
+
     fun setHotCorners(enabled: Boolean) = intent {
         updateConfig { it.copy(features = it.features.copy(hotCorners = enabled)) }
         reduce { state.copy(settings = state.settings.copy(hotCorners = enabled)) }
@@ -817,6 +823,7 @@ private fun LuminaConfig.toHomeSettings(): HomeSettingsState {
         hasPinSet = !security.pinHash.isNullOrBlank(),
         biometricUnlock = security.biometricUnlock,
         auditLogging = security.auditLogging,
+        developerMode = features.developerMode,
         hotCorners = features.hotCorners,
         onDisconnectAction = security.onDisconnectAction,
         trustedHosts = security.trustedHosts,

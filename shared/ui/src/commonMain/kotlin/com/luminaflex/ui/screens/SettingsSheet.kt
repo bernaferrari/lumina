@@ -30,8 +30,13 @@ import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.FrameRateOption
 import com.luminaflex.domain.model.HostPowerAction
 import com.luminaflex.domain.model.StreamQualityPreset
+import com.luminaflex.ui.platform.HostModeButton
 import com.luminaflex.ui.platform.TrackInteractionSurface
+import com.luminaflex.ui.platform.desktopHostEntryHint
+import com.luminaflex.ui.platform.prefersHostInTray
 import com.luminaflex.ui.platform.prefersSettingsDialog
+import com.luminaflex.ui.platform.showHostProminentOnHome
+import com.luminaflex.ui.platform.supportsHostMode
 import com.luminaflex.ui.platform.supportsMdnsDiscovery
 import com.luminaflex.ui.platform.supportsPhoneViewportSetting
 import com.luminaflex.ui.viewmodel.HomeSettingsState
@@ -58,6 +63,7 @@ fun SettingsSheet(
     onSetPinRequested: () -> Unit,
     onBiometricUnlockChanged: (Boolean) -> Unit,
     onAuditLoggingChanged: (Boolean) -> Unit,
+    onDeveloperModeChanged: (Boolean) -> Unit,
     onHotCornersChanged: (Boolean) -> Unit,
     onOnDisconnectActionChanged: (HostPowerAction) -> Unit,
     onTrustLastConnectedHost: () -> Unit,
@@ -90,6 +96,7 @@ fun SettingsSheet(
                     onSetPinRequested = onSetPinRequested,
                     onBiometricUnlockChanged = onBiometricUnlockChanged,
                     onAuditLoggingChanged = onAuditLoggingChanged,
+                    onDeveloperModeChanged = onDeveloperModeChanged,
                     onHotCornersChanged = onHotCornersChanged,
                     onOnDisconnectActionChanged = onOnDisconnectActionChanged,
                     onTrustLastConnectedHost = onTrustLastConnectedHost,
@@ -131,6 +138,7 @@ fun SettingsSheet(
                 onSetPinRequested = onSetPinRequested,
                 onBiometricUnlockChanged = onBiometricUnlockChanged,
                 onAuditLoggingChanged = onAuditLoggingChanged,
+                onDeveloperModeChanged = onDeveloperModeChanged,
                 onHotCornersChanged = onHotCornersChanged,
                 onOnDisconnectActionChanged = onOnDisconnectActionChanged,
                 onTrustLastConnectedHost = onTrustLastConnectedHost,
@@ -162,6 +170,7 @@ private fun SettingsBody(
     onSetPinRequested: () -> Unit,
     onBiometricUnlockChanged: (Boolean) -> Unit,
     onAuditLoggingChanged: (Boolean) -> Unit,
+    onDeveloperModeChanged: (Boolean) -> Unit,
     onHotCornersChanged: (Boolean) -> Unit,
     onOnDisconnectActionChanged: (HostPowerAction) -> Unit,
     onTrustLastConnectedHost: () -> Unit,
@@ -321,12 +330,6 @@ private fun SettingsBody(
             checked = settings.biometricUnlock,
             onCheckedChange = onBiometricUnlockChanged,
         )
-        SettingsToggle(
-            title = "Save usage history",
-            description = "Helps us improve the app. Nothing leaves your device unless you share it.",
-            checked = settings.auditLogging,
-            onCheckedChange = onAuditLoggingChanged,
-        )
         Text(
             text = "Trusted devices",
             style = MaterialTheme.typography.bodySmall,
@@ -388,6 +391,45 @@ private fun SettingsBody(
             selected = settings.onDisconnectAction,
             onSelected = onOnDisconnectActionChanged,
         )
+
+        if (supportsHostMode && !showHostProminentOnHome) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "Share this computer",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (prefersHostInTray) {
+                Text(
+                    text = desktopHostEntryHint(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+                )
+            }
+            HostModeButton(modifier = Modifier.padding(bottom = 8.dp))
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "Advanced",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        SettingsToggle(
+            title = "Developer mode",
+            description = "Interaction logs, verbose host output, and other debug tools.",
+            checked = settings.developerMode,
+            onCheckedChange = onDeveloperModeChanged,
+        )
+        if (settings.developerMode) {
+            SettingsToggle(
+                title = "Save interaction history",
+                description = "Writes JSONL events locally for debugging. Nothing is uploaded.",
+                checked = settings.auditLogging,
+                onCheckedChange = onAuditLoggingChanged,
+            )
+        }
     }
 }
 

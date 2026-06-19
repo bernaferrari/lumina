@@ -14,6 +14,7 @@ import com.luminaflex.ui.image.ConfigureLuminaImageLoading
 import com.luminaflex.ui.navigation.LuminaNavHost
 import com.luminaflex.ui.platform.LocalSessionWindowHost
 import com.luminaflex.ui.platform.NoOpSessionWindowHost
+import com.luminaflex.ui.platform.PlatformChrome
 import com.luminaflex.ui.platform.SessionWindowHost
 import com.luminaflex.ui.platform.interactionLogPlatformId
 import com.luminaflex.ui.security.AppLockGate
@@ -32,14 +33,16 @@ fun LuminaApp(
     val interactionLogger: InteractionLogger = koinInject()
     val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
 
-    LaunchedEffect(Unit) {
-        interactionLogger.lifecycle(
-            "app_launch",
-            mapOf("platform" to interactionLogPlatformId),
-        )
+    LaunchedEffect(config.features.developerMode) {
+        if (config.features.developerMode) {
+            interactionLogger.lifecycle(
+                "app_launch",
+                mapOf("platform" to interactionLogPlatformId),
+            )
+        }
     }
 
-    if (logAppClose) {
+    if (logAppClose && config.features.developerMode) {
         DisposableEffect(Unit) {
             onDispose {
                 interactionLogger.lifecycle(
@@ -59,6 +62,7 @@ fun LuminaApp(
     CompositionLocalProvider(LocalSessionWindowHost provides sessionWindowHost) {
         LuminaTheme(darkTheme = darkTheme, colorSchemeOverride = dynamicScheme) {
             AppLockGate(config = config) {
+                PlatformChrome()
                 LuminaNavHost()
             }
         }

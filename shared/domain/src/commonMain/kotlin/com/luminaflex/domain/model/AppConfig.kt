@@ -108,7 +108,7 @@ data class SecuritySettings(
     val trustedHosts: List<String> = emptyList(),
     /** hostId → SHA-256 certificate fingerprint (hex) for trust-on-first-use. */
     val trustedCertFingerprints: Map<String, String> = emptyMap(),
-    val auditLogging: Boolean = true,
+    val auditLogging: Boolean = false,
     val onDisconnectAction: HostPowerAction = HostPowerAction.LOCK,
 )
 
@@ -128,6 +128,8 @@ data class FeatureFlags(
     val aiAssist: Boolean = true,
     val printing: Boolean = true,
     val usbPassthrough: Boolean = false,
+    /** Enables interaction event logs, verbose host output, and other debug surfaces. */
+    val developerMode: Boolean = false,
 )
 
 @Serializable
