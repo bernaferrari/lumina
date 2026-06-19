@@ -65,6 +65,7 @@ data class SessionUiState(
     val isVncSession: Boolean = false,
     val isRdpSession: Boolean = false,
     val vncSftpAvailable: Boolean = false,
+    val rdpSftpAvailable: Boolean = false,
     val pendingVncAuth: PendingVncAuth? = null,
     val pendingRdpAuth: PendingRdpAuth? = null,
 )

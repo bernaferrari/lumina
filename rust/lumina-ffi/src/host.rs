@@ -174,7 +174,12 @@ async fn run_host_control_loop(
             }
             MSG_CLIPBOARD => {
                 if let Ok(text) = message.clipboard_text() {
-                    tracing::info!("host clipboard from viewer ({} chars)", text.len());
+                    if !text.is_empty() {
+                        tracing::info!("host clipboard from viewer ({} chars)", text.len());
+                        host_forward_input(
+                            serde_json::json!({ "type": "clipboard", "text": text }).to_string(),
+                        );
+                    }
                 }
             }
             MSG_SELECT_DISPLAY => {

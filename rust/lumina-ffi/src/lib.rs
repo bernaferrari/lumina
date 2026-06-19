@@ -15,6 +15,7 @@ mod discovery;
 mod file_channel;
 mod host;
 mod rdp;
+mod rdp_sftp;
 mod vnc;
 mod vnc_sftp;
 mod viewer_pump;

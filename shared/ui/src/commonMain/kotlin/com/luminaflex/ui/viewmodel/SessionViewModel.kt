@@ -204,6 +204,7 @@ class SessionViewModel(
                 isRdpSession = rdpCandidate,
                 macVncTarget = macVncTarget,
                 vncSftpAvailable = vncCandidate && resolvedProfile.sshTunnel != null,
+                rdpSftpAvailable = rdpCandidate && resolvedProfile.sshTunnel != null,
                 connectionStatus = ConnectionStatus.CONNECTING,
                 errorMessage = null,
                 pendingVncAuth = null,
@@ -509,6 +510,7 @@ class SessionViewModel(
                 isVncSession = vncSession,
                 isRdpSession = rdpSession,
                 vncSftpAvailable = vncSession && negotiated.sshTunnel != null,
+                rdpSftpAvailable = rdpSession && negotiated.sshTunnel != null,
             )
         }
         adaptiveQualityEnabled = streaming.adaptiveQuality && !protocolBridgeSession

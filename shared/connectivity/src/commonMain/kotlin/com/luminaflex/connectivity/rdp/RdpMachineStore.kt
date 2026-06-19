@@ -51,6 +51,7 @@ fun ConnectionProfile.toRdpMachine(): RdpMachine? {
         username = rdpUsername.orEmpty(),
         domain = rdpDomain,
         wakeMacAddress = wakeMacAddress,
+        sshTunnel = sshTunnel,
     )
 }
 

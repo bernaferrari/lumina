@@ -3618,6 +3618,15 @@ public func connect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiEr
     )
 }
 }
+public func decodeVpxFrame(codec: String, payload: Data, timestampUs: UInt64) -> LuminaVideoFrame?  {
+    return try!  FfiConverterOptionTypeLuminaVideoFrame.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_func_decode_vpx_frame(
+        FfiConverterString.lower(codec),
+        FfiConverterData.lower(payload),
+        FfiConverterUInt64.lower(timestampUs),$0
+    )
+})
+}
 public func disconnect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_disconnect($0
     )
@@ -3647,6 +3656,11 @@ public func initialize(sessionId: String, relayEndpoint: String?, capabilitiesJs
         FfiConverterString.lower(sessionId),
         FfiConverterOptionString.lower(relayEndpoint),
         FfiConverterString.lower(capabilitiesJson),$0
+    )
+}
+}
+public func releaseVpxDecoder()  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_release_vpx_decoder($0
     )
 }
 }
@@ -4076,6 +4090,69 @@ public func rdpWidth()throws  -> UInt32  {
     )
 })
 }
+public func rdpSftpClose()  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_rdp_sftp_close($0
+    )
+}
+}
+public func rdpSftpDownload(remotePath: String, localPath: String)throws  -> UInt64  {
+    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_rdp_sftp_download(
+        FfiConverterString.lower(remotePath),
+        FfiConverterString.lower(localPath),$0
+    )
+})
+}
+public func rdpSftpIsOpen() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_func_rdp_sftp_is_open($0
+    )
+})
+}
+public func rdpSftpList(path: String)throws  -> LuminaSftpListing  {
+    return try  FfiConverterTypeLuminaSftpListing_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_rdp_sftp_list(
+        FfiConverterString.lower(path),$0
+    )
+})
+}
+public func rdpSftpOpen(config: LuminaVncSshConfig)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_rdp_sftp_open(
+        FfiConverterTypeLuminaVncSshConfig_lower(config),$0
+    )
+}
+}
+public func rdpSftpReadBytes(remotePath: String, maxBytes: UInt64)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_rdp_sftp_read_bytes(
+        FfiConverterString.lower(remotePath),
+        FfiConverterUInt64.lower(maxBytes),$0
+    )
+})
+}
+public func rdpSftpUpload(localPath: String, remotePath: String)throws  -> UInt64  {
+    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_rdp_sftp_upload(
+        FfiConverterString.lower(localPath),
+        FfiConverterString.lower(remotePath),$0
+    )
+})
+}
+public func rdpSftpUploadBytes(data: Data, remotePath: String)throws  -> UInt64  {
+    return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_rdp_sftp_upload_bytes(
+        FfiConverterData.lower(data),
+        FfiConverterString.lower(remotePath),$0
+    )
+})
+}
+public func rdpSshExec(command: String)throws  -> LuminaSshExecResult  {
+    return try  FfiConverterTypeLuminaSshExecResult_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_rdp_ssh_exec(
+        FfiConverterString.lower(command),$0
+    )
+})
+}
 public func vncConnect(endpoint: String, password: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_vnc_connect(
         FfiConverterString.lower(endpoint),
@@ -4314,6 +4391,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_connect() != 17402) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_decode_vpx_frame() != 3211) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_disconnect() != 2368) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4327,6 +4407,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_initialize() != 19177) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_release_vpx_decoder() != 15210) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_request_remote_file_download() != 40888) {
@@ -4516,6 +4599,33 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_rdp_width() != 11322) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_close() != 54079) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_download() != 27181) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_is_open() != 33821) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_list() != 49044) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_open() != 46709) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_read_bytes() != 42924) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_upload() != 4251) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_upload_bytes() != 16970) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_rdp_ssh_exec() != 30099) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_connect() != 10968) {

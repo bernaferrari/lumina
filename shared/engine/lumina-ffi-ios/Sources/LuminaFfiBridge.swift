@@ -143,7 +143,7 @@ import Foundation
             try LuminaFfi.sendClipboardPayload(
                 text: text,
                 mimeType: mimeType,
-                imageData: imageData.map { Array($0) }
+                imageData: imageData
             )
             return true
         } catch let failure as LuminaFfiError {
@@ -509,7 +509,7 @@ import Foundation
         password: String?,
         privateKeyPath: String?,
         remoteHost: String?,
-        remotePort: UInt16?,
+        remotePort: UInt32,
         error: NSErrorPointer
     ) -> Bool {
         do {
@@ -520,7 +520,7 @@ import Foundation
                 password: password,
                 privateKeyPath: privateKeyPath,
                 remoteHost: remoteHost,
-                remotePort: remotePort
+                remotePort: remotePort > 0 ? UInt16(remotePort) : nil
             )
             try LuminaFfi.vncSftpOpen(config: config)
             return true
@@ -698,12 +698,12 @@ import Foundation
         username: String?,
         authMode: String,
         sshHost: String?,
-        sshPort: UInt16?,
+        sshPort: UInt32,
         sshUsername: String?,
         sshPassword: String?,
         sshPrivateKeyPath: String?,
         sshRemoteHost: String?,
-        sshRemotePort: UInt16?,
+        sshRemotePort: UInt32,
         useTls: Bool,
         error: NSErrorPointer
     ) -> Bool {
@@ -712,12 +712,12 @@ import Foundation
                 guard let sshHost, let sshUsername else { return nil }
                 return LuminaVncSshConfig(
                     host: sshHost,
-                    port: sshPort ?? 22,
+                    port: UInt16(sshPort > 0 ? sshPort : 22),
                     username: sshUsername,
                     password: sshPassword,
                     privateKeyPath: sshPrivateKeyPath,
                     remoteHost: sshRemoteHost,
-                    remotePort: sshRemotePort
+                    remotePort: sshRemotePort > 0 ? UInt16(sshRemotePort) : nil
                 )
             }()
             let config = LuminaVncConnectConfig(
@@ -943,10 +943,7 @@ import Foundation
         error: NSErrorPointer
     ) -> Data? {
         do {
-            guard let bytes = try LuminaFfi.vncSftpReadBytes(remotePath: remotePath, maxBytes: maxBytes) else {
-                return nil
-            }
-            return Data(bytes)
+            return try LuminaFfi.vncSftpReadBytes(remotePath: remotePath, maxBytes: maxBytes)
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
             return nil
@@ -1167,7 +1164,7 @@ import Foundation
         error: NSErrorPointer
     ) -> Bool {
         do {
-            try LuminaFfi.rdpSendClipboardImage(data: Array(data), mimeType: mimeType)
+            try LuminaFfi.rdpSendClipboardImage(data: data, mimeType: mimeType)
             return true
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
@@ -1293,7 +1290,7 @@ import Foundation
         error: NSErrorPointer
     ) -> NSNumber? {
         do {
-            return NSNumber(value: try LuminaFfi.rdpShareWriteBytes(data: Array(data), remotePath: remotePath))
+            return NSNumber(value: try LuminaFfi.rdpShareWriteBytes(data: data, remotePath: remotePath))
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
             return nil
@@ -1326,6 +1323,101 @@ import Foundation
     ) -> NSNumber? {
         do {
             return NSNumber(value: try LuminaFfi.rdpShareDownload(remotePath: remotePath, localPath: localPath))
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func rdpSftpOpenWithConfig(
+        host: String,
+        port: UInt32,
+        username: String,
+        password: String?,
+        privateKeyPath: String?,
+        remoteHost: String?,
+        remotePort: UInt32,
+        error: NSErrorPointer
+    ) -> Bool {
+        do {
+            let config = LuminaVncSshConfig(
+                host: host,
+                port: UInt16(port),
+                username: username,
+                password: password,
+                privateKeyPath: privateKeyPath,
+                remoteHost: remoteHost,
+                remotePort: remotePort > 0 ? UInt16(remotePort) : nil
+            )
+            try LuminaFfi.rdpSftpOpen(config: config)
+            return true
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func rdpSftpClose() {
+        LuminaFfi.rdpSftpClose()
+    }
+
+    @objc public func rdpSftpIsOpen() -> Bool {
+        LuminaFfi.rdpSftpIsOpen()
+    }
+
+    @objc public func rdpSftpListWithPath(_ path: String, error: NSErrorPointer) -> NSDictionary? {
+        do {
+            let listing = try LuminaFfi.rdpSftpList(path: path)
+            return [
+                "currentPath": listing.currentPath,
+                "parentPath": listing.parentPath as Any,
+                "entries": listing.entries.map { entry in
+                    [
+                        "name": entry.name,
+                        "path": entry.path,
+                        "isDirectory": entry.isDir,
+                        "sizeBytes": entry.sizeBytes,
+                    ] as NSDictionary
+                },
+            ] as NSDictionary
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func rdpSftpDownloadWithRemotePath(
+        _ remotePath: String,
+        localPath: String,
+        error: NSErrorPointer
+    ) -> NSNumber? {
+        do {
+            return NSNumber(value: try LuminaFfi.rdpSftpDownload(remotePath: remotePath, localPath: localPath))
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func rdpSftpUploadWithLocalPath(
+        _ localPath: String,
+        remotePath: String,
+        error: NSErrorPointer
+    ) -> NSNumber? {
+        do {
+            return NSNumber(value: try LuminaFfi.rdpSftpUpload(localPath: localPath, remotePath: remotePath))
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
             return nil
@@ -1445,8 +1537,8 @@ private final class BridgeClipboardCallback: ClipboardCallback {
         delegate.onClipboard(text: text)
     }
 
-    func onClipboardImage(mimeType: String, data: [UInt8]) {
-        delegate.onClipboardImage(mimeType: mimeType, data: Data(data))
+    func onClipboardImage(mimeType: String, data: Data) {
+        delegate.onClipboardImage(mimeType: mimeType, data: data)
     }
 }
 
@@ -1497,6 +1589,10 @@ private final class BridgeVncClipboardCallback: LuminaVncClipboardCallback {
 
     func onClipboard(text: String) {
         delegate.onClipboard(text: text)
+    }
+
+    func onClipboardImage(mimeType: String, data: Data) {
+        // VNC delegate only exposes text today; image is handled by the Kotlin pump.
     }
 }
 

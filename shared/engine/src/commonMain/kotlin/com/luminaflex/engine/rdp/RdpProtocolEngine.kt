@@ -1,6 +1,7 @@
 package com.luminaflex.engine.rdp
 
 import com.luminaflex.domain.model.NegotiatedSession
+import com.luminaflex.domain.model.SshTunnelConfig
 import com.luminaflex.domain.model.RemoteDisplay
 import com.luminaflex.domain.model.Resolution
 import com.luminaflex.domain.model.StreamMetrics
@@ -16,8 +17,10 @@ import com.luminaflex.engine.protocol.FileTransferProgress
 import com.luminaflex.engine.protocol.FileTransferRequest
 import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.ProtocolEngine
+import com.luminaflex.engine.protocol.RemoteDirShortcut
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
 import com.luminaflex.engine.protocol.RemoteFileEntry
+import com.luminaflex.engine.platform.RustSftpListing
 import com.luminaflex.engine.protocol.TransferDirection
 import com.luminaflex.engine.protocol.VideoFrame
 import kotlinx.coroutines.CancellationException
@@ -51,6 +54,7 @@ class RdpProtocolEngine : ProtocolEngine {
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
     private val _remoteAudio = MutableSharedFlow<AudioFrame>(extraBufferCapacity = 8)
     private var audioEnabled = false
+    private var sshTunnel: SshTunnelConfig? = null
 
     private var pointerX = 0
     private var pointerY = 0
@@ -76,9 +80,13 @@ class RdpProtocolEngine : ProtocolEngine {
                 domain = session.rdpDomain ?: endpoint.domain,
             ),
         )
+        sshTunnel = session.sshTunnel
         isConnected = true
         refreshDisplays()
         sessionJob = scope.launch { pumpFrames() }
+        if (session.sshTunnel != null) {
+            runCatching { openSftp(session.sshTunnel!!) }
+        }
     }
 
     override suspend fun disconnect(): Result<Unit> = runCatching {
@@ -92,6 +100,8 @@ class RdpProtocolEngine : ProtocolEngine {
         pointerY = 0
         buttonMask = 0
         _displays.value = emptyList()
+        sshTunnel = null
+        closeSftp()
     }
 
     override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
@@ -178,35 +188,74 @@ class RdpProtocolEngine : ProtocolEngine {
 
     override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> =
         runCatching {
-            val listing = PlatformRust.rdpShareListDirectory(path)
-            RemoteDirectoryListing(
-                currentPath = listing.currentPath,
-                parentPath = listing.parentPath,
-                entries = listing.entries.map { entry ->
-                    RemoteFileEntry(
-                        name = entry.name,
-                        path = entry.path,
-                        isDirectory = entry.isDirectory,
-                        sizeBytes = entry.sizeBytes,
-                    )
-                },
-            )
+            when {
+                path.isEmpty() -> RemoteDirectoryListing(
+                    currentPath = "",
+                    shortcuts = buildList {
+                        add(
+                            RemoteDirShortcut(
+                                id = "share",
+                                label = "My files → Lumina",
+                                path = SHARE_ROOT,
+                            ),
+                        )
+                        if (sshTunnel != null) {
+                            add(
+                                RemoteDirShortcut(
+                                    id = "windows",
+                                    label = "Windows PC (OpenSSH)",
+                                    path = WINDOWS_ROOT,
+                                ),
+                            )
+                        }
+                    },
+                )
+                path == SHARE_ROOT || path.startsWith("$SHARE_ROOT/") -> {
+                    val subpath = path.removePrefix(SHARE_ROOT).trimStart('/')
+                    val listing = PlatformRust.rdpShareListDirectory(subpath)
+                    mapShareListing(listing, prefix = SHARE_ROOT)
+                }
+                path == WINDOWS_ROOT || path.startsWith("$WINDOWS_ROOT/") -> {
+                    ensureSftpOpen()
+                    val subpath = path.removePrefix(WINDOWS_ROOT).trimStart('/')
+                    val listing = PlatformRust.rdpSftpList(subpath.ifEmpty { "." })
+                    mapSftpListing(listing, prefix = WINDOWS_ROOT)
+                }
+                else -> {
+                    val listing = PlatformRust.rdpShareListDirectory(path)
+                    mapShareListing(listing, prefix = SHARE_ROOT)
+                }
+            }
         }
 
     override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
         runCatching {
             val fileName = request.path.substringAfterLast('/').substringAfterLast('\\')
-            val remotePath = fileName
-            val bytes = PlatformRust.rdpShareUploadLocal(request.path, remotePath)
-            FileTransferHandle(id = "rdp-share-upload-$remotePath", totalBytes = bytes)
+            val bytes = if (sshTunnel != null) {
+                ensureSftpOpen()
+                PlatformRust.rdpSftpUpload(request.path, fileName)
+            } else {
+                PlatformRust.rdpShareUploadLocal(request.path, fileName)
+            }
+            FileTransferHandle(id = "rdp-upload-$fileName", totalBytes = bytes)
         }
 
     override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> =
         runCatching {
             val fileName = remotePath.substringAfterLast('/').substringAfterLast('\\')
             val localPath = "${resolveIncomingDirectory()}/$fileName"
-            val bytes = PlatformRust.rdpShareDownload(remotePath, localPath)
-            FileTransferHandle(id = "rdp-share-download-$remotePath", totalBytes = bytes)
+            val bytes = when {
+                remotePath.startsWith(WINDOWS_ROOT) -> {
+                    ensureSftpOpen()
+                    val windowsPath = remotePath.removePrefix(WINDOWS_ROOT).trimStart('/')
+                    PlatformRust.rdpSftpDownload(windowsPath, localPath)
+                }
+                else -> {
+                    val sharePath = remotePath.removePrefix(SHARE_ROOT).trimStart('/')
+                    PlatformRust.rdpShareDownload(sharePath, localPath)
+                }
+            }
+            FileTransferHandle(id = "rdp-download-$remotePath", totalBytes = bytes)
         }
 
     override suspend fun uploadFileToRemote(
@@ -214,13 +263,28 @@ class RdpProtocolEngine : ProtocolEngine {
         remoteDirectory: String,
     ): Result<FileTransferHandle> = runCatching {
         val fileName = localPath.substringAfterLast('/').substringAfterLast('\\')
-        val remotePath = if (remoteDirectory.isBlank()) {
-            fileName
-        } else {
-            "${remoteDirectory.trimEnd('/')}/$fileName"
+        val bytes = when {
+            remoteDirectory.startsWith(WINDOWS_ROOT) -> {
+                ensureSftpOpen()
+                val remoteDir = remoteDirectory.removePrefix(WINDOWS_ROOT).trimStart('/')
+                val remotePath = if (remoteDir.isBlank()) {
+                    fileName
+                } else {
+                    "${remoteDir.trimEnd('/')}/$fileName"
+                }
+                PlatformRust.rdpSftpUpload(localPath, remotePath)
+            }
+            else -> {
+                val remoteDir = remoteDirectory.removePrefix(SHARE_ROOT).trimStart('/')
+                val remotePath = if (remoteDir.isBlank()) {
+                    fileName
+                } else {
+                    "${remoteDir.trimEnd('/')}/$fileName"
+                }
+                PlatformRust.rdpShareUploadLocal(localPath, remotePath)
+            }
         }
-        val bytes = PlatformRust.rdpShareUploadLocal(localPath, remotePath)
-        FileTransferHandle(id = "rdp-share-upload-$remotePath", totalBytes = bytes)
+        FileTransferHandle(id = "rdp-upload-$fileName", totalBytes = bytes)
     }
 
     override suspend fun startAudio(): Result<Unit> = runCatching {
@@ -255,6 +319,81 @@ class RdpProtocolEngine : ProtocolEngine {
             ),
         )
         _metrics.value = _metrics.value.copy(resolution = Resolution(width, height))
+    }
+
+    private fun openSftp(tunnel: SshTunnelConfig) {
+        PlatformRust.rdpSftpOpen(tunnel.toRust())
+    }
+
+    private fun closeSftp() {
+        if (PlatformRust.rdpSftpIsOpen()) {
+            PlatformRust.rdpSftpClose()
+        }
+    }
+
+    private fun ensureSftpOpen() {
+        if (!PlatformRust.rdpSftpIsOpen()) {
+            val tunnel = sshTunnel ?: error("SFTP requires an OpenSSH tunnel on the Windows PC")
+            openSftp(tunnel)
+        }
+        check(PlatformRust.rdpSftpIsOpen()) { "SFTP session is not open" }
+    }
+
+    private fun mapShareListing(
+        listing: RustSftpListing,
+        prefix: String,
+    ): RemoteDirectoryListing {
+        val current = if (listing.currentPath.isBlank() || listing.currentPath == ".") {
+            prefix
+        } else {
+            "$prefix/${listing.currentPath.trimStart('/')}"
+        }
+        val parent = listing.parentPath?.let { parent ->
+            if (parent.isBlank() || parent == ".") prefix else "$prefix/${parent.trimStart('/')}"
+        }
+        return RemoteDirectoryListing(
+            currentPath = current,
+            parentPath = parent,
+            entries = listing.entries.map { entry ->
+                val entryPath = if (entry.path.startsWith(prefix)) {
+                    entry.path
+                } else {
+                    "$prefix/${entry.path.trimStart('/')}"
+                }
+                RemoteFileEntry(
+                    name = entry.name,
+                    path = entryPath,
+                    isDirectory = entry.isDirectory,
+                    sizeBytes = entry.sizeBytes,
+                )
+            },
+        )
+    }
+
+    private fun mapSftpListing(
+        listing: RustSftpListing,
+        prefix: String,
+    ): RemoteDirectoryListing {
+        val current = if (listing.currentPath.isBlank() || listing.currentPath == ".") {
+            prefix
+        } else {
+            "$prefix/${listing.currentPath.trimStart('/')}"
+        }
+        val parent = listing.parentPath?.let { parent ->
+            if (parent.isBlank() || parent == ".") prefix else "$prefix/${parent.trimStart('/')}"
+        }
+        return RemoteDirectoryListing(
+            currentPath = current,
+            parentPath = parent,
+            entries = listing.entries.map { entry ->
+                RemoteFileEntry(
+                    name = entry.name,
+                    path = "$prefix/${entry.path.trimStart('/')}",
+                    isDirectory = entry.isDirectory,
+                    sizeBytes = entry.sizeBytes,
+                )
+            },
+        )
     }
 
     private suspend fun pumpFrames() {
@@ -323,6 +462,19 @@ internal data class RdpEndpoint(
     val password: String? = null,
     val domain: String? = null,
 )
+
+private fun SshTunnelConfig.toRust() = com.luminaflex.engine.platform.VncSshConfig(
+    host = host,
+    port = port,
+    username = username,
+    password = password,
+    privateKeyPath = privateKeyPath,
+    remoteHost = remoteHost,
+    remotePort = remotePort,
+)
+
+private const val SHARE_ROOT = "share:"
+private const val WINDOWS_ROOT = "windows:"
 
 internal fun parseRdpEndpoint(raw: String?): RdpEndpoint? {
     if (raw.isNullOrBlank()) return null

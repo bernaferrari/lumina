@@ -221,4 +221,23 @@ actual object PlatformRust {
 
     actual fun rdpShareDownload(remotePath: String, localPath: String): Long =
         UniffiBridgeCore.rdpShareDownload(remotePath, localPath)
+
+    actual fun rdpSftpOpen(config: VncSshConfig) {
+        UniffiBridgeCore.rdpSftpOpen(config)
+    }
+
+    actual fun rdpSftpClose() {
+        UniffiBridgeCore.rdpSftpClose()
+    }
+
+    actual fun rdpSftpIsOpen(): Boolean = UniffiBridgeCore.rdpSftpIsOpen()
+
+    actual fun rdpSftpList(path: String): RustSftpListing =
+        UniffiBridgeCore.rdpSftpList(path)
+
+    actual fun rdpSftpDownload(remotePath: String, localPath: String): Long =
+        UniffiBridgeCore.rdpSftpDownload(remotePath, localPath)
+
+    actual fun rdpSftpUpload(localPath: String, remotePath: String): Long =
+        UniffiBridgeCore.rdpSftpUpload(localPath, remotePath)
 }

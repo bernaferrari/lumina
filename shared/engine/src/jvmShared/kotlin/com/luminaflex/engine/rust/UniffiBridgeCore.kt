@@ -332,6 +332,50 @@ internal object UniffiBridgeCore {
     fun rdpShareDownload(remotePath: String, localPath: String): Long =
         ffiJvmCall { uniffi.lumina_ffi.rdpShareDownload(remotePath, localPath).toLong() }
 
+    fun rdpSftpOpen(config: com.luminaflex.engine.platform.VncSshConfig) =
+        ffiJvmCall {
+            uniffi.lumina_ffi.rdpSftpOpen(
+                LuminaVncSshConfig(
+                    host = config.host,
+                    port = config.port.toUShort(),
+                    username = config.username,
+                    password = config.password,
+                    privateKeyPath = config.privateKeyPath,
+                    remoteHost = config.remoteHost,
+                    remotePort = config.remotePort.toUShort().takeIf { config.remotePort > 0 },
+                ),
+            )
+        }
+
+    fun rdpSftpClose() {
+        uniffi.lumina_ffi.rdpSftpClose()
+    }
+
+    fun rdpSftpIsOpen(): Boolean = uniffi.lumina_ffi.rdpSftpIsOpen()
+
+    fun rdpSftpList(path: String): com.luminaflex.engine.platform.RustSftpListing =
+        ffiJvmCall {
+            val listing = uniffi.lumina_ffi.rdpSftpList(path)
+            com.luminaflex.engine.platform.RustSftpListing(
+                currentPath = listing.currentPath,
+                parentPath = listing.parentPath,
+                entries = listing.entries.map { entry ->
+                    com.luminaflex.engine.platform.RustSftpEntry(
+                        name = entry.name,
+                        path = entry.path,
+                        isDirectory = entry.isDir,
+                        sizeBytes = entry.sizeBytes.toLong(),
+                    )
+                },
+            )
+        }
+
+    fun rdpSftpDownload(remotePath: String, localPath: String): Long =
+        ffiJvmCall { uniffi.lumina_ffi.rdpSftpDownload(remotePath, localPath).toLong() }
+
+    fun rdpSftpUpload(localPath: String, remotePath: String): Long =
+        ffiJvmCall { uniffi.lumina_ffi.rdpSftpUpload(localPath, remotePath).toLong() }
+
     fun vncConnect(endpoint: String, password: String?) =
         ffiJvmCall { uniffi.lumina_ffi.vncConnect(endpoint, password) }
 

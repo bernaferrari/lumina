@@ -188,4 +188,23 @@ actual object PlatformRust {
 
     actual fun rdpShareDownload(remotePath: String, localPath: String): Long =
         IosPlatformRustBridge.rdpShareDownload(remotePath, localPath)
+
+    actual fun rdpSftpOpen(config: VncSshConfig) {
+        IosPlatformRustBridge.rdpSftpOpen(config)
+    }
+
+    actual fun rdpSftpClose() {
+        IosPlatformRustBridge.rdpSftpClose()
+    }
+
+    actual fun rdpSftpIsOpen(): Boolean = IosPlatformRustBridge.rdpSftpIsOpen()
+
+    actual fun rdpSftpList(path: String): RustSftpListing =
+        IosPlatformRustBridge.rdpSftpList(path)
+
+    actual fun rdpSftpDownload(remotePath: String, localPath: String): Long =
+        IosPlatformRustBridge.rdpSftpDownload(remotePath, localPath)
+
+    actual fun rdpSftpUpload(localPath: String, remotePath: String): Long =
+        IosPlatformRustBridge.rdpSftpUpload(localPath, remotePath)
 }
