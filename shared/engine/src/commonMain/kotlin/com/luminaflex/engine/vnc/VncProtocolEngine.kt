@@ -64,6 +64,7 @@ class VncProtocolEngine(
     private var lastSession: NegotiatedSession? = null
     private var lastRemoteClipImageSize = 0
     private var clipImagePolls = 0
+    private var curtainDisplaySleep = false
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
     override fun observeFileTransferProgress(): Flow<FileTransferProgress> = fileChannel.progress
@@ -83,6 +84,7 @@ class VncProtocolEngine(
             ?: error("VNC host address missing (expected vnc://host:5900 or host:5900)")
         vncHostAddress = session.hostAddress
         sshTunnel = session.sshTunnel
+        curtainDisplaySleep = session.curtainDisplaySleep
         val address = buildRustVncEndpoint(endpoint)
         val password = session.vncPassword ?: endpoint.password
         PlatformRust.vncConnectConfig(
@@ -196,23 +198,52 @@ class VncProtocolEngine(
         }
         val imageBytes = data.imageBytes
         if (imageBytes != null && imageBytes.isNotEmpty()) {
-            check(PlatformRust.vncSftpIsOpen()) {
-                "VNC image clipboard requires an SSH tunnel with SFTP"
+            val sentNatively = runCatching {
+                PlatformRust.vncSendClipboardImage(imageBytes, data.imageMimeType)
+            }.isSuccess
+            if (!sentNatively && PlatformRust.vncSftpIsOpen()) {
+                val ext = when {
+                    data.imageMimeType?.contains("png", ignoreCase = true) == true -> "png"
+                    data.imageMimeType?.contains("jpeg", ignoreCase = true) == true ||
+                        data.imageMimeType?.contains("jpg", ignoreCase = true) == true -> "jpg"
+                    else -> "png"
+                }
+                val remotePath = "/tmp/lumina-clipboard-${Clock.System.now().toEpochMilliseconds()}.$ext"
+                PlatformRust.vncSftpUploadBytes(imageBytes, remotePath)
+                PlatformRust.vncSshExec(VncSshClipboardImage.sendScript(remotePath, ext))
+            } else if (!sentNatively) {
+                error(
+                    "VNC image clipboard requires Extended Clipboard (macOS Screen Sharing / TightVNC) " +
+                        "or an SSH tunnel with SFTP",
+                )
             }
-            val ext = when {
-                data.imageMimeType?.contains("png", ignoreCase = true) == true -> "png"
-                data.imageMimeType?.contains("jpeg", ignoreCase = true) == true ||
-                    data.imageMimeType?.contains("jpg", ignoreCase = true) == true -> "jpg"
-                else -> "png"
-            }
-            val remotePath = "/tmp/lumina-clipboard-${Clock.System.now().toEpochMilliseconds()}.$ext"
-            PlatformRust.vncSftpUploadBytes(imageBytes, remotePath)
-            PlatformRust.vncSshExec(VncSshClipboardImage.sendScript(remotePath, ext))
         }
     }
 
-    override suspend fun sendCurtain(enabled: Boolean): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Curtain mode is not available over VNC"))
+    override suspend fun sendCurtain(enabled: Boolean): Result<Unit> = runCatching {
+        if (sshTunnel == null) {
+            error("VNC privacy curtain requires an SSH tunnel")
+        }
+        val tunnel = sshTunnel!!
+        check(PlatformRust.vncSftpIsOpen() || tunnel != null) {
+            "SSH session is not open"
+        }
+        if (!PlatformRust.vncSftpIsOpen()) {
+            openSftp(tunnel)
+        }
+        val result = PlatformRust.vncSshExec(
+            VncSshCurtain.script(enabled = enabled, displaySleep = curtainDisplaySleep),
+        )
+        check(result.exitCode == 0) {
+            result.output.ifBlank {
+                if (enabled) {
+                    "Failed to enable privacy curtain on remote Mac"
+                } else {
+                    VncSshCurtain.RESTORE_NOTE
+                }
+            }
+        }
+    }
 
     override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> =
         runCatching {
@@ -366,15 +397,25 @@ class VncProtocolEngine(
         try {
             while (scope.isActive && isConnected) {
                 PlatformRust.vncRequestFrame()
-                val frame = PlatformRust.vncPoll { text ->
-                    val trimmed = text.trim()
-                    if (trimmed.isNotEmpty()) {
-                        _clipboard.tryEmit(ClipboardPayload(text = trimmed))
-                    }
-                }
+                val frame = PlatformRust.vncPoll(
+                    onClipboard = { text ->
+                        val trimmed = text.trim()
+                        if (trimmed.isNotEmpty()) {
+                            _clipboard.tryEmit(ClipboardPayload(text = trimmed))
+                        }
+                    },
+                    onClipboardImage = { png ->
+                        if (png.isNotEmpty()) {
+                            _clipboard.tryEmit(
+                                ClipboardPayload(imageBytes = png, imageMimeType = "image/png"),
+                            )
+                        }
+                    },
+                )
                 if (frame != null) {
                     val timestampUs = Clock.System.now().toEpochMilliseconds() * 1_000
-                    _videoFrames.tryEmit(frame.copy(timestampUs = timestampUs))
+                    val composited = blendVncCursor(frame, pointerX, pointerY)
+                    _videoFrames.tryEmit(composited.copy(timestampUs = timestampUs))
                     frames++
                     val now = Clock.System.now().toEpochMilliseconds()
                     if (now - windowStart >= 1_000) {
@@ -429,6 +470,46 @@ private fun VncAuthMode.toRust(): String = when (this) {
     VncAuthMode.VNC_PASSWORD -> "VNC_PASSWORD"
     VncAuthMode.MACOS_LOGIN -> "MACOS_LOGIN"
     VncAuthMode.NONE -> "NONE"
+}
+
+private fun blendChannel(source: Byte, destination: Byte, alpha: Int, inverseAlpha: Int): Byte {
+    val blended = ((source.toInt() and 0xFF) * alpha + (destination.toInt() and 0xFF) * inverseAlpha) / 255
+    return blended.toByte()
+}
+
+private fun blendVncCursor(frame: VideoFrame, pointerX: Int, pointerY: Int): VideoFrame {
+    val cursor = PlatformRust.vncCursorRgba() ?: return frame
+    if (cursor.width <= 0 || cursor.height <= 0 || cursor.rgba.isEmpty()) return frame
+    val destX = pointerX - cursor.hotspotX
+    val destY = pointerY - cursor.hotspotY
+    val pixels = frame.data.copyOf()
+    val frameStride = frame.width * 4
+    val cursorStride = cursor.width * 4
+    for (cy in 0 until cursor.height) {
+        val fy = destY + cy
+        if (fy !in 0 until frame.height) continue
+        for (cx in 0 until cursor.width) {
+            val fx = destX + cx
+            if (fx !in 0 until frame.width) continue
+            val src = cy * cursorStride + cx * 4
+            val alpha = cursor.rgba[src + 3].toInt() and 0xFF
+            if (alpha == 0) continue
+            val dst = fy * frameStride + fx * 4
+            if (alpha == 255) {
+                pixels[dst] = cursor.rgba[src]
+                pixels[dst + 1] = cursor.rgba[src + 1]
+                pixels[dst + 2] = cursor.rgba[src + 2]
+                pixels[dst + 3] = 255.toByte()
+            } else {
+                val inv = 255 - alpha
+                pixels[dst] = blendChannel(cursor.rgba[src], pixels[dst], alpha, inv)
+                pixels[dst + 1] = blendChannel(cursor.rgba[src + 1], pixels[dst + 1], alpha, inv)
+                pixels[dst + 2] = blendChannel(cursor.rgba[src + 2], pixels[dst + 2], alpha, inv)
+                pixels[dst + 3] = 255.toByte()
+            }
+        }
+    }
+    return frame.copy(data = pixels)
 }
 
 private fun SshTunnelConfig.toRust() = com.luminaflex.engine.platform.VncSshConfig(

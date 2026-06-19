@@ -7,6 +7,7 @@ import com.luminaflex.domain.model.StreamMetrics
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.engine.platform.PlatformRust
 import com.luminaflex.engine.platform.RdpConnectOptions
+import com.luminaflex.engine.platform.resolveIncomingDirectory
 import com.luminaflex.engine.platform.toRemoteDisplay
 import com.luminaflex.engine.protocol.AudioFrame
 import com.luminaflex.engine.protocol.ClipboardPayload
@@ -48,6 +49,7 @@ class RdpProtocolEngine : ProtocolEngine {
     private val _clipboard = MutableSharedFlow<ClipboardPayload>(extraBufferCapacity = 4)
     private val _metrics = MutableStateFlow(StreamMetrics())
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
+    private val _remoteAudio = MutableSharedFlow<AudioFrame>(extraBufferCapacity = 8)
     private var audioEnabled = false
 
     private var pointerX = 0
@@ -59,6 +61,7 @@ class RdpProtocolEngine : ProtocolEngine {
     override fun observeClipboard(): Flow<ClipboardPayload> = _clipboard.asSharedFlow()
     override fun observeMetrics(): Flow<StreamMetrics> = _metrics.asStateFlow()
     override fun observeDisplays(): Flow<List<RemoteDisplay>> = _displays.asStateFlow()
+    override fun observeRemoteAudio(): Flow<AudioFrame> = _remoteAudio.asSharedFlow()
 
     override suspend fun connect(session: NegotiatedSession): Result<Unit> = runCatching {
         disconnect().getOrThrow()
@@ -115,7 +118,8 @@ class RdpProtocolEngine : ProtocolEngine {
                 buttonMask = if (event.pressed) buttonMask or bit else buttonMask and bit.inv()
                 PlatformRust.rdpSendPointer(pointerX, pointerY, buttonMask)
             }
-            is InputEvent.MouseScroll -> Unit
+            is InputEvent.MouseScroll ->
+                PlatformRust.rdpSendWheel(pointerX, pointerY, event.deltaX, event.deltaY)
             is InputEvent.Key -> PlatformRust.rdpSendKey(event.keyCode, event.pressed)
             is InputEvent.Text -> event.text.forEach { ch ->
                 PlatformRust.rdpSendKey(ch.code, true)
@@ -173,13 +177,51 @@ class RdpProtocolEngine : ProtocolEngine {
         Result.failure(UnsupportedOperationException("Curtain mode is not available over RDP"))
 
     override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> =
-        Result.failure(UnsupportedOperationException("RDP file browser is not available"))
+        runCatching {
+            val listing = PlatformRust.rdpShareListDirectory(path)
+            RemoteDirectoryListing(
+                currentPath = listing.currentPath,
+                parentPath = listing.parentPath,
+                entries = listing.entries.map { entry ->
+                    RemoteFileEntry(
+                        name = entry.name,
+                        path = entry.path,
+                        isDirectory = entry.isDirectory,
+                        sizeBytes = entry.sizeBytes,
+                    )
+                },
+            )
+        }
 
     override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
-        Result.failure(UnsupportedOperationException("RDP file transfer is not available"))
+        runCatching {
+            val fileName = request.path.substringAfterLast('/').substringAfterLast('\\')
+            val remotePath = fileName
+            val bytes = PlatformRust.rdpShareUploadLocal(request.path, remotePath)
+            FileTransferHandle(id = "rdp-share-upload-$remotePath", totalBytes = bytes)
+        }
 
     override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> =
-        Result.failure(UnsupportedOperationException("RDP file transfer is not available"))
+        runCatching {
+            val fileName = remotePath.substringAfterLast('/').substringAfterLast('\\')
+            val localPath = "${resolveIncomingDirectory()}/$fileName"
+            val bytes = PlatformRust.rdpShareDownload(remotePath, localPath)
+            FileTransferHandle(id = "rdp-share-download-$remotePath", totalBytes = bytes)
+        }
+
+    override suspend fun uploadFileToRemote(
+        localPath: String,
+        remoteDirectory: String,
+    ): Result<FileTransferHandle> = runCatching {
+        val fileName = localPath.substringAfterLast('/').substringAfterLast('\\')
+        val remotePath = if (remoteDirectory.isBlank()) {
+            fileName
+        } else {
+            "${remoteDirectory.trimEnd('/')}/$fileName"
+        }
+        val bytes = PlatformRust.rdpShareUploadLocal(localPath, remotePath)
+        FileTransferHandle(id = "rdp-share-upload-$remotePath", totalBytes = bytes)
+    }
 
     override suspend fun startAudio(): Result<Unit> = runCatching {
         audioEnabled = true
@@ -235,7 +277,19 @@ class RdpProtocolEngine : ProtocolEngine {
                     }
                 }
                 if (audioEnabled) {
-                    PlatformRust.rdpPollAudioPcm()
+                    val timestampUs = Clock.System.now().toEpochMilliseconds() * 1_000
+                    PlatformRust.rdpPollAudioPcm().forEach { pcm ->
+                        if (pcm.isNotEmpty()) {
+                            _remoteAudio.tryEmit(
+                                AudioFrame(
+                                    samples = pcm,
+                                    sampleRate = 44_100,
+                                    channels = 2,
+                                    timestampUs = timestampUs,
+                                ),
+                            )
+                        }
+                    }
                 }
                 val frame = PlatformRust.rdpPoll()
                 if (frame != null) {

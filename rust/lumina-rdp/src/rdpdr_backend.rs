@@ -10,26 +10,26 @@ use ironrdp::rdpdr::backend::RdpdrBackend;
 use ironrdp::rdpdr::pdu::efs::{
     Boolean, Characteristics, ClientDriveQueryDirectoryResponse, ClientDriveQueryInformationResponse,
     ClientDriveQueryVolumeInformationResponse, ClientDriveSetInformationResponse, CreateDisposition,
-    CreateOptions, DesiredAccess, DeviceCloseRequest, DeviceCloseResponse, DeviceCreateRequest,
-    DeviceCreateResponse, DeviceIoResponse, DeviceReadRequest, DeviceReadResponse, DeviceWriteRequest,
-    DeviceWriteResponse, FileAllocationInformation, FileAttributes, FileBasicInformation,
-    FileDispositionInformation, FileEndOfFileInformation, FileRenameInformation,
+    CreateOptions, DesiredAccess, DeviceCloseRequest, DeviceCloseResponse, DeviceControlRequest,
+    DeviceControlResponse, DeviceCreateRequest, DeviceCreateResponse, DeviceIoResponse, DeviceReadRequest,
+    DeviceReadResponse, DeviceWriteRequest, DeviceWriteResponse, FileAllocationInformation, FileAttributes,
+    FileBasicInformation, FileDispositionInformation, FileEndOfFileInformation, FileRenameInformation,
     FileBothDirectoryInformation, FileDirectoryInformation, FileFsAttributeInformation,
     FileFsDeviceInformation, FileFsFullSizeInformation, FileFsSizeInformation,
     FileFsVolumeInformation, FileFullDirectoryInformation, FileInformationClass,
     FileInformationClassLevel, FileNamesInformation, FileStandardInformation,
     FileSystemAttributes, FileSystemInformationClass, FileSystemInformationClassLevel,
-    Information, NtStatus, ServerDeviceAnnounceResponse, ServerDriveIoRequest,
+    Information, NtStatus, PrinterIoRequest, ServerDeviceAnnounceResponse, ServerDriveIoRequest,
     ServerDriveNotifyChangeDirectoryRequest, ServerDriveQueryDirectoryRequest,
     ServerDriveQueryInformationRequest, ServerDriveQueryVolumeInformationRequest,
     ServerDriveSetInformationRequest,
 };
-use ironrdp::rdpdr::pdu::esc::{ScardCall, ScardIoCtlCode};
+use ironrdp::rdpdr::pdu::esc::{LongReturn, ReturnCode, ScardCall, ScardIoCtlCode};
 use ironrdp::rdpdr::pdu::RdpdrPdu;
 use ironrdp_core::impl_as_any;
 use ironrdp_pdu::{PduErrorExt, PduResult};
 use ironrdp_svc::SvcMessage;
-use tracing::debug;
+use tracing::{debug, warn};
 
 const WINDOWS_EPOCH_OFFSET_SECS: i64 = 11_644_473_600;
 const BYTES_PER_SECTOR: u32 = 512;
@@ -59,6 +59,7 @@ pub struct LuminaRdpdrBackend {
     drives: HashMap<u32, PathBuf>,
     handles: HashMap<u32, OpenHandle>,
     next_file_id: u32,
+    pending_scard_messages: Vec<SvcMessage>,
 }
 
 impl LuminaRdpdrBackend {
@@ -67,7 +68,12 @@ impl LuminaRdpdrBackend {
             drives: drives.into_iter().collect(),
             handles: HashMap::new(),
             next_file_id: 1,
+            pending_scard_messages: Vec::new(),
         }
+    }
+
+    pub fn take_pending_scard_messages(&mut self) -> Vec<SvcMessage> {
+        std::mem::take(&mut self.pending_scard_messages)
     }
 
     fn drive_root(&self, device_id: u32) -> Option<&Path> {
@@ -726,10 +732,25 @@ impl RdpdrBackend for LuminaRdpdrBackend {
 
     fn handle_scard_call(
         &mut self,
-        _req: ironrdp::rdpdr::pdu::efs::DeviceControlRequest<ScardIoCtlCode>,
-        _call: ScardCall,
+        req: DeviceControlRequest<ScardIoCtlCode>,
+        call: ScardCall,
     ) -> PduResult<()> {
+        warn!(?call, "RDPDR smartcard redirection not supported");
+        let output = LongReturn::new(ReturnCode::UnsupportedFeature);
+        let response = DeviceControlResponse::new(req, NtStatus::SUCCESS, Some(Box::new(output)));
+        self.pending_scard_messages
+            .push(SvcMessage::from(RdpdrPdu::DeviceControlResponse(response)));
         Ok(())
+    }
+
+    fn handle_printer_io_request(&mut self, req: PrinterIoRequest) -> PduResult<Vec<SvcMessage>> {
+        warn!(?req, "RDPDR printer redirection not supported");
+        let device_io_request = req.into_device_io_request();
+        Ok(vec![SvcMessage::from(RdpdrPdu::DeviceCloseResponse(
+            DeviceCloseResponse {
+                device_io_response: DeviceIoResponse::new(device_io_request, NtStatus::NOT_SUPPORTED),
+            },
+        ))])
     }
 
     fn handle_drive_io_request(&mut self, req: ServerDriveIoRequest) -> PduResult<Vec<SvcMessage>> {

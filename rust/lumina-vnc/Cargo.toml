@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 lumina-core = { path = "../lumina-core" }
+image = { workspace = true }
 des = "0.8"
 generic-array = "0.14"
 flate2 = "1.1"

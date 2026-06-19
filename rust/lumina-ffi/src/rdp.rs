@@ -1,6 +1,10 @@
+use std::path::Path;
 use std::sync::Mutex;
 
-use lumina_rdp::{RdpClient, RdpConnectOptions};
+use lumina_rdp::{
+    download_to_local, list_directory, read_file_bytes, upload_local_file, write_file_bytes, RdpClient,
+    RdpConnectOptions,
+};
 
 use crate::{LuminaFfiError, LuminaVideoFrame};
 
@@ -112,6 +116,16 @@ pub fn rdp_send_pointer(x: u16, y: u16, button_mask: u8) -> Result<(), LuminaFfi
 }
 
 #[uniffi::export]
+pub fn rdp_send_wheel(x: u16, y: u16, delta_x: i32, delta_y: i32) -> Result<(), LuminaFfiError> {
+    with_rdp_mut(|state| {
+        state
+            .client
+            .send_wheel_event(x, y, delta_x, delta_y)
+            .map_err(|_| LuminaFfiError::Transport)
+    })
+}
+
+#[uniffi::export]
 pub fn rdp_send_key(key_code: u32, pressed: bool) -> Result<(), LuminaFfiError> {
     with_rdp_mut(|state| {
         state
@@ -201,6 +215,70 @@ pub fn rdp_poll_clipboard_image() -> Result<Option<Vec<u8>>, LuminaFfiError> {
 #[uniffi::export]
 pub fn rdp_poll_audio_pcm() -> Result<Vec<Vec<u8>>, LuminaFfiError> {
     with_rdp_mut(|state| Ok(state.client.take_audio_pcm()))
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaRdpShareEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size_bytes: u64,
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaRdpShareListing {
+    pub current_path: String,
+    pub parent_path: Option<String>,
+    pub entries: Vec<LuminaRdpShareEntry>,
+}
+
+#[uniffi::export]
+pub fn rdp_share_list_directory(path: String) -> Result<LuminaRdpShareListing, LuminaFfiError> {
+    with_rdp(|_| {
+        let listing = list_directory(&path).map_err(|_| LuminaFfiError::Transport)?;
+        Ok(LuminaRdpShareListing {
+            current_path: listing.current_path,
+            parent_path: listing.parent_path,
+            entries: listing
+                .entries
+                .into_iter()
+                .map(|entry| LuminaRdpShareEntry {
+                    name: entry.name,
+                    path: entry.path,
+                    is_dir: entry.is_dir,
+                    size_bytes: entry.size_bytes,
+                })
+                .collect(),
+        })
+    })
+}
+
+#[uniffi::export]
+pub fn rdp_share_read_bytes(remote_path: String, max_bytes: u64) -> Result<Vec<u8>, LuminaFfiError> {
+    with_rdp(|_| {
+        read_file_bytes(&remote_path, max_bytes.max(1)).map_err(|_| LuminaFfiError::Transport)
+    })
+}
+
+#[uniffi::export]
+pub fn rdp_share_write_bytes(data: Vec<u8>, remote_path: String) -> Result<u64, LuminaFfiError> {
+    with_rdp(|_| {
+        write_file_bytes(&remote_path, &data).map_err(|_| LuminaFfiError::Transport)
+    })
+}
+
+#[uniffi::export]
+pub fn rdp_share_upload_local(local_path: String, remote_path: String) -> Result<u64, LuminaFfiError> {
+    with_rdp(|_| {
+        upload_local_file(Path::new(&local_path), &remote_path).map_err(|_| LuminaFfiError::Transport)
+    })
+}
+
+#[uniffi::export]
+pub fn rdp_share_download(remote_path: String, local_path: String) -> Result<u64, LuminaFfiError> {
+    with_rdp(|_| {
+        download_to_local(&remote_path, Path::new(&local_path)).map_err(|_| LuminaFfiError::Transport)
+    })
 }
 
 fn with_rdp<T>(f: impl FnOnce(&RdpSessionState) -> Result<T, LuminaFfiError>) -> Result<T, LuminaFfiError> {

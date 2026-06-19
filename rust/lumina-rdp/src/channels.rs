@@ -12,11 +12,10 @@ use ironrdp::cliprdr::pdu::{
 };
 use ironrdp::cliprdr::CliprdrClient;
 
-use std::path::PathBuf;
-
 use ironrdp::rdpdr::Rdpdr;
 
 use crate::rdpdr_backend::LuminaRdpdrBackend;
+use crate::share::share_root;
 use ironrdp::rdpsnd::client::RdpsndClientHandler;
 use ironrdp::rdpsnd::pdu::{AudioFormat, PitchPdu, VolumePdu, WaveFormat};
 use ironrdp::rdpsnd::client::Rdpsnd;
@@ -203,13 +202,11 @@ pub fn build_rdpsnd(audio: Arc<Mutex<RdpAudioState>>) -> Rdpsnd {
 }
 
 pub fn build_rdpdr() -> Rdpdr {
-    let root = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir);
-
-    let backend = LuminaRdpdrBackend::new(vec![(1, root)]);
+    let backend = LuminaRdpdrBackend::new(vec![(1, share_root())]);
     Rdpdr::new(Box::new(backend), "LuminaFlex".to_owned())
         .with_drives(Some(vec![(1, "Lumina".to_owned())]))
+        // Printer channel stub: announce capability but backend returns NOT_SUPPORTED.
+        .with_printer(2, "LuminaFlex".to_owned())
 }
 
 pub fn unicode_text_format() -> ClipboardFormat {

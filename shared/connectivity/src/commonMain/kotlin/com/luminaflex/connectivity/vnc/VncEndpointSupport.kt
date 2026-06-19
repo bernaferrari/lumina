@@ -23,6 +23,12 @@ fun isVncHostAddress(address: String?): Boolean {
 fun isVncSession(profile: ConnectionProfile, hostAddress: String?): Boolean =
     isVncTransport(profile) || isVncHostAddress(hostAddress) || isVncHostId(profile.hostId)
 
+/** True when the saved profile targets macOS screen sharing (ARD / SSH curtain / touch bar). */
+fun isMacOsVncTarget(profile: ConnectionProfile): Boolean =
+    profile.vncAuthMode == com.luminaflex.domain.model.VncAuthMode.MACOS_LOGIN ||
+        profile.vncAuthMode == com.luminaflex.domain.model.VncAuthMode.AUTO ||
+        profile.sshTunnel != null
+
 fun isVncHostId(hostId: String): Boolean {
     val trimmed = hostId.trim()
     if (trimmed.startsWith("vnc://", ignoreCase = true)) return true

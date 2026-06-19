@@ -37,6 +37,7 @@ data class VncMachine(
     val username: String? = null,
     val useTls: Boolean = false,
     val sshTunnel: SshTunnelConfig? = null,
+    val wakeMacAddress: String? = null,
 ) {
     fun toConnectionProfile(): ConnectionProfile = ConnectionProfile(
         id = id,
@@ -48,6 +49,7 @@ data class VncMachine(
         vncUsername = username,
         sshTunnel = sshTunnel,
         useTls = useTls,
+        wakeMacAddress = wakeMacAddress,
     )
 
     fun hostEndpointId(): String = "vnc://$host:$port"

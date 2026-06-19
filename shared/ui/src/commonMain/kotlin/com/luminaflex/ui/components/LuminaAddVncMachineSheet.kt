@@ -55,6 +55,7 @@ fun LuminaAddVncMachineSheet(
     var sshUsername by rememberSaveable { mutableStateOf(existing?.sshTunnel?.username.orEmpty()) }
     var sshPassword by rememberSaveable { mutableStateOf(existing?.sshTunnel?.password.orEmpty()) }
     var sshKeyPath by rememberSaveable { mutableStateOf(existing?.sshTunnel?.privateKeyPath.orEmpty()) }
+    var wakeMacAddress by rememberSaveable { mutableStateOf(existing?.wakeMacAddress.orEmpty()) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -207,6 +208,15 @@ fun LuminaAddVncMachineSheet(
                 )
             }
 
+            OutlinedTextField(
+                value = wakeMacAddress,
+                onValueChange = { wakeMacAddress = it },
+                label = { Text("Wake MAC (optional)") },
+                placeholder = { Text("aa:bb:cc:dd:ee:ff") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
             Button(
                 onClick = {
                     val port = portText.toIntOrNull()?.coerceIn(1, 65535) ?: 5900
@@ -233,6 +243,7 @@ fun LuminaAddVncMachineSheet(
                             username = username.takeIf { it.isNotBlank() },
                             useTls = useTls,
                             sshTunnel = sshTunnel,
+                            wakeMacAddress = wakeMacAddress.takeIf { it.isNotBlank() },
                         ),
                     )
                 },

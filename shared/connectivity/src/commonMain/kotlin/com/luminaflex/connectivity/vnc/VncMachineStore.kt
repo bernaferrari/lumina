@@ -52,6 +52,7 @@ fun ConnectionProfile.toVncMachine(): VncMachine? {
         username = vncUsername,
         useTls = useTls,
         sshTunnel = sshTunnel,
+        wakeMacAddress = wakeMacAddress,
     )
 }
 

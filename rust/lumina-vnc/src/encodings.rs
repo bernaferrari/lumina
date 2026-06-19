@@ -19,6 +19,7 @@ pub const PSEUDO_EXTENDED_DESKTOP_SIZE: i32 = -308;
 
 /// Preferred client encodings (best first). Pseudo-encodings are negative.
 pub const CLIENT_ENCODINGS: &[i32] = &[
+    crate::extended_clipboard::PSEUDO_EXTENDED_CLIPBOARD,
     PSEUDO_EXTENDED_DESKTOP_SIZE,
     PSEUDO_DESKTOP_SIZE,
     PSEUDO_LAST_RECT,

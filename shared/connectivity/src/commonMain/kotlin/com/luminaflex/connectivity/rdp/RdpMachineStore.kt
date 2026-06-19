@@ -50,6 +50,7 @@ fun ConnectionProfile.toRdpMachine(): RdpMachine? {
         port = resolveRdpPort(this, hostId),
         username = rdpUsername.orEmpty(),
         domain = rdpDomain,
+        wakeMacAddress = wakeMacAddress,
     )
 }
 

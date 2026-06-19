@@ -266,13 +266,44 @@ fun HomeScreen(
                             machines = state.vncMachines,
                             previewStore = previewStore,
                             onConnect = { viewModel.connectToVncMachine(it) },
+                            onWake = { viewModel.wakeVncMachine(it) },
                         )
 
                         rdpMachineGridItems(
                             machines = state.rdpMachines,
                             previewStore = previewStore,
                             onConnect = { viewModel.connectToRdpMachine(it) },
+                            onWake = { viewModel.wakeRdpMachine(it) },
                         )
+
+                        if (!state.isAutoConnecting && state.savedHosts.isNotEmpty()) {
+                            item(span = { GridItemSpan(2) }) {
+                                Text(
+                                    text = "My computers",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                                )
+                            }
+                            items(state.savedHosts, key = { "saved-${it.id}" }) { host ->
+                                HostPreviewItem(
+                                    host = host,
+                                    previewStore = previewStore,
+                                    onConnect = { viewModel.connectToHost(host.id) },
+                                )
+                            }
+                        }
+
+                        if (!state.isAutoConnecting && state.hosts.isNotEmpty()) {
+                            item(span = { GridItemSpan(2) }) {
+                                Text(
+                                    text = "Nearby",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                                )
+                            }
+                        }
 
                         if (state.isDiscovering) {
                             item(span = { GridItemSpan(2) }) {
@@ -323,12 +354,14 @@ fun HomeScreen(
                             machines = state.vncMachines,
                             previewStore = previewStore,
                             onConnect = { viewModel.connectToVncMachine(it) },
+                            onWake = { viewModel.wakeVncMachine(it) },
                         )
 
                         rdpMachineListItems(
                             machines = state.rdpMachines,
                             previewStore = previewStore,
                             onConnect = { viewModel.connectToRdpMachine(it) },
+                            onWake = { viewModel.wakeRdpMachine(it) },
                         )
 
                         if (state.isAutoConnecting) {
@@ -625,27 +658,36 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.homeHeaderItems(
         }
     }
 
-    if (!state.isAutoConnecting && state.hosts.isNotEmpty()) {
-        item(span = { GridItemSpan(2) }) {
-            Text(
-                text = "Nearby",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
-            )
-        }
-    }
 }
 
 private fun friendlyHostStatus(host: RemoteHost): String {
     val platform = friendlyPlatformLabel(host.platform)
-    return if (host.online) "$platform · Available now" else platform
+    return if (host.online) {
+        "$platform · Available now"
+    } else {
+        val lastSeen = formatLastSeenLabel(host.lastSeen)
+        if (lastSeen != null) "$platform · Last seen $lastSeen" else platform
+    }
+}
+
+private fun formatLastSeenLabel(lastSeen: String?): String? {
+    if (lastSeen.isNullOrBlank()) return null
+    val instant = runCatching { kotlin.time.Instant.parse(lastSeen) }.getOrNull() ?: return null
+    val elapsedMs = kotlin.time.Clock.System.now().toEpochMilliseconds() - instant.toEpochMilliseconds()
+    return when {
+        elapsedMs < 60_000 -> "just now"
+        elapsedMs < 3_600_000 -> "${elapsedMs / 60_000}m ago"
+        elapsedMs < 86_400_000 -> "${elapsedMs / 3_600_000}h ago"
+        elapsedMs < 604_800_000 -> "${elapsedMs / 86_400_000}d ago"
+        else -> "${elapsedMs / 604_800_000}w ago"
+    }
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.vncMachineListItems(
     machines: List<VncMachine>,
     previewStore: HostPreviewStore,
     onConnect: (VncMachine) -> Unit,
+    onWake: (VncMachine) -> Unit,
 ) {
     if (machines.isEmpty()) return
     item {
@@ -661,6 +703,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.vncMachineListItems(
             machine = machine,
             previewStore = previewStore,
             onConnect = { onConnect(machine) },
+            onWake = machine.wakeMacAddress?.let { { onWake(machine) } },
         )
     }
 }
@@ -669,6 +712,7 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.vncMachineGridIt
     machines: List<VncMachine>,
     previewStore: HostPreviewStore,
     onConnect: (VncMachine) -> Unit,
+    onWake: (VncMachine) -> Unit,
 ) {
     if (machines.isEmpty()) return
     item(span = { GridItemSpan(2) }) {
@@ -684,6 +728,7 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.vncMachineGridIt
             machine = machine,
             previewStore = previewStore,
             onConnect = { onConnect(machine) },
+            onWake = machine.wakeMacAddress?.let { { onWake(machine) } },
         )
     }
 }
@@ -693,6 +738,7 @@ private fun VncMachinePreviewItem(
     machine: VncMachine,
     previewStore: HostPreviewStore,
     onConnect: () -> Unit,
+    onWake: (() -> Unit)? = null,
 ) {
     val status = buildString {
         append("VNC · ${machine.host}:${machine.port}")
@@ -707,6 +753,7 @@ private fun VncMachinePreviewItem(
         platform = Platform.MACOS,
         previewStore = previewStore,
         onConnect = onConnect,
+        onWake = onWake,
     )
 }
 
@@ -714,6 +761,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.rdpMachineListItems(
     machines: List<RdpMachine>,
     previewStore: HostPreviewStore,
     onConnect: (RdpMachine) -> Unit,
+    onWake: (RdpMachine) -> Unit,
 ) {
     if (machines.isEmpty()) return
     item {
@@ -729,6 +777,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.rdpMachineListItems(
             machine = machine,
             previewStore = previewStore,
             onConnect = { onConnect(machine) },
+            onWake = machine.wakeMacAddress?.let { { onWake(machine) } },
         )
     }
 }
@@ -737,6 +786,7 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.rdpMachineGridIt
     machines: List<RdpMachine>,
     previewStore: HostPreviewStore,
     onConnect: (RdpMachine) -> Unit,
+    onWake: (RdpMachine) -> Unit,
 ) {
     if (machines.isEmpty()) return
     item(span = { GridItemSpan(2) }) {
@@ -752,6 +802,7 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.rdpMachineGridIt
             machine = machine,
             previewStore = previewStore,
             onConnect = { onConnect(machine) },
+            onWake = machine.wakeMacAddress?.let { { onWake(machine) } },
         )
     }
 }
@@ -761,6 +812,7 @@ private fun RdpMachinePreviewItem(
     machine: RdpMachine,
     previewStore: HostPreviewStore,
     onConnect: () -> Unit,
+    onWake: (() -> Unit)? = null,
 ) {
     val status = buildString {
         append("RDP · ${machine.host}:${machine.port}")
@@ -774,5 +826,6 @@ private fun RdpMachinePreviewItem(
         platform = Platform.WINDOWS,
         previewStore = previewStore,
         onConnect = onConnect,
+        onWake = onWake,
     )
 }

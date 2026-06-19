@@ -27,6 +27,25 @@ fn registry() -> Result<std::sync::MutexGuard<'static, Option<MdnsRegistry>>, Lu
 }
 
 #[uniffi::export]
+pub fn vnc_discover_hosts(timeout_ms: u64) -> Result<Vec<LuminaDiscoveredHost>, LuminaFfiError> {
+    let guard = registry()?;
+    let registry = guard.as_ref().ok_or(LuminaFfiError::Transport)?;
+    let hosts = registry
+        .browse_vnc(Duration::from_millis(timeout_ms.max(500)))
+        .map_err(|_| LuminaFfiError::Transport)?;
+    Ok(hosts
+        .into_iter()
+        .map(|host| LuminaDiscoveredHost {
+            id: host.id,
+            name: host.name,
+            address: host.address,
+            port: host.port,
+            platform: host.platform,
+        })
+        .collect())
+}
+
+#[uniffi::export]
 pub fn mdns_discover_hosts(timeout_ms: u64) -> Result<Vec<LuminaDiscoveredHost>, LuminaFfiError> {
     let guard = registry()?;
     let registry = guard.as_ref().ok_or(LuminaFfiError::Transport)?;

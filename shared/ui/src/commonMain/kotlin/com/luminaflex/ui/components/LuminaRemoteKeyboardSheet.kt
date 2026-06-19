@@ -54,7 +54,7 @@ fun LuminaRemoteKeyboardSheet(
     onDismiss: () -> Unit,
     onSendText: (String, RemoteTextDeliveryMode) -> Unit,
     onReadClipboard: () -> String?,
-    onSendSpecialKey: (Int) -> Unit = {},
+    onSendSpecialKey: (RemoteSpecialKey) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (!visible) return
@@ -117,7 +117,7 @@ fun LuminaRemoteKeyboardSheet(
                     (remoteNavigationKeys + remoteModifierKeys + remoteArrowKeys).forEach { key ->
                         FilterChip(
                             selected = false,
-                            onClick = { onSendSpecialKey(key.keyCode) },
+                            onClick = { onSendSpecialKey(key) },
                             label = { Text(key.label) },
                         )
                     }
@@ -130,7 +130,7 @@ fun LuminaRemoteKeyboardSheet(
                     remoteFunctionKeys.forEach { key ->
                         FilterChip(
                             selected = false,
-                            onClick = { onSendSpecialKey(key.keyCode) },
+                            onClick = { onSendSpecialKey(key) },
                             label = { Text(key.label) },
                         )
                     }

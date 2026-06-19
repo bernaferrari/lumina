@@ -7,6 +7,9 @@ actual object PlatformRust {
     actual fun mdnsDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> =
         IosPlatformRustBridge.mdnsDiscoverHosts(timeoutMs)
 
+    actual fun vncDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> =
+        IosPlatformRustBridge.vncDiscoverHosts(timeoutMs)
+
     actual fun mdnsAdvertise(hostId: String, name: String, port: Int, platform: String) {
         IosPlatformRustBridge.mdnsAdvertise(hostId, name, port, platform)
     }
@@ -43,8 +46,13 @@ actual object PlatformRust {
         IosPlatformRustBridge.vncRequestFrame()
     }
 
-    actual fun vncPoll(onClipboard: (String) -> Unit): VideoFrame? =
-        IosPlatformRustBridge.vncPoll(onClipboard)
+    actual fun vncPoll(
+        onClipboard: (String) -> Unit,
+        onClipboardImage: (ByteArray) -> Unit,
+    ): VideoFrame? = IosPlatformRustBridge.vncPoll(onClipboard, onClipboardImage)
+
+    actual fun vncCursorRgba(): RustVncCursor? =
+        IosPlatformRustBridge.vncCursorRgba()
 
     actual fun vncSendPointer(x: Int, y: Int, buttonMask: Int) {
         IosPlatformRustBridge.vncSendPointer(x, y, buttonMask)
@@ -134,6 +142,10 @@ actual object PlatformRust {
         IosPlatformRustBridge.rdpSendPointer(x, y, buttonMask)
     }
 
+    actual fun rdpSendWheel(x: Int, y: Int, deltaX: Int, deltaY: Int) {
+        IosPlatformRustBridge.rdpSendWheel(x, y, deltaX, deltaY)
+    }
+
     actual fun rdpSendKey(keyCode: Int, pressed: Boolean) {
         IosPlatformRustBridge.rdpSendKey(keyCode, pressed)
     }
@@ -161,4 +173,19 @@ actual object PlatformRust {
     actual fun rdpPollClipboardImage(): ByteArray? = IosPlatformRustBridge.rdpPollClipboardImage()
 
     actual fun rdpPollAudioPcm(): List<ByteArray> = IosPlatformRustBridge.rdpPollAudioPcm()
+
+    actual fun rdpShareListDirectory(path: String): RustSftpListing =
+        IosPlatformRustBridge.rdpShareListDirectory(path)
+
+    actual fun rdpShareReadBytes(remotePath: String, maxBytes: Long): ByteArray =
+        IosPlatformRustBridge.rdpShareReadBytes(remotePath, maxBytes)
+
+    actual fun rdpShareWriteBytes(data: ByteArray, remotePath: String): Long =
+        IosPlatformRustBridge.rdpShareWriteBytes(data, remotePath)
+
+    actual fun rdpShareUploadLocal(localPath: String, remotePath: String): Long =
+        IosPlatformRustBridge.rdpShareUploadLocal(localPath, remotePath)
+
+    actual fun rdpShareDownload(remotePath: String, localPath: String): Long =
+        IosPlatformRustBridge.rdpShareDownload(remotePath, localPath)
 }

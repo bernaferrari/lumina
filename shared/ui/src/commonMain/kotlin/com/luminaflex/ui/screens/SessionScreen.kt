@@ -82,6 +82,7 @@ import com.luminaflex.ui.components.LuminaLoadingIndicator
 import com.luminaflex.ui.components.LuminaPathChip
 import com.luminaflex.ui.components.LuminaRemoteFinderSheet
 import com.luminaflex.ui.components.LuminaRemoteKeyboardSheet
+import com.luminaflex.ui.components.LuminaTouchBarSheet
 import com.luminaflex.ui.components.LuminaSessionFloatingToolbar
 import com.luminaflex.ui.components.LuminaDisplayPickerSheet
 import com.luminaflex.ui.components.LuminaViewportPresetBar
@@ -95,6 +96,7 @@ import com.luminaflex.ui.platform.supportsTabletViewportGestures
 import com.luminaflex.ui.platform.usesGpuVideoSurface
 import com.luminaflex.ui.render.GpuVideoSurface
 import com.luminaflex.ui.platform.rememberFilePickerLauncher
+import com.luminaflex.ui.platform.rememberSessionFileDropModifier
 import com.luminaflex.ui.platform.rememberSessionWindowHost
 import com.luminaflex.ui.render.toImageBitmap
 import com.luminaflex.ui.theme.LocalLuminaExpressiveTokens
@@ -120,6 +122,9 @@ fun SessionScreen(
     )
     if (state.keyboardSheetVisible) {
         TrackInteractionSurface(surface = "sheet.remote_keyboard")
+    }
+    if (state.touchBarSheetVisible) {
+        TrackInteractionSurface(surface = "sheet.touch_bar")
     }
     if (state.finderVisible) {
         TrackInteractionSurface(surface = "sheet.remote_finder")
@@ -162,10 +167,14 @@ fun SessionScreen(
         onDispose { windowHost.resetToDefault() }
     }
 
-    DisposableEffect(state.connectionStatus, windowHost, config.features.fileDragDrop) {
-        val connected = state.connectionStatus == ConnectionStatus.CONNECTED &&
-            config.features.fileDragDrop
-        windowHost.setFileDropHandler(connected) { paths ->
+    val fileDropEnabled = state.connectionStatus == ConnectionStatus.CONNECTED &&
+        config.features.fileDragDrop &&
+        !state.watchOnlyMode
+    val sessionFileDropModifier = rememberSessionFileDropModifier(fileDropEnabled) { paths ->
+        paths.forEach { path -> viewModel.uploadFile(path) }
+    }
+    DisposableEffect(state.connectionStatus, windowHost, config.features.fileDragDrop, state.watchOnlyMode) {
+        windowHost.setFileDropHandler(fileDropEnabled) { paths ->
             paths.forEach { path -> viewModel.uploadFile(path) }
         }
         onDispose { windowHost.setFileDropHandler(enabled = false, onFilesDropped = null) }
@@ -181,7 +190,13 @@ fun SessionScreen(
                 else -> null
             }
         },
-        onSendSpecialKey = { keyCode -> viewModel.sendRemoteKey(keyCode) },
+        onSendSpecialKey = { key -> viewModel.sendRemoteSpecialKey(key) },
+    )
+
+    LuminaTouchBarSheet(
+        visible = state.touchBarSheetVisible,
+        onDismiss = { viewModel.closeTouchBarSheet() },
+        onSendSpecialKey = { key -> viewModel.sendRemoteSpecialKey(key) },
     )
 
     LuminaVncPasswordDialog(
@@ -292,7 +307,8 @@ fun SessionScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding),
+                    .padding(padding)
+                    .then(sessionFileDropModifier),
             ) {
                 val remoteInputEnabled = state.connectionStatus == ConnectionStatus.CONNECTED &&
                     !state.watchOnlyMode
@@ -431,7 +447,8 @@ fun SessionScreen(
                         LuminaSessionFloatingToolbar(
                             onDisconnect = { viewModel.disconnect() },
                             onToggleCurtain = { viewModel.toggleCurtainMode() },
-                            curtainSupported = !state.isVncSession && !state.isRdpSession,
+                            curtainSupported = (!state.isVncSession && !state.isRdpSession) ||
+                                (state.isVncSession && state.vncSftpAvailable),
                             onCycleDisplay = { viewModel.cycleDisplay() },
                             onToggleViewport = { viewModel.toggleViewportPresetBar() },
                             onCycleViewport = { viewModel.cycleViewportPreset() },
@@ -458,6 +475,13 @@ fun SessionScreen(
                             keyboardVisible = state.keyboardSheetVisible,
                             onToggleKeyboard = if (prefersOnScreenKeyboard && !state.watchOnlyMode) {
                                 { viewModel.toggleKeyboardSheet() }
+                            } else {
+                                null
+                            },
+                            touchBarSupported = state.macVncTarget && !state.watchOnlyMode,
+                            touchBarVisible = state.touchBarSheetVisible,
+                            onToggleTouchBar = if (state.macVncTarget && !state.watchOnlyMode) {
+                                { viewModel.toggleTouchBarSheet() }
                             } else {
                                 null
                             },

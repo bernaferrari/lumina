@@ -9,7 +9,10 @@ import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.eventlog.InteractionLogger
+import com.luminaflex.ui.components.RemoteSpecialKey
 import com.luminaflex.ui.components.RemoteTextDeliveryMode
+import com.luminaflex.ui.components.resolvedKeyCode
+import com.luminaflex.ui.platform.isSessionRecordingExportSupported
 import com.luminaflex.ui.platform.ClipboardContent
 import com.luminaflex.ui.platform.SessionRecorder
 import com.luminaflex.ui.platform.readClipboardContent
@@ -19,6 +22,7 @@ import com.luminaflex.connectivity.usecase.ConnectToHostUseCase
 import com.luminaflex.connectivity.vnc.VncMachineStore
 import com.luminaflex.connectivity.vnc.connectionProfileForHost
 import com.luminaflex.connectivity.rdp.isRdpSession
+import com.luminaflex.connectivity.vnc.isMacOsVncTarget
 import com.luminaflex.connectivity.vnc.isVncSession
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.domain.model.VncAuthMode
@@ -191,12 +195,14 @@ class SessionViewModel(
         }
         val vncCandidate = isVncSession(resolvedProfile, hostId)
         val rdpCandidate = !vncCandidate && isRdpSession(resolvedProfile, hostId)
+        val macVncTarget = vncCandidate && isMacOsVncTarget(resolvedProfile)
         reduce {
             state.copy(
                 hostId = hostId,
                 hostDisplayName = displayName,
                 isVncSession = vncCandidate,
                 isRdpSession = rdpCandidate,
+                macVncTarget = macVncTarget,
                 vncSftpAvailable = vncCandidate && resolvedProfile.sshTunnel != null,
                 connectionStatus = ConnectionStatus.CONNECTING,
                 errorMessage = null,
@@ -544,14 +550,21 @@ class SessionViewModel(
                     )
                 }
             }
+            val bridgeRecording = protocolBridgeSession && isSessionRecordingExportSupported()
             reduce {
                 state.copy(
                     connectionStatus = ConnectionStatus.CONNECTED,
                     collaborationSupported = negotiated.agreed.collaboration && !protocolBridgeSession,
                     collaborationEnabled = false,
-                    audioSupported = negotiated.agreed.bidirectionalAudio && !protocolBridgeSession,
+                    audioSupported = (negotiated.agreed.bidirectionalAudio && !protocolBridgeSession) ||
+                        rdpSession,
                     audioEnabled = false,
-                    recordingSupported = negotiated.agreed.recording && !protocolBridgeSession,
+                    recordingSupported = if (protocolBridgeSession) {
+                        bridgeRecording
+                    } else {
+                        negotiated.agreed.recording
+                    },
+                    partialRecording = protocolBridgeSession,
                     recordingEnabled = false,
                     curtainMode = false,
                 )
@@ -789,7 +802,12 @@ class SessionViewModel(
         sessionRecordingActive = enabled
         if (enabled) {
             sessionRecorder.start(state.hostId.ifBlank { "session" })
-            postSideEffect(SessionSideEffect.ShowToast("Recording started"))
+            val message = if (state.partialRecording) {
+                "Recording started (video only)"
+            } else {
+                "Recording started"
+            }
+            postSideEffect(SessionSideEffect.ShowToast(message))
         } else {
             val path = sessionRecorder.stop()
             val exported = path?.let { exportSessionRecording(it) }
@@ -806,10 +824,20 @@ class SessionViewModel(
         reduce { state.copy(recordingEnabled = enabled) }
     }
 
+    fun sendRemoteSpecialKey(key: RemoteSpecialKey) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        val code = key.resolvedKeyCode(state.isVncSession)
+        if (code == 0) return@intent
+        engine?.sendInputEvent(InputEvent.Key(keyCode = code, pressed = true))
+        engine?.sendInputEvent(InputEvent.Key(keyCode = code, pressed = false))
+    }
+
     fun sendRemoteKey(keyCode: Int) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        engine?.sendInputEvent(InputEvent.Key(keyCode = keyCode, pressed = true))
-        engine?.sendInputEvent(InputEvent.Key(keyCode = keyCode, pressed = false))
+        val code = RemoteSpecialKey(label = "", keyCode = keyCode).resolvedKeyCode(state.isVncSession)
+        if (code == 0) return@intent
+        engine?.sendInputEvent(InputEvent.Key(keyCode = code, pressed = true))
+        engine?.sendInputEvent(InputEvent.Key(keyCode = code, pressed = false))
     }
 
     private fun startMicCaptureIfNeeded() {
@@ -846,6 +874,7 @@ class SessionViewModel(
             state.copy(
                 watchOnlyMode = watchOnly,
                 keyboardSheetVisible = if (watchOnly) false else state.keyboardSheetVisible,
+                touchBarSheetVisible = if (watchOnly) false else state.touchBarSheetVisible,
             )
         }
         if (watchOnly) {
@@ -927,11 +956,32 @@ class SessionViewModel(
     fun toggleKeyboardSheet() = intent {
         val visible = !state.keyboardSheetVisible
         interactionLogger.action("screen.session", if (visible) "keyboard.open" else "keyboard.close")
-        reduce { state.copy(keyboardSheetVisible = visible) }
+        reduce {
+            state.copy(
+                keyboardSheetVisible = visible,
+                touchBarSheetVisible = if (visible) false else state.touchBarSheetVisible,
+            )
+        }
     }
 
     fun closeKeyboardSheet() = intent {
         reduce { state.copy(keyboardSheetVisible = false) }
+    }
+
+    fun toggleTouchBarSheet() = intent {
+        if (!state.macVncTarget) return@intent
+        val visible = !state.touchBarSheetVisible
+        interactionLogger.action("screen.session", if (visible) "touch_bar.open" else "touch_bar.close")
+        reduce {
+            state.copy(
+                touchBarSheetVisible = visible,
+                keyboardSheetVisible = if (visible) false else state.keyboardSheetVisible,
+            )
+        }
+    }
+
+    fun closeTouchBarSheet() = intent {
+        reduce { state.copy(touchBarSheetVisible = false) }
     }
 
     fun sendRemoteText(

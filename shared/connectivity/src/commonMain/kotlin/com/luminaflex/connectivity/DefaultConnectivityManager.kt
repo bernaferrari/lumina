@@ -12,6 +12,8 @@ import com.luminaflex.connectivity.util.parsePreconnectEntry
 import com.luminaflex.domain.model.ConnectivityPath
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.RemoteHost
+import com.luminaflex.domain.model.TransportType
+import com.luminaflex.engine.platform.PlatformRust
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.repository.HostRepository
 import kotlinx.coroutines.flow.Flow
@@ -49,6 +51,20 @@ class DefaultConnectivityManager(
                     port = host.port,
                     platform = host.platform,
                     path = ConnectivityPath.MDNS,
+                )
+            }
+            runCatching {
+                PlatformRust.vncDiscoverHosts(timeoutMs = 2_500)
+            }.getOrDefault(emptyList()).forEach { host ->
+                discovered += RegisteredHost(
+                    id = host.id,
+                    displayName = host.name,
+                    address = host.address,
+                    port = host.port,
+                    platform = runCatching { Platform.valueOf(host.platform.uppercase()) }
+                        .getOrDefault(Platform.MACOS),
+                    path = ConnectivityPath.MDNS,
+                    transport = TransportType.VNC,
                 )
             }
         }

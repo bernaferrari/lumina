@@ -366,6 +366,16 @@ function handleSessionEvent(event) {
       if (event.text) {
         navigator.clipboard?.writeText(event.text).catch(() => {});
       }
+      if (event.image_b64 && event.mime_type) {
+        const binary = atob(event.image_b64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: event.mime_type });
+        const item = new ClipboardItem({ [event.mime_type]: blob });
+        navigator.clipboard?.write([item]).catch(() => {});
+      }
       break;
     case "audio_pcm":
       if (audioEnabled) {
@@ -597,6 +607,8 @@ function handleJsonMessage(data) {
       break;
     case "clipboard":
     case "audio_pcm":
+      handleSessionEvent(data);
+      break;
     case "displays": {
       let displays = [];
       if (Array.isArray(data.displays)) {

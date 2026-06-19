@@ -1,8 +1,10 @@
 package com.luminaflex.connectivity.registry
 
+import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.ConnectivityPath
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.RemoteHost
+import com.luminaflex.domain.model.TransportType
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.koin.core.annotation.Singleton
@@ -14,6 +16,7 @@ data class RegisteredHost(
     val port: Int,
     val platform: Platform,
     val path: ConnectivityPath,
+    val transport: TransportType = TransportType.QUIC,
 )
 
 @Singleton
@@ -49,6 +52,7 @@ class HostRegistry {
             address = entry.address,
             port = entry.port,
             path = entry.path,
+            capabilities = Capability(transport = entry.transport),
         )
     }
 }

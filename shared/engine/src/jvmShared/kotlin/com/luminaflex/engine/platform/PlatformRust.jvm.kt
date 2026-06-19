@@ -7,6 +7,9 @@ actual object PlatformRust {
     actual fun mdnsDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> =
         UniffiBridgeCore.mdnsDiscoverHosts(timeoutMs)
 
+    actual fun vncDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> =
+        UniffiBridgeCore.vncDiscoverHosts(timeoutMs)
+
     actual fun mdnsAdvertise(hostId: String, name: String, port: Int, platform: String) {
         UniffiBridgeCore.mdnsAdvertise(hostId, name, port, platform)
     }
@@ -62,8 +65,13 @@ actual object PlatformRust {
         UniffiBridgeCore.vncRequestFrame()
     }
 
-    actual fun vncPoll(onClipboard: (String) -> Unit): VideoFrame? =
-        UniffiBridgeCore.vncPoll(onClipboard)
+    actual fun vncPoll(
+        onClipboard: (String) -> Unit,
+        onClipboardImage: (ByteArray) -> Unit,
+    ): VideoFrame? = UniffiBridgeCore.vncPoll(onClipboard, onClipboardImage)
+
+    actual fun vncCursorRgba(): RustVncCursor? =
+        UniffiBridgeCore.vncCursorRgba()
 
     actual fun vncSendPointer(x: Int, y: Int, buttonMask: Int) {
         UniffiBridgeCore.vncSendPointer(x, y, buttonMask)
@@ -75,6 +83,10 @@ actual object PlatformRust {
 
     actual fun vncSendClipboard(text: String) {
         UniffiBridgeCore.vncSendClipboard(text)
+    }
+
+    actual fun vncSendClipboardImage(data: ByteArray, mimeType: String?) {
+        UniffiBridgeCore.vncSendClipboardImage(data, mimeType)
     }
 
     actual fun vncFileChannelOpen(hostAddr: String, certPath: String) {
@@ -163,6 +175,10 @@ actual object PlatformRust {
         UniffiBridgeCore.rdpSendPointer(x, y, buttonMask)
     }
 
+    actual fun rdpSendWheel(x: Int, y: Int, deltaX: Int, deltaY: Int) {
+        UniffiBridgeCore.rdpSendWheel(x, y, deltaX, deltaY)
+    }
+
     actual fun rdpSendKey(keyCode: Int, pressed: Boolean) {
         UniffiBridgeCore.rdpSendKey(keyCode, pressed)
     }
@@ -190,4 +206,19 @@ actual object PlatformRust {
     actual fun rdpPollClipboardImage(): ByteArray? = UniffiBridgeCore.rdpPollClipboardImage()
 
     actual fun rdpPollAudioPcm(): List<ByteArray> = UniffiBridgeCore.rdpPollAudioPcm()
+
+    actual fun rdpShareListDirectory(path: String): RustSftpListing =
+        UniffiBridgeCore.rdpShareListDirectory(path)
+
+    actual fun rdpShareReadBytes(remotePath: String, maxBytes: Long): ByteArray =
+        UniffiBridgeCore.rdpShareReadBytes(remotePath, maxBytes)
+
+    actual fun rdpShareWriteBytes(data: ByteArray, remotePath: String): Long =
+        UniffiBridgeCore.rdpShareWriteBytes(data, remotePath)
+
+    actual fun rdpShareUploadLocal(localPath: String, remotePath: String): Long =
+        UniffiBridgeCore.rdpShareUploadLocal(localPath, remotePath)
+
+    actual fun rdpShareDownload(remotePath: String, localPath: String): Long =
+        UniffiBridgeCore.rdpShareDownload(remotePath, localPath)
 }

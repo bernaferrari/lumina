@@ -13,6 +13,7 @@ data class RustDiscoveredHost(
 /** UniFFI-backed platform services shared by Android, iOS, and desktop. */
 expect object PlatformRust {
     fun mdnsDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost>
+    fun vncDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost>
     fun mdnsAdvertise(hostId: String, name: String, port: Int, platform: String)
     fun mdnsStopAdvertising()
 
@@ -25,10 +26,15 @@ expect object PlatformRust {
     fun vncListDisplays(): List<RustVncDisplay>
     fun vncSelectDisplay(index: Int)
     fun vncRequestFrame()
-    fun vncPoll(onClipboard: (String) -> Unit): VideoFrame?
+    fun vncPoll(
+        onClipboard: (String) -> Unit,
+        onClipboardImage: (ByteArray) -> Unit = {},
+    ): VideoFrame?
+    fun vncCursorRgba(): com.luminaflex.engine.platform.RustVncCursor?
     fun vncSendPointer(x: Int, y: Int, buttonMask: Int)
     fun vncSendKey(keySym: Int, pressed: Boolean)
     fun vncSendClipboard(text: String)
+    fun vncSendClipboardImage(data: ByteArray, mimeType: String? = null)
 
     fun vncFileChannelOpen(hostAddr: String, certPath: String)
     fun vncFileChannelClose()
@@ -56,6 +62,7 @@ expect object PlatformRust {
     fun rdpRequestFrame()
     fun rdpPoll(): VideoFrame?
     fun rdpSendPointer(x: Int, y: Int, buttonMask: Int)
+    fun rdpSendWheel(x: Int, y: Int, deltaX: Int, deltaY: Int)
     fun rdpSendKey(keyCode: Int, pressed: Boolean)
     fun rdpListDisplays(): List<RustRdpDisplay>
     fun rdpSelectDisplay(index: Int)
@@ -65,4 +72,10 @@ expect object PlatformRust {
     fun rdpPollClipboardText(): String?
     fun rdpPollClipboardImage(): ByteArray?
     fun rdpPollAudioPcm(): List<ByteArray>
+
+    fun rdpShareListDirectory(path: String): RustSftpListing
+    fun rdpShareReadBytes(remotePath: String, maxBytes: Long = 10L * 1024L * 1024L): ByteArray
+    fun rdpShareWriteBytes(data: ByteArray, remotePath: String): Long
+    fun rdpShareUploadLocal(localPath: String, remotePath: String): Long
+    fun rdpShareDownload(remotePath: String, localPath: String): Long
 }

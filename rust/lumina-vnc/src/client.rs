@@ -11,6 +11,9 @@ use crate::encodings::{
     ENCODING_COPY_RECT, ENCODING_HEXTILE, ENCODING_RAW, ENCODING_RRE, ENCODING_TIGHT, ENCODING_ZRLE,
     PSEUDO_CURSOR, PSEUDO_DESKTOP_SIZE, PSEUDO_EXTENDED_DESKTOP_SIZE,
 };
+use crate::extended_clipboard::{
+    self, encode_image_provide, encode_text_provide, ExtendedClipboardData,
+};
 use crate::protocol::{
     decode_cut_text, encode_client_cut_text, parse_server_init, parse_vnc_endpoint,
     write_u16_be, write_u32_be, PixelFormat, RFB_VERSION, SECURITY_NONE, SECURITY_VNC_AUTH,
@@ -35,6 +38,15 @@ pub struct VncDisplay {
     pub primary: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct CursorState {
+    pub width: u16,
+    pub height: u16,
+    pub hotspot_x: u16,
+    pub hotspot_y: u16,
+    pub rgba: Vec<u8>,
+}
+
 pub struct VncClient {
     stream: VncTransport,
     tls_host: String,
@@ -46,6 +58,8 @@ pub struct VncClient {
     viewport_y: u16,
     viewport_w: u16,
     viewport_h: u16,
+    cursor: Option<CursorState>,
+    extended_clipboard_enabled: bool,
 }
 
 enum VncTransport {
@@ -119,6 +133,8 @@ impl VncClient {
             viewport_y: 0,
             viewport_w: 0,
             viewport_h: 0,
+            cursor: None,
+            extended_clipboard_enabled: false,
         };
         let password = options
             .password
@@ -163,8 +179,27 @@ impl VncClient {
     }
 
     pub fn send_client_cut_text(&mut self, text: &str) -> Result<()> {
+        if self.extended_clipboard_enabled {
+            let message = encode_text_provide(text);
+            self.stream
+                .write_all(&message)
+                .map_err(|error| LuminaError::Transport(error.to_string()))
+        } else {
+            self.stream
+                .write_all(&encode_client_cut_text(text))
+                .map_err(|error| LuminaError::Transport(error.to_string()))
+        }
+    }
+
+    pub fn send_client_clipboard_image(&mut self, bytes: &[u8], mime: Option<&str>) -> Result<()> {
+        if !self.extended_clipboard_enabled {
+            return Err(LuminaError::Other(
+                "VNC image clipboard requires Extended Clipboard (no SSH tunnel)".into(),
+            ));
+        }
+        let message = encode_image_provide(bytes, mime)?;
         self.stream
-            .write_all(&encode_client_cut_text(text))
+            .write_all(&message)
             .map_err(|error| LuminaError::Transport(error.to_string()))
     }
 
@@ -208,7 +243,7 @@ impl VncClient {
     pub fn read_server_message(
         &mut self,
         on_frame: &mut dyn FnMut(&[u8], u16, u16),
-        on_clipboard: &mut dyn FnMut(&str),
+        on_clipboard: &mut dyn FnMut(ExtendedClipboardData),
     ) -> Result<()> {
         let mut header = [0u8; 1];
         self.read_fully(&mut header)?;
@@ -217,13 +252,17 @@ impl VncClient {
             1 => self.skip_color_map_entries()?,
             2 => {}
             3 => {
-                if let Some(text) = self.read_server_cut_text()? {
-                    on_clipboard(&text);
+                if let Some(data) = self.read_server_cut_text()? {
+                    on_clipboard(data);
                 }
             }
             other => return Err(LuminaError::Other(format!("unknown RFB message {other}"))),
         }
         Ok(())
+    }
+
+    pub fn cursor_state(&self) -> Option<&CursorState> {
+        self.cursor.as_ref()
     }
 
     pub fn copy_framebuffer_rgba(&self) -> Vec<u8> {
@@ -290,6 +329,10 @@ impl VncClient {
         }];
         self.set_pixel_format(PixelFormat::RGBA_32)?;
         self.set_encodings(CLIENT_ENCODINGS)?;
+        self.extended_clipboard_enabled = true;
+        self.stream
+            .write_all(&extended_clipboard::client_capabilities_message())
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
         Ok(())
     }
 
@@ -514,10 +557,7 @@ impl VncClient {
                 self.decode_extended_desktop_size(w, h)?;
             }
             PSEUDO_CURSOR => {
-                let bpp = self.framebuffer.bpp();
-                let bytes = w as usize * h as usize * bpp + ((w as usize + 7) / 8) * h as usize;
-                let mut skip = vec![0u8; bytes];
-                self.read_fully(&mut skip)?;
+                self.decode_cursor(x, y, w, h)?;
             }
             other => {
                 return Err(LuminaError::Other(format!(
@@ -590,16 +630,25 @@ impl VncClient {
         Ok(())
     }
 
-    fn read_server_cut_text(&mut self) -> Result<Option<String>> {
+    fn read_server_cut_text(&mut self) -> Result<Option<ExtendedClipboardData>> {
         let mut header = [0u8; 7];
         self.read_fully(&mut header)?;
-        let length = crate::protocol::read_u32_be(&header, 3) as usize;
+        let length = i32::from_be_bytes(header[3..7].try_into().expect("length"));
         if length == 0 {
             return Ok(None);
         }
-        let mut bytes = vec![0u8; length];
+        if length > 0 {
+            let mut bytes = vec![0u8; length as usize];
+            self.read_fully(&mut bytes)?;
+            return Ok(Some(ExtendedClipboardData {
+                text: Some(decode_cut_text(&bytes)),
+                image_png: None,
+            }));
+        }
+        let size = length.unsigned_abs() as usize;
+        let mut bytes = vec![0u8; size];
         self.read_fully(&mut bytes)?;
-        Ok(Some(decode_cut_text(&bytes)))
+        extended_clipboard::parse_server_cut_text(length, &bytes)
     }
 
     fn read_hextile_data(
@@ -662,6 +711,43 @@ impl VncClient {
             }
             ty += th;
         }
+        Ok(())
+    }
+
+    fn decode_cursor(&mut self, hotspot_x: u16, hotspot_y: u16, w: u16, h: u16) -> Result<()> {
+        if w == 0 || h == 0 {
+            self.cursor = None;
+            return Ok(());
+        }
+        let bpp = self.framebuffer.bpp();
+        let pixel_bytes = w as usize * h as usize * bpp;
+        let mask_stride = (w as usize + 7) / 8;
+        let mask_bytes = mask_stride * h as usize;
+        let mut pixels = vec![0u8; pixel_bytes];
+        self.read_fully(&mut pixels)?;
+        let mut mask = vec![0u8; mask_bytes];
+        self.read_fully(&mut mask)?;
+        let format = &self.framebuffer.pixel_format;
+        let mut rgba = vec![0u8; w as usize * h as usize * 4];
+        for row in 0..h as usize {
+            for col in 0..w as usize {
+                let mask_bit = (mask[row * mask_stride + col / 8] >> (col % 8)) & 1;
+                let offset = row * w as usize * bpp + col * bpp;
+                let rgb = read_pixel(&pixels, offset, format);
+                let out = (row * w as usize + col) * 4;
+                rgba[out] = rgb[0];
+                rgba[out + 1] = rgb[1];
+                rgba[out + 2] = rgb[2];
+                rgba[out + 3] = if mask_bit != 0 { 255 } else { 0 };
+            }
+        }
+        self.cursor = Some(CursorState {
+            width: w,
+            height: h,
+            hotspot_x,
+            hotspot_y,
+            rgba,
+        });
         Ok(())
     }
 

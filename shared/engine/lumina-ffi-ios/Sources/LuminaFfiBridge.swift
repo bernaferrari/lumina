@@ -620,6 +620,29 @@ import Foundation
         }
     }
 
+    @objc public func vncDiscoverHostsWithTimeoutMs(
+        _ timeoutMs: UInt64,
+        error: NSErrorPointer
+    ) -> [NSDictionary]? {
+        do {
+            return try LuminaFfi.vncDiscoverHosts(timeoutMs: timeoutMs).map { host in
+                [
+                    "id": host.id,
+                    "name": host.name,
+                    "address": host.address,
+                    "port": host.port,
+                    "platform": host.platform,
+                ] as NSDictionary
+            }
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
     @objc public func mdnsAdvertiseWithHostId(
         _ hostId: String,
         name: String,
@@ -865,6 +888,29 @@ import Foundation
                 "timestampUs": frame.timestampUs,
                 "data": frame.data,
                 "stride": frame.stride,
+            ] as NSDictionary
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func vncCursorRgbaAndReturnError(
+        _ error: NSErrorPointer
+    ) -> NSDictionary? {
+        do {
+            guard let cursor = try LuminaFfi.vncCursorRgba() else {
+                return nil
+            }
+            return [
+                "width": cursor.width,
+                "height": cursor.height,
+                "hotspotX": cursor.hotspotX,
+                "hotspotY": cursor.hotspotY,
+                "rgba": cursor.rgba,
             ] as NSDictionary
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
@@ -1173,6 +1219,113 @@ import Foundation
     @objc public func rdpPollAudioPcmAndReturnError(_ error: NSErrorPointer) -> NSArray? {
         do {
             return try LuminaFfi.rdpPollAudioPcm() as NSArray
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func rdpSendWheelWithX(
+        _ x: UInt16,
+        y: UInt16,
+        deltaX: Int32,
+        deltaY: Int32,
+        error: NSErrorPointer
+    ) -> Bool {
+        do {
+            try LuminaFfi.rdpSendWheel(x: x, y: y, deltaX: deltaX, deltaY: deltaY)
+            return true
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func rdpShareListDirectoryWithPath(_ path: String, error: NSErrorPointer) -> NSDictionary? {
+        do {
+            let listing = try LuminaFfi.rdpShareListDirectory(path: path)
+            return [
+                "currentPath": listing.currentPath,
+                "parentPath": listing.parentPath as Any,
+                "entries": listing.entries.map { entry in
+                    [
+                        "name": entry.name,
+                        "path": entry.path,
+                        "isDirectory": entry.isDir,
+                        "sizeBytes": entry.sizeBytes,
+                    ] as NSDictionary
+                },
+            ] as NSDictionary
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func rdpShareReadBytesWithRemotePath(
+        _ remotePath: String,
+        maxBytes: UInt64,
+        error: NSErrorPointer
+    ) -> Data? {
+        do {
+            return Data(try LuminaFfi.rdpShareReadBytes(remotePath: remotePath, maxBytes: maxBytes))
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func rdpShareWriteBytesWithData(
+        _ data: Data,
+        remotePath: String,
+        error: NSErrorPointer
+    ) -> NSNumber? {
+        do {
+            return NSNumber(value: try LuminaFfi.rdpShareWriteBytes(data: Array(data), remotePath: remotePath))
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func rdpShareUploadLocalWithLocalPath(
+        _ localPath: String,
+        remotePath: String,
+        error: NSErrorPointer
+    ) -> NSNumber? {
+        do {
+            return NSNumber(value: try LuminaFfi.rdpShareUploadLocal(localPath: localPath, remotePath: remotePath))
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func rdpShareDownloadWithRemotePath(
+        _ remotePath: String,
+        localPath: String,
+        error: NSErrorPointer
+    ) -> NSNumber? {
+        do {
+            return NSNumber(value: try LuminaFfi.rdpShareDownload(remotePath: remotePath, localPath: localPath))
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
             return nil
