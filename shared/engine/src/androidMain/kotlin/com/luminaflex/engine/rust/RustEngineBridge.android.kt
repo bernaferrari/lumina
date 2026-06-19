@@ -51,14 +51,16 @@ actual class RustEngineBridge actual constructor() {
     }
 
     actual fun startControlPump(
-        clipboardCallback: (String) -> Unit,
+        clipboardTextCallback: (String) -> Unit,
+        clipboardImageCallback: (String, ByteArray) -> Unit,
         fileProgressCallback: (String, Long, Long) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
     ) {
         UniffiBridgeCore.startControlPump(
-            clipboardCallback,
+            clipboardTextCallback,
+            clipboardImageCallback,
             fileProgressCallback,
             collabCursorCallback,
             collabParticipantCallback,
@@ -133,6 +135,10 @@ actual class RustEngineBridge actual constructor() {
 
     actual fun sendClipboard(text: String) {
         UniffiBridgeCore.sendClipboard(text)
+    }
+
+    actual fun sendClipboardPayload(text: String?, mimeType: String?, imageData: ByteArray?) {
+        UniffiBridgeCore.sendClipboardPayload(text, mimeType, imageData)
     }
 
     actual fun setIncomingDirectory(path: String) {
@@ -230,13 +236,15 @@ actual class RustEngineBridge actual constructor() {
     }
 
     actual fun startWebrtcControlPump(
-        clipboardCallback: (String) -> Unit,
+        clipboardTextCallback: (String) -> Unit,
+        clipboardImageCallback: (String, ByteArray) -> Unit,
         fileProgressCallback: (String, Long, Long) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
     ) = RustEngineBridgeWebRtc.startControlPump(
-        clipboardCallback,
+        clipboardTextCallback,
+        clipboardImageCallback,
         fileProgressCallback,
         collabCursorCallback,
         collabParticipantCallback,

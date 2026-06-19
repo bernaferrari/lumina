@@ -286,6 +286,7 @@ pub trait MetricsCallback: Send + Sync {
 #[uniffi::export(callback_interface)]
 pub trait ClipboardCallback: Send + Sync {
     fn on_clipboard(&self, text: String);
+    fn on_clipboard_image(&self, mime_type: String, data: Vec<u8>);
 }
 
 #[uniffi::export(callback_interface)]
@@ -661,6 +662,67 @@ pub fn send_stream_config(
 #[uniffi::export]
 pub fn send_clipboard(text: String) -> Result<(), LuminaFfiError> {
     dispatch_control_message(ControlMessage::clipboard(text))
+}
+
+#[uniffi::export]
+pub fn send_clipboard_payload(
+    text: Option<String>,
+    mime_type: Option<String>,
+    image_data: Option<Vec<u8>>,
+) -> Result<(), LuminaFfiError> {
+    let payload = build_clipboard_payload(text, mime_type, image_data)?;
+    dispatch_control_message(ControlMessage::clipboard_payload(&payload))
+}
+
+fn build_clipboard_payload(
+    text: Option<String>,
+    mime_type: Option<String>,
+    image_data: Option<Vec<u8>>,
+) -> Result<lumina_core::control::ClipboardPayload, LuminaFfiError> {
+    use lumina_core::control::ClipboardPayload;
+
+    let trimmed_text = text.unwrap_or_default().trim().to_owned();
+    let image_bytes = image_data.filter(|bytes| !bytes.is_empty());
+    let mime = mime_type.filter(|value| !value.is_empty());
+
+    if let Some(bytes) = image_bytes.as_deref() {
+        if let Some(payload) = ClipboardPayload::image(mime.unwrap_or_else(|| "image/png".into()), bytes) {
+            if trimmed_text.is_empty() {
+                return Ok(payload);
+            }
+            return Ok(ClipboardPayload {
+                text: trimmed_text,
+                mime_type: payload.mime_type,
+                image_base64: payload.image_base64,
+            });
+        }
+        return Err(LuminaFfiError::Transport);
+    }
+
+    if trimmed_text.is_empty() {
+        return Err(LuminaFfiError::Transport);
+    }
+
+    Ok(ClipboardPayload::text_only(trimmed_text))
+}
+
+pub(crate) fn dispatch_clipboard_payload(
+    callback: &Arc<dyn ClipboardCallback>,
+    payload: lumina_core::control::ClipboardPayload,
+) {
+    if let Some(bytes) = payload.image_bytes() {
+        if !bytes.is_empty() {
+            callback.on_clipboard_image(
+                payload
+                    .mime_type
+                    .unwrap_or_else(|| "image/png".into()),
+                bytes,
+            );
+        }
+    }
+    if !payload.text.is_empty() {
+        callback.on_clipboard(payload.text);
+    }
 }
 
 #[uniffi::export]
@@ -1102,10 +1164,10 @@ pub fn start_control_pump(
 
                 match message.kind {
                     MSG_CLIPBOARD => {
-                        if let (Some(callback), Ok(text)) =
-                            (clipboard.clone(), message.clipboard_text())
+                        if let (Some(callback), Ok(payload)) =
+                            (clipboard.clone(), message.parse_clipboard())
                         {
-                            callback.on_clipboard(text);
+                            dispatch_clipboard_payload(&callback, payload);
                         }
                     }
                     MSG_FILE_START => {

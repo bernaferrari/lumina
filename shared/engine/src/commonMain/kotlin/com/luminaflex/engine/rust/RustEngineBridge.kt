@@ -28,7 +28,8 @@ expect class RustEngineBridge() {
     fun startFramePump(callback: (RustVideoFrame) -> Unit)
     fun startMetricsPump(callback: (RustStreamMetrics) -> Unit)
     fun startControlPump(
-        clipboardCallback: (String) -> Unit,
+        clipboardTextCallback: (String) -> Unit,
+        clipboardImageCallback: (String, ByteArray) -> Unit,
         fileProgressCallback: (String, Long, Long) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
@@ -52,6 +53,7 @@ expect class RustEngineBridge() {
         colorSpace: String,
     )
     fun sendClipboard(text: String)
+    fun sendClipboardPayload(text: String?, mimeType: String?, imageData: ByteArray?)
     fun setIncomingDirectory(path: String)
     fun startFileTransfer(path: String, direction: String): String
     fun startFileTransferTo(path: String, direction: String, remotePath: String?): String
@@ -88,7 +90,8 @@ expect class RustEngineBridge() {
         metricsCallback: (RustStreamMetrics) -> Unit,
     )
     fun startWebrtcControlPump(
-        clipboardCallback: (String) -> Unit,
+        clipboardTextCallback: (String) -> Unit,
+        clipboardImageCallback: (String, ByteArray) -> Unit,
         fileProgressCallback: (String, Long, Long) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,

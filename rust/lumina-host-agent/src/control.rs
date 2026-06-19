@@ -15,6 +15,10 @@ use lumina_core::file_transfer::{
     finish_transfer, register_incoming_transfer_to, write_incoming_chunk,
 };
 use crate::audio_playback;
+use crate::clipboard_sync::{
+    hash_bytes, read_host_clipboard_image, read_host_clipboard_text, set_host_clipboard,
+    ClipboardSyncState,
+};
 use crate::curtain;
 use crate::file_ops;
 use crate::input_injection;
@@ -29,11 +33,6 @@ use lumina_transport::quic::ControlStream;
 use tokio::sync::broadcast;
 use tokio::time;
 use tracing::{info, warn};
-
-struct ClipboardSyncState {
-    last_host_text: Option<String>,
-    last_viewer_text: Option<String>,
-}
 
 pub async fn run_control_loop(
     mut stream: ControlStream,
@@ -52,6 +51,8 @@ pub async fn run_control_loop(
     let mut clipboard = ClipboardSyncState {
         last_host_text: None,
         last_viewer_text: None,
+        last_host_image_hash: None,
+        last_viewer_image_hash: None,
     };
     let mut clipboard_poll = time::interval(Duration::from_secs(1));
     clipboard_poll.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
@@ -101,7 +102,7 @@ pub async fn run_control_loop(
                 }
             }
             _ = clipboard_poll.tick() => {
-                if let Some(text) = read_host_clipboard() {
+                if let Some(text) = read_host_clipboard_text() {
                     let already_synced = clipboard.last_host_text.as_deref() == Some(text.as_str())
                         || clipboard.last_viewer_text.as_deref() == Some(text.as_str());
                     if !already_synced {
@@ -114,6 +115,26 @@ pub async fn run_control_loop(
                             warn!("failed to push host clipboard to viewer: {error}");
                         } else {
                             info!("clipboard synced to viewer ({length} chars)");
+                        }
+                    }
+                } else if let Some(image_payload) = read_host_clipboard_image() {
+                    let image_hash = image_payload
+                        .image_bytes()
+                        .as_deref()
+                        .map(hash_bytes);
+                    let already_synced = image_hash.is_some()
+                        && (clipboard.last_host_image_hash == image_hash
+                            || clipboard.last_viewer_image_hash == image_hash);
+                    if !already_synced {
+                        let byte_count = image_payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
+                        clipboard.last_host_image_hash = image_hash;
+                        if let Err(error) = stream
+                            .send_message(&ControlMessage::clipboard_payload(&image_payload))
+                            .await
+                        {
+                            warn!("failed to push host clipboard image to viewer: {error}");
+                        } else {
+                            info!("clipboard image synced to viewer ({byte_count} bytes)");
                         }
                     }
                 }
@@ -138,12 +159,21 @@ async fn handle_control_message(
                     .send_message(&ControlMessage::display_list(&displays))
                     .await?;
             }
-            MSG_CLIPBOARD => match message.clipboard_text() {
-                Ok(text) => {
-                    clipboard.last_viewer_text = Some(text.clone());
-                    clipboard.last_host_text = Some(text.clone());
-                    set_host_clipboard(&text);
-                    info!("clipboard updated from viewer ({} chars)", text.len());
+            MSG_CLIPBOARD => match message.parse_clipboard() {
+                Ok(payload) => {
+                    if !payload.text.is_empty() {
+                        clipboard.last_viewer_text = Some(payload.text.clone());
+                        clipboard.last_host_text = Some(payload.text.clone());
+                        info!("clipboard updated from viewer ({} chars)", payload.text.len());
+                    }
+                    if payload.has_image() {
+                        let image_hash = payload.image_bytes().as_deref().map(hash_bytes);
+                        clipboard.last_viewer_image_hash = image_hash;
+                        clipboard.last_host_image_hash = image_hash;
+                        let byte_count = payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
+                        info!("clipboard image updated from viewer ({byte_count} bytes)");
+                    }
+                    set_host_clipboard(&payload);
                 }
                 Err(error) => warn!("invalid clipboard payload: {error}"),
             },
@@ -322,23 +352,3 @@ async fn handle_control_message(
     Ok(())
 }
 
-pub(crate) fn read_host_clipboard() -> Option<String> {
-    match arboard::Clipboard::new() {
-        Ok(mut clipboard) => clipboard.get_text().ok().map(|text| text.trim().to_owned()).filter(|text| !text.is_empty()),
-        Err(error) => {
-            warn!("clipboard unavailable: {error}");
-            None
-        }
-    }
-}
-
-pub(crate) fn set_host_clipboard(text: &str) {
-    match arboard::Clipboard::new() {
-        Ok(mut clipboard) => {
-            if let Err(error) = clipboard.set_text(text.to_owned()) {
-                warn!("failed to set host clipboard: {error}");
-            }
-        }
-        Err(error) => warn!("clipboard unavailable: {error}"),
-    }
-}

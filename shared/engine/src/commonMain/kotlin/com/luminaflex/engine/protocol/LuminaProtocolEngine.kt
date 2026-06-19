@@ -30,7 +30,7 @@ class LuminaProtocolEngine(
     private val _metrics = MutableStateFlow(StreamMetrics())
     private val _videoFrames = MutableSharedFlow<VideoFrame>(extraBufferCapacity = 2)
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
-    private val _clipboard = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val _clipboard = MutableSharedFlow<ClipboardPayload>(extraBufferCapacity = 4)
     private val _fileProgress = MutableSharedFlow<FileTransferProgress>(extraBufferCapacity = 4)
     private val _collabCursors = MutableSharedFlow<CollaboratorCursor>(extraBufferCapacity = 16)
     private val _collabParticipants = MutableSharedFlow<CollaboratorParticipant>(extraBufferCapacity = 8)
@@ -39,7 +39,7 @@ class LuminaProtocolEngine(
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
     override fun observeMetrics(): Flow<StreamMetrics> = _metrics.asStateFlow()
     override fun observeDisplays(): Flow<List<RemoteDisplay>> = _displays.asStateFlow()
-    override fun observeClipboard(): Flow<String> = _clipboard.asSharedFlow()
+    override fun observeClipboard(): Flow<ClipboardPayload> = _clipboard.asSharedFlow()
     override fun observeFileTransferProgress(): Flow<FileTransferProgress> = _fileProgress.asSharedFlow()
     override fun observeCollaboratorCursors(): Flow<CollaboratorCursor> = _collabCursors.asSharedFlow()
     override fun observeCollaboratorParticipants(): Flow<CollaboratorParticipant> =
@@ -61,7 +61,10 @@ class LuminaProtocolEngine(
         isConnected = true
 
         bridge.startControlPump(
-            clipboardCallback = { text -> _clipboard.tryEmit(text) },
+            clipboardTextCallback = { text -> _clipboard.tryEmit(ClipboardPayload(text = text)) },
+            clipboardImageCallback = { mimeType, data ->
+                _clipboard.tryEmit(ClipboardPayload(imageBytes = data, imageMimeType = mimeType))
+            },
             fileProgressCallback = { id, transferred, total ->
                 _fileProgress.tryEmit(
                     FileTransferProgress(
@@ -173,7 +176,11 @@ class LuminaProtocolEngine(
     }
 
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
-        bridge.sendClipboard(data.text ?: "")
+        bridge.sendClipboardPayload(
+            text = data.text,
+            mimeType = data.imageMimeType,
+            imageData = data.imageBytes,
+        )
     }
 
     override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =

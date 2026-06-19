@@ -221,9 +221,9 @@ async fn run_webrtc_host_control_loop(connection: Arc<WebRtcConnection>) {
                 }
             }
             MSG_CLIPBOARD => {
-                if let Ok(text) = message.clipboard_text() {
+                if let Ok(payload) = message.parse_clipboard() {
                     if let Some(callback) = WEBRTC.lock().clipboard_callback.clone() {
-                        callback.on_clipboard(text);
+                        crate::dispatch_clipboard_payload(&callback, payload);
                     }
                 }
             }
@@ -512,10 +512,10 @@ pub fn webrtc_start_control_pump(
 
                 match message.kind {
                     MSG_CLIPBOARD => {
-                        if let (Some(callback), Ok(text)) =
-                            (clipboard, message.clipboard_text())
+                        if let (Some(callback), Ok(payload)) =
+                            (clipboard, message.parse_clipboard())
                         {
-                            callback.on_clipboard(text);
+                            crate::dispatch_clipboard_payload(&callback, payload);
                         }
                     }
                     MSG_DISPLAY_LIST => {

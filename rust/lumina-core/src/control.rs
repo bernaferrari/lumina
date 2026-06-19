@@ -35,7 +35,48 @@ pub struct DisplayInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ClipboardPayload {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_base64: Option<String>,
+}
+
+impl ClipboardPayload {
+    pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+
+    pub fn text_only(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            mime_type: None,
+            image_base64: None,
+        }
+    }
+
+    pub fn image(mime_type: impl Into<String>, bytes: &[u8]) -> Option<Self> {
+        if bytes.is_empty() || bytes.len() > Self::MAX_IMAGE_BYTES {
+            return None;
+        }
+        Some(Self {
+            text: String::new(),
+            mime_type: Some(mime_type.into()),
+            image_base64: Some(
+                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes),
+            ),
+        })
+    }
+
+    pub fn image_bytes(&self) -> Option<Vec<u8>> {
+        let encoded = self.image_base64.as_ref()?;
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).ok()
+    }
+
+    pub fn has_image(&self) -> bool {
+        self.image_base64
+            .as_ref()
+            .is_some_and(|value| !value.is_empty())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -114,11 +155,13 @@ pub struct ControlMessage {
 
 impl ControlMessage {
     pub fn clipboard(text: impl Into<String>) -> Self {
-        let payload = serde_json::to_vec(&ClipboardPayload { text: text.into() })
-            .unwrap_or_default();
+        Self::clipboard_payload(&ClipboardPayload::text_only(text))
+    }
+
+    pub fn clipboard_payload(payload: &ClipboardPayload) -> Self {
         Self {
             kind: MSG_CLIPBOARD,
-            payload,
+            payload: serde_json::to_vec(payload).unwrap_or_default(),
         }
     }
 
@@ -293,10 +336,13 @@ impl ControlMessage {
         })
     }
 
+    pub fn parse_clipboard(&self) -> Result<ClipboardPayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
     pub fn clipboard_text(&self) -> Result<String> {
-        let payload: ClipboardPayload = serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(payload.text)
+        Ok(self.parse_clipboard()?.text)
     }
 
     pub fn parse_display_list(&self) -> Result<Vec<DisplayInfo>> {
@@ -409,6 +455,16 @@ mod tests {
         let decoded = ControlMessage::decode(&encoded).expect("decode");
         assert_eq!(decoded.kind, MSG_CLIPBOARD);
         assert_eq!(decoded.clipboard_text().expect("text"), "hello lumina");
+    }
+
+    #[test]
+    fn round_trips_clipboard_image_payload() {
+        let payload = ClipboardPayload::image("image/png", b"\x89PNG\r\n\x1a\n").expect("image");
+        let original = ControlMessage::clipboard_payload(&payload);
+        let decoded = ControlMessage::decode(&original.encode()).expect("decode");
+        let parsed = decoded.parse_clipboard().expect("clipboard");
+        assert_eq!(parsed.mime_type.as_deref(), Some("image/png"));
+        assert_eq!(parsed.image_bytes().expect("bytes"), b"\x89PNG\r\n\x1a\n");
     }
 
     #[test]

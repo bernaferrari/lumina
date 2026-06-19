@@ -1,9 +1,33 @@
 package com.luminaflex.ui.platform
 
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.usePinned
+import platform.Foundation.NSData
+import platform.UIKit.UIImage
 import platform.UIKit.UIPasteboard
+import platform.posix.memcpy
 
+@OptIn(ExperimentalForeignApi::class)
 actual fun readClipboardText(): String? = UIPasteboard.generalPasteboard.string
 
 actual fun writeClipboardText(text: String) {
     UIPasteboard.generalPasteboard.string = text
+}
+
+@OptIn(ExperimentalForeignApi::class)
+actual fun writeClipboardContent(content: ClipboardContent) {
+    when (content) {
+        is ClipboardContent.Text -> writeClipboardText(content.value)
+        is ClipboardContent.Image -> {
+            val pasteboard = UIPasteboard.generalPasteboard
+            content.bytes.usePinned { pinned ->
+                val data = NSData.create(bytes = pinned.addressOf(0), length = content.bytes.size.toULong())
+                val image = UIImage.imageWithData(data)
+                if (image != null) {
+                    pasteboard.image = image
+                }
+            }
+        }
+    }
 }

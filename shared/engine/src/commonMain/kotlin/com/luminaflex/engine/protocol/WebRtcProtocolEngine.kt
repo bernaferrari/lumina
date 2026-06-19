@@ -35,7 +35,7 @@ class WebRtcProtocolEngine(
     override fun observeVideoFrames(): Flow<VideoFrame> = streams.videoFrames.asSharedFlow()
     override fun observeMetrics(): Flow<StreamMetrics> = streams.metrics.asStateFlow()
     override fun observeDisplays(): Flow<List<RemoteDisplay>> = _displays.asStateFlow()
-    override fun observeClipboard(): Flow<String> = streams.clipboard.asSharedFlow()
+    override fun observeClipboard(): Flow<ClipboardPayload> = streams.clipboard.asSharedFlow()
     override fun observeFileTransferProgress(): Flow<FileTransferProgress> = _fileProgress.asSharedFlow()
     override fun observeCollaboratorCursors(): Flow<CollaboratorCursor> = _collabCursors.asSharedFlow()
     override fun observeCollaboratorParticipants(): Flow<CollaboratorParticipant> =
@@ -64,7 +64,8 @@ class WebRtcProtocolEngine(
             metricsCallback = streams::emitMetrics,
         )
         bridge.startWebrtcControlPump(
-            clipboardCallback = { text -> streams.clipboard.tryEmit(text) },
+            clipboardTextCallback = { text -> streams.emitClipboardText(text) },
+            clipboardImageCallback = { mimeType, data -> streams.emitClipboardImage(mimeType, data) },
             fileProgressCallback = { id, transferred, total ->
                 _fileProgress.tryEmit(
                     FileTransferProgress(
@@ -156,7 +157,11 @@ class WebRtcProtocolEngine(
     }
 
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
-        bridge.sendClipboard(data.text ?: "")
+        bridge.sendClipboardPayload(
+            text = data.text,
+            mimeType = data.imageMimeType,
+            imageData = data.imageBytes,
+        )
     }
 
     override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =

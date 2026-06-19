@@ -48,7 +48,8 @@ internal object UniffiBridgeCore {
     }
 
     fun startControlPump(
-        clipboardCallback: (String) -> Unit,
+        clipboardTextCallback: (String) -> Unit,
+        clipboardImageCallback: (String, ByteArray) -> Unit,
         fileProgressCallback: (String, Long, Long) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
@@ -57,7 +58,11 @@ internal object UniffiBridgeCore {
         uniffi.lumina_ffi.startControlPump(
             object : ClipboardCallback {
                 override fun onClipboard(text: String) {
-                    clipboardCallback(text)
+                    clipboardTextCallback(text)
+                }
+
+                override fun onClipboardImage(mimeType: String, data: ByteArray) {
+                    clipboardImageCallback(mimeType, data)
                 }
             },
             object : FileTransferCallback {
@@ -129,6 +134,18 @@ internal object UniffiBridgeCore {
     }
 
     fun sendClipboard(text: String) = ffiJvmCall { uniffi.lumina_ffi.sendClipboard(text) }
+
+    fun sendClipboardPayload(
+        text: String?,
+        mimeType: String?,
+        imageData: ByteArray?,
+    ) = ffiJvmCall {
+        uniffi.lumina_ffi.sendClipboardPayload(
+            text = text,
+            mimeType = mimeType,
+            imageData = imageData,
+        )
+    }
 
     fun sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean) =
         ffiJvmCall {
@@ -447,7 +464,8 @@ internal object UniffiBridgeCore {
     }
 
     fun startWebrtcControlPump(
-        clipboardCallback: (String) -> Unit,
+        clipboardTextCallback: (String) -> Unit,
+        clipboardImageCallback: (String, ByteArray) -> Unit,
         fileProgressCallback: (String, Long, Long) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
@@ -456,7 +474,11 @@ internal object UniffiBridgeCore {
         uniffi.lumina_ffi.webrtcStartControlPump(
             object : ClipboardCallback {
                 override fun onClipboard(text: String) {
-                    clipboardCallback(text)
+                    clipboardTextCallback(text)
+                }
+
+                override fun onClipboardImage(mimeType: String, data: ByteArray) {
+                    clipboardImageCallback(mimeType, data)
                 }
             },
             object : FileTransferCallback {

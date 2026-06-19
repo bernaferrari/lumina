@@ -10,7 +10,9 @@ import com.luminaflex.engine.protocol.FileTransferProgress
 import com.luminaflex.engine.protocol.ProtocolEngine
 import com.luminaflex.engine.protocol.VideoFrame
 import com.luminaflex.plugins.SessionPluginCoordinator
+import com.luminaflex.ui.platform.ClipboardContent
 import com.luminaflex.ui.platform.observeLocalClipboardChanges
+import com.luminaflex.ui.platform.writeClipboardContent
 import com.luminaflex.ui.platform.writeClipboardText
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
@@ -18,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+
 internal class SessionEngineObserver(
     private val scope: CoroutineScope,
     private val pluginCoordinator: SessionPluginCoordinator,
@@ -33,6 +36,8 @@ internal class SessionEngineObserver(
     private var clipboardSyncJob: Job? = null
     private var lastLocalClipboardSent: String? = null
     private var lastRemoteClipboardReceived: String? = null
+    private var lastLocalImageHash: Int? = null
+    private var lastRemoteImageHash: Int? = null
     private var suppressLocalClipboardSyncUntil = kotlin.time.Instant.DISTANT_PAST
 
     fun observe(
@@ -78,8 +83,8 @@ internal class SessionEngineObserver(
             }
         }
         scope.launch {
-            protocolEngine.observeClipboard().collectLatest { text ->
-                applyRemoteClipboard(text, showToast = true, onClipboardPreview)
+            protocolEngine.observeClipboard().collectLatest { payload ->
+                applyRemoteClipboard(payload, showToast = true, onClipboardPreview)
             }
         }
         startLocalClipboardSync(protocolEngine)
@@ -120,34 +125,88 @@ internal class SessionEngineObserver(
         clipboardSyncJob = null
         lastLocalClipboardSent = null
         lastRemoteClipboardReceived = null
+        lastLocalImageHash = null
+        lastRemoteImageHash = null
         suppressLocalClipboardSyncUntil = kotlin.time.Instant.DISTANT_PAST
     }
 
     private fun startLocalClipboardSync(protocolEngine: ProtocolEngine) {
         clipboardSyncJob?.cancel()
         clipboardSyncJob = scope.launch {
-            observeLocalClipboardChanges().collectLatest { text ->
+            observeLocalClipboardChanges().collectLatest { content ->
                 if (Clock.System.now() < suppressLocalClipboardSyncUntil) return@collectLatest
-                if (text == lastRemoteClipboardReceived || text == lastLocalClipboardSent) return@collectLatest
-                lastLocalClipboardSent = text
-                protocolEngine.sendClipboard(ClipboardPayload(text = text))
+                when (content) {
+                    is ClipboardContent.Text -> {
+                        val text = content.value.trim()
+                        if (text.isEmpty()) return@collectLatest
+                        if (text == lastRemoteClipboardReceived || text == lastLocalClipboardSent) {
+                            return@collectLatest
+                        }
+                        lastLocalClipboardSent = text
+                        lastLocalImageHash = null
+                        protocolEngine.sendClipboard(ClipboardPayload(text = text))
+                    }
+                    is ClipboardContent.Image -> {
+                        val hash = content.bytes.contentHashCode()
+                        if (hash == lastRemoteImageHash || hash == lastLocalImageHash) {
+                            return@collectLatest
+                        }
+                        lastLocalImageHash = hash
+                        lastLocalClipboardSent = null
+                        protocolEngine.sendClipboard(
+                            ClipboardPayload(
+                                imageBytes = content.bytes,
+                                imageMimeType = content.mimeType,
+                            ),
+                        )
+                    }
+                }
             }
         }
         scope.launch { onClipboardSyncActive(true) }
     }
 
     private suspend fun applyRemoteClipboard(
-        text: String,
+        payload: ClipboardPayload,
         showToast: Boolean,
         onClipboardPreview: suspend (String, Boolean) -> Unit,
     ) {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        lastRemoteClipboardReceived = trimmed
-        lastLocalClipboardSent = trimmed
         suppressLocalClipboardSyncUntil = Clock.System.now() + 2.seconds
-        writeClipboardText(trimmed)
-        onClipboardPreview(trimmed.take(80), showToast)
+
+        payload.text?.trim()?.takeIf { it.isNotEmpty() }?.let { trimmed ->
+            lastRemoteClipboardReceived = trimmed
+            lastLocalClipboardSent = trimmed
+            lastRemoteImageHash = null
+            lastLocalImageHash = null
+            writeClipboardText(trimmed)
+            onClipboardPreview(trimmed.take(80), showToast)
+            return
+        }
+
+        val imageBytes = payload.imageBytes ?: return
+        if (imageBytes.isEmpty()) return
+
+        val hash = imageBytes.contentHashCode()
+        lastRemoteImageHash = hash
+        lastLocalImageHash = hash
+        lastRemoteClipboardReceived = null
+        lastLocalClipboardSent = null
+
+        val mimeType = payload.imageMimeType ?: "image/png"
+        val extension = when {
+            mimeType.contains("png") -> "png"
+            mimeType.contains("gif") -> "gif"
+            mimeType.contains("webp") -> "webp"
+            else -> "jpg"
+        }
+        writeClipboardContent(
+            ClipboardContent.Image(
+                bytes = imageBytes,
+                fileName = "clipboard.$extension",
+                mimeType = mimeType,
+            ),
+        )
+        onClipboardPreview("Image copied from remote", showToast)
     }
 
     private suspend fun maybeTuneStreamQuality(

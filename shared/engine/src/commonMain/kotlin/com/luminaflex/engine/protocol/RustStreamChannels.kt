@@ -10,8 +10,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 internal class RustStreamChannels(
     val videoFrames: MutableSharedFlow<VideoFrame> = MutableSharedFlow(extraBufferCapacity = 2),
     val metrics: MutableStateFlow<StreamMetrics> = MutableStateFlow(StreamMetrics()),
-    val clipboard: MutableSharedFlow<String> = MutableSharedFlow(extraBufferCapacity = 4),
+    val clipboard: MutableSharedFlow<ClipboardPayload> = MutableSharedFlow(extraBufferCapacity = 4),
 ) {
+    fun emitClipboardText(text: String) {
+        clipboard.tryEmit(ClipboardPayload(text = text))
+    }
+
+    fun emitClipboardImage(mimeType: String, data: ByteArray) {
+        clipboard.tryEmit(
+            ClipboardPayload(
+                imageBytes = data,
+                imageMimeType = mimeType,
+            ),
+        )
+    }
     fun emitFrame(frame: RustVideoFrame) {
         videoFrames.tryEmit(
             VideoFrame(

@@ -28,8 +28,8 @@ interface ProtocolEngine {
     /** Remote host displays (populated after connect). */
     fun observeDisplays(): Flow<List<RemoteDisplay>> = emptyFlow()
 
-    /** Clipboard text received from the remote host. */
-    fun observeClipboard(): Flow<String> = emptyFlow()
+    /** Clipboard content received from the remote host (text and/or image). */
+    fun observeClipboard(): Flow<ClipboardPayload> = emptyFlow()
 
     /** File transfer progress events. */
     fun observeFileTransferProgress(): Flow<FileTransferProgress> = emptyFlow()
@@ -142,8 +142,28 @@ enum class TouchAction { DOWN, MOVE, UP, CANCEL }
 data class ClipboardPayload(
     val text: String? = null,
     val files: List<String> = emptyList(),
-    val imagePng: ByteArray? = null,
-)
+    val imageBytes: ByteArray? = null,
+    val imageMimeType: String? = null,
+) {
+    val hasImage: Boolean get() = !imageBytes.isNullOrEmpty()
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ClipboardPayload) return false
+        return text == other.text &&
+            files == other.files &&
+            imageBytes.contentEquals(other.imageBytes) &&
+            imageMimeType == other.imageMimeType
+    }
+
+    override fun hashCode(): Int {
+        var result = text?.hashCode() ?: 0
+        result = 31 * result + files.hashCode()
+        result = 31 * result + (imageBytes?.contentHashCode() ?: 0)
+        result = 31 * result + (imageMimeType?.hashCode() ?: 0)
+        return result
+    }
+}
 
 data class FileTransferRequest(
     val path: String,
