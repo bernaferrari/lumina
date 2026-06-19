@@ -12,7 +12,11 @@ use ironrdp::cliprdr::pdu::{
 };
 use ironrdp::cliprdr::CliprdrClient;
 
-use ironrdp::rdpdr::{NoopRdpdrBackend, Rdpdr};
+use std::path::PathBuf;
+
+use ironrdp::rdpdr::Rdpdr;
+
+use crate::rdpdr_backend::LuminaRdpdrBackend;
 use ironrdp::rdpsnd::client::RdpsndClientHandler;
 use ironrdp::rdpsnd::pdu::{AudioFormat, PitchPdu, VolumePdu, WaveFormat};
 use ironrdp::rdpsnd::client::Rdpsnd;
@@ -20,14 +24,18 @@ use ironrdp_core::impl_as_any;
 use tracing::debug;
 
 const CF_UNICODETEXT: u32 = 13;
+const CF_DIB: u32 = 8;
 
 #[derive(Debug, Default, Clone)]
 pub struct RdpClipboardState {
     pub local_text: Option<String>,
+    pub local_image_dib: Option<Vec<u8>>,
     pub remote_text: Option<String>,
+    pub remote_image_png: Option<Vec<u8>>,
     pub pending_submit: Option<OwnedFormatDataResponse>,
     pub pending_paste_format: Option<ClipboardFormatId>,
     pub remote_text_format: Option<ClipboardFormatId>,
+    pub remote_image_format: Option<ClipboardFormatId>,
 }
 
 #[derive(Debug, Default)]
@@ -77,6 +85,10 @@ impl CliprdrBackend for LuminaCliprdrBackend {
                 .iter()
                 .find(|fmt| fmt.id.0 == CF_UNICODETEXT)
                 .map(|fmt| fmt.id);
+            guard.remote_image_format = available_formats
+                .iter()
+                .find(|fmt| fmt.id.0 == CF_DIB)
+                .map(|fmt| fmt.id);
         }
     }
 
@@ -84,18 +96,24 @@ impl CliprdrBackend for LuminaCliprdrBackend {
         let Ok(mut guard) = self.state.lock() else {
             return;
         };
-        if request.format.0 != CF_UNICODETEXT {
+        if request.format.0 == CF_UNICODETEXT {
+            let Some(text) = guard.local_text.clone() else {
+                return;
+            };
+            let payload = text
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<u8>>();
+            guard.pending_submit = Some(OwnedFormatDataResponse::new_data(payload));
             return;
         }
-        let Some(text) = guard.local_text.clone() else {
-            return;
-        };
-        let payload = text
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .flat_map(u16::to_le_bytes)
-            .collect::<Vec<u8>>();
-        guard.pending_submit = Some(OwnedFormatDataResponse::new_data(payload));
+        if request.format.0 == CF_DIB {
+            let Some(dib) = guard.local_image_dib.clone() else {
+                return;
+            };
+            guard.pending_submit = Some(OwnedFormatDataResponse::new_data(dib));
+        }
     }
 
     fn on_format_data_response(&mut self, response: FormatDataResponse<'_>) {
@@ -105,6 +123,15 @@ impl CliprdrBackend for LuminaCliprdrBackend {
         if let Ok(text) = response.to_unicode_string() {
             if let Ok(mut guard) = self.state.lock() {
                 guard.remote_text = Some(text);
+            }
+            return;
+        }
+        let data = response.data();
+        if !data.is_empty() {
+            if let Ok(png) = crate::clipboard_image::decode_dib_to_png(data) {
+                if let Ok(mut guard) = self.state.lock() {
+                    guard.remote_image_png = Some(png);
+                }
             }
         }
     }
@@ -176,9 +203,19 @@ pub fn build_rdpsnd(audio: Arc<Mutex<RdpAudioState>>) -> Rdpsnd {
 }
 
 pub fn build_rdpdr() -> Rdpdr {
-    Rdpdr::new(Box::new(NoopRdpdrBackend), "LuminaFlex".to_owned()).with_drives(None)
+    let root = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+
+    let backend = LuminaRdpdrBackend::new(vec![(1, root)]);
+    Rdpdr::new(Box::new(backend), "LuminaFlex".to_owned())
+        .with_drives(Some(vec![(1, "Lumina".to_owned())]))
 }
 
 pub fn unicode_text_format() -> ClipboardFormat {
     ClipboardFormat::new(ClipboardFormatId::new(CF_UNICODETEXT))
+}
+
+pub fn dib_image_format() -> ClipboardFormat {
+    ClipboardFormat::new(ClipboardFormatId::new(CF_DIB))
 }

@@ -3,7 +3,6 @@ use std::sync::Mutex;
 
 use lumina_vnc::{SftpClient, SftpEntry};
 
-use crate::vnc::LuminaVncSshConfig;
 use crate::LuminaFfiError;
 
 static SFTP: Mutex<Option<SftpClient>> = Mutex::new(None);

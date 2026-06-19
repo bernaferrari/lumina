@@ -160,8 +160,12 @@ class RdpProtocolEngine : ProtocolEngine {
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
         check(isConnected) { "RDP not connected" }
         val text = data.text?.trim().orEmpty()
-        if (text.isNotEmpty()) {
-            PlatformRust.rdpSendClipboardText(text)
+        val imageBytes = data.imageBytes
+        when {
+            imageBytes != null && imageBytes.isNotEmpty() ->
+                PlatformRust.rdpSendClipboardImage(imageBytes, data.imageMimeType)
+            text.isNotEmpty() ->
+                PlatformRust.rdpSendClipboardText(text)
         }
     }
 
@@ -221,6 +225,13 @@ class RdpProtocolEngine : ProtocolEngine {
                 PlatformRust.rdpPollClipboardText()?.let { text ->
                     if (text.isNotBlank()) {
                         _clipboard.tryEmit(ClipboardPayload(text = text))
+                    }
+                }
+                PlatformRust.rdpPollClipboardImage()?.let { png ->
+                    if (png.isNotEmpty()) {
+                        _clipboard.tryEmit(
+                            ClipboardPayload(imageBytes = png, imageMimeType = "image/png"),
+                        )
                     }
                 }
                 if (audioEnabled) {

@@ -278,11 +278,17 @@ internal object UniffiBridgeCore {
     fun rdpSendClipboardText(text: String) =
         ffiJvmCall { uniffi.lumina_ffi.rdpSendClipboardText(text) }
 
+    fun rdpSendClipboardImage(data: ByteArray, mimeType: String?) =
+        ffiJvmCall { uniffi.lumina_ffi.rdpSendClipboardImage(data, mimeType) }
+
     fun rdpRequestRemoteClipboard() =
         ffiJvmCall { uniffi.lumina_ffi.rdpRequestRemoteClipboard() }
 
     fun rdpPollClipboardText(): String? =
         ffiJvmCall { uniffi.lumina_ffi.rdpPollClipboardText() }
+
+    fun rdpPollClipboardImage(): ByteArray? =
+        ffiJvmCall { uniffi.lumina_ffi.rdpPollClipboardImage() }
 
     fun rdpPollAudioPcm(): List<ByteArray> =
         ffiJvmCall { uniffi.lumina_ffi.rdpPollAudioPcm() }
