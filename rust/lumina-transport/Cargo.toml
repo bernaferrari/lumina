@@ -10,7 +10,7 @@ default = ["webrtc"]
 webrtc = ["dep:webrtc", "dep:bytes"]
 
 [dependencies]
-bytes = { version = "1.10", optional = true }
+bytes = { version = "1.12", optional = true }
 lumina-core = { path = "../lumina-core" }
 parking_lot = "0.12"
 serde = { workspace = true }
@@ -20,7 +20,7 @@ tracing = { workspace = true }
 tokio = { workspace = true }
 async-trait = { workspace = true }
 quinn = { workspace = true }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 rustls = { workspace = true }
 rcgen = { workspace = true }
 rustls-pemfile = { workspace = true }

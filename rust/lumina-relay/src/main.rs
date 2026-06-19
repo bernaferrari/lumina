@@ -14,7 +14,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine;
 use parking_lot::Mutex;
-use rand::Rng;
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tower_http::cors::CorsLayer;
@@ -355,7 +355,7 @@ fn split_ice_urls(raw: &str) -> Vec<String> {
 }
 
 fn hash_password(plain: &str) -> String {
-    let salt: [u8; 16] = rand::thread_rng().gen();
+    let salt: [u8; 16] = rand::rng().random();
     let params = scrypt::Params::new(14, 8, 1, 32).expect("scrypt params");
     let mut derived = [0u8; 32];
     scrypt::scrypt(plain.as_bytes(), &salt, &params, &mut derived).expect("scrypt hash");
@@ -389,9 +389,11 @@ fn verify_password(plain: &str, stored: &str) -> bool {
 }
 
 fn generate_device_id(devices: &HashMap<String, DeviceRecord>) -> String {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     loop {
-        let id: String = (0..9).map(|_| char::from(b'0' + rng.gen_range(0..10))).collect();
+        let id: String = (0..9)
+            .map(|_| char::from(b'0' + rng.random_range(0..10)))
+            .collect();
         if !devices.contains_key(&id) {
             return id;
         }
@@ -400,9 +402,9 @@ fn generate_device_id(devices: &HashMap<String, DeviceRecord>) -> String {
 
 fn generate_password() -> String {
     const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     (0..12)
-        .map(|_| ALPHABET[rng.gen_range(0..ALPHABET.len())] as char)
+        .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
         .collect()
 }
 

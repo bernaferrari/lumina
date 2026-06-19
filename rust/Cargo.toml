@@ -27,7 +27,7 @@ authors = ["LuminaFlex Contributors"]
 
 [workspace.dependencies]
 # Async runtime
-tokio = { version = "1.43", features = ["full"] }
+tokio = { version = "1.52", features = ["full"] }
 async-trait = "0.1"
 
 # Serialization
@@ -41,7 +41,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # Crypto
 ring = "0.17"
 chacha20poly1305 = "0.10"
-rand = "0.8"
+rand = "0.10"
 
 # Logging
 tracing = "0.1"
@@ -52,7 +52,7 @@ thiserror = "2.0"
 anyhow = "1.0"
 
 # UniFFI
-uniffi = { version = "0.28", features = ["cli"] }
+uniffi = { version = "0.31", features = ["cli"] }
 
 # Screen capture (platform-specific stubs)
 scrap = "0.5"
@@ -62,10 +62,10 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 
 # Video — AV1
 rav1e = { version = "0.8", default-features = false, features = ["asm"] }
-dav1d = "0.10"
+dav1d = "0.11"
 
 # QUIC TLS
-rcgen = "0.13"
+rcgen = "0.14"
 rustls-pemfile = "2.2"
 
 [profile.release]
