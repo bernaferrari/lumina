@@ -16,13 +16,13 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
-tower-http = { version = "0.6", features = ["fs", "cors"] }
-uuid = { version = "1.16", features = ["v4"] }
+tower-http = { version = "0.7", features = ["fs", "cors"] }
+uuid = { version = "1.23", features = ["v4"] }
 parking_lot = "0.12"
 anyhow = { workspace = true }
 rand = { workspace = true }
 base64 = "0.22"
 scrypt = "0.11"
-axum-server = { version = "0.7", features = ["tls-rustls"] }
+axum-server = { version = "0.8", features = ["tls-rustls"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"

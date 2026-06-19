@@ -23,7 +23,7 @@ fn run_playback(rx: Receiver<(u32, u8, Vec<u8>)>) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow::anyhow!("no output device"))?;
     let config = device.default_output_config()?;
     let sample_format = config.sample_format();
-    let sample_rate = config.sample_rate().0;
+    let sample_rate = config.sample_rate();
     let channels = config.channels();
     let mut decoder: Option<AudioDecoder> = None;
     let mut decoder_rate = 0u32;
@@ -32,7 +32,7 @@ fn run_playback(rx: Receiver<(u32, u8, Vec<u8>)>) -> anyhow::Result<()> {
 
     let stream = match sample_format {
         SampleFormat::F32 => device.build_output_stream(
-            &config.config(),
+            config.config(),
             move |output: &mut [f32], _| {
                 let Ok(pcm) = pcm_rx.try_recv() else {
                     for sample in output.iter_mut() {
@@ -51,7 +51,7 @@ fn run_playback(rx: Receiver<(u32, u8, Vec<u8>)>) -> anyhow::Result<()> {
             None,
         )?,
         SampleFormat::I16 => device.build_output_stream(
-            &config.config(),
+            config.config(),
             move |output: &mut [i16], _| {
                 let Ok(pcm) = pcm_rx.try_recv() else {
                     for sample in output.iter_mut() {

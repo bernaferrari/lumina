@@ -39,13 +39,16 @@ fn run_capture_loop(
     let host = cpal::default_host();
     let device = select_capture_device(&host)
         .ok_or_else(|| anyhow::anyhow!("no audio capture device available"))?;
-    let device_name = device.name().unwrap_or_else(|_| "unknown".into());
+    let device_name = device
+        .description()
+        .map(|description| description.to_string())
+        .unwrap_or_else(|_| "unknown".into());
     info!("audio capture using device: {device_name}");
 
     let supported = preferred_stream_config(&device)
         .ok_or_else(|| anyhow::anyhow!("audio config unavailable"))?;
     let sample_format = supported.sample_format();
-    let sample_rate = supported.sample_rate().0;
+    let sample_rate = supported.sample_rate();
     let channels = u8::try_from(supported.channels().min(2)).unwrap_or(TARGET_CHANNELS);
     let mut config = supported.config();
     config.channels = channels as u16;
@@ -60,7 +63,7 @@ fn run_capture_loop(
 
     let stream = match sample_format {
         SampleFormat::F32 => device.build_input_stream(
-            &config,
+            config,
             move |data: &[f32], _| {
                 if !enabled_clone.load(Ordering::Relaxed) {
                     return;
@@ -80,7 +83,7 @@ fn run_capture_loop(
             None,
         )?,
         SampleFormat::I16 => device.build_input_stream(
-            &config,
+            config,
             move |data: &[i16], _| {
                 if !enabled_clone.load(Ordering::Relaxed) {
                     return;
@@ -137,7 +140,11 @@ fn select_loopback_device(host: &cpal::Host) -> Option<cpal::Device> {
     {
         let devices: Vec<_> = host.devices().ok()?.collect();
         for device in &devices {
-            let name = device.name().unwrap_or_default().to_lowercase();
+            let name = device
+                .description()
+                .map(|description| description.to_string())
+                .unwrap_or_default()
+                .to_lowercase();
             if name.contains("monitor")
                 || name.contains("loopback")
                 || name.contains(".monitor")

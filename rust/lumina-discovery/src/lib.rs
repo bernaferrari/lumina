@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lumina_core::error::{LuminaError, Result};
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
@@ -45,7 +45,7 @@ impl MdnsRegistry {
             while let Ok(event) = receiver.recv() {
                 match event {
                     ServiceEvent::ServiceResolved(info) => {
-                        if let Some(host) = host_from_service(&info) {
+                        if let Some(host) = host_from_service(info.as_ref()) {
                             results_clone.lock().insert(host.id.clone(), host);
                         }
                     }
@@ -99,7 +99,7 @@ impl MdnsRegistry {
     }
 }
 
-fn host_from_service(info: &ServiceInfo) -> Option<DiscoveredHost> {
+fn host_from_service(info: &ResolvedService) -> Option<DiscoveredHost> {
     let id = info
         .get_property_val_str("id")
         .or_else(|| info.get_fullname().split('.').next())
@@ -115,14 +115,10 @@ fn host_from_service(info: &ServiceInfo) -> Option<DiscoveredHost> {
         .to_string();
     let port = info.get_port();
     let address = info
-        .get_addresses()
-        .iter()
-        .find_map(|addr| match addr {
-            std::net::IpAddr::V4(v4) if !v4.is_unspecified() && !v4.is_loopback() => {
-                Some(v4.to_string())
-            }
-            _ => None,
-        })?;
+        .get_addresses_v4()
+        .into_iter()
+        .find(|v4| !v4.is_unspecified() && !v4.is_loopback())
+        .map(|v4| v4.to_string())?;
     Some(DiscoveredHost {
         id,
         name,

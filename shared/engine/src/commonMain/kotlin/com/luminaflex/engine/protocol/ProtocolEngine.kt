@@ -145,7 +145,7 @@ data class ClipboardPayload(
     val imageBytes: ByteArray? = null,
     val imageMimeType: String? = null,
 ) {
-    val hasImage: Boolean get() = !imageBytes.isNullOrEmpty()
+    val hasImage: Boolean get() = imageBytes != null && imageBytes.isNotEmpty()
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

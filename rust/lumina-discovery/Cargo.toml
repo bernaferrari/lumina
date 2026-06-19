@@ -8,7 +8,7 @@ license.workspace = true
 [dependencies]
 lumina-core = { path = "../lumina-core" }
 parking_lot = "0.12"
-mdns-sd = "0.13"
+mdns-sd = "0.20"
 serde = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }

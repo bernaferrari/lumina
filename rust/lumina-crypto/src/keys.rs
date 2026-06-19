@@ -1,6 +1,6 @@
 use lumina_core::error::{LuminaError, Result};
-use rand::rngs::OsRng;
 use ring::hkdf::{HKDF_SHA256, KeyType, Salt};
+use ring::rand::{SecureRandom, SystemRandom};
 
 struct SessionKeyMaterial(usize);
 
@@ -22,7 +22,11 @@ pub struct KeyPair {
 
 impl KeyPair {
     pub fn generate() -> Result<Self> {
-        let secret = StaticSecret::random_from_rng(OsRng);
+        let rng = SystemRandom::new();
+        let mut secret_bytes = [0u8; 32];
+        rng.fill(&mut secret_bytes)
+            .map_err(|_| LuminaError::Crypto("failed to generate key material".into()))?;
+        let secret = StaticSecret::from(secret_bytes);
         let public = PublicKey::from(&secret);
         Ok(Self {
             public_key: public.as_bytes().to_vec(),
