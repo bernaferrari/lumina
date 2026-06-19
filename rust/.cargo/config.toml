@@ -1,2 +1,23 @@
 # Workspace-local cargo settings.
 # Artifact size: see [profile.dev] in Cargo.toml and scripts/prune-rust-target.sh.
+
+[target.aarch64-apple-ios]
+rustflags = ["-C", "link-arg=-miphoneos-version-min=14.0"]
+
+[target.aarch64-apple-ios.env]
+OPUS_NO_PKG = "1"
+IPHONEOS_DEPLOYMENT_TARGET = "14.0"
+
+[target.aarch64-apple-ios-sim]
+rustflags = ["-C", "link-arg=-mios-simulator-version-min=14.0"]
+
+[target.aarch64-apple-ios-sim.env]
+OPUS_NO_PKG = "1"
+
+# audiopus_sys uses CMake; avoid the Android toolchain module (defaults to armeabi)
+# while cargo-ndk/cc already pass the correct NDK clang --target flags.
+[target.aarch64-linux-android.env]
+CMAKE_ARGS = "-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=aarch64 -DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+
+[target.x86_64-linux-android.env]
+CMAKE_ARGS = "-DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=x86_64 -DCMAKE_POLICY_VERSION_MINIMUM=3.5"

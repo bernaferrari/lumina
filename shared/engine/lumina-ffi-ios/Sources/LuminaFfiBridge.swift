@@ -891,6 +891,25 @@ import Foundation
         }
     }
 
+    @objc public func vncSftpReadBytesWithRemotePath(
+        _ remotePath: String,
+        maxBytes: UInt64,
+        error: NSErrorPointer
+    ) -> Data? {
+        do {
+            guard let bytes = try LuminaFfi.vncSftpReadBytes(remotePath: remotePath, maxBytes: maxBytes) else {
+                return nil
+            }
+            return Data(bytes)
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return nil
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
     @objc public func vncSshExecWithCommand(
         _ command: String,
         error: NSErrorPointer

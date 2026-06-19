@@ -35,6 +35,7 @@ infra/coturn/turnserver.prod.conf
 
 # Rust
 rust/target/
+rust/vendor/
 **/*.rs.bk
 
 # UniFFI generated

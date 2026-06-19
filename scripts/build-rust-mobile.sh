@@ -8,20 +8,74 @@ TARGET="${1:-release}"
 EXTRA=()
 [[ "$TARGET" == "release" ]] && EXTRA+=(--release)
 
-ANDROID_FLAGS=(-p lumina-ffi --no-default-features --features webrtc)
-IOS_FLAGS=(-p lumina-ffi --no-default-features --features webrtc,mobile-vpx-decode)
+ANDROID_BASE=(-p lumina-ffi --no-default-features --features webrtc,mobile-openssl)
+IOS_FLAGS=(-p lumina-ffi --no-default-features --features webrtc,mobile-vpx-decode,mobile-openssl)
 IOS_DIR="$ROOT/shared/engine/lumina-ffi-ios"
 BINDINGS_DIR="$IOS_DIR/Sources"
+VPX_VERSION="${VPX_VERSION:-1.14.1}"
+JNI_OUT="../shared/engine/src/androidMain/jniLibs"
+
+if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
+  if [[ -n "${NDK_HOME:-}" ]]; then
+    ANDROID_NDK_HOME="$NDK_HOME"
+  else
+    android_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+    if [[ -d "$android_home/ndk" ]]; then
+      ANDROID_NDK_HOME="$(ls -d "$android_home/ndk/"* 2>/dev/null | sort -V | tail -1)"
+      ANDROID_NDK_HOME="${ANDROID_NDK_HOME//$'\r'/}"
+      ANDROID_NDK_HOME="${ANDROID_NDK_HOME//$'\n'/}"
+    fi
+  fi
+fi
+
+export CMAKE_ARGS="${CMAKE_ARGS:--DCMAKE_POLICY_VERSION_MINIMUM=3.5}"
 
 echo "==> Android JNI (arm64 + x86_64)..."
-cargo ndk -t arm64-v8a -t x86_64 \
-  -o ../shared/engine/src/androidMain/jniLibs \
-  build "${EXTRA[@]}" "${ANDROID_FLAGS[@]}"
+if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
+  echo "error: ANDROID_NDK_HOME not found (set ANDROID_HOME or ANDROID_NDK_HOME)" >&2
+  exit 1
+fi
+export ANDROID_NDK_HOME
+export NDK_HOME="$ANDROID_NDK_HOME"
+chmod +x "$ROOT/scripts/build-opus-mobile.sh"
+"$ROOT/scripts/build-opus-mobile.sh"
+
+for abi in arm64-v8a x86_64; do
+  export OPUS_LIB_DIR="$ROOT/rust/vendor/opus/$abi"
+  export OPUS_STATIC=1
+  export OPUS_NO_PKG=1
+  cargo ndk -t "$abi" -o "$JNI_OUT" build "${EXTRA[@]}" "${ANDROID_BASE[@]}"
+done
+unset OPUS_LIB_DIR OPUS_STATIC OPUS_NO_PKG
+
+echo "==> libvpx (iOS device + simulator)..."
+chmod +x "$ROOT/scripts/build-libvpx-mobile.sh"
+"$ROOT/scripts/build-libvpx-mobile.sh"
 
 echo "==> iOS static libraries (arm64 device + arm64 simulator)..."
+export IPHONEOS_DEPLOYMENT_TARGET=14.0
 for arch in aarch64-apple-ios-sim aarch64-apple-ios; do
+  # Stale audiopus/env-libvpx build scripts may link Homebrew/macOS objects.
+  find "target/$arch/${TARGET}/build" -maxdepth 1 \( -name 'audiopus_sys-*' -o -name 'env-libvpx-sys-*' \) -exec rm -rf {} + 2>/dev/null || true
+  export VPX_VERSION
+  export VPX_STATIC=1
+  export VPX_LIB_DIR="$ROOT/rust/vendor/libvpx/$arch/lib"
+  export VPX_INCLUDE_DIR="$ROOT/rust/vendor/libvpx/$arch/include"
+  export PKG_CONFIG_ALLOW_CROSS=1
+  export OPUS_LIB_DIR="$ROOT/rust/vendor/opus/$arch"
+  export OPUS_STATIC=1
+  export OPUS_NO_PKG=1
+  if [[ "$arch" == *sim* ]]; then
+    sim_sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
+    export BINDGEN_EXTRA_CLANG_ARGS="-isysroot $sim_sdk -target arm64-apple-ios14.0-simulator"
+  else
+    ios_sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+    export BINDGEN_EXTRA_CLANG_ARGS="-isysroot $ios_sdk -target arm64-apple-ios14.0"
+  fi
   cargo build "${EXTRA[@]}" "${IOS_FLAGS[@]}" --target "$arch"
+  unset BINDGEN_EXTRA_CLANG_ARGS
 done
+unset OPUS_LIB_DIR OPUS_STATIC OPUS_NO_PKG VPX_LIB_DIR VPX_INCLUDE_DIR VPX_STATIC VPX_VERSION PKG_CONFIG_ALLOW_CROSS IPHONEOS_DEPLOYMENT_TARGET BINDGEN_EXTRA_CLANG_ARGS
 
 mkdir -p "$BINDINGS_DIR"
 

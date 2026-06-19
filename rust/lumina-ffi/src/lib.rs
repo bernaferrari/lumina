@@ -131,7 +131,14 @@ pub struct LuminaEncodedPacket {
 }
 
 #[cfg(feature = "mobile-vpx-decode")]
-static MOBILE_VPX_DECODER: std::sync::LazyLock<Mutex<Option<VideoDecoder>>> =
+struct MobileVpxDecoder(VideoDecoder);
+
+#[cfg(feature = "mobile-vpx-decode")]
+// libvpx contexts are raw pointers; all access is serialized by the mutex.
+unsafe impl Send for MobileVpxDecoder {}
+
+#[cfg(feature = "mobile-vpx-decode")]
+static MOBILE_VPX_DECODER: std::sync::LazyLock<Mutex<Option<MobileVpxDecoder>>> =
     std::sync::LazyLock::new(|| Mutex::new(None));
 
 #[cfg(feature = "mobile-vpx-decode")]
@@ -148,16 +155,13 @@ pub fn decode_vpx_frame(
     };
 
     let mut guard = MOBILE_VPX_DECODER.lock();
-    let decoder = match guard.as_mut() {
-        Some(decoder) if decoder.codec() == video_codec => decoder,
-        slot => {
-            let Ok(decoder) = VideoDecoder::try_new(video_codec) else {
-                return None;
-            };
-            *slot = Some(decoder);
-            slot.as_mut().expect("decoder slot")
-        }
-    };
+    if guard.as_ref().map(|slot| slot.0.codec()) != Some(video_codec) {
+        let Ok(decoder) = VideoDecoder::try_new(video_codec) else {
+            return None;
+        };
+        *guard = Some(MobileVpxDecoder(decoder));
+    }
+    let decoder = &mut guard.as_mut().expect("decoder slot").0;
 
     let decoded = decoder
         .decode_packet(&payload, timestamp_us)

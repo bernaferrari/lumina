@@ -224,6 +224,11 @@ internal object IosPlatformRustBridge {
             bridge.vncSftpUploadBytesWithData(data.toNSData(), remotePath, errorPtr)?.longValue
         } ?: 0L
 
+    fun vncSftpReadBytes(remotePath: String, maxBytes: Long): ByteArray? =
+        IosFfiInterop.runOptional("vncSftpReadBytes") { errorPtr ->
+            bridge.vncSftpReadBytesWithRemotePath(remotePath, maxBytes.toULong(), errorPtr)?.toByteArray()
+        }
+
     fun vncSshExec(command: String): RustSshExecResult =
         IosFfiInterop.runResult("vncSshExec") { errorPtr ->
             bridge.vncSshExecWithCommand(command, errorPtr)?.let { dict ->

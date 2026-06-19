@@ -459,6 +459,11 @@ void uniffi_lumina_ffi_fn_func_connect(RustCallStatus *_Nonnull out_status
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_DECODE_VPX_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_DECODE_VPX_FRAME
+RustBuffer uniffi_lumina_ffi_fn_func_decode_vpx_frame(RustBuffer codec, RustBuffer payload, uint64_t timestamp_us, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_DISCONNECT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_DISCONNECT
 void uniffi_lumina_ffi_fn_func_disconnect(RustCallStatus *_Nonnull out_status
@@ -485,6 +490,12 @@ RustBuffer uniffi_lumina_ffi_fn_func_get_displays(RustCallStatus *_Nonnull out_s
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_INITIALIZE
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_INITIALIZE
 void uniffi_lumina_ffi_fn_func_initialize(RustBuffer session_id, RustBuffer relay_endpoint, RustBuffer capabilities_json, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RELEASE_VPX_DECODER
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RELEASE_VPX_DECODER
+void uniffi_lumina_ffi_fn_func_release_vpx_decoder(RustCallStatus *_Nonnull out_status
+    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_REQUEST_REMOTE_FILE_DOWNLOAD
@@ -885,6 +896,11 @@ RustBuffer uniffi_lumina_ffi_fn_func_vnc_sftp_list(RustBuffer path, RustCallStat
 void uniffi_lumina_ffi_fn_func_vnc_sftp_open(RustBuffer config, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_READ_BYTES
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_READ_BYTES
+RustBuffer uniffi_lumina_ffi_fn_func_vnc_sftp_read_bytes(RustBuffer remote_path, uint64_t max_bytes, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_UPLOAD
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_UPLOAD
 uint64_t uniffi_lumina_ffi_fn_func_vnc_sftp_upload(RustBuffer local_path, RustBuffer remote_path, RustCallStatus *_Nonnull out_status
@@ -1214,6 +1230,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_connect(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_DECODE_VPX_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_DECODE_VPX_FRAME
+uint16_t uniffi_lumina_ffi_checksum_func_decode_vpx_frame(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_DISCONNECT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_DISCONNECT
 uint16_t uniffi_lumina_ffi_checksum_func_disconnect(void
@@ -1241,6 +1263,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_get_displays(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_INITIALIZE
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_INITIALIZE
 uint16_t uniffi_lumina_ffi_checksum_func_initialize(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RELEASE_VPX_DECODER
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RELEASE_VPX_DECODER
+uint16_t uniffi_lumina_ffi_checksum_func_release_vpx_decoder(void
     
 );
 #endif
@@ -1685,6 +1713,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_vnc_sftp_list(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_OPEN
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_OPEN
 uint16_t uniffi_lumina_ffi_checksum_func_vnc_sftp_open(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_READ_BYTES
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_READ_BYTES
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_sftp_read_bytes(void
     
 );
 #endif
