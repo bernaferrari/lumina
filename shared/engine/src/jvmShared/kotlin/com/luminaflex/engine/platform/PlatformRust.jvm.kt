@@ -120,6 +120,12 @@ actual object PlatformRust {
     actual fun vncSftpUpload(localPath: String, remotePath: String): Long =
         UniffiBridgeCore.vncSftpUpload(localPath, remotePath)
 
+    actual fun vncSftpUploadBytes(data: ByteArray, remotePath: String): Long =
+        UniffiBridgeCore.vncSftpUploadBytes(data, remotePath)
+
+    actual fun vncSshExec(command: String): RustSshExecResult =
+        UniffiBridgeCore.vncSshExec(command)
+
     actual fun rdpConnectConfig(options: RdpConnectOptions) {
         UniffiBridgeCore.rdpConnectConfig(
             uniffi.lumina_ffi.LuminaRdpConnectConfig(
@@ -157,4 +163,22 @@ actual object PlatformRust {
     actual fun rdpSendKey(keyCode: Int, pressed: Boolean) {
         UniffiBridgeCore.rdpSendKey(keyCode, pressed)
     }
+
+    actual fun rdpListDisplays(): List<RustRdpDisplay> = UniffiBridgeCore.rdpListDisplays()
+
+    actual fun rdpSelectDisplay(index: Int) {
+        UniffiBridgeCore.rdpSelectDisplay(index)
+    }
+
+    actual fun rdpSendClipboardText(text: String) {
+        UniffiBridgeCore.rdpSendClipboardText(text)
+    }
+
+    actual fun rdpRequestRemoteClipboard() {
+        UniffiBridgeCore.rdpRequestRemoteClipboard()
+    }
+
+    actual fun rdpPollClipboardText(): String? = UniffiBridgeCore.rdpPollClipboardText()
+
+    actual fun rdpPollAudioPcm(): List<ByteArray> = UniffiBridgeCore.rdpPollAudioPcm()
 }

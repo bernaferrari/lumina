@@ -58,7 +58,9 @@ class DefaultPluginRegistry(
 }
 
 @Singleton
-class BuiltinPluginLoader : PluginLoader {
+class BuiltinPluginLoader(
+    private val eventBus: DefaultPluginEventBus,
+) : PluginLoader {
     private val loaded = mutableMapOf<String, LuminaPlugin>()
 
     override suspend fun load(metadata: PluginMetadata, bytes: ByteArray): LuminaPlugin {
@@ -77,6 +79,8 @@ class BuiltinPluginLoader : PluginLoader {
     fun instantiate(id: String): LuminaPlugin? = when (id) {
         "builtin.metrics" -> MetricsOverlayPlugin()
         "builtin.collaboration" -> CollaborationPlugin()
+        "builtin.ai_assist" -> AiAssistPlugin(eventBus)
+        "builtin.printing" -> PrintingPlugin(eventBus)
         else -> null
     }
 }

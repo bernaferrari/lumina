@@ -192,6 +192,24 @@ class VncProtocolEngine(
         if (text.isNotEmpty()) {
             PlatformRust.vncSendClipboard(text)
         }
+        val imageBytes = data.imageBytes
+        if (imageBytes != null && imageBytes.isNotEmpty()) {
+            check(PlatformRust.vncSftpIsOpen()) {
+                "VNC image clipboard requires an SSH tunnel with SFTP"
+            }
+            val ext = when {
+                data.imageMimeType?.contains("png", ignoreCase = true) == true -> "png"
+                data.imageMimeType?.contains("jpeg", ignoreCase = true) == true ||
+                    data.imageMimeType?.contains("jpg", ignoreCase = true) == true -> "jpg"
+                else -> "png"
+            }
+            val remotePath = "/tmp/lumina-clipboard-${Clock.System.now().toEpochMilliseconds()}.$ext"
+            PlatformRust.vncSftpUploadBytes(imageBytes, remotePath)
+            val clipboardClass = if (ext == "png") "PNGf" else "JPEG"
+            val script =
+                """osascript -e 'set the clipboard to (read (POSIX file "$remotePath") as «class $clipboardClass»)'"""
+            PlatformRust.vncSshExec(script)
+        }
     }
 
     override suspend fun sendCurtain(enabled: Boolean): Result<Unit> =

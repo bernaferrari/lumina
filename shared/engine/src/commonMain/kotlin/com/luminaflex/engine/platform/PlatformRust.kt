@@ -44,6 +44,8 @@ expect object PlatformRust {
     fun vncSftpList(path: String): RustSftpListing
     fun vncSftpDownload(remotePath: String, localPath: String): Long
     fun vncSftpUpload(localPath: String, remotePath: String): Long
+    fun vncSftpUploadBytes(data: ByteArray, remotePath: String): Long
+    fun vncSshExec(command: String): RustSshExecResult
 
     fun rdpConnectConfig(options: RdpConnectOptions)
     fun rdpDisconnect()
@@ -54,4 +56,10 @@ expect object PlatformRust {
     fun rdpPoll(): VideoFrame?
     fun rdpSendPointer(x: Int, y: Int, buttonMask: Int)
     fun rdpSendKey(keyCode: Int, pressed: Boolean)
+    fun rdpListDisplays(): List<RustRdpDisplay>
+    fun rdpSelectDisplay(index: Int)
+    fun rdpSendClipboardText(text: String)
+    fun rdpRequestRemoteClipboard()
+    fun rdpPollClipboardText(): String?
+    fun rdpPollAudioPcm(): List<ByteArray>
 }

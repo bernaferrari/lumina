@@ -259,6 +259,34 @@ internal object UniffiBridgeCore {
     fun rdpSendKey(keyCode: Int, pressed: Boolean) =
         ffiJvmCall { uniffi.lumina_ffi.rdpSendKey(keyCode.toUInt(), pressed) }
 
+    fun rdpListDisplays(): List<com.luminaflex.engine.platform.RustRdpDisplay> =
+        ffiJvmCall {
+            uniffi.lumina_ffi.rdpListDisplays().map { display ->
+                com.luminaflex.engine.platform.RustRdpDisplay(
+                    index = display.index.toInt(),
+                    width = display.width.toInt(),
+                    height = display.height.toInt(),
+                    name = display.name,
+                    primary = display.primary,
+                )
+            }
+        }
+
+    fun rdpSelectDisplay(index: Int) =
+        ffiJvmCall { uniffi.lumina_ffi.rdpSelectDisplay(index.toUInt()) }
+
+    fun rdpSendClipboardText(text: String) =
+        ffiJvmCall { uniffi.lumina_ffi.rdpSendClipboardText(text) }
+
+    fun rdpRequestRemoteClipboard() =
+        ffiJvmCall { uniffi.lumina_ffi.rdpRequestRemoteClipboard() }
+
+    fun rdpPollClipboardText(): String? =
+        ffiJvmCall { uniffi.lumina_ffi.rdpPollClipboardText() }
+
+    fun rdpPollAudioPcm(): List<ByteArray> =
+        ffiJvmCall { uniffi.lumina_ffi.rdpPollAudioPcm() }
+
     fun vncConnect(endpoint: String, password: String?) =
         ffiJvmCall { uniffi.lumina_ffi.vncConnect(endpoint, password) }
 
@@ -391,6 +419,18 @@ internal object UniffiBridgeCore {
 
     fun vncSftpUpload(localPath: String, remotePath: String): Long =
         ffiJvmCall { uniffi.lumina_ffi.vncSftpUpload(localPath, remotePath).toLong() }
+
+    fun vncSftpUploadBytes(data: ByteArray, remotePath: String): Long =
+        ffiJvmCall { uniffi.lumina_ffi.vncSftpUploadBytes(data, remotePath).toLong() }
+
+    fun vncSshExec(command: String): com.luminaflex.engine.platform.RustSshExecResult =
+        ffiJvmCall {
+            val result = uniffi.lumina_ffi.vncSshExec(command)
+            com.luminaflex.engine.platform.RustSshExecResult(
+                exitCode = result.exitCode.toInt(),
+                output = result.output,
+            )
+        }
 
     fun certFingerprint(certPath: String): String =
         ffiJvmCall { uniffi.lumina_ffi.certFingerprintFromPath(certPath) }

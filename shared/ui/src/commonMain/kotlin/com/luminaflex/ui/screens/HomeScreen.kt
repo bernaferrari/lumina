@@ -49,8 +49,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.Platform
+import com.luminaflex.domain.model.RdpMachine
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.model.VncMachine
+import com.luminaflex.ui.components.LuminaAddRdpMachineSheet
 import com.luminaflex.ui.components.LuminaAddVncMachineSheet
 import com.luminaflex.ui.components.LuminaAmbientBackground
 import com.luminaflex.ui.components.LuminaErrorCard
@@ -150,6 +152,12 @@ fun HomeScreen(
         onSave = { viewModel.saveVncMachine(it) },
     )
 
+    LuminaAddRdpMachineSheet(
+        visible = state.addRdpMachineSheetVisible,
+        onDismiss = { viewModel.closeAddRdpMachineSheet() },
+        onSave = { machine, password -> viewModel.saveRdpMachine(machine, password) },
+    )
+
     LuminaAmbientBackground {
         Scaffold(
             modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -187,6 +195,13 @@ fun HomeScreen(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    FloatingActionButton(
+                        onClick = { viewModel.openAddRdpMachineSheet() },
+                        containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Add Windows PC")
+                    }
                     FloatingActionButton(
                         onClick = { viewModel.openAddVncMachineSheet() },
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -253,6 +268,12 @@ fun HomeScreen(
                             onConnect = { viewModel.connectToVncMachine(it) },
                         )
 
+                        rdpMachineGridItems(
+                            machines = state.rdpMachines,
+                            previewStore = previewStore,
+                            onConnect = { viewModel.connectToRdpMachine(it) },
+                        )
+
                         if (state.isDiscovering) {
                             item(span = { GridItemSpan(2) }) {
                                 Box(
@@ -302,6 +323,12 @@ fun HomeScreen(
                             machines = state.vncMachines,
                             previewStore = previewStore,
                             onConnect = { viewModel.connectToVncMachine(it) },
+                        )
+
+                        rdpMachineListItems(
+                            machines = state.rdpMachines,
+                            previewStore = previewStore,
+                            onConnect = { viewModel.connectToRdpMachine(it) },
                         )
 
                         if (state.isAutoConnecting) {
@@ -678,6 +705,73 @@ private fun VncMachinePreviewItem(
         statusLine = status,
         pathLabel = "Saved",
         platform = Platform.MACOS,
+        previewStore = previewStore,
+        onConnect = onConnect,
+    )
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.rdpMachineListItems(
+    machines: List<RdpMachine>,
+    previewStore: HostPreviewStore,
+    onConnect: (RdpMachine) -> Unit,
+) {
+    if (machines.isEmpty()) return
+    item {
+        Text(
+            text = "Windows PCs",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+        )
+    }
+    items(machines, key = { "rdp-${it.id}" }) { machine ->
+        RdpMachinePreviewItem(
+            machine = machine,
+            previewStore = previewStore,
+            onConnect = { onConnect(machine) },
+        )
+    }
+}
+
+private fun androidx.compose.foundation.lazy.grid.LazyGridScope.rdpMachineGridItems(
+    machines: List<RdpMachine>,
+    previewStore: HostPreviewStore,
+    onConnect: (RdpMachine) -> Unit,
+) {
+    if (machines.isEmpty()) return
+    item(span = { GridItemSpan(2) }) {
+        Text(
+            text = "Windows PCs",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+        )
+    }
+    items(machines, key = { "rdp-${it.id}" }) { machine ->
+        RdpMachinePreviewItem(
+            machine = machine,
+            previewStore = previewStore,
+            onConnect = { onConnect(machine) },
+        )
+    }
+}
+
+@Composable
+private fun RdpMachinePreviewItem(
+    machine: RdpMachine,
+    previewStore: HostPreviewStore,
+    onConnect: () -> Unit,
+) {
+    val status = buildString {
+        append("RDP · ${machine.host}:${machine.port}")
+        if (!machine.domain.isNullOrBlank()) append(" · ${machine.domain}")
+    }
+    LuminaHostPreviewCard(
+        hostId = machine.hostEndpointId(),
+        displayName = machine.name,
+        statusLine = status,
+        pathLabel = "Saved",
+        platform = Platform.WINDOWS,
         previewStore = previewStore,
         onConnect = onConnect,
     )

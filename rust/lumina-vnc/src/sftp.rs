@@ -128,6 +128,39 @@ impl SftpClient {
         Ok(total)
     }
 
+    pub fn exec(&self, command: &str) -> Result<(i32, String)> {
+        let mut channel = self
+            .session
+            .channel_session()
+            .map_err(|error| LuminaError::Transport(format!("SSH channel failed: {error}")))?;
+        channel
+            .exec(command)
+            .map_err(|error| LuminaError::Transport(format!("SSH exec failed: {error}")))?;
+        let mut stdout = String::new();
+        channel
+            .read_to_string(&mut stdout)
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        channel
+            .wait_close()
+            .map_err(|error| LuminaError::Transport(format!("SSH channel close failed: {error}")))?;
+        let status = channel.exit_status().unwrap_or(-1);
+        Ok((status, stdout))
+    }
+
+    pub fn upload_bytes(&self, data: &[u8], remote_path: &str) -> Result<u64> {
+        let sftp = self
+            .session
+            .sftp()
+            .map_err(|error| LuminaError::Transport(format!("SFTP subsystem failed: {error}")))?;
+        let mut remote = sftp
+            .create(Path::new(remote_path))
+            .map_err(|error| LuminaError::Transport(format!("SFTP create failed: {error}")))?;
+        remote
+            .write_all(data)
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        Ok(data.len() as u64)
+    }
+
     pub fn upload(&self, local_path: &Path, remote_path: &str) -> Result<u64> {
         let sftp = self
             .session

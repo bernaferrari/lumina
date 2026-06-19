@@ -55,7 +55,9 @@ class CollaborationPlugin : LuminaPlugin {
     override suspend fun onUnload() {}
 }
 
-class AiAssistPlugin : LuminaPlugin {
+class AiAssistPlugin(
+    private val eventBus: DefaultPluginEventBus,
+) : LuminaPlugin {
     override val metadata = PluginMetadata(
         id = "builtin.ai_assist",
         name = "AI Assist",
@@ -66,12 +68,16 @@ class AiAssistPlugin : LuminaPlugin {
         permissions = listOf(PluginPermission.UI_OVERLAY),
     )
 
-    override suspend fun onLoad(context: PluginContext) {}
+    override suspend fun onLoad(context: PluginContext) {
+        context.api.showOverlay("AI Assist is active — connection tips appear during sessions.")
+    }
 
     override suspend fun onUnload() {}
 }
 
-class PrintingPlugin : LuminaPlugin {
+class PrintingPlugin(
+    private val eventBus: DefaultPluginEventBus,
+) : LuminaPlugin {
     override val metadata = PluginMetadata(
         id = "builtin.printing",
         name = "Remote Printing",
@@ -82,7 +88,9 @@ class PrintingPlugin : LuminaPlugin {
         permissions = listOf(PluginPermission.FILE_ACCESS),
     )
 
-    override suspend fun onLoad(context: PluginContext) {}
+    override suspend fun onLoad(context: PluginContext) {
+        context.api.showOverlay("Remote printing is enabled for compatible Windows RDP hosts.")
+    }
 
     override suspend fun onUnload() {}
 }
@@ -91,8 +99,28 @@ object BuiltinPluginCatalog {
     val all: List<PluginMetadata> = listOf(
         MetricsOverlayPlugin().metadata,
         CollaborationPlugin().metadata,
-        AiAssistPlugin().metadata,
-        PrintingPlugin().metadata,
+        aiAssistMetadata(),
+        printingMetadata(),
+    )
+
+    fun aiAssistMetadata(): PluginMetadata = PluginMetadata(
+        id = "builtin.ai_assist",
+        name = "AI Assist",
+        version = "0.1.0",
+        author = "LuminaFlex",
+        description = "Session-aware assist hooks (clipboard hints, connection tips)",
+        runtime = PluginRuntime.KOTLIN_SCRIPT,
+        permissions = listOf(PluginPermission.UI_OVERLAY),
+    )
+
+    fun printingMetadata(): PluginMetadata = PluginMetadata(
+        id = "builtin.printing",
+        name = "Remote Printing",
+        version = "0.1.0",
+        author = "LuminaFlex",
+        description = "Negotiates printing capability for supported hosts",
+        runtime = PluginRuntime.KOTLIN_SCRIPT,
+        permissions = listOf(PluginPermission.FILE_ACCESS),
     )
 }
 
