@@ -64,7 +64,8 @@ import com.luminaflex.ui.components.LuminaMoreConnectSection
 import com.luminaflex.ui.components.LuminaQuickStartGuide
 
 import com.luminaflex.ui.platform.HostModeButton
-import com.luminaflex.ui.platform.desktopHostEntryHint
+import com.luminaflex.ui.platform.homeShareLinkLabel
+import com.luminaflex.ui.platform.homeViewerSubtitle
 import com.luminaflex.ui.platform.rememberLuminaSafePadding
 import com.luminaflex.ui.platform.requestHostOnboarding
 import com.luminaflex.ui.platform.showHostProminentOnHome
@@ -795,14 +796,7 @@ private fun HomeWelcomeHeader() {
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = when {
-                    supportsHostMode -> {
-                        "Find Macs and PCs on your network. ${desktopHostEntryHint()}"
-                    }
-                    else -> {
-                        "On iPhone you can control Macs and PCs. Sharing this screen is on the way."
-                    }
-                },
+                text = homeViewerSubtitle(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -811,7 +805,7 @@ private fun HomeWelcomeHeader() {
                     onClick = { requestHostOnboarding() },
                     modifier = Modifier.padding(top = 4.dp),
                 ) {
-                    Text("Share this computer…")
+                    Text(homeShareLinkLabel())
                 }
             }
         }

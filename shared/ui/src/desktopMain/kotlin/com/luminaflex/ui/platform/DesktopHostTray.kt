@@ -11,7 +11,6 @@ import androidx.compose.ui.window.ApplicationScope
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.rememberTrayState
 import org.jetbrains.skia.Image
-import java.io.File
 
 @Composable
 fun ApplicationScope.DesktopHostTray(
@@ -58,12 +57,11 @@ fun ApplicationScope.DesktopHostTray(
 }
 
 private fun loadTrayIcon(): BitmapPainter {
-    val candidates = listOf(
-        File(System.getProperty("user.dir"), "app/web/icons/icon-32.png"),
-        File(System.getProperty("user.dir"), "app/web/extension/icons/icon32.png"),
-    )
-    val bytes = candidates.firstOrNull { it.isFile }?.readBytes()
-        ?: return BitmapPainter(ImageBitmap(16, 16))
-    val skiaImage = Image.makeFromEncoded(bytes)
-    return BitmapPainter(skiaImage.toComposeImageBitmap())
+    val bytes = Thread.currentThread().contextClassLoader
+        ?.getResourceAsStream("tray-icon.png")
+        ?.readBytes()
+    if (bytes != null) {
+        return BitmapPainter(Image.makeFromEncoded(bytes).toComposeImageBitmap())
+    }
+    return BitmapPainter(ImageBitmap(16, 16))
 }
