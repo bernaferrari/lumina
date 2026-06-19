@@ -3,6 +3,9 @@ package com.luminaflex.ui.platform
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
+import java.io.File
 
 internal var clipboardContext: Context? = null
 
@@ -22,4 +25,29 @@ actual fun writeClipboardText(text: String) {
     val context = clipboardContext ?: return
     val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     manager.setPrimaryClip(ClipData.newPlainText("lumina", text))
+}
+
+actual fun writeClipboardContent(content: ClipboardContent) {
+    when (content) {
+        is ClipboardContent.Text -> writeClipboardText(content.value)
+        is ClipboardContent.Image -> {
+            val context = clipboardContext ?: return
+            val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+            val cacheFile = File(context.cacheDir, "lumina_clip_${System.currentTimeMillis()}_${content.fileName}")
+            cacheFile.writeBytes(content.bytes)
+            val uri = FileProvider.getUriForFile(
+                context,
+                "com.luminaflex.app.FileKitFileProvider",
+                cacheFile,
+            )
+            val clip = ClipData.newUri(context.contentResolver, "lumina", uri)
+            clip.addItem(ClipData.Item(uri))
+            manager.setPrimaryClip(clip)
+            context.grantUriPermission(
+                context.packageName,
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+    }
 }

@@ -51,7 +51,7 @@ class VncProtocolEngine(
     private var sessionJob: Job? = null
 
     private val _videoFrames = MutableSharedFlow<VideoFrame>(extraBufferCapacity = 2)
-    private val _clipboard = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val _clipboard = MutableSharedFlow<ClipboardPayload>(extraBufferCapacity = 4)
     private val _metrics = MutableStateFlow(StreamMetrics())
     private val _displays = MutableStateFlow<List<RemoteDisplay>>(emptyList())
 
@@ -65,7 +65,7 @@ class VncProtocolEngine(
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
     override fun observeFileTransferProgress(): Flow<FileTransferProgress> = fileChannel.progress
-    override fun observeClipboard(): Flow<String> = _clipboard.asSharedFlow()
+    override fun observeClipboard(): Flow<ClipboardPayload> = _clipboard.asSharedFlow()
     override fun observeMetrics(): Flow<StreamMetrics> = _metrics.asStateFlow()
     override fun observeDisplays(): Flow<List<RemoteDisplay>> = _displays.asStateFlow()
 
@@ -340,7 +340,7 @@ class VncProtocolEngine(
                 val frame = PlatformRust.vncPoll { text ->
                     val trimmed = text.trim()
                     if (trimmed.isNotEmpty()) {
-                        _clipboard.tryEmit(trimmed)
+                        _clipboard.tryEmit(ClipboardPayload(text = trimmed))
                     }
                 }
                 if (frame != null) {

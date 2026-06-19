@@ -97,7 +97,8 @@ actual class RustEngineBridge actual constructor() {
     }
 
     actual fun startControlPump(
-        clipboardCallback: (String) -> Unit,
+        clipboardTextCallback: (String) -> Unit,
+        clipboardImageCallback: (String, ByteArray) -> Unit,
         fileProgressCallback: (String, Long, Long) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
@@ -106,7 +107,11 @@ actual class RustEngineBridge actual constructor() {
         bridge.startControlPumpWithClipboardDelegate(
             clipboardDelegate = object : NSObject(), LuminaClipboardDelegateProtocol {
                 override fun onClipboardWithText(text: String) {
-                    clipboardCallback(text)
+                    clipboardTextCallback(text)
+                }
+
+                override fun onClipboardImageWithMimeType(mimeType: String, data: NSData) {
+                    clipboardImageCallback(mimeType, data.toByteArray())
                 }
             },
             fileDelegate = object : NSObject(), LuminaFileTransferDelegateProtocol {
@@ -205,6 +210,17 @@ actual class RustEngineBridge actual constructor() {
     actual fun sendClipboard(text: String) {
         IosFfiInterop.runBool("sendClipboard") { errorPtr ->
             bridge.sendClipboardWithText(text, errorPtr)
+        }
+    }
+
+    actual fun sendClipboardPayload(text: String?, mimeType: String?, imageData: ByteArray?) {
+        val data = imageData?.let { bytes ->
+            bytes.usePinned { pinned ->
+                NSData.create(bytes = pinned.addressOf(0), length = bytes.size.toULong())
+            }
+        }
+        IosFfiInterop.runBool("sendClipboardPayload") { errorPtr ->
+            bridge.sendClipboardPayloadWithText(text, mimeType, data, errorPtr)
         }
     }
 
@@ -427,7 +443,8 @@ actual class RustEngineBridge actual constructor() {
     }
 
     actual fun startWebrtcControlPump(
-        clipboardCallback: (String) -> Unit,
+        clipboardTextCallback: (String) -> Unit,
+        clipboardImageCallback: (String, ByteArray) -> Unit,
         fileProgressCallback: (String, Long, Long) -> Unit,
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
@@ -436,7 +453,11 @@ actual class RustEngineBridge actual constructor() {
         bridge.startWebrtcControlPumpWithClipboardDelegate(
             object : NSObject(), LuminaClipboardDelegateProtocol {
                 override fun onClipboardWithText(text: String) {
-                    clipboardCallback(text)
+                    clipboardTextCallback(text)
+                }
+
+                override fun onClipboardImageWithMimeType(mimeType: String, data: NSData) {
+                    clipboardImageCallback(mimeType, data.toByteArray())
                 }
             },
             fileDelegate = object : NSObject(), LuminaFileTransferDelegateProtocol {

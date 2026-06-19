@@ -10,6 +10,7 @@ import Foundation
 
 @objc public protocol LuminaClipboardDelegate {
     func onClipboard(text: String)
+    func onClipboardImage(mimeType: String, data: Data)
 }
 
 @objc public protocol LuminaFileTransferDelegate {
@@ -130,6 +131,28 @@ import Foundation
 
     @objc public func sendClipboardWithText(_ text: String) throws {
         try LuminaFfi.sendClipboard(text: text)
+    }
+
+    @objc public func sendClipboardPayloadWithText(
+        _ text: String?,
+        mimeType: String?,
+        imageData: Data?,
+        error: NSErrorPointer
+    ) -> Bool {
+        do {
+            try LuminaFfi.sendClipboardPayload(
+                text: text,
+                mimeType: mimeType,
+                imageData: imageData.map { Array($0) }
+            )
+            return true
+        } catch let failure as LuminaFfiError {
+            error?.pointee = failure as NSError
+            return false
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
     }
 
     @objc public func sendCollabCursor(
@@ -960,6 +983,10 @@ private final class BridgeClipboardCallback: ClipboardCallback {
 
     func onClipboard(text: String) {
         delegate.onClipboard(text: text)
+    }
+
+    func onClipboardImage(mimeType: String, data: [UInt8]) {
+        delegate.onClipboardImage(mimeType: mimeType, data: Data(data))
     }
 }
 

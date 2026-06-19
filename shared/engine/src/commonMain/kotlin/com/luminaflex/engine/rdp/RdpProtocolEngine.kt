@@ -53,7 +53,7 @@ class RdpProtocolEngine : ProtocolEngine {
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
     override fun observeFileTransferProgress(): Flow<FileTransferProgress> = emptyFlow()
-    override fun observeClipboard(): Flow<String> = emptyFlow()
+    override fun observeClipboard(): Flow<ClipboardPayload> = emptyFlow()
     override fun observeMetrics(): Flow<StreamMetrics> = _metrics.asStateFlow()
     override fun observeDisplays(): Flow<List<RemoteDisplay>> = _displays.asStateFlow()
 

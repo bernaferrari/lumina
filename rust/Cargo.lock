@@ -3547,6 +3547,7 @@ name = "lumina-core"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64",
  "dirs",
  "parking_lot",
  "serde",
@@ -3640,10 +3641,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arboard",
+ "base64",
  "clap",
  "cpal",
  "dirs",
  "enigo",
+ "image",
  "lumina-capture",
  "lumina-core",
  "lumina-crypto",

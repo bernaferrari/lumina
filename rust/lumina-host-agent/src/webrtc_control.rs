@@ -16,7 +16,7 @@ use lumina_transport::webrtc::WebRtcConnection;
 use tokio::sync::broadcast;
 use tracing::{info, warn};
 
-use crate::control::set_host_clipboard;
+use crate::clipboard_sync::set_host_clipboard;
 use crate::curtain::set_curtain;
 use crate::file_ops;
 use crate::input_injection;
@@ -101,9 +101,15 @@ async fn handle_message(
                 .await?;
         }
         MSG_CLIPBOARD => {
-            if let Ok(text) = message.clipboard_text() {
-                set_host_clipboard(&text);
-                info!("clipboard updated from viewer ({} chars)", text.len());
+            if let Ok(payload) = message.parse_clipboard() {
+                if payload.has_image() {
+                    let byte_count = payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
+                    info!("clipboard image updated from viewer ({byte_count} bytes)");
+                }
+                if !payload.text.is_empty() {
+                    info!("clipboard updated from viewer ({} chars)", payload.text.len());
+                }
+                set_host_clipboard(&payload);
             }
         }
         MSG_SELECT_DISPLAY => {
