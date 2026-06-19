@@ -140,6 +140,8 @@ fun HomeScreen(
         onBiometricUnlockChanged = viewModel::setBiometricUnlock,
         onAuditLoggingChanged = viewModel::setAuditLogging,
         onDeveloperModeChanged = viewModel::setDeveloperMode,
+        onMenuBarIconChanged = viewModel::setMenuBarIconEnabled,
+        onHideDockWhenBackgroundedChanged = viewModel::setHideDockWhenBackgrounded,
         onHotCornersChanged = viewModel::setHotCorners,
         onOnDisconnectActionChanged = viewModel::setOnDisconnectAction,
         onTrustLastConnectedHost = viewModel::trustLastConnectedHost,
