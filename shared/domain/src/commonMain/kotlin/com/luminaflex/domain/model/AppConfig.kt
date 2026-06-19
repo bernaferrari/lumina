@@ -24,6 +24,13 @@ data class AppSettings(
     val hostLiveNotification: Boolean = true,
     /** Reconnect to [ViewerSettings.lastConnectedHostId] when the app opens. */
     val autoConnectEnabled: Boolean = false,
+    /**
+     * Desktop: show host controls in the menu bar / system tray.
+     * When off, the icon still appears while screen sharing is active (like Chrome Remote Desktop).
+     */
+    val menuBarIconEnabled: Boolean = true,
+    /** macOS: hide the Dock icon when the main window is closed but the app keeps running. */
+    val hideDockWhenBackgrounded: Boolean = false,
 )
 
 @Serializable

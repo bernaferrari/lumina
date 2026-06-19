@@ -65,6 +65,8 @@ data class HomeSettingsState(
     val onDisconnectAction: HostPowerAction = HostPowerAction.LOCK,
     val trustedHosts: List<String> = emptyList(),
     val lastConnectedHostId: String? = null,
+    val menuBarIconEnabled: Boolean = true,
+    val hideDockWhenBackgrounded: Boolean = false,
 )
 
 data class HomeState(
@@ -588,6 +590,16 @@ class HomeViewModel(
         reduce { state.copy(settings = state.settings.copy(developerMode = enabled)) }
     }
 
+    fun setMenuBarIconEnabled(enabled: Boolean) = intent {
+        updateConfig { it.copy(app = it.app.copy(menuBarIconEnabled = enabled)) }
+        reduce { state.copy(settings = state.settings.copy(menuBarIconEnabled = enabled)) }
+    }
+
+    fun setHideDockWhenBackgrounded(enabled: Boolean) = intent {
+        updateConfig { it.copy(app = it.app.copy(hideDockWhenBackgrounded = enabled)) }
+        reduce { state.copy(settings = state.settings.copy(hideDockWhenBackgrounded = enabled)) }
+    }
+
     fun setHotCorners(enabled: Boolean) = intent {
         updateConfig { it.copy(features = it.features.copy(hotCorners = enabled)) }
         reduce { state.copy(settings = state.settings.copy(hotCorners = enabled)) }
@@ -828,6 +840,8 @@ private fun LuminaConfig.toHomeSettings(): HomeSettingsState {
         onDisconnectAction = security.onDisconnectAction,
         trustedHosts = security.trustedHosts,
         lastConnectedHostId = viewer.lastConnectedHostId,
+        menuBarIconEnabled = app.menuBarIconEnabled,
+        hideDockWhenBackgrounded = app.hideDockWhenBackgrounded,
     )
 }
 

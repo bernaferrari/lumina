@@ -34,8 +34,13 @@ import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.ui.platform.HostModeButton
 import com.luminaflex.ui.platform.TrackInteractionSurface
 import com.luminaflex.ui.platform.desktopHostEntryHint
+import com.luminaflex.ui.platform.hideDockWhenBackgroundedDescription
 import com.luminaflex.ui.platform.homeShareLinkLabel
+import com.luminaflex.ui.platform.menuBarIconSettingDescription
+import com.luminaflex.ui.platform.menuBarIconSettingTitle
 import com.luminaflex.ui.platform.prefersHostInTray
+import com.luminaflex.ui.platform.supportsHideDockWhenBackgrounded
+import com.luminaflex.ui.platform.supportsMenuBarIconSetting
 import com.luminaflex.ui.platform.prefersSettingsDialog
 import com.luminaflex.ui.platform.showHostProminentOnHome
 import com.luminaflex.ui.platform.supportsHostMode
@@ -67,6 +72,8 @@ fun SettingsSheet(
     onBiometricUnlockChanged: (Boolean) -> Unit,
     onAuditLoggingChanged: (Boolean) -> Unit,
     onDeveloperModeChanged: (Boolean) -> Unit,
+    onMenuBarIconChanged: (Boolean) -> Unit,
+    onHideDockWhenBackgroundedChanged: (Boolean) -> Unit,
     onHotCornersChanged: (Boolean) -> Unit,
     onOnDisconnectActionChanged: (HostPowerAction) -> Unit,
     onTrustLastConnectedHost: () -> Unit,
@@ -100,13 +107,15 @@ fun SettingsSheet(
                     onBiometricUnlockChanged = onBiometricUnlockChanged,
                     onAuditLoggingChanged = onAuditLoggingChanged,
                     onDeveloperModeChanged = onDeveloperModeChanged,
+                    onMenuBarIconChanged = onMenuBarIconChanged,
+                    onHideDockWhenBackgroundedChanged = onHideDockWhenBackgroundedChanged,
                     onHotCornersChanged = onHotCornersChanged,
                     onOnDisconnectActionChanged = onOnDisconnectActionChanged,
                     onTrustLastConnectedHost = onTrustLastConnectedHost,
                     onRemoveTrustedHost = onRemoveTrustedHost,
                     modifier = Modifier
                         .widthIn(max = 480.dp)
-                        .heightIn(max = 520.dp),
+                        .heightIn(max = 560.dp),
                 )
             },
             confirmButton = {
@@ -142,6 +151,8 @@ fun SettingsSheet(
                 onBiometricUnlockChanged = onBiometricUnlockChanged,
                 onAuditLoggingChanged = onAuditLoggingChanged,
                 onDeveloperModeChanged = onDeveloperModeChanged,
+                onMenuBarIconChanged = onMenuBarIconChanged,
+                onHideDockWhenBackgroundedChanged = onHideDockWhenBackgroundedChanged,
                 onHotCornersChanged = onHotCornersChanged,
                 onOnDisconnectActionChanged = onOnDisconnectActionChanged,
                 onTrustLastConnectedHost = onTrustLastConnectedHost,
@@ -174,6 +185,8 @@ private fun SettingsBody(
     onBiometricUnlockChanged: (Boolean) -> Unit,
     onAuditLoggingChanged: (Boolean) -> Unit,
     onDeveloperModeChanged: (Boolean) -> Unit,
+    onMenuBarIconChanged: (Boolean) -> Unit,
+    onHideDockWhenBackgroundedChanged: (Boolean) -> Unit,
     onHotCornersChanged: (Boolean) -> Unit,
     onOnDisconnectActionChanged: (HostPowerAction) -> Unit,
     onTrustLastConnectedHost: () -> Unit,
@@ -394,6 +407,30 @@ private fun SettingsBody(
             selected = settings.onDisconnectAction,
             onSelected = onOnDisconnectActionChanged,
         )
+
+        if (supportsMenuBarIconSetting) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "Background",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            SettingsToggle(
+                title = menuBarIconSettingTitle(),
+                description = menuBarIconSettingDescription(),
+                checked = settings.menuBarIconEnabled,
+                onCheckedChange = onMenuBarIconChanged,
+            )
+            if (supportsHideDockWhenBackgrounded) {
+                SettingsToggle(
+                    title = "Hide Dock icon when in background",
+                    description = hideDockWhenBackgroundedDescription(),
+                    checked = settings.hideDockWhenBackgrounded,
+                    enabled = settings.menuBarIconEnabled,
+                    onCheckedChange = onHideDockWhenBackgroundedChanged,
+                )
+            }
+        }
 
         if (supportsHostMode && !showHostProminentOnHome) {
             Spacer(modifier = Modifier.height(12.dp))
