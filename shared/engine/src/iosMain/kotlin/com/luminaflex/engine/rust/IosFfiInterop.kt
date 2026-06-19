@@ -40,4 +40,22 @@ internal object IosFfiInterop {
             return result ?: throw FfiException("$label returned no result")
         }
     }
+
+    fun <T> runOptional(
+        label: String,
+        block: (errorPtr: kotlinx.cinterop.CPointer<ObjCObjectVar<NSError?>>) -> T?,
+    ): T? {
+        memScoped {
+            val error = alloc<ObjCObjectVar<NSError?>>()
+            error.value = null
+            val result = block(error.ptr)
+            error.value?.let { nsError ->
+                throw FfiException(
+                    message = nsError.localizedDescription ?: "$label failed",
+                    code = nsError.domain,
+                )
+            }
+            return result
+        }
+    }
 }

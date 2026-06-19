@@ -174,11 +174,17 @@ actual object PlatformRust {
         UniffiBridgeCore.rdpSendClipboardText(text)
     }
 
+    actual fun rdpSendClipboardImage(data: ByteArray, mimeType: String?) {
+        UniffiBridgeCore.rdpSendClipboardImage(data, mimeType)
+    }
+
     actual fun rdpRequestRemoteClipboard() {
         UniffiBridgeCore.rdpRequestRemoteClipboard()
     }
 
     actual fun rdpPollClipboardText(): String? = UniffiBridgeCore.rdpPollClipboardText()
+
+    actual fun rdpPollClipboardImage(): ByteArray? = UniffiBridgeCore.rdpPollClipboardImage()
 
     actual fun rdpPollAudioPcm(): List<ByteArray> = UniffiBridgeCore.rdpPollAudioPcm()
 }

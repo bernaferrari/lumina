@@ -18,6 +18,7 @@ ironrdp-rdpsnd = "0.8"
 ironrdp-displaycontrol = "0.7"
 ironrdp-svc = "0.7"
 ironrdp-core = "0.2"
+ironrdp-pdu = "0.8"
 x509-cert = { version = "0.2", default-features = false, features = ["std"] }
 sspi = { version = "0.21", features = ["network_client"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }

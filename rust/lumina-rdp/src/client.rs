@@ -1,4 +1,4 @@
-use std::io::{ErrorKind, Write};
+use std::io::ErrorKind;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -21,7 +21,8 @@ use sspi::network_client::reqwest_network_client::ReqwestNetworkClient;
 use tracing::debug;
 
 use crate::channels::{
-    build_cliprdr, build_rdpdr, build_rdpsnd, unicode_text_format, RdpAudioState, RdpClipboardState,
+    build_cliprdr, build_rdpdr, build_rdpsnd, dib_image_format, unicode_text_format, RdpAudioState,
+    RdpClipboardState,
 };
 use crate::tls::{self, TlsStream};
 
@@ -131,6 +132,13 @@ impl RdpClient {
             .and_then(|mut guard| guard.remote_text.take())
     }
 
+    pub fn take_remote_clipboard_image(&mut self) -> Option<Vec<u8>> {
+        self.clipboard
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.remote_image_png.take())
+    }
+
     pub fn take_audio_pcm(&mut self) -> Vec<Vec<u8>> {
         self.audio
             .lock()
@@ -146,6 +154,7 @@ impl RdpClient {
                 .lock()
                 .map_err(|_| LuminaError::Other("clipboard lock poisoned".into()))?;
             guard.local_text = Some(text);
+            guard.local_image_dib = None;
         }
         let Some(cliprdr) = self
             .active_stage
@@ -160,19 +169,16 @@ impl RdpClient {
         Ok(())
     }
 
-    pub fn request_remote_clipboard(&mut self) -> Result<()> {
-        let format = {
-            let guard = self
+    pub fn send_clipboard_image(&mut self, bytes: Vec<u8>, mime: Option<&str>) -> Result<()> {
+        let dib = crate::clipboard_image::encode_image_as_dib(&bytes, mime)?;
+        {
+            let mut guard = self
                 .clipboard
                 .lock()
                 .map_err(|_| LuminaError::Other("clipboard lock poisoned".into()))?;
-            guard
-                .remote_text_format
-                .or_else(|| Some(unicode_text_format().id))
-        };
-        let Some(format) = format else {
-            return Ok(());
-        };
+            guard.local_image_dib = Some(dib);
+            guard.local_text = None;
+        }
         let Some(cliprdr) = self
             .active_stage
             .get_svc_processor_mut::<CliprdrClient>()
@@ -180,9 +186,51 @@ impl RdpClient {
             return Err(LuminaError::Other("RDP clipboard channel unavailable".into()));
         };
         let messages = cliprdr
-            .initiate_paste(format)
+            .initiate_copy(&[dib_image_format()])
             .map_err(|error| LuminaError::Other(error.to_string()))?;
         self.write_svc_messages(messages)?;
+        Ok(())
+    }
+
+    pub fn request_remote_clipboard(&mut self) -> Result<()> {
+        let (text_format, image_format) = {
+            let guard = self
+                .clipboard
+                .lock()
+                .map_err(|_| LuminaError::Other("clipboard lock poisoned".into()))?;
+            (
+                guard
+                    .remote_text_format
+                    .or_else(|| Some(unicode_text_format().id)),
+                guard.remote_image_format,
+            )
+        };
+        let mut pending = Vec::new();
+        {
+            let Some(cliprdr) = self
+                .active_stage
+                .get_svc_processor_mut::<CliprdrClient>()
+            else {
+                return Err(LuminaError::Other("RDP clipboard channel unavailable".into()));
+            };
+            if let Some(format) = text_format {
+                pending.push(
+                    cliprdr
+                        .initiate_paste(format)
+                        .map_err(|error| LuminaError::Other(error.to_string()))?,
+                );
+            }
+            if let Some(format) = image_format {
+                pending.push(
+                    cliprdr
+                        .initiate_paste(format)
+                        .map_err(|error| LuminaError::Other(error.to_string()))?,
+                );
+            }
+        }
+        for messages in pending {
+            self.write_svc_messages(messages)?;
+        }
         Ok(())
     }
 

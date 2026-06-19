@@ -101,40 +101,61 @@ actual object PlatformRust {
     actual fun vncSftpUpload(localPath: String, remotePath: String): Long =
         IosPlatformRustBridge.vncSftpUpload(localPath, remotePath)
 
-    actual fun vncSftpUploadBytes(data: ByteArray, remotePath: String): Long = 0L
+    actual fun vncSftpUploadBytes(data: ByteArray, remotePath: String): Long =
+        IosPlatformRustBridge.vncSftpUploadBytes(data, remotePath)
 
     actual fun vncSshExec(command: String): RustSshExecResult =
-        RustSshExecResult(exitCode = -1, output = "")
+        IosPlatformRustBridge.vncSshExec(command)
 
     actual fun rdpConnectConfig(options: RdpConnectOptions) {
-        error("RDP requires rebuilding the iOS Rust xcframework with lumina-rdp")
+        IosPlatformRustBridge.rdpConnectConfig(options)
     }
 
-    actual fun rdpDisconnect() = Unit
+    actual fun rdpDisconnect() {
+        IosPlatformRustBridge.rdpDisconnect()
+    }
 
-    actual fun rdpWidth(): Int = 0
+    actual fun rdpWidth(): Int = IosPlatformRustBridge.rdpWidth()
 
-    actual fun rdpHeight(): Int = 0
+    actual fun rdpHeight(): Int = IosPlatformRustBridge.rdpHeight()
 
-    actual fun rdpDesktopName(): String = ""
+    actual fun rdpDesktopName(): String = IosPlatformRustBridge.rdpDesktopName()
 
-    actual fun rdpRequestFrame() = Unit
+    actual fun rdpRequestFrame() {
+        IosPlatformRustBridge.rdpRequestFrame()
+    }
 
-    actual fun rdpPoll(): VideoFrame? = null
+    actual fun rdpPoll(): VideoFrame? = IosPlatformRustBridge.rdpPoll()
 
-    actual fun rdpSendPointer(x: Int, y: Int, buttonMask: Int) = Unit
+    actual fun rdpSendPointer(x: Int, y: Int, buttonMask: Int) {
+        IosPlatformRustBridge.rdpSendPointer(x, y, buttonMask)
+    }
 
-    actual fun rdpSendKey(keyCode: Int, pressed: Boolean) = Unit
+    actual fun rdpSendKey(keyCode: Int, pressed: Boolean) {
+        IosPlatformRustBridge.rdpSendKey(keyCode, pressed)
+    }
 
-    actual fun rdpListDisplays(): List<RustRdpDisplay> = emptyList()
+    actual fun rdpListDisplays(): List<RustRdpDisplay> = IosPlatformRustBridge.rdpListDisplays()
 
-    actual fun rdpSelectDisplay(index: Int) = Unit
+    actual fun rdpSelectDisplay(index: Int) {
+        IosPlatformRustBridge.rdpSelectDisplay(index)
+    }
 
-    actual fun rdpSendClipboardText(text: String) = Unit
+    actual fun rdpSendClipboardText(text: String) {
+        IosPlatformRustBridge.rdpSendClipboardText(text)
+    }
 
-    actual fun rdpRequestRemoteClipboard() = Unit
+    actual fun rdpSendClipboardImage(data: ByteArray, mimeType: String?) {
+        IosPlatformRustBridge.rdpSendClipboardImage(data, mimeType)
+    }
 
-    actual fun rdpPollClipboardText(): String? = null
+    actual fun rdpRequestRemoteClipboard() {
+        IosPlatformRustBridge.rdpRequestRemoteClipboard()
+    }
 
-    actual fun rdpPollAudioPcm(): List<ByteArray> = emptyList()
+    actual fun rdpPollClipboardText(): String? = IosPlatformRustBridge.rdpPollClipboardText()
+
+    actual fun rdpPollClipboardImage(): ByteArray? = IosPlatformRustBridge.rdpPollClipboardImage()
+
+    actual fun rdpPollAudioPcm(): List<ByteArray> = IosPlatformRustBridge.rdpPollAudioPcm()
 }

@@ -1,6 +1,9 @@
 package com.luminaflex.engine.rust
 
+import com.luminaflex.engine.platform.RdpConnectOptions
 import com.luminaflex.engine.platform.RustDiscoveredHost
+import com.luminaflex.engine.platform.RustRdpDisplay
+import com.luminaflex.engine.platform.RustSshExecResult
 import com.luminaflex.engine.platform.RustVncDisplay
 import com.luminaflex.engine.platform.VncConnectOptions
 import com.luminaflex.engine.protocol.VideoFrame
@@ -216,6 +219,138 @@ internal object IosPlatformRustBridge {
             bridge.vncSftpUploadWithLocalPath(localPath, remotePath, errorPtr)?.longValue
         } ?: 0L
 
+    fun vncSftpUploadBytes(data: ByteArray, remotePath: String): Long =
+        IosFfiInterop.runResult("vncSftpUploadBytes") { errorPtr ->
+            bridge.vncSftpUploadBytesWithData(data.toNSData(), remotePath, errorPtr)?.longValue
+        } ?: 0L
+
+    fun vncSshExec(command: String): RustSshExecResult =
+        IosFfiInterop.runResult("vncSshExec") { errorPtr ->
+            bridge.vncSshExecWithCommand(command, errorPtr)?.let { dict ->
+                RustSshExecResult(
+                    exitCode = (dict.objectForKey("exitCode") as? platform.Foundation.NSNumber)?.intValue ?: -1,
+                    output = dict.objectForKey("output") as? String ?: "",
+                )
+            }
+        } ?: RustSshExecResult(exitCode = -1, output = "")
+
+    fun rdpConnectConfig(options: RdpConnectOptions) {
+        IosFfiInterop.runBool("rdpConnectConfig") { errorPtr ->
+            bridge.rdpConnectWithConfig(
+                host = options.host,
+                port = options.port.toUShort(),
+                username = options.username,
+                password = options.password,
+                domain = options.domain,
+                width = options.width.toUShort(),
+                height = options.height.toUShort(),
+                errorPtr,
+            )
+        }
+    }
+
+    fun rdpDisconnect() {
+        bridge.rdpDisconnect()
+    }
+
+    fun rdpWidth(): Int =
+        IosFfiInterop.runResult("rdpWidth") { errorPtr ->
+            bridge.rdpWidthAndReturnError(errorPtr)?.intValue
+        }
+
+    fun rdpHeight(): Int =
+        IosFfiInterop.runResult("rdpHeight") { errorPtr ->
+            bridge.rdpHeightAndReturnError(errorPtr)?.intValue
+        }
+
+    fun rdpDesktopName(): String =
+        IosFfiInterop.runResult("rdpDesktopName") { errorPtr ->
+            bridge.rdpDesktopNameAndReturnError(errorPtr)
+        }
+
+    fun rdpRequestFrame() {
+        IosFfiInterop.runBool("rdpRequestFrame") { errorPtr ->
+            bridge.rdpRequestFrameAndReturnError(errorPtr)
+        }
+    }
+
+    fun rdpPoll(): VideoFrame? =
+        IosFfiInterop.runOptional("rdpPoll") { errorPtr ->
+            bridge.rdpPollAndReturnError(errorPtr)?.let { toVideoFrame(it as NSDictionary) }
+        }
+
+    fun rdpSendPointer(x: Int, y: Int, buttonMask: Int) {
+        IosFfiInterop.runBool("rdpSendPointer") { errorPtr ->
+            bridge.rdpSendPointerWithX(x.toUShort(), y.toUShort(), buttonMask.toUByte(), errorPtr)
+        }
+    }
+
+    fun rdpSendKey(keyCode: Int, pressed: Boolean) {
+        IosFfiInterop.runBool("rdpSendKey") { errorPtr ->
+            bridge.rdpSendKeyWithKeyCode(keyCode.toUInt(), pressed, errorPtr)
+        }
+    }
+
+    fun rdpListDisplays(): List<RustRdpDisplay> =
+        IosFfiInterop.runResult("rdpListDisplays") { errorPtr ->
+            bridge.rdpListDisplaysAndReturnError(errorPtr)
+                ?.filterIsInstance<NSDictionary>()
+                ?.mapIndexed { index, dict ->
+                    RustRdpDisplay(
+                        index = (dict["index"] as? platform.Foundation.NSNumber)?.intValue ?: index,
+                        width = (dict["width"] as? platform.Foundation.NSNumber)?.intValue ?: 0,
+                        height = (dict["height"] as? platform.Foundation.NSNumber)?.intValue ?: 0,
+                        name = dict["name"] as? String ?: "Display",
+                        primary = (dict["primary"] as? platform.Foundation.NSNumber)?.boolValue ?: false,
+                    )
+                }
+        } ?: emptyList()
+
+    fun rdpSelectDisplay(index: Int) {
+        IosFfiInterop.runBool("rdpSelectDisplay") { errorPtr ->
+            bridge.rdpSelectDisplayWithIndex(index.toUInt(), errorPtr)
+        }
+    }
+
+    fun rdpSendClipboardText(text: String) {
+        IosFfiInterop.runBool("rdpSendClipboardText") { errorPtr ->
+            bridge.rdpSendClipboardTextWithText(text, errorPtr)
+        }
+    }
+
+    fun rdpSendClipboardImage(data: ByteArray, mimeType: String?) {
+        IosFfiInterop.runBool("rdpSendClipboardImage") { errorPtr ->
+            bridge.rdpSendClipboardImageWithData(
+                data.toNSData(),
+                mimeType = mimeType,
+                errorPtr,
+            )
+        }
+    }
+
+    fun rdpRequestRemoteClipboard() {
+        IosFfiInterop.runBool("rdpRequestRemoteClipboard") { errorPtr ->
+            bridge.rdpRequestRemoteClipboardAndReturnError(errorPtr)
+        }
+    }
+
+    fun rdpPollClipboardText(): String? =
+        IosFfiInterop.runOptional("rdpPollClipboardText") { errorPtr ->
+            bridge.rdpPollClipboardTextAndReturnError(errorPtr)
+        }
+
+    fun rdpPollClipboardImage(): ByteArray? =
+        IosFfiInterop.runOptional("rdpPollClipboardImage") { errorPtr ->
+            bridge.rdpPollClipboardImageAndReturnError(errorPtr)?.toByteArray()
+        }
+
+    fun rdpPollAudioPcm(): List<ByteArray> =
+        IosFfiInterop.runResult("rdpPollAudioPcm") { errorPtr ->
+            bridge.rdpPollAudioPcmAndReturnError(errorPtr)
+                ?.filterIsInstance<NSData>()
+                ?.map { it.toByteArray() }
+        } ?: emptyList()
+
     private fun toSftpListing(dict: NSDictionary): com.luminaflex.engine.platform.RustSftpListing {
         val entries = (dict.objectForKey("entries") as? List<*>)?.mapNotNull { item ->
             val entry = item as? NSDictionary ?: return@mapNotNull null
@@ -262,4 +397,13 @@ internal object IosPlatformRustBridge {
             }
         }
     }
+
+    private fun ByteArray.toNSData(): NSData =
+        if (isEmpty()) {
+            NSData.create(bytes = null, length = 0u)
+        } else {
+            usePinned { pinned ->
+                NSData.create(bytes = pinned.addressOf(0), length = size.toULong())
+            }
+        }
 }

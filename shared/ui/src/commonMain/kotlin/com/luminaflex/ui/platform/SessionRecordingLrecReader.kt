@@ -11,6 +11,12 @@ internal data class LrecVideoFrame(
     val rgba: ByteArray,
 )
 
+internal data class LrecAudio(
+    val pcm: ByteArray,
+    val sampleRate: Int,
+    val channels: Int,
+)
+
 internal object SessionRecordingLrecReader {
     fun readVideoFrames(recordingDir: String): List<LrecVideoFrame>? {
         val videoPath = "$recordingDir/video.lrec".toPath()
@@ -36,23 +42,31 @@ internal object SessionRecordingLrecReader {
         return frames.takeIf { it.isNotEmpty() }
     }
 
-    fun readAudioPcm(recordingDir: String): ByteArray? {
+    fun readAudio(recordingDir: String): LrecAudio? {
         val audioPath = "$recordingDir/audio.lrec".toPath()
         if (!FileSystem.SYSTEM.exists(audioPath)) return null
         val bytes = FileSystem.SYSTEM.read(audioPath) { readByteArray() }
         val buffer = Buffer().write(bytes)
         if (buffer.readUtf8() != "LREC1") return null
         val chunks = mutableListOf<ByteArray>()
+        var sampleRate = 48_000
+        var channels = 2
         while (!buffer.exhausted()) {
             buffer.readLong()
-            buffer.readInt()
-            buffer.readInt()
+            sampleRate = buffer.readInt()
+            channels = buffer.readInt()
             val size = buffer.readInt()
             chunks += buffer.readByteArray(size.toLong())
         }
         if (chunks.isEmpty()) return null
-        return chunks.reduce { acc, chunk -> acc + chunk }
+        return LrecAudio(
+            pcm = chunks.reduce { acc, chunk -> acc + chunk },
+            sampleRate = sampleRate,
+            channels = channels.coerceIn(1, 2),
+        )
     }
+
+    fun readAudioPcm(recordingDir: String): ByteArray? = readAudio(recordingDir)?.pcm
 
     private fun flattenStride(data: ByteArray, width: Int, height: Int, stride: Int): ByteArray {
         val out = ByteArray(width * height * 4)

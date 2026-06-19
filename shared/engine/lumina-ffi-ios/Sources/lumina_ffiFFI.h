@@ -50,9 +50,9 @@ typedef void (*UniffiRustFutureContinuationCallback)(uint64_t, int8_t
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_FREE
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_FREE
-typedef void (*UniffiForeignFutureFree)(uint64_t
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_DROPPED_CALLBACK
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_DROPPED_CALLBACK
+typedef void (*UniffiForeignFutureDroppedCallback)(uint64_t
     );
 
 #endif
@@ -62,192 +62,184 @@ typedef void (*UniffiCallbackInterfaceFree)(uint64_t
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE
-typedef struct UniffiForeignFuture {
-    uint64_t handle;
-    UniffiForeignFutureFree _Nonnull free;
-} UniffiForeignFuture;
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_CLONE
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_CLONE
+typedef uint64_t (*UniffiCallbackInterfaceClone)(uint64_t
+    );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_U8
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_U8
-typedef struct UniffiForeignFutureStructU8 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_DROPPED_CALLBACK_STRUCT
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_DROPPED_CALLBACK_STRUCT
+typedef struct UniffiForeignFutureDroppedCallbackStruct {
+    uint64_t handle;
+    UniffiForeignFutureDroppedCallback _Nonnull free;
+} UniffiForeignFutureDroppedCallbackStruct;
+
+#endif
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_U8
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_U8
+typedef struct UniffiForeignFutureResultU8 {
     uint8_t returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructU8;
+} UniffiForeignFutureResultU8;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_U8
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_U8
-typedef void (*UniffiForeignFutureCompleteU8)(uint64_t, UniffiForeignFutureStructU8
+typedef void (*UniffiForeignFutureCompleteU8)(uint64_t, UniffiForeignFutureResultU8
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_I8
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_I8
-typedef struct UniffiForeignFutureStructI8 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_I8
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_I8
+typedef struct UniffiForeignFutureResultI8 {
     int8_t returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructI8;
+} UniffiForeignFutureResultI8;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_I8
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_I8
-typedef void (*UniffiForeignFutureCompleteI8)(uint64_t, UniffiForeignFutureStructI8
+typedef void (*UniffiForeignFutureCompleteI8)(uint64_t, UniffiForeignFutureResultI8
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_U16
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_U16
-typedef struct UniffiForeignFutureStructU16 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_U16
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_U16
+typedef struct UniffiForeignFutureResultU16 {
     uint16_t returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructU16;
+} UniffiForeignFutureResultU16;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_U16
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_U16
-typedef void (*UniffiForeignFutureCompleteU16)(uint64_t, UniffiForeignFutureStructU16
+typedef void (*UniffiForeignFutureCompleteU16)(uint64_t, UniffiForeignFutureResultU16
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_I16
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_I16
-typedef struct UniffiForeignFutureStructI16 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_I16
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_I16
+typedef struct UniffiForeignFutureResultI16 {
     int16_t returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructI16;
+} UniffiForeignFutureResultI16;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_I16
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_I16
-typedef void (*UniffiForeignFutureCompleteI16)(uint64_t, UniffiForeignFutureStructI16
+typedef void (*UniffiForeignFutureCompleteI16)(uint64_t, UniffiForeignFutureResultI16
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_U32
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_U32
-typedef struct UniffiForeignFutureStructU32 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_U32
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_U32
+typedef struct UniffiForeignFutureResultU32 {
     uint32_t returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructU32;
+} UniffiForeignFutureResultU32;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_U32
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_U32
-typedef void (*UniffiForeignFutureCompleteU32)(uint64_t, UniffiForeignFutureStructU32
+typedef void (*UniffiForeignFutureCompleteU32)(uint64_t, UniffiForeignFutureResultU32
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_I32
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_I32
-typedef struct UniffiForeignFutureStructI32 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_I32
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_I32
+typedef struct UniffiForeignFutureResultI32 {
     int32_t returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructI32;
+} UniffiForeignFutureResultI32;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_I32
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_I32
-typedef void (*UniffiForeignFutureCompleteI32)(uint64_t, UniffiForeignFutureStructI32
+typedef void (*UniffiForeignFutureCompleteI32)(uint64_t, UniffiForeignFutureResultI32
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_U64
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_U64
-typedef struct UniffiForeignFutureStructU64 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_U64
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_U64
+typedef struct UniffiForeignFutureResultU64 {
     uint64_t returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructU64;
+} UniffiForeignFutureResultU64;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_U64
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_U64
-typedef void (*UniffiForeignFutureCompleteU64)(uint64_t, UniffiForeignFutureStructU64
+typedef void (*UniffiForeignFutureCompleteU64)(uint64_t, UniffiForeignFutureResultU64
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_I64
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_I64
-typedef struct UniffiForeignFutureStructI64 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_I64
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_I64
+typedef struct UniffiForeignFutureResultI64 {
     int64_t returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructI64;
+} UniffiForeignFutureResultI64;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_I64
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_I64
-typedef void (*UniffiForeignFutureCompleteI64)(uint64_t, UniffiForeignFutureStructI64
+typedef void (*UniffiForeignFutureCompleteI64)(uint64_t, UniffiForeignFutureResultI64
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_F32
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_F32
-typedef struct UniffiForeignFutureStructF32 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_F32
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_F32
+typedef struct UniffiForeignFutureResultF32 {
     float returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructF32;
+} UniffiForeignFutureResultF32;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_F32
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_F32
-typedef void (*UniffiForeignFutureCompleteF32)(uint64_t, UniffiForeignFutureStructF32
+typedef void (*UniffiForeignFutureCompleteF32)(uint64_t, UniffiForeignFutureResultF32
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_F64
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_F64
-typedef struct UniffiForeignFutureStructF64 {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_F64
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_F64
+typedef struct UniffiForeignFutureResultF64 {
     double returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructF64;
+} UniffiForeignFutureResultF64;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_F64
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_F64
-typedef void (*UniffiForeignFutureCompleteF64)(uint64_t, UniffiForeignFutureStructF64
+typedef void (*UniffiForeignFutureCompleteF64)(uint64_t, UniffiForeignFutureResultF64
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_POINTER
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_POINTER
-typedef struct UniffiForeignFutureStructPointer {
-    void*_Nonnull returnValue;
-    RustCallStatus callStatus;
-} UniffiForeignFutureStructPointer;
-
-#endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_POINTER
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_POINTER
-typedef void (*UniffiForeignFutureCompletePointer)(uint64_t, UniffiForeignFutureStructPointer
-    );
-
-#endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_RUST_BUFFER
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_RUST_BUFFER
-typedef struct UniffiForeignFutureStructRustBuffer {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_RUST_BUFFER
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_RUST_BUFFER
+typedef struct UniffiForeignFutureResultRustBuffer {
     RustBuffer returnValue;
     RustCallStatus callStatus;
-} UniffiForeignFutureStructRustBuffer;
+} UniffiForeignFutureResultRustBuffer;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_RUST_BUFFER
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_RUST_BUFFER
-typedef void (*UniffiForeignFutureCompleteRustBuffer)(uint64_t, UniffiForeignFutureStructRustBuffer
+typedef void (*UniffiForeignFutureCompleteRustBuffer)(uint64_t, UniffiForeignFutureResultRustBuffer
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_VOID
-#define UNIFFI_FFIDEF_FOREIGN_FUTURE_STRUCT_VOID
-typedef struct UniffiForeignFutureStructVoid {
+#ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_VOID
+#define UNIFFI_FFIDEF_FOREIGN_FUTURE_RESULT_VOID
+typedef struct UniffiForeignFutureResultVoid {
     RustCallStatus callStatus;
-} UniffiForeignFutureStructVoid;
+} UniffiForeignFutureResultVoid;
 
 #endif
 #ifndef UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_VOID
 #define UNIFFI_FFIDEF_FOREIGN_FUTURE_COMPLETE_VOID
-typedef void (*UniffiForeignFutureCompleteVoid)(uint64_t, UniffiForeignFutureStructVoid
+typedef void (*UniffiForeignFutureCompleteVoid)(uint64_t, UniffiForeignFutureResultVoid
     );
 
 #endif
@@ -261,6 +253,13 @@ typedef void (*UniffiCallbackInterfaceAudioCallbackMethod0)(uint64_t, uint64_t, 
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_CLIPBOARD_CALLBACK_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_CLIPBOARD_CALLBACK_METHOD0
 typedef void (*UniffiCallbackInterfaceClipboardCallbackMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_CLIPBOARD_CALLBACK_METHOD1
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_CLIPBOARD_CALLBACK_METHOD1
+typedef void (*UniffiCallbackInterfaceClipboardCallbackMethod1)(uint64_t, RustBuffer, RustBuffer, void* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
 
@@ -300,6 +299,13 @@ typedef void (*UniffiCallbackInterfaceFrameCallbackMethod0)(uint64_t, RustBuffer
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_METRICS_CALLBACK_METHOD0
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_METRICS_CALLBACK_METHOD0
+typedef void (*UniffiCallbackInterfaceMetricsCallbackMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_HOST_INPUT_CALLBACK_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_HOST_INPUT_CALLBACK_METHOD0
 typedef void (*UniffiCallbackInterfaceHostInputCallbackMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
@@ -314,129 +320,132 @@ typedef void (*UniffiCallbackInterfaceLuminaVncClipboardCallbackMethod0)(uint64_
     );
 
 #endif
-#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_METRICS_CALLBACK_METHOD0
-#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_METRICS_CALLBACK_METHOD0
-typedef void (*UniffiCallbackInterfaceMetricsCallbackMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
-        RustCallStatus *_Nonnull uniffiCallStatus
-    );
-
-#endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_AUDIO_CALLBACK
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_AUDIO_CALLBACK
 typedef struct UniffiVTableCallbackInterfaceAudioCallback {
-    UniffiCallbackInterfaceAudioCallbackMethod0 _Nonnull onAudioFrame;
     UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceAudioCallbackMethod0 _Nonnull onAudioFrame;
 } UniffiVTableCallbackInterfaceAudioCallback;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_CLIPBOARD_CALLBACK
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_CLIPBOARD_CALLBACK
 typedef struct UniffiVTableCallbackInterfaceClipboardCallback {
-    UniffiCallbackInterfaceClipboardCallbackMethod0 _Nonnull onClipboard;
     UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceClipboardCallbackMethod0 _Nonnull onClipboard;
+    UniffiCallbackInterfaceClipboardCallbackMethod1 _Nonnull onClipboardImage;
 } UniffiVTableCallbackInterfaceClipboardCallback;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_COLLAB_CALLBACK
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_COLLAB_CALLBACK
 typedef struct UniffiVTableCallbackInterfaceCollabCallback {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceCollabCallbackMethod0 _Nonnull onCursor;
     UniffiCallbackInterfaceCollabCallbackMethod1 _Nonnull onParticipant;
-    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
 } UniffiVTableCallbackInterfaceCollabCallback;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_ENCODED_PACKET_CALLBACK
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_ENCODED_PACKET_CALLBACK
 typedef struct UniffiVTableCallbackInterfaceEncodedPacketCallback {
-    UniffiCallbackInterfaceEncodedPacketCallbackMethod0 _Nonnull onPacket;
     UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceEncodedPacketCallbackMethod0 _Nonnull onPacket;
 } UniffiVTableCallbackInterfaceEncodedPacketCallback;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_FILE_TRANSFER_CALLBACK
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_FILE_TRANSFER_CALLBACK
 typedef struct UniffiVTableCallbackInterfaceFileTransferCallback {
-    UniffiCallbackInterfaceFileTransferCallbackMethod0 _Nonnull onProgress;
     UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceFileTransferCallbackMethod0 _Nonnull onProgress;
 } UniffiVTableCallbackInterfaceFileTransferCallback;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_FRAME_CALLBACK
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_FRAME_CALLBACK
 typedef struct UniffiVTableCallbackInterfaceFrameCallback {
-    UniffiCallbackInterfaceFrameCallbackMethod0 _Nonnull onFrame;
     UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceFrameCallbackMethod0 _Nonnull onFrame;
 } UniffiVTableCallbackInterfaceFrameCallback;
+
+#endif
+#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_METRICS_CALLBACK
+#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_METRICS_CALLBACK
+typedef struct UniffiVTableCallbackInterfaceMetricsCallback {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceMetricsCallbackMethod0 _Nonnull onMetrics;
+} UniffiVTableCallbackInterfaceMetricsCallback;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_HOST_INPUT_CALLBACK
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_HOST_INPUT_CALLBACK
 typedef struct UniffiVTableCallbackInterfaceHostInputCallback {
-    UniffiCallbackInterfaceHostInputCallbackMethod0 _Nonnull onInputJson;
     UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
+    UniffiCallbackInterfaceHostInputCallbackMethod0 _Nonnull onInputJson;
 } UniffiVTableCallbackInterfaceHostInputCallback;
 
 #endif
 #ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_LUMINA_VNC_CLIPBOARD_CALLBACK
 #define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_LUMINA_VNC_CLIPBOARD_CALLBACK
 typedef struct UniffiVTableCallbackInterfaceLuminaVncClipboardCallback {
+    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
+    UniffiCallbackInterfaceClone _Nonnull uniffiClone;
     UniffiCallbackInterfaceLuminaVncClipboardCallbackMethod0 _Nonnull onClipboard;
-    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
 } UniffiVTableCallbackInterfaceLuminaVncClipboardCallback;
-
-#endif
-#ifndef UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_METRICS_CALLBACK
-#define UNIFFI_FFIDEF_V_TABLE_CALLBACK_INTERFACE_METRICS_CALLBACK
-typedef struct UniffiVTableCallbackInterfaceMetricsCallback {
-    UniffiCallbackInterfaceMetricsCallbackMethod0 _Nonnull onMetrics;
-    UniffiCallbackInterfaceFree _Nonnull uniffiFree;
-} UniffiVTableCallbackInterfaceMetricsCallback;
 
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_AUDIOCALLBACK
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_AUDIOCALLBACK
-void uniffi_lumina_ffi_fn_init_callback_vtable_audiocallback(UniffiVTableCallbackInterfaceAudioCallback* _Nonnull vtable
+void uniffi_lumina_ffi_fn_init_callback_vtable_audiocallback(const UniffiVTableCallbackInterfaceAudioCallback* _Nonnull vtable
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_CLIPBOARDCALLBACK
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_CLIPBOARDCALLBACK
-void uniffi_lumina_ffi_fn_init_callback_vtable_clipboardcallback(UniffiVTableCallbackInterfaceClipboardCallback* _Nonnull vtable
+void uniffi_lumina_ffi_fn_init_callback_vtable_clipboardcallback(const UniffiVTableCallbackInterfaceClipboardCallback* _Nonnull vtable
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_COLLABCALLBACK
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_COLLABCALLBACK
-void uniffi_lumina_ffi_fn_init_callback_vtable_collabcallback(UniffiVTableCallbackInterfaceCollabCallback* _Nonnull vtable
+void uniffi_lumina_ffi_fn_init_callback_vtable_collabcallback(const UniffiVTableCallbackInterfaceCollabCallback* _Nonnull vtable
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_ENCODEDPACKETCALLBACK
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_ENCODEDPACKETCALLBACK
-void uniffi_lumina_ffi_fn_init_callback_vtable_encodedpacketcallback(UniffiVTableCallbackInterfaceEncodedPacketCallback* _Nonnull vtable
+void uniffi_lumina_ffi_fn_init_callback_vtable_encodedpacketcallback(const UniffiVTableCallbackInterfaceEncodedPacketCallback* _Nonnull vtable
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_FILETRANSFERCALLBACK
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_FILETRANSFERCALLBACK
-void uniffi_lumina_ffi_fn_init_callback_vtable_filetransfercallback(UniffiVTableCallbackInterfaceFileTransferCallback* _Nonnull vtable
+void uniffi_lumina_ffi_fn_init_callback_vtable_filetransfercallback(const UniffiVTableCallbackInterfaceFileTransferCallback* _Nonnull vtable
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_FRAMECALLBACK
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_FRAMECALLBACK
-void uniffi_lumina_ffi_fn_init_callback_vtable_framecallback(UniffiVTableCallbackInterfaceFrameCallback* _Nonnull vtable
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_HOSTINPUTCALLBACK
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_HOSTINPUTCALLBACK
-void uniffi_lumina_ffi_fn_init_callback_vtable_hostinputcallback(UniffiVTableCallbackInterfaceHostInputCallback* _Nonnull vtable
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_LUMINAVNCCLIPBOARDCALLBACK
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_LUMINAVNCCLIPBOARDCALLBACK
-void uniffi_lumina_ffi_fn_init_callback_vtable_luminavncclipboardcallback(UniffiVTableCallbackInterfaceLuminaVncClipboardCallback* _Nonnull vtable
+void uniffi_lumina_ffi_fn_init_callback_vtable_framecallback(const UniffiVTableCallbackInterfaceFrameCallback* _Nonnull vtable
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_METRICSCALLBACK
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_METRICSCALLBACK
-void uniffi_lumina_ffi_fn_init_callback_vtable_metricscallback(UniffiVTableCallbackInterfaceMetricsCallback* _Nonnull vtable
+void uniffi_lumina_ffi_fn_init_callback_vtable_metricscallback(const UniffiVTableCallbackInterfaceMetricsCallback* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_HOSTINPUTCALLBACK
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_HOSTINPUTCALLBACK
+void uniffi_lumina_ffi_fn_init_callback_vtable_hostinputcallback(const UniffiVTableCallbackInterfaceHostInputCallback* _Nonnull vtable
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_LUMINAVNCCLIPBOARDCALLBACK
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_INIT_CALLBACK_VTABLE_LUMINAVNCCLIPBOARDCALLBACK
+void uniffi_lumina_ffi_fn_init_callback_vtable_luminavncclipboardcallback(const UniffiVTableCallbackInterfaceLuminaVncClipboardCallback* _Nonnull vtable
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_CERT_FINGERPRINT_FROM_PATH
@@ -473,53 +482,9 @@ RustBuffer uniffi_lumina_ffi_fn_func_get_displays(RustCallStatus *_Nonnull out_s
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_CURTAIN_ENABLED
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_CURTAIN_ENABLED
-int8_t uniffi_lumina_ffi_fn_func_host_curtain_enabled(RustCallStatus *_Nonnull out_status
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_IS_VIEWER_CONNECTED
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_IS_VIEWER_CONNECTED
-int8_t uniffi_lumina_ffi_fn_func_host_is_viewer_connected(RustCallStatus *_Nonnull out_status
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_SEND_AUDIO
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_SEND_AUDIO
-void uniffi_lumina_ffi_fn_func_host_send_audio(RustBuffer samples, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_SEND_VIDEO_PACKET
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_SEND_VIDEO_PACKET
-void uniffi_lumina_ffi_fn_func_host_send_video_packet(RustBuffer packet, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_STREAM_CONFIG
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_STREAM_CONFIG
-RustBuffer uniffi_lumina_ffi_fn_func_host_stream_config(RustCallStatus *_Nonnull out_status
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_INITIALIZE
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_INITIALIZE
 void uniffi_lumina_ffi_fn_func_initialize(RustBuffer session_id, RustBuffer relay_endpoint, RustBuffer capabilities_json, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_ADVERTISE
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_ADVERTISE
-void uniffi_lumina_ffi_fn_func_mdns_advertise(RustBuffer host_id, RustBuffer name, uint16_t port, RustBuffer platform, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_DISCOVER_HOSTS
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_DISCOVER_HOSTS
-RustBuffer uniffi_lumina_ffi_fn_func_mdns_discover_hosts(uint64_t timeout_ms, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_STOP_ADVERTISING
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_STOP_ADVERTISING
-void uniffi_lumina_ffi_fn_func_mdns_stop_advertising(RustCallStatus *_Nonnull out_status
-    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_REQUEST_REMOTE_FILE_DOWNLOAD
@@ -540,6 +505,11 @@ void uniffi_lumina_ffi_fn_func_send_audio(RustBuffer samples, RustCallStatus *_N
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_CLIPBOARD
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_CLIPBOARD
 void uniffi_lumina_ffi_fn_func_send_clipboard(RustBuffer text, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_CLIPBOARD_PAYLOAD
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_CLIPBOARD_PAYLOAD
+void uniffi_lumina_ffi_fn_func_send_clipboard_payload(RustBuffer text, RustBuffer mime_type, RustBuffer image_data, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_COLLAB_CURSOR
@@ -570,11 +540,6 @@ void uniffi_lumina_ffi_fn_func_send_text_input(RustBuffer text, RustCallStatus *
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_VIEWER_VIDEO
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_VIEWER_VIDEO
 void uniffi_lumina_ffi_fn_func_send_viewer_video(uint32_t width, uint32_t height, uint64_t timestamp_us, int8_t keyframe, RustBuffer payload, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SET_HOST_INPUT_CALLBACK
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SET_HOST_INPUT_CALLBACK
-void uniffi_lumina_ffi_fn_func_set_host_input_callback(uint64_t callback, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SET_INCOMING_DIRECTORY
@@ -613,11 +578,6 @@ RustBuffer uniffi_lumina_ffi_fn_func_start_file_transfer_to(RustBuffer path, Rus
 void uniffi_lumina_ffi_fn_func_start_frame_pump(uint64_t callback, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_HOST
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_HOST
-void uniffi_lumina_ffi_fn_func_start_host(RustBuffer bind_addr, RustBuffer cert_path, uint32_t _fps, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_METRICS_PUMP
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_METRICS_PUMP
 void uniffi_lumina_ffi_fn_func_start_metrics_pump(uint64_t callback, RustCallStatus *_Nonnull out_status
@@ -629,31 +589,19 @@ void uniffi_lumina_ffi_fn_func_stop_audio(RustCallStatus *_Nonnull out_status
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_STOP_HOST
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_STOP_HOST
-void uniffi_lumina_ffi_fn_func_stop_host(RustCallStatus *_Nonnull out_status
-    
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_ADVERTISE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_ADVERTISE
+void uniffi_lumina_ffi_fn_func_mdns_advertise(RustBuffer host_id, RustBuffer name, uint16_t port, RustBuffer platform, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_CONNECT
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_CONNECT
-void uniffi_lumina_ffi_fn_func_vnc_connect(RustBuffer endpoint, RustBuffer password, RustCallStatus *_Nonnull out_status
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_DISCOVER_HOSTS
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_DISCOVER_HOSTS
+RustBuffer uniffi_lumina_ffi_fn_func_mdns_discover_hosts(uint64_t timeout_ms, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_CONNECT_CONFIG
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_CONNECT_CONFIG
-void uniffi_lumina_ffi_fn_func_vnc_connect_config(RustBuffer config, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_DESKTOP_NAME
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_DESKTOP_NAME
-RustBuffer uniffi_lumina_ffi_fn_func_vnc_desktop_name(RustCallStatus *_Nonnull out_status
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_DISCONNECT
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_DISCONNECT
-void uniffi_lumina_ffi_fn_func_vnc_disconnect(RustCallStatus *_Nonnull out_status
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_STOP_ADVERTISING
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MDNS_STOP_ADVERTISING
+void uniffi_lumina_ffi_fn_func_mdns_stop_advertising(RustCallStatus *_Nonnull out_status
     
 );
 #endif
@@ -699,6 +647,168 @@ RustBuffer uniffi_lumina_ffi_fn_func_vnc_file_channel_start_transfer(RustBuffer 
 RustBuffer uniffi_lumina_ffi_fn_func_vnc_file_channel_start_transfer_to(RustBuffer path, RustBuffer direction, RustBuffer remote_path, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_CURTAIN_ENABLED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_CURTAIN_ENABLED
+int8_t uniffi_lumina_ffi_fn_func_host_curtain_enabled(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_IS_VIEWER_CONNECTED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_IS_VIEWER_CONNECTED
+int8_t uniffi_lumina_ffi_fn_func_host_is_viewer_connected(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_SEND_AUDIO
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_SEND_AUDIO
+void uniffi_lumina_ffi_fn_func_host_send_audio(RustBuffer samples, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_SEND_VIDEO_PACKET
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_SEND_VIDEO_PACKET
+void uniffi_lumina_ffi_fn_func_host_send_video_packet(RustBuffer packet, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_STREAM_CONFIG
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_HOST_STREAM_CONFIG
+RustBuffer uniffi_lumina_ffi_fn_func_host_stream_config(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SET_HOST_INPUT_CALLBACK
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SET_HOST_INPUT_CALLBACK
+void uniffi_lumina_ffi_fn_func_set_host_input_callback(uint64_t callback, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_HOST
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_HOST
+void uniffi_lumina_ffi_fn_func_start_host(RustBuffer bind_addr, RustBuffer cert_path, uint32_t _fps, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_STOP_HOST
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_STOP_HOST
+void uniffi_lumina_ffi_fn_func_stop_host(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_CONNECT_CONFIG
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_CONNECT_CONFIG
+void uniffi_lumina_ffi_fn_func_rdp_connect_config(RustBuffer config, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_DESKTOP_NAME
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_DESKTOP_NAME
+RustBuffer uniffi_lumina_ffi_fn_func_rdp_desktop_name(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_DISCONNECT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_DISCONNECT
+void uniffi_lumina_ffi_fn_func_rdp_disconnect(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_HEIGHT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_HEIGHT
+uint32_t uniffi_lumina_ffi_fn_func_rdp_height(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_LIST_DISPLAYS
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_LIST_DISPLAYS
+RustBuffer uniffi_lumina_ffi_fn_func_rdp_list_displays(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_POLL
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_POLL
+RustBuffer uniffi_lumina_ffi_fn_func_rdp_poll(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_POLL_AUDIO_PCM
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_POLL_AUDIO_PCM
+RustBuffer uniffi_lumina_ffi_fn_func_rdp_poll_audio_pcm(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_POLL_CLIPBOARD_IMAGE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_POLL_CLIPBOARD_IMAGE
+RustBuffer uniffi_lumina_ffi_fn_func_rdp_poll_clipboard_image(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_POLL_CLIPBOARD_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_POLL_CLIPBOARD_TEXT
+RustBuffer uniffi_lumina_ffi_fn_func_rdp_poll_clipboard_text(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_REQUEST_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_REQUEST_FRAME
+void uniffi_lumina_ffi_fn_func_rdp_request_frame(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_REQUEST_REMOTE_CLIPBOARD
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_REQUEST_REMOTE_CLIPBOARD
+void uniffi_lumina_ffi_fn_func_rdp_request_remote_clipboard(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SELECT_DISPLAY
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SELECT_DISPLAY
+void uniffi_lumina_ffi_fn_func_rdp_select_display(uint32_t index, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SEND_CLIPBOARD_IMAGE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SEND_CLIPBOARD_IMAGE
+void uniffi_lumina_ffi_fn_func_rdp_send_clipboard_image(RustBuffer data, RustBuffer mime_type, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SEND_CLIPBOARD_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SEND_CLIPBOARD_TEXT
+void uniffi_lumina_ffi_fn_func_rdp_send_clipboard_text(RustBuffer text, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SEND_KEY
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SEND_KEY
+void uniffi_lumina_ffi_fn_func_rdp_send_key(uint32_t key_code, int8_t pressed, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SEND_POINTER
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_SEND_POINTER
+void uniffi_lumina_ffi_fn_func_rdp_send_pointer(uint16_t x, uint16_t y, uint8_t button_mask, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_WIDTH
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_WIDTH
+uint32_t uniffi_lumina_ffi_fn_func_rdp_width(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_CONNECT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_CONNECT
+void uniffi_lumina_ffi_fn_func_vnc_connect(RustBuffer endpoint, RustBuffer password, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_CONNECT_CONFIG
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_CONNECT_CONFIG
+void uniffi_lumina_ffi_fn_func_vnc_connect_config(RustBuffer config, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_DESKTOP_NAME
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_DESKTOP_NAME
+RustBuffer uniffi_lumina_ffi_fn_func_vnc_desktop_name(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_DISCONNECT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_DISCONNECT
+void uniffi_lumina_ffi_fn_func_vnc_disconnect(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_HEIGHT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_HEIGHT
 uint32_t uniffi_lumina_ffi_fn_func_vnc_height(RustCallStatus *_Nonnull out_status
@@ -742,6 +852,12 @@ void uniffi_lumina_ffi_fn_func_vnc_send_key(uint32_t key_sym, int8_t pressed, Ru
 void uniffi_lumina_ffi_fn_func_vnc_send_pointer(uint16_t x, uint16_t y, uint8_t button_mask, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_WIDTH
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_WIDTH
+uint32_t uniffi_lumina_ffi_fn_func_vnc_width(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_CLOSE
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_CLOSE
 void uniffi_lumina_ffi_fn_func_vnc_sftp_close(RustCallStatus *_Nonnull out_status
@@ -774,10 +890,14 @@ void uniffi_lumina_ffi_fn_func_vnc_sftp_open(RustBuffer config, RustCallStatus *
 uint64_t uniffi_lumina_ffi_fn_func_vnc_sftp_upload(RustBuffer local_path, RustBuffer remote_path, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_WIDTH
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_WIDTH
-uint32_t uniffi_lumina_ffi_fn_func_vnc_width(RustCallStatus *_Nonnull out_status
-    
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_UPLOAD_BYTES
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SFTP_UPLOAD_BYTES
+uint64_t uniffi_lumina_ffi_fn_func_vnc_sftp_upload_bytes(RustBuffer data, RustBuffer remote_path, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SSH_EXEC
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_SSH_EXEC
+RustBuffer uniffi_lumina_ffi_fn_func_vnc_ssh_exec(RustBuffer command, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_CONNECT_HOST
@@ -1042,26 +1162,6 @@ void ffi_lumina_ffi_rust_future_free_f64(uint64_t handle
 double ffi_lumina_ffi_rust_future_complete_f64(uint64_t handle, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_FFI_LUMINA_FFI_RUST_FUTURE_POLL_POINTER
-#define UNIFFI_FFIDEF_FFI_LUMINA_FFI_RUST_FUTURE_POLL_POINTER
-void ffi_lumina_ffi_rust_future_poll_pointer(uint64_t handle, UniffiRustFutureContinuationCallback _Nonnull callback, uint64_t callback_data
-);
-#endif
-#ifndef UNIFFI_FFIDEF_FFI_LUMINA_FFI_RUST_FUTURE_CANCEL_POINTER
-#define UNIFFI_FFIDEF_FFI_LUMINA_FFI_RUST_FUTURE_CANCEL_POINTER
-void ffi_lumina_ffi_rust_future_cancel_pointer(uint64_t handle
-);
-#endif
-#ifndef UNIFFI_FFIDEF_FFI_LUMINA_FFI_RUST_FUTURE_FREE_POINTER
-#define UNIFFI_FFIDEF_FFI_LUMINA_FFI_RUST_FUTURE_FREE_POINTER
-void ffi_lumina_ffi_rust_future_free_pointer(uint64_t handle
-);
-#endif
-#ifndef UNIFFI_FFIDEF_FFI_LUMINA_FFI_RUST_FUTURE_COMPLETE_POINTER
-#define UNIFFI_FFIDEF_FFI_LUMINA_FFI_RUST_FUTURE_COMPLETE_POINTER
-void*_Nonnull ffi_lumina_ffi_rust_future_complete_pointer(uint64_t handle, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_FFI_LUMINA_FFI_RUST_FUTURE_POLL_RUST_BUFFER
 #define UNIFFI_FFIDEF_FFI_LUMINA_FFI_RUST_FUTURE_POLL_RUST_BUFFER
 void ffi_lumina_ffi_rust_future_poll_rust_buffer(uint64_t handle, UniffiRustFutureContinuationCallback _Nonnull callback, uint64_t callback_data
@@ -1138,57 +1238,9 @@ uint16_t uniffi_lumina_ffi_checksum_func_get_displays(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_CURTAIN_ENABLED
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_CURTAIN_ENABLED
-uint16_t uniffi_lumina_ffi_checksum_func_host_curtain_enabled(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_IS_VIEWER_CONNECTED
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_IS_VIEWER_CONNECTED
-uint16_t uniffi_lumina_ffi_checksum_func_host_is_viewer_connected(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_SEND_AUDIO
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_SEND_AUDIO
-uint16_t uniffi_lumina_ffi_checksum_func_host_send_audio(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_SEND_VIDEO_PACKET
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_SEND_VIDEO_PACKET
-uint16_t uniffi_lumina_ffi_checksum_func_host_send_video_packet(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_STREAM_CONFIG
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_STREAM_CONFIG
-uint16_t uniffi_lumina_ffi_checksum_func_host_stream_config(void
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_INITIALIZE
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_INITIALIZE
 uint16_t uniffi_lumina_ffi_checksum_func_initialize(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_ADVERTISE
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_ADVERTISE
-uint16_t uniffi_lumina_ffi_checksum_func_mdns_advertise(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_DISCOVER_HOSTS
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_DISCOVER_HOSTS
-uint16_t uniffi_lumina_ffi_checksum_func_mdns_discover_hosts(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_STOP_ADVERTISING
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_STOP_ADVERTISING
-uint16_t uniffi_lumina_ffi_checksum_func_mdns_stop_advertising(void
     
 );
 #endif
@@ -1213,6 +1265,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_send_audio(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_CLIPBOARD
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_CLIPBOARD
 uint16_t uniffi_lumina_ffi_checksum_func_send_clipboard(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_CLIPBOARD_PAYLOAD
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_CLIPBOARD_PAYLOAD
+uint16_t uniffi_lumina_ffi_checksum_func_send_clipboard_payload(void
     
 );
 #endif
@@ -1249,12 +1307,6 @@ uint16_t uniffi_lumina_ffi_checksum_func_send_text_input(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_VIEWER_VIDEO
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_VIEWER_VIDEO
 uint16_t uniffi_lumina_ffi_checksum_func_send_viewer_video(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SET_HOST_INPUT_CALLBACK
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SET_HOST_INPUT_CALLBACK
-uint16_t uniffi_lumina_ffi_checksum_func_set_host_input_callback(void
     
 );
 #endif
@@ -1300,12 +1352,6 @@ uint16_t uniffi_lumina_ffi_checksum_func_start_frame_pump(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_START_HOST
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_START_HOST
-uint16_t uniffi_lumina_ffi_checksum_func_start_host(void
-    
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_START_METRICS_PUMP
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_START_METRICS_PUMP
 uint16_t uniffi_lumina_ffi_checksum_func_start_metrics_pump(void
@@ -1318,33 +1364,21 @@ uint16_t uniffi_lumina_ffi_checksum_func_stop_audio(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_STOP_HOST
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_STOP_HOST
-uint16_t uniffi_lumina_ffi_checksum_func_stop_host(void
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_ADVERTISE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_ADVERTISE
+uint16_t uniffi_lumina_ffi_checksum_func_mdns_advertise(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_CONNECT
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_CONNECT
-uint16_t uniffi_lumina_ffi_checksum_func_vnc_connect(void
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_DISCOVER_HOSTS
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_DISCOVER_HOSTS
+uint16_t uniffi_lumina_ffi_checksum_func_mdns_discover_hosts(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_CONNECT_CONFIG
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_CONNECT_CONFIG
-uint16_t uniffi_lumina_ffi_checksum_func_vnc_connect_config(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_DESKTOP_NAME
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_DESKTOP_NAME
-uint16_t uniffi_lumina_ffi_checksum_func_vnc_desktop_name(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_DISCONNECT
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_DISCONNECT
-uint16_t uniffi_lumina_ffi_checksum_func_vnc_disconnect(void
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_STOP_ADVERTISING
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MDNS_STOP_ADVERTISING
+uint16_t uniffi_lumina_ffi_checksum_func_mdns_stop_advertising(void
     
 );
 #endif
@@ -1396,6 +1430,180 @@ uint16_t uniffi_lumina_ffi_checksum_func_vnc_file_channel_start_transfer_to(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_CURTAIN_ENABLED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_CURTAIN_ENABLED
+uint16_t uniffi_lumina_ffi_checksum_func_host_curtain_enabled(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_IS_VIEWER_CONNECTED
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_IS_VIEWER_CONNECTED
+uint16_t uniffi_lumina_ffi_checksum_func_host_is_viewer_connected(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_SEND_AUDIO
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_SEND_AUDIO
+uint16_t uniffi_lumina_ffi_checksum_func_host_send_audio(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_SEND_VIDEO_PACKET
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_SEND_VIDEO_PACKET
+uint16_t uniffi_lumina_ffi_checksum_func_host_send_video_packet(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_STREAM_CONFIG
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_HOST_STREAM_CONFIG
+uint16_t uniffi_lumina_ffi_checksum_func_host_stream_config(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SET_HOST_INPUT_CALLBACK
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SET_HOST_INPUT_CALLBACK
+uint16_t uniffi_lumina_ffi_checksum_func_set_host_input_callback(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_START_HOST
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_START_HOST
+uint16_t uniffi_lumina_ffi_checksum_func_start_host(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_STOP_HOST
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_STOP_HOST
+uint16_t uniffi_lumina_ffi_checksum_func_stop_host(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_CONNECT_CONFIG
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_CONNECT_CONFIG
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_connect_config(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_DESKTOP_NAME
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_DESKTOP_NAME
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_desktop_name(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_DISCONNECT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_DISCONNECT
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_disconnect(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_HEIGHT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_HEIGHT
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_height(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_LIST_DISPLAYS
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_LIST_DISPLAYS
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_list_displays(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_POLL
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_POLL
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_poll(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_POLL_AUDIO_PCM
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_POLL_AUDIO_PCM
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_poll_audio_pcm(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_POLL_CLIPBOARD_IMAGE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_POLL_CLIPBOARD_IMAGE
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_poll_clipboard_image(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_POLL_CLIPBOARD_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_POLL_CLIPBOARD_TEXT
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_poll_clipboard_text(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_REQUEST_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_REQUEST_FRAME
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_request_frame(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_REQUEST_REMOTE_CLIPBOARD
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_REQUEST_REMOTE_CLIPBOARD
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_request_remote_clipboard(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SELECT_DISPLAY
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SELECT_DISPLAY
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_select_display(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SEND_CLIPBOARD_IMAGE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SEND_CLIPBOARD_IMAGE
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_send_clipboard_image(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SEND_CLIPBOARD_TEXT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SEND_CLIPBOARD_TEXT
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_send_clipboard_text(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SEND_KEY
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SEND_KEY
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_send_key(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SEND_POINTER
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_SEND_POINTER
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_send_pointer(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_WIDTH
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_WIDTH
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_width(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_CONNECT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_CONNECT
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_connect(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_CONNECT_CONFIG
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_CONNECT_CONFIG
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_connect_config(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_DESKTOP_NAME
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_DESKTOP_NAME
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_desktop_name(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_DISCONNECT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_DISCONNECT
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_disconnect(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_HEIGHT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_HEIGHT
 uint16_t uniffi_lumina_ffi_checksum_func_vnc_height(void
@@ -1444,6 +1652,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_vnc_send_pointer(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_WIDTH
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_WIDTH
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_width(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_CLOSE
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_CLOSE
 uint16_t uniffi_lumina_ffi_checksum_func_vnc_sftp_close(void
@@ -1480,9 +1694,15 @@ uint16_t uniffi_lumina_ffi_checksum_func_vnc_sftp_upload(void
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_WIDTH
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_WIDTH
-uint16_t uniffi_lumina_ffi_checksum_func_vnc_width(void
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_UPLOAD_BYTES
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SFTP_UPLOAD_BYTES
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_sftp_upload_bytes(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SSH_EXEC
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SSH_EXEC
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_ssh_exec(void
     
 );
 #endif
@@ -1546,6 +1766,12 @@ uint16_t uniffi_lumina_ffi_checksum_method_clipboardcallback_on_clipboard(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_CLIPBOARDCALLBACK_ON_CLIPBOARD_IMAGE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_CLIPBOARDCALLBACK_ON_CLIPBOARD_IMAGE
+uint16_t uniffi_lumina_ffi_checksum_method_clipboardcallback_on_clipboard_image(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_COLLABCALLBACK_ON_CURSOR
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_COLLABCALLBACK_ON_CURSOR
 uint16_t uniffi_lumina_ffi_checksum_method_collabcallback_on_cursor(void
@@ -1576,6 +1802,12 @@ uint16_t uniffi_lumina_ffi_checksum_method_framecallback_on_frame(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_METRICSCALLBACK_ON_METRICS
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_METRICSCALLBACK_ON_METRICS
+uint16_t uniffi_lumina_ffi_checksum_method_metricscallback_on_metrics(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_HOSTINPUTCALLBACK_ON_INPUT_JSON
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_HOSTINPUTCALLBACK_ON_INPUT_JSON
 uint16_t uniffi_lumina_ffi_checksum_method_hostinputcallback_on_input_json(void
@@ -1585,12 +1817,6 @@ uint16_t uniffi_lumina_ffi_checksum_method_hostinputcallback_on_input_json(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_LUMINAVNCCLIPBOARDCALLBACK_ON_CLIPBOARD
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_LUMINAVNCCLIPBOARDCALLBACK_ON_CLIPBOARD
 uint16_t uniffi_lumina_ffi_checksum_method_luminavncclipboardcallback_on_clipboard(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_METRICSCALLBACK_ON_METRICS
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_METHOD_METRICSCALLBACK_ON_METRICS
-uint16_t uniffi_lumina_ffi_checksum_method_metricscallback_on_metrics(void
     
 );
 #endif

@@ -169,6 +169,16 @@ pub fn rdp_send_clipboard_text(text: String) -> Result<(), LuminaFfiError> {
 }
 
 #[uniffi::export]
+pub fn rdp_send_clipboard_image(data: Vec<u8>, mime_type: Option<String>) -> Result<(), LuminaFfiError> {
+    with_rdp_mut(|state| {
+        state
+            .client
+            .send_clipboard_image(data, mime_type.as_deref())
+            .map_err(|_| LuminaFfiError::Transport)
+    })
+}
+
+#[uniffi::export]
 pub fn rdp_request_remote_clipboard() -> Result<(), LuminaFfiError> {
     with_rdp_mut(|state| {
         state
@@ -181,6 +191,11 @@ pub fn rdp_request_remote_clipboard() -> Result<(), LuminaFfiError> {
 #[uniffi::export]
 pub fn rdp_poll_clipboard_text() -> Result<Option<String>, LuminaFfiError> {
     with_rdp_mut(|state| Ok(state.client.take_remote_clipboard_text()))
+}
+
+#[uniffi::export]
+pub fn rdp_poll_clipboard_image() -> Result<Option<Vec<u8>>, LuminaFfiError> {
+    with_rdp_mut(|state| Ok(state.client.take_remote_clipboard_image()))
 }
 
 #[uniffi::export]

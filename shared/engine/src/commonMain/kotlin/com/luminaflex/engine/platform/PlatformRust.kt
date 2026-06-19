@@ -59,7 +59,9 @@ expect object PlatformRust {
     fun rdpListDisplays(): List<RustRdpDisplay>
     fun rdpSelectDisplay(index: Int)
     fun rdpSendClipboardText(text: String)
+    fun rdpSendClipboardImage(data: ByteArray, mimeType: String?)
     fun rdpRequestRemoteClipboard()
     fun rdpPollClipboardText(): String?
+    fun rdpPollClipboardImage(): ByteArray?
     fun rdpPollAudioPcm(): List<ByteArray>
 }
