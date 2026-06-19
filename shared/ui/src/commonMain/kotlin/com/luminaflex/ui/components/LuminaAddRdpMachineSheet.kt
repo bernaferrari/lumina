@@ -2,6 +2,7 @@ package com.luminaflex.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -13,6 +14,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -20,12 +22,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.luminaflex.connectivity.rdp.newRdpMachineId
 import com.luminaflex.domain.model.RdpMachine
+import com.luminaflex.domain.model.SshTunnelConfig
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -45,6 +49,12 @@ fun LuminaAddRdpMachineSheet(
     var domain by rememberSaveable { mutableStateOf(existing?.domain.orEmpty()) }
     var password by rememberSaveable { mutableStateOf("") }
     var wakeMacAddress by rememberSaveable { mutableStateOf(existing?.wakeMacAddress.orEmpty()) }
+    var sshEnabled by rememberSaveable { mutableStateOf(existing?.sshTunnel != null) }
+    var sshHost by rememberSaveable { mutableStateOf(existing?.sshTunnel?.host.orEmpty()) }
+    var sshPortText by rememberSaveable { mutableStateOf((existing?.sshTunnel?.port ?: 22).toString()) }
+    var sshUsername by rememberSaveable { mutableStateOf(existing?.sshTunnel?.username.orEmpty()) }
+    var sshPassword by rememberSaveable { mutableStateOf(existing?.sshTunnel?.password.orEmpty()) }
+    var sshKeyPath by rememberSaveable { mutableStateOf(existing?.sshTunnel?.privateKeyPath.orEmpty()) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -115,6 +125,64 @@ fun LuminaAddRdpMachineSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "OpenSSH file access", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = "Browse the Windows PC over SFTP (requires OpenSSH Server).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = sshEnabled, onCheckedChange = { sshEnabled = it })
+            }
+
+            if (sshEnabled) {
+                OutlinedTextField(
+                    value = sshHost,
+                    onValueChange = { sshHost = it },
+                    label = { Text("SSH host") },
+                    placeholder = { Text("Same as RDP host if blank") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = sshPortText,
+                    onValueChange = { sshPortText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("SSH port") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = sshUsername,
+                    onValueChange = { sshUsername = it },
+                    label = { Text("SSH username") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = sshPassword,
+                    onValueChange = { sshPassword = it },
+                    label = { Text("SSH password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = sshKeyPath,
+                    onValueChange = { sshKeyPath = it },
+                    label = { Text("Private key path (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
             OutlinedTextField(
                 value = wakeMacAddress,
                 onValueChange = { wakeMacAddress = it },
@@ -127,15 +195,32 @@ fun LuminaAddRdpMachineSheet(
             Button(
                 onClick = {
                     val port = portText.toIntOrNull()?.coerceIn(1, 65535) ?: 3389
+                    val trimmedHost = host.trim()
+                    val sshTunnel = if (sshEnabled && sshUsername.isNotBlank()) {
+                        val sshTarget = sshHost.trim().ifBlank { trimmedHost }
+                        SshTunnelConfig(
+                            host = sshTarget,
+                            port = sshPortText.toIntOrNull()?.coerceIn(1, 65535) ?: 22,
+                            username = sshUsername.trim(),
+                            password = sshPassword.takeIf { it.isNotBlank() },
+                            privateKeyPath = sshKeyPath.takeIf { it.isNotBlank() },
+                            remoteHost = sshTarget,
+                            remotePort = 22,
+                            sidecarOnly = true,
+                        )
+                    } else {
+                        null
+                    }
                     onSave(
                         RdpMachine(
                             id = existing?.id ?: newRdpMachineId(),
-                            name = name.trim().ifBlank { host.trim() },
-                            host = host.trim(),
+                            name = name.trim().ifBlank { trimmedHost },
+                            host = trimmedHost,
                             port = port,
                             username = username.trim(),
                             domain = domain.takeIf { it.isNotBlank() },
                             wakeMacAddress = wakeMacAddress.takeIf { it.isNotBlank() },
+                            sshTunnel = sshTunnel,
                         ),
                         password.takeIf { it.isNotBlank() },
                     )

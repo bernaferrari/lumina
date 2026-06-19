@@ -78,4 +78,11 @@ expect object PlatformRust {
     fun rdpShareWriteBytes(data: ByteArray, remotePath: String): Long
     fun rdpShareUploadLocal(localPath: String, remotePath: String): Long
     fun rdpShareDownload(remotePath: String, localPath: String): Long
+
+    fun rdpSftpOpen(config: VncSshConfig)
+    fun rdpSftpClose()
+    fun rdpSftpIsOpen(): Boolean
+    fun rdpSftpList(path: String): RustSftpListing
+    fun rdpSftpDownload(remotePath: String, localPath: String): Long
+    fun rdpSftpUpload(localPath: String, remotePath: String): Long
 }

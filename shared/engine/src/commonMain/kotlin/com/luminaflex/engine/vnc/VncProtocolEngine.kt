@@ -60,6 +60,8 @@ class VncProtocolEngine(
     private var buttonMask = 0
     private var vncHostAddress: String? = null
     private var sshTunnel: SshTunnelConfig? = null
+    private var sshSidecarOnly = false
+    private var useMacClipboardScripts = true
     private var reconnectAttempts = 0
     private var lastSession: NegotiatedSession? = null
     private var lastRemoteClipImageSize = 0
@@ -84,16 +86,20 @@ class VncProtocolEngine(
             ?: error("VNC host address missing (expected vnc://host:5900 or host:5900)")
         vncHostAddress = session.hostAddress
         sshTunnel = session.sshTunnel
+        sshSidecarOnly = session.sshTunnel?.sidecarOnly == true
+        useMacClipboardScripts = session.vncAuthMode == VncAuthMode.MACOS_LOGIN ||
+            (session.vncAuthMode == VncAuthMode.AUTO && !sshSidecarOnly)
         curtainDisplaySleep = session.curtainDisplaySleep
         val address = buildRustVncEndpoint(endpoint)
         val password = session.vncPassword ?: endpoint.password
+        val tunnelForVnc = session.sshTunnel?.takeUnless { sshSidecarOnly }
         PlatformRust.vncConnectConfig(
             VncConnectOptions(
                 endpoint = address,
                 password = password,
                 username = session.vncUsername,
                 authMode = session.vncAuthMode.toRust(),
-                sshTunnel = session.sshTunnel?.toRust(),
+                sshTunnel = tunnelForVnc?.toRust(),
                 useTls = session.useTls,
             ),
         )
@@ -120,6 +126,8 @@ class VncProtocolEngine(
         _displays.value = emptyList()
         vncHostAddress = null
         sshTunnel = null
+        sshSidecarOnly = false
+        useMacClipboardScripts = true
         closeSftp()
         fileChannel.close()
     }
@@ -201,6 +209,9 @@ class VncProtocolEngine(
             val sentNatively = runCatching {
                 PlatformRust.vncSendClipboardImage(imageBytes, data.imageMimeType)
             }.isSuccess
+            if (!sentNatively) {
+                openSftpIfConfigured()
+            }
             if (!sentNatively && PlatformRust.vncSftpIsOpen()) {
                 val ext = when {
                     data.imageMimeType?.contains("png", ignoreCase = true) == true -> "png"
@@ -208,9 +219,18 @@ class VncProtocolEngine(
                         data.imageMimeType?.contains("jpg", ignoreCase = true) == true -> "jpg"
                     else -> "png"
                 }
-                val remotePath = "/tmp/lumina-clipboard-${Clock.System.now().toEpochMilliseconds()}.$ext"
+                val remotePath = if (useMacClipboardScripts) {
+                    "/tmp/lumina-clipboard-${Clock.System.now().toEpochMilliseconds()}.$ext"
+                } else {
+                    "C:/Windows/Temp/lumina-clipboard-${Clock.System.now().toEpochMilliseconds()}.$ext"
+                }
                 PlatformRust.vncSftpUploadBytes(imageBytes, remotePath)
-                PlatformRust.vncSshExec(VncSshClipboardImage.sendScript(remotePath, ext))
+                val script = if (useMacClipboardScripts) {
+                    VncSshClipboardImage.sendScript(remotePath, ext)
+                } else {
+                    VncWindowsClipboardImage.sendScript(remotePath)
+                }
+                PlatformRust.vncSshExec(script)
             } else if (!sentNatively) {
                 error(
                     "VNC image clipboard requires Extended Clipboard (macOS Screen Sharing / TightVNC) " +
@@ -329,6 +349,11 @@ class VncProtocolEngine(
         PlatformRust.vncSftpOpen(tunnel.toRust())
     }
 
+    private fun openSftpIfConfigured() {
+        if (PlatformRust.vncSftpIsOpen()) return
+        sshTunnel?.let { openSftp(it) }
+    }
+
     private fun closeSftp() {
         if (PlatformRust.vncSftpIsOpen()) {
             PlatformRust.vncSftpClose()
@@ -344,12 +369,27 @@ class VncProtocolEngine(
     }
 
     private fun pollRemoteClipboardImage() {
+        openSftpIfConfigured()
         if (!PlatformRust.vncSftpIsOpen()) return
-        val sizeText = PlatformRust.vncSshExec(VncSshClipboardImage.exportToRemoteScript).output.trim()
+        val exportScript = if (useMacClipboardScripts) {
+            VncSshClipboardImage.exportToRemoteScript
+        } else {
+            VncWindowsClipboardImage.exportToRemoteScript
+        }
+        val remotePath = if (useMacClipboardScripts) {
+            VncSshClipboardImage.REMOTE_CLIP_PATH
+        } else {
+            VncWindowsClipboardImage.REMOTE_CLIP_PATH
+        }
+        val maxBytes = if (useMacClipboardScripts) {
+            VncSshClipboardImage.MAX_BYTES
+        } else {
+            VncWindowsClipboardImage.MAX_BYTES
+        }
+        val sizeText = PlatformRust.vncSshExec(exportScript).output.trim()
         val size = sizeText.toIntOrNull() ?: 0
         if (size <= 0 || size == lastRemoteClipImageSize) return
-        val bytes = PlatformRust.vncSftpReadBytes(VncSshClipboardImage.REMOTE_CLIP_PATH, VncSshClipboardImage.MAX_BYTES)
-            ?: return
+        val bytes = PlatformRust.vncSftpReadBytes(remotePath, maxBytes) ?: return
         if (bytes.isEmpty()) return
         lastRemoteClipImageSize = size
         _clipboard.tryEmit(ClipboardPayload(imageBytes = bytes, imageMimeType = "image/png"))

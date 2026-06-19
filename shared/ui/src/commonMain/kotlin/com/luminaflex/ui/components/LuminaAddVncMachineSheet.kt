@@ -55,6 +55,7 @@ fun LuminaAddVncMachineSheet(
     var sshUsername by rememberSaveable { mutableStateOf(existing?.sshTunnel?.username.orEmpty()) }
     var sshPassword by rememberSaveable { mutableStateOf(existing?.sshTunnel?.password.orEmpty()) }
     var sshKeyPath by rememberSaveable { mutableStateOf(existing?.sshTunnel?.privateKeyPath.orEmpty()) }
+    var sshSidecarOnly by rememberSaveable { mutableStateOf(existing?.sshTunnel?.sidecarOnly ?: false) }
     var wakeMacAddress by rememberSaveable { mutableStateOf(existing?.wakeMacAddress.orEmpty()) }
 
     ModalBottomSheet(
@@ -206,6 +207,21 @@ fun LuminaAddVncMachineSheet(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "SSH for files only", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = "Connect VNC direct; use SSH only for SFTP and image clipboard.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = sshSidecarOnly, onCheckedChange = { sshSidecarOnly = it })
+                }
             }
 
             OutlinedTextField(
@@ -227,8 +243,9 @@ fun LuminaAddVncMachineSheet(
                             username = sshUsername.trim(),
                             password = sshPassword.takeIf { it.isNotBlank() },
                             privateKeyPath = sshKeyPath.takeIf { it.isNotBlank() },
-                            remoteHost = "127.0.0.1",
-                            remotePort = port,
+                            remoteHost = if (sshSidecarOnly) host.trim() else "127.0.0.1",
+                            remotePort = if (sshSidecarOnly) port else port,
+                            sidecarOnly = sshSidecarOnly,
                         )
                     } else {
                         null

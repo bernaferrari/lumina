@@ -1,6 +1,27 @@
 import AVFoundation
 import Foundation
 import ReplayKit
+import UIKit
+
+private final class LuminaIosHostInputCallback: NSObject, HostInputCallback {
+    func onInputJson(json: String) {
+        guard let data = json.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let type = object["type"] as? String else {
+            return
+        }
+        switch type {
+        case "clipboard":
+            if let text = object["text"] as? String, !text.isEmpty {
+                DispatchQueue.main.async {
+                    UIPasteboard.general.string = text
+                }
+            }
+        default:
+            break
+        }
+    }
+}
 
 @objc public protocol LuminaIosHostDelegate: AnyObject {
     func onHostError(_ message: String)
@@ -39,6 +60,7 @@ import ReplayKit
             )
         }
 
+        LuminaFfi.setHostInputCallback(callback: LuminaIosHostInputCallback())
         try LuminaFfi.startHost(bindAddr: bindAddr, certPath: certPath, fps: fps)
         encoder.configure(
             width: Int32(maxWidth),

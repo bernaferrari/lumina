@@ -14,7 +14,7 @@ Pod::Spec.new do |s|
   s.public_header_files = 'Sources/lumina_ffiFFI.h'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
-    'OTHER_LDFLAGS' => '-lc++ -framework ReplayKit -framework AVFoundation',
+    'OTHER_LDFLAGS' => '-lc++ -lz -framework ReplayKit -framework AVFoundation',
     'SWIFT_INCLUDE_PATHS' => '$(PODS_TARGET_SRCROOT)/Sources',
     'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'x86_64 i386',
     'ARCHS[sdk=iphonesimulator*]' => 'arm64',
@@ -23,5 +23,6 @@ Pod::Spec.new do |s|
   s.user_target_xcconfig = {
     'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'x86_64 i386',
     'ARCHS[sdk=iphonesimulator*]' => 'arm64',
+    'OTHER_LDFLAGS' => '-lz',
   }
 end

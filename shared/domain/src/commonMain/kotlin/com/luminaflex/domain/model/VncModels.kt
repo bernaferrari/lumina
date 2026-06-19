@@ -24,6 +24,11 @@ data class SshTunnelConfig(
     /** Remote endpoint reached through the tunnel (defaults to the VNC host). */
     val remoteHost: String = "127.0.0.1",
     val remotePort: Int = 5900,
+    /**
+     * When true, VNC connects direct TCP and SSH is used only for SFTP/files/clipboard.
+     * When false, VNC is tunneled through SSH (Screens-style jump host).
+     */
+    val sidecarOnly: Boolean = false,
 )
 
 /** Saved VNC machine (Screens-style connection card). */

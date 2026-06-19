@@ -139,7 +139,7 @@ private enum LuminaVideoCodecKind: String {
             extensions: nil,
             formatDescriptionOut: &formatDescription
         )
-        guard status == noErr, formatDescription != nil else { return false }
+        guard status == noErr, let formatDescription else { return false }
 
         var session: VTDecompressionSession?
         let attr: [CFString: Any] = [
@@ -147,10 +147,16 @@ private enum LuminaVideoCodecKind: String {
             kCVPixelBufferWidthKey: 640,
             kCVPixelBufferHeightKey: 480,
         ]
+        let decoderSpecification: CFDictionary = {
+            if #available(iOS 17.0, *) {
+                return [kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true] as CFDictionary
+            }
+            return [:] as CFDictionary
+        }()
         let vtStatus = VTDecompressionSessionCreate(
             allocator: kCFAllocatorDefault,
             formatDescription: formatDescription,
-            decoderSpecification: [kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true] as CFDictionary,
+            decoderSpecification: decoderSpecification,
             imageBufferAttributes: attr as CFDictionary,
             outputCallback: nil,
             decompressionSessionOut: &session
@@ -295,14 +301,17 @@ private enum LuminaVideoCodecKind: String {
             decompressionOutputRefCon: UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
         )
 
-        let decoderSpecification: [CFString: Any] = [
-            kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true,
-        ]
+        let decoderSpecification: CFDictionary = {
+            if #available(iOS 17.0, *) {
+                return [kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder: true] as CFDictionary
+            }
+            return [:] as CFDictionary
+        }()
 
         VTDecompressionSessionCreate(
             allocator: kCFAllocatorDefault,
             formatDescription: formatDescription,
-            decoderSpecification: decoderSpecification as CFDictionary,
+            decoderSpecification: decoderSpecification,
             imageBufferAttributes: [
                 kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
                 kCVPixelBufferWidthKey: width,

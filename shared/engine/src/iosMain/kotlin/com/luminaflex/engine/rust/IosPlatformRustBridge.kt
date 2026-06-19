@@ -408,6 +408,42 @@ internal object IosPlatformRustBridge {
             bridge.rdpShareDownloadWithRemotePath(remotePath, localPath, errorPtr)?.longValue
         } ?: 0L
 
+    fun rdpSftpOpen(config: com.luminaflex.engine.platform.VncSshConfig) {
+        IosFfiInterop.runBool("rdpSftpOpen") { errorPtr ->
+            bridge.rdpSftpOpenWithConfig(
+                host = config.host,
+                port = config.port.toUInt(),
+                username = config.username,
+                password = config.password,
+                privateKeyPath = config.privateKeyPath,
+                remoteHost = config.remoteHost,
+                remotePort = config.remotePort.toUInt(),
+                error = errorPtr,
+            )
+        }
+    }
+
+    fun rdpSftpClose() {
+        bridge.rdpSftpClose()
+    }
+
+    fun rdpSftpIsOpen(): Boolean = bridge.rdpSftpIsOpen()
+
+    fun rdpSftpList(path: String): com.luminaflex.engine.platform.RustSftpListing =
+        IosFfiInterop.runResult("rdpSftpList") { errorPtr ->
+            bridge.rdpSftpListWithPath(path, errorPtr)?.let(::toSftpListing)
+        } ?: com.luminaflex.engine.platform.RustSftpListing(path, null, emptyList())
+
+    fun rdpSftpDownload(remotePath: String, localPath: String): Long =
+        IosFfiInterop.runResult("rdpSftpDownload") { errorPtr ->
+            bridge.rdpSftpDownloadWithRemotePath(remotePath, localPath, errorPtr)?.longValue
+        } ?: 0L
+
+    fun rdpSftpUpload(localPath: String, remotePath: String): Long =
+        IosFfiInterop.runResult("rdpSftpUpload") { errorPtr ->
+            bridge.rdpSftpUploadWithLocalPath(localPath, remotePath, errorPtr)?.longValue
+        } ?: 0L
+
     private fun toSftpListing(dict: NSDictionary): com.luminaflex.engine.platform.RustSftpListing {
         val entries = (dict.objectForKey("entries") as? List<*>)?.mapNotNull { item ->
             val entry = item as? NSDictionary ?: return@mapNotNull null
