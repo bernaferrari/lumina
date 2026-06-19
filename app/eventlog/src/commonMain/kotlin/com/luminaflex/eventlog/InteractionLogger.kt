@@ -95,7 +95,8 @@ class InteractionLogger(
         attrs: Map<String, String> = emptyMap(),
     ) {
         scope.launch {
-            if (!configRepository.getConfig().security.auditLogging) return@launch
+            val config = configRepository.getConfig()
+            if (!config.features.developerMode || !config.security.auditLogging) return@launch
             val eventHostId = hostId ?: attrs["host_id"]
             writer.append(
                 InteractionEvent(

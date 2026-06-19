@@ -64,9 +64,13 @@ import com.luminaflex.ui.components.LuminaMoreConnectSection
 import com.luminaflex.ui.components.LuminaQuickStartGuide
 
 import com.luminaflex.ui.platform.HostModeButton
+import com.luminaflex.ui.platform.desktopHostEntryHint
 import com.luminaflex.ui.platform.rememberLuminaSafePadding
+import com.luminaflex.ui.platform.requestHostOnboarding
+import com.luminaflex.ui.platform.showHostProminentOnHome
 import com.luminaflex.ui.platform.supportsHostMode
 import com.luminaflex.ui.platform.supportsHostNotificationSetting
+import androidx.compose.material3.TextButton
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.ui.theme.LuminaExpressiveMotion
 import com.luminaflex.ui.viewmodel.HomeState
@@ -134,6 +138,7 @@ fun HomeScreen(
         onSetPinRequested = { showSetPinDialog = true },
         onBiometricUnlockChanged = viewModel::setBiometricUnlock,
         onAuditLoggingChanged = viewModel::setAuditLogging,
+        onDeveloperModeChanged = viewModel::setDeveloperMode,
         onHotCornersChanged = viewModel::setHotCorners,
         onOnDisconnectActionChanged = viewModel::setOnDisconnectAction,
         onTrustLastConnectedHost = viewModel::trustLastConnectedHost,
@@ -483,40 +488,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeHeaderItems(
     onRelayConnect: (String, String) -> Unit,
     onContinueLastDevice: (String) -> Unit,
 ) {
-    if (supportsHostMode) {
-        item {
-            LuminaExpressiveSurface {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Share this screen",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Let someone else connect to this device.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    HostModeButton(modifier = Modifier.padding(top = 8.dp))
-                }
-            }
-        }
-    } else {
-        item {
-            LuminaExpressiveSurface {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Connect to your computers",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "On iPhone you can control Macs and PCs. Sharing this screen is on the way.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+    item {
+        LuminaExpressiveSurface {
+            HomeWelcomeHeader()
         }
     }
 
@@ -582,40 +556,9 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.homeHeaderItems(
     onRelayConnect: (String, String) -> Unit,
     onContinueLastDevice: (String) -> Unit,
 ) {
-    if (supportsHostMode) {
-        item(span = { GridItemSpan(2) }) {
-            LuminaExpressiveSurface {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Share this screen",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Let someone else connect to this device.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    HostModeButton(modifier = Modifier.padding(top = 8.dp))
-                }
-            }
-        }
-    } else {
-        item(span = { GridItemSpan(2) }) {
-            LuminaExpressiveSurface {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Connect to your computers",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "On iPhone you can control Macs and PCs. Sharing this screen is on the way.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+    item(span = { GridItemSpan(2) }) {
+        LuminaExpressiveSurface {
+            HomeWelcomeHeader()
         }
     }
 
@@ -828,4 +771,49 @@ private fun RdpMachinePreviewItem(
         onConnect = onConnect,
         onWake = onWake,
     )
+}
+
+@Composable
+private fun HomeWelcomeHeader() {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (showHostProminentOnHome && supportsHostMode) {
+            Text(
+                text = "Share this screen",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = "Let someone else connect to this device.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            HostModeButton(modifier = Modifier.padding(top = 8.dp))
+        } else {
+            Text(
+                text = "Connect to your computers",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = when {
+                    supportsHostMode -> {
+                        "Find Macs and PCs on your network. ${desktopHostEntryHint()}"
+                    }
+                    else -> {
+                        "On iPhone you can control Macs and PCs. Sharing this screen is on the way."
+                    }
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (supportsHostMode && !showHostProminentOnHome) {
+                TextButton(
+                    onClick = { requestHostOnboarding() },
+                    modifier = Modifier.padding(top = 4.dp),
+                ) {
+                    Text("Share this computer…")
+                }
+            }
+        }
+    }
 }

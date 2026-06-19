@@ -40,8 +40,11 @@ object DesktopHostLauncher : KoinComponent {
             mdnsAdvertiser.start()
         }
         CoroutineScope(Dispatchers.IO).launch {
+            val verbose = runBlocking { configRepository.getConfig().features.developerMode }
             process.inputStream.bufferedReader().forEachLine { line ->
-                println("[lumina-host] $line")
+                if (verbose) {
+                    println("[lumina-host] $line")
+                }
             }
             if (hostProcess === process) {
                 hostProcess = null

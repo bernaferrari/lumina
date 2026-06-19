@@ -4,6 +4,10 @@ actual val supportsHostNotificationSetting: Boolean = false
 
 actual val supportsHostMode: Boolean = true
 
+actual val showHostProminentOnHome: Boolean = false
+
+actual val prefersHostInTray: Boolean = true
+
 actual val supportsMdnsDiscovery: Boolean = true
 
 actual val prefersSettingsDialog: Boolean = true

@@ -8,6 +8,7 @@ import androidx.compose.ui.window.rememberWindowState
 import com.luminaflex.engine.rust.NativeLibraryLoader
 import com.luminaflex.ui.LuminaApp
 import com.luminaflex.ui.di.startLuminaKoin
+import com.luminaflex.ui.platform.DesktopHostTray
 import com.luminaflex.ui.platform.DesktopSessionWindowHost
 
 fun main() = application {
@@ -15,6 +16,13 @@ fun main() = application {
     startLuminaKoin()
 
     val windowState = rememberWindowState(width = 1280.dp, height = 800.dp)
+
+    DesktopHostTray(
+        onOpenApp = {
+            windowState.isMinimized = false
+        },
+        onQuit = ::exitApplication,
+    )
 
     Window(
         onCloseRequest = ::exitApplication,
