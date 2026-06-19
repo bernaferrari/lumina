@@ -88,6 +88,15 @@ pub fn vnc_sftp_upload(local_path: String, remote_path: String) -> Result<u64, L
 }
 
 #[uniffi::export]
+pub fn vnc_sftp_read_bytes(remote_path: String, max_bytes: u64) -> Result<Vec<u8>, LuminaFfiError> {
+    let guard = SFTP.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let client = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
+    client
+        .read_bytes(&remote_path, max_bytes.max(1))
+        .map_err(|_| LuminaFfiError::Transport)
+}
+
+#[uniffi::export]
 pub fn vnc_sftp_upload_bytes(data: Vec<u8>, remote_path: String) -> Result<u64, LuminaFfiError> {
     let guard = SFTP.lock().map_err(|_| LuminaFfiError::Transport)?;
     let client = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;

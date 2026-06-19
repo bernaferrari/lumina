@@ -3355,6 +3355,15 @@ public func connect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiEr
     )
 }
 }
+public func decodeVpxFrame(codec: String, payload: Data, timestampUs: UInt64) -> LuminaVideoFrame?  {
+    return try!  FfiConverterOptionTypeLuminaVideoFrame.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_func_decode_vpx_frame(
+        FfiConverterString.lower(codec),
+        FfiConverterData.lower(payload),
+        FfiConverterUInt64.lower(timestampUs),$0
+    )
+})
+}
 public func disconnect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_disconnect($0
     )
@@ -3384,6 +3393,11 @@ public func initialize(sessionId: String, relayEndpoint: String?, capabilitiesJs
         FfiConverterString.lower(sessionId),
         FfiConverterOptionString.lower(relayEndpoint),
         FfiConverterString.lower(capabilitiesJson),$0
+    )
+}
+}
+public func releaseVpxDecoder()  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_release_vpx_decoder($0
     )
 }
 }
@@ -3871,6 +3885,14 @@ public func vncSftpOpen(config: LuminaVncSshConfig)throws   {try rustCallWithErr
     )
 }
 }
+public func vncSftpReadBytes(remotePath: String, maxBytes: UInt64)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_vnc_sftp_read_bytes(
+        FfiConverterString.lower(remotePath),
+        FfiConverterUInt64.lower(maxBytes),$0
+    )
+})
+}
 public func vncSftpUpload(localPath: String, remotePath: String)throws  -> UInt64  {
     return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_vnc_sftp_upload(
@@ -3975,6 +3997,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_connect() != 17402) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_decode_vpx_frame() != 3211) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_disconnect() != 2368) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -3988,6 +4013,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_initialize() != 19177) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_release_vpx_decoder() != 15210) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_request_remote_file_download() != 40888) {
@@ -4210,6 +4238,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_sftp_open() != 18874) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_read_bytes() != 56794) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_sftp_upload() != 15671) {

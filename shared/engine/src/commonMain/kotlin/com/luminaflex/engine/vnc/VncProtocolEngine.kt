@@ -62,6 +62,8 @@ class VncProtocolEngine(
     private var sshTunnel: SshTunnelConfig? = null
     private var reconnectAttempts = 0
     private var lastSession: NegotiatedSession? = null
+    private var lastRemoteClipImageSize = 0
+    private var clipImagePolls = 0
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
     override fun observeFileTransferProgress(): Flow<FileTransferProgress> = fileChannel.progress
@@ -205,10 +207,7 @@ class VncProtocolEngine(
             }
             val remotePath = "/tmp/lumina-clipboard-${Clock.System.now().toEpochMilliseconds()}.$ext"
             PlatformRust.vncSftpUploadBytes(imageBytes, remotePath)
-            val clipboardClass = if (ext == "png") "PNGf" else "JPEG"
-            val script =
-                """osascript -e 'set the clipboard to (read (POSIX file "$remotePath") as «class $clipboardClass»)'"""
-            PlatformRust.vncSshExec(script)
+            PlatformRust.vncSshExec(VncSshClipboardImage.sendScript(remotePath, ext))
         }
     }
 
@@ -313,6 +312,18 @@ class VncProtocolEngine(
         check(PlatformRust.vncSftpIsOpen()) { "SFTP session is not open" }
     }
 
+    private fun pollRemoteClipboardImage() {
+        if (!PlatformRust.vncSftpIsOpen()) return
+        val sizeText = PlatformRust.vncSshExec(VncSshClipboardImage.exportToRemoteScript).output.trim()
+        val size = sizeText.toIntOrNull() ?: 0
+        if (size <= 0 || size == lastRemoteClipImageSize) return
+        val bytes = PlatformRust.vncSftpReadBytes(VncSshClipboardImage.REMOTE_CLIP_PATH, VncSshClipboardImage.MAX_BYTES)
+            ?: return
+        if (bytes.isEmpty()) return
+        lastRemoteClipImageSize = size
+        _clipboard.tryEmit(ClipboardPayload(imageBytes = bytes, imageMimeType = "image/png"))
+    }
+
     private suspend fun pasteViaClipboard(text: String) {
         if (text.isBlank()) return
         PlatformRust.vncSendClipboard(text)
@@ -374,6 +385,9 @@ class VncProtocolEngine(
                         frames = 0
                         windowStart = now
                     }
+                }
+                if (++clipImagePolls % 30 == 0) {
+                    pollRemoteClipboardImage()
                 }
                 delay(16)
             }

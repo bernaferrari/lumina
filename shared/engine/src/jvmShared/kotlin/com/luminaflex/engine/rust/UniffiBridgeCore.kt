@@ -429,6 +429,9 @@ internal object UniffiBridgeCore {
     fun vncSftpUploadBytes(data: ByteArray, remotePath: String): Long =
         ffiJvmCall { uniffi.lumina_ffi.vncSftpUploadBytes(data, remotePath).toLong() }
 
+    fun vncSftpReadBytes(remotePath: String, maxBytes: Long): ByteArray? =
+        ffiJvmCall { uniffi.lumina_ffi.vncSftpReadBytes(remotePath, maxBytes.toULong()) }
+
     fun vncSshExec(command: String): com.luminaflex.engine.platform.RustSshExecResult =
         ffiJvmCall {
             val result = uniffi.lumina_ffi.vncSshExec(command)

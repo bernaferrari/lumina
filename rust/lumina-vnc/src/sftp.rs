@@ -97,6 +97,31 @@ impl SftpClient {
         Ok(entries)
     }
 
+    pub fn read_bytes(&self, remote_path: &str, max_bytes: u64) -> Result<Vec<u8>> {
+        let sftp = self
+            .session
+            .sftp()
+            .map_err(|error| LuminaError::Transport(format!("SFTP subsystem failed: {error}")))?;
+        let mut remote = sftp
+            .open(remote_path)
+            .map_err(|error| LuminaError::Transport(format!("SFTP open failed: {error}")))?;
+        let mut out = Vec::new();
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = remote
+                .read(&mut buffer)
+                .map_err(|error| LuminaError::Transport(error.to_string()))?;
+            if read == 0 {
+                break;
+            }
+            if out.len() + read > max_bytes as usize {
+                return Err(LuminaError::Other("SFTP file exceeds size limit".into()));
+            }
+            out.extend_from_slice(&buffer[..read]);
+        }
+        Ok(out)
+    }
+
     pub fn download(&self, remote_path: &str, local_path: &Path) -> Result<u64> {
         let sftp = self
             .session

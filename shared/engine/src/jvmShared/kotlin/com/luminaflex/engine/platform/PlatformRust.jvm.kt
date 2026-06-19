@@ -123,6 +123,9 @@ actual object PlatformRust {
     actual fun vncSftpUploadBytes(data: ByteArray, remotePath: String): Long =
         UniffiBridgeCore.vncSftpUploadBytes(data, remotePath)
 
+    actual fun vncSftpReadBytes(remotePath: String, maxBytes: Long): ByteArray? =
+        UniffiBridgeCore.vncSftpReadBytes(remotePath, maxBytes)
+
     actual fun vncSshExec(command: String): RustSshExecResult =
         UniffiBridgeCore.vncSshExec(command)
 

@@ -1,0 +1,35 @@
+--- a/configure
++++ b/configure
+@@ -99,6 +99,7 @@
+ # alphabetically by architecture, generic-gnu last.
+ all_platforms="${all_platforms} arm64-android-gcc"
+ all_platforms="${all_platforms} arm64-darwin-gcc"
++all_platforms="${all_platforms} arm64-iphonesimulator-gcc"
+ all_platforms="${all_platforms} arm64-darwin20-gcc"
+ all_platforms="${all_platforms} arm64-darwin21-gcc"
+ all_platforms="${all_platforms} arm64-darwin22-gcc"
+--- a/build/make/configure.sh
++++ b/build/make/configure.sh
+@@ -990,8 +990,8 @@ setup_toolchain() {
+       add_ldflags "-arch ${toolchain%%-*}"
+       ;;
+     *-iphonesimulator-*)
+-      add_cflags  "-miphoneos-version-min=${IOS_VERSION_MIN}"
+-      add_ldflags "-miphoneos-version-min=${IOS_VERSION_MIN}"
++      add_cflags  "-mios-simulator-version-min=${IOS_VERSION_MIN}"
++      add_ldflags "-mios-simulator-version-min=${IOS_VERSION_MIN}"
+       iossim_sdk_dir="$(show_darwin_sdk_path iphonesimulator)"
+       if [ -d "${iossim_sdk_dir}" ]; then
+         add_cflags  "-isysroot ${iossim_sdk_dir}"
+@@ -1491,7 +1491,11 @@ process_common_arch() {
+           ;;
+         iphonesimulator)
+           add_asflags -f macho${bits}
+-          enabled x86 && sim_arch="-arch i386" || sim_arch="-arch x86_64"
++          case ${tgt_isa} in
++            arm64) sim_arch="-arch arm64" ;;
++            x86) sim_arch="-arch i386" ;;
++            *) sim_arch="-arch x86_64" ;;
++          esac
+           add_cflags  ${sim_arch}
+           add_ldflags ${sim_arch}

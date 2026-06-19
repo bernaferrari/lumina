@@ -45,6 +45,7 @@ expect object PlatformRust {
     fun vncSftpDownload(remotePath: String, localPath: String): Long
     fun vncSftpUpload(localPath: String, remotePath: String): Long
     fun vncSftpUploadBytes(data: ByteArray, remotePath: String): Long
+    fun vncSftpReadBytes(remotePath: String, maxBytes: Long = 10L * 1024L * 1024L): ByteArray?
     fun vncSshExec(command: String): RustSshExecResult
 
     fun rdpConnectConfig(options: RdpConnectOptions)

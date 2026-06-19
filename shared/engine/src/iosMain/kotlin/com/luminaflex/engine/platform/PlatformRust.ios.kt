@@ -104,6 +104,9 @@ actual object PlatformRust {
     actual fun vncSftpUploadBytes(data: ByteArray, remotePath: String): Long =
         IosPlatformRustBridge.vncSftpUploadBytes(data, remotePath)
 
+    actual fun vncSftpReadBytes(remotePath: String, maxBytes: Long): ByteArray? =
+        IosPlatformRustBridge.vncSftpReadBytes(remotePath, maxBytes)
+
     actual fun vncSshExec(command: String): RustSshExecResult =
         IosPlatformRustBridge.vncSshExec(command)
 
