@@ -384,30 +384,32 @@ fun SessionScreen(
                         }
                     }
 
-                    LuminaGlassMetricsPanel(
-                        latencyMs = state.metrics.latencyMs.roundToInt(),
-                        fps = state.metrics.fps.roundToInt(),
-                        bitrateKbps = state.metrics.bitrateKbps.roundToInt(),
-                        statusLabel = sessionStatusLabel(state.connectionStatus),
-                        statusActive = state.connectionStatus == ConnectionStatus.CONNECTED,
-                        detailLines = buildList {
-                            add("Quality · ${state.streamQualityLabel}")
-                            if (!state.viewportPreset.isFull) {
-                                add("Window size · ${state.viewportPreset.label}")
-                            }
-                            state.displays.find { it.index == state.selectedDisplayIndex }?.name?.let {
-                                add("Showing · $it")
-                            }
-                            if (state.clipboardSyncActive) add("Clipboard · syncing")
-                            state.clipboardPreview?.let { add("Remote · ${it.take(40)}") }
-                            state.fileTransferStatus?.let { add("Sending · $it") }
-                            if (state.watchOnlyMode) {
-                                add("Input · watch only")
-                            } else {
-                                add("Pointer · ${state.pointerMode.label}")
-                            }
-                        },
-                    )
+                    if (config.features.developerMode) {
+                        LuminaGlassMetricsPanel(
+                            latencyMs = state.metrics.latencyMs.roundToInt(),
+                            fps = state.metrics.fps.roundToInt(),
+                            bitrateKbps = state.metrics.bitrateKbps.roundToInt(),
+                            statusLabel = sessionStatusLabel(state.connectionStatus),
+                            statusActive = state.connectionStatus == ConnectionStatus.CONNECTED,
+                            detailLines = buildList {
+                                add("Quality · ${state.streamQualityLabel}")
+                                if (!state.viewportPreset.isFull) {
+                                    add("Window size · ${state.viewportPreset.label}")
+                                }
+                                state.displays.find { it.index == state.selectedDisplayIndex }?.name?.let {
+                                    add("Showing · $it")
+                                }
+                                if (state.clipboardSyncActive) add("Clipboard · syncing")
+                                state.clipboardPreview?.let { add("Remote · ${it.take(40)}") }
+                                state.fileTransferStatus?.let { add("Sending · $it") }
+                                if (state.watchOnlyMode) {
+                                    add("Input · watch only")
+                                } else {
+                                    add("Pointer · ${state.pointerMode.label}")
+                                }
+                            },
+                        )
+                    }
                 }
 
                 Column(

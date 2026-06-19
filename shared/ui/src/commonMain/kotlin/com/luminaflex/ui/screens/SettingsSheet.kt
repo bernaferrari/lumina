@@ -30,9 +30,11 @@ import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.FrameRateOption
 import com.luminaflex.domain.model.HostPowerAction
 import com.luminaflex.domain.model.StreamQualityPreset
+import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.ui.platform.HostModeButton
 import com.luminaflex.ui.platform.TrackInteractionSurface
 import com.luminaflex.ui.platform.desktopHostEntryHint
+import com.luminaflex.ui.platform.homeShareLinkLabel
 import com.luminaflex.ui.platform.prefersHostInTray
 import com.luminaflex.ui.platform.prefersSettingsDialog
 import com.luminaflex.ui.platform.showHostProminentOnHome
@@ -40,6 +42,7 @@ import com.luminaflex.ui.platform.supportsHostMode
 import com.luminaflex.ui.platform.supportsMdnsDiscovery
 import com.luminaflex.ui.platform.supportsPhoneViewportSetting
 import com.luminaflex.ui.viewmodel.HomeSettingsState
+import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -395,7 +398,7 @@ private fun SettingsBody(
         if (supportsHostMode && !showHostProminentOnHome) {
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "Share this computer",
+                text = homeShareLinkLabel().removeSuffix("…"),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -429,6 +432,7 @@ private fun SettingsBody(
                 checked = settings.auditLogging,
                 onCheckedChange = onAuditLoggingChanged,
             )
+            DeveloperLogPath()
         }
     }
 }
@@ -582,4 +586,15 @@ private fun ThemePicker(
             }
         }
     }
+}
+
+@Composable
+private fun DeveloperLogPath() {
+    val logger: InteractionLogger = koinInject()
+    Text(
+        text = "Log file: ${logger.logFilePath()}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.outline,
+        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+    )
 }

@@ -1,0 +1,33 @@
+package com.luminaflex.ui.platform
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import com.luminaflex.domain.model.LuminaConfig
+import com.luminaflex.domain.repository.ConfigRepository
+import com.luminaflex.ui.viewmodel.HomeViewModel
+import org.koin.compose.koinInject
+
+@Composable
+fun IosHostSharingOverlay() {
+    val configRepository: ConfigRepository = koinInject()
+    val homeViewModel: HomeViewModel = koinInject()
+    val homeState by homeViewModel.container.stateFlow.collectAsState()
+    val appConfig by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
+    val showOnboarding by IosHostSharingUi.showOnboarding.collectAsState()
+
+    HostOnboardingSheet(
+        visible = showOnboarding,
+        onDismiss = { IosHostSharingUi.closeOnboarding() },
+        onStartSharing = {
+            IosHostLauncher.startFromSettings(appConfig.streaming)
+            IosHostSharingUi.closeOnboarding()
+        },
+        relayUrl = appConfig.connectivity.relayUrl,
+        relayDeviceId = appConfig.connectivity.relayDeviceId,
+        relayDevicePassword = appConfig.connectivity.relayDevicePassword,
+        isRegisteringRelay = homeState.isRegisteringRelayDevice,
+        onCopied = { message -> homeViewModel.showCopiedMessage(message) },
+        remoteControlHint = "iOS can share your screen. Controlling this iPhone from another device is limited by platform policy.",
+    )
+}
