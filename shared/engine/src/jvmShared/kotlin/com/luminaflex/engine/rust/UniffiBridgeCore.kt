@@ -228,6 +228,11 @@ internal object UniffiBridgeCore {
             uniffi.lumina_ffi.mdnsDiscoverHosts(timeoutMs.toULong()).map(::toRustDiscoveredHost)
         }
 
+    fun vncDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> =
+        ffiJvmCall {
+            uniffi.lumina_ffi.vncDiscoverHosts(timeoutMs.toULong()).map(::toRustDiscoveredHost)
+        }
+
     fun mdnsAdvertise(hostId: String, name: String, port: Int, platform: String) =
         ffiJvmCall { uniffi.lumina_ffi.mdnsAdvertise(hostId, name, port.toUShort(), platform) }
 
@@ -254,6 +259,11 @@ internal object UniffiBridgeCore {
     fun rdpSendPointer(x: Int, y: Int, buttonMask: Int) =
         ffiJvmCall {
             uniffi.lumina_ffi.rdpSendPointer(x.toUShort(), y.toUShort(), buttonMask.toUByte())
+        }
+
+    fun rdpSendWheel(x: Int, y: Int, deltaX: Int, deltaY: Int) =
+        ffiJvmCall {
+            uniffi.lumina_ffi.rdpSendWheel(x.toUShort(), y.toUShort(), deltaX, deltaY)
         }
 
     fun rdpSendKey(keyCode: Int, pressed: Boolean) =
@@ -293,6 +303,35 @@ internal object UniffiBridgeCore {
     fun rdpPollAudioPcm(): List<ByteArray> =
         ffiJvmCall { uniffi.lumina_ffi.rdpPollAudioPcm() }
 
+    fun rdpShareListDirectory(path: String): com.luminaflex.engine.platform.RustSftpListing =
+        ffiJvmCall {
+            val listing = uniffi.lumina_ffi.rdpShareListDirectory(path)
+            com.luminaflex.engine.platform.RustSftpListing(
+                currentPath = listing.currentPath,
+                parentPath = listing.parentPath,
+                entries = listing.entries.map { entry ->
+                    com.luminaflex.engine.platform.RustSftpEntry(
+                        name = entry.name,
+                        path = entry.path,
+                        isDirectory = entry.isDir,
+                        sizeBytes = entry.sizeBytes.toLong(),
+                    )
+                },
+            )
+        }
+
+    fun rdpShareReadBytes(remotePath: String, maxBytes: Long): ByteArray =
+        ffiJvmCall { uniffi.lumina_ffi.rdpShareReadBytes(remotePath, maxBytes.toULong()) }
+
+    fun rdpShareWriteBytes(data: ByteArray, remotePath: String): Long =
+        ffiJvmCall { uniffi.lumina_ffi.rdpShareWriteBytes(data, remotePath).toLong() }
+
+    fun rdpShareUploadLocal(localPath: String, remotePath: String): Long =
+        ffiJvmCall { uniffi.lumina_ffi.rdpShareUploadLocal(localPath, remotePath).toLong() }
+
+    fun rdpShareDownload(remotePath: String, localPath: String): Long =
+        ffiJvmCall { uniffi.lumina_ffi.rdpShareDownload(remotePath, localPath).toLong() }
+
     fun vncConnect(endpoint: String, password: String?) =
         ffiJvmCall { uniffi.lumina_ffi.vncConnect(endpoint, password) }
 
@@ -327,15 +366,37 @@ internal object UniffiBridgeCore {
 
     fun vncRequestFrame() = ffiJvmCall { uniffi.lumina_ffi.vncRequestFrame() }
 
-    fun vncPoll(onClipboard: (String) -> Unit): VideoFrame? =
+    fun vncPoll(
+        onClipboard: (String) -> Unit,
+        onClipboardImage: (ByteArray) -> Unit = {},
+    ): VideoFrame? =
         ffiJvmCall {
             uniffi.lumina_ffi.vncPoll(
                 object : LuminaVncClipboardCallback {
                     override fun onClipboard(text: String) {
                         onClipboard(text)
                     }
+
+                    override fun onClipboardImage(mimeType: String, data: ByteArray) {
+                        if (data.isNotEmpty()) {
+                            onClipboardImage(data)
+                        }
+                    }
                 },
             )?.let(::toVideoFrame)
+        }
+
+    fun vncCursorRgba(): com.luminaflex.engine.platform.RustVncCursor? =
+        ffiJvmCall {
+            uniffi.lumina_ffi.vncCursorRgba()?.let { cursor ->
+                com.luminaflex.engine.platform.RustVncCursor(
+                    width = cursor.width.toInt(),
+                    height = cursor.height.toInt(),
+                    hotspotX = cursor.hotspotX.toInt(),
+                    hotspotY = cursor.hotspotY.toInt(),
+                    rgba = cursor.rgba,
+                )
+            }
         }
 
     fun vncSendPointer(x: Int, y: Int, buttonMask: Int) =
@@ -348,6 +409,9 @@ internal object UniffiBridgeCore {
 
     fun vncSendClipboard(text: String) =
         ffiJvmCall { uniffi.lumina_ffi.vncSendClipboard(text) }
+
+    fun vncSendClipboardImage(data: ByteArray, mimeType: String?) =
+        ffiJvmCall { uniffi.lumina_ffi.vncSendClipboardImage(data, mimeType) }
 
     fun vncFileChannelOpen(hostAddr: String, certPath: String) =
         ffiJvmCall { uniffi.lumina_ffi.vncFileChannelOpen(hostAddr, certPath) }

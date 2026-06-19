@@ -5,19 +5,43 @@ use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
+use lumina_capture::audio::pcm::{resample_to_stereo_48k, TARGET_CHANNELS, TARGET_SAMPLE_RATE};
 use lumina_encode::{AudioEncoder, EncodedAudioFrame};
 use tokio::sync::broadcast;
 use tracing::{info, warn};
 
-pub(crate) const TARGET_SAMPLE_RATE: u32 = 48_000;
-pub(crate) const TARGET_CHANNELS: u8 = 2;
-
 pub fn spawn_audio_capture(sender: broadcast::Sender<EncodedAudioFrame>) -> Arc<AtomicBool> {
     let enabled = Arc::new(AtomicBool::new(true));
 
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "macos-hw"))]
     {
-        if crate::sck_audio::spawn(sender.clone(), enabled.clone()) {
+        let sender_clone = sender.clone();
+        let enabled_flag = enabled.clone();
+        let mut encoder = match AudioEncoder::new(TARGET_SAMPLE_RATE, TARGET_CHANNELS) {
+            Ok(encoder) => encoder,
+            Err(error) => {
+                warn!("audio encoder init failed: {error}");
+                return enabled;
+            }
+        };
+        let mut pcm_buffer: Vec<i16> = Vec::new();
+        let mut started = Instant::now();
+        let frame_samples = usize::from(TARGET_CHANNELS.max(1)) * 960;
+        if lumina_capture::audio::sck::spawn_system_audio_capture(
+            Box::new(move |chunk| {
+                pcm_buffer.extend_from_slice(chunk);
+                flush_pcm(
+                    &mut pcm_buffer,
+                    frame_samples,
+                    TARGET_SAMPLE_RATE,
+                    TARGET_CHANNELS,
+                    &mut encoder,
+                    &sender_clone,
+                    &mut started,
+                );
+            }),
+            enabled_flag.clone(),
+        ) {
             return enabled;
         }
         info!("falling back to cpal audio capture");
@@ -117,6 +141,27 @@ fn run_capture_loop(
     Ok(())
 }
 
+fn flush_pcm(
+    pcm_buffer: &mut Vec<i16>,
+    frame_samples: usize,
+    sample_rate: u32,
+    channels: u8,
+    encoder: &mut AudioEncoder,
+    sender: &broadcast::Sender<EncodedAudioFrame>,
+    started: &mut Instant,
+) {
+    while pcm_buffer.len() >= frame_samples {
+        let chunk: Vec<i16> = pcm_buffer.drain(..frame_samples).collect();
+        let normalized = resample_to_stereo_48k(&chunk, sample_rate, channels);
+        let timestamp_us = started.elapsed().as_micros().min(u64::MAX as u128) as u64;
+        if let Ok(frames) = encoder.encode_chunked(&normalized, timestamp_us) {
+            for frame in frames {
+                let _ = sender.send(frame);
+            }
+        }
+    }
+}
+
 fn select_capture_device(host: &cpal::Host) -> Option<cpal::Device> {
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
@@ -185,61 +230,10 @@ fn append_samples_f32(data: &[f32], channels: u8, out: &mut Vec<i16>) {
     }
 }
 
-pub(crate) fn flush_pcm(
-    pcm_buffer: &mut Vec<i16>,
-    frame_samples: usize,
-    sample_rate: u32,
-    channels: u8,
-    encoder: &mut AudioEncoder,
-    sender: &broadcast::Sender<EncodedAudioFrame>,
-    started: &mut Instant,
-) {
-    while pcm_buffer.len() >= frame_samples {
-        let chunk: Vec<i16> = pcm_buffer.drain(..frame_samples).collect();
-        let normalized = resample_to_stereo_48k(&chunk, sample_rate, channels);
-        let timestamp_us = started.elapsed().as_micros().min(u64::MAX as u128) as u64;
-        if let Ok(frames) = encoder.encode_chunked(&normalized, timestamp_us) {
-            for frame in frames {
-                let _ = sender.send(frame);
-            }
-        }
-    }
-}
-
-pub(crate) fn resample_to_stereo_48k(input: &[i16], sample_rate: u32, channels: u8) -> Vec<i16> {
-    let channel_count = usize::from(channels.max(1));
-    if channel_count == 0 {
-        return Vec::new();
-    }
-    let mut stereo = Vec::with_capacity(input.len() / channel_count * 2);
-    for frame in input.chunks(channel_count) {
-        let left = frame.first().copied().unwrap_or(0);
-        let right = frame.get(1).copied().unwrap_or(left);
-        stereo.push(left);
-        stereo.push(right);
-    }
-    if sample_rate == TARGET_SAMPLE_RATE {
-        return stereo;
-    }
-    let input_frames = stereo.len() / 2;
-    if input_frames == 0 {
-        return stereo;
-    }
-    let output_frames =
-        ((input_frames as u64) * u64::from(TARGET_SAMPLE_RATE) / u64::from(sample_rate.max(1)))
-            .max(1) as usize;
-    let mut output = Vec::with_capacity(output_frames * 2);
-    for out_frame in 0..output_frames {
-        let src_frame = (out_frame * input_frames) / output_frames;
-        let idx = src_frame * 2;
-        output.push(stereo.get(idx).copied().unwrap_or(0));
-        output.push(stereo.get(idx + 1).copied().unwrap_or(0));
-    }
-    output
-}
-
 #[cfg(test)]
 mod tests {
+    use lumina_capture::audio::pcm::resample_to_stereo_48k;
+
     use super::*;
 
     #[test]

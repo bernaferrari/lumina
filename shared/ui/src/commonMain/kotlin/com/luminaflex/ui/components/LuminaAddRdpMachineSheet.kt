@@ -44,6 +44,7 @@ fun LuminaAddRdpMachineSheet(
     var username by rememberSaveable { mutableStateOf(existing?.username.orEmpty()) }
     var domain by rememberSaveable { mutableStateOf(existing?.domain.orEmpty()) }
     var password by rememberSaveable { mutableStateOf("") }
+    var wakeMacAddress by rememberSaveable { mutableStateOf(existing?.wakeMacAddress.orEmpty()) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -114,6 +115,15 @@ fun LuminaAddRdpMachineSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            OutlinedTextField(
+                value = wakeMacAddress,
+                onValueChange = { wakeMacAddress = it },
+                label = { Text("Wake MAC (optional)") },
+                placeholder = { Text("aa:bb:cc:dd:ee:ff") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
             Button(
                 onClick = {
                     val port = portText.toIntOrNull()?.coerceIn(1, 65535) ?: 3389
@@ -125,6 +135,7 @@ fun LuminaAddRdpMachineSheet(
                             port = port,
                             username = username.trim(),
                             domain = domain.takeIf { it.isNotBlank() },
+                            wakeMacAddress = wakeMacAddress.takeIf { it.isNotBlank() },
                         ),
                         password.takeIf { it.isNotBlank() },
                     )

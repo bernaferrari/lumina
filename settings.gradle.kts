@@ -18,6 +18,7 @@ dependencyResolutionManagement {
 // ── Shared modules ──────────────────────────────────────────────────────────
 include(":shared:domain")
 include(":shared:engine")
+include(":shared:network")
 include(":shared:connectivity")
 include(":shared:plugins")
 include(":shared:ui")

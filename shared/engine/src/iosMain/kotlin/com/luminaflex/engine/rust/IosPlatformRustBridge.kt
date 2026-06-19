@@ -29,6 +29,13 @@ internal object IosPlatformRustBridge {
                 ?.map(::toDiscoveredHost)
         }
 
+    fun vncDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> =
+        IosFfiInterop.runResult("vncDiscoverHosts") { errorPtr ->
+            bridge.vncDiscoverHostsWithTimeoutMs(timeoutMs.toULong(), errorPtr)
+                ?.filterIsInstance<NSDictionary>()
+                ?.map(::toDiscoveredHost)
+        } ?: emptyList()
+
     fun mdnsAdvertise(hostId: String, name: String, port: Int, platform: String) {
         IosFfiInterop.runBool("mdnsAdvertise") { errorPtr ->
             bridge.mdnsAdvertiseWithHostId(hostId, name, port.toUShort(), platform, errorPtr)
@@ -113,16 +120,30 @@ internal object IosPlatformRustBridge {
         }
     }
 
-    fun vncPoll(onClipboard: (String) -> Unit): VideoFrame? =
+    fun vncPoll(
+        onClipboard: (String) -> Unit,
+        onClipboardImage: (ByteArray) -> Unit = {},
+    ): VideoFrame? =
         IosFfiInterop.runResult("vncPoll") { errorPtr ->
             bridge.vncPollWithClipboardDelegateWithClipboardDelegate(
                 clipboardDelegate = object : NSObject(), LuminaVncClipboardDelegateProtocol {
                     override fun onClipboardWithText(text: String) {
                         onClipboard(text)
                     }
+
+                    override fun onClipboardImageWithMimeType(mimeType: String, data: NSData) {
+                        if (data.length > 0u) {
+                            onClipboardImage(data.toByteArray())
+                        }
+                    }
                 },
                 errorPtr,
             )?.let { toVideoFrame(it as NSDictionary) }
+        }
+
+    fun vncCursorRgba(): com.luminaflex.engine.platform.RustVncCursor? =
+        IosFfiInterop.runOptional("vncCursorRgba") { errorPtr ->
+            bridge.vncCursorRgbaAndReturnError(errorPtr)?.let(::toVncCursor)
         }
 
     fun vncSendPointer(x: Int, y: Int, buttonMask: Int) {
@@ -290,6 +311,12 @@ internal object IosPlatformRustBridge {
         }
     }
 
+    fun rdpSendWheel(x: Int, y: Int, deltaX: Int, deltaY: Int) {
+        IosFfiInterop.runBool("rdpSendWheel") { errorPtr ->
+            bridge.rdpSendWheelWithX(x.toUShort(), y.toUShort(), deltaX, deltaY, errorPtr)
+        }
+    }
+
     fun rdpSendKey(keyCode: Int, pressed: Boolean) {
         IosFfiInterop.runBool("rdpSendKey") { errorPtr ->
             bridge.rdpSendKeyWithKeyCode(keyCode.toUInt(), pressed, errorPtr)
@@ -356,6 +383,31 @@ internal object IosPlatformRustBridge {
                 ?.map { it.toByteArray() }
         } ?: emptyList()
 
+    fun rdpShareListDirectory(path: String): com.luminaflex.engine.platform.RustSftpListing =
+        IosFfiInterop.runResult("rdpShareListDirectory") { errorPtr ->
+            bridge.rdpShareListDirectoryWithPath(path, errorPtr)?.let(::toSftpListing)
+        } ?: com.luminaflex.engine.platform.RustSftpListing(path, null, emptyList())
+
+    fun rdpShareReadBytes(remotePath: String, maxBytes: Long): ByteArray =
+        IosFfiInterop.runResult("rdpShareReadBytes") { errorPtr ->
+            bridge.rdpShareReadBytesWithRemotePath(remotePath, maxBytes, errorPtr)?.toByteArray()
+        } ?: ByteArray(0)
+
+    fun rdpShareWriteBytes(data: ByteArray, remotePath: String): Long =
+        IosFfiInterop.runResult("rdpShareWriteBytes") { errorPtr ->
+            bridge.rdpShareWriteBytesWithData(data.toNSData(), remotePath, errorPtr)?.longValue
+        } ?: 0L
+
+    fun rdpShareUploadLocal(localPath: String, remotePath: String): Long =
+        IosFfiInterop.runResult("rdpShareUploadLocal") { errorPtr ->
+            bridge.rdpShareUploadLocalWithLocalPath(localPath, remotePath, errorPtr)?.longValue
+        } ?: 0L
+
+    fun rdpShareDownload(remotePath: String, localPath: String): Long =
+        IosFfiInterop.runResult("rdpShareDownload") { errorPtr ->
+            bridge.rdpShareDownloadWithRemotePath(remotePath, localPath, errorPtr)?.longValue
+        } ?: 0L
+
     private fun toSftpListing(dict: NSDictionary): com.luminaflex.engine.platform.RustSftpListing {
         val entries = (dict.objectForKey("entries") as? List<*>)?.mapNotNull { item ->
             val entry = item as? NSDictionary ?: return@mapNotNull null
@@ -370,6 +422,17 @@ internal object IosPlatformRustBridge {
             currentPath = dict.objectForKey("currentPath") as? String ?: "",
             parentPath = dict.objectForKey("parentPath") as? String,
             entries = entries,
+        )
+    }
+
+    private fun toVncCursor(dict: NSDictionary): com.luminaflex.engine.platform.RustVncCursor {
+        val data = dict.objectForKey("rgba") as NSData
+        return com.luminaflex.engine.platform.RustVncCursor(
+            width = (dict.objectForKey("width") as? Number)?.toInt() ?: 0,
+            height = (dict.objectForKey("height") as? Number)?.toInt() ?: 0,
+            hotspotX = (dict.objectForKey("hotspotX") as? Number)?.toInt() ?: 0,
+            hotspotY = (dict.objectForKey("hotspotY") as? Number)?.toInt() ?: 0,
+            rgba = data.toByteArray(),
         )
     }
 

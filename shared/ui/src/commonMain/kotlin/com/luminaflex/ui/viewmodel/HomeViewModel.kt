@@ -26,6 +26,7 @@ import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.repository.HostRepository
 import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.ui.preview.HostPreviewStore
+import com.luminaflex.network.WakeOnLan
 import com.luminaflex.ui.platform.interactionLogPlatformId
 import com.luminaflex.ui.platform.readHostCertBase64
 import com.luminaflex.ui.platform.supportsHostMode
@@ -124,11 +125,13 @@ class HomeViewModel(
         scope.launch {
             hostRepository.observeHosts().collectLatest { hosts ->
                 val nearby = hosts.filter { it.online }
-                val saved = hosts.filter { !it.online }
+                val saved = hosts
+                    .filter { !it.online }
+                    .sortedByDescending { it.lastSeen.orEmpty() }
                 intent {
                     reduce {
                         state.copy(
-                            hosts = hosts,
+                            hosts = nearby,
                             nearbyHosts = nearby,
                             savedHosts = saved,
                         )
@@ -377,6 +380,32 @@ class HomeViewModel(
         refreshRdpMachines()
         reduce { state.copy(addRdpMachineSheetVisible = false) }
         postSideEffect(HomeSideEffect.ShowMessage("Saved ${machine.name}"))
+    }
+
+    fun wakeVncMachine(machine: VncMachine) = intent {
+        val mac = machine.wakeMacAddress?.trim().orEmpty()
+        if (mac.isEmpty()) {
+            postSideEffect(HomeSideEffect.ShowMessage("Add a wake MAC address for ${machine.name}"))
+            return@intent
+        }
+        val message = WakeOnLan.send(macAddress = mac, broadcastAddress = machine.host).fold(
+            onSuccess = { "Wake packet sent to ${machine.name}" },
+            onFailure = { error -> error.message ?: "Couldn't wake ${machine.name}" },
+        )
+        postSideEffect(HomeSideEffect.ShowMessage(message))
+    }
+
+    fun wakeRdpMachine(machine: RdpMachine) = intent {
+        val mac = machine.wakeMacAddress?.trim().orEmpty()
+        if (mac.isEmpty()) {
+            postSideEffect(HomeSideEffect.ShowMessage("Add a wake MAC address for ${machine.name}"))
+            return@intent
+        }
+        val message = WakeOnLan.send(macAddress = mac, broadcastAddress = machine.host).fold(
+            onSuccess = { "Wake packet sent to ${machine.name}" },
+            onFailure = { error -> error.message ?: "Couldn't wake ${machine.name}" },
+        )
+        postSideEffect(HomeSideEffect.ShowMessage(message))
     }
 
     fun connectToRdpMachine(machine: RdpMachine) = intent {

@@ -115,6 +115,8 @@ data class SecuritySettings(
 @Serializable
 data class FeatureFlags(
     val curtainMode: Boolean = true,
+    /** VNC SSH curtain: sleep display instead of locking screen. */
+    val curtainDisplaySleep: Boolean = false,
     val hotCorners: Boolean = true,
     val onDisconnect: Boolean = true,
     val multiDisplay: Boolean = true,

@@ -115,6 +115,7 @@ class ConnectToHostUseCase(
             rdpUsername = profile.rdpUsername,
             rdpPassword = rdpPassword,
             rdpDomain = profile.rdpDomain,
+            curtainDisplaySleep = config.features.curtainDisplaySleep,
         )
     }
 

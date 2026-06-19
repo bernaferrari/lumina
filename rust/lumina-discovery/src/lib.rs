@@ -9,6 +9,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 pub const SERVICE_TYPE: &str = "_lumina._tcp.local.";
+pub const VNC_SERVICE_TYPE: &str = "_rfb._tcp.local.";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DiscoveredHost {
@@ -35,9 +36,22 @@ impl MdnsRegistry {
     }
 
     pub fn discover(&self, timeout: Duration) -> Result<Vec<DiscoveredHost>> {
+        self.browse_service(SERVICE_TYPE, timeout, host_from_service)
+    }
+
+    pub fn browse_vnc(&self, timeout: Duration) -> Result<Vec<DiscoveredHost>> {
+        self.browse_service(VNC_SERVICE_TYPE, timeout, vnc_host_from_service)
+    }
+
+    fn browse_service(
+        &self,
+        service_type: &str,
+        timeout: Duration,
+        map_host: fn(&ResolvedService) -> Option<DiscoveredHost>,
+    ) -> Result<Vec<DiscoveredHost>> {
         let receiver = self
             .daemon
-            .browse(SERVICE_TYPE)
+            .browse(service_type)
             .map_err(|error| LuminaError::Transport(format!("mDNS browse: {error}")))?;
         let results = Arc::new(Mutex::new(HashMap::<String, DiscoveredHost>::new()));
         let results_clone = Arc::clone(&results);
@@ -45,7 +59,7 @@ impl MdnsRegistry {
             while let Ok(event) = receiver.recv() {
                 match event {
                     ServiceEvent::ServiceResolved(info) => {
-                        if let Some(host) = host_from_service(info.as_ref()) {
+                        if let Some(host) = map_host(info.as_ref()) {
                             results_clone.lock().insert(host.id.clone(), host);
                         }
                     }
@@ -97,6 +111,32 @@ impl MdnsRegistry {
         }
         Ok(())
     }
+}
+
+fn vnc_host_from_service(info: &ResolvedService) -> Option<DiscoveredHost> {
+    let instance = info
+        .get_fullname()
+        .split('.')
+        .next()
+        .unwrap_or("vnc")
+        .to_string();
+    let port = info.get_port();
+    let address = info
+        .get_addresses_v4()
+        .into_iter()
+        .find(|v4| !v4.is_unspecified() && !v4.is_loopback())
+        .map(|v4| v4.to_string())?;
+    let name = info
+        .get_property_val_str("name")
+        .unwrap_or(&instance)
+        .to_string();
+    Some(DiscoveredHost {
+        id: format!("vnc://{address}:{port}"),
+        name: if name.is_empty() { instance } else { name },
+        address,
+        port,
+        platform: "macos".to_string(),
+    })
 }
 
 fn host_from_service(info: &ResolvedService) -> Option<DiscoveredHost> {

@@ -1,25 +1,21 @@
-//! macOS system audio capture via ScreenCaptureKit.
+//! macOS system audio capture via ScreenCaptureKit (feature `sck-audio`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use lumina_encode::AudioEncoder;
 use screencapturekit::cm::{AudioBuffer, AudioBufferList};
 use screencapturekit::prelude::*;
-use tokio::sync::broadcast;
 use tracing::{info, warn};
 
-use crate::audio_capture::{flush_pcm, TARGET_CHANNELS, TARGET_SAMPLE_RATE};
+use super::pcm::{resample_to_stereo_48k, TARGET_CHANNELS, TARGET_SAMPLE_RATE};
+
+pub type PcmCallback = Box<dyn FnMut(&[i16]) + Send>;
 
 struct CaptureState {
-    pcm_buffer: Vec<i16>,
-    encoder: AudioEncoder,
-    sender: broadcast::Sender<lumina_encode::EncodedAudioFrame>,
-    started: Instant,
+    callback: PcmCallback,
     enabled: Arc<AtomicBool>,
-    frame_samples: usize,
 }
 
 struct SckAudioHandler {
@@ -70,32 +66,16 @@ impl SCStreamOutputTrait for SckAudioHandler {
             return;
         }
 
-        let CaptureState {
-            pcm_buffer,
-            encoder,
-            sender,
-            started,
-            frame_samples,
-            ..
-        } = &mut *state;
-        pcm_buffer.extend_from_slice(&pcm);
-        flush_pcm(
-            pcm_buffer,
-            *frame_samples,
-            sample_rate,
-            channels,
-            encoder,
-            sender,
-            started,
-        );
+        let stereo = resample_to_stereo_48k(&pcm, sample_rate, channels);
+        if !stereo.is_empty() {
+            (state.callback)(&stereo);
+        }
     }
 }
 
-pub fn spawn(
-    sender: broadcast::Sender<lumina_encode::EncodedAudioFrame>,
-    enabled: Arc<AtomicBool>,
-) -> bool {
-    match try_spawn(sender, enabled) {
+/// Spawn ScreenCaptureKit loopback audio capture. Returns `true` when SCK audio started.
+pub fn spawn_system_audio_capture(on_pcm: PcmCallback, enabled: Arc<AtomicBool>) -> bool {
+    match try_spawn(on_pcm, enabled) {
         Ok(()) => true,
         Err(error) => {
             warn!("ScreenCaptureKit system audio unavailable: {error}");
@@ -104,10 +84,7 @@ pub fn spawn(
     }
 }
 
-fn try_spawn(
-    sender: broadcast::Sender<lumina_encode::EncodedAudioFrame>,
-    enabled: Arc<AtomicBool>,
-) -> anyhow::Result<()> {
+fn try_spawn(on_pcm: PcmCallback, enabled: Arc<AtomicBool>) -> anyhow::Result<()> {
     let content = SCShareableContent::get()
         .map_err(|error| anyhow::anyhow!("SCK shareable content: {error}"))?;
     let display = content
@@ -128,15 +105,9 @@ fn try_spawn(
         .with_sample_rate(i32::try_from(TARGET_SAMPLE_RATE).unwrap_or(48_000))
         .with_channel_count(i32::from(TARGET_CHANNELS));
 
-    let encoder = AudioEncoder::new(TARGET_SAMPLE_RATE, TARGET_CHANNELS)?;
-    let frame_samples = usize::from(TARGET_CHANNELS.max(1)) * 960;
     let state = Arc::new(Mutex::new(CaptureState {
-        pcm_buffer: Vec::new(),
-        encoder,
-        sender,
-        started: Instant::now(),
+        callback: Box::new(on_pcm),
         enabled: enabled.clone(),
-        frame_samples,
     }));
     let handler = SckAudioHandler {
         state: state.clone(),
@@ -271,4 +242,3 @@ fn bytes_to_i16_mono(data: &[u8], is_float: bool, is_big_endian: bool, bits_per_
 fn float_to_i16(sample: f32) -> i16 {
     (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16
 }
-

@@ -42,6 +42,11 @@ data class SessionUiState(
     val availableViewportPresets: List<ViewportPreset> = ViewportPreset.defaults,
     val streamQualityLabel: String = "Smart · 1080p",
     val keyboardSheetVisible: Boolean = false,
+    val touchBarSheetVisible: Boolean = false,
+    /** VNC session targeting macOS Screen Sharing — enables Touch Bar controls. */
+    val macVncTarget: Boolean = false,
+    /** Bridge (VNC/RDP) sessions record viewer video only; native sessions include negotiated audio. */
+    val partialRecording: Boolean = false,
     val finderVisible: Boolean = false,
     val finderLoading: Boolean = false,
     val finderListing: RemoteDirectoryListing? = null,

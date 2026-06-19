@@ -178,7 +178,16 @@ async fn handle_client(
             let event = match message.kind {
                 MSG_CLIPBOARD => serde_json::from_slice::<ClipboardPayload>(&message.payload)
                     .ok()
-                    .map(|payload| ("clipboard", serde_json::json!({ "text": payload.text }))),
+                    .map(|payload| {
+                        (
+                            "clipboard",
+                            serde_json::json!({
+                                "text": payload.text,
+                                "mime_type": payload.mime_type,
+                                "image_b64": payload.image_base64,
+                            }),
+                        )
+                    }),
                 MSG_DISPLAY_LIST => message
                     .parse_display_list()
                     .ok()

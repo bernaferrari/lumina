@@ -42,6 +42,7 @@ kotlin {
             implementation(project(":shared:domain"))
             implementation(project(":shared:engine"))
             implementation(project(":shared:connectivity"))
+            implementation(project(":shared:network"))
             implementation(project(":shared:plugins"))
             implementation(compose.runtime)
             implementation(compose.foundation)

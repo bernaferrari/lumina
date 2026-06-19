@@ -1,8 +1,6 @@
 mod audio_capture;
 mod audio_playback;
 mod clipboard_sync;
-#[cfg(target_os = "macos")]
-mod sck_audio;
 mod control;
 mod curtain;
 mod file_ops;

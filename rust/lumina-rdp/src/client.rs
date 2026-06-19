@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ironrdp::cliprdr::CliprdrClient;
+use ironrdp::rdpdr::Rdpdr;
 use ironrdp::connector::{self, ClientConnector, ConnectionResult, Credentials};
 use ironrdp::graphics::image_processing::PixelFormat;
 use ironrdp::pdu::gcc::KeyboardType;
@@ -15,6 +16,7 @@ use ironrdp::pdu::rdp::client_info::{CompressionType, PerformanceFlags, Timezone
 use ironrdp::session::image::DecodedImage;
 use ironrdp::session::{ActiveStage, ActiveStageOutput};
 use ironrdp_blocking::Framed;
+use ironrdp_dvc::DrdynvcClient;
 use ironrdp_svc::{SvcProcessor, SvcProcessorMessages};
 use lumina_core::error::{LuminaError, Result};
 use sspi::network_client::reqwest_network_client::ReqwestNetworkClient;
@@ -24,6 +26,10 @@ use crate::channels::{
     build_cliprdr, build_rdpdr, build_rdpsnd, dib_image_format, unicode_text_format, RdpAudioState,
     RdpClipboardState,
 };
+use crate::display_control::{
+    LuminaDisplayControl, RdpDisplayControlState, new_display_control_state, populate_displays,
+};
+use crate::rdpdr_backend::LuminaRdpdrBackend;
 use crate::tls::{self, TlsStream};
 
 pub struct RdpConnectOptions {
@@ -51,6 +57,7 @@ pub struct RdpClient {
     desktop_name: String,
     clipboard: Arc<Mutex<RdpClipboardState>>,
     audio: Arc<Mutex<RdpAudioState>>,
+    display_control: Arc<Mutex<RdpDisplayControlState>>,
     displays: Vec<RdpDisplayInfo>,
     selected_display: u32,
 }
@@ -60,6 +67,7 @@ impl RdpClient {
         let connector_config = build_config(options)?;
         let clipboard = Arc::new(Mutex::new(RdpClipboardState::default()));
         let audio = Arc::new(Mutex::new(RdpAudioState::default()));
+        let display_control = new_display_control_state();
 
         let (connection_result, framed) = connect_session(
             connector_config,
@@ -67,6 +75,7 @@ impl RdpClient {
             options.port,
             clipboard.clone(),
             audio.clone(),
+            display_control.clone(),
         )
         .map_err(|error| LuminaError::Other(error.to_string()))?;
 
@@ -77,16 +86,6 @@ impl RdpClient {
         );
         let active_stage = ActiveStage::new(connection_result);
         let desktop_name = options.host.clone();
-        let width = image.width() as u32;
-        let height = image.height() as u32;
-        let displays = vec![RdpDisplayInfo {
-            index: 0,
-            width,
-            height,
-            name: desktop_name.clone(),
-            primary: true,
-        }];
-
         let mut client = Self {
             framed,
             active_stage,
@@ -94,11 +93,56 @@ impl RdpClient {
             desktop_name,
             clipboard,
             audio,
-            displays,
+            display_control,
+            displays: Vec::new(),
             selected_display: 0,
         };
         client.drain_updates(false)?;
+        client.query_displays()?;
         Ok(client)
+    }
+
+    pub fn query_displays(&mut self) -> Result<()> {
+        for _ in 0..64 {
+            if self
+                .display_control
+                .lock()
+                .map_err(|_| LuminaError::Other("display control lock poisoned".into()))?
+                .ready
+            {
+                break;
+            }
+            self.drain_updates(false)?;
+        }
+
+        let control_state = self
+            .display_control
+            .lock()
+            .map_err(|_| LuminaError::Other("display control lock poisoned".into()))?
+            .clone();
+        let width = self.image.width() as u32;
+        let height = self.image.height() as u32;
+        self.displays = populate_displays(&control_state, width, height, &self.desktop_name)
+            .into_iter()
+            .map(|monitor| RdpDisplayInfo {
+                index: monitor.index,
+                width: monitor.width,
+                height: monitor.height,
+                name: monitor.name,
+                primary: monitor.primary,
+            })
+            .collect();
+
+        if self.displays.is_empty() {
+            self.displays = vec![RdpDisplayInfo {
+                index: 0,
+                width,
+                height,
+                name: self.desktop_name.clone(),
+                primary: true,
+            }];
+        }
+        Ok(())
     }
 
     pub fn width(&self) -> u16 {
@@ -322,9 +366,51 @@ impl RdpClient {
                 }
             }
             self.flush_clipboard_responses()?;
+            self.flush_scard_responses()?;
         }
         self.flush_clipboard_responses()?;
+        self.flush_scard_responses()?;
         Ok(updated)
+    }
+
+    fn flush_scard_responses(&mut self) -> Result<()> {
+        let pending = self
+            .active_stage
+            .get_svc_processor_mut::<Rdpdr>()
+            .and_then(|rdpdr| rdpdr.downcast_backend_mut::<LuminaRdpdrBackend>())
+            .map(|backend| backend.take_pending_scard_messages())
+            .unwrap_or_default();
+        if pending.is_empty() {
+            return Ok(());
+        }
+        self.write_svc_messages::<Rdpdr>(SvcProcessorMessages::from(pending))?;
+        Ok(())
+    }
+
+    pub fn send_wheel_event(&mut self, x: u16, y: u16, delta_x: i32, delta_y: i32) -> Result<()> {
+        if delta_y != 0 {
+            let units = wheel_units(delta_y);
+            let flags = PointerFlags::MOVE | PointerFlags::VERTICAL_WHEEL;
+            let event = FastPathInputEvent::MouseEvent(MousePdu {
+                flags,
+                number_of_wheel_rotation_units: units,
+                x_position: x,
+                y_position: y,
+            });
+            self.send_fast_path(&[event])?;
+        }
+        if delta_x != 0 {
+            let units = wheel_units(delta_x);
+            let flags = PointerFlags::MOVE | PointerFlags::HORIZONTAL_WHEEL;
+            let event = FastPathInputEvent::MouseEvent(MousePdu {
+                flags,
+                number_of_wheel_rotation_units: units,
+                x_position: x,
+                y_position: y,
+            });
+            self.send_fast_path(&[event])?;
+        }
+        Ok(())
     }
 
     pub fn send_pointer_event(&mut self, x: u16, y: u16, button_mask: u8) -> Result<()> {
@@ -423,12 +509,18 @@ fn build_config(options: &RdpConnectOptions) -> Result<connector::Config> {
 
 type UpgradedFramed = Framed<TlsStream>;
 
+fn wheel_units(delta: i32) -> i16 {
+    let units = delta.saturating_mul(120);
+    units.clamp(-127, 127) as i16
+}
+
 fn connect_session(
     config: connector::Config,
     server_name: String,
     port: u16,
     clipboard: Arc<Mutex<RdpClipboardState>>,
     audio: Arc<Mutex<RdpAudioState>>,
+    display_control: Arc<Mutex<RdpDisplayControlState>>,
 ) -> anyhow::Result<(ConnectionResult, UpgradedFramed)> {
     let server_addr = lookup_addr(&server_name, port)?;
     debug!(%server_addr, "RDP target resolved");
@@ -438,10 +530,13 @@ fn connect_session(
     let client_addr = tcp_stream.local_addr()?;
 
     let mut framed = Framed::new(tcp_stream);
+    let drdynvc = DrdynvcClient::new()
+        .with_dynamic_channel(LuminaDisplayControl::new(display_control));
     let connector = ClientConnector::new(config, client_addr)
         .with_static_channel(build_cliprdr(clipboard))
         .with_static_channel(build_rdpdr())
-        .with_static_channel(build_rdpsnd(audio));
+        .with_static_channel(build_rdpsnd(audio))
+        .with_static_channel(drdynvc);
     let mut connector = connector;
     let should_upgrade = ironrdp_blocking::connect_begin(&mut framed, &mut connector)?;
     let initial_stream = framed.into_inner_no_leftover();

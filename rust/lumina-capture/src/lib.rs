@@ -1,5 +1,7 @@
 mod backend;
 
+pub mod audio;
+
 #[cfg(all(feature = "sck", target_os = "macos"))]
 pub mod gpu_motion;
 

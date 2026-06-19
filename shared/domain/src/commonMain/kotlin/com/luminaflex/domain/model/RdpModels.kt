@@ -11,6 +11,7 @@ data class RdpMachine(
     val port: Int = 3389,
     val username: String,
     val domain: String? = null,
+    val wakeMacAddress: String? = null,
 ) {
     fun toConnectionProfile(): ConnectionProfile = ConnectionProfile(
         id = id,
@@ -20,6 +21,7 @@ data class RdpMachine(
         rdpPort = port,
         rdpUsername = username,
         rdpDomain = domain,
+        wakeMacAddress = wakeMacAddress,
     )
 
     fun hostEndpointId(): String = "rdp://$host:$port"

@@ -103,6 +103,8 @@ data class NegotiatedSession(
     val rdpUsername: String? = null,
     val rdpPassword: String? = null,
     val rdpDomain: String? = null,
+    /** When true, VNC SSH curtain uses display sleep instead of screen lock. */
+    val curtainDisplaySleep: Boolean = false,
 )
 
 @Serializable
@@ -123,6 +125,7 @@ data class ConnectionProfile(
     val rdpPort: Int = 3389,
     val rdpUsername: String? = null,
     val rdpDomain: String? = null,
+    val wakeMacAddress: String? = null,
 )
 
 @Serializable

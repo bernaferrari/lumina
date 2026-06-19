@@ -40,6 +40,7 @@ pub struct LuminaVncConnectConfig {
 #[uniffi::export(callback_interface)]
 pub trait LuminaVncClipboardCallback: Send + Sync {
     fn on_clipboard(&self, text: String);
+    fn on_clipboard_image(&self, mime_type: String, data: Vec<u8>);
 }
 
 #[uniffi::export]
@@ -126,6 +127,28 @@ pub fn vnc_request_frame() -> Result<(), LuminaFfiError> {
     })
 }
 
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaVncCursor {
+    pub width: u32,
+    pub height: u32,
+    pub hotspot_x: u16,
+    pub hotspot_y: u16,
+    pub rgba: Vec<u8>,
+}
+
+#[uniffi::export]
+pub fn vnc_cursor_rgba() -> Result<Option<LuminaVncCursor>, LuminaFfiError> {
+    with_vnc(|state| {
+        Ok(state.client.cursor_state().map(|cursor| LuminaVncCursor {
+            width: cursor.width as u32,
+            height: cursor.height as u32,
+            hotspot_x: cursor.hotspot_x,
+            hotspot_y: cursor.hotspot_y,
+            rgba: cursor.rgba.clone(),
+        }))
+    })
+}
+
 #[uniffi::export]
 pub fn vnc_poll(
     clipboard_callback: Box<dyn LuminaVncClipboardCallback>,
@@ -139,7 +162,17 @@ pub fn vnc_poll(
             &mut |_, width, height| {
                 frame_size = Some((width, height));
             },
-            &mut |text| clipboard_callback.on_clipboard(text.to_string()),
+            &mut |data| {
+                if let Some(text) = data.text {
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        clipboard_callback.on_clipboard(trimmed.to_string());
+                    }
+                }
+                if let Some(image) = data.image_png {
+                    clipboard_callback.on_clipboard_image("image/png".into(), image);
+                }
+            },
         )
         .map_err(|_| LuminaFfiError::Transport)?;
     Ok(frame_size.map(|(width, height)| {
@@ -180,6 +213,16 @@ pub fn vnc_send_clipboard(text: String) -> Result<(), LuminaFfiError> {
         state
             .client
             .send_client_cut_text(&text)
+            .map_err(|_| LuminaFfiError::Transport)
+    })
+}
+
+#[uniffi::export]
+pub fn vnc_send_clipboard_image(data: Vec<u8>, mime_type: Option<String>) -> Result<(), LuminaFfiError> {
+    with_vnc_mut(|state| {
+        state
+            .client
+            .send_client_clipboard_image(&data, mime_type.as_deref())
             .map_err(|_| LuminaFfiError::Transport)
     })
 }

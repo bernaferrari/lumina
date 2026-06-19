@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.PhoneIphone
 import androidx.compose.material.icons.rounded.Tablet
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -55,6 +56,7 @@ fun LuminaHostPreviewCard(
     platform: Platform,
     previewStore: HostPreviewStore,
     onConnect: () -> Unit,
+    onWake: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalLuminaExpressiveTokens.current
@@ -166,16 +168,42 @@ fun LuminaHostPreviewCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(10.dp))
-                Button(
-                    onClick = onConnect,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                ) {
-                    Text("Open", style = MaterialTheme.typography.labelLarge)
+                if (onWake != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = onWake,
+                            modifier = Modifier.weight(1f),
+                            shape = MaterialTheme.shapes.large,
+                        ) {
+                            Text("Wake", style = MaterialTheme.typography.labelLarge)
+                        }
+                        Button(
+                            onClick = onConnect,
+                            modifier = Modifier.weight(1f),
+                            shape = MaterialTheme.shapes.large,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                        ) {
+                            Text("Open", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                } else {
+                    Button(
+                        onClick = onConnect,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.large,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    ) {
+                        Text("Open", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
             }
         }

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.Mouse
 import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.KeyboardCommandKey
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Smartphone
@@ -107,6 +108,9 @@ fun LuminaSessionFloatingToolbar(
     viewportBarVisible: Boolean,
     keyboardVisible: Boolean = false,
     onToggleKeyboard: (() -> Unit)? = null,
+    touchBarSupported: Boolean = false,
+    touchBarVisible: Boolean = false,
+    onToggleTouchBar: (() -> Unit)? = null,
     fileTransferLabel: String = "Send file",
     clipboardLabel: String = "Paste",
     modifier: Modifier = Modifier,
@@ -178,6 +182,16 @@ fun LuminaSessionFloatingToolbar(
                 ),
             )
         }
+        if (touchBarSupported && onToggleTouchBar != null) {
+            add(
+                SessionOverflowAction(
+                    label = "Touch Bar",
+                    icon = Icons.Rounded.KeyboardCommandKey,
+                    selected = touchBarVisible,
+                    onClick = onToggleTouchBar,
+                ),
+            )
+        }
         if (collaborationSupported) {
             add(
                 SessionOverflowAction(
@@ -239,6 +253,14 @@ fun LuminaSessionFloatingToolbar(
                 )
                 if (curtainSupported) {
                     LuminaToolbarAction("Privacy", Icons.Rounded.Theaters, curtainEnabled, onToggleCurtain)
+                }
+                if (touchBarSupported && onToggleTouchBar != null) {
+                    LuminaToolbarAction(
+                        label = "Touch Bar",
+                        icon = Icons.Rounded.KeyboardCommandKey,
+                        selected = touchBarVisible,
+                        onClick = onToggleTouchBar,
+                    )
                 }
 
                 Box {
