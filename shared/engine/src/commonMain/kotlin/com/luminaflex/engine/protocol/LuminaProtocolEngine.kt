@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Primary Lumina protocol — QUIC transport + AV1/Opus via Rust core.
+ * Lumina native engine — QUIC or MoQT video via Rust (`connect()` dispatches on agreed transport).
  */
 class LuminaProtocolEngine(
     private val bridge: RustEngineBridge,

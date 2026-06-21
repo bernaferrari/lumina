@@ -105,3 +105,15 @@ pub fn tls_trust_cert_path(cert_path: &Path) -> anyhow::Result<moq_native_ietf::
 pub fn default_namespace() -> &'static str {
     DEFAULT_NAMESPACE
 }
+#[cfg(test)]
+mod tests {
+    use super::relay_url_for_host;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    #[test]
+    fn relay_url_for_host_builds_https_with_trailing_slash() {
+        let url = relay_url_for_host(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)), 4443)
+            .expect("url");
+        assert_eq!(url.as_str(), "https://192.168.1.10:4443/");
+    }
+}

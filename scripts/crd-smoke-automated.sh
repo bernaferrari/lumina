@@ -39,6 +39,10 @@ if [[ "$RELAY_SKIP" == "0" ]]; then
   echo "$CONN" | python3 -c "import sys,json; j=json.load(sys.stdin); assert j.get('agreedTransport')=='WEBRTC', j"
   PENDING=$(curl -sf "$RELAY/v1/devices/pending?deviceId=$DEVICE_ID&token=$TOKEN")
   echo "$PENDING" | python3 -c "import sys,json; j=json.load(sys.stdin); assert j.get('agreedTransport')=='WEBRTC', j"
+  CONN_MOQ=$(curl -sf -X POST "$RELAY/v1/devices/connect" -H 'content-type: application/json' -d "{\"deviceId\":\"$DEVICE_ID\",\"password\":\"$PASSWORD\",\"transport\":\"MOQ\"}")
+  echo "$CONN_MOQ" | python3 -c "import sys,json; j=json.load(sys.stdin); assert j.get('agreedTransport')=='MOQ', j"
+  pass "relay agreedTransport MOQ"
+
   pass "relay device flow + agreedTransport"
 
   echo "==> Magic link stub"
