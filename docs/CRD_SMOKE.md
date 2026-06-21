@@ -13,6 +13,8 @@ Steps from [`plans/crd-parity.md`](../plans/crd-parity.md#manual-acceptance-smok
 | 4 | **Continue:** Last device card reconnects | | | | |
 | 5 | **Transport:** Settings → WebRTC; relay 9-digit session (LTE → home NAT) | | | | |
 | 6 | **Auto-reconnect:** Blip Wi‑Fi during session (setting on) | | | | |
+| 7 | **MOQ (LAN):** relay on 4443, `./scripts/moq-smoke.sh`, viewer transport MOQ | | | | |
+
 
 | A | **Automated API** (`make smoke`) | 2026-06-21 | local | Skip | relay unreachable; unit tests only |
 

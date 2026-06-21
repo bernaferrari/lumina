@@ -8,6 +8,8 @@ mod input_injection;
 mod power_action;
 mod relay_host;
 mod stream_runtime;
+mod moq_publish;
+
 mod webrtc_control;
 
 use std::net::SocketAddr;
@@ -112,6 +114,11 @@ struct Args {
     /// Capture and stream system audio to viewers (off by default).
     #[arg(long, default_value_t = false)]
     audio: bool,
+
+    /// MoQT relay URL for Media over QUIC (e.g. `https://127.0.0.1:4443/`). Requires `moq-relay-ietf` listening.
+    #[arg(long)]
+    moq_relay: Option<String>,
+
 }
 
 #[tokio::main]
@@ -186,6 +193,7 @@ async fn main() -> anyhow::Result<()> {
     let capture_display = display_index.clone();
     let capture_speed = args.speed_preset;
     let capture_codec = VideoCodec::from(args.codec);
+    moq_publish::spawn_if_enabled(args.moq_relay.as_deref(), &args.cert_out, &packet_tx);
     std::thread::spawn(move || {
         run_capture_encode_loop(
             capture_display,
@@ -246,7 +254,7 @@ async fn stream_to_client(
     e2ee: bool,
     on_disconnect: power_action::DisconnectPowerAction,
     mut packet_rx: tokio::sync::broadcast::Receiver<EncodedVideoFrame>,
-    mut audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
+    audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
 ) -> lumina_core::error::Result<()> {
     let control_display = display_index.clone();
     let control_stream_config = stream_config.clone();

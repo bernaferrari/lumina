@@ -1,9 +1,22 @@
-//! Lumina MOQ path — QUIC + [moq-lite] catalog tracks for video and control.
+//! Lumina over [cloudflare/moq-rs](https://github.com/cloudflare/moq-rs) (`moq-transport` + `moq-native-ietf`).
 //!
-//! WAN sessions use the relay only for session metadata; media flows over direct QUIC
-//! to the host when reachable, or falls back to the same Lumina video/control streams
-//! on a second QUIC connection tagged as MOQ in capabilities.
+//! - **Lumina QUIC** (port 4433, `lumina/1`): legacy direct wire.
+//! - **MoQT** (port 4443 default relay): namespace `lumina`, track `video`, payload = [`VideoPacket`](lumina_core::protocol::VideoPacket).
 
-mod session;
+mod catalog;
+mod packet;
+mod publisher;
+mod spawn;
 
-pub use session::{MoqConfig, MoqConnection, MoqRole};
+mod subscriber;
+mod tls_config;
+
+pub use catalog::{DEFAULT_NAMESPACE, DEFAULT_RELAY_PORT, TRACK_CONTROL, TRACK_VIDEO};
+pub use packet::{decode_packet, encode_packet};
+pub use publisher::{default_namespace as publisher_default_namespace, run_moq_publisher};
+pub use subscriber::{
+    default_namespace as subscriber_default_namespace, relay_url_for_host, run_moq_subscriber,
+    tls_trust_cert_path,
+};
+pub use spawn::spawn_moq_publisher;
+pub use tls_config::{client_tls_insecure_dev, client_tls_trust_der, client_tls_trust_host_cert};

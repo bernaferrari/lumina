@@ -33,14 +33,14 @@ Documented in `shared/engine/.../vnc/VncFileChannel.kt` and `plans/transport-pre
 3. `TransportNegotiation.pickTransport` priority (if intersecting Lumina-native family)
 4. `ConnectToHostUseCase` relay-only cap override if needed
 5. `DefaultProtocolEngineFactory` (or registry `engineKind`)
-6. `lumina-ffi` connect branch (+ module under `quic_viewer.rs` pattern)
+6. `lumina-ffi` connect branch (`moq_transport.rs` for MoQT subscriber; QUIC in `connect()`)
 7. `lumina-relay` + `host-agent` if relay-mediated
 8. `app/web` if browser viewer
 9. Tests: domain `TransportNegotiationTest`, `cargo test -p lumina-relay`
 
-## Deprecated
+## Config
 
-- `StreamingSettings.preferredTransport` — **ignored** for negotiation; use `AppSettings.transportPreference` only. Field kept for JSON backward compatibility.
+Session wire choice: **`AppSettings.transportPreference`** and optional **`ConnectionProfile.preferredTransportOverride`** only.
 
 ## Related
 

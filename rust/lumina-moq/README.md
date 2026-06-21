@@ -1,22 +1,78 @@
 # lumina-moq
 
-MOQ-labeled Lumina sessions today run over the same QUIC video/control streams as the default path; the relay only negotiates metadata (`agreedTransport: MOQ`).
+Lumina **Media over QUIC** integration.
 
-## Roadmap
+## Two Rust stacks (pick one)
 
-| Phase | Deliverable | Status |
-|-------|-------------|--------|
-| **Now** | Capability tag + `MoqConnection` on direct QUIC | Shipped |
-| **Next** | [moq-lite](https://datatracker.ietf.org/doc/draft-lcurley-moq-transport/) catalog tracks (video + control) on top of QUIC | Planned |
-| **Relay WAN** | Direct host reachability for MOQ/QUIC; otherwise WebRTC via relay | Documented in settings |
-| **Interop** | Align with IETF MOQ when moq-rs / moq-lite stacks stabilize | Research |
+### Fetched from upstream (2026-06-21)
 
-## Dependencies
+`read` (GitHub API + raw) and `curl` both work for [cloudflare/moq-rs](https://github.com/cloudflare/moq-rs). MCP `zread` still misses this repo.
 
-- `lumina-transport` — QUIC connection, Lumina framing
-- `lumina-relay` — `session_transports` stores negotiated wire name
+**Workspace crates:** `moq-transport`, `moq-native-ietf`, `moq-relay-ietf`, `moq-pub`, `moq-sub`, `moq-clock-ietf`, …
+
+**Published versions (crates.io):** `moq-transport` 0.14.2, `moq-native-ietf` 0.9.0
+
+**Minimal pub/sub pattern** (`moq-clock-ietf/src/main.rs`):
+
+```text
+quic::Endpoint::new(quic::Config::new(bind, None, tls)?)
+quic.client.connect(&url, None) -> (session, cid, transport)
+
+Publisher path:
+  Publisher::connect(session, transport)
+  serve::Tracks { namespace: TrackNamespace::from_utf8_path("lumina") }.produce()
+  tracks_writer.create("video") -> track_writer.subgroups()?
+  clock::Publisher::new(subgroups).run()  // per-frame: subgroup_writer.write(bytes)
+  publisher.announce(tracks_reader) + session.run()
+
+Subscriber path:
+  Subscriber::connect(session, transport)
+  serve::Track::new(namespace, "video").produce()
+  subscriber.subscribe(track_writer) + TrackReader -> read_next() payloads
+```
+
+**Lumina mapping:** one **subgroup per video frame** (or one object per frame in a rolling subgroup); payload = `VideoPacket::encode()`.
+
+**Connect URL examples:**
+- Local relay: `https://localhost:4443` (`./dev/relay`)
+- Interop: `https://interop-relay.cloudflare.mediaoverquic.com:443`
+- Direct host (future): same `moq-native-ietf` client with `https://host:4434/...` + pinned cert
+
+
+| | **[cloudflare/moq-rs](https://github.com/cloudflare/moq-rs)** | **moq-dev / `moq-net`** (crates.io) |
+|---|----------------------------------------------------------------|-------------------------------------|
+| **Crates** | `moq-transport`, `moq-native-ietf`, `moq-relay-ietf`, `moq-pub` | `moq-net` (was `moq-lite`) |
+| **Protocol** | IETF **MoQT** (main = draft-14; prod branch = draft-07) | **moq-lite** + optional full MoQT ALPNs |
+| **Interop** | Public relay: `https://interop-relay.cloudflare.mediaoverquic.com:443` | moq-dev ecosystem / `moq-native` examples |
+| **Lumina fit** | **Recommended** for “real MOQ”, relay fanout, Cloudflare alignment | Simpler pub/sub API; not the same as Cloudflare prod |
+
+**Yes — `cloudflare/moq-rs` should drive our implementation.** Use published crates (`moq-transport`, `moq-native-ietf`) and copy patterns from:
+
+- [`moq-clock-ietf`](https://github.com/cloudflare/moq-rs/tree/main/moq-clock-ietf) — small publish/subscribe (closest to Lumina `VideoPacket` per frame)
+- [`moq-native-ietf/src/quic.rs`](https://github.com/cloudflare/moq-rs/blob/main/moq-native-ietf/src/quic.rs) — Quinn + TLS
+- [`dev/relay`](https://github.com/cloudflare/moq-rs/blob/main/dev/README.md) + [`moq-pub`](https://github.com/cloudflare/moq-rs/tree/main/moq-pub) — end-to-end with relay
+
+Lumina still carries **encoded video in our `VideoPacket` framing** on a MoQT track (or catalog object); we do not need fMP4/`moq-pub` unless we want browser `moq-js` playback without a native decoder.
+
+## Ports (product)
+
+| Path | Port | ALPN / wire |
+|------|------|-------------|
+| Lumina QUIC (legacy) | **4433** | `lumina/1` |
+| MOQ (target) | **4434** (LAN) or **443** via relay | MoQT / WebTransport per `moq-native-ietf` |
+
+## Current repo state
+
+- **`lumina-moq`:** `moq-transport` + `moq-native-ietf` publisher/subscriber; namespace `lumina`, track `video`, `VideoPacket` payloads.
+- **Host:** `lumina-host-agent --moq-relay <https://host:4443/>` bridges capture → MoQT publisher.
+- **Viewer:** `lumina-ffi` MoQT subscriber → encoded/frame pumps when `TransportType.MOQ`.
+- **Smoke:** `./scripts/moq-smoke.sh` (relay must be running separately).
+
+## WAN / 9-digit ID
+
+Relay today only negotiates **metadata** (`agreedTransport`). MOQ **media** still needs direct host reachability or a **MoQT relay** (`moq-relay-ietf`), not Lumina’s WebRTC relay path. **Control/input** are not on MoQT yet.
 
 ## Related
 
-- `plans/transport-preference.md` — user-facing `TransportPreference.MOQ`
-- `rust/lumina-ffi/src/moq_transport.rs` — viewer entry when MOQ is negotiated
+- `plans/transport-preference.md`
+- `rust/lumina-ffi/src/moq_transport.rs`

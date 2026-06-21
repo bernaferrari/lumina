@@ -18,6 +18,7 @@ windows-hw = ["lumina-encode/windows-mf"]
 lumina-core = { path = "../lumina-core" }
 lumina-capture = { path = "../lumina-capture" }
 lumina-encode = { path = "../lumina-encode" }
+lumina-moq = { path = "../lumina-moq" }
 lumina-transport = { path = "../lumina-transport", features = ["webrtc"] }
 lumina-crypto = { path = "../lumina-crypto" }
 tokio = { workspace = true }
@@ -31,6 +32,7 @@ arboard = "3.6"
 image = { workspace = true }
 base64 = "0.22"
 dirs = "6.0"
+url = "2.5"
 enigo = "0.6"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 cpal = "0.18"
