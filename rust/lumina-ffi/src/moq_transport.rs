@@ -1,34 +1,39 @@
-//! MOQ-labeled viewer path — Lumina QUIC wire; moq-lite catalog planned in lumina-moq.
+//! MoQT viewer (cloudflare/moq-rs) — subscribe to `lumina`/`video`, feed encoded frame pump.
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::thread;
 
 use lumina_core::capabilities::TransportKind;
-use lumina_core::control::{ControlMessage, StreamConfigPayload, MSG_DISPLAY_LIST};
+use lumina_core::protocol::VideoPacket;
 use lumina_core::session::SessionState;
-use lumina_crypto::{session_key_from_cert, Decryptor};
-use lumina_transport::quic::{QuicClient, QuicConfig};
-use lumina_transport::tls;
+use lumina_moq::{
+    client_tls_trust_host_cert, relay_url_for_host, run_moq_subscriber, DEFAULT_NAMESPACE,
+    DEFAULT_RELAY_PORT,
+};
 use parking_lot::Mutex;
+use tokio::sync::mpsc;
 
-use crate::{spawn_quic_rtt_poller, to_lumina_display, LuminaDisplay, LuminaFfiError, ENGINE};
+use crate::{
+    viewer_pump, EncodedPacketCallback, LuminaDisplay, LuminaEncodedPacket, LuminaFfiError,
+    LuminaStreamMetrics, MetricsCallback, ENGINE,
+};
 
-pub(crate) fn is_moq_active() -> bool {
-    ENGINE.lock().moq_active
-}
 
 pub(crate) fn clear_moq_flag() {
-    ENGINE.lock().moq_active = false;
+    let mut state = ENGINE.lock();
+    state.moq_active = false;
+    state.moq_packet_rx = None;
 }
 
-/// Viewer connect when negotiated transport is MOQ.
+/// Connect MoQT subscriber to `https://<host-ip>:4443/` (host must run `moq-relay-ietf` or publisher relay).
 pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
-    let (session_id, host_addr, cert_path, negotiated_caps) = {
+    let (session_id, host_addr, cert_path) = {
         let state = ENGINE.lock();
         if state.connected {
             return Err(LuminaFfiError::AlreadyConnected);
         }
-        let negotiated = state.negotiated_caps.clone();
-        if negotiated.transport != TransportKind::Moq {
+        if state.negotiated_caps.transport != TransportKind::Moq {
             return Err(LuminaFfiError::Transport);
         }
         let session_id = state
@@ -36,63 +41,37 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
             .clone()
             .ok_or(LuminaFfiError::NotInitialized)?;
         let host_addr = state.host_addr.ok_or(LuminaFfiError::NotInitialized)?;
-        (
-            session_id,
-            host_addr,
-            state.cert_path.clone(),
-            negotiated,
-        )
+        (session_id, host_addr, state.cert_path.clone())
     };
 
-    let cert = tls::load_certificate(&cert_path).map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let relay_url = relay_url_for_host(host_addr.ip(), DEFAULT_RELAY_PORT)
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let tls = client_tls_trust_host_cert(&cert_path)
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let bind: SocketAddr = SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 0);
+
     let runtime = Arc::new(
         tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?,
     );
-    let client = QuicClient::with_trusted_cert(QuicConfig::default(), &cert)
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let connection = runtime
-        .block_on(client.connect(host_addr))
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let latency_ms = connection.rtt_ms();
-    let quic_connection = connection.clone();
 
-    let video_stream = runtime
-        .block_on(connection.accept_video_stream())
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let control_stream = runtime
-        .block_on(connection.accept_control_stream())
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let control = Arc::new(Mutex::new(control_stream));
+    let (packet_tx, packet_rx) = mpsc::channel::<VideoPacket>(32);
+    let packet_rx = Arc::new(Mutex::new(packet_rx));
 
-    let stream_config = StreamConfigPayload {
-        max_width: negotiated_caps.max_width,
-        max_height: negotiated_caps.max_height,
-        bitrate_kbps: negotiated_caps.bitrate_kbps,
-        max_fps: negotiated_caps.max_fps,
-        color_space: negotiated_caps.color_space.clone(),
-    };
-    runtime
-        .block_on(async {
-            control
-                .lock()
-                .send_message(&ControlMessage::stream_config(&stream_config))
-                .await
-        })
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-
-    let displays = runtime
-        .block_on(async {
-            let message = control.lock().recv_message().await.ok()?;
-            if message.kind == MSG_DISPLAY_LIST {
-                message.parse_display_list().ok()
-            } else {
-                None
-            }
-        })
-        .unwrap_or_default()
-        .iter()
-        .map(to_lumina_display)
-        .collect::<Vec<LuminaDisplay>>();
+    let relay_url_spawn = relay_url.clone();
+    let tls_spawn = tls;
+    runtime.spawn(async move {
+        if let Err(e) = run_moq_subscriber(
+            relay_url_spawn,
+            bind,
+            tls_spawn,
+            DEFAULT_NAMESPACE,
+            packet_tx,
+        )
+        .await
+        {
+            tracing::warn!("MOQ subscriber ended: {e}");
+        }
+    });
 
     let mut state = ENGINE.lock();
     state
@@ -100,21 +79,135 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
         .set_state(&session_id, SessionState::Connected)
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     state.runtime = Some(runtime);
-    state.video_stream = Some(video_stream);
-    state.control_stream = Some(control);
-    state.quic_connection = Some(quic_connection);
-    state.displays = displays;
-    state.latency_ms = latency_ms;
-    spawn_quic_rtt_poller();
-    state.decryptor = if negotiated_caps.e2ee {
-        tls::load_certificate(&cert_path)
-            .ok()
-            .map(|c| Decryptor::new(&session_key_from_cert(c.as_ref())))
-    } else {
-        None
-    };
+    state.video_stream = None;
+    state.control_stream = None;
+    state.quic_connection = None;
+    state.moq_packet_rx = Some(packet_rx);
+    state.displays = vec![LuminaDisplay {
+        index: 0,
+        width: 1920,
+        height: 1080,
+        name: "Primary".to_string(),
+        primary: true,
+    }];
+    state.latency_ms = 0.0;
+    state.decryptor = None;
     state.moq_active = true;
     state.connected = true;
-    tracing::info!("MOQ viewer connected to {host_addr}");
+    tracing::info!("MOQ (moq-transport) viewer session to {}", host_addr.ip());
     Ok(())
+}
+
+pub(crate) fn spawn_moq_encoded_packet_pump(
+    packet_rx: Arc<Mutex<mpsc::Receiver<VideoPacket>>>,
+    latency_ms: f64,
+    metrics_callback: Option<Arc<dyn MetricsCallback>>,
+    callback: Arc<dyn EncodedPacketCallback>,
+) {
+    use lumina_transport::latest::LatestSlot;
+    use lumina_transport::StreamMetricsSampler;
+
+    let latest = Arc::new(LatestSlot::new());
+    let latest_reader = latest.clone();
+
+    thread::spawn(move || {
+        let Ok(runtime) = tokio::runtime::Runtime::new() else {
+            return;
+        };
+        runtime.block_on(async move {
+            loop {
+                let packet = {
+                    let mut guard = packet_rx.lock();
+                    guard.recv().await
+                };
+                let Some(packet) = packet else {
+                    break;
+                };
+                if packet.encrypted {
+                    continue;
+                }
+                latest.publish(packet);
+            }
+        });
+    });
+
+    thread::spawn(move || {
+        let mut sampler = StreamMetricsSampler::new(latency_ms);
+        let mut last_timestamp = 0u64;
+        loop {
+            let packet = latest_reader.wait_take();
+            if packet.timestamp_us <= last_timestamp {
+                continue;
+            }
+            last_timestamp = packet.timestamp_us;
+            sampler.set_latency_ms(ENGINE.lock().latency_ms);
+            sampler.record_frame(packet.timestamp_us, packet.payload.len());
+            callback.on_packet(LuminaEncodedPacket {
+                width: packet.width,
+                height: packet.height,
+                timestamp_us: packet.timestamp_us,
+                keyframe: packet.keyframe,
+                payload: packet.payload,
+            });
+            if let (Some(metrics_callback), Some(snapshot)) =
+                (metrics_callback.as_ref(), sampler.maybe_snapshot(15))
+            {
+                metrics_callback.on_metrics(LuminaStreamMetrics {
+                    latency_ms: snapshot.latency_ms,
+                    fps: snapshot.fps,
+                    bitrate_kbps: snapshot.bitrate_kbps,
+                    packet_loss: snapshot.packet_loss,
+                    jitter_ms: snapshot.jitter_ms,
+                });
+            }
+        }
+    });
+}
+
+pub(crate) fn spawn_moq_frame_pump(
+    packet_rx: Arc<Mutex<mpsc::Receiver<VideoPacket>>>,
+    frame_callback: Arc<dyn crate::FrameCallback>,
+    metrics_callback: Option<Arc<dyn MetricsCallback>>,
+    latency_ms: f64,
+) {
+    #[cfg(any(feature = "software-decode", feature = "mobile-vpx-decode"))]
+    {
+        use lumina_decode::VideoDecoder;
+        let negotiated_codec = ENGINE.lock().negotiated_caps.video_codec;
+        thread::spawn(move || {
+            let Ok(runtime) = tokio::runtime::Runtime::new() else {
+                return;
+            };
+            let Ok(mut decoder) = VideoDecoder::try_new(negotiated_codec) else {
+                tracing::error!("MOQ: failed to create {:?} decoder", negotiated_codec);
+                return;
+            };
+            let mut pump_state = viewer_pump::DecodePumpState::new();
+            runtime.block_on(async move {
+                loop {
+                    let packet = {
+                        let mut guard = packet_rx.lock();
+                        guard.recv().await
+                    };
+                    let Some(mut packet) = packet else {
+                        break;
+                    };
+                    viewer_pump::process_video_packet(
+                        &mut packet,
+                        None,
+                        &mut decoder,
+                        &frame_callback,
+                        metrics_callback.as_ref(),
+                        &mut pump_state,
+                        latency_ms,
+                    );
+                }
+            });
+        });
+    }
+    #[cfg(not(any(feature = "software-decode", feature = "mobile-vpx-decode")))]
+    {
+        let _ = (packet_rx, frame_callback, metrics_callback, latency_ms);
+        tracing::warn!("MOQ frame pump requires software-decode feature");
+    }
 }

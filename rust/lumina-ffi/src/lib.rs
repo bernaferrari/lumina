@@ -349,6 +349,7 @@ struct EngineState {
     upload_totals: HashMap<String, u64>,
     negotiated_caps: CapabilitySet,
     moq_active: bool,
+    moq_packet_rx: Option<Arc<Mutex<tokio::sync::mpsc::Receiver<lumina_core::protocol::VideoPacket>>>>,
     decryptor: Option<Decryptor>,
 }
 
@@ -376,6 +377,7 @@ impl Default for EngineState {
             next_transfer_id: 1,
             upload_totals: HashMap::new(),
             negotiated_caps: CapabilitySet::default(),
+            moq_packet_rx: None,
             moq_active: false,
             decryptor: None,
         }
@@ -1078,11 +1080,25 @@ pub fn start_encoded_frame_pump(callback: Box<dyn EncodedPacketCallback>) {
     if !state.connected {
         return;
     }
+    if state.moq_active {
+        let Some(packet_rx) = state.moq_packet_rx.clone() else {
+            return;
+        };
+        let callback: Arc<dyn EncodedPacketCallback> = Arc::from(callback);
+        let metrics_callback = state.metrics_callback.clone();
+        let latency_ms = state.latency_ms;
+        moq_transport::spawn_moq_encoded_packet_pump(
+            packet_rx,
+            latency_ms,
+            metrics_callback,
+            callback,
+        );
+        return;
+    }
     let Some(stream) = state.video_stream.take() else { return };
     let callback: Arc<dyn EncodedPacketCallback> = Arc::from(callback);
     let metrics_callback = state.metrics_callback.clone();
     let latency_ms = state.latency_ms;
-
     let decryptor = ENGINE.lock().decryptor.clone();
     spawn_packet_pump(stream, latency_ms, metrics_callback, decryptor, move |packet| {
         callback.on_packet(packet);
@@ -1095,6 +1111,18 @@ pub fn start_frame_pump(callback: Box<dyn FrameCallback>) {
     state.frame_callback = Some(Arc::from(callback));
 
     if !state.connected {
+        return;
+    }
+    if state.moq_active {
+        let Some(packet_rx) = state.moq_packet_rx.clone() else {
+            return;
+        };
+        let Some(callback) = state.frame_callback.clone() else {
+            return;
+        };
+        let metrics_callback = state.metrics_callback.clone();
+        let latency_ms = state.latency_ms;
+        moq_transport::spawn_moq_frame_pump(packet_rx, callback, metrics_callback, latency_ms);
         return;
     }
     let Some(stream) = state.video_stream.take() else { return };

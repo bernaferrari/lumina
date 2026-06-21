@@ -14,7 +14,6 @@ streaming:
   wideColorEnabled: false
   adaptiveQuality: true
   preferredCodec: AV1
-  preferredTransport: QUIC
   gpuAcceleration: true
   regionOfInterest: true
   # UI flag only — forward error correction is not implemented on the wire yet (see StreamingSettings).

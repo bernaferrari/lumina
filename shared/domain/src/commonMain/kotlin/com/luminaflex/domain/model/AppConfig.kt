@@ -1,7 +1,6 @@
 package com.luminaflex.domain.model
 
 import kotlinx.serialization.Serializable
-import kotlin.DeprecationLevel
 
 @Serializable
 data class LuminaConfig(
@@ -79,11 +78,8 @@ data class StreamingSettings(
     val wideColorEnabled: Boolean = false,
     val adaptiveQuality: Boolean = true,
     val preferredCodec: VideoCodec = VideoCodec.AV1,
-    @Deprecated(
-        message = "Use AppSettings.transportPreference; ignored during capability negotiation",
-        level = DeprecationLevel.WARNING,
-    )
-    val preferredTransport: TransportType = TransportType.QUIC,
+    val gpuAcceleration: Boolean = true,
+    val regionOfInterest: Boolean = true,
     /** User preference only; FEC is not applied on the Lumina wire yet. */
     val forwardErrorCorrection: Boolean = false,
 )

@@ -14,7 +14,7 @@ enum class TransportPreference {
     QUIC,
     /** WebRTC — best for relay / browser-style NAT traversal. */
     WEBRTC,
-    /** Lumina QUIC wire with MOQ capability flag; full moq-lite catalog is future work. */
+    /** IETF MoQT (cloudflare/moq-rs); not the Lumina QUIC clone. */
     MOQ,
 }
 
@@ -25,10 +25,8 @@ fun TransportPreference.toTransportType(): TransportType = when (this) {
     TransportPreference.MOQ -> TransportType.MOQ
 }
 
-fun TransportPreference.isImplemented(): Boolean = when (this) {
-    TransportPreference.MOQ -> false
-    else -> true
-}
+fun TransportPreference.isImplemented(): Boolean = true
+
 
 /**
  * Transport forced for relay-only sessions (no direct host address).
@@ -57,5 +55,5 @@ fun TransportPreference.userDescription(): String = when (this) {
     TransportPreference.WEBRTC ->
         "Always WebRTC with STUN/TURN. Use when QUIC is blocked or you connect via 9-digit ID."
     TransportPreference.MOQ ->
-        "Media over QUIC (beta). On the relay (9-digit ID), only LAN or direct paths apply — WAN stays on WebRTC unless you can reach the host over QUIC."
+        "Media over QUIC (IETF MoQT). LAN/direct host; WAN needs a MoQT relay — 9-digit ID uses WebRTC unless host is reachable."
 }
