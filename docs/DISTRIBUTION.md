@@ -32,6 +32,8 @@ Clients call `GET /v1/bootstrap` on discover to pull STUN/TURN automatically.
 
 **First-run (desktop):** when no saved config exists, the app seeds connectivity from `config/default.yaml` in the working directory (relay URL, STUN/TURN). Export current settings: `ConfigRepository.exportToYaml()` (operators / future UI).
 
+**Settings (developer mode):** **Copy connectivity settings (YAML)** copies relay/STUN/TURN defaults to the clipboard for support or `loadFromYaml`.
+
 ## Developer onboarding (replaces `onboard-host.sh` for users)
 
 In-app: **Share this computer** → host wizard → optional relay URL step → registration + 9-digit ID.

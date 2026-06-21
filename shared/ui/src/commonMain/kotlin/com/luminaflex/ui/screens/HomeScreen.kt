@@ -81,6 +81,7 @@ import com.luminaflex.ui.viewmodel.HomeViewModel
 import com.luminaflex.ui.viewmodel.connectivityPathLabel
 import com.luminaflex.ui.viewmodel.friendlyPlatformLabel
 import com.luminaflex.ui.platform.TrackInteractionSurface
+import com.luminaflex.ui.platform.writeClipboardText
 import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -115,6 +116,10 @@ fun HomeScreen(
         viewModel.container.sideEffectFlow.collect { effect ->
             when (effect) {
                 is com.luminaflex.ui.viewmodel.HomeSideEffect.NavigateToSession -> onHostSelected(effect.hostId)
+                is com.luminaflex.ui.viewmodel.HomeSideEffect.CopyConfigYaml -> {
+                    writeClipboardText(effect.yaml)
+                    snackbarHostState.showSnackbar("Connectivity settings copied (YAML)")
+                }
                 is com.luminaflex.ui.viewmodel.HomeSideEffect.ShowMessage -> {
                     snackbarHostState.showSnackbar(effect.message)
                 }
@@ -171,6 +176,7 @@ fun HomeScreen(
         onRelayUrlChanged = { relayUrlDraft = it },
         onAutoReconnectSessionsChanged = viewModel::setAutoReconnectSessions,
         onTransportPreferenceChanged = viewModel::setTransportPreference,
+        onExportConfigYaml = viewModel::exportSettingsYaml,
     )
 
     SetPinDialog(
