@@ -4,6 +4,9 @@ Run before claiming **P0 green**. Record results below — do **not** mark parit
 
 **Automated (API):** `make smoke` or `./scripts/crd-smoke-automated.sh` — web tests, relay health, bootstrap, device flow, magic-link stub, unit tests. Relay: `LUMINA_RELAY_URL` (default `http://127.0.0.1:8080`). Start relay: `make relay` or `docker compose up -d lumina-relay`.
 
+**MOQ (LAN):** [`docs/MOQ_SMOKE.md`](MOQ_SMOKE.md) · `make moq-relay` · `make moq-smoke` · `./scripts/crd-smoke-record-moq.sh`
+
+
 Steps from [`plans/crd-parity.md`](../plans/crd-parity.md#manual-acceptance-smoke). Relay URL: Settings, `config/default.yaml`, or `LUMINA_DEFAULT_RELAY_URL` ([`DISTRIBUTION.md`](DISTRIBUTION.md)).
 | # | Scenario | Date | Environment | Pass/Fail | Notes |
 |---|----------|------|-------------|-----------|-------|
@@ -15,6 +18,9 @@ Steps from [`plans/crd-parity.md`](../plans/crd-parity.md#manual-acceptance-smok
 | 6 | **Auto-reconnect:** Blip Wi‑Fi during session (setting on) | | | | |
 | 7 | **MOQ (LAN):** relay on 4443, `./scripts/moq-smoke.sh`, viewer transport MOQ | | | | |
 
+
+
+**Row 7 template:** relay `make moq-relay`, host `make moq-smoke`, viewer Settings→MOQ, LAN IP:4433. Pass = video + pointer/keyboard.
 
 | A | **Automated API** (`make smoke`) | 2026-06-21 | local | Skip | relay unreachable; unit tests only |
 

@@ -54,6 +54,14 @@ fun LuminaTransportPreferencePicker(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (selected == TransportPreference.MOQ) {
+            Text(
+                text = "Video uses MoQT (relay on port 4443). Mouse and keyboard still use QUIC to the host.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline,
+            )
+        }
+
         if (relaySessionContext && (selected == TransportPreference.MOQ || selected == TransportPreference.QUIC)) {
             Text(
                 text = "Relay (9-digit ID): WAN sessions use WebRTC. QUIC and MOQ need direct reachability to the host (same LAN or Tailscale).",

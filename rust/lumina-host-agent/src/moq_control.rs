@@ -1,0 +1,33 @@
+//! QUIC control-only session while video is published over MoQT.
+
+use std::sync::atomic::AtomicUsize;
+use std::sync::Arc;
+
+use tracing::info;
+
+use crate::control;
+use crate::power_action::DisconnectPowerAction;
+use crate::stream_runtime::StreamRuntimeConfig;
+
+/// Viewer opened only the Lumina control bidi stream (MOQ video on relay).
+pub async fn stream_moq_control_only(
+    connection: lumina_transport::quic::QuicConnection,
+    display_index: Arc<AtomicUsize>,
+    stream_config: Arc<StreamRuntimeConfig>,
+    on_disconnect: DisconnectPowerAction,
+    audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
+) -> lumina_core::error::Result<()> {
+    let control_stream = connection.accept_control_stream().await?;
+    info!(
+        "MOQ control channel from {} (video on MoQT relay)",
+        connection.remote_address()
+    );
+    control::run_control_loop(
+        control_stream,
+        display_index,
+        stream_config,
+        on_disconnect,
+        audio_rx,
+    )
+    .await
+}

@@ -9,6 +9,7 @@ mod power_action;
 mod relay_host;
 mod stream_runtime;
 mod moq_publish;
+mod moq_control;
 
 mod webrtc_control;
 
@@ -229,18 +230,29 @@ async fn main() -> anyhow::Result<()> {
         let host_cert = quic_server.identity().cert().as_ref().to_vec();
         let on_disconnect =
             power_action::DisconnectPowerAction::from_cli(&args.on_disconnect);
-        if let Err(error) = stream_to_client(
-            connection,
-            display_index.clone(),
-            stream_config.clone(),
-            &host_cert,
-            true,
-            on_disconnect,
-            packet_tx.subscribe(),
-            audio_tx.subscribe(),
-        )
-        .await
-        {
+        let moq_enabled = args.moq_relay.is_some();
+        if let Err(error) = if moq_enabled {
+            moq_control::stream_moq_control_only(
+                connection,
+                display_index.clone(),
+                stream_config.clone(),
+                on_disconnect,
+                audio_tx.subscribe(),
+            )
+            .await
+        } else {
+            stream_to_client(
+                connection,
+                display_index.clone(),
+                stream_config.clone(),
+                &host_cert,
+                true,
+                on_disconnect,
+                packet_tx.subscribe(),
+                audio_tx.subscribe(),
+            )
+            .await
+        } {
             warn!("streaming session ended: {error}");
         }
     }

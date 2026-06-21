@@ -28,12 +28,19 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+MOQ_EXTRA=()
+if [[ -n "${MOQ_RELAY_URL:-}" ]]; then
+  MOQ_EXTRA=(--moq-relay "$MOQ_RELAY_URL")
+  echo "==> MOQ publisher enabled (${MOQ_RELAY_URL})"
+fi
+
 echo "==> Starting host agent on ${HOST_BIND} (id: ${HOST_ID})"
 "$HOST_BIN" \
   --bind "$HOST_BIND" \
   --host-id "$HOST_ID" \
   --fps "$FPS" \
-  --bitrate-kbps "$BITRATE" &
+  --bitrate-kbps "$BITRATE" \
+  "${MOQ_EXTRA[@]}" &
 sleep 1
 
 if [[ "$WITH_GATEWAY" == "1" ]]; then

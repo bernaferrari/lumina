@@ -1,24 +1,30 @@
 //! MoQT viewer (cloudflare/moq-rs) — subscribe to `lumina`/`video`, feed encoded frame pump.
+//! Opens a parallel QUIC connection for control (input, clipboard, audio).
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::thread;
 
 use lumina_core::capabilities::TransportKind;
+use lumina_core::control::{
+    ControlMessage, MSG_DISPLAY_LIST, StreamConfigPayload,
+};
 use lumina_core::protocol::VideoPacket;
 use lumina_core::session::SessionState;
 use lumina_moq::{
     client_tls_trust_host_cert, relay_url_for_host, run_moq_subscriber, DEFAULT_NAMESPACE,
     DEFAULT_RELAY_PORT,
 };
+use lumina_transport::quic::{QuicClient, QuicConfig};
+use lumina_transport::tls;
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
 use crate::{
-    viewer_pump, EncodedPacketCallback, LuminaDisplay, LuminaEncodedPacket, LuminaFfiError,
-    LuminaStreamMetrics, MetricsCallback, ENGINE,
+    send_control_message, to_lumina_display, viewer_pump, EncodedPacketCallback,
+    LuminaDisplay, LuminaEncodedPacket, LuminaFfiError, LuminaStreamMetrics, MetricsCallback,
+    ENGINE,
 };
-
 
 pub(crate) fn clear_moq_flag() {
     let mut state = ENGINE.lock();
@@ -26,9 +32,9 @@ pub(crate) fn clear_moq_flag() {
     state.moq_packet_rx = None;
 }
 
-/// Connect MoQT subscriber to `https://<host-ip>:4443/` (host must run `moq-relay-ietf` or publisher relay).
+/// MoQT video + QUIC control (viewer opens video+control streams; host accepts control only when `--moq-relay` is set).
 pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
-    let (session_id, host_addr, cert_path) = {
+    let (session_id, host_addr, cert_path, negotiated_caps) = {
         let state = ENGINE.lock();
         if state.connected {
             return Err(LuminaFfiError::AlreadyConnected);
@@ -41,7 +47,12 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
             .clone()
             .ok_or(LuminaFfiError::NotInitialized)?;
         let host_addr = state.host_addr.ok_or(LuminaFfiError::NotInitialized)?;
-        (session_id, host_addr, state.cert_path.clone())
+        (
+            session_id,
+            host_addr,
+            state.cert_path.clone(),
+            state.negotiated_caps.clone(),
+        )
     };
 
     let relay_url = relay_url_for_host(host_addr.ip(), DEFAULT_RELAY_PORT)
@@ -73,6 +84,49 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
         }
     });
 
+    let cert = tls::load_certificate(&cert_path).map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let client = QuicClient::with_trusted_cert(QuicConfig::default(), &cert)
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let quic_connection = runtime
+        .block_on(client.connect(host_addr))
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let latency_ms = quic_connection.rtt_ms();
+
+    let _video_stream = runtime
+        .block_on(quic_connection.open_video_stream())
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let control_stream = runtime
+        .block_on(quic_connection.open_control_stream())
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let control = Arc::new(Mutex::new(control_stream));
+
+    let stream_config = StreamConfigPayload {
+        max_width: negotiated_caps.max_width,
+        max_height: negotiated_caps.max_height,
+        bitrate_kbps: negotiated_caps.bitrate_kbps,
+        max_fps: negotiated_caps.max_fps,
+        color_space: negotiated_caps.color_space.clone(),
+    };
+    send_control_message(
+        &runtime,
+        &control,
+        ControlMessage::stream_config(&stream_config),
+    )?;
+
+    let displays = runtime
+        .block_on(async {
+            let message = control.lock().recv_message().await.ok()?;
+            if message.kind == MSG_DISPLAY_LIST {
+                message.parse_display_list().ok()
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default()
+        .iter()
+        .map(to_lumina_display)
+        .collect::<Vec<_>>();
+
     let mut state = ENGINE.lock();
     state
         .session_manager
@@ -80,21 +134,29 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     state.runtime = Some(runtime);
     state.video_stream = None;
-    state.control_stream = None;
-    state.quic_connection = None;
+    state.control_stream = Some(control);
+    state.quic_connection = Some(quic_connection);
     state.moq_packet_rx = Some(packet_rx);
-    state.displays = vec![LuminaDisplay {
-        index: 0,
-        width: 1920,
-        height: 1080,
-        name: "Primary".to_string(),
-        primary: true,
-    }];
-    state.latency_ms = 0.0;
+    state.displays = if displays.is_empty() {
+        vec![LuminaDisplay {
+            index: 0,
+            width: 1920,
+            height: 1080,
+            name: "Primary".to_string(),
+            primary: true,
+        }]
+    } else {
+        displays
+    };
+    state.latency_ms = latency_ms;
     state.decryptor = None;
     state.moq_active = true;
     state.connected = true;
-    tracing::info!("MOQ (moq-transport) viewer session to {}", host_addr.ip());
+    tracing::info!(
+        "MOQ viewer: video via {} control via QUIC {}",
+        relay_url,
+        host_addr
+    );
     Ok(())
 }
 
