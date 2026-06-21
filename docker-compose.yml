@@ -32,3 +32,11 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+
+  moq-relay:
+    build:
+      context: .
+      dockerfile: infra/moq-relay/Dockerfile
+    ports:
+      - "4443:4443"
+    restart: unless-stopped

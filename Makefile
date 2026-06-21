@@ -15,6 +15,13 @@ android:
 relay:
 	docker compose up --build
 
+moq-relay:
+	chmod +x scripts/start-moq-relay.sh && ./scripts/start-moq-relay.sh
+
+moq-smoke:
+	chmod +x scripts/moq-smoke.sh && ./scripts/moq-smoke.sh
+
+
 
 smoke:
 	chmod +x scripts/crd-smoke-automated.sh && ./scripts/crd-smoke-automated.sh

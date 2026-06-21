@@ -70,7 +70,7 @@ Lumina still carries **encoded video in our `VideoPacket` framing** on a MoQT tr
 
 ## WAN / 9-digit ID
 
-Relay today only negotiates **metadata** (`agreedTransport`). MOQ **media** still needs direct host reachability or a **MoQT relay** (`moq-relay-ietf`), not Lumina’s WebRTC relay path. **Control/input** are not on MoQT yet.
+Relay today only negotiates **metadata** (`agreedTransport`). MOQ **media** uses a **MoQT relay** (`make moq-relay`). **Control** uses Lumina **QUIC** on 4433 alongside MOQ video (`docs/MOQ_SMOKE.md`).
 
 ## Related
 

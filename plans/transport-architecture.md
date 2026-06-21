@@ -24,7 +24,13 @@ Rust `lumina_core::negotiate` remains for **host-side session manager** and test
 - **Files / rich clipboard**: optional second connection via `VncFileChannel` → Lumina **QUIC** on `host:4433` (same machine, `resolveLuminaQuicAddress`).
 - User does not pick this in Settings; it is automatic when the host runs the Lumina QUIC sidecar.
 
-Documented in `shared/engine/.../vnc/VncFileChannel.kt` and `plans/transport-preference.md`.
+
+### MOQ composite (LAN)
+
+- **Video**: MoQT subscriber/publisher via relay (`lumina-moq`, port **4443**).
+- **Control**: Lumina QUIC on **4433** — viewer opens video+control streams; host with `--moq-relay` accepts **control only** (`moq_control.rs` / `connect_moq_viewer`).
+
+See `docs/MOQ_SMOKE.md`, `shared/engine/.../vnc/VncFileChannel.kt`, and `plans/transport-preference.md`.
 
 ## Adding a transport (checklist)
 

@@ -55,5 +55,5 @@ fun TransportPreference.userDescription(): String = when (this) {
     TransportPreference.WEBRTC ->
         "Always WebRTC with STUN/TURN. Use when QUIC is blocked or you connect via 9-digit ID."
     TransportPreference.MOQ ->
-        "Media over QUIC (IETF MoQT). LAN/direct host; WAN needs a MoQT relay — 9-digit ID uses WebRTC unless host is reachable."
+        "Media over QUIC (IETF MoQT) for video; input and clipboard use QUIC to the host on the same port. LAN + MoQT relay on 4443 (see docs/MOQ_SMOKE.md)."
 }
