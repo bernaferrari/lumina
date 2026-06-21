@@ -14,7 +14,7 @@ Steps from [`plans/crd-parity.md`](../plans/crd-parity.md#manual-acceptance-smok
 | 5 | **Transport:** Settings → WebRTC; relay 9-digit session (LTE → home NAT) | | | | |
 | 6 | **Auto-reconnect:** Blip Wi‑Fi during session (setting on) | | | | |
 
-| A | **Automated API** (`./scripts/crd-smoke-automated.sh`) | | local | | Run when relay is up |
+| A | **Automated API** (`make smoke`) | 2026-06-21 | local | Skip | relay unreachable; unit tests only |
 
 **Environment template:** relay URL, TURN on/off, host OS, viewer OS, network path.
 

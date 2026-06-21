@@ -52,4 +52,8 @@ cargo test -p lumina-relay -q --manifest-path rust/Cargo.toml
 ./gradlew :shared:domain:desktopTest :shared:connectivity:desktopTest :app:desktop:compileKotlinDesktop --quiet
 
 echo ""
+
+if [[ -x "$ROOT/scripts/crd-smoke-record-api.sh" ]]; then
+  "$ROOT/scripts/crd-smoke-record-api.sh" || true
+fi
 echo "Automated smoke OK ($DATE). Relay API: $([[ $RELAY_SKIP == 0 ]] && echo full || echo skipped)."

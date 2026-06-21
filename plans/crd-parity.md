@@ -92,7 +92,7 @@ Epic bead: `remote-88f` (Get everything working) · Track CRD UX under this chec
 |---|-----------------|--------|
 | 6.1 | Play / App Store / signed desktop | **todo** |
 | 6.2 | Chrome Web Store extension | **todo** |
-| 6.3 | Hosted relay URL in app default | **partial** | `configureRelayUrl`; see `docs/DISTRIBUTION.md` |
+| 6.3 | Hosted relay URL in app default | **partial** | `LUMINA_DEFAULT_RELAY_URL`, bundled `default.yaml`, Settings export YAML |
 
 ---
 

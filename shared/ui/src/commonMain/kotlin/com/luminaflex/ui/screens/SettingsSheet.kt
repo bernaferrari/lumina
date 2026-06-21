@@ -1,6 +1,7 @@
 package com.luminaflex.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -88,8 +89,8 @@ fun SettingsSheet(
     onRelayUrlChanged: (String) -> Unit = {},
     onAutoReconnectSessionsChanged: (Boolean) -> Unit = {},
     onTransportPreferenceChanged: (com.luminaflex.domain.model.TransportPreference) -> Unit = {},
+    onExportConfigYaml: () -> Unit = {},
 ) {
-    if (!visible) return
 
     TrackInteractionSurface(surface = "sheet.settings")
 
@@ -132,6 +133,7 @@ fun SettingsSheet(
                     onRelayUrlChanged = onRelayUrlChanged,
                     onAutoReconnectSessionsChanged = onAutoReconnectSessionsChanged,
                     onTransportPreferenceChanged = onTransportPreferenceChanged,
+                    onExportConfigYaml = onExportConfigYaml,
                     modifier = Modifier
                         .widthIn(max = 480.dp)
                         .heightIn(max = 560.dp),
@@ -182,9 +184,10 @@ fun SettingsSheet(
                 onOnDisconnectActionChanged = onOnDisconnectActionChanged,
                 onTrustLastConnectedHost = onTrustLastConnectedHost,
                 onRemoveTrustedHost = onRemoveTrustedHost,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 32.dp),
+                onRelayUrlChanged = onRelayUrlChanged,
+                onAutoReconnectSessionsChanged = onAutoReconnectSessionsChanged,
+                onTransportPreferenceChanged = onTransportPreferenceChanged,
+                onExportConfigYaml = onExportConfigYaml,
             )
         }
     }
@@ -225,6 +228,7 @@ private fun SettingsBody(
     onRelayUrlChanged: (String) -> Unit = {},
     onAutoReconnectSessionsChanged: (Boolean) -> Unit = {},
     onTransportPreferenceChanged: (com.luminaflex.domain.model.TransportPreference) -> Unit = {},
+    onExportConfigYaml: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -564,6 +568,12 @@ private fun SettingsBody(
                 checked = settings.auditLogging,
                 onCheckedChange = onAuditLoggingChanged,
             )
+            OutlinedButton(
+                onClick = onExportConfigYaml,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            ) {
+                Text("Copy connectivity settings (YAML)")
+            }
             DeveloperLogPath()
             Text(
                 text = "TURN server (WAN)",

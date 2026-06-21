@@ -113,6 +113,7 @@ data class HomeState(
 sealed interface HomeSideEffect {
     data class NavigateToSession(val hostId: String) : HomeSideEffect
     data class ShowMessage(val message: String) : HomeSideEffect
+    data class CopyConfigYaml(val yaml: String) : HomeSideEffect
 }
 
 @Factory
@@ -609,6 +610,12 @@ class HomeViewModel(
     fun closeSettings() = intent {
         interactionLogger.action("sheet.settings", "settings.close")
         reduce { state.copy(settingsVisible = false) }
+    }
+
+    fun exportSettingsYaml() = intent {
+        interactionLogger.action("sheet.settings", "config.export_yaml")
+        val yaml = configRepository.exportToYaml()
+        postSideEffect(HomeSideEffect.CopyConfigYaml(yaml))
     }
 
     fun setAutoFindDevices(enabled: Boolean) = intent {
