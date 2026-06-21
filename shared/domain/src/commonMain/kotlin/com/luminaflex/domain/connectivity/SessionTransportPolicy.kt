@@ -6,6 +6,7 @@ import com.luminaflex.domain.model.TransportPreference
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.domain.model.forRelaySession
 import com.luminaflex.domain.model.toTransportType
+import com.luminaflex.domain.connectivity.TransportRegistry.relayWireName
 
 /**
  * Single place for LAN vs relay transport coercion (replaces scattered WEBRTC overrides).
@@ -23,12 +24,7 @@ object SessionTransportPolicy {
 
     /** Relay `connect` JSON `transport` field. */
     fun relayTransportWireName(config: LuminaConfig, profile: ConnectionProfile): String =
-        when (relayTransportType(config, profile)) {
-            TransportType.MOQ -> "MOQ"
-            TransportType.QUIC -> "QUIC"
-            TransportType.WEBRTC, TransportType.WEBTRANSPORT, TransportType.RELAY -> "WEBRTC"
-            else -> "WEBRTC"
-        }
+        relayWireName(relayTransportType(config, profile))
 
     fun applyRelayCaps(
         hostCaps: com.luminaflex.domain.model.Capability,

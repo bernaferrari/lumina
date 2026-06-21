@@ -3,6 +3,7 @@ package com.luminaflex.engine.protocol
 import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.NegotiatedSession
 import com.luminaflex.domain.model.StreamMetrics
+import com.luminaflex.domain.connectivity.TransportRegistry
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.engine.rdp.RdpProtocolEngine
 import com.luminaflex.engine.vnc.VncProtocolEngine
@@ -16,14 +17,14 @@ class DefaultProtocolEngineFactory(
 ) : ProtocolEngineFactory {
 
     override fun create(transport: TransportType, capabilities: Capability): ProtocolEngine =
-        when (transport) {
-            TransportType.QUIC, TransportType.RELAY ->
+        when (TransportRegistry.engineKind(transport)) {
+            TransportRegistry.EngineKind.LUMINA_QUIC ->
                 LuminaProtocolEngine(rustBridge, TransportType.QUIC)
-            TransportType.MOQ ->
+            TransportRegistry.EngineKind.LUMINA_MOQ ->
                 LuminaProtocolEngine(rustBridge, TransportType.MOQ)
-            TransportType.VNC -> VncProtocolEngine()
-            TransportType.WEBRTC, TransportType.WEBTRANSPORT -> WebRtcProtocolEngine(rustBridge)
-            TransportType.RDP -> RdpProtocolEngine()
+            TransportRegistry.EngineKind.WEBRTC -> WebRtcProtocolEngine(rustBridge)
+            TransportRegistry.EngineKind.VNC -> VncProtocolEngine()
+            TransportRegistry.EngineKind.RDP -> RdpProtocolEngine()
         }
 
     override fun supportedTransports(): List<TransportType> = listOf(

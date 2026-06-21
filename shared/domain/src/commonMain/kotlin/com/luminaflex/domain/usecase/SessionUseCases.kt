@@ -3,9 +3,8 @@ package com.luminaflex.domain.usecase
 import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.Resolution
 import com.luminaflex.domain.model.StreamQualityProfiles
-import com.luminaflex.domain.model.TransportPreference
+import com.luminaflex.domain.connectivity.TransportNegotiation
 import com.luminaflex.domain.model.TransportType
-import com.luminaflex.domain.model.toTransportType
 import com.luminaflex.domain.repository.ConfigRepository
 import org.koin.core.annotation.Factory
 
@@ -35,11 +34,10 @@ class NegotiateCapabilitiesUseCase(
             else -> com.luminaflex.domain.model.ColorSpace.SRGB
         }
         return Capability(
-            transport = pickTransport(
+            transport = TransportNegotiation.pickTransport(
                 hostCaps.transport,
                 clientCaps.transport,
                 config.app.transportPreference,
-                config.streaming.preferredTransport,
             ),
             videoCodec = pickVideoCodec(
                 hostCaps.videoCodec,
@@ -66,31 +64,6 @@ class NegotiateCapabilitiesUseCase(
 
     private fun minResolution(a: Resolution, b: Resolution): Resolution =
         if (a.width.toLong() * a.height <= b.width.toLong() * b.height) a else b
-
-    private inline fun <reified T : Enum<T>> pickEnum(
-        host: T,
-        client: T,
-        preferred: T,
-    ): T = when {
-        host == client -> host
-        host == preferred -> host
-        client == preferred -> client
-        else -> host
-    }
-
-    private fun pickTransport(
-        host: TransportType,
-        client: TransportType,
-        preference: TransportPreference,
-        legacyPreferred: TransportType,
-    ): TransportType {
-        if (host == client) return host
-        val preferredType = when (preference) {
-            TransportPreference.AUTO -> legacyPreferred
-            else -> preference.toTransportType()
-        }
-        return pickEnum(host, client, preferredType)
-    }
 
     private fun pickVideoCodec(
         host: com.luminaflex.domain.model.VideoCodec,

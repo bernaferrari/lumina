@@ -85,6 +85,8 @@ pub struct NegotiatedCapabilities {
     pub client: CapabilitySet,
 }
 
+// Viewer apps send final agreed caps in FFI JSON; this negotiate() is for host SessionManager + tests.
+
 pub fn negotiate(host: &CapabilitySet, client: &CapabilitySet) -> CapabilitySet {
     CapabilitySet {
         transport: pick_transport(host.transport, client.transport),
