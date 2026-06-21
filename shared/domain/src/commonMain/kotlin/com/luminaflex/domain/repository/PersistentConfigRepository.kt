@@ -42,10 +42,16 @@ class PersistentConfigRepository(
 
     override suspend fun loadFromYaml(yaml: String): LuminaConfig {
         ensureLoaded()
-        return config.value
+        val merged = LuminaConfigDefaults.apply(LuminaYamlDefaults.mergeFromYamlText(config.value, yaml))
+        config.value = merged
+        storage.write(json.encodeToString(merged))
+        return merged
     }
 
-    override suspend fun exportToYaml(): String = ""
+    override suspend fun exportToYaml(): String {
+        ensureLoaded()
+        return LuminaYamlDefaults.exportMinimalYaml(config.value)
+    }
 
     private suspend fun ensureLoaded() {
         loadMutex.withLock {
@@ -60,7 +66,7 @@ class PersistentConfigRepository(
                 }
             if (!hadPersisted) {
                 LuminaBundledConfig.loadDefaultYaml()?.let { yaml ->
-                    config.value = LuminaYamlDefaults.mergeRelayFromYamlText(config.value, yaml)
+                    config.value = LuminaYamlDefaults.mergeFromYamlText(config.value, yaml)
                 }
             }
             config.value = LuminaConfigDefaults.apply(config.value)
