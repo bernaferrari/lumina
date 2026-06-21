@@ -9,6 +9,7 @@ pub enum TransportKind {
     Vnc,
     Rdp,
     Relay,
+    Moq,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,11 +118,16 @@ fn pick_transport(host: TransportKind, client: TransportKind) -> TransportKind {
     if host == client {
         return host;
     }
-    if host == TransportKind::Quic || client == TransportKind::Quic {
-        TransportKind::Quic
-    } else {
-        host
+    if host == TransportKind::Moq || client == TransportKind::Moq {
+        return TransportKind::Moq;
     }
+    if host == TransportKind::Quic || client == TransportKind::Quic {
+        return TransportKind::Quic;
+    }
+    if host == TransportKind::WebRtc || client == TransportKind::WebRtc {
+        return host;
+    }
+    host
 }
 
 fn pick_video_codec(host: VideoCodec, client: VideoCodec) -> VideoCodec {

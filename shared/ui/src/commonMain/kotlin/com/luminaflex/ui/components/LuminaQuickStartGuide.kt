@@ -33,25 +33,25 @@ fun LuminaQuickStartGuide(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "Same Wi‑Fi, no accounts, no setup.",
+                text = "On the computer you want to reach, open Lumina and turn on sharing — then come back here.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             QuickStep(
                 number = 1,
-                title = "Open Lumina on the computer you want",
-                body = "Leave it open — we'll find it on your network.",
+                title = "Same Wi‑Fi or use a 9-digit code",
+                body = "Tap Find my devices on your network, or scroll down and enter the code from the host.",
             )
             QuickStep(
                 number = 2,
-                title = "Tap Find my devices below",
-                body = "Takes a few seconds. Your computers and phones appear as cards.",
+                title = "Tap Find my devices",
+                body = "Your computers appear as cards when Lumina is open on them.",
             )
             QuickStep(
                 number = 3,
                 title = "Tap Open on the right device",
-                body = "You're in. Use the menu at the top for more options.",
+                body = "You're connected. Use the session toolbar for files, audio, and display options.",
             )
 
             Spacer(modifier = Modifier.height(4.dp))

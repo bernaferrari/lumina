@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Theaters
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material3.DropdownMenu
@@ -160,13 +161,6 @@ fun LuminaSessionFloatingToolbar(
         )
         add(
             SessionOverflowAction(
-                label = fileTransferLabel,
-                icon = Icons.Rounded.FolderOpen,
-                onClick = onFileTransfer,
-            ),
-        )
-        add(
-            SessionOverflowAction(
                 label = clipboardLabel,
                 icon = Icons.Rounded.ContentPaste,
                 onClick = onClipboard,
@@ -251,6 +245,7 @@ fun LuminaSessionFloatingToolbar(
                     selected = pointerMode == RemotePointerMode.ABSOLUTE,
                     onClick = onTogglePointerMode,
                 )
+                LuminaToolbarAction(fileTransferLabel, Icons.Rounded.UploadFile, false, onFileTransfer)
                 if (curtainSupported) {
                     LuminaToolbarAction("Privacy", Icons.Rounded.Theaters, curtainEnabled, onToggleCurtain)
                 }

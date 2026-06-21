@@ -46,7 +46,10 @@
         <section class="connect-card" id="connect-card">
           <h1>Connect to your computer</h1>
           <p class="lede">
-            Enter the computer name or IP where Lumina is running. One click — like Chrome Remote Desktop.
+            Enter a computer name, address, or the 9-digit code from the person sharing their screen.
+          </p>
+          <p class="lede lede-secondary">
+            On this computer, install Lumina and turn on <strong>Share this computer</strong> first.
           </p>
           <form id="connect-form" class="connect-form">
             <label>
@@ -88,9 +91,12 @@
             </label>
           </details>
           <p class="hint" id="connect-hint">
-            Install the <a href="/install.html" id="extension-link">Chrome extension</a> for one-click access from the toolbar.
-            LAN: <code>./scripts/demo-web.sh</code> · Relay: <code>./scripts/demo-relay.sh</code> ·
-            <a href="/vnc.html">VNC screen sharing</a>
+            <a href="/install.html" id="extension-link">Install the Chrome extension</a> for one-click access from the toolbar.
+            <span class="hint-sep"> · </span>
+            <a href="/vnc.html">Connect with VNC</a>
+            <span class="hint-dev" id="connect-hint-dev" hidden>
+              · Developer setup: see the project README.
+            </span>
           </p>
           <button type="button" class="btn ghost btn-install" id="btn-install" hidden>
             Install app

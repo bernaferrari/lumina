@@ -17,6 +17,7 @@ import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.ConnectivityPath
 import com.luminaflex.domain.model.ResolvedEndpoint
 import com.luminaflex.domain.model.iceServersFromConfig
+import com.luminaflex.domain.connectivity.SessionTransportPolicy
 import com.luminaflex.domain.repository.ConfigRepository
 
 import org.koin.core.annotation.Singleton
@@ -52,6 +53,7 @@ class DefaultHostEndpointResolver(
                 relayUrl = relayUrl,
                 deviceId = hostId,
                 password = password,
+                transport = SessionTransportPolicy.relayTransportWireName(config, profile),
             )
             val iceServers = connection.iceServers.ifEmpty {
                 connectivity.iceServersFromConfig()

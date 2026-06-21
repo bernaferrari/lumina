@@ -3,6 +3,9 @@ package com.luminaflex.domain.usecase
 import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.Resolution
 import com.luminaflex.domain.model.StreamQualityProfiles
+import com.luminaflex.domain.model.TransportPreference
+import com.luminaflex.domain.model.TransportType
+import com.luminaflex.domain.model.toTransportType
 import com.luminaflex.domain.repository.ConfigRepository
 import org.koin.core.annotation.Factory
 
@@ -32,7 +35,12 @@ class NegotiateCapabilitiesUseCase(
             else -> com.luminaflex.domain.model.ColorSpace.SRGB
         }
         return Capability(
-            transport = pickEnum(hostCaps.transport, clientCaps.transport, config.streaming.preferredTransport),
+            transport = pickTransport(
+                hostCaps.transport,
+                clientCaps.transport,
+                config.app.transportPreference,
+                config.streaming.preferredTransport,
+            ),
             videoCodec = pickVideoCodec(
                 hostCaps.videoCodec,
                 clientCaps.videoCodec,
@@ -68,6 +76,20 @@ class NegotiateCapabilitiesUseCase(
         host == preferred -> host
         client == preferred -> client
         else -> host
+    }
+
+    private fun pickTransport(
+        host: TransportType,
+        client: TransportType,
+        preference: TransportPreference,
+        legacyPreferred: TransportType,
+    ): TransportType {
+        if (host == client) return host
+        val preferredType = when (preference) {
+            TransportPreference.AUTO -> legacyPreferred
+            else -> preference.toTransportType()
+        }
+        return pickEnum(host, client, preferredType)
     }
 
     private fun pickVideoCodec(

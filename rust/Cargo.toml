@@ -6,6 +6,7 @@ members = [
     "lumina-encode",
     "lumina-decode",
     "lumina-transport",
+    "lumina-moq",
     "lumina-crypto",
     "lumina-discovery",
     "lumina-vnc",

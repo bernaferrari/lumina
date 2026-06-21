@@ -20,6 +20,7 @@ webrtc = ["lumina-transport/webrtc"]
 lumina-core = { path = "../lumina-core" }
 lumina-decode = { path = "../lumina-decode", default-features = false, optional = true }
 lumina-transport = { path = "../lumina-transport" }
+lumina-moq = { path = "../lumina-moq" }
 lumina-crypto = { path = "../lumina-crypto" }
 lumina-discovery = { path = "../lumina-discovery" }
 lumina-vnc = { path = "../lumina-vnc" }

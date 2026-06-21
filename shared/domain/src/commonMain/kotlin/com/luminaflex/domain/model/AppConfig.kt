@@ -13,7 +13,6 @@ data class LuminaConfig(
     val plugins: PluginSettings = PluginSettings(),
     val viewer: ViewerSettings = ViewerSettings(),
 )
-
 @Serializable
 data class AppSettings(
     val theme: String = "system",
@@ -24,13 +23,16 @@ data class AppSettings(
     val hostLiveNotification: Boolean = true,
     /** Reconnect to [ViewerSettings.lastConnectedHostId] when the app opens. */
     val autoConnectEnabled: Boolean = false,
+    /** When true, session screen retries once after a transient disconnect. */
+    val autoReconnectSessions: Boolean = true,
     /**
      * Desktop: show host controls in the menu bar / system tray.
      * When off, the icon still appears while screen sharing is active (like Chrome Remote Desktop).
      */
     val menuBarIconEnabled: Boolean = true,
-    /** macOS: hide the Dock icon when the main window is closed but the app keeps running. */
     val hideDockWhenBackgrounded: Boolean = false,
+    /** Session wire protocol preference (see [TransportPreference]). */
+    val transportPreference: TransportPreference = TransportPreference.AUTO,
 )
 
 @Serializable
@@ -78,8 +80,8 @@ data class StreamingSettings(
     val preferredCodec: VideoCodec = VideoCodec.AV1,
     val preferredTransport: TransportType = TransportType.QUIC,
     val gpuAcceleration: Boolean = true,
-    val regionOfInterest: Boolean = true,
-    val forwardErrorCorrection: Boolean = true,
+    /** User preference only; FEC is not applied on the Lumina wire yet. */
+    val forwardErrorCorrection: Boolean = false,
 )
 
 @Serializable
@@ -90,6 +92,8 @@ data class ConnectivitySettings(
     val relayDevicePassword: String? = null,
     val relayDeviceToken: String? = null,
     val relayDeviceName: String? = null,
+    /** Host: ask relay to show this device in everyone's “My computers” list. */
+    val pinMyComputerOnRelay: Boolean = true,
     val directP2P: Boolean = true,
     val mdnsDiscovery: Boolean = true,
     val tailscaleEnabled: Boolean = false,
@@ -128,12 +132,12 @@ data class FeatureFlags(
     val onDisconnect: Boolean = true,
     val multiDisplay: Boolean = true,
     val fileDragDrop: Boolean = true,
-    val collaboration: Boolean = true,
+    val collaboration: Boolean = false,
     val sessionRecording: Boolean = true,
     /** When false, sessions negotiate without bidirectional audio. */
     val sessionAudio: Boolean = true,
-    val aiAssist: Boolean = true,
-    val printing: Boolean = true,
+    val aiAssist: Boolean = false,
+    val printing: Boolean = false,
     val usbPassthrough: Boolean = false,
     /** Enables interaction event logs, verbose host output, and other debug surfaces. */
     val developerMode: Boolean = false,

@@ -17,10 +17,17 @@ streaming:
   preferredTransport: QUIC
   gpuAcceleration: true
   regionOfInterest: true
-  forwardErrorCorrection: true
+  # UI flag only — forward error correction is not implemented on the wire yet (see StreamingSettings).
+  forwardErrorCorrection: false
 
 connectivity:
+  # Dev: no default relay — set in Settings or via packager/env below.
   relayUrl: null
+  #
+  # Packagers / staging (uncomment or inject at build):
+  #   relayUrl: https://relay.example.com
+  # Env: LUMINA_DEFAULT_RELAY_URL (e.g. https://relay.example.com) for packaged builds.
+  # Users: Settings → Relay URL. Discover uses GET /v1/bootstrap — docs/DISTRIBUTION.md, docs/CRD_SMOKE.md.
   # STUN/TURN for relay WebRTC (WAN NAT traversal). Matches infra/coturn when using docker-compose.
   stunUrls:
     - "stun:127.0.0.1:3478"

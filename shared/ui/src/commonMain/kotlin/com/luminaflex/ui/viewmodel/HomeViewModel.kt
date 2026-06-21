@@ -1,16 +1,21 @@
 package com.luminaflex.ui.viewmodel
+import com.luminaflex.domain.model.isImplemented
 
 import com.luminaflex.connectivity.ConnectivityManager
 import com.luminaflex.connectivity.rdp.RdpMachineStore
 import com.luminaflex.connectivity.rdp.toRdpMachine
 import com.luminaflex.connectivity.vnc.VncMachineStore
 import com.luminaflex.connectivity.vnc.toVncMachine
+import com.luminaflex.connectivity.vnc.connectionProfileForHost
 import com.luminaflex.domain.model.RdpMachine
 import com.luminaflex.domain.model.VncMachine
 import com.luminaflex.domain.security.CredentialVault
 import com.luminaflex.domain.repository.SessionRepository
 import com.luminaflex.connectivity.ConnectionMode
+import com.luminaflex.connectivity.relay.RelayBootstrapClient
 import com.luminaflex.connectivity.relay.RelayDeviceRegistry
+import com.luminaflex.connectivity.relay.syncRelayBootstrap
+import com.luminaflex.connectivity.relay.isRelayDeviceId
 import com.luminaflex.ui.relay.RelayHostSessionWatcher
 import com.luminaflex.domain.model.HostPowerAction
 import com.luminaflex.domain.model.ConnectionStatus
@@ -20,6 +25,9 @@ import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.model.FrameRateOption
 import com.luminaflex.domain.model.StreamQualityPreset
+import com.luminaflex.domain.model.TransportPreference
+import com.luminaflex.domain.model.userLabel
+import com.luminaflex.domain.model.toTransportType
 import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.domain.repository.ConfigRepository
@@ -67,6 +75,15 @@ data class HomeSettingsState(
     val lastConnectedHostId: String? = null,
     val menuBarIconEnabled: Boolean = true,
     val hideDockWhenBackgrounded: Boolean = false,
+    val turnUrl: String = "",
+    val turnUsername: String = "",
+    val turnCredential: String = "",
+    val collaboration: Boolean = false,
+    val aiAssist: Boolean = false,
+    val printing: Boolean = false,
+    val relayUrl: String = "",
+    val autoReconnectSessions: Boolean = true,
+    val transportPreference: TransportPreference = TransportPreference.AUTO,
 )
 
 data class HomeState(
@@ -104,6 +121,7 @@ class HomeViewModel(
     private val configRepository: ConfigRepository,
     private val hostRepository: HostRepository,
     private val relayDeviceRegistry: RelayDeviceRegistry,
+    private val relayBootstrapClient: RelayBootstrapClient,
     private val relayHostSessionWatcher: RelayHostSessionWatcher,
     private val hostPreviewStore: HostPreviewStore,
     private val interactionLogger: InteractionLogger,
@@ -207,6 +225,9 @@ class HomeViewModel(
         interactionLogger.action("screen.home", "hosts.discover")
         reduce { state.copy(isDiscovering = true, error = null, statusMessage = "Looking for your computers…") }
         try {
+            state.relayUrl?.let { url ->
+                runCatching { syncRelayBootstrap(url, relayBootstrapClient, configRepository) }
+            }
             val hosts = connectivity.discoverHosts()
             hostPreviewStore.warmCache(hosts.map { it.id })
             val message = when {
@@ -271,6 +292,96 @@ class HomeViewModel(
         }
     }
 
+
+    fun configureRelayUrl(url: String) = intent {
+        val trimmed = url.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return@intent
+        updateConfig { it.copy(connectivity = it.connectivity.copy(relayUrl = trimmed)) }
+        runCatching { syncRelayBootstrap(trimmed, relayBootstrapClient, configRepository) }
+        reduce {
+            state.copy(
+                relayUrl = trimmed,
+                error = null,
+                settings = state.settings.copy(relayUrl = trimmed),
+            )
+        }
+        discoverHosts(showErrors = false)
+    }
+
+    fun connectToRelayWithSupportCode(code: String) = intent {
+        val trimmed = code.trim()
+        if (trimmed.length != 6) {
+            postSideEffect(HomeSideEffect.ShowMessage("Enter the 6-digit support code."))
+            return@intent
+        }
+        val relayUrl = state.relayUrl ?: configRepository.getConfig().connectivity.relayUrl
+        if (relayUrl.isNullOrBlank()) {
+            postSideEffect(HomeSideEffect.ShowMessage("Set a relay URL in Settings first."))
+            return@intent
+        }
+        try {
+            val conn = relayDeviceRegistry.connectWithSupportCode(relayUrl, trimmed)
+            configRepository.updateConfig { c ->
+                c.copy(
+                    viewer = c.viewer.copy(
+                        lastConnectedHostId = conn.deviceId,
+                        lastConnectedHostName = conn.deviceId,
+                    ),
+                )
+            }
+            postSideEffect(HomeSideEffect.NavigateToSession(conn.deviceId))
+        } catch (e: Exception) {
+            postSideEffect(HomeSideEffect.ShowMessage(e.message ?: "Invalid or expired code"))
+        }
+    }
+
+    fun removeSavedHost(hostId: String) = intent {
+        hostRepository.removeHost(hostId)
+        credentialVault.remove(hostId)
+        postSideEffect(HomeSideEffect.ShowMessage("Removed from My computers"))
+        discoverHosts(showErrors = false)
+    }
+
+    fun setSavedHostTransport(hostId: String, preference: TransportPreference) = intent {
+        val profiles = sessionRepository.getProfiles()
+        val existing = profiles.find { it.hostId == hostId || it.id == hostId }
+        val host = hostRepository.getHost(hostId)
+            ?: state.savedHosts.find { it.id == hostId }
+            ?: state.hosts.find { it.id == hostId }
+        val displayName = host?.displayName ?: hostId
+        val base = existing ?: connectionProfileForHost(hostId, displayName)
+        sessionRepository.saveProfile(base.copy(preferredTransportOverride = preference))
+        postSideEffect(HomeSideEffect.ShowMessage("Transport: ${preference.userLabel()}"))
+    }
+
+    fun renameSavedHost(hostId: String, displayName: String) = intent {
+        val trimmed = displayName.trim()
+        if (trimmed.isEmpty()) return@intent
+        val host = hostRepository.getHost(hostId)
+        if (host != null) {
+            hostRepository.upsertHost(host.copy(displayName = trimmed))
+        }
+        val config = configRepository.getConfig()
+        if (config.connectivity.relayDeviceId == hostId) {
+            updateConfig { it.copy(connectivity = it.connectivity.copy(relayDeviceName = trimmed)) }
+        }
+        if (config.viewer.lastConnectedHostId == hostId) {
+            updateConfig { it.copy(viewer = it.viewer.copy(lastConnectedHostName = trimmed)) }
+        }
+        postSideEffect(HomeSideEffect.ShowMessage("Renamed to $trimmed"))
+        discoverHosts(showErrors = false)
+    }
+
+    suspend fun createHostSupportCode(): String? {
+        val config = configRepository.getConfig()
+        val relayUrl = config.connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val deviceId = config.connectivity.relayDeviceId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val token = config.connectivity.relayDeviceToken?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return runCatching {
+            relayDeviceRegistry.createSupportCode(relayUrl, deviceId, token).code
+        }.getOrNull()
+    }
+
     fun connectToRelayDevice(deviceId: String, password: String) = intent {
         val trimmedId = deviceId.trim()
         val trimmedPassword = password.trim()
@@ -287,11 +398,15 @@ class HomeViewModel(
             "host.connect_relay",
             mapOf("device_id" to trimmedId),
         )
+        val displayName = state.hosts.find { it.id == trimmedId }?.displayName
+            ?: state.savedHosts.find { it.id == trimmedId }?.displayName
+            ?: trimmedId
+        credentialVault.saveRelayPassword(trimmedId, displayName, trimmedPassword)
         configRepository.updateConfig { config ->
             config.copy(
                 viewer = config.viewer.copy(
                     lastConnectedHostId = trimmedId,
-                    lastConnectedHostName = trimmedId,
+                    lastConnectedHostName = displayName,
                     relayConnectPassword = trimmedPassword,
                 ),
             )
@@ -600,6 +715,53 @@ class HomeViewModel(
         reduce { state.copy(settings = state.settings.copy(hideDockWhenBackgrounded = enabled)) }
     }
 
+    fun setTransportPreference(preference: TransportPreference) = intent {
+        if (!preference.isImplemented()) {
+            postSideEffect(HomeSideEffect.ShowMessage("This transport is not available yet on this device."))
+            return@intent
+        }
+        updateConfig { it.copy(app = it.app.copy(transportPreference = preference)) }
+        reduce { state.copy(settings = state.settings.copy(transportPreference = preference)) }
+    }
+
+    fun setAutoReconnectSessions(enabled: Boolean) = intent {
+        updateConfig { it.copy(app = it.app.copy(autoReconnectSessions = enabled)) }
+        reduce { state.copy(settings = state.settings.copy(autoReconnectSessions = enabled)) }
+    }
+
+    fun setTurnUrl(value: String) = intent {
+        val trimmed = value.trim().ifBlank { null }
+        updateConfig { it.copy(connectivity = it.connectivity.copy(turnUrl = trimmed)) }
+        reduce { state.copy(settings = state.settings.copy(turnUrl = value.trim())) }
+    }
+
+    fun setTurnUsername(value: String) = intent {
+        val trimmed = value.trim().ifBlank { null }
+        updateConfig { it.copy(connectivity = it.connectivity.copy(turnUsername = trimmed)) }
+        reduce { state.copy(settings = state.settings.copy(turnUsername = value.trim())) }
+    }
+
+    fun setTurnCredential(value: String) = intent {
+        val trimmed = value.trim().ifBlank { null }
+        updateConfig { it.copy(connectivity = it.connectivity.copy(turnCredential = trimmed)) }
+        reduce { state.copy(settings = state.settings.copy(turnCredential = value.trim())) }
+    }
+
+    fun setCollaboration(enabled: Boolean) = intent {
+        updateConfig { it.copy(features = it.features.copy(collaboration = enabled)) }
+        reduce { state.copy(settings = state.settings.copy(collaboration = enabled)) }
+    }
+
+    fun setAiAssist(enabled: Boolean) = intent {
+        updateConfig { it.copy(features = it.features.copy(aiAssist = enabled)) }
+        reduce { state.copy(settings = state.settings.copy(aiAssist = enabled)) }
+    }
+
+    fun setPrinting(enabled: Boolean) = intent {
+        updateConfig { it.copy(features = it.features.copy(printing = enabled)) }
+        reduce { state.copy(settings = state.settings.copy(printing = enabled)) }
+    }
+
     fun setHotCorners(enabled: Boolean) = intent {
         updateConfig { it.copy(features = it.features.copy(hotCorners = enabled)) }
         reduce { state.copy(settings = state.settings.copy(hotCorners = enabled)) }
@@ -789,6 +951,16 @@ class HomeViewModel(
                     ),
                 )
             }
+            if (config.connectivity.pinMyComputerOnRelay) {
+                runCatching {
+                    relayDeviceRegistry.setDevicePinned(
+                        relayUrl,
+                        registration.deviceId,
+                        registration.token,
+                        pinned = true,
+                    )
+                }
+            }
             startRelayHeartbeat(relayUrl, registration.deviceId, registration.token)
         } catch (e: Exception) {
             intent {
@@ -842,6 +1014,15 @@ private fun LuminaConfig.toHomeSettings(): HomeSettingsState {
         lastConnectedHostId = viewer.lastConnectedHostId,
         menuBarIconEnabled = app.menuBarIconEnabled,
         hideDockWhenBackgrounded = app.hideDockWhenBackgrounded,
+        turnUrl = connectivity.turnUrl.orEmpty(),
+        turnUsername = connectivity.turnUsername.orEmpty(),
+        turnCredential = connectivity.turnCredential.orEmpty(),
+        collaboration = features.collaboration,
+        aiAssist = features.aiAssist,
+        printing = features.printing,
+        relayUrl = connectivity.relayUrl.orEmpty(),
+        autoReconnectSessions = app.autoReconnectSessions,
+        transportPreference = app.transportPreference,
     )
 }
 

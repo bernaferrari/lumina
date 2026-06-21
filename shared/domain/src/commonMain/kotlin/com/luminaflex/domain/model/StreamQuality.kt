@@ -117,9 +117,13 @@ object StreamQualityProfiles {
         targetBitrateKbps = (targetBitrateKbps * 1.2).toInt().coerceAtMost(45_000),
     )
 
-    fun clientCapability(settings: StreamingSettings): Capability {
+    fun clientCapability(
+        settings: StreamingSettings,
+        preferredTransport: TransportType = TransportType.QUIC,
+    ): Capability {
         val profile = resolve(settings)
         return Capability(
+            transport = preferredTransport,
             maxFps = profile.targetFps,
             maxResolution = profile.resolution,
             targetBitrateKbps = profile.targetBitrateKbps,

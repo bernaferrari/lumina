@@ -109,6 +109,20 @@ class DefaultConnectivityManager(
                             .getOrDefault(Platform.LINUX),
                         path = ConnectivityPath.RELAY,
                     )
+                    if (device.pinned) {
+                        hostRepository.upsertHost(
+                            RemoteHost(
+                                id = device.id,
+                                displayName = device.name.ifBlank { device.id },
+                                platform = runCatching { Platform.valueOf(device.platform.uppercase()) }
+                                    .getOrDefault(Platform.LINUX),
+                                online = true,
+                                path = ConnectivityPath.RELAY,
+                                address = relayUrl,
+                                port = connectivity.defaultQuicPort,
+                            ),
+                        )
+                    }
                 }
         }
 
@@ -126,7 +140,6 @@ class DefaultConnectivityManager(
         )
         return hosts
     }
-
     /**
      * Resolves the target endpoint for a P2P session. QUIC is opened by [com.luminaflex.engine.protocol.ProtocolEngine]
      * via Rust — not here.

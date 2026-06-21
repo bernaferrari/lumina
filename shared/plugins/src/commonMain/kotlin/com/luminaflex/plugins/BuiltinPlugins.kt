@@ -68,9 +68,7 @@ class AiAssistPlugin(
         permissions = listOf(PluginPermission.UI_OVERLAY),
     )
 
-    override suspend fun onLoad(context: PluginContext) {
-        context.api.showOverlay("AI Assist is active — connection tips appear during sessions.")
-    }
+    override suspend fun onLoad(context: PluginContext) = Unit
 
     override suspend fun onUnload() {}
 }
@@ -88,9 +86,7 @@ class PrintingPlugin(
         permissions = listOf(PluginPermission.FILE_ACCESS),
     )
 
-    override suspend fun onLoad(context: PluginContext) {
-        context.api.showOverlay("Remote printing is enabled for compatible Windows RDP hosts.")
-    }
+    override suspend fun onLoad(context: PluginContext) = Unit
 
     override suspend fun onUnload() {}
 }
@@ -144,9 +140,11 @@ class SessionPluginCoordinator(
     suspend fun ensureBuiltins(config: LuminaConfig? = null) {
         BuiltinPluginCatalog.all.forEach { metadata ->
             val enabledByDefault = when (metadata.id) {
+                "builtin.metrics" -> config?.features?.developerMode == true
                 "builtin.ai_assist" -> config?.features?.aiAssist == true
                 "builtin.printing" -> config?.features?.printing == true
-                else -> true
+                "builtin.collaboration" -> config?.features?.collaboration == true
+                else -> false
             }
             registry.registerBuiltin(metadata).onSuccess {
                 if (enabledByDefault) registry.enable(metadata.id)

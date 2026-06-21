@@ -18,15 +18,12 @@ import com.luminaflex.ui.platform.SessionRecorder
 import com.luminaflex.ui.platform.readClipboardContent
 import com.luminaflex.ui.platform.stageClipboardImageForTransfer
 import com.luminaflex.ui.preview.HostPreviewStore
-import com.luminaflex.connectivity.usecase.ConnectToHostUseCase
-import com.luminaflex.connectivity.vnc.VncMachineStore
-import com.luminaflex.connectivity.vnc.connectionProfileForHost
+import com.luminaflex.ui.viewmodel.session.SessionConnectCoordinator
 import com.luminaflex.connectivity.rdp.isRdpSession
 import com.luminaflex.connectivity.vnc.isMacOsVncTarget
 import com.luminaflex.connectivity.vnc.isVncSession
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.domain.model.VncAuthMode
-import com.luminaflex.domain.repository.SessionRepository
 import com.luminaflex.domain.security.CredentialVault
 import com.luminaflex.engine.rust.FfiException
 import com.luminaflex.engine.protocol.ClipboardPayload
@@ -60,7 +57,7 @@ import org.orbitmvi.orbit.container
 
 @Factory
 class SessionViewModel(
-    private val connectToHost: ConnectToHostUseCase,
+    private val sessionConnect: SessionConnectCoordinator,
     private val connectivity: ConnectivityManager,
     private val engineFactory: ProtocolEngineFactory,
     private val pluginCoordinator: SessionPluginCoordinator,
@@ -69,8 +66,6 @@ class SessionViewModel(
     private val interactionLogger: InteractionLogger,
     private val rustBridge: RustEngineBridge,
     private val credentialVault: CredentialVault,
-    private val sessionRepository: SessionRepository,
-    private val vncMachineStore: VncMachineStore,
     @Named("main") private val scope: CoroutineScope,
 ) : ContainerHost<SessionUiState, SessionSideEffect> {
 
@@ -89,6 +84,7 @@ class SessionViewModel(
 
     private var engine: ProtocolEngine? = null
     private var lastProfile: ConnectionProfile? = null
+    private var autoReconnectAttempted = false
     private var adaptiveTuner: AdaptiveStreamTuner? = null
     private var adaptiveQualityEnabled: Boolean = false
     private var lastAdaptiveTuneMs: Long = 0L
@@ -171,6 +167,7 @@ class SessionViewModel(
     )
 
     fun connect(hostId: String, profile: ConnectionProfile? = null) = intent {
+        autoReconnectAttempted = false
         if (state.connectionStatus == ConnectionStatus.CONNECTING ||
             state.connectionStatus == ConnectionStatus.NEGOTIATING ||
             state.connectionStatus == ConnectionStatus.CONNECTED
@@ -178,7 +175,7 @@ class SessionViewModel(
             return@intent
         }
 
-        val resolvedProfile = profile ?: resolveProfile(hostId)
+        val resolvedProfile = profile ?: sessionConnect.resolveProfile(hostId)
         lastProfile = resolvedProfile
         interactionLogger.setSessionContext(hostId = hostId)
         interactionLogger.action("screen.session", "session.connect_start", mapOf("host_id" to hostId))
@@ -220,8 +217,8 @@ class SessionViewModel(
 
         val streaming = config.streaming
         val qualityProfile = StreamQualityProfiles.resolve(streaming)
-        val vncPassword = credentialVault.vncPassword(hostId)
-        val rdpPassword = if (rdpCandidate) credentialVault.password(hostId) else null
+        val vncPassword = sessionConnect.vncPassword(hostId)
+        val rdpPassword = if (rdpCandidate) sessionConnect.rdpPassword(hostId) else null
         if (vncCandidate && vncPassword.isNullOrBlank() && resolvedProfile.vncAuthMode != VncAuthMode.NONE) {
             reduce {
                 state.copy(
@@ -251,10 +248,9 @@ class SessionViewModel(
             return@intent
         }
         val negotiated = try {
-            connectToHost(
+            sessionConnect.negotiateConnect(
                 profile = resolvedProfile,
-                hostCaps = StreamQualityProfiles.hostCapability(),
-                clientCaps = StreamQualityProfiles.clientCapability(streaming),
+                config = config,
                 vncPassword = vncPassword,
                 rdpPassword = rdpPassword,
             )
@@ -337,8 +333,9 @@ class SessionViewModel(
 
     fun submitVncPassword(password: String, username: String? = null) = intent {
         val pending = state.pendingVncAuth ?: return@intent
-        val profile = lastProfile ?: resolveProfile(pending.hostId)
-        val streaming = configRepository.getConfig().streaming
+        val profile = lastProfile ?: sessionConnect.resolveProfile(pending.hostId)
+        val config = configRepository.getConfig()
+        val streaming = config.streaming
         val qualityProfile = StreamQualityProfiles.resolve(streaming)
         reduce {
             state.copy(
@@ -348,12 +345,11 @@ class SessionViewModel(
             )
         }
         val negotiated = try {
-            connectToHost(
+            sessionConnect.negotiateConnect(
                 profile = profile.copy(
                     vncUsername = username ?: profile.vncUsername,
                 ),
-                hostCaps = StreamQualityProfiles.hostCapability(),
-                clientCaps = StreamQualityProfiles.clientCapability(streaming),
+                config = config,
                 vncPassword = password,
             )
         } catch (error: Exception) {
@@ -391,8 +387,9 @@ class SessionViewModel(
 
     fun submitRdpPassword(password: String, username: String, domain: String?) = intent {
         val pending = state.pendingRdpAuth ?: return@intent
-        val profile = lastProfile ?: resolveProfile(pending.hostId)
-        val streaming = configRepository.getConfig().streaming
+        val profile = lastProfile ?: sessionConnect.resolveProfile(pending.hostId)
+        val config = configRepository.getConfig()
+        val streaming = config.streaming
         val qualityProfile = StreamQualityProfiles.resolve(streaming)
         reduce {
             state.copy(
@@ -402,13 +399,12 @@ class SessionViewModel(
             )
         }
         val negotiated = try {
-            connectToHost(
+            sessionConnect.negotiateConnect(
                 profile = profile.copy(
                     rdpUsername = username,
                     rdpDomain = domain,
                 ),
-                hostCaps = StreamQualityProfiles.hostCapability(),
-                clientCaps = StreamQualityProfiles.clientCapability(streaming),
+                config = config,
                 rdpPassword = password,
             )
         } catch (error: Exception) {
@@ -615,14 +611,38 @@ class SessionViewModel(
                 )
             }
             postSideEffect(SessionSideEffect.ShowToast(message))
+            scheduleAutoReconnect(message)
         }
         pendingNegotiated = null
         pendingVncNegotiated = null
     }
 
-    private suspend fun resolveProfile(hostId: String): ConnectionProfile =
-        vncMachineStore.profileForHostId(hostId)
-            ?: connectionProfileForHost(hostId)
+
+
+    private fun scheduleAutoReconnect(message: String) {
+        if (autoReconnectAttempted) return
+        scope.launch {
+            val config = configRepository.getConfig()
+            if (!sessionConnect.shouldAutoReconnect(config, message)) return@launch
+            autoReconnectAttempted = true
+            kotlinx.coroutines.delay(2_000)
+            val hostId = container.stateFlow.value.hostId
+            val profile = lastProfile ?: return@launch
+            intent {
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.RECONNECTING,
+                        errorMessage = null,
+                        latestFrame = null,
+                    )
+                }
+            }
+            engine?.disconnect()
+            engine = null
+            connect(hostId, profile)
+        }
+    }
+
 
     private fun isVncAuthFailure(error: Throwable): Boolean {
         if (error is FfiException && error.code == "ConnectionFailed") return true
@@ -633,6 +653,7 @@ class SessionViewModel(
     }
 
     fun retryConnect() = intent {
+        autoReconnectAttempted = true
         val hostId = state.hostId
         val profile = lastProfile ?: return@intent
         engine?.disconnect()

@@ -18,7 +18,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PhoneIphone
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Tablet
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
@@ -43,6 +47,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.luminaflex.domain.model.TransportPreference
+import com.luminaflex.domain.model.userLabel
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.ui.theme.LocalLuminaExpressiveTokens
@@ -57,8 +63,12 @@ fun LuminaHostPreviewCard(
     previewStore: HostPreviewStore,
     onConnect: () -> Unit,
     onWake: (() -> Unit)? = null,
+    onRename: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+    onSetTransport: ((TransportPreference) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    var menuOpen by remember { mutableStateOf(false) }
     val tokens = LocalLuminaExpressiveTokens.current
     var preview by remember(hostId) { mutableStateOf<ImageBitmap?>(null) }
 
@@ -159,6 +169,39 @@ fun LuminaHostPreviewCard(
                         .align(Alignment.TopEnd)
                         .padding(12.dp),
                 )
+                if (onRename != null || onRemove != null || onSetTransport != null) {
+                    Box(modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(
+                                Icons.Rounded.MoreVert,
+                                contentDescription = "Computer options",
+                                tint = if (preview != null) Color.White else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            onRename?.let {
+                                DropdownMenuItem(
+                                    text = { Text("Rename") },
+                                    onClick = { menuOpen = false; it() },
+                                )
+                            }
+                            onRemove?.let {
+                                DropdownMenuItem(
+                                    text = { Text("Remove from My computers") },
+                                    onClick = { menuOpen = false; it() },
+                                )
+                            }
+                            onSetTransport?.let { setTransport ->
+                                TransportPreference.entries.forEach { pref ->
+                                    DropdownMenuItem(
+                                        text = { Text("Transport: ${pref.userLabel()}") },
+                                        onClick = { menuOpen = false; setTransport(pref) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {

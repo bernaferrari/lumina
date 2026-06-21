@@ -28,7 +28,14 @@ interface RelayDeviceRegistry {
         relayUrl: String,
         deviceId: String,
         password: String,
+        transport: String? = null,
     ): RelayDeviceConnection
+
+    suspend fun connectWithSupportCode(relayUrl: String, code: String): RelaySupportConnection
+
+    suspend fun createSupportCode(relayUrl: String, deviceId: String, token: String): RelaySupportCode
+
+    suspend fun setDevicePinned(relayUrl: String, deviceId: String, token: String, pinned: Boolean)
 
     suspend fun listDevices(relayUrl: String): List<RelayDeviceInfo>
 
@@ -60,6 +67,7 @@ data class RelayDeviceConnection(
     val relayEndpoint: String,
     val hostCertB64: String? = null,
     val iceServers: List<IceServerConfig> = emptyList(),
+    val agreedTransport: String? = null,
 )
 
 @Serializable
@@ -68,6 +76,7 @@ data class RelayPendingSession(
     val sessionToken: String,
     val relayEndpoint: String,
     val iceServers: List<IceServerConfig> = emptyList(),
+    val agreedTransport: String? = null,
 )
 
 @Serializable
@@ -77,6 +86,24 @@ data class RelayDeviceInfo(
     val platform: String,
     val lastSeen: Double = 0.0,
     val online: Boolean = false,
+    val pinned: Boolean = false,
+)
+
+@Serializable
+data class RelaySupportCode(
+    val code: String,
+    val expiresAt: Double = 0.0,
+    val expiresInSec: Long = 0,
+)
+
+@Serializable
+data class RelaySupportConnection(
+    val deviceId: String,
+    val sessionId: String,
+    val token: String,
+    val relayEndpoint: String,
+    val hostCertB64: String? = null,
+    val iceServers: List<IceServerConfig> = emptyList(),
 )
 
 @Serializable
@@ -120,11 +147,38 @@ class KtorRelayDeviceRegistry : RelayDeviceRegistry {
         relayUrl: String,
         deviceId: String,
         password: String,
+        transport: String?,
     ): RelayDeviceConnection =
         client.post("$relayUrl/v1/devices/connect") {
             contentType(ContentType.Application.Json)
-            setBody(mapOf("deviceId" to deviceId, "password" to password))
+            setBody(
+                buildMap {
+                    put("deviceId", deviceId)
+                    put("password", password)
+                    transport?.let { put("transport", it) }
+                },
+            )
         }.body()
+
+
+    override suspend fun connectWithSupportCode(relayUrl: String, code: String): RelaySupportConnection =
+        client.post("$relayUrl/v1/devices/support-connect") {
+            contentType(ContentType.Application.Json)
+            setBody(mapOf("code" to code.trim()))
+        }.body()
+
+    override suspend fun createSupportCode(relayUrl: String, deviceId: String, token: String): RelaySupportCode =
+        client.post("$relayUrl/v1/devices/support-code") {
+            contentType(ContentType.Application.Json)
+            setBody(mapOf("deviceId" to deviceId, "token" to token))
+        }.body()
+
+    override suspend fun setDevicePinned(relayUrl: String, deviceId: String, token: String, pinned: Boolean) {
+        client.post("$relayUrl/v1/devices/$deviceId/pin") {
+            contentType(ContentType.Application.Json)
+            setBody(mapOf("token" to token, "pinned" to pinned))
+        }
+    }
 
     override suspend fun listDevices(relayUrl: String): List<RelayDeviceInfo> {
         val response: RelayDeviceListResponse = client.get("$relayUrl/v1/devices").body()

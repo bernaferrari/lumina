@@ -17,7 +17,10 @@ class DefaultProtocolEngineFactory(
 
     override fun create(transport: TransportType, capabilities: Capability): ProtocolEngine =
         when (transport) {
-            TransportType.QUIC, TransportType.RELAY -> LuminaProtocolEngine(rustBridge)
+            TransportType.QUIC, TransportType.RELAY ->
+                LuminaProtocolEngine(rustBridge, TransportType.QUIC)
+            TransportType.MOQ ->
+                LuminaProtocolEngine(rustBridge, TransportType.MOQ)
             TransportType.VNC -> VncProtocolEngine()
             TransportType.WEBRTC, TransportType.WEBTRANSPORT -> WebRtcProtocolEngine(rustBridge)
             TransportType.RDP -> RdpProtocolEngine()
@@ -29,5 +32,6 @@ class DefaultProtocolEngineFactory(
         TransportType.VNC,
         TransportType.WEBRTC,
         TransportType.RDP,
+        TransportType.MOQ,
     )
 }

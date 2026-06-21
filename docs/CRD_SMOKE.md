@@ -1,0 +1,21 @@
+# CRD manual smoke checklist
+
+Run before claiming **P0 green**. Record results below — do **not** mark parity done without filled evidence rows.
+
+**Automated (API):** `./scripts/crd-smoke-automated.sh` — web tests, relay health, bootstrap, device flow, magic-link stub, unit tests. Relay: `LUMINA_RELAY_URL` (default `http://127.0.0.1:8080`).
+
+Steps from [`plans/crd-parity.md`](../plans/crd-parity.md#manual-acceptance-smoke). Relay URL: Settings, `config/default.yaml`, or `LUMINA_DEFAULT_RELAY_URL` ([`DISTRIBUTION.md`](DISTRIBUTION.md)).
+| # | Scenario | Date | Environment | Pass/Fail | Notes |
+|---|----------|------|-------------|-----------|-------|
+| 1 | **Web:** viewer → 9-digit ID + password (no script hints in UI) | | | | |
+| 2 | **Desktop:** Home → device card or quick start → session | | | | |
+| 3 | **Relay:** Host shows ID/password; viewer support code or ID connect | | | | |
+| 4 | **Continue:** Last device card reconnects | | | | |
+| 5 | **Transport:** Settings → WebRTC; relay 9-digit session (LTE → home NAT) | | | | |
+| 6 | **Auto-reconnect:** Blip Wi‑Fi during session (setting on) | | | | |
+
+| A | **Automated API** (`./scripts/crd-smoke-automated.sh`) | | local | | Run when relay is up |
+
+**Environment template:** relay URL, TURN on/off, host OS, viewer OS, network path.
+
+**Related:** `plans/crd-parity.md` · `./scripts/verify-turn.sh` (operators)

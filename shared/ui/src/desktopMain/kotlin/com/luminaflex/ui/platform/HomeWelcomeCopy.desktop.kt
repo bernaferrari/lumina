@@ -1,6 +1,6 @@
 package com.luminaflex.ui.platform
 
 actual fun homeViewerSubtitle(): String =
-    "Find Macs and PCs on your network. ${desktopHostEntryHint()}"
+    "Your computers show up here when Lumina is open on the same network. Use a code below when you're away from home."
 
 actual fun homeShareLinkLabel(): String = "Share this computer…"

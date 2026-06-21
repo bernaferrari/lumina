@@ -21,9 +21,9 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class LuminaProtocolEngine(
     private val bridge: RustEngineBridge,
+    override val transport: TransportType = TransportType.QUIC,
 ) : ProtocolEngine {
 
-    override val transport: TransportType = TransportType.QUIC
     override var isConnected: Boolean = false
         private set
 
@@ -52,7 +52,7 @@ class LuminaProtocolEngine(
             sessionId = session.sessionId,
             relayEndpoint = session.relayEndpoint,
             capabilitiesJson = bridge.serializeCapabilities(
-                capability = session.agreed,
+                capability = session.agreed.copy(transport = transport),
                 hostAddress = session.hostAddress,
                 certPath = session.certPath?.let(::resolveHostCertPath),
             ),

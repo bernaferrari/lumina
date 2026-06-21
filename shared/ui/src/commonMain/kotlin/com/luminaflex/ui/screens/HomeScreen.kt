@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import com.luminaflex.ui.security.SetPinDialog
+import com.luminaflex.ui.components.LuminaRenameHostDialog
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
@@ -60,7 +61,8 @@ import com.luminaflex.ui.components.LuminaExpressiveSurface
 import com.luminaflex.ui.components.LuminaHostPreviewCard
 import com.luminaflex.ui.components.LuminaLoadingIndicator
 import com.luminaflex.ui.components.LuminaContinueDeviceCard
-import com.luminaflex.ui.components.LuminaMoreConnectSection
+import com.luminaflex.ui.components.homeFooterConnectItems
+import com.luminaflex.ui.components.homeSavedHostsItems
 import com.luminaflex.ui.components.LuminaQuickStartGuide
 
 import com.luminaflex.ui.platform.HostModeButton
@@ -93,8 +95,15 @@ fun HomeScreen(
     TrackInteractionSurface(surface = "screen.home")
     val snackbarHostState = remember { SnackbarHostState() }
     var showSetPinDialog by remember { mutableStateOf(false) }
+    var relayUrlDraft by remember(state.relayUrl) { mutableStateOf(state.relayUrl.orEmpty()) }
+    var renameHostId by remember { mutableStateOf<String?>(null) }
+    var renameHostName by remember { mutableStateOf("") }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
+
+    LaunchedEffect(state.relayUrl) {
+        relayUrlDraft = state.relayUrl.orEmpty()
+    }
 
     LaunchedEffect(homeResumeToken) {
         if (homeResumeToken > 0) {
@@ -117,7 +126,14 @@ fun HomeScreen(
         visible = state.settingsVisible,
         settings = state.settings,
         showHostNotificationToggle = supportsHostNotificationSetting,
-        onDismiss = { viewModel.closeSettings() },
+        onDismiss = {
+            val trimmed = relayUrlDraft.trim().trimEnd('/')
+            val current = state.relayUrl.orEmpty()
+            if (trimmed.isNotEmpty() && trimmed != current) {
+                viewModel.configureRelayUrl(trimmed)
+            }
+            viewModel.closeSettings()
+        },
         onAutoFindDevicesChanged = viewModel::setAutoFindDevices,
         onAutoConnectChanged = viewModel::setAutoConnectEnabled,
         onTailscaleChanged = viewModel::setTailscaleEnabled,
@@ -142,16 +158,38 @@ fun HomeScreen(
         onDeveloperModeChanged = viewModel::setDeveloperMode,
         onMenuBarIconChanged = viewModel::setMenuBarIconEnabled,
         onHideDockWhenBackgroundedChanged = viewModel::setHideDockWhenBackgrounded,
+        onTurnUrlChanged = viewModel::setTurnUrl,
+        onTurnUsernameChanged = viewModel::setTurnUsername,
+        onTurnCredentialChanged = viewModel::setTurnCredential,
+        onCollaborationChanged = viewModel::setCollaboration,
+        onAiAssistChanged = viewModel::setAiAssist,
+        onPrintingChanged = viewModel::setPrinting,
         onHotCornersChanged = viewModel::setHotCorners,
         onOnDisconnectActionChanged = viewModel::setOnDisconnectAction,
         onTrustLastConnectedHost = viewModel::trustLastConnectedHost,
         onRemoveTrustedHost = viewModel::removeTrustedHost,
+        onRelayUrlChanged = { relayUrlDraft = it },
+        onAutoReconnectSessionsChanged = viewModel::setAutoReconnectSessions,
+        onTransportPreferenceChanged = viewModel::setTransportPreference,
     )
 
     SetPinDialog(
         visible = showSetPinDialog,
         onDismiss = { showSetPinDialog = false },
-        onConfirm = viewModel::setAppPin,
+        onConfirm = { pin ->
+            viewModel.setAppPin(pin)
+            showSetPinDialog = false
+        },
+    )
+
+    LuminaRenameHostDialog(
+        visible = renameHostId != null,
+        currentName = renameHostName,
+        onDismiss = { renameHostId = null },
+        onConfirm = { name ->
+            renameHostId?.let { viewModel.renameSavedHost(it, name) }
+            renameHostId = null
+        },
     )
 
     LuminaAddVncMachineSheet(
@@ -284,22 +322,21 @@ fun HomeScreen(
                             onWake = { viewModel.wakeRdpMachine(it) },
                         )
 
-                        if (!state.isAutoConnecting && state.savedHosts.isNotEmpty()) {
-                            item(span = { GridItemSpan(2) }) {
-                                Text(
-                                    text = "My computers",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
-                                )
-                            }
-                            items(state.savedHosts, key = { "saved-${it.id}" }) { host ->
-                                HostPreviewItem(
-                                    host = host,
-                                    previewStore = previewStore,
-                                    onConnect = { viewModel.connectToHost(host.id) },
-                                )
-                            }
+                        homeSavedHostsItems(
+                            isAutoConnecting = state.isAutoConnecting,
+                            savedHosts = state.savedHosts,
+                        ) { host ->
+                            HomeSavedHostPreviewItem(
+                                host = host,
+                                previewStore = previewStore,
+                                onConnect = { viewModel.connectToHost(host.id) },
+                                onRename = {
+                                    renameHostId = host.id
+                                    renameHostName = host.displayName
+                                },
+                                onRemove = { viewModel.removeSavedHost(host.id) },
+                                onSetTransport = { viewModel.setSavedHostTransport(host.id, it) },
+                            )
                         }
 
                         if (!state.isAutoConnecting && state.hosts.isNotEmpty()) {
@@ -336,6 +373,16 @@ fun HomeScreen(
                                 onConnect = { viewModel.connectToHost(host.id) },
                             )
                         }
+
+                        homeFooterConnectItems(
+                            state = state,
+                            onTailscale = { viewModel.enableTailscale() },
+                            onManualConnect = { viewModel.connectToAddress(it) },
+                            onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
+                            onSupportCodeConnect = { viewModel.connectToRelayWithSupportCode(it) },
+                            onRelayUrlDraftChange = { relayUrlDraft = it },
+                            onApplyRelayUrl = { viewModel.configureRelayUrl(relayUrlDraft) },
+                        )
                     }
                 } else {
                     LazyColumn(
@@ -394,7 +441,11 @@ fun HomeScreen(
                                     }
                                 }
                             }
-                        } else if (state.hosts.isEmpty() && !state.isDiscovering) {
+                        } else if (
+                            state.hosts.isEmpty() &&
+                            state.savedHosts.isEmpty() &&
+                            !state.isDiscovering
+                        ) {
                             item {
                                 LuminaQuickStartGuide(
                                     onFindDevices = { viewModel.discoverHosts() },
@@ -402,22 +453,22 @@ fun HomeScreen(
                                 )
                             }
                         } else {
-                            if (state.savedHosts.isNotEmpty()) {
-                                item {
-                                    Text(
-                                        text = "My computers",
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
-                                    )
-                                }
-                                items(state.savedHosts, key = { "saved-${it.id}" }) { host ->
-                                    HostPreviewItem(
-                                        host = host.copy(online = false),
-                                        previewStore = previewStore,
-                                        onConnect = { viewModel.connectToHost(host.id) },
-                                    )
-                                }
+                            homeSavedHostsItems(
+                                isAutoConnecting = state.isAutoConnecting,
+                                savedHosts = state.savedHosts,
+                                forceOfflineDisplay = true,
+                            ) { host ->
+                                HomeSavedHostPreviewItem(
+                                    host = host,
+                                    previewStore = previewStore,
+                                    onConnect = { viewModel.connectToHost(host.id) },
+                                    onRename = {
+                                        renameHostId = host.id
+                                        renameHostName = host.displayName
+                                    },
+                                    onRemove = { viewModel.removeSavedHost(host.id) },
+                                    onSetTransport = { viewModel.setSavedHostTransport(host.id, it) },
+                                )
                             }
                             item {
                                 Text(
@@ -456,6 +507,16 @@ fun HomeScreen(
                                 )
                             }
                         }
+
+                        homeFooterConnectItems(
+                            state = state,
+                            onTailscale = { viewModel.enableTailscale() },
+                            onManualConnect = { viewModel.connectToAddress(it) },
+                            onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
+                            onSupportCodeConnect = { viewModel.connectToRelayWithSupportCode(it) },
+                            onRelayUrlDraftChange = { relayUrlDraft = it },
+                            onApplyRelayUrl = { viewModel.configureRelayUrl(relayUrlDraft) },
+                        )
                     }
                 }
             }
@@ -468,6 +529,10 @@ private fun HostPreviewItem(
     host: RemoteHost,
     previewStore: HostPreviewStore,
     onConnect: () -> Unit,
+    saved: Boolean = false,
+    onRename: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+    onSetTransport: ((com.luminaflex.domain.model.TransportPreference) -> Unit)? = null,
 ) {
     LuminaHostPreviewCard(
         hostId = host.id,
@@ -477,6 +542,29 @@ private fun HostPreviewItem(
         platform = host.platform,
         previewStore = previewStore,
         onConnect = onConnect,
+        onRename = onRename,
+        onRemove = onRemove,
+        onSetTransport = onSetTransport,
+    )
+}
+
+@Composable
+private fun HomeSavedHostPreviewItem(
+    host: RemoteHost,
+    previewStore: HostPreviewStore,
+    onConnect: () -> Unit,
+    onRename: () -> Unit,
+    onRemove: () -> Unit,
+    onSetTransport: (com.luminaflex.domain.model.TransportPreference) -> Unit,
+) {
+    HostPreviewItem(
+        host = host,
+        previewStore = previewStore,
+        onConnect = onConnect,
+        saved = true,
+        onRename = onRename,
+        onRemove = onRemove,
+        onSetTransport = onSetTransport,
     )
 }
 
@@ -520,32 +608,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeHeaderItems(
         }
     }
 
-    if (!state.isAutoConnecting) {
-        item {
-            LuminaMoreConnectSection(
-                expandedByDefault = state.hosts.isEmpty() && !state.isDiscovering,
-                tailscaleActive = state.tailscaleActive,
-                onConnectFromAnywhere = onTailscale,
-                onManualConnect = onManualConnect,
-                showRelay = !state.relayUrl.isNullOrBlank(),
-                relayIsHosting = supportsHostMode,
-                relayDeviceId = state.relayDeviceId,
-                relayDevicePassword = state.relayDevicePassword,
-                onRelayConnect = onRelayConnect,
-            )
-        }
-    }
-
-    if (!state.isAutoConnecting && state.hosts.isNotEmpty()) {
-        item {
-            Text(
-                text = "Nearby",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
-            )
-        }
-    }
 }
 
 private fun androidx.compose.foundation.lazy.grid.LazyGridScope.homeHeaderItems(
@@ -588,21 +650,6 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.homeHeaderItems(
         }
     }
 
-    if (!state.isAutoConnecting) {
-        item(span = { GridItemSpan(2) }) {
-            LuminaMoreConnectSection(
-                expandedByDefault = state.hosts.isEmpty() && !state.isDiscovering,
-                tailscaleActive = state.tailscaleActive,
-                onConnectFromAnywhere = onTailscale,
-                onManualConnect = onManualConnect,
-                showRelay = !state.relayUrl.isNullOrBlank(),
-                relayIsHosting = supportsHostMode,
-                relayDeviceId = state.relayDeviceId,
-                relayDevicePassword = state.relayDevicePassword,
-                onRelayConnect = onRelayConnect,
-            )
-        }
-    }
 
 }
 
