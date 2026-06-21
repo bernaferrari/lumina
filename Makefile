@@ -15,6 +15,9 @@ android:
 relay:
 	docker compose up --build
 
+
+smoke:
+	chmod +x scripts/crd-smoke-automated.sh && ./scripts/crd-smoke-automated.sh
 test:
 	cd rust && cargo test --workspace
 	./gradlew :shared:domain:build :shared:engine:build :app:desktop:build --no-daemon

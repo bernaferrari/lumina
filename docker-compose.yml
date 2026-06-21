@@ -28,7 +28,7 @@ services:
       TURN_CREDENTIAL: devturnsecret
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080')"]
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/health >/dev/null || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 3

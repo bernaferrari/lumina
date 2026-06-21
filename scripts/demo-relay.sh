@@ -8,7 +8,7 @@ HOST_BIND="${HOST_BIND:-127.0.0.1:4433}"
 RELAY_PORT="${RELAY_PORT:-8080}"
 RELAY_URL="${RELAY_URL:-http://127.0.0.1:${RELAY_PORT}}"
 CERT_PATH="${CERT_PATH:-config/host-cert.der}"
-USE_RUST_RELAY="${USE_RUST_RELAY:-0}"
+USE_RUST_RELAY="${USE_RUST_RELAY:-1}"
 
 echo "==> Building Rust (host agent)"
 cargo build --release -p lumina-host-agent --manifest-path rust/Cargo.toml
