@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import com.luminaflex.domain.config.LuminaBundledConfig
+import com.luminaflex.domain.config.LuminaYamlDefaults
 import com.luminaflex.domain.config.LuminaConfigDefaults
 import kotlinx.serialization.json.Json
 import org.koin.core.annotation.Singleton
@@ -48,6 +50,7 @@ class PersistentConfigRepository(
     private suspend fun ensureLoaded() {
         loadMutex.withLock {
             if (loaded) return
+            val hadPersisted = storage.read()?.isNotBlank() == true
             storage.read()
                 ?.let { raw ->
                     runCatching { json.decodeFromString<LuminaConfig>(raw) }
@@ -55,9 +58,12 @@ class PersistentConfigRepository(
                             config.value = LuminaConfigDefaults.apply(decoded)
                         }
                 }
-            if (!loaded) {
-                config.value = LuminaConfigDefaults.apply(config.value)
+            if (!hadPersisted) {
+                LuminaBundledConfig.loadDefaultYaml()?.let { yaml ->
+                    config.value = LuminaYamlDefaults.mergeRelayFromYamlText(config.value, yaml)
+                }
             }
+            config.value = LuminaConfigDefaults.apply(config.value)
             loaded = true
         }
     }

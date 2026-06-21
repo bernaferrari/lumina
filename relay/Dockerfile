@@ -5,6 +5,7 @@ RUN cargo build --release -p lumina-host-agent -p lumina-relay --manifest-path r
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

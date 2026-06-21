@@ -17,6 +17,7 @@ import com.luminaflex.ui.platform.NoOpSessionWindowHost
 import com.luminaflex.ui.platform.PlatformChrome
 import com.luminaflex.ui.platform.SessionWindowHost
 import com.luminaflex.ui.platform.interactionLogPlatformId
+import com.luminaflex.ui.bootstrap.RelayBootstrapOnLaunch
 import com.luminaflex.ui.security.AppLockGate
 import com.luminaflex.ui.theme.LuminaTheme
 import com.luminaflex.ui.theme.rememberLuminaDynamicColorScheme
@@ -61,6 +62,7 @@ fun LuminaApp(
 
     CompositionLocalProvider(LocalSessionWindowHost provides sessionWindowHost) {
         LuminaTheme(darkTheme = darkTheme, colorSchemeOverride = dynamicScheme) {
+            RelayBootstrapOnLaunch()
             AppLockGate(config = config) {
                 PlatformChrome()
                 LuminaNavHost()

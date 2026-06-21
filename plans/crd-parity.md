@@ -70,9 +70,9 @@ Epic bead: `remote-88f` (Get everything working) · Track CRD UX under this chec
 | # | CRD expectation | Status | Work |
 |---|-----------------|--------|------|
 | 4.1 | Works on cellular → home NAT | **partial** | `GET /v1/bootstrap` + `syncRelayBootstrap` |
-| 4.2 | Auto reconnect | **partial** | `autoReconnectSessions` + one automatic retry |
+| 4.2 | Auto reconnect | **partial** | Setting + one retry; bootstrap on launch |
 | 4.3 | Codec fallback (web) | **partial** | `decoder.js` AV1→VP9→VP8; test matrix |
-| 4.4 | FEC or remove flag | **todo** | `FeatureFlags` / config honesty |
+| 4.4 | FEC or remove flag | **partial** | Default off; wire not implemented |
 
 ---
 
@@ -80,7 +80,7 @@ Epic bead: `remote-88f` (Get everything working) · Track CRD UX under this chec
 
 | # | CRD expectation | Status | Work |
 |---|-----------------|--------|------|
-| 5.1 | Simple E2EE explanation | **todo** | One settings screen |
+| 5.1 | Simple E2EE explanation | **done** | Settings → Privacy |
 | 5.2 | Consent while viewed | **partial** | |
 | 5.3 | Lock on disconnect | **partial** | `onDisconnectAction` |
 
