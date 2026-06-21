@@ -9,7 +9,10 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 
-/** Lumina QUIC control channel for file transfer alongside an active VNC session. */
+/**
+ * Composite VNC session: RFB for video/input; optional Lumina QUIC on port 4433 for files.
+ * See `plans/transport-architecture.md` (VNC composite sessions).
+ */
 class VncFileChannel {
     private val _progress = MutableSharedFlow<FileTransferProgress>(extraBufferCapacity = 4)
     val progress: SharedFlow<FileTransferProgress> = _progress.asSharedFlow()

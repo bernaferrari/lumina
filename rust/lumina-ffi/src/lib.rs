@@ -19,6 +19,8 @@ mod rdp_sftp;
 mod vnc;
 mod vnc_sftp;
 mod moq_transport;
+// Transport connect paths: `moq_transport`, `webrtc_transport`, QUIC in `connect()` below.
+// See plans/transport-architecture.md.
 mod viewer_pump;
 #[cfg(feature = "webrtc")]
 mod webrtc_transport;
@@ -444,6 +446,8 @@ fn dispatch_control_message(message: ControlMessage) -> Result<(), LuminaFfiErro
 
 #[uniffi::export]
 pub fn initialize(session_id: String, relay_endpoint: Option<String>, capabilities_json: String) {
+    // `capabilities_json` must contain **Kotlin-agreed** caps (see TransportNegotiation + ConnectToHostUseCase).
+
     let caps: CapabilitySet = serde_json::from_str(&capabilities_json).unwrap_or_default();
     let json: CapabilityJson = serde_json::from_str(&capabilities_json).unwrap_or(CapabilityJson {
         host_addr: None,

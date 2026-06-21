@@ -3,6 +3,8 @@
 > Goal: beat Chrome Remote Desktop and RustDesk on LAN latency, WAN connectivity, and polish.
 
 
+
+**Transport architecture (extensibility):** [`transport-architecture.md`](transport-architecture.md) · [`transport-preference.md`](transport-preference.md)
 **Chrome Remote Desktop parity (UX & product):** see [`crd-parity.md`](crd-parity.md).
 ## Status (2026-06-21)
 

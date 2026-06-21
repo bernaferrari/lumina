@@ -14,7 +14,7 @@ enum class TransportPreference {
     QUIC,
     /** WebRTC — best for relay / browser-style NAT traversal. */
     WEBRTC,
-    /** IETF Media over QUIC (moq-rs). Experimental — not wired in engine yet. */
+    /** Lumina QUIC wire with MOQ capability flag; full moq-lite catalog is future work. */
     MOQ,
 }
 
@@ -25,8 +25,10 @@ fun TransportPreference.toTransportType(): TransportType = when (this) {
     TransportPreference.MOQ -> TransportType.MOQ
 }
 
-/** Whether the native engine can open a session with this preference today. */
-fun TransportPreference.isImplemented(): Boolean = true
+fun TransportPreference.isImplemented(): Boolean = when (this) {
+    TransportPreference.MOQ -> false
+    else -> true
+}
 
 /**
  * Transport forced for relay-only sessions (no direct host address).
