@@ -21,6 +21,7 @@ use tower_http::cors::CorsLayer;
 use tower_http::services::ServeDir;
 use tracing::info;
 
+type SupportCodeEntry = (String, String, f64);
 #[derive(Clone)]
 struct AppState {
     devices: Arc<Mutex<HashMap<String, DeviceRecord>>>,
@@ -31,6 +32,9 @@ struct AppState {
     web_root: String,
     devices_file: PathBuf,
     public_scheme: String,
+    support_codes: Arc<Mutex<HashMap<String, SupportCodeEntry>>>,
+    /// session_id -> agreed transport (MOQ, WEBRTC, QUIC)
+    session_transports: Arc<Mutex<HashMap<String, String>>>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -42,10 +46,15 @@ struct DeviceRecord {
     public_key: String,
     password_hash: String,
     token: String,
+    /// Last negotiated transport for relay sessions (MOQ, WEBRTC, QUIC).
+    #[serde(default, rename = "agreedTransport")]
+    agreed_transport: String,
     #[serde(default, rename = "hostCertB64")]
     host_cert_b64: Option<String>,
     #[serde(rename = "lastSeen")]
     last_seen: f64,
+    #[serde(default)]
+    pinned: bool,
 }
 
 #[derive(Default, Clone)]
@@ -78,6 +87,8 @@ struct ConnectDeviceRequest {
     #[serde(alias = "deviceId")]
     device_id: String,
     password: String,
+    #[serde(default, rename = "transport")]
+    transport: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -126,12 +137,15 @@ struct DeviceListItem {
     online: bool,
     #[serde(rename = "lastSeen")]
     last_seen: f64,
+    #[serde(default)]
+    pinned: bool,
 }
 
 const ONLINE_TIMEOUT_SEC: f64 = 90.0;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const RATE_MAX_DEFAULT: usize = 60;
 const RATE_MAX_CONNECT: usize = 8;
+const SUPPORT_CODE_TTL_SEC: f64 = 3600.0;
 
 fn devices_file_path() -> PathBuf {
     std::env::var("RELAY_DEVICES_FILE")
@@ -183,6 +197,10 @@ fn relay_endpoint(headers: &HeaderMap, addr: Option<SocketAddr>, scheme: &str) -
 fn build_router(state: AppState, serve_web: bool) -> Router {
     let router = Router::new()
         .route("/health", get(health))
+        .route("/v1/bootstrap", get(relay_bootstrap))
+        .route("/v1/devices/support-code", post(create_support_code))
+        .route("/v1/devices/support-connect", post(connect_support_code))
+        .route("/v1/devices/{id}/pin", post(pin_device))
         .route("/v1/hosts/register", post(register_host))
         .route("/v1/devices/register", post(register_device))
         .route("/v1/devices/connect", post(connect_device))
@@ -192,6 +210,7 @@ fn build_router(state: AppState, serve_web: bool) -> Router {
         .route("/v1/sessions", post(create_session))
         .route("/v1/sessions/{id}", get(get_session))
         .route("/v1/webrtc/signal", get(webrtc_signal_get).post(webrtc_signal_post))
+        .route("/v1/auth/magic-link/request", post(magic_link_request))
         .layer(CorsLayer::permissive())
         .with_state(state.clone());
     if serve_web {
@@ -235,6 +254,8 @@ async fn main() -> anyhow::Result<()> {
         web_root,
         devices_file,
         public_scheme,
+        support_codes: Arc::new(Mutex::new(HashMap::new())),
+        session_transports: Arc::new(Mutex::new(HashMap::new())),
     };
 
     let app = build_router(state, true);
@@ -254,6 +275,189 @@ async fn main() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+
+async fn relay_bootstrap(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Json<Value> {
+    let relay_url = relay_endpoint(&headers, None, &state.public_scheme);
+    let stun_urls = std::env::var("STUN_URLS")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "stun:stun.l.google.com:19302".into());
+    let turn_urls = std::env::var("TURN_URLS")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_default();
+    let turn_user = std::env::var("TURN_USERNAME").unwrap_or_default();
+    let turn_cred = std::env::var("TURN_CREDENTIAL").unwrap_or_default();
+    Json(json!({
+        "relayUrl": relay_url,
+        "stunUrls": split_ice_urls(&stun_urls),
+        "turnUrl": turn_urls.split(',').next().unwrap_or("").trim(),
+        "turnUsername": turn_user,
+        "turnCredential": turn_cred,
+        "iceServers": ice_servers(),
+    }))
+}
+
+#[derive(Deserialize)]
+struct SupportCodeCreateRequest {
+    #[serde(rename = "deviceId")]
+    device_id: String,
+    token: String,
+}
+
+#[derive(Deserialize)]
+struct SupportCodeConnectRequest {
+    code: String,
+}
+
+fn generate_support_code(existing: &HashMap<String, (String, String, f64)>) -> String {
+    let mut rng = rand::rng();
+    loop {
+        let code: String = (0..6)
+            .map(|_| char::from(b'0' + rng.random_range(0..10)))
+            .collect();
+        if !existing.contains_key(&code) {
+            return code;
+        }
+    }
+}
+
+async fn create_support_code(
+    State(state): State<AppState>,
+    Json(body): Json<SupportCodeCreateRequest>,
+) -> impl IntoResponse {
+    let device = {
+        let devices = state.devices.lock();
+        devices.get(&body.device_id).cloned()
+    };
+    let Some(device) = device else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device" }))).into_response();
+    };
+    if device.token != body.token {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device" }))).into_response();
+    }
+    let mut codes = state.support_codes.lock();
+    let code = generate_support_code(&codes);
+    let expires = now_epoch() + SUPPORT_CODE_TTL_SEC;
+    codes.insert(code.clone(), (device.id.clone(), device.password_hash.clone(), expires));
+    (
+        StatusCode::OK,
+        Json(json!({
+            "code": code,
+            "expiresAt": expires,
+            "expiresInSec": SUPPORT_CODE_TTL_SEC as i64,
+        })),
+    )
+        .into_response()
+}
+
+async fn connect_support_code(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<SupportCodeConnectRequest>,
+) -> impl IntoResponse {
+    if rate_limited(&state, &client_ip(&headers, None), RATE_MAX_CONNECT) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
+    }
+    let entry = {
+        let mut codes = state.support_codes.lock();
+        codes.remove(body.code.trim())
+    };
+    let Some((device_id, _password_hash, expires)) = entry else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid or expired code" }))).into_response();
+    };
+    if now_epoch() > expires {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid or expired code" }))).into_response();
+    }
+    let device = {
+        let devices = state.devices.lock();
+        devices.get(&device_id).cloned()
+    };
+    let Some(device) = device else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "device offline" }))).into_response();
+    };
+    if !device_online(device.last_seen) {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "device offline" }))).into_response();
+    }
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let token = uuid::Uuid::new_v4().to_string();
+    state.sessions.lock().insert(session_id.clone(), device.id.clone());
+    state.session_tokens.lock().insert(session_id.clone(), token.clone());
+    state
+        .session_transports
+        .lock()
+        .insert(session_id.clone(), "WEBRTC".into());
+    let relay_endpoint = relay_endpoint(&headers, None, &state.public_scheme);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "deviceId": device.id,
+            "sessionId": session_id,
+            "token": token,
+            "relayEndpoint": relay_endpoint,
+            "hostCertB64": device.host_cert_b64,
+            "iceServers": ice_servers(),
+            "agreedTransport": "WEBRTC",
+        })),
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+struct PinDeviceRequest {
+    token: String,
+    pinned: bool,
+}
+
+async fn pin_device(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<PinDeviceRequest>,
+) -> impl IntoResponse {
+    let mut devices = state.devices.lock();
+    let Some(device) = devices.get_mut(&id) else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "device not found" }))).into_response();
+    };
+    if device.token != body.token {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid token" }))).into_response();
+    }
+    device.pinned = body.pinned;
+    drop(devices);
+    persist_devices(&state);
+    (StatusCode::OK, Json(json!({ "ok": true, "pinned": body.pinned }))).into_response()
+}
+
+#[derive(Deserialize)]
+struct MagicLinkRequestBody {
+    email: String,
+}
+
+/// Account sign-in stub — no outbound email yet (CRD P1).
+async fn magic_link_request(Json(body): Json<MagicLinkRequestBody>) -> impl IntoResponse {
+    let email = body.email.trim();
+    if email.is_empty() || !email.contains('@') {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "valid email required" })),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "ok": false,
+            "status": "not_implemented",
+            "message": "Magic-link sign-in is not enabled on this relay yet. Use your 9-digit device ID and password, or a one-time support code.",
+            "email": email,
+        })),
+    )
+        .into_response()
+}
+
 
 async fn health(State(state): State<AppState>) -> Json<Value> {
     Json(json!({ "ok": true, "web_root": state.web_root }))
@@ -428,8 +632,10 @@ async fn register_host(
             public_key: body.public_key.unwrap_or_default(),
             password_hash: String::new(),
             token: uuid::Uuid::new_v4().to_string(),
+            agreed_transport: String::new(),
             host_cert_b64: None,
             last_seen: now_epoch(),
+            pinned: false,
         },
     );
     (StatusCode::OK, Json(json!({ "sessionId": body.host_id, "token": token }))).into_response()
@@ -466,8 +672,10 @@ async fn register_device(
                     public_key: String::new(),
                     password_hash: hash_password(&password),
                     token,
+                    agreed_transport: String::new(),
                     host_cert_b64: body.host_cert_b64.clone(),
                     last_seen: now_epoch(),
+                    pinned: false,
                 },
             );
             (id, Some(password))
@@ -485,8 +693,10 @@ async fn register_device(
                 public_key: String::new(),
                 password_hash: hash_password(&password),
                 token,
+                agreed_transport: String::new(),
                 host_cert_b64: body.host_cert_b64.clone(),
                 last_seen: now_epoch(),
+                pinned: false,
             },
         );
         (id, Some(password))
@@ -529,6 +739,15 @@ async fn connect_device(
     }
     let session_id = uuid::Uuid::new_v4().to_string();
     let token = uuid::Uuid::new_v4().to_string();
+    let agreed = body
+        .transport
+        .clone()
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "WEBRTC".into());
+    state
+        .session_transports
+        .lock()
+        .insert(session_id.clone(), agreed.clone());
     state.sessions.lock().insert(session_id.clone(), device.id.clone());
     state.session_tokens.lock().insert(session_id.clone(), token.clone());
     let relay_endpoint = relay_endpoint(&headers, None, &state.public_scheme);
@@ -540,6 +759,7 @@ async fn connect_device(
             "relayEndpoint": relay_endpoint,
             "hostCertB64": device.host_cert_b64,
             "iceServers": ice_servers(),
+            "agreedTransport": agreed,
         })),
     )
         .into_response()
@@ -572,6 +792,7 @@ async fn list_devices(State(state): State<AppState>) -> Json<Value> {
             platform: device.platform.clone(),
             online: true,
             last_seen: device.last_seen,
+            pinned: device.pinned,
         })
         .collect();
     Json(json!({ "devices": items }))
@@ -607,6 +828,12 @@ async fn pending_session(
     let Some(session_token) = token else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "session expired" }))).into_response();
     };
+    let agreed = state
+        .session_transports
+        .lock()
+        .get(&session_id)
+        .cloned()
+        .unwrap_or_else(|| "WEBRTC".into());
     let relay_endpoint = relay_endpoint(&headers, None, &state.public_scheme);
     (
         StatusCode::OK,
@@ -616,6 +843,7 @@ async fn pending_session(
             "relayEndpoint": relay_endpoint,
             "hostCertB64": device.host_cert_b64,
             "iceServers": ice_servers(),
+            "agreedTransport": agreed,
         })),
     )
         .into_response()
@@ -730,6 +958,8 @@ mod tests {
             web_root: ".".into(),
             devices_file: PathBuf::from("/tmp/lumina-relay-test-devices.json"),
             public_scheme: "http".into(),
+            support_codes: Arc::new(Mutex::new(HashMap::new())),
+            session_transports: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -804,6 +1034,67 @@ mod tests {
         );
         assert!(pending_json["iceServers"].as_array().is_some());
     }
+
+    #[tokio::test]
+    async fn connect_device_with_transport_moq_pending_returns_agreed() {
+        let state = test_state();
+        let app = build_router(state.clone(), false);
+
+        let register = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/register")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"moq-host","platform":"macos"}"#))
+            .unwrap();
+        let register_response = app.clone().oneshot(register).await.unwrap();
+        assert_eq!(register_response.status(), StatusCode::OK);
+        let register_body = register_response.into_body().collect().await.unwrap().to_bytes();
+        let register_json: Value = serde_json::from_slice(&register_body).unwrap();
+        let device_id = register_json["deviceId"].as_str().unwrap().to_string();
+        let password = register_json["password"].as_str().unwrap().to_string();
+        let token = register_json["token"].as_str().unwrap().to_string();
+
+        let heartbeat = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/heartbeat")
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","token":"{token}"}}"#
+            )))
+            .unwrap();
+        let heartbeat_response = app.clone().oneshot(heartbeat).await.unwrap();
+        assert_eq!(heartbeat_response.status(), StatusCode::OK);
+
+        let connect = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/connect")
+            .header("content-type", "application/json")
+            .header("host", "relay.test:8080")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","password":"{password}","transport":"MOQ"}}"#
+            )))
+            .unwrap();
+        let connect_response = app.clone().oneshot(connect).await.unwrap();
+        assert_eq!(connect_response.status(), StatusCode::OK);
+        let connect_body = connect_response.into_body().collect().await.unwrap().to_bytes();
+        let connect_json: Value = serde_json::from_slice(&connect_body).unwrap();
+        assert_eq!(connect_json["agreedTransport"].as_str(), Some("MOQ"));
+
+        let pending = Request::builder()
+            .method("GET")
+            .uri(format!(
+                "/v1/devices/pending?deviceId={device_id}&token={token}"
+            ))
+            .header("host", "relay.test:8080")
+            .body(Body::empty())
+            .unwrap();
+        let pending_response = app.oneshot(pending).await.unwrap();
+        assert_eq!(pending_response.status(), StatusCode::OK);
+        let pending_body = pending_response.into_body().collect().await.unwrap().to_bytes();
+        let pending_json: Value = serde_json::from_slice(&pending_body).unwrap();
+        assert_eq!(pending_json["agreedTransport"].as_str(), Some("MOQ"));
+    }
+
 
     #[test]
     fn split_ice_urls_parses_comma_separated_entries() {

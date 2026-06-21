@@ -7,6 +7,7 @@ import com.luminaflex.connectivity.vnc.formatVncHostAddress
 import com.luminaflex.connectivity.vnc.isVncSession
 import com.luminaflex.connectivity.vnc.resolveVncPort
 import com.luminaflex.domain.connectivity.HostEndpointResolver
+import com.luminaflex.domain.connectivity.SessionTransportPolicy
 import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.ConnectivityPath
@@ -41,16 +42,17 @@ class ConnectToHostUseCase(
         val relayOnly = !vncSession && !rdpSession &&
             resolved.path == ConnectivityPath.RELAY &&
             resolved.hostAddress.isNullOrBlank()
+        val relayTransport = SessionTransportPolicy.relayTransportType(config, profile)
         val effectiveHostCaps = when {
             vncSession -> com.luminaflex.domain.model.StreamQualityProfiles.vncHostCapability()
             rdpSession -> com.luminaflex.domain.model.StreamQualityProfiles.rdpHostCapability()
-            relayOnly -> hostCaps.copy(transport = TransportType.WEBRTC)
+            relayOnly -> hostCaps.copy(transport = relayTransport)
             else -> hostCaps
         }
         val effectiveClientCaps = when {
             vncSession -> com.luminaflex.domain.model.StreamQualityProfiles.vncClientCapability()
             rdpSession -> com.luminaflex.domain.model.StreamQualityProfiles.rdpClientCapability()
-            relayOnly -> clientCaps.copy(transport = TransportType.WEBRTC)
+            relayOnly -> clientCaps.copy(transport = relayTransport)
             else -> clientCaps
         }
         val negotiated = negotiateCapabilities(effectiveHostCaps, effectiveClientCaps)

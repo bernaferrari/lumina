@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -74,10 +75,19 @@ fun SettingsSheet(
     onDeveloperModeChanged: (Boolean) -> Unit,
     onMenuBarIconChanged: (Boolean) -> Unit,
     onHideDockWhenBackgroundedChanged: (Boolean) -> Unit,
+    onTurnUrlChanged: (String) -> Unit,
+    onTurnUsernameChanged: (String) -> Unit,
+    onTurnCredentialChanged: (String) -> Unit,
+    onCollaborationChanged: (Boolean) -> Unit,
+    onAiAssistChanged: (Boolean) -> Unit,
+    onPrintingChanged: (Boolean) -> Unit,
     onHotCornersChanged: (Boolean) -> Unit,
     onOnDisconnectActionChanged: (HostPowerAction) -> Unit,
     onTrustLastConnectedHost: () -> Unit,
     onRemoveTrustedHost: (String) -> Unit,
+    onRelayUrlChanged: (String) -> Unit = {},
+    onAutoReconnectSessionsChanged: (Boolean) -> Unit = {},
+    onTransportPreferenceChanged: (com.luminaflex.domain.model.TransportPreference) -> Unit = {},
 ) {
     if (!visible) return
 
@@ -109,10 +119,19 @@ fun SettingsSheet(
                     onDeveloperModeChanged = onDeveloperModeChanged,
                     onMenuBarIconChanged = onMenuBarIconChanged,
                     onHideDockWhenBackgroundedChanged = onHideDockWhenBackgroundedChanged,
+                    onTurnUrlChanged = onTurnUrlChanged,
+                    onTurnUsernameChanged = onTurnUsernameChanged,
+                    onTurnCredentialChanged = onTurnCredentialChanged,
+                    onCollaborationChanged = onCollaborationChanged,
+                    onAiAssistChanged = onAiAssistChanged,
+                    onPrintingChanged = onPrintingChanged,
                     onHotCornersChanged = onHotCornersChanged,
                     onOnDisconnectActionChanged = onOnDisconnectActionChanged,
                     onTrustLastConnectedHost = onTrustLastConnectedHost,
                     onRemoveTrustedHost = onRemoveTrustedHost,
+                    onRelayUrlChanged = onRelayUrlChanged,
+                    onAutoReconnectSessionsChanged = onAutoReconnectSessionsChanged,
+                    onTransportPreferenceChanged = onTransportPreferenceChanged,
                     modifier = Modifier
                         .widthIn(max = 480.dp)
                         .heightIn(max = 560.dp),
@@ -153,6 +172,12 @@ fun SettingsSheet(
                 onDeveloperModeChanged = onDeveloperModeChanged,
                 onMenuBarIconChanged = onMenuBarIconChanged,
                 onHideDockWhenBackgroundedChanged = onHideDockWhenBackgroundedChanged,
+                onTurnUrlChanged = onTurnUrlChanged,
+                onTurnUsernameChanged = onTurnUsernameChanged,
+                onTurnCredentialChanged = onTurnCredentialChanged,
+                onCollaborationChanged = onCollaborationChanged,
+                onAiAssistChanged = onAiAssistChanged,
+                onPrintingChanged = onPrintingChanged,
                 onHotCornersChanged = onHotCornersChanged,
                 onOnDisconnectActionChanged = onOnDisconnectActionChanged,
                 onTrustLastConnectedHost = onTrustLastConnectedHost,
@@ -187,10 +212,19 @@ private fun SettingsBody(
     onDeveloperModeChanged: (Boolean) -> Unit,
     onMenuBarIconChanged: (Boolean) -> Unit,
     onHideDockWhenBackgroundedChanged: (Boolean) -> Unit,
+    onTurnUrlChanged: (String) -> Unit,
+    onTurnUsernameChanged: (String) -> Unit,
+    onTurnCredentialChanged: (String) -> Unit,
+    onCollaborationChanged: (Boolean) -> Unit,
+    onAiAssistChanged: (Boolean) -> Unit,
+    onPrintingChanged: (Boolean) -> Unit,
     onHotCornersChanged: (Boolean) -> Unit,
     onOnDisconnectActionChanged: (HostPowerAction) -> Unit,
     onTrustLastConnectedHost: () -> Unit,
     onRemoveTrustedHost: (String) -> Unit,
+    onRelayUrlChanged: (String) -> Unit = {},
+    onAutoReconnectSessionsChanged: (Boolean) -> Unit = {},
+    onTransportPreferenceChanged: (com.luminaflex.domain.model.TransportPreference) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -294,6 +328,41 @@ private fun SettingsBody(
 
         Spacer(modifier = Modifier.height(12.dp))
         Text(
+            text = "Connect from anywhere",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = "Relay URL for 9-digit IDs, support codes, and NAT traversal. Leave blank for LAN-only.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+        SettingsTextField(
+            value = settings.relayUrl,
+            label = "Relay URL",
+            placeholder = "https://relay.example.com",
+            onValueChange = onRelayUrlChanged,
+        )
+        SettingsToggle(
+            title = "Reconnect after a drop",
+            description = "Try once to resume if the connection blips during a session.",
+            checked = settings.autoReconnectSessions,
+            onCheckedChange = onAutoReconnectSessionsChanged,
+        )
+        Text(
+            text = "Session transport",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+        )
+        com.luminaflex.ui.components.LuminaTransportPreferencePicker(
+            selected = settings.transportPreference,
+            onSelected = onTransportPreferenceChanged,
+            relaySessionContext = !settings.relayUrl.isNullOrBlank(),
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
             text = "Viewer",
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
@@ -323,6 +392,19 @@ private fun SettingsBody(
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
         )
+        Text(
+            text = "End-to-end encryption",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+        Text(
+            text = "Your screen and input are encrypted between your devices. The relay only helps them find each other " +
+                "and carries WebRTC signaling — it cannot decrypt the session. On first connect you verify the host " +
+                "certificate (trust on first use). Web and native viewers use the same session key derived from that certificate.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.outline,
+        )
         SettingsToggle(
             title = "Lock app with PIN",
             description = if (settings.hasPinSet) {
@@ -345,6 +427,19 @@ private fun SettingsBody(
             description = "Skip the PIN when your device recognizes you.",
             checked = settings.biometricUnlock,
             onCheckedChange = onBiometricUnlockChanged,
+        )
+        Text(
+            text = "Connection security",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+        )
+        Text(
+            text = "Sessions use encrypted transport (TLS on the relay; QUIC, WebRTC, or future MOQ between devices). " +
+                "The relay routes traffic but does not read your screen. Trust certificates on first connect " +
+                "under Trusted devices below.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.outline,
         )
         Text(
             text = "Trusted devices",
@@ -470,6 +565,52 @@ private fun SettingsBody(
                 onCheckedChange = onAuditLoggingChanged,
             )
             DeveloperLogPath()
+            Text(
+                text = "TURN server (WAN)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+            )
+            SettingsTextField(
+                value = settings.turnUrl,
+                label = "TURN URL",
+                placeholder = "turn:turn.example.com:3478",
+                onValueChange = onTurnUrlChanged,
+            )
+            SettingsTextField(
+                value = settings.turnUsername,
+                label = "TURN username",
+                onValueChange = onTurnUsernameChanged,
+            )
+            SettingsTextField(
+                value = settings.turnCredential,
+                label = "TURN password",
+                onValueChange = onTurnCredentialChanged,
+            )
+            Text(
+                text = "Experimental session features",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+            )
+            SettingsToggle(
+                title = "Collaboration cursors",
+                description = "Show collaborator pointers during native sessions.",
+                checked = settings.collaboration,
+                onCheckedChange = onCollaborationChanged,
+            )
+            SettingsToggle(
+                title = "AI assist hooks",
+                description = "Reserved for future session assist features.",
+                checked = settings.aiAssist,
+                onCheckedChange = onAiAssistChanged,
+            )
+            SettingsToggle(
+                title = "RDP printing negotiation",
+                description = "Advertise printing on compatible Windows RDP hosts.",
+                checked = settings.printing,
+                onCheckedChange = onPrintingChanged,
+            )
         }
     }
 }
@@ -623,6 +764,29 @@ private fun ThemePicker(
             }
         }
     }
+}
+
+@Composable
+private fun SettingsTextField(
+    value: String,
+    label: String,
+    placeholder: String = "",
+    onValueChange: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        placeholder = if (placeholder.isNotBlank()) {
+            { Text(placeholder) }
+        } else {
+            null
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        singleLine = true,
+    )
 }
 
 @Composable

@@ -22,7 +22,7 @@ One-click remote desktop from the Chrome toolbar — similar to Chrome Remote De
 
 ## Use
 
-1. On the computer you want to control, run Lumina host + web gateway (see `scripts/demo-web.sh` or your production setup).
+1. On the computer you want to control, install Lumina and turn on **Share this computer** (or use your organization's hosted relay).
 
 2. Click the LuminaFlex icon → enter computer name/IP → **Connect**.
 

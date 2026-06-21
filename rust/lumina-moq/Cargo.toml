@@ -1,0 +1,13 @@
+[package]
+name = "lumina-moq"
+description = "MOQ-labeled Lumina QUIC sessions (moq-lite catalog planned)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lumina-core = { path = "../lumina-core" }
+lumina-transport = { path = "../lumina-transport" }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }

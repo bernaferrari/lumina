@@ -7,6 +7,8 @@ enum class TransportType {
     QUIC,
     WEBRTC,
     WEBTRANSPORT,
+    /** Media over QUIC (moq-rs) — experimental. */
+    MOQ,
     VNC,
     RDP,
     RELAY,
@@ -111,6 +113,8 @@ data class NegotiatedSession(
 data class ConnectionProfile(
     val id: String,
     val name: String,
+    /** Per-computer override; null = use app [com.luminaflex.domain.model.AppSettings.transportPreference]. */
+    val preferredTransportOverride: TransportPreference? = null,
     val hostId: String,
     val preferredTransport: TransportType = TransportType.QUIC,
     val preferredCodec: VideoCodec = VideoCodec.AV1,

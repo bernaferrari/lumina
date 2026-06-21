@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use lumina_core::capabilities::CapabilitySet;
+use lumina_core::capabilities::{CapabilitySet, TransportKind};
 mod audio;
 mod discovery;
 mod file_channel;
@@ -18,6 +18,7 @@ mod rdp;
 mod rdp_sftp;
 mod vnc;
 mod vnc_sftp;
+mod moq_transport;
 mod viewer_pump;
 #[cfg(feature = "webrtc")]
 mod webrtc_transport;
@@ -345,6 +346,7 @@ struct EngineState {
     next_transfer_id: u64,
     upload_totals: HashMap<String, u64>,
     negotiated_caps: CapabilitySet,
+    moq_active: bool,
     decryptor: Option<Decryptor>,
 }
 
@@ -372,6 +374,7 @@ impl Default for EngineState {
             next_transfer_id: 1,
             upload_totals: HashMap::new(),
             negotiated_caps: CapabilitySet::default(),
+            moq_active: false,
             decryptor: None,
         }
     }
@@ -473,6 +476,11 @@ pub fn cert_fingerprint_from_path(cert_path: String) -> Result<String, LuminaFfi
 }
 
 #[uniffi::export]
+pub fn moq_connect() -> Result<(), LuminaFfiError> {
+    moq_transport::connect_moq_viewer()
+}
+
+#[uniffi::export]
 pub fn connect() -> Result<(), LuminaFfiError> {
     let (session_id, host_addr, cert_path, negotiated_caps) = {
         let state = ENGINE.lock();
@@ -491,6 +499,10 @@ pub fn connect() -> Result<(), LuminaFfiError> {
             state.negotiated_caps.clone(),
         )
     };
+
+    if negotiated_caps.transport == TransportKind::Moq {
+        return moq_transport::connect_moq_viewer();
+    }
 
     let cert = tls::load_certificate(&cert_path).map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let runtime = Arc::new(
@@ -567,6 +579,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
 
 #[uniffi::export]
 pub fn disconnect() -> Result<(), LuminaFfiError> {
+    moq_transport::clear_moq_flag();
     let mut state = ENGINE.lock();
     if let Some(id) = state.session_id.clone() {
         let _ = state.session_manager.set_state(&id, SessionState::Disconnected);

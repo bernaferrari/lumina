@@ -3,6 +3,11 @@ package com.luminaflex.ui.platform
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.ui.viewmodel.HomeViewModel
@@ -14,14 +19,24 @@ fun IosHostSharingOverlay() {
     val homeViewModel: HomeViewModel = koinInject()
     val homeState by homeViewModel.container.stateFlow.collectAsState()
     val appConfig by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
+    var relayUrlDraft by remember(appConfig.connectivity.relayUrl) {
+        mutableStateOf(appConfig.connectivity.relayUrl.orEmpty())
+    }
     val showOnboarding by IosHostSharingUi.showOnboarding.collectAsState()
+    val scope = rememberCoroutineScope()
 
     HostOnboardingSheet(
         visible = showOnboarding,
         onDismiss = { IosHostSharingUi.closeOnboarding() },
+        onPrepareSharing = {
+            scope.launch { homeViewModel.ensureHostReady() }
+        },
         onStartSharing = {
-            IosHostLauncher.startFromSettings(appConfig.streaming)
-            IosHostSharingUi.closeOnboarding()
+            scope.launch {
+                homeViewModel.ensureHostReady()
+                IosHostLauncher.startFromSettings(appConfig.streaming)
+                IosHostSharingUi.closeOnboarding()
+            }
         },
         relayUrl = appConfig.connectivity.relayUrl,
         relayDeviceId = appConfig.connectivity.relayDeviceId,

@@ -26,6 +26,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.luminaflex.ui.security.SetPinDialog
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -49,6 +53,10 @@ actual fun HostModeButton(modifier: Modifier) {
     val configRepository: ConfigRepository = koinInject()
     val homeViewModel: HomeViewModel = koinInject()
     val homeState by homeViewModel.container.stateFlow.collectAsState()
+    var relayUrlDraft by remember(appConfig.connectivity.relayUrl) {
+        mutableStateOf(appConfig.connectivity.relayUrl.orEmpty())
+    }
+    var showHostPinDialog by remember { mutableStateOf(false) }
     val appConfig by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
     val profile = StreamQualityProfiles.resolve(appConfig.streaming)
     val hostManager = remember { getKoin().get<HostSessionManager>() }
@@ -96,11 +104,23 @@ actual fun HostModeButton(modifier: Modifier) {
             remoteControlEnabled = isRemoteControlAccessibilityEnabled(context)
         }
     }
+    SetPinDialog(
+        visible = showHostPinDialog,
+        onDismiss = { showHostPinDialog = false },
+        onConfirm = { pin ->
+            homeViewModel.setAppPin(pin)
+            showHostPinDialog = false
+        },
+    )
+
     HostOnboardingSheet(
         visible = showOnboarding,
         onDismiss = {
             showOnboarding = false
             pendingStartAfterOnboarding = false
+        },
+        onPrepareSharing = {
+            scope.launch { homeViewModel.ensureHostReady() }
         },
         onStartSharing = { pendingStartAfterOnboarding = true },
         relayUrl = appConfig.connectivity.relayUrl,
@@ -108,6 +128,13 @@ actual fun HostModeButton(modifier: Modifier) {
         relayDevicePassword = appConfig.connectivity.relayDevicePassword,
         isRegisteringRelay = homeState.isRegisteringRelayDevice,
         onCopied = { message -> homeViewModel.showCopiedMessage(message) },
+        relayUrlDraft = relayUrlDraft,
+        onRelayUrlDraftChange = { relayUrlDraft = it },
+        onApplyRelayUrl = { homeViewModel.configureRelayUrl(relayUrlDraft) },
+        requirePinSet = true,
+        hasPinSet = appConfig.security.pinHash != null,
+        onSetPinRequested = { showHostPinDialog = true },
+        onCreateSupportCode = { homeViewModel.createHostSupportCode() },
         remoteControlHint = if (remoteControlEnabled) {
             "Accessibility control is enabled — viewers can tap and scroll on this device."
         } else {

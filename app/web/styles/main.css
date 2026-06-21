@@ -144,6 +144,12 @@ textarea {
   line-height: 1.55;
 }
 
+.lede-secondary {
+  margin-top: -12px;
+  margin-bottom: 20px;
+  font-size: 0.95rem;
+}
+
 .connect-form {
   display: grid;
   gap: 16px;

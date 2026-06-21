@@ -23,6 +23,8 @@ struct PendingSession {
     relay_endpoint: String,
     #[serde(default)]
     ice_servers: Vec<Value>,
+    #[serde(default)]
+    agreed_transport: String,
 }
 
 fn ice_servers_json(servers: &[Value]) -> Option<String> {
@@ -58,6 +60,18 @@ pub fn spawn_relay_poll(
                 match client.get(&url).send().await {
                     Ok(response) if response.status().is_success() => {
                         if let Ok(pending) = response.json::<PendingSession>().await {
+                            let transport = pending.agreed_transport.to_uppercase();
+                            if transport == "MOQ" || transport == "QUIC" {
+                                if active_session.as_deref() != Some(pending.session_id.as_str()) {
+                                    info!(
+                                        "relay session {} agreedTransport={} — host serves QUIC/MOQ on --bind; viewer needs direct reachability",
+                                        pending.session_id, transport
+                                    );
+                                    active_session = Some(pending.session_id);
+                                }
+                                tokio::time::sleep(Duration::from_secs(2)).await;
+                                continue;
+                            }
                             if active_session.as_deref() != Some(pending.session_id.as_str()) {
                                 let stun_url = ice_servers_json(&pending.ice_servers);
                                 match WebRtcConnection::connect_host(WebRtcConfig {

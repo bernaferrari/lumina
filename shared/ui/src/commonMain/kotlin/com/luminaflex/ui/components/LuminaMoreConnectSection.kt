@@ -36,6 +36,11 @@ fun LuminaMoreConnectSection(
     relayDevicePassword: String?,
     onRelayConnect: (String, String) -> Unit,
     modifier: Modifier = Modifier,
+    /** When false, relay UI is shown elsewhere (e.g. promoted on home). */
+    showRelayInSection: Boolean = true,
+    relayUrlDraft: String = "",
+    onRelayUrlDraftChange: ((String) -> Unit)? = null,
+    onApplyRelayUrl: (() -> Unit)? = null,
 ) {
     var expanded by rememberSaveable { mutableStateOf(expandedByDefault) }
 
@@ -79,7 +84,15 @@ fun LuminaMoreConnectSection(
                         onConnectFromAnywhere = onConnectFromAnywhere,
                     )
                     LuminaManualConnectCard(onConnect = onManualConnect)
-                    if (showRelay) {
+                    if (!showRelay && onRelayUrlDraftChange != null && onApplyRelayUrl != null) {
+                        LuminaRelayUrlCard(
+                            relayUrlDraft = relayUrlDraft,
+                            onRelayUrlDraftChange = onRelayUrlDraftChange,
+                            onApply = onApplyRelayUrl,
+                        )
+                    }
+
+                    if (showRelay && showRelayInSection) {
                         LuminaRelayConnectCard(
                             isHosting = relayIsHosting,
                             myDeviceId = relayDeviceId,
