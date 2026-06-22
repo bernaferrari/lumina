@@ -13,7 +13,7 @@
 | P0 | Build green, BBR QUIC, ICE/TURN plumbing, web codec fallback | **In progress** (see [`crd-parity.md`](crd-parity.md) — many rows still **partial** / **todo**) |
 | P1 | macOS SCK capture + AV1 encode (VT HW → rav1e; VP9 web decode only) | **Done** (VT AV1 bridge) |
 | P2 | GPU decode/present (Metal/D3D11), zero-copy NV12 pipeline | **Done** (Metal Skia present, Android Surface UI, SCK→VT zero-copy) |
-| P3 | Production relay (Rust, WSS, clustering), desktop onboarding | **Partial** — Rust relay + persistence; hosted default + one-click onboarding still open ([`crd-parity.md`](crd-parity.md) P2/P6) |
+| P3 | Production relay (Rust, WSS, clustering), desktop onboarding | **Partial** — Rust relay only (Python archived); hosted default + one-click onboarding still open ([`crd-parity.md`](crd-parity.md) P2/P6) |
 | P4 | WebRTC parity on relay, SessionViewModel split, integration tests | **Partial** — VM split + relay tests; WebRTC/file/audio/display on relay not full parity ([`crd-parity.md`](crd-parity.md) P3/P4) |
 
 ## Execution order

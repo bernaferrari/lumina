@@ -63,6 +63,9 @@ kotlin {
             implementation(libs.filekit.dialogs.compose)
             implementation(libs.jetbrains.navigation3.ui)
         }
+        commonTest.dependencies {
+            implementation(libs.kotlin.test)
+        }
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.biometric)

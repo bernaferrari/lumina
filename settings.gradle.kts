@@ -28,7 +28,7 @@ include(":app:android")
 include(":app:desktop")
 include(":app:ios")
 include(":app:eventlog")
-// app/web — static browser viewer (served by relay/relay-server.py)
+// app/web — static browser viewer (served by rust/lumina-relay)
 
 // ── Headless host agent ─────────────────────────────────────────────────────
 include(":host-agent")

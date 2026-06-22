@@ -11,6 +11,7 @@ import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.repository.SessionRepository
 import com.luminaflex.domain.security.CredentialVault
+import com.luminaflex.engine.rust.RustBridgeErrorMapping
 import org.koin.core.annotation.Factory
 
 @Factory
@@ -39,15 +40,11 @@ class SessionConnectCoordinator(
         )
     }
 
-    fun isTransientDisconnect(message: String): Boolean {
-        val m = message.lowercase()
-        return m.contains("timeout") ||
-            m.contains("connection") ||
-            m.contains("network") ||
-            m.contains("offline") ||
-            m.contains("unreachable") ||
-            m.contains("reset")
-    }
+    fun isTransientDisconnect(message: String): Boolean =
+        RustBridgeErrorMapping.isReconnectableFailure(message)
+
+    fun humanizeEngineError(message: String?): String =
+        RustBridgeErrorMapping.humanizeFfiFailure(message)
 
     fun shouldAutoReconnect(config: LuminaConfig, message: String): Boolean =
         config.app.autoReconnectSessions && isTransientDisconnect(message)

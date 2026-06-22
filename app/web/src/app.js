@@ -40,104 +40,48 @@ import {
   sessionKeyFromCert,
   supportsChaCha20Poly1305,
 } from "./crypto.js";
+import { createSessionAudio } from "./session-audio.js";
+import {
+  createDefaultSessionUi,
+  createDefaultTransportState,
+  makeParticipantId,
+} from "./session-state.js";
 
 const $ = (id) => document.getElementById(id);
 
 const remoteAudio = new RemoteAudioPlayer();
-let audioSupported = false;
-let audioEnabled = false;
-let micStream = null;
-let micContext = null;
-let micProcessor = null;
-
-function updateAudioUi() {
-  if (!els.btnAudio) return;
-  const available = audioSupported && state.connected;
-  els.btnAudio.hidden = !available;
-  els.btnAudio.disabled = !available;
-  els.btnAudio.setAttribute("aria-pressed", String(audioEnabled));
-  els.btnAudio.textContent = audioEnabled ? "Audio · on" : "Audio";
-}
-
-function stopMicCapture() {
-  micProcessor?.disconnect();
-  micProcessor = null;
-  micStream?.getTracks().forEach((track) => track.stop());
-  micStream = null;
-  if (micContext) {
-    micContext.close().catch(() => {});
-    micContext = null;
-  }
-}
-
-async function startMicCapture() {
-  stopMicCapture();
-  if (!navigator.mediaDevices?.getUserMedia) return;
-  try {
-    micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-    micContext = new AudioContext({ sampleRate: 48_000 });
-    const source = micContext.createMediaStreamSource(micStream);
-    micProcessor = micContext.createScriptProcessor(4096, 1, 1);
-    micProcessor.onaudioprocess = (event) => {
-      const input = event.inputBuffer.getChannelData(0);
-      const pcm = new Int16Array(input.length);
-      for (let i = 0; i < input.length; i += 1) {
-        const sample = Math.max(-1, Math.min(1, input[i]));
-        pcm[i] = sample < 0 ? sample * 32768 : sample * 32767;
-      }
-      sendControlFrame(
-        encodeControlAudioFrame({
-          timestamp_us: Math.round(performance.now() * 1000),
-          sample_rate: 48_000,
-          channels: 1,
-          samples: pcm,
-        }),
-      );
-    };
-    source.connect(micProcessor);
-    micProcessor.connect(micContext.destination);
-  } catch (error) {
-    console.warn("mic capture failed", error);
-  }
-}
-
-function resetAudioState() {
-  audioEnabled = false;
-  audioSupported = false;
-  stopMicCapture();
-  remoteAudio.stop();
-  updateAudioUi();
-}
-
-function enableAudioSupport() {
-  audioSupported = true;
-  updateAudioUi();
-}
 let collabEnabled = false;
 let selectedDisplayIndex = 0;
 let nextTransferId = 1;
-let participantId = `web-${Math.random().toString(36).slice(2, 10)}`;
+let participantId = makeParticipantId();
 let participantName = "Web viewer";
 
-const sessionUi = {
-  displays: [],
-  collabCursors: new Map(),
-  fileTransfers: new Map(),
-  incomingFiles: new Map(),
-};
+const sessionUi = createDefaultSessionUi();
+const state = createDefaultTransportState();
 
-const state = {
-  socket: null,
-  webrtc: null,
-  transport: "gateway",
-  watchOnly: false,
-  connected: false,
-  lastWsUrl: null,
-  lastHostLabel: null,
-  lastRelayPassword: null,
-  sessionCryptoKey: null,
-  e2eeReady: false,
-};
+// Audio helpers are initialized after `els` (DOM refs) below; placeholders until then.
+let sessionAudio = null;
+function updateAudioUi() {
+  sessionAudio?.updateAudioUi();
+}
+function stopMicCapture() {
+  sessionAudio?.stopMicCapture();
+}
+async function startMicCapture() {
+  await sessionAudio?.startMicCapture();
+}
+function resetAudioState() {
+  sessionAudio?.resetAudioState();
+}
+function enableAudioSupport() {
+  sessionAudio?.enableAudioSupport();
+}
+function getAudioEnabled() {
+  return sessionAudio?.audioEnabled ?? false;
+}
+function getAudioSupported() {
+  return sessionAudio?.audioSupported ?? false;
+}
 
 const els = {
   connectCard: $("connect-card"),
@@ -183,6 +127,15 @@ const els = {
   textInput: $("text-input"),
   textCancel: $("text-cancel"),
 };
+
+// sendControlFrame is hoisted as a function declaration later; bind via thunk.
+sessionAudio = createSessionAudio({
+  remoteAudio,
+  encodeControlAudioFrame,
+  sendControlFrame: (frame) => sendControlFrame(frame),
+  getEls: () => els,
+  getState: () => state,
+});
 
 const stream = new StreamCanvas(els.canvas, { smoothScaling: true });
 const decoder = new Av1Decoder((frame) => stream.present(frame));
@@ -378,7 +331,7 @@ function handleSessionEvent(event) {
       }
       break;
     case "audio_pcm":
-      if (audioEnabled) {
+      if (getAudioEnabled()) {
         if (event.pcm) {
           remoteAudio.playPcmInt16(event.pcm, event.sample_rate ?? 48_000, event.channels ?? 2);
         } else if (event.pcm_b64) {
@@ -1050,18 +1003,14 @@ function bindChrome() {
     els.btnWatch.textContent = state.watchOnly ? "Watch only · on" : "Watch only";
   });
 
-  els.btnAudio.addEventListener("click", () => {
-    if (!audioSupported) return;
-    audioEnabled = !audioEnabled;
-    els.btnAudio.setAttribute("aria-pressed", String(audioEnabled));
-    els.btnAudio.textContent = audioEnabled ? "Audio · on" : "Audio";
-    if (audioEnabled) {
-      remoteAudio.start();
-      startMicCapture();
-    } else {
-      stopMicCapture();
-      remoteAudio.stop();
-    }
+  els.btnAudio.addEventListener("click", async () => {
+    if (!getAudioSupported()) return;
+    const enabled = await sessionAudio.toggleAudio(
+      () => remoteAudio.start(48_000, 2),
+      () => remoteAudio.stop(),
+    );
+    els.btnAudio.setAttribute("aria-pressed", String(enabled));
+    els.btnAudio.textContent = enabled ? "Audio · on" : "Audio";
   });
 
   els.btnDisplay.addEventListener("click", () => {
