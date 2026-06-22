@@ -1,0 +1,93 @@
+# LuminaFlex modularity guide
+
+This document describes the intended layering after the maintainability pass. Prefer adding code at the lowest layer that does not need UI/Orbit.
+
+## Kotlin Multiplatform (`shared/`)
+
+```
+:shared:ui          Compose screens + Orbit ViewModels (orchestration only)
+    ↓
+:shared:connectivity  Connect/relay/discovery use cases
+:shared:domain        Config, models, security, repos
+:shared:engine        Protocol engines + Rust FFI bridge
+:shared:plugins       Session plugins
+```
+
+### Session surface (`:shared:ui` viewmodel/session/)
+
+| Type | Responsibility |
+|------|----------------|
+| `SessionViewModel` | Orbit intents, connection lifecycle, UI state |
+| `SessionConnectCoordinator` | Profile resolve, negotiate, reconnect policy |
+| `SessionMediaServices` | Audio playback/capture, recording, curtain/collab sends |
+| `SessionInputActions` | Keyboard/mouse/text dispatch to `ProtocolEngine` |
+| `SessionInputMath` | Pure viewport/pointer math (unit-tested) |
+| `SessionRemoteIo` | Finder listing, file transfer, clipboard send |
+| `SessionEngineObserver` | Frame/metrics/clipboard/file event pumps |
+
+### Home surface (`viewmodel/home/`)
+
+| Type | Responsibility |
+|------|----------------|
+| `HomeViewModel` | Discovery, connect navigation, settings UI state |
+| `HomeSettingsCoordinator` | ConfigRepository writes for settings toggles |
+
+### Screen helpers
+
+- `SessionScreenHelpers.kt` — status labels, connecting copy, canvas→frame mapping (no Compose state)
+
+## Web viewer (`app/web/src/`)
+
+| Module | Responsibility |
+|--------|----------------|
+| `app.js` | Bootstrap, connect lifecycle, chrome/input binding |
+| `session-state.js` | Default transport/session UI state factories |
+| `session-audio.js` | Mic capture + audio toolbar |
+| `session-control.js` | Control-plane send helpers |
+| `session-collab.js` | Collaborator cursors |
+| `session-files.js` | File transfer |
+| `session-displays.js` | Display picker |
+| `protocol.js` / `crypto.js` / `relay.js` / `webrtc.js` | Wire formats & transports |
+
+## Rust performance core (`rust/`)
+
+Crates are split by concern (`lumina-capture`, `encode`, `transport`, `vnc`, `rdp`, `moq`, `relay`, `ffi`, …).
+
+### `lumina-ffi` (UniFFI surface)
+
+`lib.rs` is a thin module index + re-exports. Implementation lives in:
+
+| Module | Responsibility |
+|--------|----------------|
+| `errors.rs` / `types.rs` | FFI errors + records/callbacks |
+| `engine.rs` | Shared engine state |
+| `session_api.rs` | init/connect/disconnect/displays |
+| `control_api.rs` | input/clipboard/collab/audio |
+| `file_api.rs` | remote FS + transfers |
+| `pumps.rs` | frame/metrics/control receive loops |
+| `webrtc_stubs.rs` / `vpx_decode.rs` | feature-gated paths |
+| `host.rs`, `vnc.rs`, `rdp.rs`, `moq_transport.rs`, … | protocol backends |
+
+### `lumina-relay`
+
+| Module | Responsibility |
+|--------|----------------|
+| `main.rs` | Process entry + TLS bind |
+| `state.rs` | `AppState` + request DTOs |
+| `auth.rs` | Password hashing / ID generation |
+| `util.rs` | ICE, rate limit, device persistence |
+| `routes.rs` | HTTP handlers |
+
+Python relay is archived under `scripts/archive/relay/` — do not extend it.
+
+## Adding features (checklist)
+
+1. **Pure logic / policy** → `domain` or a `*Math` / `*Policy` object with unit tests.
+2. **Engine I/O** → `engine` / `connectivity` / session `*Services` / `*Io` (suspend, no Orbit).
+3. **UI state** → ViewModel intent that calls (1)/(2) and `reduce`/`postSideEffect`.
+4. **Compose layout only** → screen/component file; extract helpers if the file exceeds ~400 lines of non-UI logic.
+5. **Cross-platform FFI** → add/adjust `lumina-ffi` module; keep `#[uniffi::export]` names stable; Kotlin bridges call through `RustEngineBridge`.
+
+## Quality gates
+
+`./scripts/ship.sh` runs web unit tests, Rust clippy/tests, and Kotlin desktop/Android compile + tests.

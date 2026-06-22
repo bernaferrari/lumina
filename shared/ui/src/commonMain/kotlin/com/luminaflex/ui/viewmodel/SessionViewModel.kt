@@ -13,13 +13,11 @@ import com.luminaflex.ui.components.RemoteSpecialKey
 import com.luminaflex.ui.components.RemoteTextDeliveryMode
 import com.luminaflex.ui.components.resolvedKeyCode
 import com.luminaflex.ui.platform.isSessionRecordingExportSupported
-import com.luminaflex.ui.platform.ClipboardContent
-import com.luminaflex.ui.platform.SessionRecorder
-import com.luminaflex.ui.platform.readClipboardContent
-import com.luminaflex.ui.platform.stageClipboardImageForTransfer
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.ui.viewmodel.session.SessionConnectCoordinator
-import com.luminaflex.ui.viewmodel.session.SessionInputMath
+import com.luminaflex.ui.viewmodel.session.SessionInputActions
+import com.luminaflex.ui.viewmodel.session.SessionMediaServices
+import com.luminaflex.ui.viewmodel.session.SessionRemoteIo
 import com.luminaflex.connectivity.rdp.isRdpSession
 import com.luminaflex.connectivity.vnc.isMacOsVncTarget
 import com.luminaflex.connectivity.vnc.isVncSession
@@ -28,14 +26,11 @@ import com.luminaflex.domain.model.VncAuthMode
 import com.luminaflex.domain.security.CredentialVault
 import com.luminaflex.engine.rust.FfiException
 import com.luminaflex.engine.protocol.ClipboardPayload
-import com.luminaflex.engine.protocol.FileTransferRequest
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
 import com.luminaflex.engine.protocol.RemoteFileEntry
 import com.luminaflex.engine.protocol.InputEvent
-import com.luminaflex.ui.platform.exportSessionRecording
 import com.luminaflex.engine.protocol.ProtocolEngine
 import com.luminaflex.engine.protocol.ProtocolEngineFactory
-import com.luminaflex.engine.protocol.TransferDirection
 import com.luminaflex.domain.model.NegotiatedSession
 import com.luminaflex.domain.model.StreamQualityProfile
 import com.luminaflex.domain.model.StreamingSettings
@@ -43,8 +38,6 @@ import com.luminaflex.domain.security.CertTrustException
 import com.luminaflex.domain.security.CertTrustPolicy
 import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.engine.platform.stageRelayHostCert
-import com.luminaflex.engine.audio.LocalAudioCapture
-import com.luminaflex.engine.audio.RemoteAudioPlayer
 import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.plugins.SessionPluginCoordinator
 import kotlinx.coroutines.CoroutineScope
@@ -59,6 +52,9 @@ import org.orbitmvi.orbit.container
 @Factory
 class SessionViewModel(
     private val sessionConnect: SessionConnectCoordinator,
+    private val sessionMedia: SessionMediaServices,
+    private val sessionInput: SessionInputActions,
+    private val sessionRemoteIo: SessionRemoteIo,
     private val connectivity: ConnectivityManager,
     private val engineFactory: ProtocolEngineFactory,
     private val pluginCoordinator: SessionPluginCoordinator,
@@ -91,19 +87,12 @@ class SessionViewModel(
     private var lastAdaptiveTuneMs: Long = 0L
     private var pendingNegotiated: NegotiatedSession? = null
     private var pendingVncNegotiated: NegotiatedSession? = null
-    private var audioPlaybackEnabled = false
-    private val remoteAudioPlayer = RemoteAudioPlayer()
-    private val localAudioCapture = LocalAudioCapture()
-    private val sessionRecorder = SessionRecorder()
-    private var sessionRecordingActive = false
     private val engineObserver = SessionEngineObserver(
         scope = scope,
         pluginCoordinator = pluginCoordinator,
         onMetrics = { metrics -> intent { reduce { state.copy(metrics = metrics) } } },
         onFrame = { frame, presets, resolved ->
-            if (sessionRecordingActive) {
-                sessionRecorder.recordVideoFrame(frame)
-            }
+            sessionMedia.maybeRecordVideoFrame(frame)
             intent {
                 reduce {
                     state.copy(
@@ -158,12 +147,8 @@ class SessionViewModel(
             intent { reduce { state.copy(clipboardSyncActive = active) } }
         },
         onRemoteAudio = { frame ->
-            if (sessionRecordingActive) {
-                sessionRecorder.recordAudioFrame(frame)
-            }
-            if (audioPlaybackEnabled) {
-                remoteAudioPlayer.playPcm(frame.samples, frame.sampleRate, frame.channels)
-            }
+            sessionMedia.maybeRecordAudioFrame(frame)
+            sessionMedia.playRemoteAudio(frame)
         },
     )
 
@@ -568,8 +553,6 @@ class SessionViewModel(
                     curtainMode = false,
                 )
             }
-            audioPlaybackEnabled = false
-            sessionRecordingActive = false
             pluginCoordinator.onSessionConnected(negotiated.sessionId)
             engineObserver.observe(
                 protocolEngine = protocolEngine,
@@ -674,18 +657,16 @@ class SessionViewModel(
         val frame = state.latestFrame
         interactionLogger.action("screen.session", "session.disconnect", mapOf("host_id" to hostId))
         engineObserver.stopClipboardSync()
-        audioPlaybackEnabled = false
-        remoteAudioPlayer.stop()
-        localAudioCapture.stop()
-        if (sessionRecordingActive) {
-            val path = sessionRecorder.stop()
-            sessionRecordingActive = false
-            val exported = path?.let { exportSessionRecording(it) }
+        if (sessionMedia.sessionRecordingActive) {
+            val stop = sessionMedia.stopRecording()
             when {
-                exported != null -> postSideEffect(SessionSideEffect.ShowToast("Session exported to $exported"))
-                path != null -> postSideEffect(SessionSideEffect.ShowToast("Session saved to $path"))
+                stop.exportedPath != null ->
+                    postSideEffect(SessionSideEffect.ShowToast("Session exported to ${stop.exportedPath}"))
+                stop.path != null ->
+                    postSideEffect(SessionSideEffect.ShowToast("Session saved to ${stop.path}"))
             }
         }
+        sessionMedia.stopAll(engine)
         adaptiveTuner = null
         adaptiveQualityEnabled = false
         lastAdaptiveTuneMs = 0L
@@ -698,6 +679,8 @@ class SessionViewModel(
                 curtainMode = false,
                 clipboardSyncActive = false,
                 clipboardPreview = null,
+                audioEnabled = false,
+                recordingEnabled = false,
             )
         }
         if (hostId.isNotBlank() && frame != null) {
@@ -753,7 +736,7 @@ class SessionViewModel(
     fun toggleCurtainMode() = intent {
         val enabled = !state.curtainMode
         interactionLogger.action("screen.session", "curtain.toggle", mapOf("enabled" to enabled.toString()))
-        engine?.sendCurtain(enabled)
+        sessionMedia.sendCurtain(engine, enabled)
             ?.onSuccess {
                 reduce { state.copy(curtainMode = enabled) }
                 val message = if (enabled) {
@@ -781,21 +764,9 @@ class SessionViewModel(
         val enabled = !state.collaborationEnabled
         interactionLogger.action("screen.session", "collaboration.toggle", mapOf("enabled" to enabled.toString()))
         if (enabled) {
-            engine?.sendCollaboratorCursor(
-                participantId = "local",
-                name = "You",
-                x = state.trackpadCursorX,
-                y = state.trackpadCursorY,
-                active = true,
-            )
+            sessionMedia.sendCollabCursor(engine, state.trackpadCursorX, state.trackpadCursorY, active = true)
         } else {
-            engine?.sendCollaboratorCursor(
-                participantId = "local",
-                name = "You",
-                x = 0f,
-                y = 0f,
-                active = false,
-            )
+            sessionMedia.sendCollabCursor(engine, 0f, 0f, active = false)
             reduce { state.copy(collaboratorCursors = emptyMap()) }
         }
         reduce { state.copy(collaborationEnabled = enabled) }
@@ -807,41 +778,25 @@ class SessionViewModel(
         if (!state.audioSupported) return@intent
         val enabled = !state.audioEnabled
         interactionLogger.action("screen.session", "audio.toggle", mapOf("enabled" to enabled.toString()))
-        audioPlaybackEnabled = enabled
-        if (enabled) {
-            remoteAudioPlayer.start(48_000, 2)
-            engine?.startAudio()
-            startMicCaptureIfNeeded()
-        } else {
-            remoteAudioPlayer.stop()
-            localAudioCapture.stop()
-            engine?.stopAudio()
-        }
+        sessionMedia.setAudioEnabled(enabled, engine)
         reduce { state.copy(audioEnabled = enabled) }
     }
 
     fun toggleRecording() = intent {
         if (!state.recordingSupported) return@intent
         val enabled = !state.recordingEnabled
-        sessionRecordingActive = enabled
         if (enabled) {
-            sessionRecorder.start(state.hostId.ifBlank { "session" })
-            val message = if (state.partialRecording) {
-                "Recording started (video only)"
-            } else {
-                "Recording started"
-            }
-            postSideEffect(SessionSideEffect.ShowToast(message))
-        } else {
-            val path = sessionRecorder.stop()
-            val exported = path?.let { exportSessionRecording(it) }
+            sessionMedia.startRecording(state.hostId)
             postSideEffect(
                 SessionSideEffect.ShowToast(
-                    when {
-                        exported != null -> "Recording exported to $exported"
-                        path != null -> "Recording saved to $path"
-                        else -> "Recording stopped"
-                    },
+                    sessionMedia.recordingToastMessage(state.partialRecording, starting = true),
+                ),
+            )
+        } else {
+            val stop = sessionMedia.stopRecording()
+            postSideEffect(
+                SessionSideEffect.ShowToast(
+                    sessionMedia.recordingToastMessage(state.partialRecording, starting = false, stop = stop),
                 ),
             )
         }
@@ -850,45 +805,17 @@ class SessionViewModel(
 
     fun sendRemoteSpecialKey(key: RemoteSpecialKey) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        val code = key.resolvedKeyCode(state.isVncSession)
-        if (code == 0) return@intent
-        engine?.sendInputEvent(InputEvent.Key(keyCode = code, pressed = true))
-        engine?.sendInputEvent(InputEvent.Key(keyCode = code, pressed = false))
+        sessionInput.sendSpecialKey(engine, key, state.isVncSession)
     }
 
     fun sendRemoteKey(keyCode: Int) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        val code = RemoteSpecialKey(label = "", keyCode = keyCode).resolvedKeyCode(state.isVncSession)
-        if (code == 0) return@intent
-        engine?.sendInputEvent(InputEvent.Key(keyCode = code, pressed = true))
-        engine?.sendInputEvent(InputEvent.Key(keyCode = code, pressed = false))
-    }
-
-    private fun startMicCaptureIfNeeded() {
-        localAudioCapture.stop()
-        localAudioCapture.start(48_000, 1) { pcm ->
-            scope.launch {
-                engine?.sendAudioFrame(
-                    com.luminaflex.engine.protocol.AudioFrame(
-                        samples = pcm,
-                        sampleRate = 48_000,
-                        channels = 1,
-                        timestampUs = 0L,
-                    ),
-                )
-            }
-        }
+        sessionInput.sendKeyCode(engine, keyCode, state.isVncSession)
     }
 
     fun reportCursor(x: Float, y: Float, active: Boolean) = intent {
         if (!state.collaborationEnabled) return@intent
-        engine?.sendCollaboratorCursor(
-            participantId = "local",
-            name = "You",
-            x = x,
-            y = y,
-            active = active,
-        )
+        sessionMedia.sendCollabCursor(engine, x, y, active)
     }
 
     fun toggleWatchOnlyMode() = intent {
@@ -908,31 +835,19 @@ class SessionViewModel(
 
     fun sendRemoteInput(event: InputEvent) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        engine?.sendInputEvent(event)
+        sessionInput.sendEvent(engine, event)
     }
 
     fun sendAbsoluteTap(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = state.latestFrame ?: return@intent
-        val point = SessionInputMath.normalizedToFrame(normalizedX, normalizedY, frame.width, frame.height)
-            ?: return@intent
-        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y))
-        engine?.sendInputEvent(InputEvent.MouseButton(button = 0, pressed = true))
-        engine?.sendInputEvent(InputEvent.MouseButton(button = 0, pressed = false))
+        sessionInput.sendAbsoluteTap(engine, frame, normalizedX, normalizedY)
     }
 
     fun sendTrackpadTap() = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = state.latestFrame ?: return@intent
-        val point = SessionInputMath.normalizedToFrame(
-            state.trackpadCursorX,
-            state.trackpadCursorY,
-            frame.width,
-            frame.height,
-        ) ?: return@intent
-        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y))
-        engine?.sendInputEvent(InputEvent.MouseButton(button = 0, pressed = true))
-        engine?.sendInputEvent(InputEvent.MouseButton(button = 0, pressed = false))
+        sessionInput.sendTrackpadTap(engine, frame, state.trackpadCursorX, state.trackpadCursorY)
     }
 
     fun sendTrackpadDrag(
@@ -943,15 +858,14 @@ class SessionViewModel(
     ) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = state.latestFrame ?: return@intent
-        val drag = SessionInputMath.trackpadDrag(
+        val drag = sessionInput.trackpadDragResult(
             cursorX = state.trackpadCursorX,
             cursorY = state.trackpadCursorY,
             deltaX = deltaX,
             deltaY = deltaY,
             canvasWidth = canvasWidth,
             canvasHeight = canvasHeight,
-            frameWidth = frame.width,
-            frameHeight = frame.height,
+            frame = frame,
         ) ?: return@intent
         val (point, norm) = drag
         reduce {
@@ -960,7 +874,7 @@ class SessionViewModel(
                 trackpadCursorY = norm.second,
             )
         }
-        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y))
+        sessionInput.sendEvent(engine, InputEvent.MouseMove(point.x, point.y))
     }
 
     fun togglePointerMode() = intent {
@@ -1021,11 +935,7 @@ class SessionViewModel(
         ) {
             return@intent
         }
-        val result = when (mode) {
-            RemoteTextDeliveryMode.PASTE -> engine?.sendPasteText(text)
-            RemoteTextDeliveryMode.TYPE -> engine?.sendTextInput(text)
-        }
-        result?.onSuccess {
+        sessionInput.sendText(engine, text, mode)?.onSuccess {
             postSideEffect(
                 SessionSideEffect.ShowToast(
                     when (mode) {
@@ -1042,39 +952,29 @@ class SessionViewModel(
     fun sendAbsoluteMove(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = state.latestFrame ?: return@intent
-        val point = SessionInputMath.normalizedToFrame(normalizedX, normalizedY, frame.width, frame.height)
-            ?: return@intent
-        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y))
+        sessionInput.sendAbsoluteMove(engine, frame, normalizedX, normalizedY)
     }
 
     fun sendAbsoluteDragStart(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = state.latestFrame ?: return@intent
-        val point = SessionInputMath.normalizedToFrame(normalizedX, normalizedY, frame.width, frame.height)
-            ?: return@intent
-        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y))
-        engine?.sendInputEvent(InputEvent.MouseButton(button = 0, pressed = true))
+        sessionInput.sendAbsoluteDragStart(engine, frame, normalizedX, normalizedY)
     }
 
     fun sendAbsoluteDragEnd() = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        engine?.sendInputEvent(InputEvent.MouseButton(button = 0, pressed = false))
+        sessionInput.sendAbsoluteDragEnd(engine)
     }
 
     fun sendRightClick(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = state.latestFrame ?: return@intent
-        val point = SessionInputMath.normalizedToFrame(normalizedX, normalizedY, frame.width, frame.height)
-            ?: return@intent
-        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y))
-        engine?.sendInputEvent(InputEvent.MouseButton(button = 1, pressed = true))
-        engine?.sendInputEvent(InputEvent.MouseButton(button = 1, pressed = false))
+        sessionInput.sendRightClick(engine, frame, normalizedX, normalizedY)
     }
 
     fun sendMouseScroll(deltaX: Int, deltaY: Int) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        if (deltaX == 0 && deltaY == 0) return@intent
-        engine?.sendInputEvent(InputEvent.MouseScroll(deltaX, deltaY))
+        sessionInput.sendScroll(engine, deltaX, deltaY)
     }
 
     fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) = intent {
@@ -1138,47 +1038,29 @@ class SessionViewModel(
     }
 
     fun sendFromClipboard() = intent {
-        when (val content = readClipboardContent()) {
-            is ClipboardContent.Text -> {
-                val text = content.value
-                if (text.isEmpty()) {
-                    notifyClipboardEmpty()
-                    return@intent
-                }
-                engine?.sendPasteText(text)
-                    ?.onSuccess {
-                        postSideEffect(SessionSideEffect.ShowToast("Pasted to remote"))
-                    }
+        when (val outcome = sessionRemoteIo.sendClipboardToHost(engine)) {
+            SessionRemoteIo.ClipboardSendOutcome.Empty -> notifyClipboardEmpty()
+            is SessionRemoteIo.ClipboardSendOutcome.TextPaste -> {
+                outcome.result
+                    ?.onSuccess { postSideEffect(SessionSideEffect.ShowToast("Pasted to remote")) }
                     ?.onFailure { error ->
                         postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Paste failed"))
                     }
             }
-            is ClipboardContent.Image -> {
-                stageClipboardImageForTransfer(content).fold(
-                    onSuccess = { path ->
-                        val fileName = path.substringAfterLast('/').substringAfterLast('\\')
-                        engine?.requestFileTransfer(
-                            FileTransferRequest(path = path, direction = TransferDirection.UPLOAD),
-                        )?.onSuccess {
-                            postSideEffect(SessionSideEffect.ShowToast("Sending $fileName…"))
-                        }?.onFailure { error ->
-                            postSideEffect(
-                                SessionSideEffect.ShowToast(error.message ?: "Couldn't send photo"),
-                            )
-                        }
-                    },
-                    onFailure = {
+            is SessionRemoteIo.ClipboardSendOutcome.ImageTransfer -> {
+                outcome.result
+                    ?.onSuccess {
+                        postSideEffect(SessionSideEffect.ShowToast("Sending ${outcome.fileName}…"))
+                    }
+                    ?.onFailure { error ->
                         postSideEffect(
-                            SessionSideEffect.ShowToast("Couldn't prepare that photo for sending"),
+                            SessionSideEffect.ShowToast(error.message ?: "Couldn't send photo"),
                         )
-                    },
-                )
+                    }
             }
-            null -> {
+            SessionRemoteIo.ClipboardSendOutcome.ImageStageFailed -> {
                 postSideEffect(
-                    SessionSideEffect.ShowToast(
-                        "Nothing to send — copy text or a photo on this device first",
-                    ),
+                    SessionSideEffect.ShowToast("Couldn't prepare that photo for sending"),
                 )
             }
         }
@@ -1235,7 +1117,7 @@ class SessionViewModel(
             loadRemoteFinderPath(entry.path)
             return@intent
         }
-        engine?.downloadRemoteFile(entry.path)
+        sessionRemoteIo.downloadFile(engine, entry)
             ?.onSuccess {
                 postSideEffect(SessionSideEffect.ShowToast("Downloading ${entry.name}…"))
             }
@@ -1252,15 +1134,8 @@ class SessionViewModel(
             return@intent
         }
         val remoteDir = state.finderListing?.currentPath?.takeIf { it.isNotBlank() }
-        val fileName = localPath.substringAfterLast('/').substringAfterLast('\\')
-        val transfer = if (remoteDir != null) {
-            engine?.uploadFileToRemote(localPath, remoteDir)
-        } else {
-            engine?.requestFileTransfer(
-                FileTransferRequest(path = localPath, direction = TransferDirection.UPLOAD),
-            )
-        }
-        transfer
+        val fileName = sessionRemoteIo.fileNameOf(localPath)
+        sessionRemoteIo.uploadToFinder(engine, localPath, remoteDir)
             ?.onSuccess {
                 postSideEffect(SessionSideEffect.ShowToast("Uploading $fileName to remote folder…"))
             }
@@ -1270,21 +1145,8 @@ class SessionViewModel(
     }
 
     private fun loadRemoteFinderPath(path: String) = intent {
-        val protocolEngine = engine
-        if (protocolEngine == null) {
-            reduce {
-                state.copy(
-                    finderLoading = false,
-                    finderListing = RemoteDirectoryListing(
-                        currentPath = path,
-                        error = "Connect to a computer first",
-                    ),
-                )
-            }
-            return@intent
-        }
         reduce { state.copy(finderLoading = true) }
-        protocolEngine.listRemoteDirectory(path)
+        sessionRemoteIo.listDirectory(engine, path)
             .onSuccess { listing ->
                 reduce {
                     state.copy(
@@ -1311,13 +1173,13 @@ class SessionViewModel(
             postSideEffect(SessionSideEffect.ShowToast("No file selected"))
             return@intent
         }
-        val fileName = path.substringAfterLast('/').substringAfterLast('\\')
-        engine?.requestFileTransfer(
-            FileTransferRequest(path = path, direction = TransferDirection.UPLOAD),
-        )?.onSuccess {
-            postSideEffect(SessionSideEffect.ShowToast("Sending $fileName…"))
-        }?.onFailure { error ->
-            postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't send file"))
-        }
+        val fileName = sessionRemoteIo.fileNameOf(path)
+        sessionRemoteIo.uploadFile(engine, path)
+            ?.onSuccess {
+                postSideEffect(SessionSideEffect.ShowToast("Sending $fileName…"))
+            }
+            ?.onFailure { error ->
+                postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't send file"))
+            }
     }
 }

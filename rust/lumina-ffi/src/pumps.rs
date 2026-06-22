@@ -1,0 +1,388 @@
+//! Viewer frame / encoded-packet / metrics / control receive pumps.
+
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use lumina_core::control::{
+    MSG_AUDIO_FRAME, MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST,
+    MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START, MSG_VIEWER_VIDEO,
+};
+use lumina_core::file_transfer::{
+    finish_transfer, register_incoming_transfer, transfer_total_bytes, write_incoming_chunk,
+};
+#[cfg(feature = "software-decode")]
+use lumina_decode::VideoDecoder;
+use lumina_crypto::Decryptor;
+use lumina_transport::quic::VideoStream;
+
+use crate::control_api::dispatch_clipboard_payload;
+use crate::engine::{to_lumina_display, ENGINE};
+use crate::types::{
+    AudioCallback, ClipboardCallback, CollabCallback, EncodedPacketCallback, FileTransferCallback,
+    FrameCallback, LuminaEncodedPacket, LuminaStreamMetrics, MetricsCallback,
+};
+
+pub(crate) fn spawn_quic_rtt_poller() {
+    thread::spawn(|| loop {
+        thread::sleep(Duration::from_secs(2));
+        let rtt_ms = ENGINE
+            .lock()
+            .quic_connection
+            .as_ref()
+            .map(lumina_transport::quic::QuicConnection::rtt_ms)
+            .unwrap_or(0.0);
+        if rtt_ms > 0.0 {
+            ENGINE.lock().latency_ms = rtt_ms;
+        }
+    });
+}
+
+fn spawn_packet_pump<F>(
+    stream: VideoStream,
+    latency_ms: f64,
+    metrics_callback: Option<Arc<dyn MetricsCallback>>,
+    decryptor: Option<Decryptor>,
+    on_packet: F,
+) where
+    F: Fn(LuminaEncodedPacket) + Send + 'static,
+{
+    use lumina_transport::latest::LatestSlot;
+    use lumina_transport::StreamMetricsSampler;
+
+    let latest = Arc::new(LatestSlot::new());
+    let latest_reader = latest.clone();
+
+    thread::spawn(move || {
+        let Ok(runtime) = tokio::runtime::Runtime::new() else {
+            tracing::error!("failed to create viewer runtime for encoded frame pump");
+            return;
+        };
+        let mut stream = stream;
+        let decryptor = decryptor.clone();
+        runtime.block_on(async move {
+            loop {
+                let mut packet = match stream.recv_packet().await {
+                    Ok(packet) => packet,
+                    Err(_) => break,
+                };
+                if let Some(decryptor) = decryptor.as_ref() {
+                    if !crate::viewer_pump::maybe_decrypt_packet(&mut packet, decryptor) {
+                        continue;
+                    }
+                } else if packet.encrypted {
+                    continue;
+                }
+                latest.publish(packet);
+            }
+        });
+    });
+
+    thread::spawn(move || {
+        let mut sampler = StreamMetricsSampler::new(latency_ms);
+        let mut last_timestamp = 0u64;
+
+        loop {
+            let packet = latest_reader.wait_take();
+            if packet.timestamp_us <= last_timestamp {
+                continue;
+            }
+            last_timestamp = packet.timestamp_us;
+            sampler.set_latency_ms(ENGINE.lock().latency_ms);
+            sampler.record_frame(packet.timestamp_us, packet.payload.len());
+            on_packet(LuminaEncodedPacket {
+                width: packet.width,
+                height: packet.height,
+                timestamp_us: packet.timestamp_us,
+                keyframe: packet.keyframe,
+                payload: packet.payload,
+            });
+
+            if let (Some(metrics_callback), Some(snapshot)) =
+                (metrics_callback.as_ref(), sampler.maybe_snapshot(15))
+            {
+                metrics_callback.on_metrics(LuminaStreamMetrics {
+                    latency_ms: snapshot.latency_ms,
+                    fps: snapshot.fps,
+                    bitrate_kbps: snapshot.bitrate_kbps,
+                    packet_loss: snapshot.packet_loss,
+                    jitter_ms: snapshot.jitter_ms,
+                });
+            }
+        }
+    });
+}
+
+#[uniffi::export]
+pub fn start_encoded_frame_pump(callback: Box<dyn EncodedPacketCallback>) {
+    let mut state = ENGINE.lock();
+    if !state.connected {
+        return;
+    }
+    if state.moq_active {
+        let Some(packet_rx) = state.moq_packet_rx.clone() else {
+            return;
+        };
+        let callback: Arc<dyn EncodedPacketCallback> = Arc::from(callback);
+        let metrics_callback = state.metrics_callback.clone();
+        let latency_ms = state.latency_ms;
+        crate::moq_transport::spawn_moq_encoded_packet_pump(
+            packet_rx,
+            latency_ms,
+            metrics_callback,
+            callback,
+        );
+        return;
+    }
+    let Some(stream) = state.video_stream.take() else {
+        return;
+    };
+    let callback: Arc<dyn EncodedPacketCallback> = Arc::from(callback);
+    let metrics_callback = state.metrics_callback.clone();
+    let latency_ms = state.latency_ms;
+    let decryptor = ENGINE.lock().decryptor.clone();
+    spawn_packet_pump(
+        stream,
+        latency_ms,
+        metrics_callback,
+        decryptor,
+        move |packet| {
+            callback.on_packet(packet);
+        },
+    );
+}
+
+#[uniffi::export]
+pub fn start_frame_pump(callback: Box<dyn FrameCallback>) {
+    let mut state = ENGINE.lock();
+    state.frame_callback = Some(Arc::from(callback));
+
+    if !state.connected {
+        return;
+    }
+    if state.moq_active {
+        let Some(packet_rx) = state.moq_packet_rx.clone() else {
+            return;
+        };
+        let Some(callback) = state.frame_callback.clone() else {
+            return;
+        };
+        let metrics_callback = state.metrics_callback.clone();
+        let latency_ms = state.latency_ms;
+        crate::moq_transport::spawn_moq_frame_pump(
+            packet_rx,
+            callback,
+            metrics_callback,
+            latency_ms,
+        );
+        return;
+    }
+    let Some(stream) = state.video_stream.take() else {
+        return;
+    };
+    let Some(callback) = state.frame_callback.clone() else {
+        tracing::warn!("start_frame_pump invoked without a registered callback");
+        return;
+    };
+    let metrics_callback = state.metrics_callback.clone();
+    let latency_ms = state.latency_ms;
+    let decryptor = state.decryptor.clone();
+
+    #[cfg(not(feature = "software-decode"))]
+    {
+        let _ = (stream, callback, metrics_callback, latency_ms, decryptor);
+        tracing::warn!(
+            "start_frame_pump requires software-decode feature; use start_encoded_frame_pump"
+        );
+        return;
+    }
+
+    #[cfg(feature = "software-decode")]
+    thread::spawn(move || {
+        let Ok(runtime) = tokio::runtime::Runtime::new() else {
+            tracing::error!("failed to create viewer runtime for software decode pump");
+            return;
+        };
+        let mut stream = stream;
+        let negotiated_codec = ENGINE.lock().negotiated_caps.video_codec;
+        let Ok(mut decoder) = VideoDecoder::try_new(negotiated_codec) else {
+            tracing::error!("failed to create software {:?} decoder", negotiated_codec);
+            return;
+        };
+        let mut pump_state = crate::viewer_pump::DecodePumpState::new();
+
+        runtime.block_on(async move {
+            loop {
+                let mut packet = match stream.recv_packet().await {
+                    Ok(packet) => packet,
+                    Err(_) => break,
+                };
+                crate::viewer_pump::process_video_packet(
+                    &mut packet,
+                    decryptor.as_ref(),
+                    &mut decoder,
+                    &callback,
+                    metrics_callback.as_ref(),
+                    &mut pump_state,
+                    latency_ms,
+                );
+            }
+        });
+    });
+}
+
+#[uniffi::export]
+pub fn start_metrics_pump(callback: Box<dyn MetricsCallback>) {
+    let mut state = ENGINE.lock();
+    state.metrics_callback = Some(Arc::from(callback));
+}
+
+#[uniffi::export]
+pub fn start_control_pump(
+    clipboard_callback: Box<dyn ClipboardCallback>,
+    file_callback: Box<dyn FileTransferCallback>,
+    collab_callback: Box<dyn CollabCallback>,
+    audio_callback: Box<dyn AudioCallback>,
+) {
+    let mut state = ENGINE.lock();
+    state.clipboard_callback = Some(Arc::from(clipboard_callback));
+    state.file_callback = Some(Arc::from(file_callback));
+    state.collab_callback = Some(Arc::from(collab_callback));
+    state.audio_callback = Some(Arc::from(audio_callback));
+
+    let Some(control) = state.control_stream.clone() else {
+        return;
+    };
+    let clipboard = state.clipboard_callback.clone();
+    let file = state.file_callback.clone();
+    let collab = state.collab_callback.clone();
+    let audio = state.audio_callback.clone();
+
+    thread::spawn(move || {
+        let Ok(runtime) = tokio::runtime::Runtime::new() else {
+            tracing::error!("failed to create control-channel runtime");
+            return;
+        };
+        runtime.block_on(async move {
+            loop {
+                let message = match control.lock().recv_message().await {
+                    Ok(message) => message,
+                    Err(_) => break,
+                };
+
+                match message.kind {
+                    MSG_CLIPBOARD => {
+                        if let (Some(callback), Ok(payload)) =
+                            (clipboard.clone(), message.parse_clipboard())
+                        {
+                            dispatch_clipboard_payload(&callback, payload);
+                        }
+                    }
+                    MSG_FILE_START => {
+                        if let Ok(start) = message.parse_file_start() {
+                            if let Err(error) = register_incoming_transfer(&start) {
+                                tracing::warn!("viewer failed to register download: {error}");
+                            } else if let Some(callback) = file.clone() {
+                                callback.on_progress(start.transfer_id, 0, start.total_bytes);
+                            }
+                        }
+                    }
+                    MSG_FILE_ACK => {
+                        if let (Some(callback), Ok(ack)) = (file.clone(), message.parse_file_ack())
+                        {
+                            let total = ENGINE
+                                .lock()
+                                .upload_totals
+                                .get(&ack.transfer_id)
+                                .copied()
+                                .unwrap_or(ack.bytes_received);
+                            callback.on_progress(
+                                ack.transfer_id,
+                                ack.bytes_received,
+                                total,
+                            );
+                        }
+                    }
+                    MSG_DISPLAY_LIST => {
+                        if let Ok(displays) = message.parse_display_list() {
+                            let mut state = ENGINE.lock();
+                            state.displays = displays.iter().map(to_lumina_display).collect();
+                        }
+                    }
+                    MSG_FILE_CHUNK => {
+                        if let Ok((transfer_id, offset, eof, data)) = message.parse_file_chunk() {
+                            match write_incoming_chunk(&transfer_id, offset, &data) {
+                                Ok(received) => {
+                                    if let Some(callback) = file.clone() {
+                                        let total = transfer_total_bytes(&transfer_id)
+                                            .unwrap_or(received);
+                                        callback.on_progress(transfer_id.clone(), received, total);
+                                    }
+                                    if eof {
+                                        if let Some(path) = finish_transfer(&transfer_id) {
+                                            tracing::info!(
+                                                "viewer received file {transfer_id} -> {}",
+                                                path.display()
+                                            );
+                                        }
+                                    }
+                                }
+                                Err(error) => {
+                                    tracing::warn!(
+                                        "viewer failed to write file chunk for {transfer_id}: {error}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    MSG_COLLAB_CURSOR => {
+                        if let (Some(callback), Ok(payload)) =
+                            (collab.clone(), message.parse_collab_cursor())
+                        {
+                            callback.on_cursor(
+                                payload.participant_id,
+                                payload.name,
+                                payload.x,
+                                payload.y,
+                                payload.active,
+                            );
+                        }
+                    }
+                    MSG_COLLAB_PARTICIPANT => {
+                        if let (Some(callback), Ok(payload)) =
+                            (collab.clone(), message.parse_collab_participant())
+                        {
+                            callback.on_participant(
+                                payload.participant_id,
+                                payload.name,
+                                payload.joined,
+                            );
+                        }
+                    }
+                    MSG_AUDIO_FRAME => {
+                        if ENGINE.lock().audio_enabled {
+                            if let (Some(callback), Ok(payload)) =
+                                (audio.clone(), message.parse_audio_frame())
+                            {
+                                let samples = crate::audio::decode_audio_payload(
+                                    payload.sample_rate,
+                                    payload.channels,
+                                    &payload.samples,
+                                )
+                                .unwrap_or(payload.samples);
+                                callback.on_audio_frame(
+                                    payload.timestamp_us,
+                                    payload.sample_rate,
+                                    payload.channels,
+                                    samples,
+                                );
+                            }
+                        }
+                    }
+                    MSG_VIEWER_VIDEO => {}
+                    _ => {}
+                }
+            }
+        });
+    });
+}

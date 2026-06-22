@@ -1,0 +1,171 @@
+/**
+ * Collaboration cursors + participant helpers for the web viewer (extracted from app.js).
+ */
+
+import { encodeControlCollabCursor } from "./protocol.js";
+import { makeParticipantId } from "./session-state.js";
+
+/**
+ * @param {{
+ *   getEls: () => object,
+ *   getState: () => object,
+ *   getSessionUi: () => object,
+ *   getStream: () => object,
+ *   sendControlFrame: (buffer: ArrayBuffer) => boolean,
+ *   participantId?: string,
+ *   participantName?: string,
+ * }} deps
+ */
+export function createSessionCollab({
+  getEls,
+  getState,
+  getSessionUi,
+  getStream,
+  sendControlFrame,
+  participantId = makeParticipantId(),
+  participantName = "Web viewer",
+}) {
+  let collabEnabled = false;
+
+  function frameLayout() {
+    const els = getEls();
+    const stream = getStream();
+    const rect = els.canvas.getBoundingClientRect();
+    const frameWidth = stream.frameWidth || rect.width;
+    const frameHeight = stream.frameHeight || rect.height;
+    const scale = Math.min(rect.width / frameWidth, rect.height / frameHeight);
+    const drawW = frameWidth * scale;
+    const drawH = frameHeight * scale;
+    return {
+      offsetX: (rect.width - drawW) / 2,
+      offsetY: (rect.height - drawH) / 2,
+      drawW,
+      drawH,
+    };
+  }
+
+  function renderCollabCursors() {
+    const els = getEls();
+    if (!els.collabCursors) return;
+    els.collabCursors.innerHTML = "";
+    const layout = frameLayout();
+    const sessionUi = getSessionUi();
+    for (const cursor of sessionUi.collabCursors.values()) {
+      if (!cursor.active) continue;
+      const marker = document.createElement("div");
+      marker.className = "collab-cursor";
+      marker.style.left = `${layout.offsetX + cursor.x * layout.drawW}px`;
+      marker.style.top = `${layout.offsetY + cursor.y * layout.drawH}px`;
+
+      const dot = document.createElement("span");
+      dot.className = "collab-cursor-dot";
+      marker.appendChild(dot);
+
+      if (cursor.name) {
+        const label = document.createElement("span");
+        label.className = "collab-cursor-label";
+        label.textContent = cursor.name;
+        marker.appendChild(label);
+      }
+
+      els.collabCursors.appendChild(marker);
+    }
+  }
+
+  function applyCollabCursorEvent(event) {
+    const sessionUi = getSessionUi();
+    const id = event.participant_id || "unknown";
+    if (!event.active) {
+      sessionUi.collabCursors.delete(id);
+    } else {
+      sessionUi.collabCursors.set(id, {
+        participant_id: id,
+        name: event.name || "Collaborator",
+        x: Number(event.x ?? 0),
+        y: Number(event.y ?? 0),
+        active: true,
+      });
+    }
+    renderCollabCursors();
+  }
+
+  function applyCollabParticipantEvent(event) {
+    if (!event.joined && event.participant_id) {
+      getSessionUi().collabCursors.delete(event.participant_id);
+      renderCollabCursors();
+    }
+  }
+
+  function clearCollabCursors() {
+    getSessionUi().collabCursors.clear();
+    renderCollabCursors();
+  }
+
+  function reportCollabCursor(clientX, clientY, active) {
+    if (!collabEnabled) return;
+    const state = getState();
+    if (state.transport === "relay" && !state.webrtc) return;
+    if (state.transport === "gateway" && state.socket?.readyState !== WebSocket.OPEN) return;
+    const stream = getStream();
+    const mapped = stream.mapEventNormalized?.(clientX, clientY);
+    if (!mapped) {
+      if (!active) {
+        sendControlFrame(
+          encodeControlCollabCursor({
+            participant_id: participantId,
+            name: participantName,
+            x: 0,
+            y: 0,
+            active: false,
+          }),
+        );
+      }
+      return;
+    }
+    sendControlFrame(
+      encodeControlCollabCursor({
+        participant_id: participantId,
+        name: participantName,
+        x: mapped.x,
+        y: mapped.y,
+        active,
+      }),
+    );
+  }
+
+  function setCollabEnabled(enabled) {
+    collabEnabled = Boolean(enabled);
+    if (!collabEnabled) reportCollabCursor(0, 0, false);
+    return collabEnabled;
+  }
+
+  function toggleCollabEnabled() {
+    collabEnabled = !collabEnabled;
+    if (!collabEnabled) reportCollabCursor(0, 0, false);
+    return collabEnabled;
+  }
+
+  function isCollabEnabled() {
+    return collabEnabled;
+  }
+
+  return {
+    frameLayout,
+    renderCollabCursors,
+    applyCollabCursorEvent,
+    applyCollabParticipantEvent,
+    clearCollabCursors,
+    reportCollabCursor,
+    setCollabEnabled,
+    toggleCollabEnabled,
+    isCollabEnabled,
+    get collabEnabled() {
+      return collabEnabled;
+    },
+    set collabEnabled(value) {
+      collabEnabled = Boolean(value);
+    },
+    participantId,
+    participantName,
+  };
+}
