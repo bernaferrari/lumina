@@ -1,0 +1,106 @@
+/**
+ * Display picker helpers for the web viewer (extracted from app.js).
+ */
+
+import { encodeControlSelectDisplay } from "./protocol.js";
+
+/**
+ * @param {{
+ *   getEls: () => object,
+ *   getSessionUi: () => object,
+ *   sendControlFrame: (buffer: ArrayBuffer) => boolean,
+ *   setStatus: (text: string, tone?: string) => void,
+ * }} deps
+ */
+export function createSessionDisplays({
+  getEls,
+  getSessionUi,
+  sendControlFrame,
+  setStatus,
+}) {
+  let selectedDisplayIndex = 0;
+
+  function updateDisplayButton() {
+    const els = getEls();
+    const sessionUi = getSessionUi();
+    const count = sessionUi.displays.length;
+    els.btnDisplay.hidden = count <= 1;
+    if (count > 1) {
+      const current = sessionUi.displays.find((display) => display.index === selectedDisplayIndex);
+      els.btnDisplay.textContent = current?.name ? `Display · ${current.name}` : "Display";
+    }
+  }
+
+  function renderDisplayPicker() {
+    const els = getEls();
+    const sessionUi = getSessionUi();
+    if (!els.displayList) return;
+    els.displayList.innerHTML = "";
+    for (const display of sessionUi.displays) {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "display-option";
+      button.setAttribute("aria-pressed", String(display.index === selectedDisplayIndex));
+      button.textContent = display.name || `Display ${display.index + 1}`;
+      const meta = document.createElement("span");
+      meta.className = "display-option-meta";
+      meta.textContent = `${display.width}×${display.height}${display.primary ? " · Primary" : ""}`;
+      button.appendChild(meta);
+      button.addEventListener("click", () => {
+        selectDisplay(display.index);
+        els.displayDialog.close();
+      });
+      item.appendChild(button);
+      els.displayList.appendChild(item);
+    }
+  }
+
+  function selectDisplay(index) {
+    const sessionUi = getSessionUi();
+    selectedDisplayIndex = index;
+    updateDisplayButton();
+    renderDisplayPicker();
+    if (sendControlFrame(encodeControlSelectDisplay(index))) {
+      const current = sessionUi.displays.find((display) => display.index === index);
+      setStatus(`Switched to ${current?.name ?? `display ${index + 1}`}`, "ok");
+    }
+  }
+
+  function applyDisplaysEvent(displays) {
+    const sessionUi = getSessionUi();
+    sessionUi.displays = displays;
+    if (!displays.some((display) => display.index === selectedDisplayIndex) && displays[0]) {
+      selectedDisplayIndex = displays[0].index;
+    }
+    updateDisplayButton();
+    renderDisplayPicker();
+    return displays;
+  }
+
+  function clearDisplays() {
+    getSessionUi().displays = [];
+    selectedDisplayIndex = 0;
+    updateDisplayButton();
+    renderDisplayPicker();
+  }
+
+  function resetDisplays() {
+    clearDisplays();
+  }
+
+  return {
+    updateDisplayButton,
+    renderDisplayPicker,
+    selectDisplay,
+    applyDisplaysEvent,
+    clearDisplays,
+    resetDisplays,
+    get selectedDisplayIndex() {
+      return selectedDisplayIndex;
+    },
+    set selectedDisplayIndex(value) {
+      selectedDisplayIndex = Number(value) || 0;
+    },
+  };
+}

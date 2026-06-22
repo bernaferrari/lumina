@@ -9,14 +9,8 @@ import {
   pasteText,
   textInput,
   keyEvent,
-  encodeControlInput,
-  encodeControlSelectDisplay,
   encodeControlListDisplays,
-  encodeControlFileStart,
-  encodeControlFileChunk,
-  encodeControlCollabCursor,
   encodeControlAudioFrame,
-  FILE_CHUNK_SIZE,
 } from "./protocol.js";
 import { hostKeyCode, shouldCaptureKey } from "./keyboard.js";
 import {
@@ -46,15 +40,16 @@ import {
   createDefaultTransportState,
   makeParticipantId,
 } from "./session-state.js";
+import { createSessionControl } from "./session-control.js";
+import { createSessionCollab } from "./session-collab.js";
+import { createSessionFiles } from "./session-files.js";
+import { createSessionDisplays } from "./session-displays.js";
 
 const $ = (id) => document.getElementById(id);
 
 const remoteAudio = new RemoteAudioPlayer();
-let collabEnabled = false;
-let selectedDisplayIndex = 0;
-let nextTransferId = 1;
-let participantId = makeParticipantId();
-let participantName = "Web viewer";
+const participantId = makeParticipantId();
+const participantName = "Web viewer";
 
 const sessionUi = createDefaultSessionUi();
 const state = createDefaultTransportState();
@@ -128,7 +123,57 @@ const els = {
   textCancel: $("text-cancel"),
 };
 
-// sendControlFrame is hoisted as a function declaration later; bind via thunk.
+const stream = new StreamCanvas(els.canvas, { smoothScaling: true });
+const decoder = new Av1Decoder((frame) => stream.present(frame));
+const latestVideoSlot = new LatestVideoSlot();
+
+const sessionControl = createSessionControl({ getState: () => state });
+const { sendInput, sendControlFrame } = sessionControl;
+
+const sessionCollab = createSessionCollab({
+  getEls: () => els,
+  getState: () => state,
+  getSessionUi: () => sessionUi,
+  getStream: () => stream,
+  sendControlFrame,
+  participantId,
+  participantName,
+});
+const {
+  renderCollabCursors,
+  reportCollabCursor,
+  applyCollabCursorEvent,
+  applyCollabParticipantEvent,
+} = sessionCollab;
+
+const sessionFiles = createSessionFiles({
+  getEls: () => els,
+  getState: () => state,
+  getSessionUi: () => sessionUi,
+  sendControlFrame,
+  setStatus,
+});
+const {
+  updateFileStatus,
+  handleFileStart,
+  handleFileChunk,
+  handleFileAck,
+  uploadSelectedFile,
+} = sessionFiles;
+
+const sessionDisplays = createSessionDisplays({
+  getEls: () => els,
+  getSessionUi: () => sessionUi,
+  sendControlFrame,
+  setStatus,
+});
+const {
+  updateDisplayButton,
+  renderDisplayPicker,
+  applyDisplaysEvent,
+} = sessionDisplays;
+
+// sendControlFrame is available above; bind via thunk for audio module.
 sessionAudio = createSessionAudio({
   remoteAudio,
   encodeControlAudioFrame,
@@ -136,10 +181,6 @@ sessionAudio = createSessionAudio({
   getEls: () => els,
   getState: () => state,
 });
-
-const stream = new StreamCanvas(els.canvas, { smoothScaling: true });
-const decoder = new Av1Decoder((frame) => stream.present(frame));
-const latestVideoSlot = new LatestVideoSlot();
 
 async function ingestVideoPacket(packet) {
   latestVideoSlot.publish(packet, async (latest) => {
@@ -181,34 +222,12 @@ function showOverlay(message, visible = true, { showReconnect = false } = {}) {
   els.btnReconnect.hidden = !showReconnect;
 }
 
-function sendInput(payload) {
-  if (state.watchOnly) return;
-  if (state.transport === "relay" && state.webrtc) {
-    state.webrtc.sendControl(encodeControlInput(payload));
-    return;
-  }
-  if (state.socket && state.socket.readyState === WebSocket.OPEN) {
-    state.socket.send(payload);
-  }
-}
-
-function sendControlFrame(buffer) {
-  if (state.transport === "relay" && state.webrtc) {
-    return state.webrtc.sendControl(buffer);
-  }
-  if (state.socket && state.socket.readyState === WebSocket.OPEN) {
-    state.socket.send(buffer);
-    return true;
-  }
-  return false;
-}
-
 function resetSessionUi() {
   sessionUi.displays = [];
   sessionUi.collabCursors.clear();
   sessionUi.fileTransfers.clear();
   sessionUi.incomingFiles.clear();
-  selectedDisplayIndex = 0;
+  sessionDisplays.selectedDisplayIndex = 0;
   renderCollabCursors();
   renderDisplayPicker();
   updateDisplayButton();
@@ -222,95 +241,6 @@ function setPathChip(label) {
 function updateRelayPasswordVisibility() {
   const show = isRelayDeviceId(els.hostInput.value.trim());
   els.relayPasswordRow.hidden = !show;
-}
-
-function updateDisplayButton() {
-  const count = sessionUi.displays.length;
-  els.btnDisplay.hidden = count <= 1;
-  if (count > 1) {
-    const current = sessionUi.displays.find((display) => display.index === selectedDisplayIndex);
-    els.btnDisplay.textContent = current?.name ? `Display · ${current.name}` : "Display";
-  }
-}
-
-function updateFileStatus(text) {
-  if (!els.fileStatus) return;
-  els.fileStatus.hidden = !text;
-  els.fileStatus.textContent = text;
-}
-
-function frameLayout() {
-  const rect = els.canvas.getBoundingClientRect();
-  const frameWidth = stream.frameWidth || rect.width;
-  const frameHeight = stream.frameHeight || rect.height;
-  const scale = Math.min(rect.width / frameWidth, rect.height / frameHeight);
-  const drawW = frameWidth * scale;
-  const drawH = frameHeight * scale;
-  return {
-    offsetX: (rect.width - drawW) / 2,
-    offsetY: (rect.height - drawH) / 2,
-    drawW,
-    drawH,
-  };
-}
-
-function renderCollabCursors() {
-  if (!els.collabCursors) return;
-  els.collabCursors.innerHTML = "";
-  const layout = frameLayout();
-  for (const cursor of sessionUi.collabCursors.values()) {
-    if (!cursor.active) continue;
-    const marker = document.createElement("div");
-    marker.className = "collab-cursor";
-    marker.style.left = `${layout.offsetX + cursor.x * layout.drawW}px`;
-    marker.style.top = `${layout.offsetY + cursor.y * layout.drawH}px`;
-
-    const dot = document.createElement("span");
-    dot.className = "collab-cursor-dot";
-    marker.appendChild(dot);
-
-    if (cursor.name) {
-      const label = document.createElement("span");
-      label.className = "collab-cursor-label";
-      label.textContent = cursor.name;
-      marker.appendChild(label);
-    }
-
-    els.collabCursors.appendChild(marker);
-  }
-}
-
-function renderDisplayPicker() {
-  if (!els.displayList) return;
-  els.displayList.innerHTML = "";
-  for (const display of sessionUi.displays) {
-    const item = document.createElement("li");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "display-option";
-    button.setAttribute("aria-pressed", String(display.index === selectedDisplayIndex));
-    button.textContent = display.name || `Display ${display.index + 1}`;
-    const meta = document.createElement("span");
-    meta.className = "display-option-meta";
-    meta.textContent = `${display.width}×${display.height}${display.primary ? " · Primary" : ""}`;
-    button.appendChild(meta);
-    button.addEventListener("click", () => {
-      selectDisplay(display.index);
-      els.displayDialog.close();
-    });
-    item.appendChild(button);
-    els.displayList.appendChild(item);
-  }
-}
-
-function selectDisplay(index) {
-  selectedDisplayIndex = index;
-  updateDisplayButton();
-  renderDisplayPicker();
-  if (sendControlFrame(encodeControlSelectDisplay(index))) {
-    const current = sessionUi.displays.find((display) => display.index === index);
-    setStatus(`Switched to ${current?.name ?? `display ${index + 1}`}`, "ok");
-  }
 }
 
 function handleSessionEvent(event) {
@@ -341,38 +271,17 @@ function handleSessionEvent(event) {
       break;
     case "displays": {
       const displays = event.displays ?? (Array.isArray(event) ? event : []);
-      sessionUi.displays = displays;
-      if (!displays.some((display) => display.index === selectedDisplayIndex) && displays[0]) {
-        selectedDisplayIndex = displays[0].index;
-      }
-      updateDisplayButton();
-      renderDisplayPicker();
+      applyDisplaysEvent(displays);
       if (displays.length > 1) {
         setStatus(`Connected · ${displays.length} displays`, "ok");
       }
       break;
     }
-    case "collab_cursor": {
-      const id = event.participant_id || "unknown";
-      if (!event.active) {
-        sessionUi.collabCursors.delete(id);
-      } else {
-        sessionUi.collabCursors.set(id, {
-          participant_id: id,
-          name: event.name || "Collaborator",
-          x: Number(event.x ?? 0),
-          y: Number(event.y ?? 0),
-          active: true,
-        });
-      }
-      renderCollabCursors();
+    case "collab_cursor":
+      applyCollabCursorEvent(event);
       break;
-    }
     case "collab_participant":
-      if (!event.joined && event.participant_id) {
-        sessionUi.collabCursors.delete(event.participant_id);
-        renderCollabCursors();
-      }
+      applyCollabParticipantEvent(event);
       break;
     case "file_start":
       handleFileStart(event);
@@ -386,153 +295,6 @@ function handleSessionEvent(event) {
     default:
       break;
   }
-}
-
-function handleFileStart(start) {
-  const transferId = start.transfer_id;
-  if (!transferId) return;
-  if (String(start.direction).toUpperCase() === "DOWNLOAD") {
-    sessionUi.incomingFiles.set(transferId, {
-      fileName: start.file_name || "download.bin",
-      totalBytes: Number(start.total_bytes ?? 0),
-      chunks: new Map(),
-      received: 0,
-    });
-    updateFileStatus(`Receiving ${start.file_name ?? "file"}…`);
-    return;
-  }
-  sessionUi.fileTransfers.set(transferId, {
-    fileName: start.file_name || "upload.bin",
-    totalBytes: Number(start.total_bytes ?? 0),
-    sent: 0,
-  });
-  updateFileStatus(`Sending ${start.file_name ?? "file"}…`);
-}
-
-function handleFileChunk(chunk) {
-  const transferId = chunk.transfer_id;
-  if (!transferId) return;
-
-  if (chunk.data_b64) {
-    const binary = atob(chunk.data_b64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    chunk.data = bytes;
-  }
-
-  const incoming = sessionUi.incomingFiles.get(transferId);
-  if (incoming && chunk.data) {
-    incoming.chunks.set(Number(chunk.offset ?? 0), chunk.data);
-    incoming.received = Array.from(incoming.chunks.values()).reduce((sum, part) => sum + part.length, 0);
-    const pct = incoming.totalBytes
-      ? Math.round((incoming.received / incoming.totalBytes) * 100)
-      : 0;
-    updateFileStatus(`Receiving ${incoming.fileName} · ${pct}%`);
-    if (chunk.eof) {
-      finishIncomingDownload(transferId, incoming);
-    }
-  }
-}
-
-function finishIncomingDownload(transferId, incoming) {
-  const parts = Array.from(incoming.chunks.entries()).sort((a, b) => a[0] - b[0]);
-  const blob = new Blob(parts.map(([, data]) => data));
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = incoming.fileName;
-  anchor.click();
-  URL.revokeObjectURL(url);
-  sessionUi.incomingFiles.delete(transferId);
-  updateFileStatus(`Saved ${incoming.fileName}`);
-  window.setTimeout(() => updateFileStatus(""), 4000);
-}
-
-function handleFileAck(ack) {
-  const transfer = sessionUi.fileTransfers.get(ack.transfer_id);
-  if (!transfer) return;
-  transfer.sent = Number(ack.bytes_received ?? transfer.sent);
-  const pct = transfer.totalBytes
-    ? Math.round((transfer.sent / transfer.totalBytes) * 100)
-    : 0;
-  updateFileStatus(`Sending ${transfer.fileName} · ${pct}%`);
-  if (transfer.sent >= transfer.totalBytes) {
-    sessionUi.fileTransfers.delete(ack.transfer_id);
-    updateFileStatus(`Sent ${transfer.fileName}`);
-    window.setTimeout(() => updateFileStatus(""), 4000);
-  }
-}
-
-async function uploadSelectedFile(file) {
-  if (!file) return;
-  const canTransfer =
-    (state.transport === "relay" && state.webrtc) ||
-    (state.transport === "gateway" && state.socket?.readyState === WebSocket.OPEN);
-  if (!canTransfer) {
-    setStatus("Connect to a host before sending files", "error");
-    return;
-  }
-
-  const transferId = `xfer_${nextTransferId}`;
-  nextTransferId += 1;
-  const buffer = await file.arrayBuffer();
-  const bytes = new Uint8Array(buffer);
-  const start = {
-    transfer_id: transferId,
-    file_name: file.name,
-    total_bytes: bytes.length,
-    direction: "UPLOAD",
-  };
-
-  if (!sendControlFrame(encodeControlFileStart(start))) {
-    setStatus("Could not start file transfer", "error");
-    return;
-  }
-
-  handleFileStart(start);
-  let offset = 0;
-  while (offset < bytes.length) {
-    const end = Math.min(offset + FILE_CHUNK_SIZE, bytes.length);
-    const chunk = bytes.slice(offset, end);
-    const eof = end >= bytes.length;
-    if (!sendControlFrame(encodeControlFileChunk(transferId, offset, chunk, eof))) {
-      setStatus("File transfer interrupted", "error");
-      return;
-    }
-    offset = end;
-  }
-}
-
-function reportCollabCursor(clientX, clientY, active) {
-  if (!collabEnabled) return;
-  if (state.transport === "relay" && !state.webrtc) return;
-  if (state.transport === "gateway" && state.socket?.readyState !== WebSocket.OPEN) return;
-  const mapped = stream.mapEventNormalized?.(clientX, clientY);
-  if (!mapped) {
-    if (!active) {
-      sendControlFrame(
-        encodeControlCollabCursor({
-          participant_id: participantId,
-          name: participantName,
-          x: 0,
-          y: 0,
-          active: false,
-        }),
-      );
-    }
-    return;
-  }
-  sendControlFrame(
-    encodeControlCollabCursor({
-      participant_id: participantId,
-      name: participantName,
-      x: mapped.x,
-      y: mapped.y,
-      active,
-    }),
-  );
 }
 
 function handleJsonMessage(data) {
@@ -706,7 +468,7 @@ async function connectRelay(deviceId, password) {
 }
 
 function teardownTransports() {
-  if (collabEnabled) {
+  if (sessionCollab.collabEnabled) {
     reportCollabCursor(0, 0, false);
   }
   state.socket?.close();
@@ -909,7 +671,7 @@ function bindInput() {
     activeButtons.set(event.pointerId, button);
     sendInput(mouseMove(mapped.x, mapped.y));
     sendInput(mouseButton(button, true));
-    if (collabEnabled) reportCollabCursor(event.clientX, event.clientY, true);
+    if (sessionCollab.collabEnabled) reportCollabCursor(event.clientX, event.clientY, true);
   });
 
   els.canvas.addEventListener("pointermove", (event) => {
@@ -917,7 +679,7 @@ function bindInput() {
     const mapped = pointer(event);
     if (!mapped) return;
     sendInput(mouseMove(mapped.x, mapped.y));
-    if (collabEnabled) reportCollabCursor(event.clientX, event.clientY, true);
+    if (sessionCollab.collabEnabled) reportCollabCursor(event.clientX, event.clientY, true);
   });
 
   const releasePointer = (event) => {
@@ -926,7 +688,7 @@ function bindInput() {
     if (button == null) return;
     activeButtons.delete(event.pointerId);
     sendInput(mouseButton(button, false));
-    if (collabEnabled) reportCollabCursor(event.clientX, event.clientY, false);
+    if (sessionCollab.collabEnabled) reportCollabCursor(event.clientX, event.clientY, false);
   };
 
   els.canvas.addEventListener("pointerup", releasePointer);
@@ -1032,10 +794,9 @@ function bindChrome() {
   });
 
   els.btnCollab.addEventListener("click", () => {
-    collabEnabled = !collabEnabled;
-    els.btnCollab.setAttribute("aria-pressed", String(collabEnabled));
-    els.btnCollab.textContent = collabEnabled ? "Collab · on" : "Collab";
-    if (!collabEnabled) reportCollabCursor(0, 0, false);
+    const enabled = sessionCollab.toggleCollabEnabled();
+    els.btnCollab.setAttribute("aria-pressed", String(enabled));
+    els.btnCollab.textContent = enabled ? "Collab · on" : "Collab";
   });
 
   els.btnPaste.addEventListener("click", async () => {

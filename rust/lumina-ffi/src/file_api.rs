@@ -1,0 +1,179 @@
+//! Remote file browser and transfer over the control channel.
+
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::thread;
+
+use lumina_core::control::{ControlMessage, FileStartPayload, FILE_CHUNK_SIZE};
+use lumina_core::file_transfer::set_incoming_directory as configure_incoming_directory;
+
+use crate::engine::{send_control_message, ENGINE};
+use crate::errors::LuminaFfiError;
+use crate::types::{to_remote_listing, LuminaRemoteDirListing};
+
+#[uniffi::export]
+pub fn set_incoming_directory(path: String) {
+    if let Err(error) = configure_incoming_directory(PathBuf::from(path)) {
+        tracing::warn!("failed to set incoming directory: {error}");
+    }
+}
+
+#[uniffi::export]
+pub fn fetch_remote_directory(path: String) -> Result<LuminaRemoteDirListing, LuminaFfiError> {
+    let (runtime, control) = {
+        let state = ENGINE.lock();
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let control = state
+            .control_stream
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        (runtime, control)
+    };
+
+    send_control_message(&runtime, &control, ControlMessage::list_dir(path))?;
+    let listing = runtime.block_on(async {
+        let message = control
+            .lock()
+            .recv_message()
+            .await
+            .map_err(|_| LuminaFfiError::Transport)?;
+        message
+            .parse_dir_list()
+            .map_err(|_| LuminaFfiError::Transport)
+    })?;
+    Ok(to_remote_listing(listing))
+}
+
+#[uniffi::export]
+pub fn request_remote_file_download(path: String) -> Result<String, LuminaFfiError> {
+    let (runtime, control, transfer_id) = {
+        let mut state = ENGINE.lock();
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let control = state
+            .control_stream
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let transfer_id = format!("xfer_{}", state.next_transfer_id);
+        state.next_transfer_id += 1;
+        (runtime, control, transfer_id)
+    };
+
+    send_control_message(
+        &runtime,
+        &control,
+        ControlMessage::file_download_request(path, transfer_id.clone()),
+    )?;
+    Ok(transfer_id)
+}
+
+#[uniffi::export]
+pub fn start_file_transfer(path: String, direction: String) -> Result<String, LuminaFfiError> {
+    start_file_transfer_to(path, direction, None)
+}
+
+#[uniffi::export]
+pub fn start_file_transfer_to(
+    path: String,
+    direction: String,
+    remote_path: Option<String>,
+) -> Result<String, LuminaFfiError> {
+    if !Path::new(&path).is_file() {
+        return Err(LuminaFfiError::FileTransfer);
+    }
+
+    let (runtime, control, transfer_id, file_name, total_bytes) = {
+        let mut state = ENGINE.lock();
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let control = state
+            .control_stream
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let transfer_id = format!("xfer_{}", state.next_transfer_id);
+        state.next_transfer_id += 1;
+        let file_name = Path::new(&path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("upload.bin")
+            .to_string();
+        let total_bytes = fs::metadata(&path)
+            .map_err(|_| LuminaFfiError::FileTransfer)?
+            .len();
+        state
+            .upload_totals
+            .insert(transfer_id.clone(), total_bytes);
+        (runtime, control, transfer_id, file_name, total_bytes)
+    };
+
+    let start = FileStartPayload {
+        transfer_id: transfer_id.clone(),
+        file_name,
+        total_bytes,
+        direction,
+        remote_path,
+    };
+
+    let upload_path = path;
+    let chunk_transfer_id = transfer_id.clone();
+    let file_callback = ENGINE.lock().file_callback.clone();
+
+    thread::spawn(move || {
+        let result: Result<(), LuminaFfiError> = (|| {
+            let mut file = File::open(&upload_path).map_err(|_| LuminaFfiError::FileTransfer)?;
+            let mut buffer = vec![0u8; FILE_CHUNK_SIZE];
+            runtime.block_on(async {
+                control
+                    .lock()
+                    .send_message(&ControlMessage::file_start(&start))
+                    .await
+                    .map_err(|_| LuminaFfiError::FileTransfer)?;
+
+                let mut offset = 0u64;
+                loop {
+                    let read_len = file
+                        .read(&mut buffer)
+                        .map_err(|_| LuminaFfiError::FileTransfer)?;
+                    if read_len == 0 {
+                        break;
+                    }
+                    let chunk = &buffer[..read_len];
+                    let chunk_len = u64::try_from(read_len).unwrap_or(u64::MAX);
+                    offset = offset.saturating_add(chunk_len);
+                    let eof = offset >= total_bytes;
+                    control
+                        .lock()
+                        .send_message(&ControlMessage::file_chunk(
+                            &chunk_transfer_id,
+                            offset.saturating_sub(chunk_len),
+                            chunk,
+                            eof,
+                        ))
+                        .await
+                        .map_err(|_| LuminaFfiError::FileTransfer)?;
+
+                    if let Some(callback) = file_callback.clone() {
+                        callback.on_progress(chunk_transfer_id.clone(), offset, total_bytes);
+                    }
+                    if eof {
+                        break;
+                    }
+                }
+                Ok(())
+            })
+        })();
+        if let Err(error) = result {
+            tracing::warn!("background file upload failed: {error}");
+        }
+    });
+
+    Ok(transfer_id)
+}

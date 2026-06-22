@@ -38,6 +38,7 @@ import com.luminaflex.network.WakeOnLan
 import com.luminaflex.ui.platform.interactionLogPlatformId
 import com.luminaflex.ui.platform.readHostCertBase64
 import com.luminaflex.ui.platform.supportsHostMode
+import com.luminaflex.ui.viewmodel.home.HomeSettingsCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -120,6 +121,7 @@ sealed interface HomeSideEffect {
 class HomeViewModel(
     private val connectivity: ConnectivityManager,
     private val configRepository: ConfigRepository,
+    private val homeSettings: HomeSettingsCoordinator,
     private val hostRepository: HostRepository,
     private val relayDeviceRegistry: RelayDeviceRegistry,
     private val relayBootstrapClient: RelayBootstrapClient,
@@ -619,35 +621,34 @@ class HomeViewModel(
     }
 
     fun setAutoFindDevices(enabled: Boolean) = intent {
-        updateConfig { it.copy(connectivity = it.connectivity.copy(mdnsDiscovery = enabled)) }
+        homeSettings.setAutoFindDevices(enabled)
         reduce { state.copy(settings = state.settings.copy(autoFindDevices = enabled)) }
         if (enabled) discoverHosts(showErrors = false)
     }
 
     fun setAutoConnectEnabled(enabled: Boolean) = intent {
-        updateConfig { it.copy(app = it.app.copy(autoConnectEnabled = enabled)) }
+        homeSettings.setAutoConnectEnabled(enabled)
         reduce { state.copy(settings = state.settings.copy(autoConnectEnabled = enabled)) }
     }
 
     fun setTailscaleEnabled(enabled: Boolean) = intent {
-        updateConfig { it.copy(connectivity = it.connectivity.copy(tailscaleEnabled = enabled)) }
+        homeSettings.setTailscaleEnabled(enabled)
         reduce { state.copy(settings = state.settings.copy(tailscaleEnabled = enabled)) }
         if (enabled) enableTailscale()
     }
 
     fun setPhoneViewportDefault(enabled: Boolean) = intent {
-        val presetId = if (enabled) ViewportPreset.IPhone15Pro.id else ViewportPreset.Full.id
-        updateConfig { it.copy(viewer = it.viewer.copy(lastViewportPresetId = presetId)) }
+        homeSettings.setPhoneViewportDefault(enabled)
         reduce { state.copy(settings = state.settings.copy(phoneViewportDefault = enabled)) }
     }
 
     fun setHostLiveNotification(enabled: Boolean) = intent {
-        updateConfig { it.copy(app = it.app.copy(hostLiveNotification = enabled)) }
+        homeSettings.setHostLiveNotification(enabled)
         reduce { state.copy(settings = state.settings.copy(hostLiveNotification = enabled)) }
     }
 
     fun setTheme(theme: String) = intent {
-        updateConfig { it.copy(app = it.app.copy(theme = theme)) }
+        homeSettings.setTheme(theme)
         reduce { state.copy(settings = state.settings.copy(theme = theme)) }
     }
 
@@ -679,9 +680,7 @@ class HomeViewModel(
     }
 
     fun setFrameRateLock(enabled: Boolean) = intent {
-        updateConfig { config ->
-            config.copy(streaming = config.streaming.copy(frameRateLock = enabled))
-        }
+        homeSettings.setFrameRateLock(enabled)
         reduce { state.copy(settings = state.settings.copy(frameRateLock = enabled)) }
     }
 
@@ -698,27 +697,27 @@ class HomeViewModel(
     }
 
     fun setBiometricUnlock(enabled: Boolean) = intent {
-        updateConfig { it.copy(security = it.security.copy(biometricUnlock = enabled)) }
+        homeSettings.setBiometricUnlock(enabled)
         reduce { state.copy(settings = state.settings.copy(biometricUnlock = enabled)) }
     }
 
     fun setAuditLogging(enabled: Boolean) = intent {
-        updateConfig { it.copy(security = it.security.copy(auditLogging = enabled)) }
+        homeSettings.setAuditLogging(enabled)
         reduce { state.copy(settings = state.settings.copy(auditLogging = enabled)) }
     }
 
     fun setDeveloperMode(enabled: Boolean) = intent {
-        updateConfig { it.copy(features = it.features.copy(developerMode = enabled)) }
+        homeSettings.setDeveloperMode(enabled)
         reduce { state.copy(settings = state.settings.copy(developerMode = enabled)) }
     }
 
     fun setMenuBarIconEnabled(enabled: Boolean) = intent {
-        updateConfig { it.copy(app = it.app.copy(menuBarIconEnabled = enabled)) }
+        homeSettings.setMenuBarIconEnabled(enabled)
         reduce { state.copy(settings = state.settings.copy(menuBarIconEnabled = enabled)) }
     }
 
     fun setHideDockWhenBackgrounded(enabled: Boolean) = intent {
-        updateConfig { it.copy(app = it.app.copy(hideDockWhenBackgrounded = enabled)) }
+        homeSettings.setHideDockWhenBackgrounded(enabled)
         reduce { state.copy(settings = state.settings.copy(hideDockWhenBackgrounded = enabled)) }
     }
 
