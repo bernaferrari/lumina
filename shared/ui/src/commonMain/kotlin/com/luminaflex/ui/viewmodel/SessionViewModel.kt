@@ -19,6 +19,7 @@ import com.luminaflex.ui.platform.readClipboardContent
 import com.luminaflex.ui.platform.stageClipboardImageForTransfer
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.ui.viewmodel.session.SessionConnectCoordinator
+import com.luminaflex.ui.viewmodel.session.SessionInputMath
 import com.luminaflex.connectivity.rdp.isRdpSession
 import com.luminaflex.connectivity.vnc.isMacOsVncTarget
 import com.luminaflex.connectivity.vnc.isVncSession
@@ -913,9 +914,9 @@ class SessionViewModel(
     fun sendAbsoluteTap(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = state.latestFrame ?: return@intent
-        val x = (normalizedX * frame.width).toInt().coerceIn(0, frame.width - 1)
-        val y = (normalizedY * frame.height).toInt().coerceIn(0, frame.height - 1)
-        engine?.sendInputEvent(InputEvent.MouseMove(x, y))
+        val point = SessionInputMath.normalizedToFrame(normalizedX, normalizedY, frame.width, frame.height)
+            ?: return@intent
+        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y))
         engine?.sendInputEvent(InputEvent.MouseButton(button = 0, pressed = true))
         engine?.sendInputEvent(InputEvent.MouseButton(button = 0, pressed = false))
     }
@@ -923,9 +924,13 @@ class SessionViewModel(
     fun sendTrackpadTap() = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = state.latestFrame ?: return@intent
-        val x = (state.trackpadCursorX * frame.width).toInt().coerceIn(0, frame.width - 1)
-        val y = (state.trackpadCursorY * frame.height).toInt().coerceIn(0, frame.height - 1)
-        engine?.sendInputEvent(InputEvent.MouseMove(x, y))
+        val point = SessionInputMath.normalizedToFrame(
+            state.trackpadCursorX,
+            state.trackpadCursorY,
+            frame.width,
+            frame.height,
+        ) ?: return@intent
+        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y))
         engine?.sendInputEvent(InputEvent.MouseButton(button = 0, pressed = true))
         engine?.sendInputEvent(InputEvent.MouseButton(button = 0, pressed = false))
     }
@@ -938,25 +943,24 @@ class SessionViewModel(
     ) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = state.latestFrame ?: return@intent
-        if (canvasWidth <= 0f || canvasHeight <= 0f) return@intent
-
-        val scale = minOf(canvasWidth / frame.width, canvasHeight / frame.height).coerceAtLeast(0.001f)
-        val deltaFrameX = (deltaX / scale).toInt()
-        val deltaFrameY = (deltaY / scale).toInt()
-        if (deltaFrameX == 0 && deltaFrameY == 0) return@intent
-
-        val currentX = (state.trackpadCursorX * frame.width).toInt()
-        val currentY = (state.trackpadCursorY * frame.height).toInt()
-        val newX = (currentX + deltaFrameX).coerceIn(0, frame.width - 1)
-        val newY = (currentY + deltaFrameY).coerceIn(0, frame.height - 1)
-
+        val drag = SessionInputMath.trackpadDrag(
+            cursorX = state.trackpadCursorX,
+            cursorY = state.trackpadCursorY,
+            deltaX = deltaX,
+            deltaY = deltaY,
+            canvasWidth = canvasWidth,
+            canvasHeight = canvasHeight,
+            frameWidth = frame.width,
+            frameHeight = frame.height,
+        ) ?: return@intent
+        val (point, norm) = drag
         reduce {
             state.copy(
-                trackpadCursorX = newX.toFloat() / frame.width,
-                trackpadCursorY = newY.toFloat() / frame.height,
+                trackpadCursorX = norm.first,
+                trackpadCursorY = norm.second,
             )
         }
-        engine?.sendInputEvent(InputEvent.MouseMove(newX, newY))
+        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y))
     }
 
     fun togglePointerMode() = intent {
@@ -1038,17 +1042,17 @@ class SessionViewModel(
     fun sendAbsoluteMove(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = state.latestFrame ?: return@intent
-        val x = (normalizedX * frame.width).toInt().coerceIn(0, frame.width - 1)
-        val y = (normalizedY * frame.height).toInt().coerceIn(0, frame.height - 1)
-        engine?.sendInputEvent(InputEvent.MouseMove(x, y))
+        val point = SessionInputMath.normalizedToFrame(normalizedX, normalizedY, frame.width, frame.height)
+            ?: return@intent
+        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y))
     }
 
     fun sendAbsoluteDragStart(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = state.latestFrame ?: return@intent
-        val x = (normalizedX * frame.width).toInt().coerceIn(0, frame.width - 1)
-        val y = (normalizedY * frame.height).toInt().coerceIn(0, frame.height - 1)
-        engine?.sendInputEvent(InputEvent.MouseMove(x, y))
+        val point = SessionInputMath.normalizedToFrame(normalizedX, normalizedY, frame.width, frame.height)
+            ?: return@intent
+        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y))
         engine?.sendInputEvent(InputEvent.MouseButton(button = 0, pressed = true))
     }
 
@@ -1060,9 +1064,9 @@ class SessionViewModel(
     fun sendRightClick(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = state.latestFrame ?: return@intent
-        val x = (normalizedX * frame.width).toInt().coerceIn(0, frame.width - 1)
-        val y = (normalizedY * frame.height).toInt().coerceIn(0, frame.height - 1)
-        engine?.sendInputEvent(InputEvent.MouseMove(x, y))
+        val point = SessionInputMath.normalizedToFrame(normalizedX, normalizedY, frame.width, frame.height)
+            ?: return@intent
+        engine?.sendInputEvent(InputEvent.MouseMove(point.x, point.y))
         engine?.sendInputEvent(InputEvent.MouseButton(button = 1, pressed = true))
         engine?.sendInputEvent(InputEvent.MouseButton(button = 1, pressed = false))
     }

@@ -34,25 +34,12 @@ Rust Core (rust/*) — capture, AV1 encode, quinn transport, E2EE
 
 ## Repository setup
 
-Local git is already initialized. To normalize the branch, build, and create the first commit:
-
-```bash
-chmod +x scripts/init-repo.sh
-./scripts/init-repo.sh
-```
-
-When you are ready to publish (no remote is configured yet):
-
-```bash
-# GitHub CLI
-gh repo create luminaflex --private --source=. --remote=origin --push
-
-# or manual
-git remote add origin https://github.com/<you>/luminaflex.git
-git push -u origin main
-```
-
 Quality gate before every push: `./scripts/ship.sh`
+
+### Relay
+
+Production and compose stacks use the **Rust** `lumina-relay` binary (`rust/lumina-relay`, image via `relay/Dockerfile`).
+The historical Python server lives under `scripts/archive/relay/` for API reference only.
 
 ## Quick Start
 

@@ -1,0 +1,31 @@
+/**
+ * Default session UI / transport state for the web viewer (extracted from app.js).
+ */
+
+export function createDefaultSessionUi() {
+  return {
+    displays: [],
+    collabCursors: new Map(),
+    fileTransfers: new Map(),
+    incomingFiles: new Map(),
+  };
+}
+
+export function createDefaultTransportState() {
+  return {
+    socket: null,
+    webrtc: null,
+    transport: "gateway",
+    watchOnly: false,
+    connected: false,
+    lastWsUrl: null,
+    lastHostLabel: null,
+    lastRelayPassword: null,
+    sessionCryptoKey: null,
+    e2eeReady: false,
+  };
+}
+
+export function makeParticipantId() {
+  return `web-${Math.random().toString(36).slice(2, 10)}`;
+}
