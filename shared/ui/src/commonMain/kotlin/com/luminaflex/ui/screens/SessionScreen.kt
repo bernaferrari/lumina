@@ -86,6 +86,7 @@ import com.luminaflex.ui.components.LuminaTouchBarSheet
 import com.luminaflex.ui.components.LuminaSessionFloatingToolbar
 import com.luminaflex.ui.components.LuminaDisplayPickerSheet
 import com.luminaflex.ui.components.LuminaViewportPresetBar
+import com.luminaflex.ui.components.sessionStatusHint
 import com.luminaflex.ui.platform.ObserveSessionPictureInPicture
 import com.luminaflex.ui.platform.FILE_PICKER_UNAVAILABLE
 import com.luminaflex.ui.platform.TrackInteractionSurface
@@ -548,13 +549,7 @@ private fun SessionHeaderBar(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = when (connectionStatus) {
-                        ConnectionStatus.CONNECTED -> "Connected — tap ≡ for controls"
-                        ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> "Connecting…"
-                        ConnectionStatus.RECONNECTING -> "Reconnecting…"
-                        ConnectionStatus.ERROR -> "Connection problem"
-                        ConnectionStatus.DISCONNECTED -> "Not connected"
-                    },
+                    text = sessionStatusHint(connectionStatus),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -606,6 +601,12 @@ private fun SessionErrorOverlay(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = "Confirm the host is sharing, awake, and reachable on your network or relay.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                 textAlign = TextAlign.Center,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

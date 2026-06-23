@@ -834,12 +834,12 @@ private fun HomeWelcomeHeader() {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (showHostProminentOnHome && supportsHostMode) {
             Text(
-                text = "Share this screen",
+                text = "Share this computer",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "Let someone else connect to this device.",
+                text = "Let someone else connect securely — we'll walk you through relay and trust.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

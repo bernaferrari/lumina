@@ -2,19 +2,14 @@ package com.luminaflex.ui.screens
 
 import androidx.compose.ui.geometry.Size
 import com.luminaflex.domain.model.ConnectionStatus
+import com.luminaflex.ui.components.sessionStatusCopy
 
-internal fun sessionStatusLabel(status: ConnectionStatus): String = when (status) {
-    ConnectionStatus.CONNECTED -> "Connected"
-    ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> "Connecting…"
-    ConnectionStatus.RECONNECTING -> "Reconnecting…"
-    ConnectionStatus.ERROR -> "Couldn't connect"
-    ConnectionStatus.DISCONNECTED -> "Not connected"
-}
+internal fun sessionStatusLabel(status: ConnectionStatus): String = sessionStatusCopy(status)
 
 internal fun connectingMessage(status: ConnectionStatus, decoding: Boolean): String = when {
-    decoding -> "Almost there — loading the screen…"
-    status == ConnectionStatus.RECONNECTING -> "Connection dropped — trying again…"
-    status == ConnectionStatus.ERROR -> "Check that the other device is awake and on the same network."
+    decoding -> "Almost there — bringing your screen in…"
+    status == ConnectionStatus.RECONNECTING -> "Connection dropped — restoring your session…"
+    status == ConnectionStatus.ERROR -> "Check that the other device is awake, Lumina is open, and you're on the same network (or using a relay code)."
     else -> "Setting up a secure connection…"
 }
 
