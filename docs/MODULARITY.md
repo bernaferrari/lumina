@@ -31,6 +31,7 @@ This document describes the intended layering after the maintainability pass. Pr
 |------|----------------|
 | `HomeViewModel` | Discovery, connect navigation, settings UI state |
 | `HomeSettingsCoordinator` | ConfigRepository writes for settings toggles |
+| `HomeConnectCoordinator` | Relay/VNC/RDP/address connect prep, validation, onboarding hints |
 
 ### Screen helpers
 
@@ -91,3 +92,12 @@ Python relay is archived under `scripts/archive/relay/` — do not extend it.
 ## Quality gates
 
 `./scripts/ship.sh` runs web unit tests, Rust clippy/tests, and Kotlin desktop/Android compile + tests.
+
+## Characterization tests (session / home connect)
+
+| Test | Locks |
+|------|--------|
+| `SessionLifecyclePolicyTest` | auto-reconnect policy, FFI error humanization, recording toasts, input math |
+| `SessionInputMathTest` | pointer normalization / trackpad drag |
+| `HomeConnectValidationTest` | relay URL / support code / device ID / address validation + onboarding hints |
+| `SessionTransportPolicyTest` | LAN vs relay transport coercion |

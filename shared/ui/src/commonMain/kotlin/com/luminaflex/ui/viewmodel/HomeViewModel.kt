@@ -38,6 +38,7 @@ import com.luminaflex.network.WakeOnLan
 import com.luminaflex.ui.platform.interactionLogPlatformId
 import com.luminaflex.ui.platform.readHostCertBase64
 import com.luminaflex.ui.platform.supportsHostMode
+import com.luminaflex.ui.viewmodel.home.HomeConnectCoordinator
 import com.luminaflex.ui.viewmodel.home.HomeSettingsCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -83,6 +84,8 @@ data class HomeSettingsState(
     val aiAssist: Boolean = false,
     val printing: Boolean = false,
     val relayUrl: String = "",
+    /** Actionable relay readiness line for Settings / host share UX. */
+    val relayOnboardingHint: String = "",
     val autoReconnectSessions: Boolean = true,
     val transportPreference: TransportPreference = TransportPreference.AUTO,
 )
@@ -122,6 +125,7 @@ class HomeViewModel(
     private val connectivity: ConnectivityManager,
     private val configRepository: ConfigRepository,
     private val homeSettings: HomeSettingsCoordinator,
+    private val homeConnect: HomeConnectCoordinator,
     private val hostRepository: HostRepository,
     private val relayDeviceRegistry: RelayDeviceRegistry,
     private val relayBootstrapClient: RelayBootstrapClient,
@@ -297,23 +301,21 @@ class HomeViewModel(
 
 
     fun configureRelayUrl(url: String) = intent {
-        val trimmed = url.trim().trimEnd('/')
-        if (trimmed.isEmpty()) return@intent
-        updateConfig { it.copy(connectivity = it.connectivity.copy(relayUrl = trimmed)) }
-        runCatching { syncRelayBootstrap(trimmed, relayBootstrapClient, configRepository) }
+        val normalized = homeConnect.normalizeRelayUrl(url) ?: return@intent
+        val applied = homeConnect.applyRelayUrl(normalized)
         reduce {
             state.copy(
-                relayUrl = trimmed,
+                relayUrl = applied,
                 error = null,
-                settings = state.settings.copy(relayUrl = trimmed),
+                settings = state.settings.copy(relayUrl = applied),
             )
         }
         discoverHosts(showErrors = false)
     }
 
     fun connectToRelayWithSupportCode(code: String) = intent {
-        val trimmed = code.trim()
-        if (trimmed.length != 6) {
+        val trimmed = homeConnect.validateSupportCode(code)
+        if (trimmed == null) {
             postSideEffect(HomeSideEffect.ShowMessage("Enter the 6-digit support code."))
             return@intent
         }
@@ -323,15 +325,7 @@ class HomeViewModel(
             return@intent
         }
         try {
-            val conn = relayDeviceRegistry.connectWithSupportCode(relayUrl, trimmed)
-            configRepository.updateConfig { c ->
-                c.copy(
-                    viewer = c.viewer.copy(
-                        lastConnectedHostId = conn.deviceId,
-                        lastConnectedHostName = conn.deviceId,
-                    ),
-                )
-            }
+            val conn = homeConnect.connectWithSupportCode(relayUrl, trimmed)
             postSideEffect(HomeSideEffect.NavigateToSession(conn.deviceId))
         } catch (e: Exception) {
             postSideEffect(HomeSideEffect.ShowMessage(e.message ?: "Invalid or expired code"))
@@ -339,59 +333,37 @@ class HomeViewModel(
     }
 
     fun removeSavedHost(hostId: String) = intent {
-        hostRepository.removeHost(hostId)
-        credentialVault.remove(hostId)
+        homeConnect.removeSavedHost(hostId)
         postSideEffect(HomeSideEffect.ShowMessage("Removed from My computers"))
         discoverHosts(showErrors = false)
     }
 
     fun setSavedHostTransport(hostId: String, preference: TransportPreference) = intent {
-        val profiles = sessionRepository.getProfiles()
-        val existing = profiles.find { it.hostId == hostId || it.id == hostId }
         val host = hostRepository.getHost(hostId)
             ?: state.savedHosts.find { it.id == hostId }
             ?: state.hosts.find { it.id == hostId }
         val displayName = host?.displayName ?: hostId
-        val base = existing ?: connectionProfileForHost(hostId, displayName)
-        sessionRepository.saveProfile(base.copy(preferredTransportOverride = preference))
-        postSideEffect(HomeSideEffect.ShowMessage("Transport: ${preference.userLabel()}"))
+        homeConnect.setSavedHostTransport(hostId, preference, displayName)
+        postSideEffect(HomeSideEffect.ShowMessage(homeConnect.transportSavedMessage(preference)))
     }
 
     fun renameSavedHost(hostId: String, displayName: String) = intent {
         val trimmed = displayName.trim()
         if (trimmed.isEmpty()) return@intent
-        val host = hostRepository.getHost(hostId)
-        if (host != null) {
-            hostRepository.upsertHost(host.copy(displayName = trimmed))
-        }
-        val config = configRepository.getConfig()
-        if (config.connectivity.relayDeviceId == hostId) {
-            updateConfig { it.copy(connectivity = it.connectivity.copy(relayDeviceName = trimmed)) }
-        }
-        if (config.viewer.lastConnectedHostId == hostId) {
-            updateConfig { it.copy(viewer = it.viewer.copy(lastConnectedHostName = trimmed)) }
-        }
+        homeConnect.renameSavedHost(hostId, trimmed)
         postSideEffect(HomeSideEffect.ShowMessage("Renamed to $trimmed"))
         discoverHosts(showErrors = false)
     }
 
-    suspend fun createHostSupportCode(): String? {
-        val config = configRepository.getConfig()
-        val relayUrl = config.connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val deviceId = config.connectivity.relayDeviceId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val token = config.connectivity.relayDeviceToken?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        return runCatching {
-            relayDeviceRegistry.createSupportCode(relayUrl, deviceId, token).code
-        }.getOrNull()
-    }
+    suspend fun createHostSupportCode(): String? = homeConnect.createHostSupportCode()
 
     fun connectToRelayDevice(deviceId: String, password: String) = intent {
-        val trimmedId = deviceId.trim()
-        val trimmedPassword = password.trim()
-        if (trimmedId.length != 9) {
+        val trimmedId = homeConnect.validateRelayDeviceId(deviceId)
+        if (trimmedId == null) {
             postSideEffect(HomeSideEffect.ShowMessage("Enter a 9-digit device ID."))
             return@intent
         }
+        val trimmedPassword = password.trim()
         if (trimmedPassword.isEmpty()) {
             postSideEffect(HomeSideEffect.ShowMessage("Enter the device password."))
             return@intent
@@ -404,16 +376,7 @@ class HomeViewModel(
         val displayName = state.hosts.find { it.id == trimmedId }?.displayName
             ?: state.savedHosts.find { it.id == trimmedId }?.displayName
             ?: trimmedId
-        credentialVault.saveRelayPassword(trimmedId, displayName, trimmedPassword)
-        configRepository.updateConfig { config ->
-            config.copy(
-                viewer = config.viewer.copy(
-                    lastConnectedHostId = trimmedId,
-                    lastConnectedHostName = displayName,
-                    relayConnectPassword = trimmedPassword,
-                ),
-            )
-        }
+        homeConnect.prepareRelayDeviceConnect(trimmedId, trimmedPassword, displayName)
         reduce {
             state.copy(
                 connectionStatus = ConnectionStatus.CONNECTING,
@@ -424,20 +387,13 @@ class HomeViewModel(
     }
 
     fun connectToAddress(address: String) = intent {
-        val trimmed = address.trim()
-        if (trimmed.isEmpty()) {
+        val trimmed = homeConnect.validateManualAddress(address)
+        if (trimmed == null) {
             postSideEffect(HomeSideEffect.ShowMessage("Enter an IP address or hostname."))
             return@intent
         }
         interactionLogger.action("screen.home", "host.connect_manual", mapOf("address" to trimmed))
-        configRepository.updateConfig { config ->
-            config.copy(
-                viewer = config.viewer.copy(
-                    lastConnectedHostId = trimmed,
-                    lastConnectedHostName = trimmed,
-                ),
-            )
-        }
+        homeConnect.prepareAddressConnect(trimmed)
         reduce {
             state.copy(
                 connectionStatus = ConnectionStatus.CONNECTING,
@@ -446,6 +402,10 @@ class HomeViewModel(
         }
         postSideEffect(HomeSideEffect.NavigateToSession(trimmed))
     }
+
+    /** Relay readiness copy for host/onboarding surfaces (Settings, share sheet). */
+    suspend fun relayOnboardingStatus() =
+        homeConnect.relayOnboardingHint(configRepository.getConfig())
 
     fun openAddVncMachineSheet() = intent {
         reduce { state.copy(addVncMachineSheetVisible = true) }
@@ -456,7 +416,7 @@ class HomeViewModel(
     }
 
     fun saveVncMachine(machine: VncMachine) = intent {
-        vncMachineStore.saveMachine(machine)
+        homeConnect.saveVncMachine(machine)
         refreshVncMachines()
         reduce { state.copy(addVncMachineSheetVisible = false) }
         postSideEffect(HomeSideEffect.ShowMessage("Saved ${machine.name}"))
@@ -468,14 +428,7 @@ class HomeViewModel(
             "vnc.connect",
             mapOf("host_id" to machine.hostEndpointId(), "name" to machine.name),
         )
-        configRepository.updateConfig { config ->
-            config.copy(
-                viewer = config.viewer.copy(
-                    lastConnectedHostId = machine.hostEndpointId(),
-                    lastConnectedHostName = machine.name,
-                ),
-            )
-        }
+        homeConnect.prepareVncConnect(machine)
         reduce {
             state.copy(
                 connectionStatus = ConnectionStatus.CONNECTING,
@@ -494,39 +447,26 @@ class HomeViewModel(
     }
 
     fun saveRdpMachine(machine: RdpMachine, password: String? = null) = intent {
-        rdpMachineStore.saveMachine(machine)
-        if (!password.isNullOrBlank()) {
-            credentialVault.saveRdpPassword(machine.hostEndpointId(), machine.name, password)
-        }
+        homeConnect.saveRdpMachine(machine, password)
         refreshRdpMachines()
         reduce { state.copy(addRdpMachineSheetVisible = false) }
         postSideEffect(HomeSideEffect.ShowMessage("Saved ${machine.name}"))
     }
 
     fun wakeVncMachine(machine: VncMachine) = intent {
-        val mac = machine.wakeMacAddress?.trim().orEmpty()
-        if (mac.isEmpty()) {
-            postSideEffect(HomeSideEffect.ShowMessage("Add a wake MAC address for ${machine.name}"))
-            return@intent
-        }
-        val message = WakeOnLan.send(macAddress = mac, broadcastAddress = machine.host).fold(
-            onSuccess = { "Wake packet sent to ${machine.name}" },
-            onFailure = { error -> error.message ?: "Couldn't wake ${machine.name}" },
+        postSideEffect(
+            HomeSideEffect.ShowMessage(
+                homeConnect.wakeMessage(machine.name, machine.wakeMacAddress, machine.host),
+            ),
         )
-        postSideEffect(HomeSideEffect.ShowMessage(message))
     }
 
     fun wakeRdpMachine(machine: RdpMachine) = intent {
-        val mac = machine.wakeMacAddress?.trim().orEmpty()
-        if (mac.isEmpty()) {
-            postSideEffect(HomeSideEffect.ShowMessage("Add a wake MAC address for ${machine.name}"))
-            return@intent
-        }
-        val message = WakeOnLan.send(macAddress = mac, broadcastAddress = machine.host).fold(
-            onSuccess = { "Wake packet sent to ${machine.name}" },
-            onFailure = { error -> error.message ?: "Couldn't wake ${machine.name}" },
+        postSideEffect(
+            HomeSideEffect.ShowMessage(
+                homeConnect.wakeMessage(machine.name, machine.wakeMacAddress, machine.host),
+            ),
         )
-        postSideEffect(HomeSideEffect.ShowMessage(message))
     }
 
     fun connectToRdpMachine(machine: RdpMachine) = intent {
@@ -535,14 +475,7 @@ class HomeViewModel(
             "rdp.connect",
             mapOf("host_id" to machine.hostEndpointId(), "name" to machine.name),
         )
-        configRepository.updateConfig { config ->
-            config.copy(
-                viewer = config.viewer.copy(
-                    lastConnectedHostId = machine.hostEndpointId(),
-                    lastConnectedHostName = machine.name,
-                ),
-            )
-        }
+        homeConnect.prepareRdpConnect(machine)
         reduce {
             state.copy(
                 connectionStatus = ConnectionStatus.CONNECTING,
@@ -571,17 +504,9 @@ class HomeViewModel(
     fun connectToHost(hostId: String) = intent {
         val host = state.hosts.find { it.id == hostId }
         val displayName = host?.displayName ?: hostId
-        host?.let { hostRepository.upsertHost(it.copy(online = true)) }
         interactionLogger.setSessionContext(hostId = hostId)
         interactionLogger.action("screen.home", "host.connect", mapOf("host_id" to hostId, "host_name" to displayName))
-        configRepository.updateConfig { config ->
-            config.copy(
-                viewer = config.viewer.copy(
-                    lastConnectedHostId = hostId,
-                    lastConnectedHostName = displayName,
-                ),
-            )
-        }
+        homeConnect.prepareHostConnect(hostId, displayName, host)
         reduce {
             state.copy(
                 connectionStatus = ConnectionStatus.CONNECTING,
@@ -1027,9 +952,28 @@ private fun LuminaConfig.toHomeSettings(): HomeSettingsState {
         aiAssist = features.aiAssist,
         printing = features.printing,
         relayUrl = connectivity.relayUrl.orEmpty(),
+        relayOnboardingHint = relayOnboardingHintLine(this),
         autoReconnectSessions = app.autoReconnectSessions,
         transportPreference = app.transportPreference,
     )
+}
+
+/** Pure onboarding copy (mirrors HomeConnectCoordinator.relayOnboardingHint for config→UI mapping). */
+private fun relayOnboardingHintLine(config: LuminaConfig): String {
+    val relayUrl = config.connectivity.relayUrl?.trim().orEmpty()
+    val deviceId = config.connectivity.relayDeviceId?.trim().orEmpty()
+    val hasPassword = !config.connectivity.relayDevicePassword.isNullOrBlank() ||
+        !config.viewer.relayConnectPassword.isNullOrBlank()
+    return when {
+        relayUrl.isEmpty() ->
+            "Set a relay URL (or LUMINA_DEFAULT_RELAY_URL) to connect over the internet."
+        deviceId.isEmpty() ->
+            "Start sharing this device to get a 9-digit ID and password for remote viewers."
+        hasPassword ->
+            "Relay ready — share ID $deviceId and password, or generate a one-time support code."
+        else ->
+            "Relay registered as $deviceId — share your device ID and password from host mode."
+    }
 }
 
 fun connectivityPathLabel(path: ConnectivityPath): String = when (path) {
