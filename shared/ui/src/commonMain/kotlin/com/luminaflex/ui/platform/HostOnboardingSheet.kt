@@ -144,10 +144,10 @@ fun HostOnboardingSheet(
                     }
                 }
                 HostOnboardingStep.Welcome -> {
-                    Text("Share this screen", style = MaterialTheme.typography.headlineSmall)
+                    Text("Share this computer", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        text = "Lumina lets others connect to ${hostOnboardingDeviceLabel()}. " +
-                            "We'll set up relay access and a trust certificate.",
+                        text = "In a minute you'll be ready for others to connect to ${hostOnboardingDeviceLabel()}. " +
+                            "We'll set up remote access, a trust certificate, and optional PIN protection.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -184,14 +184,14 @@ fun HostOnboardingSheet(
                     onOpenSettings = onOpenRemoteControlSettings,
                 )
                 HostOnboardingStep.Ready -> {
-                    Text("You're ready", style = MaterialTheme.typography.headlineSmall)
+                    Text("You're all set", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        text = "Start sharing when you're ready. Others can find this device on your network" +
+                        text = "Start sharing when you're ready. Viewers can find this device on your network" +
                             if (!relayUrl.isNullOrBlank() && !relayDeviceId.isNullOrBlank()) {
-                                " or connect with your 9-digit ID."
+                                " or connect with your 9-digit ID and password."
                             } else {
                                 "."
-                            },
+                            } + " You can stop sharing anytime from the home screen.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

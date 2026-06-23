@@ -204,8 +204,20 @@ function resolveWsUrl() {
 
 function setStatus(text, tone = "muted") {
   els.statusLabel.textContent = text;
-  els.statusLabel.style.color =
-    tone === "ok" ? "var(--success)" : tone === "error" ? "var(--danger)" : "";
+  const dataTone =
+    tone === "ok" || tone === "success"
+      ? "success"
+      : tone === "error"
+        ? "error"
+        : tone === "connecting"
+          ? "connecting"
+          : "";
+  if (dataTone) {
+    els.statusLabel.dataset.tone = dataTone;
+  } else {
+    delete els.statusLabel.dataset.tone;
+  }
+  els.statusLabel.style.color = "";
 }
 
 function showSession(visible) {

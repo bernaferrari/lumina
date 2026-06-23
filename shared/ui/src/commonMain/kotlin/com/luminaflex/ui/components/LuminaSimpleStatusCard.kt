@@ -37,9 +37,9 @@ fun LuminaSimpleStatusCard(
                     )
                     Text(
                         text = if (tailscaleActive) {
-                            "Private network is on — connect from anywhere."
+                            "Private network is on — connect from anywhere securely."
                         } else {
-                            "Turn on Tailscale to reach your devices when traveling."
+                            "Turn on Tailscale (or use a relay code) to reach devices when traveling."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

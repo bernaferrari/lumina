@@ -1,11 +1,17 @@
 package com.luminaflex.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -13,8 +19,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.luminaflex.ui.theme.LuminaExpressiveMotion
 
 @Composable
 fun LuminaErrorCard(
@@ -22,29 +34,61 @@ fun LuminaErrorCard(
     onRetry: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    title: String = "Couldn't find devices",
 ) {
-    LuminaExpressiveSurface(modifier = modifier) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                text = "Couldn't find devices",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(onClick = onDismiss) {
-                    Text("Dismiss")
+    val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
+    val spatialSpec = LuminaExpressiveMotion.defaultSpatialSpec<Float>()
+    AnimatedVisibility(
+        visible = true,
+        enter = fadeIn(effectsSpec) + scaleIn(initialScale = 0.96f, animationSpec = spatialSpec),
+        exit = fadeOut(effectsSpec),
+        modifier = modifier,
+    ) {
+        LuminaExpressiveSurface(
+            modifier = Modifier.semantics {
+                contentDescription = "$title. $message"
+                liveRegion = LiveRegionMode.Assertive
+            },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
-                Button(onClick = onRetry) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null)
-                    Text("Try again", modifier = Modifier.padding(start = 6.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Make sure Lumina is open on the other computer and you're on the same Wi‑Fi — or use a 9-digit code.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Dismiss")
+                    }
+                    Button(onClick = onRetry) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null)
+                        Text("Try again", modifier = Modifier.padding(start = 6.dp))
+                    }
                 }
             }
         }
