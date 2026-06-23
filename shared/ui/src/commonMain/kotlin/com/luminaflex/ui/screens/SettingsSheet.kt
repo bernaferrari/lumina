@@ -348,6 +348,14 @@ private fun SettingsBody(
             placeholder = "https://relay.example.com",
             onValueChange = onRelayUrlChanged,
         )
+        if (settings.relayOnboardingHint.isNotBlank()) {
+            Text(
+                text = settings.relayOnboardingHint,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+            )
+        }
         SettingsToggle(
             title = "Reconnect after a drop",
             description = "Try once to resume if the connection blips during a session.",
