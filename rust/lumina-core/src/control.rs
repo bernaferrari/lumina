@@ -23,7 +23,18 @@ pub const MSG_DIR_LIST: u8 = 16;
 pub const MSG_FILE_DOWNLOAD_REQUEST: u8 = 17;
 pub const MSG_HANDSHAKE: u8 = 18;
 pub const MSG_CHAT: u8 = 20;
-
+/// Whiteboard/annotation strokes drawn on the viewer overlay. The payload is a
+/// JSON array of [`WhiteboardPath`] objects; the host logs it and relays it to
+/// other viewers so annotations stay in sync across participants.
+pub const MSG_WHITEBOARD: u8 = 21;
+/// Switch sides (reverse control): a signal with no payload. The side that
+/// receives it toggles its input-direction flag — the viewer begins accepting
+/// remote input and the host stops injecting it locally.
+pub const MSG_SWITCH_SIDES: u8 = 22;
+/// Reverse scroll direction: when the payload's `reversed` is true the host
+/// negates vertical scroll delta before injecting. Used for "natural scroll"
+/// parity on the remote display regardless of the viewer's local setting.
+pub const MSG_SET_SCROLL_DIR: u8 = 23;
 pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
 
 /// Upper bound for a single control payload before allocation (OOM hardening).
@@ -138,6 +149,12 @@ pub struct CurtainPayload {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ScrollDirectionPayload {
+    /// When true the host flips (negates) vertical scroll delta on injection.
+    pub reversed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StreamConfigPayload {
     pub max_width: u32,
     pub max_height: u32,
@@ -160,6 +177,19 @@ pub struct ChatMessagePayload {
     pub text: String,
     pub timestamp_us: u64,
     pub from_host: bool,
+}
+/// A single annotation stroke drawn on the whiteboard overlay.
+///
+/// `points` are normalized viewer coordinates in `[0.0, 1.0]` so a stroke
+/// renders correctly at any viewport size; `color` is packed ARGB (`0xAARRGGBB`);
+/// `width` is the stroke thickness; `clear` marks a command to erase the whole
+/// canvas rather than draw a new stroke.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct WhiteboardPath {
+    pub points: Vec<(f32, f32)>,
+    pub color: u32,
+    pub width: f32,
+    pub clear: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,6 +335,15 @@ impl ControlMessage {
         }
     }
 
+    pub fn set_scroll_dir(reversed: bool) -> Self {
+        let payload =
+            serde_json::to_vec(&ScrollDirectionPayload { reversed }).unwrap_or_default();
+        Self {
+            kind: MSG_SET_SCROLL_DIR,
+            payload,
+        }
+    }
+
     pub fn chat(text: impl Into<String>, from_host: bool) -> Self {
         let timestamp_us = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -318,6 +357,24 @@ impl ControlMessage {
                 from_host,
             })
             .unwrap_or_default(),
+        }
+    }
+    /// Build a whiteboard/annotation message carrying one or more strokes.
+    /// The payload is the JSON serialization of `paths`; the host relays it
+    /// verbatim to other viewers so annotations stay in sync.
+    pub fn whiteboard(paths: &[WhiteboardPath]) -> Self {
+        Self {
+            kind: MSG_WHITEBOARD,
+            payload: serde_json::to_vec(paths).unwrap_or_default(),
+        }
+    }
+
+    /// Build a switch-sides (reverse-control) signal — an empty payload whose
+    /// receipt toggles the input direction on both peers.
+    pub fn switch_sides() -> Self {
+        Self {
+            kind: MSG_SWITCH_SIDES,
+            payload: Vec::new(),
         }
     }
 
@@ -433,7 +490,17 @@ impl ControlMessage {
         Ok(payload.enabled)
     }
 
+    pub fn parse_scroll_dir(&self) -> Result<bool> {
+        let payload: ScrollDirectionPayload = serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        Ok(payload.reversed)
+    }
+
     pub fn parse_chat(&self) -> Result<ChatMessagePayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+    pub fn parse_whiteboard(&self) -> Result<Vec<WhiteboardPath>> {
         serde_json::from_slice(&self.payload)
             .map_err(|error| LuminaError::Transport(error.to_string()))
     }
@@ -547,5 +614,46 @@ mod tests {
         assert_eq!(parsed.text, "hello from viewer");
         assert!(!parsed.from_host);
         assert!(parsed.timestamp_us > 0);
+    }
+    #[test]
+    fn round_trips_whiteboard() {
+        let paths = vec![WhiteboardPath {
+            points: vec![(0.1, 0.2), (0.3, 0.4)],
+            color: 0xFFFF0000,
+            width: 3.0,
+            clear: false,
+        }];
+        let original = ControlMessage::whiteboard(&paths);
+        let encoded = original.encode();
+        let decoded = ControlMessage::decode(&encoded).expect("decode");
+        assert_eq!(decoded.kind, MSG_WHITEBOARD);
+        let parsed = decoded.parse_whiteboard().expect("whiteboard");
+        assert_eq!(parsed.len(), 1);
+        assert!((parsed[0].points[0].0 - 0.1).abs() < 1e-6);
+        assert!((parsed[0].points[0].1 - 0.2).abs() < 1e-6);
+        assert_eq!(parsed[0].color, 0xFFFF0000);
+        assert!((parsed[0].width - 3.0).abs() < 1e-6);
+        assert!(!parsed[0].clear);
+    }
+
+    #[test]
+    fn round_trips_switch_sides() {
+        let original = ControlMessage::switch_sides();
+        assert_eq!(original.kind, MSG_SWITCH_SIDES);
+        assert!(original.payload.is_empty());
+        let decoded = ControlMessage::decode(&original.encode()).expect("decode");
+        assert_eq!(decoded.kind, MSG_SWITCH_SIDES);
+        assert!(decoded.payload.is_empty());
+    }
+
+    #[test]
+    fn round_trips_scroll_dir() {
+        for reversed in [false, true] {
+            let original = ControlMessage::set_scroll_dir(reversed);
+            assert_eq!(original.kind, MSG_SET_SCROLL_DIR);
+            let decoded = ControlMessage::decode(&original.encode()).expect("decode");
+            assert_eq!(decoded.kind, MSG_SET_SCROLL_DIR);
+            assert_eq!(decoded.parse_scroll_dir().expect("scroll dir"), reversed);
+        }
     }
 }

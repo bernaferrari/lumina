@@ -6,6 +6,7 @@ import com.luminaflex.engine.protocol.RemoteDirectoryListing
 import com.luminaflex.engine.protocol.RemoteDirShortcut
 import com.luminaflex.engine.protocol.RemoteFileEntry
 import uniffi.lumina_ffi.AudioCallback
+import uniffi.lumina_ffi.ChatCallback
 import uniffi.lumina_ffi.ClipboardCallback
 import uniffi.lumina_ffi.CollabCallback
 import uniffi.lumina_ffi.FileTransferCallback
@@ -54,6 +55,7 @@ internal object UniffiBridgeCore {
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+        chatCallback: (String, Boolean, Long) -> Unit = { _, _, _ -> },
     ) {
         uniffi.lumina_ffi.startControlPump(
             object : ClipboardCallback {
@@ -108,6 +110,11 @@ internal object UniffiBridgeCore {
                     )
                 }
             },
+            object : ChatCallback {
+                override fun onChat(text: String, fromHost: Boolean, timestampUs: ULong) {
+                    chatCallback(text, fromHost, timestampUs.toLong())
+                }
+            },
         )
     }
 
@@ -151,6 +158,9 @@ internal object UniffiBridgeCore {
         ffiJvmCall {
             uniffi.lumina_ffi.sendCollabCursor(participantId, name, x, y, active)
         }
+    fun sendWhiteboard(pathsJson: String) = ffiJvmCall {
+        uniffi.lumina_ffi.sendWhiteboard(pathsJson)
+    }
 
     fun setIncomingDirectory(path: String) {
         uniffi.lumina_ffi.setIncomingDirectory(path)
@@ -627,6 +637,7 @@ internal object UniffiBridgeCore {
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+        chatCallback: (String, Boolean, Long) -> Unit = { _, _, _ -> },
     ) {
         uniffi.lumina_ffi.webrtcStartControlPump(
             object : ClipboardCallback {
@@ -679,6 +690,11 @@ internal object UniffiBridgeCore {
                         channels.toInt(),
                         samples,
                     )
+                }
+            },
+            object : ChatCallback {
+                override fun onChat(text: String, fromHost: Boolean, timestampUs: ULong) {
+                    chatCallback(text, fromHost, timestampUs.toLong())
                 }
             },
         )

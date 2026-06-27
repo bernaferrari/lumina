@@ -27,6 +27,9 @@ pub(crate) struct AppState {
     pub(crate) support_codes: Arc<Mutex<HashMap<String, SupportCodeEntry>>>,
     /// session_id -> agreed transport (MOQ, WEBRTC, QUIC)
     pub(crate) session_transports: Arc<Mutex<HashMap<String, String>>>,
+    /// Append-only session history log (newest pushed at the end), bounded by
+    /// [`MAX_SESSION_HISTORY`]. Populated on every successful session connect.
+    pub(crate) session_history: Arc<Mutex<Vec<SessionLogEntry>>>,
     /// Debounce flag: set by `persist_devices`, flushed by the background persist loop.
     pub(crate) devices_dirty: Arc<AtomicBool>,
 }
@@ -180,6 +183,53 @@ pub(crate) struct CreateSessionRequest {
     pub(crate) host_id: String,
 }
 
+/// One row in the append-only session-history log, written on every successful
+/// session connect. The viewer IP is stored only as a SHA-256 hash for privacy.
+#[derive(Clone, Serialize)]
+pub(crate) struct SessionLogEntry {
+    /// When the session started (epoch seconds).
+    #[serde(rename = "timestamp")]
+    pub(crate) timestamp: f64,
+    #[serde(rename = "deviceId")]
+    pub(crate) device_id: String,
+    /// SHA-256 of the viewer IP (base64url), never the raw address.
+    #[serde(rename = "viewerIpHash")]
+    pub(crate) viewer_ip_hash: String,
+    #[serde(rename = "sessionId")]
+    pub(crate) session_id: String,
+    /// Negotiated transport (MOQ, WEBRTC, QUIC).
+    pub(crate) transport: String,
+    #[serde(rename = "startedAt")]
+    pub(crate) started_at: f64,
+    /// When the session ended, finalized by the eviction loop. `None` while live.
+    #[serde(rename = "endedAt", skip_serializing_if = "Option::is_none")]
+    pub(crate) ended_at: Option<f64>,
+}
+
+/// REST automation API: create a session for an owned device (bearer-token auth).
+#[derive(Deserialize)]
+pub(crate) struct ApiCreateSessionRequest {
+    #[serde(alias = "deviceId")]
+    pub(crate) device_id: String,
+    /// Owner bearer token (proves ownership; acts as the API key).
+    pub(crate) token: String,
+    #[serde(default, rename = "transport")]
+    pub(crate) transport: Option<String>,
+}
+
+/// REST automation API: optional `?limit=` query for the history endpoint.
+#[derive(Deserialize)]
+pub(crate) struct HistoryQuery {
+    #[serde(default)]
+    pub(crate) limit: Option<usize>,
+    #[serde(default, alias = "deviceId")]
+    pub(crate) device_id: Option<String>,
+    #[serde(default, alias = "sessionId")]
+    pub(crate) session_id: Option<String>,
+    #[serde(default)]
+    pub(crate) token: Option<String>,
+}
+
 pub(crate) const ONLINE_TIMEOUT_SEC: f64 = 90.0;
 pub(crate) const RATE_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
 pub(crate) const RATE_MAX_DEFAULT: usize = 60;
@@ -187,5 +237,8 @@ pub(crate) const RATE_MAX_CONNECT: usize = 8;
 pub(crate) const SUPPORT_CODE_TTL_SEC: f64 = 3600.0;
 /// Max ICE candidates buffered per WebRTC room (memory bound).
 pub(crate) const MAX_ICE_CANDIDATES: usize = 64;
-/// WebRTC signaling rooms are evicted after this many seconds of inactivity.
 pub(crate) const WEBRTC_SIGNAL_TTL_SEC: f64 = 600.0;
+/// Cap on retained session-history rows (newest kept; oldest dropped on insert).
+pub(crate) const MAX_SESSION_HISTORY: usize = 1000;
+/// Default + hard cap on rows returned by `GET /v1/sessions/history`.
+pub(crate) const SESSION_HISTORY_DEFAULT_LIMIT: usize = 50;

@@ -22,9 +22,9 @@ use crate::auth::{
 };
 use crate::state::*;
 use crate::util::{
-    client_ip, constant_time_eq, device_online, ice_servers, now_epoch, persist_devices,
-    rate_limited, relay_endpoint, resolve_authed_device, split_ice_urls, touch_session,
-    validate_session_token,
+    client_ip, constant_time_eq, device_online, hash_viewer_ip, ice_servers, now_epoch,
+    persist_devices, rate_limited, relay_endpoint, resolve_authed_device, split_ice_urls,
+    touch_session, validate_session_token,
 };
 
 pub(crate) fn build_router(state: AppState, serve_web: bool) -> Router {
@@ -41,9 +41,14 @@ pub(crate) fn build_router(state: AppState, serve_web: bool) -> Router {
         .route("/v1/devices", get(list_devices))
         .route("/v1/devices/pending", get(pending_session))
         .route("/v1/sessions", post(create_session))
+        .route("/v1/sessions/history", get(session_history))
         .route("/v1/sessions/{id}", get(get_session))
         .route("/v1/webrtc/signal", get(webrtc_signal_get).post(webrtc_signal_post))
         .route("/v1/auth/magic-link/request", post(magic_link_request))
+        // Automation REST API (AnyDesk parity) — all auth-gated.
+        .route("/v1/api/devices", get(api_list_devices))
+        .route("/v1/api/sessions/create", post(api_create_session))
+        .route("/v1/api/sessions/{id}/status", get(api_session_status))
         .layer(cors_layer())
         .with_state(state.clone());
     if serve_web {
@@ -129,6 +134,33 @@ fn create_new_device(
         },
     );
     (id, Some(password))
+}
+
+/// Append a session-history row. Bounded: when the log exceeds
+/// [`MAX_SESSION_HISTORY`] the oldest entries are dropped.
+fn record_session_log(
+    state: &AppState,
+    device_id: &str,
+    session_id: &str,
+    transport: &str,
+    viewer_ip: &str,
+) {
+    let started_at = now_epoch();
+    let entry = SessionLogEntry {
+        timestamp: started_at,
+        device_id: device_id.to_string(),
+        viewer_ip_hash: hash_viewer_ip(viewer_ip),
+        session_id: session_id.to_string(),
+        transport: transport.to_string(),
+        started_at,
+        ended_at: None,
+    };
+    let mut history = state.session_history.lock();
+    history.push(entry);
+    let overflow = history.len().saturating_sub(MAX_SESSION_HISTORY);
+    if overflow > 0 {
+        history.drain(0..overflow);
+    }
 }
 
 async fn relay_bootstrap(
@@ -244,6 +276,7 @@ async fn connect_support_code(
         .lock()
         .insert(session_id.clone(), "WEBRTC".into());
     touch_session(&state, &session_id);
+    record_session_log(&state, &device.id, &session_id, "WEBRTC", &client_ip(&headers, peer.0));
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     (
         StatusCode::OK,
@@ -433,6 +466,13 @@ async fn connect_device(
     state.sessions.lock().insert(session_id.clone(), device.id.clone());
     state.session_tokens.lock().insert(session_id.clone(), token.clone());
     touch_session(&state, &session_id);
+    record_session_log(
+        &state,
+        &device.id,
+        &session_id,
+        &agreed,
+        &client_ip(&headers, peer.0),
+    );
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     (
         StatusCode::OK,
@@ -576,6 +616,212 @@ async fn get_session(
     }
 }
 
+/// `GET /v1/sessions/history` — recent session-connect log entries (auth-gated,
+/// like `list_devices`). Each row carries a SHA-256 viewer-IP hash, never the
+/// raw address, and a live `durationSec` for sessions still in progress.
+async fn session_history(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
+    Query(query): Query<HistoryQuery>,
+) -> impl IntoResponse {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
+    }
+    if resolve_authed_device(
+        &state,
+        query.device_id.as_deref(),
+        query.session_id.as_deref(),
+        query.token.as_deref(),
+    )
+    .is_none()
+    {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "authentication required" }))).into_response();
+    }
+    let now = now_epoch();
+    let limit = query
+        .limit
+        .unwrap_or(SESSION_HISTORY_DEFAULT_LIMIT)
+        .min(SESSION_HISTORY_DEFAULT_LIMIT);
+    let sessions: Vec<Value> = state
+        .session_history
+        .lock()
+        .iter()
+        .rev()
+        .take(limit)
+        .map(|entry| {
+            let ended = entry.ended_at.unwrap_or(now);
+            json!({
+                "timestamp": entry.timestamp,
+                "deviceId": entry.device_id,
+                "viewerIpHash": entry.viewer_ip_hash,
+                "sessionId": entry.session_id,
+                "transport": entry.transport,
+                "startedAt": entry.started_at,
+                "endedAt": entry.ended_at,
+                "durationSec": (ended - entry.started_at).max(0.0),
+                "active": entry.ended_at.is_none(),
+            })
+        })
+        .collect();
+    Json(json!({ "sessions": sessions, "count": sessions.len() })).into_response()
+}
+
+/// `GET /v1/api/devices` — automation endpoint listing every registered device
+/// (with live online status). Auth-gated by a device or session token.
+async fn api_list_devices(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
+    Query(query): Query<AuthQuery>,
+) -> impl IntoResponse {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
+    }
+    if resolve_authed_device(
+        &state,
+        query.device_id.as_deref(),
+        query.session_id.as_deref(),
+        query.token.as_deref(),
+    )
+    .is_none()
+    {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "authentication required" }))).into_response();
+    }
+    let devices = state.devices.lock();
+    let items: Vec<DeviceListItem> = devices
+        .values()
+        .map(|device| DeviceListItem {
+            id: device.id.clone(),
+            name: device.name.clone(),
+            platform: device.platform.clone(),
+            online: device_online(device.last_seen),
+            last_seen: device.last_seen,
+            pinned: device.pinned,
+        })
+        .collect();
+    let count = items.len();
+    Json(json!({ "devices": items, "count": count })).into_response()
+}
+
+/// `POST /v1/api/sessions/create` — automation endpoint that opens a session
+/// for an owned device using its bearer token (the API key) instead of a
+/// password. Returns `sessionId` + `token`, exactly like `connect_device`.
+async fn api_create_session(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
+    Json(body): Json<ApiCreateSessionRequest>,
+) -> impl IntoResponse {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_CONNECT) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
+    }
+    let device = {
+        let devices = state.devices.lock();
+        devices.get(&body.device_id).cloned()
+    };
+    let Some(device) = device else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device credentials" }))).into_response();
+    };
+    if device.token.is_empty()
+        || !constant_time_eq(device.token.as_bytes(), body.token.as_bytes())
+    {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device credentials" }))).into_response();
+    }
+    if !device_online(device.last_seen) {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "device offline" }))).into_response();
+    }
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let token = uuid::Uuid::new_v4().to_string();
+    let agreed = body
+        .transport
+        .clone()
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "WEBRTC".into());
+    state
+        .session_transports
+        .lock()
+        .insert(session_id.clone(), agreed.clone());
+    state.sessions.lock().insert(session_id.clone(), device.id.clone());
+    state.session_tokens.lock().insert(session_id.clone(), token.clone());
+    touch_session(&state, &session_id);
+    record_session_log(&state, &device.id, &session_id, &agreed, &client_ip(&headers, peer.0));
+    let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "sessionId": session_id,
+            "token": token,
+            "deviceId": device.id,
+            "relayEndpoint": relay_endpoint,
+            "iceServers": ice_servers(),
+            "agreedTransport": agreed,
+        })),
+    )
+        .into_response()
+}
+
+/// `GET /v1/api/sessions/{id}/status` — live status of a session (active/ended,
+/// transport, startedAt, durationSec). Auth-gated; 404 when the session is
+/// unknown to both the live registry and the history log.
+async fn api_session_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
+    Path(id): Path<String>,
+    Query(query): Query<AuthQuery>,
+) -> impl IntoResponse {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
+    }
+    if resolve_authed_device(
+        &state,
+        query.device_id.as_deref(),
+        query.session_id.as_deref(),
+        query.token.as_deref(),
+    )
+    .is_none()
+    {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "authentication required" }))).into_response();
+    }
+    let now = now_epoch();
+    let live = state.session_tokens.lock().contains_key(&id);
+    let entry = state
+        .session_history
+        .lock()
+        .iter()
+        .rev()
+        .find(|entry| entry.session_id == id)
+        .cloned();
+    if !live && entry.is_none() {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "session not found" }))).into_response();
+    }
+    let (started_at, ended_at, device_id, transport) = match entry {
+        Some(entry) => (
+            entry.started_at,
+            entry.ended_at,
+            entry.device_id,
+            entry.transport,
+        ),
+        None => (now, None, String::new(), "WEBRTC".into()),
+    };
+    let ended = ended_at.unwrap_or(now);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "sessionId": id,
+            "deviceId": device_id,
+            "transport": transport,
+            "status": if live { "active" } else { "ended" },
+            "active": live,
+            "startedAt": started_at,
+            "endedAt": ended_at,
+            "durationSec": (ended - started_at).max(0.0),
+        })),
+    )
+        .into_response()
+}
+
 async fn webrtc_signal_get(
     State(state): State<AppState>,
     Query(query): Query<WebRtcSignalQuery>,
@@ -657,6 +903,7 @@ pub(crate) fn test_state() -> AppState {
         public_scheme: "http".into(),
         support_codes: Arc::new(Mutex::new(HashMap::new())),
         session_transports: Arc::new(Mutex::new(HashMap::new())),
+        session_history: Arc::new(Mutex::new(Vec::new())),
         devices_dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     }
 }

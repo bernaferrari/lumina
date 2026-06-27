@@ -1,5 +1,8 @@
 package com.luminaflex.ui.viewmodel.session
 
+import com.luminaflex.domain.security.SessionPermissions
+import com.luminaflex.domain.security.allowsClipboard
+import com.luminaflex.domain.security.allowsFileTransfer
 import com.luminaflex.engine.protocol.FileTransferHandle
 import com.luminaflex.engine.protocol.FileTransferRequest
 import com.luminaflex.engine.protocol.ProtocolEngine
@@ -12,11 +15,25 @@ import com.luminaflex.ui.platform.stageClipboardImageForTransfer
 import org.koin.core.annotation.Factory
 
 /**
- * Remote finder + file/clipboard transfer engine operations (no Orbit/UI).
+ * Remote finder + file/clipboard transfer engine operations (no Orbit/UI). Each
+ * operation consults the viewer-side [SessionPermissions] profile before
+ * dispatching, so a watch-only / restricted viewer never starts a transfer.
  */
 @Factory
 class SessionRemoteIo {
-    suspend fun listDirectory(engine: ProtocolEngine?, path: String): Result<RemoteDirectoryListing> {
+    suspend fun listDirectory(
+        engine: ProtocolEngine?,
+        path: String,
+        permissions: SessionPermissions,
+    ): Result<RemoteDirectoryListing> {
+        if (!permissions.allowsFileTransfer()) {
+            return Result.success(
+                RemoteDirectoryListing(
+                    currentPath = path,
+                    error = "File transfer is disabled",
+                ),
+            )
+        }
         val protocolEngine = engine
             ?: return Result.success(
                 RemoteDirectoryListing(
@@ -27,8 +44,12 @@ class SessionRemoteIo {
         return protocolEngine.listRemoteDirectory(path)
     }
 
-    suspend fun downloadFile(engine: ProtocolEngine?, entry: RemoteFileEntry): Result<FileTransferHandle>? {
-        if (entry.isDirectory) return null
+    suspend fun downloadFile(
+        engine: ProtocolEngine?,
+        entry: RemoteFileEntry,
+        permissions: SessionPermissions,
+    ): Result<FileTransferHandle>? {
+        if (entry.isDirectory || !permissions.allowsFileTransfer()) return null
         return engine?.downloadRemoteFile(entry.path)
     }
 
@@ -36,8 +57,9 @@ class SessionRemoteIo {
         engine: ProtocolEngine?,
         localPath: String,
         remoteDir: String?,
+        permissions: SessionPermissions,
     ): Result<FileTransferHandle>? {
-        if (localPath.isBlank()) return null
+        if (localPath.isBlank() || !permissions.allowsFileTransfer()) return null
         return if (remoteDir != null) {
             engine?.uploadFileToRemote(localPath, remoteDir)
         } else {
@@ -47,8 +69,12 @@ class SessionRemoteIo {
         }
     }
 
-    suspend fun uploadFile(engine: ProtocolEngine?, path: String): Result<FileTransferHandle>? {
-        if (path.isBlank()) return null
+    suspend fun uploadFile(
+        engine: ProtocolEngine?,
+        path: String,
+        permissions: SessionPermissions,
+    ): Result<FileTransferHandle>? {
+        if (path.isBlank() || !permissions.allowsFileTransfer()) return null
         return engine?.requestFileTransfer(
             FileTransferRequest(path = path, direction = TransferDirection.UPLOAD),
         )
@@ -57,7 +83,11 @@ class SessionRemoteIo {
     fun fileNameOf(path: String): String =
         path.substringAfterLast('/').substringAfterLast('\\')
 
-    suspend fun sendClipboardToHost(engine: ProtocolEngine?): ClipboardSendOutcome {
+    suspend fun sendClipboardToHost(
+        engine: ProtocolEngine?,
+        permissions: SessionPermissions,
+    ): ClipboardSendOutcome {
+        if (!permissions.allowsClipboard()) return ClipboardSendOutcome.Empty
         return when (val content = readClipboardContent()) {
             is ClipboardContent.Text -> {
                 val text = content.value

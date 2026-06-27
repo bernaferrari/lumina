@@ -9,7 +9,7 @@ use lumina_core::control::{
     AudioFramePayload, ControlMessage, DisplayInfo, MSG_AUDIO_FRAME, MSG_COLLAB_CURSOR,
     MSG_COLLAB_PARTICIPANT, MSG_CLIPBOARD, MSG_CURTAIN, MSG_DISPLAY_LIST, MSG_FILE_ACK,
     MSG_FILE_CHUNK, MSG_FILE_START, MSG_INPUT, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY,
-    MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO,
+    MSG_STREAM_CONFIG, MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
 };
 use lumina_core::file_transfer::{
     finish_transfer, register_incoming_transfer, write_incoming_chunk,
@@ -69,6 +69,9 @@ struct HostEngineState {
     stream_max_fps: AtomicU32,
     /// Expected E2EE credential (device password / access code).
     host_credential: Option<Vec<u8>>,
+    /// Switch-sides flag: when true the host stops injecting incoming input
+    /// locally (reverse control — the host is now the controller, not controlled).
+    switched_sides: AtomicBool,
 }
 
 impl Default for HostEngineState {
@@ -83,6 +86,7 @@ impl Default for HostEngineState {
             stream_bitrate_kbps: AtomicU32::new(12_000),
             stream_max_fps: AtomicU32::new(60),
             host_credential: None,
+            switched_sides: AtomicBool::new(false),
         }
     }
 }
@@ -137,6 +141,26 @@ pub(crate) fn host_apply_curtain(enabled: bool) {
         "host privacy curtain {}",
         if enabled { "enabled" } else { "disabled" }
     );
+}
+
+/// Toggle the host's reverse-control flag and report the new state. When
+/// active the host stops injecting incoming input locally (it becomes the
+/// controller rather than the controlled).
+pub(crate) fn host_apply_switch_sides() -> bool {
+    let enabled = {
+        let host = HOST.lock();
+        let next = !host.switched_sides.load(Ordering::SeqCst);
+        host.switched_sides.store(next, Ordering::SeqCst);
+        next
+    };
+    tracing::info!("host switch-sides: input reversed ({})", if enabled { "active" } else { "inactive" });
+    enabled
+}
+
+/// Whether reverse control is active on the host.
+#[uniffi::export]
+pub fn host_switched_sides() -> bool {
+    HOST.lock().switched_sides.load(Ordering::SeqCst)
 }
 
 pub(crate) fn host_apply_stream_config(
@@ -209,8 +233,16 @@ async fn run_host_control_loop(
                 Err(error) => tracing::warn!("invalid stream config on mobile host: {error}"),
             },
             MSG_INPUT => match message.parse_input_json() {
-                Ok(json) => host_forward_input(json),
+                Ok(json) => {
+                    // Reverse control active: stop injecting input locally.
+                    if !HOST.lock().switched_sides.load(Ordering::SeqCst) {
+                        host_forward_input(json);
+                    }
+                }
                 Err(error) => tracing::warn!("invalid input on mobile host: {error}"),
+            },
+            MSG_SWITCH_SIDES => {
+                host_apply_switch_sides();
             },
             MSG_COLLAB_CURSOR => match message.parse_collab_cursor() {
                 Ok(cursor) => {

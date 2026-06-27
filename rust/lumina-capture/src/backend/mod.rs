@@ -10,6 +10,9 @@ mod linux;
 #[cfg(not(target_os = "android"))]
 mod scrap;
 
+#[cfg(feature = "camera")]
+pub mod camera;
+
 #[cfg(target_os = "android")]
 use lumina_core::error::LuminaError;
 use lumina_core::error::Result;
@@ -20,6 +23,9 @@ use crate::pipeline::CaptureConfig;
 pub trait CaptureBackend {
     fn capture_frame(&mut self) -> Result<CapturedFrame>;
 }
+
+#[cfg(feature = "camera")]
+pub use camera::{CameraBackend, CameraConfig};
 
 pub fn create(config: &CaptureConfig) -> Result<Box<dyn CaptureBackend>> {
     #[cfg(target_os = "android")]

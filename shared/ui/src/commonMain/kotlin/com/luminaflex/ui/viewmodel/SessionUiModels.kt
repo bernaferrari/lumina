@@ -6,6 +6,7 @@ import com.luminaflex.domain.model.VncAuthMode
 import com.luminaflex.domain.model.RemoteDisplay
 import com.luminaflex.domain.model.RemotePointerMode
 import com.luminaflex.domain.model.StreamMetrics
+import com.luminaflex.domain.security.SessionPermissions
 import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.engine.protocol.CollaboratorCursor
 import com.luminaflex.engine.protocol.FileTransferProgress
@@ -53,6 +54,10 @@ data class SessionUiState(
     val trackpadCursorY: Float = 0.5f,
     /** When true, the stream is view-only — no mouse, tap, or keyboard input is sent to the host. */
     val watchOnlyMode: Boolean = false,
+    /** Viewer-side permission profile enforced before dispatching input/files/clipboard. */
+    val permissions: SessionPermissions = SessionPermissions(),
+    /** When true, a transparent drawing overlay covers the stream for annotations. */
+    val annotationMode: Boolean = false,
     /** Bilinear filtering when scaling the stream to the viewer window. */
     val smoothScaling: Boolean = true,
     /** Pinch-zoom scale for tablet viewport (1 = fit). */

@@ -54,6 +54,10 @@ pub(crate) struct EngineState {
     /// Guards a single RTT poller thread across reconnects (fixes the per-connect
     /// thread leak). The poller exits when `connected` becomes false.
     pub(crate) rtt_poller_alive: Arc<AtomicBool>,
+    /// Switch-sides flag: when true the viewer accepts remote input (reverse
+    /// control) instead of originating it. Toggled on send and on receipt of
+    /// [`lumina_core::control::MSG_SWITCH_SIDES`].
+    pub(crate) switched_sides: bool,
 }
 
 impl Default for EngineState {
@@ -87,6 +91,7 @@ impl Default for EngineState {
             decryptor: None,
             viewer_credential: None,
             rtt_poller_alive: Arc::new(AtomicBool::new(false)),
+            switched_sides: false,
         }
     }
 }

@@ -198,7 +198,7 @@ pub fn webrtc_connect_host(
 async fn run_webrtc_host_control_loop(connection: Arc<WebRtcConnection>) {
     use lumina_core::control::{
         MSG_CLIPBOARD, MSG_CURTAIN, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START, MSG_INPUT,
-        MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY, MSG_STREAM_CONFIG,
+        MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY, MSG_STREAM_CONFIG, MSG_SWITCH_SIDES,
     };
     use lumina_core::file_transfer::{
         finish_transfer, register_incoming_transfer, write_incoming_chunk,
@@ -242,8 +242,14 @@ async fn run_webrtc_host_control_loop(connection: Arc<WebRtcConnection>) {
             }
             MSG_INPUT => {
                 if let Ok(json) = message.parse_input_json() {
-                    crate::host::host_forward_input(json);
+                    // Reverse control active: stop injecting input locally.
+                    if !crate::host::host_switched_sides() {
+                        crate::host::host_forward_input(json);
+                    }
                 }
+            }
+            MSG_SWITCH_SIDES => {
+                crate::host::host_apply_switch_sides();
             }
             MSG_SELECT_DISPLAY => {
                 if let Ok(index) = message.parse_select_display_index() {

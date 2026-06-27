@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::http::HeaderMap;
+use base64::Engine;
 use serde_json::{json, Value};
 
 use crate::state::{AppState, DeviceRecord, ONLINE_TIMEOUT_SEC, RATE_WINDOW, WEBRTC_SIGNAL_TTL_SEC};
@@ -100,6 +101,13 @@ pub(crate) fn client_ip(headers: &HeaderMap, addr: Option<SocketAddr>) -> String
     peer_ip
         .map(|ip| ip.to_string())
         .unwrap_or_else(|| "127.0.0.1".into())
+}
+
+/// SHA-256 of the viewer IP, base64url-encoded. Used for session-history
+/// attribution without storing a raw (re-identifiable) client address.
+pub(crate) fn hash_viewer_ip(ip: &str) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, ip.as_bytes());
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest.as_ref())
 }
 
 /// A trusted-proxy allowlist entry parsed from `RELAY_TRUSTED_PROXIES`.
@@ -351,6 +359,16 @@ pub(crate) fn evict_state(state: &AppState) {
         state.session_tokens.lock().remove(id);
         state.session_transports.lock().remove(id);
         state.session_activity.lock().remove(id);
+    }
+
+    // Finalize session-history rows for pruned sessions (stamp endedAt once).
+    if !stale_ids.is_empty() {
+        let mut history = state.session_history.lock();
+        for entry in history.iter_mut() {
+            if entry.ended_at.is_none() && stale_ids.iter().any(|id| id == &entry.session_id) {
+                entry.ended_at = Some(now);
+            }
+        }
     }
 
     // Idle WebRTC signaling rooms.

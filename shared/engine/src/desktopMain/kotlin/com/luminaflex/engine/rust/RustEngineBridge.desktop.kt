@@ -134,6 +134,9 @@ actual class RustEngineBridge actual constructor() {
     actual fun sendClipboardPayload(text: String?, mimeType: String?, imageData: ByteArray?) {
         UniffiBridgeCore.sendClipboardPayload(text, mimeType, imageData)
     }
+    actual fun sendWhiteboard(pathsJson: String) {
+        UniffiBridgeCore.sendWhiteboard(pathsJson)
+    }
 
     actual fun setIncomingDirectory(path: String) {
         UniffiBridgeCore.setIncomingDirectory(path)

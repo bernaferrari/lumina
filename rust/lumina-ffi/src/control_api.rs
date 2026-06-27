@@ -28,6 +28,16 @@ pub fn send_curtain(enabled: bool) -> Result<(), LuminaFfiError> {
     dispatch_control_message(ControlMessage::curtain(enabled))
 }
 
+/// Toggle reverse (natural) scroll direction on the remote host.
+///
+/// When enabled, the host negates vertical scroll delta before injecting, so a
+/// viewer with natural scrolling can drive a host set to classic scroll (or
+/// vice-versa) without the two feeling inverted.
+#[uniffi::export]
+pub fn set_reverse_scroll(enabled: bool) -> Result<(), LuminaFfiError> {
+    dispatch_control_message(ControlMessage::set_scroll_dir(enabled))
+}
+
 #[uniffi::export]
 pub fn send_stream_config(
     max_width: u32,
@@ -195,6 +205,40 @@ pub fn send_audio(samples: Vec<u8>) -> Result<(), LuminaFfiError> {
 #[uniffi::export]
 pub fn send_chat(text: String) -> Result<(), LuminaFfiError> {
     dispatch_control_message(ControlMessage::chat(text, false))
+}
+/// Send whiteboard/annotation strokes to the remote host.
+///
+/// `paths_json` is a JSON array of `WhiteboardPath` objects produced by the
+/// viewer overlay. It is parsed (validated) here so malformed strokes are
+/// dropped at the FFI boundary; on success the host receives the message and
+/// relays it to other viewers so annotations stay in sync across participants.
+#[uniffi::export]
+pub fn send_whiteboard(paths_json: String) -> Result<(), LuminaFfiError> {
+    let paths: Vec<lumina_core::control::WhiteboardPath> =
+        serde_json::from_str(&paths_json).map_err(|_| LuminaFfiError::Transport)?;
+    dispatch_control_message(ControlMessage::whiteboard(&paths))
+}
+
+/// Request a switch of sides (reverse control).
+///
+/// Sends [`MSG_SWITCH_SIDES`] to the remote peer and, on success, flips this
+/// viewer's input-direction flag so subsequent *incoming* input messages are
+/// applied locally instead of being ignored. The host flips its own flag on
+/// receipt and stops injecting input locally. Calling again flips both back.
+#[uniffi::export]
+pub fn request_switch_sides() -> Result<(), LuminaFfiError> {
+    dispatch_control_message(ControlMessage::switch_sides())?;
+    let mut state = ENGINE.lock();
+    state.switched_sides = !state.switched_sides;
+    Ok(())
+}
+
+/// Whether reverse control is currently active on this viewer — i.e. whether
+/// incoming input is being applied locally. Mirrors the flag flipped by
+/// [`request_switch_sides`] / [`MSG_SWITCH_SIDES`].
+#[uniffi::export]
+pub fn is_switched_sides() -> bool {
+    ENGINE.lock().switched_sides
 }
 
 /// Capture the most recently decoded video frame as a screenshot.

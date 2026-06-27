@@ -42,6 +42,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Switch
+import com.luminaflex.domain.security.SessionPermissions
+import com.luminaflex.ui.components.WhiteboardOverlay
+import com.luminaflex.ui.components.whiteboardClearJson
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -346,6 +350,11 @@ fun SessionScreen(
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
+                WhiteboardOverlay(
+                    active = state.annotationMode,
+                    onSendPaths = { json -> viewModel.sendWhiteboard(json) },
+                    modifier = Modifier.fillMaxSize(),
+                )
 
                 Column(
                     modifier = Modifier
@@ -384,6 +393,15 @@ fun SessionScreen(
                                 LuminaPathChip(label = "Privacy on", highlighted = true)
                             }
                         }
+                    }
+                    if (state.connectionStatus == ConnectionStatus.CONNECTED) {
+                        SessionPermissionControls(
+                            permissions = state.permissions,
+                            annotationMode = state.annotationMode,
+                            onToggleAnnotation = { viewModel.toggleAnnotationMode() },
+                            onClearAnnotation = { viewModel.sendWhiteboard(whiteboardClearJson()) },
+                            onUpdatePermission = { transform -> viewModel.updatePermission(transform) },
+                        )
                     }
 
                     if (config.features.developerMode) {
@@ -1110,3 +1128,70 @@ private fun VideoFrameCanvas(
 }
 
 // sessionStatusLabel / connectingMessage / mapToFrame live in SessionScreenHelpers.kt
+/**
+ * Compact permission-profile + annotation controls shown on the session screen.
+ * Fine-grained toggles are disabled while watch-only is active (the watch-only
+ * preset owns input/file/clipboard). Annotations are always allowed.
+ */
+@Composable
+private fun SessionPermissionControls(
+    permissions: SessionPermissions,
+    annotationMode: Boolean,
+    onToggleAnnotation: () -> Unit,
+    onClearAnnotation: () -> Unit,
+    onUpdatePermission: ((SessionPermissions) -> SessionPermissions) -> Unit,
+) {
+    val watchOnly = permissions.watchOnly
+    Surface(
+        tonalElevation = 3.dp,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                FilledTonalButton(onClick = onToggleAnnotation) {
+                    Text(if (annotationMode) "Done drawing" else "Annotate")
+                }
+                if (annotationMode) {
+                    TextButton(onClick = onClearAnnotation) { Text("Clear") }
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                Text("Permissions", style = MaterialTheme.typography.labelLarge)
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            PermissionSwitchRow("Allow input", permissions.canInput, enabled = !watchOnly) {
+                onUpdatePermission { it.copy(canInput = !it.canInput) }
+            }
+            PermissionSwitchRow("Allow file transfer", permissions.canFileTransfer, enabled = !watchOnly) {
+                onUpdatePermission { it.copy(canFileTransfer = !it.canFileTransfer) }
+            }
+            PermissionSwitchRow("Allow clipboard", permissions.canClipboard, enabled = !watchOnly) {
+                onUpdatePermission { it.copy(canClipboard = !it.canClipboard) }
+            }
+            PermissionSwitchRow("Allow chat", permissions.canChat, enabled = !watchOnly) {
+                onUpdatePermission { it.copy(canChat = !it.canChat) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionSwitchRow(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+    }
+}
