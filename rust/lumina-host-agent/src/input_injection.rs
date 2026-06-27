@@ -201,6 +201,18 @@ mod platform {
             123 => Key::F12,
             65..=90 => Key::Unicode(char::from_u32(code)?.to_ascii_lowercase()),
             48..=57 => Key::Unicode(char::from_u32(code)?),
+            // OEM punctuation (Windows VK codes forwarded by the web viewer).
+            186 => Key::Unicode(';'),
+            187 => Key::Unicode('='),
+            188 => Key::Unicode(','),
+            189 => Key::Unicode('-'),
+            190 => Key::Unicode('.'),
+            191 => Key::Unicode('/'),
+            192 => Key::Unicode('`'),
+            219 => Key::Unicode('['),
+            220 => Key::Unicode('\\'),
+            221 => Key::Unicode(']'),
+            222 => Key::Unicode('\''),
             _ => return None,
         })
     }

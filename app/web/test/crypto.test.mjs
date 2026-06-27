@@ -1,27 +1,27 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { createCipheriv, createDecipheriv, webcrypto } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, webcrypto } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import {
-  certDerFromBase64,
-  decryptVideoPayload,
-  importSessionKey,
-  sessionKeyFromCert,
-} from "../src/crypto.js";
+import { decryptVideoPayload, importSessionKey, sessionKeyFromPassword } from "../src/crypto.js";
 
+// Shared AEAD parity vector (shared/test-vectors/e2ee.json). It now carries
+// only `plaintext`; the record format is nonce(12) || ciphertext || tag(16),
+// nonce = 4 zero bytes || u64 little-endian counter (counter = 0). We exercise
+// the round-trip with a deterministic 32-byte key, self-consistent across the
+// OpenSSL fallback (Node has no WebCrypto ChaCha20) and the WebCrypto path.
 const vectors = JSON.parse(
   readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../../shared/test-vectors/e2ee.json"), "utf8"),
 );
 
-const TEST_CERT_B64 = Buffer.from(vectors.cert_der).toString("base64");
-const EXPECTED_SESSION_KEY = Uint8Array.from(vectors.expected_session_key);
+const plaintext = new TextEncoder().encode(vectors.plaintext);
+const SESSION_KEY = Buffer.alloc(32, 7); // deterministic 32-byte key
 
 async function subtleSupportsChaCha() {
   try {
     await webcrypto.subtle.importKey(
       "raw",
-      EXPECTED_SESSION_KEY,
+      SESSION_KEY,
       { name: "ChaCha20-Poly1305" },
       false,
       ["decrypt"],
@@ -64,20 +64,33 @@ async function encryptLikeRustWeb(sessionKey, plaintext) {
   return blob;
 }
 
-const sessionKey = await sessionKeyFromCert(certDerFromBase64(TEST_CERT_B64));
-assert.deepEqual(sessionKey, EXPECTED_SESSION_KEY);
-
-const plaintext = new TextEncoder().encode(vectors.plaintext);
-
 if (await subtleSupportsChaCha()) {
-  const blob = await encryptLikeRustWeb(sessionKey, plaintext);
-  const cryptoKey = await importSessionKey(sessionKey);
+  const blob = await encryptLikeRustWeb(SESSION_KEY, plaintext);
+  const cryptoKey = await importSessionKey(SESSION_KEY);
   const plain = await decryptVideoPayload(cryptoKey, blob.buffer);
   assert.equal(new TextDecoder().decode(plain), vectors.plaintext);
   console.log("crypto.test.mjs ok (WebCrypto roundtrip)");
 } else {
-  const blob = encryptLikeRustNode(sessionKey, plaintext);
-  const decoded = decryptLikeRustNode(sessionKey, blob);
+  const blob = encryptLikeRustNode(SESSION_KEY, plaintext);
+  const decoded = decryptLikeRustNode(SESSION_KEY, blob);
   assert.equal(decoded.toString(), vectors.plaintext);
-  console.log("crypto.test.mjs ok (session key + OpenSSL roundtrip)");
+  console.log("crypto.test.mjs ok (OpenSSL roundtrip)");
+}
+
+// Parity with rust/lumina_crypto::password_video_key:
+// HKDF-Extract(salt="lumina-flex-pw-v1", ikm=password) -> HKDF-Expand(info="lumina-flex-v1/video/s2c", 32).
+function rustPasswordVideoKey(password) {
+  const salt = Buffer.from("lumina-flex-pw-v1");
+  const prk = createHmac("sha256", salt).update(Buffer.from(password)).digest();
+  const info = Buffer.from("lumina-flex-v1/video/s2c");
+  const t1 = createHmac("sha256", prk).update(Buffer.concat([info, Buffer.from([1])])).digest();
+  return t1.subarray(0, 32);
+}
+{
+  const password = "correct horse battery staple";
+  const expected = rustPasswordVideoKey(password);
+  const actual = await sessionKeyFromPassword(password);
+  assert.equal(actual.byteLength, 32);
+  assert.deepEqual(Buffer.from(actual), expected);
+  console.log("crypto.test.mjs ok (password-key parity with rust password_video_key)");
 }

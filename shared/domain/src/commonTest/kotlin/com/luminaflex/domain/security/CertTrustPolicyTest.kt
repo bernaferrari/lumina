@@ -28,8 +28,32 @@ class CertTrustPolicyTest {
     }
 
     @Test
-    fun emptyStoredFingerprintAllowsAnyObserved() {
-        assertTrue(CertTrustPolicy.fingerprintMatches("host", "deadbeef", emptyMap()))
+    fun unpinnedFingerprintDoesNotMatch() {
+        // Fail-closed: an unpinned host never "matches" — there is nothing to match against.
+        assertFalse(CertTrustPolicy.fingerprintMatches("host", "deadbeef", emptyMap()))
+    }
+
+    @Test
+    fun verifyOrThrowNeedsTrustPromptWhenUnpinned() {
+        // Self-contained gate: no pinned fingerprint ⇒ NeedsTrustPromptException, never silently
+        // accepted. Enforcement must not depend on a separate UI check.
+        assertFailsWith<NeedsTrustPromptException> {
+            CertTrustPolicy.verifyOrThrow(
+                hostId = "host",
+                observedFingerprint = "deadbeef",
+                trustedFingerprints = emptyMap(),
+            )
+        }
+    }
+
+    @Test
+    fun verifyOrThrowAcceptsExactPinnedMatch() {
+        // No exception for an exact (case-insensitive) pinned match.
+        CertTrustPolicy.verifyOrThrow(
+            hostId = "host",
+            observedFingerprint = "aa:bb:cc",
+            trustedFingerprints = mapOf("host" to "AA:BB:CC"),
+        )
     }
 
     @Test
@@ -41,5 +65,12 @@ class CertTrustPolicyTest {
                 trustedFingerprints = mapOf("host" to "bbb"),
             )
         }
+    }
+
+    @Test
+    fun needsTrustPromptExceptionIsACertTrustException() {
+        // Existing handlers that catch CertTrustException stay fail-closed (no silent downgrade)
+        // even before a dedicated prompt UI is wired up.
+        assertTrue(NeedsTrustPromptException("host", "fp") is CertTrustException)
     }
 }

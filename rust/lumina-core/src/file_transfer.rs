@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 
 use parking_lot::Mutex;
@@ -45,6 +45,7 @@ pub fn register_incoming_transfer_to(
     start: &FileStartPayload,
     destination_dir: Option<&Path>,
 ) -> Result<PathBuf> {
+    let custom_dir = destination_dir.is_some();
     let dir = match destination_dir {
         Some(path) => {
             fs::create_dir_all(path)?;
@@ -52,18 +53,53 @@ pub fn register_incoming_transfer_to(
         }
         None => incoming_directory()?,
     };
+
+    // Wire-controlled fields are never trusted to build the on-disk path.
+    // Both `file_name` and `transfer_id` are reduced to a leaf-only segment
+    // (no '/', no '..', no separators) through the same sanitizer; `transfer_id`
+    // only disambiguates concurrent transfers of the same file name. This
+    // closes the path-traversal vector where `transfer_id = "../../.ssh/..."`
+    // escaped the incoming dir because `PathBuf::join` does not neutralize "..".
     let safe_name = sanitize_file_name(&start.file_name);
-    let unique_name = if destination_dir.is_some() {
+    let unique_name = if custom_dir {
         safe_name
     } else {
-        format!("{}_{}", start.transfer_id, safe_name)
+        format!(
+            "{}_{}",
+            sanitize_file_name(&start.transfer_id),
+            safe_name
+        )
     };
+
+    // Defense in depth: a leaf name must never carry a root or parent component.
+    if Path::new(&unique_name)
+        .components()
+        .any(|component| matches!(component, Component::RootDir | Component::ParentDir))
+    {
+        return Err(LuminaError::Transport(
+            "unsafe incoming transfer file name".into(),
+        ));
+    }
+
     let path = dir.join(&unique_name);
     let file = OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(true)
         .open(&path)?;
+
+    // Containment check: the canonicalized file must live inside the
+    // canonicalized destination dir. If a future change lets the leaf escape,
+    // refuse it and remove the stray file instead of writing outside the dir.
+    let canonical_dir = dir.canonicalize().map_err(LuminaError::Io)?;
+    let canonical_path = path.canonicalize().map_err(LuminaError::Io)?;
+    if !canonical_path.starts_with(&canonical_dir) {
+        let _ = fs::remove_file(&canonical_path);
+        return Err(LuminaError::Transport(
+            "incoming transfer path escapes destination directory".into(),
+        ));
+    }
+
     ACTIVE_TRANSFERS.lock().insert(
         start.transfer_id.clone(),
         ActiveTransfer {
@@ -82,6 +118,20 @@ pub fn write_incoming_chunk(transfer_id: &str, offset: u64, data: &[u8]) -> Resu
         .get_mut(transfer_id)
         .ok_or_else(|| LuminaError::Transport(format!("unknown transfer {transfer_id}")))?;
 
+    // Reject writes that would extend the file past the declared total size.
+    // Without this bound an attacker-controlled offset creates a sparse file
+    // far larger than `total_bytes` and exhausts disk (disk-exhaustion DoS).
+    let chunk_len = u64::try_from(data.len()).unwrap_or(u64::MAX);
+    let end = offset
+        .checked_add(chunk_len)
+        .ok_or_else(|| LuminaError::Transport("chunk offset + length overflows u64".into()))?;
+    if end > transfer.total_bytes {
+        return Err(LuminaError::Transport(format!(
+            "chunk end {end} exceeds declared total {} bytes",
+            transfer.total_bytes
+        )));
+    }
+
     transfer
         .file
         .seek(SeekFrom::Start(offset))
@@ -89,8 +139,7 @@ pub fn write_incoming_chunk(transfer_id: &str, offset: u64, data: &[u8]) -> Resu
     transfer.file.write_all(data).map_err(LuminaError::Io)?;
     transfer.file.flush().map_err(LuminaError::Io)?;
 
-    let chunk_len = u64::try_from(data.len()).unwrap_or(u64::MAX);
-    Ok(offset.saturating_add(chunk_len))
+    Ok(end)
 }
 
 pub fn transfer_total_bytes(transfer_id: &str) -> Option<u64> {
@@ -132,11 +181,111 @@ fn sanitize_file_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use super::*;
+    use crate::control::FileStartPayload;
+
+    // The global incoming dir + active-transfer table are process-wide state.
+    // Serialize the tests that touch them so parallel `cargo test` threads
+    // don't clobber each other's incoming directory.
+    static TEST_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn scratch_incoming_dir() -> PathBuf {
+        let n = SEQ.fetch_add(1, Ordering::SeqCst);
+        std::env::temp_dir().join(format!("lumina-core-ft-{n}"))
+    }
+
+    fn start_payload(transfer_id: &str, file_name: &str, total_bytes: u64) -> FileStartPayload {
+        FileStartPayload {
+            transfer_id: transfer_id.into(),
+            file_name: file_name.into(),
+            total_bytes,
+            direction: "download".into(),
+            remote_path: None,
+        }
+    }
 
     #[test]
     fn sanitizes_file_names() {
         assert_eq!(sanitize_file_name("../../etc/passwd"), "passwd");
         assert_eq!(sanitize_file_name("my doc (1).pdf"), "my_doc__1_.pdf");
+        // Path-traversal payloads reduce to a harmless leaf, never None.
+        assert_eq!(sanitize_file_name("../../.ssh/authorized_keys_x"), "authorized_keys_x");
+        assert_eq!(sanitize_file_name(".."), "received.bin");
+    }
+
+    #[test]
+    fn transfer_id_cannot_escape_incoming_dir() {
+        let _guard = TEST_GUARD.lock().unwrap();
+        let dir = scratch_incoming_dir();
+        let previous = INCOMING_DIR.lock().clone();
+        set_incoming_directory(&dir).expect("set incoming dir");
+
+        // A malicious transfer_id that used to traverse out via PathBuf::join.
+        let payload = start_payload("../../.ssh/authorized_keys_x", "passwd", 16);
+        let path = register_incoming_transfer(&payload).expect("register transfer");
+
+        let canonical_root = dir.canonicalize().expect("canonicalize dir");
+        let canonical_file = path.canonicalize().expect("canonicalize file");
+
+        // Always restore global state and clean up, even if assertions panic.
+        let _ = finish_transfer(&payload.transfer_id);
+        let _ = set_incoming_directory(&previous);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Security property #1: the file is contained inside the incoming dir.
+        assert!(
+            canonical_file.starts_with(&canonical_root),
+            "transfer path {canonical_file:?} escaped incoming dir {canonical_root:?}"
+        );
+        // Security property #2: it is a DIRECT child of the incoming dir — the
+        // sanitizer stripped both the `..` traversal AND the `.ssh/` subdirectory
+        // component, so no nested directory was created and the attacker cannot
+        // target `~/.ssh/authorized_keys`.
+        assert_eq!(
+            canonical_file.parent(),
+            Some(canonical_root.as_path()),
+            "transfer file landed outside the incoming dir: {canonical_file:?}"
+        );
+        // The on-disk leaf must carry no path separator and no parent component.
+        let leaf = canonical_file
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        assert!(
+            !leaf.contains('/') && !leaf.contains('\\') && !leaf.contains(".."),
+            "leaf name still carries path/traversal characters: {leaf}"
+        );
+    }
+
+    #[test]
+    fn rejects_chunk_beyond_declared_total() {
+        let _guard = TEST_GUARD.lock().unwrap();
+        let dir = scratch_incoming_dir();
+        let previous = INCOMING_DIR.lock().clone();
+        set_incoming_directory(&dir).expect("set incoming dir");
+
+        let payload = start_payload("abc", "movie.mkv", 10);
+        register_incoming_transfer(&payload).expect("register");
+
+        // In-bounds write succeeds.
+        assert_eq!(write_incoming_chunk("abc", 0, &[0u8; 10]).unwrap(), 10);
+        // Offset exactly at total with empty data is allowed (end == total).
+        assert_eq!(write_incoming_chunk("abc", 10, &[]).unwrap(), 10);
+        // One byte past total is rejected (would extend the file).
+        let err = write_incoming_chunk("abc", 10, &[1u8]).unwrap_err();
+        assert!(matches!(err, LuminaError::Transport(_)), "{err:?}");
+        // Out-of-bounds offset rejected (sparse-file disk-exhaustion guard).
+        let err = write_incoming_chunk("abc", 1_000_000, &[0u8; 4]).unwrap_err();
+        assert!(matches!(err, LuminaError::Transport(_)), "{err:?}");
+        // Offset + length overflow is rejected rather than wrapping around.
+        let err = write_incoming_chunk("abc", u64::MAX, &[0u8; 1]).unwrap_err();
+        assert!(matches!(err, LuminaError::Transport(_)), "{err:?}");
+
+        let _ = finish_transfer("abc");
+        let _ = set_incoming_directory(&previous);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

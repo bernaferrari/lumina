@@ -21,8 +21,15 @@ pub const MSG_CURTAIN: u8 = 14;
 pub const MSG_LIST_DIR: u8 = 15;
 pub const MSG_DIR_LIST: u8 = 16;
 pub const MSG_FILE_DOWNLOAD_REQUEST: u8 = 17;
+pub const MSG_HANDSHAKE: u8 = 18;
 
 pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
+
+/// Upper bound for a single control payload before allocation (OOM hardening).
+/// Generous enough for a directory listing or a clipboard image; rejects
+/// hostile length headers. File *chunks* use a dedicated stream/ack path and
+/// are individually capped by [`FILE_CHUNK_SIZE`].
+pub const MAX_CONTROL_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DisplayInfo {

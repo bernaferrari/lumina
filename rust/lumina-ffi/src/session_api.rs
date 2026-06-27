@@ -6,14 +6,17 @@ use std::sync::Arc;
 use lumina_core::capabilities::{CapabilitySet, TransportKind};
 use lumina_core::control::{ControlMessage, StreamConfigPayload, MSG_DISPLAY_LIST};
 use lumina_core::session::{SessionConfig, SessionState};
-use lumina_crypto::{session_key_from_cert, Decryptor};
+use lumina_crypto::{Decryptor, LABEL_VIDEO_S2C};
 use lumina_transport::quic::{QuicClient, QuicConfig};
 use lumina_transport::tls;
 use parking_lot::Mutex;
 use serde::Deserialize;
 
-use crate::engine::{
-    dispatch_control_message, send_control_message, to_lumina_display, DEFAULT_HOST, ENGINE,
+use crate::{
+    client_handshake,
+    engine::{
+        dispatch_control_message, send_control_message, to_lumina_display, DEFAULT_HOST, ENGINE,
+    },
 };
 use crate::errors::LuminaFfiError;
 use crate::types::LuminaDisplay;
@@ -66,6 +69,13 @@ pub fn moq_connect() -> Result<(), LuminaFfiError> {
     crate::moq_transport::connect_moq_viewer()
 }
 
+/// Set the shared E2EE credential (device password / access code) the viewer
+/// will prove during the handshake. `None` => ECDHE-only.
+#[uniffi::export]
+pub fn set_session_credential(credential: Option<String>) {
+    ENGINE.lock().viewer_credential = credential.map(String::into_bytes);
+}
+
 #[uniffi::export]
 pub fn connect() -> Result<(), LuminaFfiError> {
     let (session_id, host_addr, cert_path, negotiated_caps) = {
@@ -105,9 +115,17 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     let video_stream = runtime
         .block_on(connection.accept_video_stream())
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let control_stream = runtime
+    let mut control_stream = runtime
         .block_on(connection.accept_control_stream())
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+
+    // Authenticated E2EE handshake. The host refuses control if this viewer
+    // cannot prove it knows the credential; on success the control stream is
+    // switched to AEAD-protected records and a per-session video key is derived.
+    let credential = ENGINE.lock().viewer_credential.clone().unwrap_or_default();
+    let video_key = runtime
+        .block_on(client_handshake(&mut control_stream, &credential))?
+        .key(LABEL_VIDEO_S2C);
     let control = Arc::new(Mutex::new(control_stream));
 
     let stream_config = StreamConfigPayload {
@@ -152,13 +170,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     state.displays = displays;
     state.latency_ms = latency_ms;
     crate::pumps::spawn_quic_rtt_poller();
-    state.decryptor = if negotiated_caps.e2ee {
-        tls::load_certificate(&cert_path)
-            .ok()
-            .map(|cert| Decryptor::new(&session_key_from_cert(cert.as_ref())))
-    } else {
-        None
-    };
+    state.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&video_key))));
     state.connected = true;
     Ok(())
 }

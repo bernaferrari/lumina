@@ -10,6 +10,7 @@ use lumina_core::control::{
     ControlMessage, MSG_DISPLAY_LIST, StreamConfigPayload,
 };
 use lumina_core::protocol::VideoPacket;
+use lumina_crypto::{Decryptor, password_video_key};
 use lumina_core::session::SessionState;
 use lumina_moq::{
     client_tls_trust_host_cert, relay_url_for_host, run_moq_subscriber, DEFAULT_NAMESPACE,
@@ -149,7 +150,12 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
         displays
     };
     state.latency_ms = latency_ms;
-    state.decryptor = None;
+        let moq_credential = state.viewer_credential.clone().unwrap_or_default();
+        state.decryptor = if moq_credential.is_empty() {
+            None
+        } else {
+            Some(Arc::new(Mutex::new(Decryptor::new(&password_video_key(&moq_credential)))))
+        };
     state.moq_active = true;
     state.connected = true;
     tracing::info!(
@@ -182,11 +188,21 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
                     let mut guard = packet_rx.lock();
                     guard.recv().await
                 };
-                let Some(packet) = packet else {
+                let Some(mut packet) = packet else {
                     break;
                 };
                 if packet.encrypted {
-                    continue;
+                    let decryptor = ENGINE.lock().decryptor.clone();
+                    match decryptor.as_ref() {
+                        Some(dec) => match dec.lock().decrypt_packet_unchecked(&packet.payload) {
+                            Ok(plain) => {
+                                packet.payload = plain;
+                                packet.encrypted = false;
+                            }
+                            Err(_) => continue,
+                        },
+                        None => continue,
+                    }
                 }
                 latest.publish(packet);
             }
@@ -254,6 +270,19 @@ pub(crate) fn spawn_moq_frame_pump(
                     let Some(mut packet) = packet else {
                         break;
                     };
+                    if packet.encrypted {
+                        let decryptor = ENGINE.lock().decryptor.clone();
+                        match decryptor.as_ref() {
+                            Some(dec) => match dec.lock().decrypt_packet_unchecked(&packet.payload) {
+                                Ok(plain) => {
+                                    packet.payload = plain;
+                                    packet.encrypted = false;
+                                }
+                                Err(_) => continue,
+                            },
+                            None => continue,
+                        }
+                    }
                     viewer_pump::process_video_packet(
                         &mut packet,
                         None,

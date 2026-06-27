@@ -20,6 +20,9 @@ pub enum LuminaError {
     #[error("crypto error: {0}")]
     Crypto(String),
 
+    #[error("authentication failed: {0}")]
+    Auth(String),
+
     #[error("capture error: {0}")]
     Capture(String),
 

@@ -1,4 +1,5 @@
 pub mod latest;
+pub mod handshake;
 pub mod metrics;
 pub mod quic;
 pub mod relay;
@@ -7,6 +8,7 @@ pub mod tls;
 pub mod webrtc;
 
 pub use latest::{coalesce_latest, LatestSlot};
+pub use handshake::{client_handshake, server_handshake};
 pub use metrics::{StreamMetricsSampler, StreamMetricsSnapshot};
 pub use quic::{FrameReceiver, QuicClient, QuicConfig, QuicConnection, QuicServer, VideoStream};
 pub use lumina_core::protocol::VideoPacket;

@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okio.FileSystem
 import okio.Path.Companion.toPath
+import com.luminaflex.domain.platform.restrictConfigFilePermissions
 
 class FileConfigStorage(
     private val absolutePath: String,
@@ -23,6 +24,7 @@ class FileConfigStorage(
             FileSystem.SYSTEM.write(filePath) {
                 writeUtf8(content)
             }
+            restrictConfigFilePermissions(absolutePath)
         }
     }
 }

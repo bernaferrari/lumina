@@ -86,9 +86,14 @@ impl CapturedFrame {
     }
 
     pub fn ensure_cpu_pixels(&mut self) {
-        if !self.data.is_empty() {
-            return;
+        if self.data.is_empty() {
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            self.materialize_cpu_pixels();
         }
+    }
+
+    #[cfg(all(feature = "sck", target_os = "macos"))]
+    fn materialize_cpu_pixels(&mut self) {
         #[cfg(all(feature = "sck", target_os = "macos"))]
         {
             let Some(pixel_buffer) = self.pixel_buffer.as_ref() else {

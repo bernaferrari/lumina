@@ -24,7 +24,7 @@ use clap::{Parser, ValueEnum};
 use lumina_capture::pipeline::{CaptureConfig, CapturePipeline};
 use lumina_core::capabilities::VideoCodec;
 use lumina_capture::{black_frame, downscale_for_encode, CapturedFrame};
-use lumina_crypto::{encrypt_video_payload, session_key_from_cert, Encryptor};
+use lumina_crypto::{Encryptor, LABEL_VIDEO_S2C, encrypt_video_payload, password_video_key};
 use lumina_core::file_transfer::set_incoming_directory;
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::keys::KeyPair;
@@ -112,6 +112,11 @@ struct Args {
     #[arg(long, default_value = "lock")]
     on_disconnect: String,
 
+    /// Shared E2EE secret (device password / access code). Empty => ECDHE-only
+    /// (transport-authenticated direct sessions). Required for relay-resistant E2EE.
+    #[arg(long)]
+    device_password: Option<String>,
+
     /// Capture and stream system audio to viewers (off by default).
     #[arg(long, default_value_t = false)]
     audio: bool,
@@ -129,6 +134,11 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let args = Args::parse();
+    let e2ee_credential = args
+        .device_password
+        .clone()
+        .map(String::into_bytes)
+        .unwrap_or_default();
     let incoming = dirs::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".luminaflex")
@@ -166,7 +176,7 @@ async fn main() -> anyhow::Result<()> {
         ..Default::default()
     })?;
     tls::write_certificate(&args.cert_out, quic_server.identity())?;
-    let host_cert = quic_server.identity().cert().as_ref().to_vec();
+    let _host_cert = quic_server.identity().cert().as_ref().to_vec();
     info!(
         "QUIC listening on {} (cert written to {})",
         quic_server.local_addr()?,
@@ -194,7 +204,7 @@ async fn main() -> anyhow::Result<()> {
     let capture_display = display_index.clone();
     let capture_speed = args.speed_preset;
     let capture_codec = VideoCodec::from(args.codec);
-    moq_publish::spawn_if_enabled(args.moq_relay.as_deref(), &args.cert_out, &packet_tx);
+    moq_publish::spawn_if_enabled(args.moq_relay.as_deref(), &args.cert_out, &packet_tx, &e2ee_credential);
     std::thread::spawn(move || {
         run_capture_encode_loop(
             capture_display,
@@ -215,7 +225,7 @@ async fn main() -> anyhow::Result<()> {
             relay_url.clone(),
             device_id.clone(),
             device_token.clone(),
-            host_cert.clone(),
+            e2ee_credential.clone(),
             packet_tx.subscribe(),
             audio_tx.subscribe(),
             stream_config.clone(),
@@ -227,7 +237,6 @@ async fn main() -> anyhow::Result<()> {
     loop {
         let connection = quic_server.accept().await?;
         info!("viewer connected from {}", connection.remote_address());
-        let host_cert = quic_server.identity().cert().as_ref().to_vec();
         let on_disconnect =
             power_action::DisconnectPowerAction::from_cli(&args.on_disconnect);
         let moq_enabled = args.moq_relay.is_some();
@@ -245,8 +254,7 @@ async fn main() -> anyhow::Result<()> {
                 connection,
                 display_index.clone(),
                 stream_config.clone(),
-                &host_cert,
-                true,
+                e2ee_credential.clone(),
                 on_disconnect,
                 packet_tx.subscribe(),
                 audio_tx.subscribe(),
@@ -262,8 +270,7 @@ async fn stream_to_client(
     connection: lumina_transport::quic::QuicConnection,
     display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
-    host_cert: &[u8],
-    e2ee: bool,
+    e2ee_credential: Vec<u8>,
     on_disconnect: power_action::DisconnectPowerAction,
     mut packet_rx: tokio::sync::broadcast::Receiver<EncodedVideoFrame>,
     audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
@@ -271,7 +278,21 @@ async fn stream_to_client(
     let control_display = display_index.clone();
     let control_stream_config = stream_config.clone();
     let mut stream = connection.open_video_stream().await?;
-    let control_stream = connection.open_control_stream().await?;
+    let mut control_stream = connection.open_control_stream().await?;
+    // E2EE handshake (host side): native viewers complete ECDHE; browsers over
+    // the gateway (which translates the control protocol) fall back to
+    // password-derived video E2EE with a plaintext control stream.
+    let video_key = match lumina_transport::server_handshake(&mut control_stream, &e2ee_credential).await {
+        Ok(Some(secret)) => secret.key(LABEL_VIDEO_S2C),
+        Ok(None) => {
+            tracing::info!("browser/gateway viewer: password-derived video E2EE");
+            password_video_key(&e2ee_credential)
+        }
+        Err(error) => {
+            warn!("viewer E2EE handshake failed: {error}");
+            return Err(error);
+        }
+    };
     tokio::spawn(async move {
         if let Err(error) = control::run_control_loop(
             control_stream,
@@ -291,8 +312,7 @@ async fn stream_to_client(
     let frame_interval = Duration::from_micros(1_000_000 / u64::from(initial_fps.max(1)));
     let mut next_send = Instant::now();
     let mut frames_sent = 0u64;
-    let session_key = session_key_from_cert(host_cert);
-    let mut encryptor = Encryptor::new(&session_key);
+    let mut encryptor = Encryptor::new(&video_key);
 
     loop {
         let mut encoded = match packet_rx.recv().await {
@@ -302,12 +322,8 @@ async fn stream_to_client(
         };
         encoded = lumina_transport::latest::coalesce_latest_broadcast(&mut packet_rx, encoded);
 
-        let mut payload = encoded.data;
-        let mut encrypted = false;
-        if e2ee {
-            payload = encrypt_video_payload(&mut encryptor, &payload)?;
-            encrypted = true;
-        }
+    let payload = encrypt_video_payload(&mut encryptor, &encoded.data)?;
+    let encrypted = true;
         let packet = VideoPacket {
             timestamp_us: encoded.timestamp_us,
             width: encoded.width,

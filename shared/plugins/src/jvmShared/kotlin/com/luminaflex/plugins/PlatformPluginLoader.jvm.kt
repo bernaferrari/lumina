@@ -1,3 +1,4 @@
 package com.luminaflex.plugins
 
-internal actual fun createDynamicLoader(): PluginLoader = JvmDynamicPluginLoader()
+internal actual fun createDynamicLoader(signatureVerifier: PluginSignatureVerifier): PluginLoader =
+    JvmDynamicPluginLoader(signatureVerifier)

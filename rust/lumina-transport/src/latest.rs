@@ -32,6 +32,23 @@ impl<T> LatestSlot<T> {
             self.notify.wait(&mut guard);
         }
     }
+
+    /// Like [`wait_take`](Self::wait_take) but gives up after `timeout`,
+    /// returning `None` so a stalled producer cannot wedge a decode thread.
+    pub fn wait_take_timeout(&self, timeout: std::time::Duration) -> Option<T> {
+        let mut guard = self.value.lock();
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            if let Some(value) = guard.take() {
+                return Some(value);
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let _ = self.notify.wait_until(&mut guard, deadline);
+        }
+    }
 }
 
 impl<T> Default for LatestSlot<T> {

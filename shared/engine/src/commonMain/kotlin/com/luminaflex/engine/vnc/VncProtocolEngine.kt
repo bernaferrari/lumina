@@ -25,9 +25,7 @@ import com.luminaflex.engine.protocol.TransferDirection
 import com.luminaflex.engine.protocol.VideoFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -42,12 +40,18 @@ import kotlin.time.Clock
 /** RFB 3.8 viewer — Rust [lumina-vnc] TCP/SSH client on every platform. */
 class VncProtocolEngine(
     private val fileChannel: VncFileChannel = VncFileChannel(),
+    /**
+     * Outer scope used to run the frame/session pump. The engine does NOT own this scope; it
+     * launches a cancellable child ([sessionJob]) and cancels that child in [disconnect], so the
+     * scope survives disconnect and can be reused for reconnect. The previous self-managed
+     * `CoroutineScope(SupervisorJob())` was never torn down and leaked.
+     */
+    private val scope: CoroutineScope,
 ) : ProtocolEngine {
     override val transport: TransportType = TransportType.VNC
     override var isConnected: Boolean = false
         private set
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var sessionJob: Job? = null
 
     private val _videoFrames = MutableSharedFlow<VideoFrame>(extraBufferCapacity = 2)
@@ -108,8 +112,10 @@ class VncProtocolEngine(
         sessionJob = scope.launch { pumpFrames() }
         if (session.sshTunnel != null) {
             runCatching { openSftp(session.sshTunnel!!) }
+                .onFailure { println("WARN [VncProtocolEngine] SFTP open failed: ${it.message}") }
         } else {
             runCatching { fileChannel.open(vncHostAddress) }
+                .onFailure { println("WARN [VncProtocolEngine] File channel open failed: ${it.message}") }
         }
     }
 

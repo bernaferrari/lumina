@@ -214,7 +214,7 @@ fn dib_to_png(dib: &[u8]) -> Result<Vec<u8>> {
             rgba[dst + 2] = dib[src];
         }
     }
-    let img = image::RgbaImage::from_raw(width as u32, height as u32, rgba)
+    let img = image::RgbaImage::from_raw(width as u32, height, rgba)
         .ok_or_else(|| LuminaError::Other("Invalid DIB dimensions".into()))?;
     let mut out = Vec::new();
     DynamicImage::ImageRgba8(img)

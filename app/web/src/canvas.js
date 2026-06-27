@@ -28,6 +28,9 @@ export class StreamCanvas {
   }
 
   present(videoFrame) {
+    if (this.pendingFrame && this.pendingFrame !== videoFrame) {
+      this.pendingFrame.close?.();
+    }
     this.pendingFrame = videoFrame;
     if (this.rafId) return;
 
@@ -58,6 +61,39 @@ export class StreamCanvas {
     this.frameHeight = videoFrame.displayHeight;
     this.resizeToDisplay();
     this.redraw();
+  }
+  dispose() {
+    if (this.rafId) {
+      if (typeof this.canvas.cancelVideoFrameCallback === "function") {
+        try {
+          this.canvas.cancelVideoFrameCallback(this.rafId);
+        } catch {
+          // handle id was from requestAnimationFrame; ignored below
+        }
+      }
+      try {
+        cancelAnimationFrame(this.rafId);
+      } catch {
+        // handle id was from requestVideoFrameCallback; already cancelled above
+      }
+      this.rafId = 0;
+    }
+    if (this.pendingFrame) {
+      try {
+        this.pendingFrame.close?.();
+      } catch {
+        // already closed
+      }
+      this.pendingFrame = null;
+    }
+    if (this.bitmap) {
+      try {
+        this.bitmap.close?.();
+      } catch {
+        // already closed
+      }
+      this.bitmap = null;
+    }
   }
 
   redraw() {

@@ -31,6 +31,7 @@ import com.luminaflex.engine.protocol.RemoteFileEntry
 import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.ProtocolEngine
 import com.luminaflex.engine.protocol.ProtocolEngineFactory
+import com.luminaflex.engine.protocol.VideoFrame
 import com.luminaflex.domain.model.NegotiatedSession
 import com.luminaflex.domain.model.StreamQualityProfile
 import com.luminaflex.domain.model.StreamingSettings
@@ -41,6 +42,9 @@ import com.luminaflex.engine.platform.stageRelayHostCert
 import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.plugins.SessionPluginCoordinator
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.orbitmvi.orbit.Container
@@ -69,6 +73,21 @@ class SessionViewModel(
     override val container: Container<SessionUiState, SessionSideEffect> =
         scope.container(SessionUiState())
 
+    /**
+     * High-frequency frame side-channel. Decoded video frames (up to 60fps) bypass
+     * the Orbit intent queue and [SessionUiState] entirely and are emitted here, so a
+     * new frame never recomposes the toolbar/status/input handlers — only
+     * `RemoteDesktopCanvas` observes this flow. Keeping frames off the Orbit queue
+     * also stops frame decoding from contending with input intents, which are
+     * serialized through that queue.
+     */
+    private val frameSink = MutableStateFlow<VideoFrame?>(null)
+    val frameFlow: StateFlow<VideoFrame?> = frameSink.asStateFlow()
+
+    /** Last viewport presets/preset delivered with a frame, used to skip no-op reduces. */
+    private var lastFramePresets: List<ViewportPreset>? = null
+    private var lastFrameViewport: ViewportPreset? = null
+
     init {
         scope.launch {
             configRepository.observeConfig().collectLatest { config ->
@@ -93,13 +112,22 @@ class SessionViewModel(
         onMetrics = { metrics -> intent { reduce { state.copy(metrics = metrics) } } },
         onFrame = { frame, presets, resolved ->
             sessionMedia.maybeRecordVideoFrame(frame)
-            intent {
-                reduce {
-                    state.copy(
-                        latestFrame = frame,
-                        availableViewportPresets = presets,
-                        viewportPreset = resolved,
-                    )
+            // Frames bypass the Orbit intent queue: they're high-frequency (up to 60fps)
+            // and must not contend with input intents. Only RemoteDesktopCanvas observes
+            // frameFlow, so chrome (toolbar/status) never recomposes on a new frame.
+            frameSink.value = frame
+            // Viewport/display presets change rarely (only on a resolution change), so only
+            // enqueue a reduce when they actually differ — keeps frames off the intent queue.
+            if (presets != lastFramePresets || resolved != lastFrameViewport) {
+                lastFramePresets = presets
+                lastFrameViewport = resolved
+                intent {
+                    reduce {
+                        state.copy(
+                            availableViewportPresets = presets,
+                            viewportPreset = resolved,
+                        )
+                    }
                 }
             }
         },
@@ -613,11 +641,13 @@ class SessionViewModel(
             val hostId = container.stateFlow.value.hostId
             val profile = lastProfile ?: return@launch
             intent {
+                frameSink.value = null
+                lastFramePresets = null
+                lastFrameViewport = null
                 reduce {
                     state.copy(
                         connectionStatus = ConnectionStatus.RECONNECTING,
                         errorMessage = null,
-                        latestFrame = null,
                     )
                 }
             }
@@ -642,11 +672,13 @@ class SessionViewModel(
         val profile = lastProfile ?: return@intent
         engine?.disconnect()
         engine = null
+        frameSink.value = null
+        lastFramePresets = null
+        lastFrameViewport = null
         reduce {
             state.copy(
                 connectionStatus = ConnectionStatus.DISCONNECTED,
                 errorMessage = null,
-                latestFrame = null,
             )
         }
         connect(hostId, profile)
@@ -654,7 +686,10 @@ class SessionViewModel(
 
     fun disconnect() = intent {
         val hostId = state.hostId
-        val frame = state.latestFrame
+        val frame = frameSink.value
+        frameSink.value = null
+        lastFramePresets = null
+        lastFrameViewport = null
         interactionLogger.action("screen.session", "session.disconnect", mapOf("host_id" to hostId))
         engineObserver.stopClipboardSync()
         if (sessionMedia.sessionRecordingActive) {
@@ -705,7 +740,7 @@ class SessionViewModel(
     }
 
     fun cycleViewportPreset() = intent {
-        val streamFrame = state.latestFrame?.let { it.width to it.height }
+        val streamFrame = frameSink.value?.let { it.width to it.height }
         val next = ViewportPreset.cycle(state.viewportPreset, streamFrame)
         val resolved = state.availableViewportPresets.find { it.id == next.id } ?: next
         reduce { state.copy(viewportPreset = resolved, viewportPresetBarVisible = true) }
@@ -840,13 +875,13 @@ class SessionViewModel(
 
     fun sendAbsoluteTap(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        val frame = state.latestFrame ?: return@intent
+        val frame = frameSink.value ?: return@intent
         sessionInput.sendAbsoluteTap(engine, frame, normalizedX, normalizedY)
     }
 
     fun sendTrackpadTap() = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        val frame = state.latestFrame ?: return@intent
+        val frame = frameSink.value ?: return@intent
         sessionInput.sendTrackpadTap(engine, frame, state.trackpadCursorX, state.trackpadCursorY)
     }
 
@@ -857,7 +892,7 @@ class SessionViewModel(
         canvasHeight: Float,
     ) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        val frame = state.latestFrame ?: return@intent
+        val frame = frameSink.value ?: return@intent
         val drag = sessionInput.trackpadDragResult(
             cursorX = state.trackpadCursorX,
             cursorY = state.trackpadCursorY,
@@ -951,13 +986,13 @@ class SessionViewModel(
 
     fun sendAbsoluteMove(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        val frame = state.latestFrame ?: return@intent
+        val frame = frameSink.value ?: return@intent
         sessionInput.sendAbsoluteMove(engine, frame, normalizedX, normalizedY)
     }
 
     fun sendAbsoluteDragStart(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        val frame = state.latestFrame ?: return@intent
+        val frame = frameSink.value ?: return@intent
         sessionInput.sendAbsoluteDragStart(engine, frame, normalizedX, normalizedY)
     }
 
@@ -968,7 +1003,7 @@ class SessionViewModel(
 
     fun sendRightClick(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        val frame = state.latestFrame ?: return@intent
+        val frame = frameSink.value ?: return@intent
         sessionInput.sendRightClick(engine, frame, normalizedX, normalizedY)
     }
 

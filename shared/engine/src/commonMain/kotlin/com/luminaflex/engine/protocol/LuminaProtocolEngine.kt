@@ -58,7 +58,7 @@ class LuminaProtocolEngine(
             ),
         )
         bridge.connect()
-        isConnected = true
+        try {
 
         bridge.startControlPump(
             clipboardTextCallback = { text -> _clipboard.tryEmit(ClipboardPayload(text = text)) },
@@ -130,6 +130,14 @@ class LuminaProtocolEngine(
         val displays = runCatching { bridge.fetchDisplays() }
             .getOrElse { bridge.getDisplays() }
         _displays.value = displays
+        // Connected only once every pump has registered.
+        isConnected = true
+        } catch (cause: Throwable) {
+            // A pump failed to register: tear down the half-open session and stay disconnected.
+            runCatching { disconnect() }
+            isConnected = false
+            throw cause
+        }
     }
 
     override suspend fun disconnect(): Result<Unit> = runCatching {

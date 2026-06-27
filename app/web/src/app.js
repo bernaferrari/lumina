@@ -28,11 +28,10 @@ import { connectToRelayDevice, listRelayDevices } from "./relay.js";
 import { LuminaWebRtcViewer } from "./webrtc.js";
 import { RemoteAudioPlayer } from "./audio.js";
 import {
-  certDerFromBase64,
   decryptVideoPayload,
   importSessionKey,
-  sessionKeyFromCert,
-  supportsChaCha20Poly1305,
+  probeChaCha20Poly1305,
+  sessionKeyFromPassword,
 } from "./crypto.js";
 import { createSessionAudio } from "./session-audio.js";
 import {
@@ -313,11 +312,20 @@ function handleJsonMessage(data) {
   switch (data.type) {
     case "gateway_ready":
       setStatus(`Gateway ready · ${data.host ?? "host"}`);
-      if (data.e2ee && data.host_cert_b64) {
-        prepareE2ee(data.host_cert_b64).catch((error) => {
-          console.warn("e2ee init failed", error);
-          setStatus("Encrypted stream setup failed", "error");
-        });
+      if (data.e2ee) {
+        // Browser E2EE over the gateway derives the video key from the device
+        // password (relay-style, matching rust password_video_key). The native
+        // apps perform a full ECDHE handshake; a browser gateway handshake is a
+        // tracked follow-up.
+        const password = els.relayPassword.value.trim();
+        if (password) {
+          prepareE2ee(password).catch((error) => {
+            console.warn("e2ee init failed", error);
+            setStatus("Encrypted stream setup failed", "error");
+          });
+        } else {
+          console.warn("gateway E2EE requires the device password");
+        }
       }
       break;
     case "connected":
@@ -361,12 +369,11 @@ function handleJsonMessage(data) {
   }
 }
 
-async function prepareE2ee(certB64) {
-  if (!supportsChaCha20Poly1305()) {
+async function prepareE2ee(password) {
+  if (!(await probeChaCha20Poly1305())) {
     throw new Error("Browser lacks ChaCha20-Poly1305 support");
   }
-  const certDer = certDerFromBase64(certB64);
-  const sessionKey = await sessionKeyFromCert(certDer);
+  const sessionKey = await sessionKeyFromPassword(password);
   state.sessionCryptoKey = await importSessionKey(sessionKey);
   state.e2eeReady = true;
 }
@@ -419,10 +426,7 @@ async function connectRelay(deviceId, password) {
   setPathChip("Relay");
 
   try {
-    const session = await connectToRelayDevice(deviceId, password);
-    if (session.hostCertB64) {
-      await prepareE2ee(session.hostCertB64);
-    }
+    await prepareE2ee(password);
 
     const viewer = new LuminaWebRtcViewer({
       relayEndpoint: session.relayEndpoint,
@@ -489,6 +493,7 @@ function teardownTransports() {
   state.webrtc = null;
   latestVideoSlot.clear();
   decoder.close();
+  stream.dispose();
   remoteAudio.stop();
   resetSessionUi();
 }
@@ -868,9 +873,6 @@ function bootstrap() {
   const host = params.get("device") || defaultHost();
   els.hostInput.value = host;
   els.wsUrl.value = localStorage.getItem("lumina.wsUrl") || gatewayUrlForHost(host) || "";
-  if (params.get("password")) {
-    els.relayPassword.value = params.get("password");
-  }
   updateRelayPasswordVisibility();
 
   renderRecentHosts();
@@ -884,7 +886,7 @@ function bootstrap() {
     const parsed = parseHostInput(host);
     if (!parsed) return;
     if (parsed.mode === "relay") {
-      const password = params.get("password") || els.relayPassword.value.trim();
+      const password = els.relayPassword.value.trim();
       if (password) connectRelay(parsed.deviceId, password);
       return;
     }

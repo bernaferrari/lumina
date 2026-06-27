@@ -6,19 +6,41 @@ import java.net.URLClassLoader
 import java.util.ServiceLoader
 
 /**
- * Loads sandboxed JVM plugin bundles (JAR) via [ServiceLoader].
+ * Loads dynamically-installed JVM plugin bundles (JAR) via [ServiceLoader].
+ *
  * Bundle format: UTF-8 JSON manifest, NUL separator, then JAR bytes.
+ *
+ * SECURITY: this loader is the in-process admission gate. Before ANY bytecode
+ * is classloaded, the JAR MUST pass [PluginSignatureVerifier] — unsigned or
+ * untrusted bundles are refused. Note that in-process classloading is **not** a
+ * sandbox (see [PluginSignatureVerifier]); a signed, trusted plugin still runs
+ * with host privileges once admitted. Sensitive capability enforcement at the
+ * host-API level is handled by [CapabilityPluginApi] and [DefaultPluginRegistry].
+ *
+ * @param verifier mandatory signature gate; defaults to [DenyAllSignatureVerifier]
+ *                 so a misconfigured loader refuses everything rather than
+ *                 executing untrusted code.
  */
-class JvmDynamicPluginLoader : PluginLoader {
+class JvmDynamicPluginLoader(
+    private val verifier: PluginSignatureVerifier = DenyAllSignatureVerifier,
+) : PluginLoader {
     private val loaded = mutableMapOf<String, LoadedPlugin>()
 
     override suspend fun load(metadata: PluginMetadata, bytes: ByteArray): LuminaPlugin {
         require(metadata.runtime == PluginRuntime.KOTLIN_SCRIPT || metadata.runtime == PluginRuntime.NATIVE) {
             "JVM loader supports KOTLIN_SCRIPT and NATIVE runtimes only"
         }
-        enforcePermissions(metadata)
 
         val jarBytes = extractJarBytes(bytes)
+
+        // ADMISSION GATE — refuse unsigned/untrusted bundles before classloading.
+        when (val result = verifier.verify(metadata, jarBytes)) {
+            is PluginSignatureResult.Trusted -> Unit
+            is PluginSignatureResult.Untrusted -> throw SecurityException(
+                "Refused dynamic plugin '${metadata.id}': ${result.reason}",
+            )
+        }
+
         val jarFile = writeTempJar(metadata.id, jarBytes)
         val parent = LuminaPlugin::class.java.classLoader
         val loader = URLClassLoader(arrayOf<URL>(jarFile.toURI().toURL()), parent)
@@ -39,20 +61,9 @@ class JvmDynamicPluginLoader : PluginLoader {
     override fun loadedPlugins(): List<PluginMetadata> =
         loaded.values.map { it.plugin.metadata }
 
-    private fun enforcePermissions(metadata: PluginMetadata) {
-        val blocked = metadata.permissions.filter { permission ->
-            permission in BLOCKED_ON_DYNAMIC_LOAD
-        }
-        if (blocked.isNotEmpty()) {
-            throw SecurityException(
-                "Plugin ${metadata.id} requests blocked permissions: $blocked",
-            )
-        }
-    }
-
     private fun extractJarBytes(bytes: ByteArray): ByteArray {
-        require(bytes.size <= MAX_PLUGIN_JAR_BYTES) {
-            "Plugin bundle exceeds ${MAX_PLUGIN_JAR_BYTES} byte limit"
+        require(bytes.size <= MAX_PLUGIN_BUNDLE_BYTES) {
+            "Plugin bundle exceeds ${MAX_PLUGIN_BUNDLE_BYTES} byte limit"
         }
         val separator = bytes.indexOf(0)
         require(separator >= 0 && separator < bytes.lastIndex) {
@@ -80,11 +91,6 @@ class JvmDynamicPluginLoader : PluginLoader {
 
     companion object {
         private const val MAX_PLUGIN_JAR_BYTES = 32 * 1024 * 1024
-
-        private val BLOCKED_ON_DYNAMIC_LOAD = setOf(
-            PluginPermission.FILE_ACCESS,
-            PluginPermission.NETWORK,
-            PluginPermission.INPUT_INJECT,
-        )
+        private const val MAX_PLUGIN_BUNDLE_BYTES = MAX_PLUGIN_JAR_BYTES + 64 * 1024
     }
 }

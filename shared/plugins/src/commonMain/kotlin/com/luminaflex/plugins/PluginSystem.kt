@@ -4,7 +4,13 @@ import kotlinx.serialization.Serializable
 
 /**
  * Extensible plugin system — Kotlin scripting, WASM, and Rust dynamic libs.
- * All plugins run sandboxed with capability grants.
+ *
+ * SECURITY MODEL: plugins do NOT run in a sandbox. Dynamic (third-party)
+ * plugins are gated by signature verification at load time and a
+ * capability-checked [PluginApi] facade at runtime (see [PluginTrust] and
+ * [CapabilityPluginApi]). Genuine isolation of untrusted code requires an
+ * out-of-process or WASM loader ([ProcessPluginLoader] / [WasmPluginLoader]);
+ * in-process hardening only controls admission and host-API access.
  */
 interface LuminaPlugin {
     val metadata: PluginMetadata
@@ -68,8 +74,19 @@ sealed interface PluginEvent {
 interface PluginApi {
     suspend fun showOverlay(content: String)
     suspend fun runOcr(region: ScreenRegion): String
-    suspend fun executeMacro(steps: List<MacroStep>)
     suspend fun summarizeScreen(): String
+
+    /** Inject a sequence of input events. Requires [PluginPermission.INPUT_INJECT]. */
+    suspend fun executeMacro(steps: List<MacroStep>)
+
+    /** Read a file from the host. Requires [PluginPermission.FILE_ACCESS]. */
+    suspend fun readFile(path: String): ByteArray
+
+    /** Write a file on the host. Requires [PluginPermission.FILE_ACCESS]. */
+    suspend fun writeFile(path: String, data: ByteArray)
+
+    /** Perform an HTTP(S) request. Requires [PluginPermission.NETWORK]. */
+    suspend fun fetchUri(url: String): String
 }
 
 data class ScreenRegion(val x: Int, val y: Int, val width: Int, val height: Int)

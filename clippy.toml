@@ -1,0 +1,4 @@
+# Clippy configuration — https://doc.rust-lang.org/clippy/configuration.html
+# MSRV-aware lints. The workspace uses 1.87-stable APIs (e.g. `is_multiple_of`,
+# `div_ceil`), so the floor is 1.87 — README documents "Rust 1.87+".
+msrv = "1.87"

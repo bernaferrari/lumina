@@ -3,6 +3,8 @@ use std::net::SocketAddr;
 use lumina_core::control::ControlMessage;
 use lumina_core::error::{LuminaError, Result};
 use lumina_core::protocol::VideoPacket;
+use lumina_crypto::{Decryptor, Encryptor, MIN_RECORD_LEN};
+use parking_lot::Mutex;
 use quinn::rustls::pki_types::CertificateDer;
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
 use tokio::sync::mpsc;
@@ -14,6 +16,9 @@ pub struct QuicConfig {
     pub bind_addr: SocketAddr,
     pub max_idle_timeout_ms: u64,
     pub enable_bbr: bool,
+    /// Reserved / no-op: real forward-error-correction is not implemented yet.
+    /// Keyframe duplication on a reliable QUIC stream was removed (it only
+    /// doubled bandwidth with no reliability benefit).
     pub enable_fec: bool,
     pub alpn: String,
 }
@@ -24,7 +29,7 @@ impl Default for QuicConfig {
             bind_addr: "0.0.0.0:4433".parse().expect("valid addr"),
             max_idle_timeout_ms: 30_000,
             enable_bbr: true,
-            enable_fec: true,
+            enable_fec: false,
             alpn: "lumina/1".to_string(),
         }
     }
@@ -33,22 +38,16 @@ impl Default for QuicConfig {
 pub struct QuicServer {
     endpoint: Endpoint,
     identity: SelfSigned,
-    enable_fec: bool,
 }
 
 impl QuicServer {
     pub fn new(config: QuicConfig) -> Result<Self> {
         let identity = tls::generate_self_signed()?;
-        let transport =
-            tls::transport_config(config.enable_bbr, config.max_idle_timeout_ms);
+        let transport = tls::transport_config(config.enable_bbr, config.max_idle_timeout_ms);
         let server_config = tls::server_config_with_transport(&identity, transport)?;
         let endpoint = Endpoint::server(server_config, config.bind_addr)
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(Self {
-            endpoint,
-            identity,
-            enable_fec: config.enable_fec,
-        })
+        Ok(Self { endpoint, identity })
     }
 
     pub fn local_addr(&self) -> Result<SocketAddr> {
@@ -70,13 +69,12 @@ impl QuicServer {
         let connection = incoming
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(QuicConnection::new(connection, self.enable_fec))
+        Ok(QuicConnection::new(connection))
     }
 }
 
 pub struct QuicClient {
     endpoint: Endpoint,
-    enable_fec: bool,
 }
 
 impl QuicClient {
@@ -86,16 +84,12 @@ impl QuicClient {
     }
 
     pub fn with_trusted_cert(config: QuicConfig, cert: &CertificateDer<'static>) -> Result<Self> {
-        let transport =
-            tls::transport_config(config.enable_bbr, config.max_idle_timeout_ms);
+        let transport = tls::transport_config(config.enable_bbr, config.max_idle_timeout_ms);
         let client_config = tls::client_config_from_cert_with_transport(cert, transport)?;
         let mut endpoint = Endpoint::client(config.bind_addr)
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
         endpoint.set_default_client_config(client_config);
-        Ok(Self {
-            endpoint,
-            enable_fec: config.enable_fec,
-        })
+        Ok(Self { endpoint })
     }
 
     pub async fn connect(&self, remote: SocketAddr) -> Result<QuicConnection> {
@@ -105,22 +99,18 @@ impl QuicClient {
             .map_err(|error| LuminaError::Transport(error.to_string()))?
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(QuicConnection::new(connection, self.enable_fec))
+        Ok(QuicConnection::new(connection))
     }
 }
 
 #[derive(Clone)]
 pub struct QuicConnection {
     connection: Connection,
-    enable_fec: bool,
 }
 
 impl QuicConnection {
-    fn new(connection: Connection, enable_fec: bool) -> Self {
-        Self {
-            connection,
-            enable_fec,
-        }
+    fn new(connection: Connection) -> Self {
+        Self { connection }
     }
 
     pub fn remote_address(&self) -> SocketAddr {
@@ -133,11 +123,7 @@ impl QuicConnection {
             .open_bi()
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(VideoStream {
-            send,
-            recv,
-            enable_fec: self.enable_fec,
-        })
+        Ok(VideoStream { send, recv })
     }
 
     pub async fn accept_video_stream(&self) -> Result<VideoStream> {
@@ -146,11 +132,7 @@ impl QuicConnection {
             .accept_bi()
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(VideoStream {
-            send,
-            recv,
-            enable_fec: self.enable_fec,
-        })
+        Ok(VideoStream { send, recv })
     }
 
     pub async fn open_control_stream(&self) -> Result<ControlStream> {
@@ -159,7 +141,7 @@ impl QuicConnection {
             .open_bi()
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(ControlStream { send, recv })
+        Ok(ControlStream::new(send, recv))
     }
 
     pub async fn accept_control_stream(&self) -> Result<ControlStream> {
@@ -168,7 +150,7 @@ impl QuicConnection {
             .accept_bi()
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(ControlStream { send, recv })
+        Ok(ControlStream::new(send, recv))
     }
 
     pub fn rtt_ms(&self) -> f64 {
@@ -179,7 +161,6 @@ impl QuicConnection {
 pub struct VideoStream {
     send: SendStream,
     recv: RecvStream,
-    enable_fec: bool,
 }
 
 impl VideoStream {
@@ -189,12 +170,6 @@ impl VideoStream {
             .write_all(&encoded)
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        if self.enable_fec && packet.keyframe {
-            self.send
-                .write_all(&encoded)
-                .await
-                .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        }
         Ok(())
     }
 
@@ -229,44 +204,123 @@ impl VideoStream {
     }
 }
 
+/// A bidirectional control channel.
+///
+/// Starts in **plaintext** mode (used for the handshake). After the
+/// authenticated ECDHE handshake both endpoints call [`enable_crypto`] with
+/// per-direction keys; from then on every record is AEAD-sealed
+/// (`u32 len || nonce || ciphertext+tag`). Plaintext mode also enforces a
+/// payload cap ([`MAX_CONTROL_PAYLOAD_BYTES`]) to prevent OOM via hostile
+/// length headers.
 pub struct ControlStream {
     send: SendStream,
     recv: RecvStream,
+    seal: Option<Mutex<Encryptor>>,
+    open: Option<Mutex<Decryptor>>,
 }
 
 impl ControlStream {
+    pub fn new(send: SendStream, recv: RecvStream) -> Self {
+        Self {
+            send,
+            recv,
+            seal: None,
+            open: None,
+        }
+    }
+
+    /// Switch the stream to AEAD-protected records using per-direction keys.
+    /// `send_key` encrypts outbound records; `recv_key` decrypts inbound.
+    pub fn enable_crypto(&mut self, send_key: &[u8; 32], recv_key: &[u8; 32]) {
+        self.seal = Some(Mutex::new(Encryptor::new(send_key)));
+        self.open = Some(Mutex::new(Decryptor::new(recv_key)));
+    }
+
+    pub fn crypto_enabled(&self) -> bool {
+        self.seal.is_some()
+    }
+
     pub async fn send_message(&mut self, message: &ControlMessage) -> Result<()> {
         let encoded = message.encode();
-        self.send
-            .write_all(&encoded)
-            .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        match &self.seal {
+            Some(seal) => {
+                let ciphertext = seal.lock().encrypt(&encoded)?;
+                let len = u32::try_from(ciphertext.len())
+                    .map_err(|_| LuminaError::Transport("control record too large".into()))?;
+                self.send
+                    .write_all(&len.to_le_bytes())
+                    .await
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+                self.send
+                    .write_all(&ciphertext)
+                    .await
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+            }
+            None => {
+                self.send
+                    .write_all(&encoded)
+                    .await
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+            }
+        }
         Ok(())
     }
 
     pub async fn recv_message(&mut self) -> Result<ControlMessage> {
-        let mut header = [0u8; 9];
-        self.recv
-            .read_exact(&mut header)
-            .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        let payload_len = usize::try_from(u32::from_le_bytes(
-            header[5..9]
-                .try_into()
-                .map_err(|_| LuminaError::Transport("control length".into()))?,
-        ))
-        .map_err(|_| LuminaError::Transport("control payload overflow".into()))?;
-        let mut payload = vec![0u8; payload_len];
-        if payload_len > 0 {
-            self.recv
-                .read_exact(&mut payload)
-                .await
-                .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        match &self.open {
+            Some(open) => {
+                let mut len_buf = [0u8; 4];
+                self.recv
+                    .read_exact(&mut len_buf)
+                    .await
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+                let record_len = usize::try_from(u32::from_le_bytes(len_buf))
+                    .map_err(|_| LuminaError::Transport("control record length overflow".into()))?;
+                let max = lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES + MIN_RECORD_LEN;
+                if record_len > max {
+                    return Err(LuminaError::Transport(format!(
+                        "control record exceeds {max} byte limit"
+                    )));
+                }
+                let mut ciphertext = vec![0u8; record_len];
+                self.recv
+                    .read_exact(&mut ciphertext)
+                    .await
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+                let plaintext = open.lock().decrypt_packet(&ciphertext)?;
+                ControlMessage::decode(&plaintext)
+            }
+            None => {
+                let mut header = [0u8; 9];
+                self.recv
+                    .read_exact(&mut header)
+                    .await
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+                let payload_len = usize::try_from(u32::from_le_bytes(
+                    header[5..9]
+                        .try_into()
+                        .map_err(|_| LuminaError::Transport("control length".into()))?,
+                ))
+                .map_err(|_| LuminaError::Transport("control payload overflow".into()))?;
+                if payload_len > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
+                    return Err(LuminaError::Transport(format!(
+                        "control payload exceeds {} byte limit",
+                        lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES
+                    )));
+                }
+                let mut payload = vec![0u8; payload_len];
+                if payload_len > 0 {
+                    self.recv
+                        .read_exact(&mut payload)
+                        .await
+                        .map_err(|error| LuminaError::Transport(error.to_string()))?;
+                }
+                let mut frame = Vec::with_capacity(9 + payload_len);
+                frame.extend_from_slice(&header);
+                frame.extend_from_slice(&payload);
+                ControlMessage::decode(&frame)
+            }
         }
-        let mut frame = Vec::with_capacity(9 + payload_len);
-        frame.extend_from_slice(&header);
-        frame.extend_from_slice(&payload);
-        ControlMessage::decode(&frame)
     }
 }
 
@@ -308,7 +362,7 @@ pub fn spawn_receiver(mut stream: VideoStream, _buffer: usize) -> FrameReceiver 
             let Some(packet) = packet else {
                 continue;
             };
-            if packet.timestamp_us <= last_timestamp {
+            if packet.timestamp_us < last_timestamp {
                 continue;
             }
             last_timestamp = packet.timestamp_us;

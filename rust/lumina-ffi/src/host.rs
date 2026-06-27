@@ -15,12 +15,13 @@ use lumina_core::file_transfer::{
     finish_transfer, register_incoming_transfer, write_incoming_chunk,
 };
 use lumina_core::protocol::VideoPacket;
-use lumina_crypto::{encrypt_video_payload, session_key_from_cert, Encryptor};
+use lumina_crypto::{Encryptor, LABEL_VIDEO_S2C, encrypt_video_payload, password_video_key};
 use lumina_transport::quic::{ControlStream, QuicConfig, QuicServer, VideoStream};
 use lumina_transport::tls;
 use parking_lot::Mutex;
 
 use crate::{LuminaEncodedPacket, LuminaFfiError};
+use crate::server_handshake;
 
 #[uniffi::export(callback_interface)]
 pub trait HostInputCallback: Send + Sync {
@@ -33,6 +34,13 @@ static HOST_INPUT_CALLBACK: std::sync::LazyLock<Mutex<Option<Arc<dyn HostInputCa
 #[uniffi::export]
 pub fn set_host_input_callback(callback: Box<dyn HostInputCallback>) {
     *HOST_INPUT_CALLBACK.lock() = Some(Arc::from(callback));
+}
+
+/// Set the host's expected E2EE credential (device password / access code).
+/// `None` => ECDHE-only (attended / transport-authenticated direct sessions).
+#[uniffi::export]
+pub fn set_host_credential(credential: Option<String>) {
+    HOST.lock().host_credential = credential.map(String::into_bytes);
 }
 
 const PACKET_QUEUE_DEPTH: usize = 4;
@@ -59,6 +67,8 @@ struct HostEngineState {
     stream_max_height: AtomicU32,
     stream_bitrate_kbps: AtomicU32,
     stream_max_fps: AtomicU32,
+    /// Expected E2EE credential (device password / access code).
+    host_credential: Option<Vec<u8>>,
 }
 
 impl Default for HostEngineState {
@@ -72,6 +82,7 @@ impl Default for HostEngineState {
             stream_max_height: AtomicU32::new(1080),
             stream_bitrate_kbps: AtomicU32::new(12_000),
             stream_max_fps: AtomicU32::new(60),
+            host_credential: None,
         }
     }
 }
@@ -303,12 +314,9 @@ pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(),
     .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     tls::write_certificate(&cert_path, server.identity())
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let session_key = session_key_from_cert(server.identity().cert().as_ref());
-
     {
-        let mut host_state = HOST.lock();
+        let host_state = HOST.lock();
         host_state.running.store(true, Ordering::SeqCst);
-        host_state.encryptor = Some(Mutex::new(Encryptor::new(&session_key)));
     }
     let running = Arc::new(AtomicBool::new(true));
     running.store(true, Ordering::SeqCst);
@@ -346,10 +354,25 @@ pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(),
                         continue;
                     }
                 };
-                let control_stream = match connection.open_control_stream().await {
+                let mut control_stream = match connection.open_control_stream().await {
                     Ok(stream) => stream,
                     Err(error) => {
                         tracing::warn!("host control stream failed: {error}");
+                        continue;
+                    }
+                };
+
+                // Authenticated E2EE handshake: refuse control (and continue)
+                // if the viewer cannot prove it knows the host credential.
+                let expected_credential = HOST.lock().host_credential.clone().unwrap_or_default();
+                let video_key = match server_handshake(&mut control_stream, &expected_credential).await {
+                    Ok(Some(secret)) => secret.key(LABEL_VIDEO_S2C),
+                    Ok(None) => {
+                        tracing::info!("browser/gateway viewer: password-derived video E2EE");
+                        password_video_key(&expected_credential)
+                    }
+                    Err(error) => {
+                        tracing::warn!("viewer E2EE handshake failed; dropping: {error}");
                         continue;
                     }
                 };
@@ -375,7 +398,7 @@ pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(),
                 let mut host_state = HOST.lock();
                 host_state.session = Some(HostSession {
                     packet_tx,
-                    encryptor: Mutex::new(Encryptor::new(&session_key)),
+                    encryptor: Mutex::new(Encryptor::new(&video_key)),
                 });
                 drop(host_state);
 
@@ -484,8 +507,8 @@ pub fn host_send_audio(samples: Vec<u8>) -> Result<(), LuminaFfiError> {
 
     #[cfg(feature = "webrtc")]
     {
-        return crate::webrtc_transport::send_control(ControlMessage::audio_frame(&frame))
-            .map_err(|_| LuminaFfiError::Transport);
+        crate::webrtc_transport::send_control(ControlMessage::audio_frame(&frame))
+            .map_err(|_| LuminaFfiError::Transport)
     }
 
     #[cfg(not(feature = "webrtc"))]

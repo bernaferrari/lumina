@@ -61,9 +61,8 @@ impl VpxDecoder {
         }
 
         let image = unsafe { &*image_ptr };
-        let width = u32::try_from(image.d_w).map_err(|_| LuminaError::Codec("width overflow".into()))?;
-        let height =
-            u32::try_from(image.d_h).map_err(|_| LuminaError::Codec("height overflow".into()))?;
+        let width = image.d_w;
+        let height = image.d_h;
 
         let needed = usize::try_from(u64::from(width) * u64::from(height) * 4)
             .map_err(|_| LuminaError::Codec("rgba buffer overflow".into()))?;

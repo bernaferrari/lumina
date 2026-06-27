@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use parking_lot::Mutex;
@@ -16,6 +17,8 @@ pub(crate) struct AppState {
     pub(crate) devices: Arc<Mutex<HashMap<String, DeviceRecord>>>,
     pub(crate) sessions: Arc<Mutex<HashMap<String, String>>>,
     pub(crate) session_tokens: Arc<Mutex<HashMap<String, String>>>,
+    /// session_id -> last activity epoch-seconds (drives eviction).
+    pub(crate) session_activity: Arc<Mutex<HashMap<String, f64>>>,
     pub(crate) webrtc_signals: Arc<Mutex<HashMap<String, WebRtcRoom>>>,
     pub(crate) rate_hits: Arc<Mutex<HashMap<String, Vec<Instant>>>>,
     pub(crate) web_root: String,
@@ -24,6 +27,8 @@ pub(crate) struct AppState {
     pub(crate) support_codes: Arc<Mutex<HashMap<String, SupportCodeEntry>>>,
     /// session_id -> agreed transport (MOQ, WEBRTC, QUIC)
     pub(crate) session_transports: Arc<Mutex<HashMap<String, String>>>,
+    /// Debounce flag: set by `persist_devices`, flushed by the background persist loop.
+    pub(crate) devices_dirty: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -51,6 +56,7 @@ pub(crate) struct WebRtcRoom {
     pub(crate) offer: Option<Value>,
     pub(crate) answer: Option<Value>,
     pub(crate) ice: Vec<Value>,
+    pub(crate) last_activity: f64,
 }
 
 #[derive(Deserialize)]
@@ -67,6 +73,9 @@ pub(crate) struct RegisterDeviceRequest {
     pub(crate) platform: String,
     #[serde(default, alias = "deviceId")]
     pub(crate) device_id: Option<String>,
+    /// Required (owner proof) when re-registering an existing `device_id`.
+    #[serde(default)]
+    pub(crate) token: Option<String>,
     #[serde(default, alias = "hostCertB64")]
     pub(crate) host_cert_b64: Option<String>,
 }
@@ -118,6 +127,18 @@ pub(crate) struct PendingQuery {
     pub(crate) token: String,
 }
 
+/// Auth carried as query params for `GET` endpoints (`/v1/devices`, `/v1/bootstrap`).
+/// A valid session token OR a valid device token is accepted.
+#[derive(Deserialize)]
+pub(crate) struct AuthQuery {
+    #[serde(default, alias = "deviceId")]
+    pub(crate) device_id: Option<String>,
+    #[serde(default, alias = "sessionId")]
+    pub(crate) session_id: Option<String>,
+    #[serde(default)]
+    pub(crate) token: Option<String>,
+}
+
 #[derive(Serialize)]
 pub(crate) struct DeviceListItem {
     pub(crate) id: String,
@@ -164,3 +185,7 @@ pub(crate) const RATE_WINDOW: std::time::Duration = std::time::Duration::from_se
 pub(crate) const RATE_MAX_DEFAULT: usize = 60;
 pub(crate) const RATE_MAX_CONNECT: usize = 8;
 pub(crate) const SUPPORT_CODE_TTL_SEC: f64 = 3600.0;
+/// Max ICE candidates buffered per WebRTC room (memory bound).
+pub(crate) const MAX_ICE_CANDIDATES: usize = 64;
+/// WebRTC signaling rooms are evicted after this many seconds of inactivity.
+pub(crate) const WEBRTC_SIGNAL_TTL_SEC: f64 = 600.0;

@@ -84,15 +84,12 @@ class SessionMediaServices(
     data class RecordingStopResult(val path: String?, val exportedPath: String?)
 
     fun recordingToastMessage(partialRecording: Boolean, starting: Boolean, stop: RecordingStopResult? = null): String =
-        if (starting) {
-            if (partialRecording) "Recording started (video only)" else "Recording started"
-        } else {
-            when {
-                stop?.exportedPath != null -> "Recording exported to ${stop.exportedPath}"
-                stop?.path != null -> "Recording saved to ${stop.path}"
-                else -> "Recording stopped"
-            }
-        }
+        SessionLifecyclePolicy.recordingToastMessage(
+            partialRecording = partialRecording,
+            starting = starting,
+            path = stop?.path,
+            exportedPath = stop?.exportedPath,
+        )
 
     suspend fun sendCurtain(engine: ProtocolEngine?, enabled: Boolean): Result<Unit>? =
         engine?.sendCurtain(enabled)

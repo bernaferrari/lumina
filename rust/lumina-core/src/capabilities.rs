@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use crate::error::{LuminaError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -87,15 +88,41 @@ pub struct NegotiatedCapabilities {
 
 // Viewer apps send final agreed caps in FFI JSON; this negotiate() is for host SessionManager + tests.
 
-pub fn negotiate(host: &CapabilitySet, client: &CapabilitySet) -> CapabilitySet {
-    CapabilitySet {
-        transport: pick_transport(host.transport, client.transport),
-        video_codec: pick_video_codec(host.video_codec, client.video_codec),
-        audio_codec: if host.audio_codec == client.audio_codec {
-            host.audio_codec
-        } else {
-            client.audio_codec
-        },
+/// Negotiate capabilities by INTERSECTION, mirroring the Kotlin
+/// `TransportNegotiation`: keep only what both sides advertise. Preference
+/// (e.g. codec rank) is a tie-break AMONG mutually-supported options only —
+/// it never invents an option one side does not support.
+///
+/// `CapabilitySet` currently carries a single transport / video codec / audio
+/// codec per side, so the intersection of two singletons is the value when
+/// they are equal and empty otherwise. An empty intersection on transport or
+/// any codec yields `Err(NegotiationFailed)` instead of a fabricated fallback.
+pub fn negotiate(host: &CapabilitySet, client: &CapabilitySet) -> Result<CapabilitySet> {
+    let transport = pick_transport(host.transport, client.transport).ok_or_else(|| {
+        LuminaError::NegotiationFailed(format!(
+            "no common transport (host={:?}, client={:?})",
+            host.transport, client.transport
+        ))
+    })?;
+    let video_codec = pick_video_codec(host.video_codec, client.video_codec).ok_or_else(|| {
+        LuminaError::NegotiationFailed(format!(
+            "no common video codec (host={:?}, client={:?})",
+            host.video_codec, client.video_codec
+        ))
+    })?;
+    let audio_codec = if host.audio_codec == client.audio_codec {
+        host.audio_codec
+    } else {
+        return Err(LuminaError::NegotiationFailed(format!(
+            "no common audio codec (host={:?}, client={:?})",
+            host.audio_codec, client.audio_codec
+        )));
+    };
+
+    Ok(CapabilitySet {
+        transport,
+        video_codec,
+        audio_codec,
         bidirectional_audio: host.bidirectional_audio && client.bidirectional_audio,
         bidirectional_video: host.bidirectional_video && client.bidirectional_video,
         file_transfer: host.file_transfer && client.file_transfer,
@@ -110,50 +137,24 @@ pub fn negotiate(host: &CapabilitySet, client: &CapabilitySet) -> CapabilitySet 
         color_space: if host.color_space == client.color_space {
             host.color_space.clone()
         } else {
+            // Display hint only — a safe common default, not a protocol decision.
             "SRGB".into()
         },
         e2ee: host.e2ee && client.e2ee,
-    }
+    })
 }
 
-fn pick_transport(host: TransportKind, client: TransportKind) -> TransportKind {
-    if host == client {
-        return host;
-    }
-    if host == TransportKind::Moq || client == TransportKind::Moq {
-        return TransportKind::Moq;
-    }
-    if host == TransportKind::Quic || client == TransportKind::Quic {
-        return TransportKind::Quic;
-    }
-    if host == TransportKind::WebRtc || client == TransportKind::WebRtc {
-        return host;
-    }
-    host
+/// Intersection of two singleton transports: the value when equal, else none.
+fn pick_transport(host: TransportKind, client: TransportKind) -> Option<TransportKind> {
+    (host == client).then_some(host)
 }
 
-fn pick_video_codec(host: VideoCodec, client: VideoCodec) -> VideoCodec {
-    if host == client {
-        return host;
-    }
-    let host_rank = codec_rank(host);
-    let client_rank = codec_rank(client);
-    if host_rank <= client_rank {
-        host
-    } else {
-        client
-    }
-}
-
-/// Lower rank = preferred. AV1 → VP9 → VP8 (Chrome RD family); H.265/H.264 legacy.
-fn codec_rank(codec: VideoCodec) -> u8 {
-    match codec {
-        VideoCodec::Av1 => 0,
-        VideoCodec::Vp9 => 1,
-        VideoCodec::Vp8 => 2,
-        VideoCodec::H265 => 3,
-        VideoCodec::H264 => 4,
-    }
+/// Intersection of two singleton video codecs: the value when equal, else none.
+/// Once these become multi-codec sets, preference (codec rank) would tie-break
+/// within the mutually-supported subset; for the current single-codec model
+/// the only common codec is the one both sides advertise.
+fn pick_video_codec(host: VideoCodec, client: VideoCodec) -> Option<VideoCodec> {
+    (host == client).then_some(host)
 }
 
 #[cfg(test)]
@@ -161,7 +162,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picks_vp8_when_only_common_legacy() {
+    fn intersects_equal_transport_and_codecs() {
+        let host = CapabilitySet::default();
+        let client = CapabilitySet::default();
+        let agreed = negotiate(&host, &client).expect("equal caps must intersect");
+        assert_eq!(agreed.transport, TransportKind::Quic);
+        assert_eq!(agreed.video_codec, VideoCodec::Av1);
+        assert_eq!(agreed.audio_codec, AudioCodec::Opus);
+    }
+
+    #[test]
+    fn fails_when_transport_differs() {
+        let host = CapabilitySet {
+            transport: TransportKind::Quic,
+            ..Default::default()
+        };
+        let client = CapabilitySet {
+            transport: TransportKind::WebRtc,
+            ..Default::default()
+        };
+        let err = negotiate(&host, &client).unwrap_err();
+        assert!(matches!(err, LuminaError::NegotiationFailed(_)), "{err:?}");
+    }
+
+    #[test]
+    fn fails_when_video_codec_differs() {
+        // Previously this returned VP8 by preference (a union). Intersection
+        // must reject it: neither side supports the other's codec.
         let host = CapabilitySet {
             video_codec: VideoCodec::Vp8,
             ..Default::default()
@@ -170,35 +197,73 @@ mod tests {
             video_codec: VideoCodec::H264,
             ..Default::default()
         };
-        let agreed = negotiate(&host, &client);
-        assert_eq!(agreed.video_codec, VideoCodec::Vp8);
+        let err = negotiate(&host, &client).unwrap_err();
+        assert!(matches!(err, LuminaError::NegotiationFailed(_)), "{err:?}");
     }
 
     #[test]
-    fn picks_vp9_when_av1_unavailable() {
+    fn fails_when_audio_codec_differs() {
+        let host = CapabilitySet {
+            audio_codec: AudioCodec::Opus,
+            ..Default::default()
+        };
+        let client = CapabilitySet {
+            audio_codec: AudioCodec::Aac,
+            ..Default::default()
+        };
+        assert!(matches!(
+            negotiate(&host, &client).unwrap_err(),
+            LuminaError::NegotiationFailed(_)
+        ));
+    }
+
+    #[test]
+    fn preference_only_tiebreaks_within_mutually_supported() {
+        // Both advertise AV1 (the only mutually-supported codec) -> AV1 wins.
+        let host = CapabilitySet {
+            video_codec: VideoCodec::Av1,
+            ..Default::default()
+        };
+        let client = CapabilitySet {
+            video_codec: VideoCodec::Av1,
+            ..Default::default()
+        };
+        assert_eq!(
+            negotiate(&host, &client).unwrap().video_codec,
+            VideoCodec::Av1
+        );
+        // Same value at any rank still intersects to that value.
         let host = CapabilitySet {
             video_codec: VideoCodec::Vp9,
             ..Default::default()
         };
         let client = CapabilitySet {
-            video_codec: VideoCodec::H264,
+            video_codec: VideoCodec::Vp9,
             ..Default::default()
         };
-        let agreed = negotiate(&host, &client);
-        assert_eq!(agreed.video_codec, VideoCodec::Vp9);
+        assert_eq!(
+            negotiate(&host, &client).unwrap().video_codec,
+            VideoCodec::Vp9
+        );
     }
 
     #[test]
-    fn negotiates_common_capabilities() {
-        let host = CapabilitySet::default();
-        let client = CapabilitySet {
-            max_fps: 60,
+    fn intersects_numeric_and_boolean_caps() {
+        let host = CapabilitySet {
+            max_fps: 120,
             collaboration: true,
+            e2ee: true,
             ..Default::default()
         };
-        let agreed = negotiate(&host, &client);
-        assert_eq!(agreed.max_fps, 60);
-        assert!(!agreed.collaboration);
-        assert!(agreed.e2ee);
+        let client = CapabilitySet {
+            max_fps: 60,
+            collaboration: false,
+            e2ee: true,
+            ..Default::default()
+        };
+        let agreed = negotiate(&host, &client).unwrap();
+        assert_eq!(agreed.max_fps, 60); // min of the two
+        assert!(!agreed.collaboration); // && -> false
+        assert!(agreed.e2ee); // && -> true
     }
 }

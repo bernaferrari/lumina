@@ -48,6 +48,21 @@ pub struct EncodedVideoFrame {
     pub codec: VideoCodec,
 }
 
+/// Frames a different motion bucket must persist before we pay for a rav1e
+/// `Context` rebuild. At 60 fps this is ~133 ms — short enough to re-tune on a
+/// real scene change, long enough to ignore a single-frame motion spike.
+const BUCKET_HYSTERESIS_FRAMES: u32 = 8;
+
+/// Cached chroma planes for the `reuse_chroma` cheat. Only U/V are stored, so
+/// the large luma plane (≈4× the chroma) is never cloned on the hot path.
+#[derive(Clone)]
+struct ChromaPlanes {
+    u_plane: Vec<u8>,
+    v_plane: Vec<u8>,
+    width: u32,
+    height: u32,
+}
+
 pub struct VideoEncoder {
     config: VideoEncoderConfig,
     context: Option<Context<u8>>,
@@ -55,7 +70,12 @@ pub struct VideoEncoder {
     height: u32,
     active_tuning: Option<FastAv1Tuning>,
     motion_bucket: Option<u8>,
-    previous_yuv: Option<Yuv420Frame>,
+    /// Hysteresis: motion bucket we are considering adopting.
+    pending_bucket: u8,
+    /// Consecutive frames spent at `pending_bucket` without committing.
+    bucket_streak: u32,
+    /// Previous chroma planes for the `reuse_chroma` cheat (luma is never stored).
+    previous_chroma: Option<ChromaPlanes>,
     thread_count: usize,
 }
 
@@ -71,7 +91,9 @@ impl VideoEncoder {
             height: 0,
             active_tuning: None,
             motion_bucket: None,
-            previous_yuv: None,
+            pending_bucket: 0,
+            bucket_streak: 0,
+            previous_chroma: None,
             thread_count,
         }
     }
@@ -107,33 +129,73 @@ impl VideoEncoder {
             motion,
             self.thread_count,
         );
+        // --- Context (re)initialization with hysteresis ----------------------
+        // rav1e cannot retune bitrate/tiles/speed without rebuilding the
+        // `Context`, and a rebuild stalls the frame threads (stutter). We
+        // therefore reinitialize only on resolution change or first frame, and
+        // adopt a *new* motion bucket only after it has persisted for
+        // `BUCKET_HYSTERESIS_FRAMES` consecutive frames — a one-frame motion
+        // spike (window popup, scroll burst) no longer thrashes the encoder.
         let bucket = motion_bucket(motion.motion_score);
+        let (pending, streak, sustained) = evaluate_bucket_hysteresis(
+            self.motion_bucket,
+            bucket,
+            self.pending_bucket,
+            self.bucket_streak,
+        );
+        self.pending_bucket = pending;
+        self.bucket_streak = streak;
         let needs_reinit = self.context.is_none()
             || self.width != encode_width
             || self.height != encode_height
-            || self.motion_bucket != Some(bucket);
+            || sustained;
         if needs_reinit {
             self.init_context(encode_width, encode_height, &tuning)?;
             self.motion_bucket = Some(bucket);
+            self.pending_bucket = bucket;
+            self.bucket_streak = 0;
         }
         self.active_tuning = Some(tuning);
 
+        // --- RGBA → YUV420 ----------------------------------------------------
         let mut yuv = rgba_to_yuv420_with_matrix(frame, self.config.color_matrix)?;
+        // Chroma-reuse cheat: freeze U/V at the previous static frame. We copy
+        // the *frozen* chroma into the source frame (one chroma memcpy, buffer
+        // reused — no allocation); the expensive luma plane is never cloned.
         if tuning.reuse_chroma {
-            if let Some(ref previous) = self.previous_yuv {
+            if let Some(ref previous) = self.previous_chroma {
                 if previous.width == yuv.width && previous.height == yuv.height {
                     yuv.u_plane.clone_from(&previous.u_plane);
                     yuv.v_plane.clone_from(&previous.v_plane);
                 }
             }
         }
-        self.previous_yuv = Some(yuv.clone());
-        let context = self
-            .context
-            .as_ref()
-            .ok_or_else(|| LuminaError::Codec("encoder not initialized".into()))?;
-        let mut rav1e_frame = context.new_frame();
-        copy_yuv_to_frame(&yuv, &mut rav1e_frame)?;
+
+        // Copy into the rav1e frame inside a block so the immutable context
+        // borrow ends before we mutate `previous_chroma` below.
+        let rav1e_frame = {
+            let context = self
+                .context
+                .as_ref()
+                .ok_or_else(|| LuminaError::Codec("encoder not initialized".into()))?;
+            let mut rav1e_frame = context.new_frame();
+            copy_yuv_to_frame(&yuv, &mut rav1e_frame)?;
+            rav1e_frame
+        };
+
+        // Stash chroma for the next reuse frame by *moving* it out — zero copy,
+        // zero allocation. When chroma reuse is off (motion) we drop the stale
+        // buffer so interactive frames pay nothing.
+        if tuning.reuse_chroma {
+            self.previous_chroma = Some(ChromaPlanes {
+                u_plane: yuv.u_plane,
+                v_plane: yuv.v_plane,
+                width: yuv.width,
+                height: yuv.height,
+            });
+        } else {
+            self.previous_chroma = None;
+        }
 
         let context = self
             .context
@@ -200,7 +262,7 @@ impl VideoEncoder {
         self.context = Some(context);
         self.width = width;
         self.height = height;
-        self.previous_yuv = None;
+        self.previous_chroma = None;
         Ok(())
     }
 }
@@ -212,6 +274,39 @@ fn motion_bucket(motion_score: f64) -> u8 {
         1
     } else {
         2
+    }
+}
+
+/// Hysteresis decision for adopting a new motion bucket.
+///
+/// Returns `(new_pending_bucket, new_streak, commit)`, where `commit` is true
+/// when the change has persisted long enough to justify a rav1e `Context`
+/// rebuild. Kept pure so the thrash-avoidance logic is unit-testable without
+/// instantiating a real encoder.
+///
+/// - `active`: the bucket the live `Context` was built for (`None` on frame 0).
+/// - `observed`: the bucket computed for the current frame.
+/// - `pending` / `streak`: the hysteresis state carried over from the last call.
+fn evaluate_bucket_hysteresis(
+    active: Option<u8>,
+    observed: u8,
+    pending: u8,
+    streak: u32,
+) -> (u8, u32, bool) {
+    match active {
+        // First frame: commit immediately so the encoder is initialized.
+        None => (observed, 0, true),
+        // Back in agreement with the live bucket — reset the pending change.
+        Some(active) if observed == active => (active, 0, false),
+        // Diverged: accumulate a streak, committing only once it is sustained.
+        Some(_) => {
+            let (pending, streak) = if observed == pending {
+                (pending, streak.saturating_add(1))
+            } else {
+                (observed, 1)
+            };
+            (pending, streak, streak >= BUCKET_HYSTERESIS_FRAMES)
+        }
     }
 }
 
@@ -257,6 +352,60 @@ fn even_dimension(value: u32) -> u32 {
     }
 }
 
+/// Which encoder implementation `VideoEncoderBackend::open` should instantiate,
+/// decided up front so the preference is unit-testable without touching any
+/// platform API.
+///
+/// **Hardware is preferred** whenever its feature is compiled in for the host
+/// platform; rav1e / vpx are software fallbacks only. (`open` still falls back
+/// to software if a hardware session cannot be created at runtime — e.g. no
+/// suitable GPU — so the preference is a *first try*, not a hard requirement.)
+///
+/// Variants are intentionally *not* `cfg`-gated: the enum is a pure choice and
+/// `select_backend` is what restricts which one a given build can ever return.
+/// This keeps `open`'s match exhaustive on every platform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackendChoice {
+    /// rav1e software AV1 — the always-available fallback.
+    Av1Rav1e,
+    /// libvpx software VP8/VP9.
+    Vpx,
+    /// macOS VideoToolbox AV1 hardware (feature `videotoolbox`, macOS 14+).
+    VideoToolboxAv1,
+    /// Windows Media Foundation H.264 hardware (feature `windows-mf`).
+    MediaFoundationH264,
+}
+
+/// Pure backend-selection logic: given the negotiated codec and the compiled-in
+/// features, returns the **preferred** backend.
+///
+/// This is the single source of truth for "which encoder wins"; `open` consults
+/// it and then performs the actual instantiation (with runtime HW fallback).
+/// Android MediaCodec would slot in identically behind a `mediacodec` feature +
+/// `target_os = "android"` arm once that backend lands.
+#[allow(unreachable_code)]
+pub fn select_backend(codec: VideoCodec) -> BackendChoice {
+    match codec {
+        VideoCodec::H264 => {
+            #[cfg(all(feature = "windows-mf", target_os = "windows"))]
+            return BackendChoice::MediaFoundationH264;
+            // No H.264 backend compiled in; open() reports the error.
+            BackendChoice::Av1Rav1e
+        }
+        VideoCodec::Av1 => {
+            #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+            return BackendChoice::VideoToolboxAv1;
+            BackendChoice::Av1Rav1e
+        }
+        VideoCodec::Vp8 | VideoCodec::Vp9 => {
+            #[cfg(feature = "vpx")]
+            return BackendChoice::Vpx;
+            BackendChoice::Av1Rav1e
+        }
+        VideoCodec::H265 => BackendChoice::Av1Rav1e,
+    }
+}
+
 /// Selects the best available encoder for the host platform and negotiated codec.
 pub enum VideoEncoderBackend {
     Av1Software(Box<VideoEncoder>),
@@ -270,52 +419,71 @@ pub enum VideoEncoderBackend {
 
 impl VideoEncoderBackend {
     pub fn open(config: VideoEncoderConfig) -> Result<Self> {
-        match config.codec {
-            VideoCodec::Vp8 | VideoCodec::Vp9 => {
+        // Single source of truth for the preference: `select_backend`. Each arm
+        // instantiates its choice, with hardware backends falling back to the
+        // software rav1e path if the platform session cannot be created.
+        match select_backend(config.codec) {
+            BackendChoice::Vpx => {
                 #[cfg(feature = "vpx")]
                 {
                     tracing::info!("host encoder: libvpx {:?}", config.codec);
-                    return Ok(Self::Vpx(crate::vpx::VpxEncoder::new(config)?));
+                    Ok(Self::Vpx(crate::vpx::VpxEncoder::new(config)?))
                 }
                 #[cfg(not(feature = "vpx"))]
                 {
-                    return Err(LuminaError::Codec(format!(
+                    Err(LuminaError::Codec(format!(
                         "{:?} encoding requires the vpx feature",
                         config.codec
-                    )));
+                    )))
                 }
             }
-            VideoCodec::H264 => {
+            BackendChoice::MediaFoundationH264 => {
                 #[cfg(all(feature = "windows-mf", target_os = "windows"))]
                 {
                     tracing::info!("host encoder: Media Foundation H264 hardware");
-                    return Ok(Self::MfH264(crate::mf_h264::MfH264Encoder::new(config)?));
+                    Ok(Self::MfH264(crate::mf_h264::MfH264Encoder::new(config)?))
                 }
                 #[cfg(not(all(feature = "windows-mf", target_os = "windows")))]
                 {
-                    return Err(LuminaError::Codec(
+                    Err(LuminaError::Codec(
                         "H264 encoding requires the windows-mf feature on Windows".into(),
-                    ));
+                    ))
                 }
             }
-            VideoCodec::Av1 => {}
-            VideoCodec::H265 => {
-                return Err(LuminaError::Codec(format!(
-                    "{:?} host encoding is not implemented",
-                    config.codec
-                )));
+            BackendChoice::VideoToolboxAv1 => {
+                // Hardware AV1 preferred; fall back to software rav1e if the
+                // VideoToolbox session cannot be created at runtime.
+                #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+                {
+                    match crate::videotoolbox::VideoToolboxEncoder::new(config.clone()) {
+                        Ok(hw) => {
+                            tracing::info!(
+                                "host encoder: VideoToolbox AV1 hardware (rav1e fallback on VT miss)"
+                            );
+                            return Ok(Self::Av1VideoToolbox(Box::new(hw)));
+                        }
+                        Err(error) => tracing::warn!(
+                            "VideoToolbox AV1 unavailable, using software rav1e: {error}"
+                        ),
+                    }
+                }
+                tracing::info!("host encoder: rav1e AV1 (motion-adaptive)");
+                Ok(Self::Av1Software(Box::new(VideoEncoder::new(config))))
+            }
+            BackendChoice::Av1Rav1e => {
+                // Codec with no hardware backend negotiated (H265, or H264
+                // off-Windows): rav1e AV1 is the last-resort software path.
+                // H265 is not implemented at all.
+                if matches!(config.codec, VideoCodec::H265) {
+                    return Err(LuminaError::Codec(format!(
+                        "{:?} host encoding is not implemented",
+                        config.codec
+                    )));
+                }
+                tracing::info!("host encoder: rav1e AV1 (motion-adaptive)");
+                Ok(Self::Av1Software(Box::new(VideoEncoder::new(config))))
             }
         }
-
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
-        {
-            if let Ok(hw) = crate::videotoolbox::VideoToolboxEncoder::new(config.clone()) {
-                tracing::info!("host encoder: VideoToolbox AV1 hardware (rav1e fallback on VT miss)");
-                return Ok(Self::Av1VideoToolbox(Box::new(hw)));
-            }
-        }
-        tracing::info!("host encoder: rav1e AV1 (motion-adaptive)");
-        Ok(Self::Av1Software(Box::new(VideoEncoder::new(config))))
     }
 
     pub fn encode(
@@ -345,5 +513,158 @@ impl VideoEncoderBackend {
             #[cfg(all(feature = "windows-mf", target_os = "windows"))]
             Self::MfH264(encoder) => encoder.drain_packets(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lumina_capture::PixelFormat;
+
+    // --- Backend selection (Issue 1: hardware preferred by default) ---------
+
+    #[test]
+    fn select_backend_returns_a_choice_for_every_codec() {
+        // No panic across the full codec space on any feature combination.
+        for codec in [
+            VideoCodec::Av1,
+            VideoCodec::Vp8,
+            VideoCodec::Vp9,
+            VideoCodec::H264,
+            VideoCodec::H265,
+        ] {
+            let _ = select_backend(codec);
+        }
+    }
+
+    /// Without the `videotoolbox` feature, AV1 must resolve to software rav1e.
+    #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+    #[test]
+    fn av1_falls_back_to_software_without_videotoolbox() {
+        assert_eq!(select_backend(VideoCodec::Av1), BackendChoice::Av1Rav1e);
+    }
+
+    /// With `videotoolbox` on macOS, AV1 must PREFER the hardware path.
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    #[test]
+    fn av1_prefers_videotoolbox_hardware() {
+        assert_eq!(select_backend(VideoCodec::Av1), BackendChoice::VideoToolboxAv1);
+    }
+
+    /// With `windows-mf` on Windows, H.264 must PREFER the hardware path.
+    #[cfg(all(feature = "windows-mf", target_os = "windows"))]
+    #[test]
+    fn h264_prefers_media_foundation_hardware() {
+        assert_eq!(
+            select_backend(VideoCodec::H264),
+            BackendChoice::MediaFoundationH264
+        );
+    }
+
+    #[cfg(feature = "vpx")]
+    #[test]
+    fn vp8_vp9_select_vpx() {
+        assert_eq!(select_backend(VideoCodec::Vp8), BackendChoice::Vpx);
+        assert_eq!(select_backend(VideoCodec::Vp9), BackendChoice::Vpx);
+    }
+
+    // --- Hysteresis (Issue 3: no context thrash on transient motion) ---------
+
+    #[test]
+    fn first_frame_commits_immediately() {
+        let (pending, streak, commit) = evaluate_bucket_hysteresis(None, 2, 0, 0);
+        assert!(commit);
+        assert_eq!((pending, streak), (2, 0));
+    }
+
+    #[test]
+    fn transient_bucket_change_does_not_commit() {
+        // Live context is bucket 0; a single high-motion frame (bucket 2) must
+        // not rebuild the encoder.
+        let (pending, streak, commit) = evaluate_bucket_hysteresis(Some(0), 2, 0, 0);
+        assert!(!commit);
+        assert_eq!((pending, streak), (2, 1));
+
+        // Motion returns to the live bucket on the very next frame → reset.
+        let (pending, streak, commit) = evaluate_bucket_hysteresis(Some(0), 0, 2, 1);
+        assert!(!commit);
+        assert_eq!((pending, streak), (0, 0));
+    }
+
+    #[test]
+    fn sustained_bucket_change_eventually_commits() {
+        let active = 0u8;
+        let observed = 1u8;
+        let mut pending = active;
+        let mut streak = 0u32;
+        let mut committed = false;
+        for _ in 0..BUCKET_HYSTERESIS_FRAMES {
+            let (p, s, c) = evaluate_bucket_hysteresis(Some(active), observed, pending, streak);
+            pending = p;
+            streak = s;
+            committed = c;
+        }
+        assert!(committed, "sustained change should commit after hysteresis window");
+        assert!(streak >= BUCKET_HYSTERESIS_FRAMES);
+    }
+
+    #[test]
+    fn bucket_change_just_under_hysteresis_does_not_commit() {
+        // One frame short of the window must NOT commit yet.
+        let active = 0u8;
+        let observed = 1u8;
+        let mut pending = observed;
+        let mut streak = 0u32;
+        let mut committed = false;
+        for _ in 0..(BUCKET_HYSTERESIS_FRAMES - 1) {
+            let (p, s, c) = evaluate_bucket_hysteresis(Some(active), observed, pending, streak);
+            pending = p;
+            streak = s;
+            committed = c;
+        }
+        assert!(!committed);
+    }
+
+    // --- End-to-end rav1e path (Issues 2 & 3 at runtime) --------------------
+
+    /// Encode several frames across a static→motion→static transition. This
+    /// exercises the real rav1e Context, the hysteresis reinit logic, and the
+    /// chroma-plane move (partial move out of `yuv`) — none of which the pure
+    /// unit tests above touch.
+    #[test]
+    fn encode_roundtrip_across_motion_transitions() {
+        let mut encoder = VideoEncoder::new(VideoEncoderConfig {
+            codec: VideoCodec::Av1,
+            encode_width: 64,
+            encode_height: 64,
+            speed_preset: 10,
+            target_bitrate_kbps: 1_000,
+            max_fps: 30,
+            color_matrix: ColorMatrix::Bt709,
+        });
+        let frame = CapturedFrame {
+            width: 64,
+            height: 64,
+            stride: 256,
+            timestamp_us: 0,
+            data: vec![128u8; 256 * 64],
+            format: PixelFormat::Rgba,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
+        };
+
+        // static (reuse_chroma on) → high motion (reuse off) → static again.
+        // Toggling reuse_chroma forces the chroma stash move and the drop paths.
+        for &score in &[0.02_f64, 0.02, 0.8, 0.8, 0.02, 0.02] {
+            let motion = MotionMetrics {
+                change_percentage: score,
+                luma_change_percentage: score,
+                motion_score: score,
+            };
+            encoder
+                .encode(&frame, false, &motion)
+                .expect("encode must succeed across motion transitions");
+        }
+        encoder.drain_packets().expect("drain must succeed");
     }
 }
