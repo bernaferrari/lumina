@@ -3,6 +3,7 @@
 // Transport connect paths: `moq_transport`, `webrtc_transport`, QUIC in `session_api::connect()`.
 // See plans/transport-architecture.md.
 
+#[cfg(feature = "audio-encode")]
 mod audio;
 mod control_api;
 mod discovery;
@@ -14,11 +15,13 @@ mod host;
 mod moq_transport;
 mod pumps;
 mod rdp;
+#[cfg(feature = "vnc-sftp")]
 mod rdp_sftp;
 mod session_api;
 mod types;
 mod viewer_pump;
 mod vnc;
+#[cfg(feature = "vnc-sftp")]
 mod vnc_sftp;
 
 #[cfg(feature = "mobile-vpx-decode")]

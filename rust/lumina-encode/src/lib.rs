@@ -1,3 +1,4 @@
+#[cfg(feature = "audio")]
 pub mod audio;
 pub mod diff;
 pub mod fast_av1;
@@ -14,6 +15,7 @@ pub mod videotoolbox;
 #[cfg(all(feature = "windows-mf", target_os = "windows"))]
 pub mod mf_h264;
 
+#[cfg(feature = "audio")]
 pub use audio::{pcm_i16_to_le_bytes, AudioDecoder, AudioEncoder, EncodedAudioFrame};
 pub use diff::FrameDiff;
 pub use fast_av1::FastAv1Tuning;

@@ -385,12 +385,15 @@ pub fn start_control_pump(
                             if let (Some(callback), Ok(payload)) =
                                 (audio.clone(), message.parse_audio_frame())
                             {
+                                #[cfg(feature = "audio-encode")]
                                 let samples = crate::audio::decode_audio_payload(
                                     payload.sample_rate,
                                     payload.channels,
                                     &payload.samples,
                                 )
                                 .unwrap_or(payload.samples);
+                                #[cfg(not(feature = "audio-encode"))]
+                                let samples = payload.samples.clone();
                                 callback.on_audio_frame(
                                     payload.timestamp_us,
                                     payload.sample_rate,
