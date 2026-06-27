@@ -34,6 +34,7 @@ expect class RustEngineBridge() {
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+        chatCallback: (String, Boolean, Long) -> Unit = { _, _, _ -> },
     )
     fun sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean)
     fun sendWhiteboard(pathsJson: String)
@@ -97,7 +98,15 @@ expect class RustEngineBridge() {
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+        chatCallback: (String, Boolean, Long) -> Unit = { _, _, _ -> },
     )
+    fun sendChat(text: String)
+    fun captureScreenshot(): RustVideoFrame
+    fun requestSwitchSides()
+    fun setReverseScroll(enabled: Boolean)
+    fun tcpTunnelOpen(localPort: Int): String
+    fun tcpTunnelClose(tunnelId: String)
+    fun tcpTunnelList(): List<String>
 }
 
 /** Sends Unicode text to the remote host via the FFI text-input path. */

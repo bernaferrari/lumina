@@ -43,6 +43,9 @@ interface ProtocolEngine {
     /** Incoming audio frames from the remote host. */
     fun observeRemoteAudio(): Flow<AudioFrame> = emptyFlow()
 
+    /** Chat messages received from the remote host (text, fromHost, epoch millis). */
+    fun observeChat(): Flow<ChatMessage> = emptyFlow()
+
     suspend fun selectDisplay(index: Int): Result<Unit> = Result.success(Unit)
 
     suspend fun sendCollaboratorCursor(
@@ -111,6 +114,15 @@ data class AudioFrame(
     val sampleRate: Int,
     val channels: Int,
     val timestampUs: Long,
+)
+
+/** A chat message exchanged over the session control channel. */
+data class ChatMessage(
+    val text: String,
+    /** True when the message originated on the host side. */
+    val fromHost: Boolean,
+    /** Wall-clock epoch milliseconds. */
+    val timestampMs: Long,
 )
 
 sealed interface InputEvent {

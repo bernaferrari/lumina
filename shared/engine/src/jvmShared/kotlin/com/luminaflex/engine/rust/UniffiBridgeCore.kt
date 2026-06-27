@@ -161,6 +161,40 @@ internal object UniffiBridgeCore {
     fun sendWhiteboard(pathsJson: String) = ffiJvmCall {
         uniffi.lumina_ffi.sendWhiteboard(pathsJson)
     }
+    fun sendChat(text: String) = ffiJvmCall {
+        uniffi.lumina_ffi.sendChat(text)
+    }
+
+    fun captureScreenshot(): RustVideoFrame = ffiJvmCall {
+        val frame = uniffi.lumina_ffi.captureScreenshot()
+        RustVideoFrame(
+            width = frame.width.toInt(),
+            height = frame.height.toInt(),
+            timestampUs = frame.timestampUs.toLong(),
+            data = frame.data,
+            stride = frame.stride.toInt(),
+        )
+    }
+
+    fun requestSwitchSides() = ffiJvmCall {
+        uniffi.lumina_ffi.requestSwitchSides()
+    }
+
+    fun setReverseScroll(enabled: Boolean) = ffiJvmCall {
+        uniffi.lumina_ffi.setReverseScroll(enabled)
+    }
+
+    fun tcpTunnelOpen(localPort: Int): String = ffiJvmCall {
+        uniffi.lumina_ffi.tcpTunnelOpen(localPort.toUShort())
+    }
+
+    fun tcpTunnelClose(tunnelId: String) = ffiJvmCall {
+        uniffi.lumina_ffi.tcpTunnelClose(tunnelId)
+    }
+
+    fun tcpTunnelList(): List<String> = ffiJvmCall {
+        uniffi.lumina_ffi.tcpTunnelList()
+    }
 
     fun setIncomingDirectory(path: String) {
         uniffi.lumina_ffi.setIncomingDirectory(path)

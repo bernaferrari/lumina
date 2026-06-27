@@ -24,7 +24,7 @@ import {
   rememberRelayDevice,
   getRecentRelayDevices,
 } from "./connect.js";
-import { connectToRelayDevice, listRelayDevices } from "./relay.js";
+import { connectToRelayDevice, listRelayDevices, relayBaseUrl } from "./relay.js";
 import { LuminaWebRtcViewer } from "./webrtc.js";
 import { RemoteAudioPlayer } from "./audio.js";
 import {
@@ -43,6 +43,14 @@ import { createSessionControl } from "./session-control.js";
 import { createSessionCollab } from "./session-collab.js";
 import { createSessionFiles } from "./session-files.js";
 import { createSessionDisplays } from "./session-displays.js";
+import {
+  parseShareCode,
+  connectSupportCode,
+  createSupportCode,
+  generateShareUrl,
+  getStoredHostRegistration,
+} from "./wormhole.js";
+import { renderQrSvg } from "./qr.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -120,6 +128,14 @@ const els = {
   textForm: $("text-form"),
   textInput: $("text-input"),
   textCancel: $("text-cancel"),
+  btnShare: $("btn-share"),
+  shareDialog: $("share-dialog"),
+  shareQr: $("share-qrcode"),
+  shareCodeText: $("share-code"),
+  shareUrl: $("share-url"),
+  btnShareCopy: $("btn-share-copy"),
+  shareStatus: $("share-status"),
+  shareDone: $("share-done"),
 };
 
 const stream = new StreamCanvas(els.canvas, { smoothScaling: true });
@@ -400,87 +416,181 @@ async function decodePacket(packet) {
   }
 }
 
+async function ensureCodecs() {
+  const codecs = await probeDecoderSupport();
+  if (codecs.length === 0) {
+    setStatus("This browser lacks WebCodecs (AV1/VP9/VP8)", "error");
+    return false;
+  }
+  return true;
+}
+
+// Shared WebRTC connect path for both the regular relay connect and the
+// one-time wormhole (support-code) flow. Both end with a relay session
+// ({ sessionId, token, relayEndpoint, iceServers }) that the viewer signs in
+// with; the difference is only how that session was obtained.
+async function connectRelaySession(session) {
+  const viewer = new LuminaWebRtcViewer({
+    relayEndpoint: session.relayEndpoint,
+    sessionId: session.sessionId,
+    token: session.token,
+    iceServers: session.iceServers,
+    onVideoPacket: (buffer) => {
+      const packet = parseVideoPacket(buffer);
+      if (!packet) return;
+      ingestVideoPacket(packet);
+    },
+    onClipboard: (text) => {
+      handleSessionEvent({ type: "clipboard", text });
+    },
+    onAudioPcm: ({ pcm, sample_rate, channels }) => {
+      handleSessionEvent({ type: "audio_pcm", pcm, sample_rate, channels });
+    },
+    onDisplays: (displays) => {
+      handleSessionEvent({ type: "displays", displays });
+    },
+    onCollabCursor: (cursor) => {
+      handleSessionEvent({ type: "collab_cursor", ...cursor });
+    },
+    onFileEvent: (event) => {
+      handleSessionEvent(event);
+    },
+    onConnectionState: (connectionState) => {
+      if (connectionState === "connected") {
+        state.connected = true;
+        enableAudioSupport();
+        setStatus("Connected via relay", "ok");
+        sendControlFrame(encodeControlListDisplays());
+        els.canvas.focus();
+      }
+      if (connectionState === "failed" || connectionState === "disconnected") {
+        state.connected = false;
+        resetAudioState();
+        setStatus("Relay connection lost", "error");
+        showOverlay("Relay connection lost — tap Reconnect", true, { showReconnect: true });
+      }
+    },
+  });
+
+  state.webrtc = viewer;
+  await viewer.connect();
+  state.connected = true;
+  enableAudioSupport();
+  setStatus("Connected via relay", "ok");
+  els.canvas.focus();
+}
+
+// Common relay-session preamble: probe codecs, tear down any prior transport,
+// reset UI/state, and flip into the session view with a connecting overlay.
+function beginRelayConnect({ hostLabel, pathChip, overlay }) {
+  teardownTransports();
+  resetSessionUi();
+  state.transport = "relay";
+  state.lastHostLabel = hostLabel;
+  state.sessionCryptoKey = null;
+  state.e2eeReady = false;
+
+  showSession(true);
+  showOverlay(overlay, true);
+  setStatus(`Connecting to ${hostLabel}…`);
+  setPathChip(pathChip);
+}
+
 async function connectRelay(deviceId, password) {
   if (!isRelayDeviceId(deviceId) || !password) {
     setStatus("Enter a 9-digit device ID and password", "error");
     return;
   }
-  const codecs = await probeDecoderSupport();
-  if (codecs.length === 0) {
-    setStatus("This browser lacks WebCodecs (AV1/VP9/VP8)", "error");
-    return;
-  }
+  if (!(await ensureCodecs())) return;
 
-  teardownTransports();
-  resetSessionUi();
   rememberRelayDevice(deviceId);
-  state.transport = "relay";
-  state.lastHostLabel = deviceId;
   state.lastRelayPassword = password;
-  state.sessionCryptoKey = null;
-  state.e2eeReady = false;
-
-  showSession(true);
-  showOverlay("Connecting via relay…", true);
-  setStatus(`Connecting to ${deviceId}…`);
-  setPathChip("Relay");
+  beginRelayConnect({
+    hostLabel: deviceId,
+    pathChip: "Relay",
+    overlay: "Connecting via relay…",
+  });
 
   try {
     await prepareE2ee(password);
-
-    const viewer = new LuminaWebRtcViewer({
-      relayEndpoint: session.relayEndpoint,
-      sessionId: session.sessionId,
-      token: session.token,
-      iceServers: session.iceServers,
-      onVideoPacket: (buffer) => {
-        const packet = parseVideoPacket(buffer);
-        if (!packet) return;
-        ingestVideoPacket(packet);
-      },
-      onClipboard: (text) => {
-        handleSessionEvent({ type: "clipboard", text });
-      },
-      onAudioPcm: ({ pcm, sample_rate, channels }) => {
-        handleSessionEvent({ type: "audio_pcm", pcm, sample_rate, channels });
-      },
-      onDisplays: (displays) => {
-        handleSessionEvent({ type: "displays", displays });
-      },
-      onCollabCursor: (cursor) => {
-        handleSessionEvent({ type: "collab_cursor", ...cursor });
-      },
-      onFileEvent: (event) => {
-        handleSessionEvent(event);
-      },
-      onConnectionState: (connectionState) => {
-        if (connectionState === "connected") {
-          state.connected = true;
-          enableAudioSupport();
-          setStatus("Connected via relay", "ok");
-          sendControlFrame(encodeControlListDisplays());
-          els.canvas.focus();
-        }
-        if (connectionState === "failed" || connectionState === "disconnected") {
-          state.connected = false;
-          resetAudioState();
-          setStatus("Relay connection lost", "error");
-          showOverlay("Relay connection lost — tap Reconnect", true, { showReconnect: true });
-        }
-      },
-    });
-
-    state.webrtc = viewer;
-    await viewer.connect();
-    state.connected = true;
-    enableAudioSupport();
-    setStatus("Connected via relay", "ok");
-    els.canvas.focus();
+    // FIX: the previous code built the WebRTC viewer from an undefined
+    // `session`. Actually obtain one from the relay connect endpoint first,
+    // then sign in through the shared path used by both flows below.
+    const session = await connectToRelayDevice(deviceId, password);
+    await connectRelaySession(session);
   } catch (error) {
     console.warn("relay connect failed", error);
     setStatus(error.message || "Relay connect failed", "error");
     showOverlay(error.message || "Could not connect via relay", true, { showReconnect: true });
   }
+}
+
+// Zero-install wormhole: a host shares `<relay>#code=XXXXXX`, and opening that
+// URL auto-connects via the relay's one-time support-code flow — no device ID
+// or password required. The code authorises the session directly, so unlike the
+// regular relay flow there is no password to derive an E2EE key from.
+async function connectWormhole(code) {
+  if (!(await ensureCodecs())) return;
+
+  beginRelayConnect({
+    hostLabel: `code ${code}`,
+    pathChip: "Wormhole",
+    overlay: "Connecting via wormhole…",
+  });
+
+  try {
+    const session = await connectSupportCode(relayBaseUrl(), code);
+    await connectRelaySession(session);
+  } catch (error) {
+    console.warn("wormhole connect failed", error);
+    setStatus(error.message || "Wormhole connect failed", "error");
+    showOverlay(error.message || "Could not connect with that code", true);
+  }
+}
+
+// Host-side "Share this computer": mint a one-time support code from a stored
+// relay registration and present the share URL + QR code for hand-off.
+async function openShareDialog() {
+  const registration = getStoredHostRegistration();
+  if (!registration) {
+    setStatus("Register this device with a relay to share a code", "error");
+    return;
+  }
+  els.shareDialog.showModal();
+  els.shareQr.innerHTML = "";
+  els.shareUrl.value = "";
+  els.shareCodeText.textContent = "—";
+  setShareStatus("Generating support code…");
+
+  try {
+    const { code } = await createSupportCode(relayBaseUrl(), registration.deviceId, registration.token);
+    const url = generateShareUrl(relayBaseUrl(), code);
+    els.shareCodeText.textContent = code;
+    els.shareUrl.value = url;
+    els.shareQr.innerHTML = renderQrSvg(url);
+    setShareStatus("Share the link or code — it expires in a few minutes.");
+  } catch (error) {
+    console.warn("support code failed", error);
+    setShareStatus(error.message || "Could not generate a support code", true);
+  }
+}
+
+async function copyShareLink() {
+  const url = els.shareUrl.value;
+  if (!url) return;
+  try {
+    await navigator.clipboard.writeText(url);
+    setShareStatus("Link copied to clipboard");
+  } catch (_) {
+    els.shareUrl.select();
+    setShareStatus("Copy with Ctrl+C");
+  }
+}
+
+function setShareStatus(text, isError = false) {
+  if (!els.shareStatus) return;
+  els.shareStatus.textContent = text;
+  els.shareStatus.dataset.tone = isError ? "error" : "muted";
 }
 
 function teardownTransports() {
@@ -841,6 +951,10 @@ function bindChrome() {
     els.textDialog.close();
   });
 
+  els.btnShare?.addEventListener("click", openShareDialog);
+  els.btnShareCopy?.addEventListener("click", copyShareLink);
+  els.shareDone?.addEventListener("click", () => els.shareDialog.close());
+
   window.addEventListener("resize", () => {
     stream.resizeToDisplay();
     renderCollabCursors();
@@ -875,12 +989,30 @@ function bootstrap() {
   els.wsUrl.value = localStorage.getItem("lumina.wsUrl") || gatewayUrlForHost(host) || "";
   updateRelayPasswordVisibility();
 
+  // Zero-install wormhole: a `#code=XXXXXX` share link auto-connects. Read it
+  // early so it can short-circuit the normal connect screen below.
+  const wormholeCode = parseShareCode(location.hash);
+
   renderRecentHosts();
   renderRelayDevices();
   loadRelayDeviceList().catch(() => {});
   bindInput();
   bindChrome();
   registerServiceWorker();
+
+  // The Share button only makes sense once this browser holds a relay host
+  // registration (deviceId + token) to mint support codes from.
+  if (getStoredHostRegistration() && els.btnShare) {
+    els.btnShare.hidden = false;
+  }
+
+  if (wormholeCode) {
+    // The code is one-time — strip it from the URL so a refresh doesn't replay
+    // a dead code into "invalid or expired".
+    history.replaceState(null, "", location.pathname + location.search);
+    connectWormhole(wormholeCode);
+    return;
+  }
 
   if (shouldAutoConnect()) {
     const parsed = parseHostInput(host);

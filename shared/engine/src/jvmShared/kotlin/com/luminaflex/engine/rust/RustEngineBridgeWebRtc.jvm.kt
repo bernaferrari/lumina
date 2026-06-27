@@ -45,6 +45,7 @@ internal object RustEngineBridgeWebRtc {
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+        chatCallback: (String, Boolean, Long) -> Unit = { _, _, _ -> },
     ) {
         UniffiBridgeCore.startWebrtcControlPump(
             clipboardTextCallback = clipboardTextCallback,
@@ -53,6 +54,7 @@ internal object RustEngineBridgeWebRtc {
             collabCursorCallback = collabCursorCallback,
             collabParticipantCallback = collabParticipantCallback,
             audioCallback = audioCallback,
+            chatCallback = chatCallback,
         )
     }
 }

@@ -103,6 +103,7 @@ actual class RustEngineBridge actual constructor() {
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+        chatCallback: (String, Boolean, Long) -> Unit,
     ) {
         bridge.startControlPumpWithClipboardDelegate(
             clipboardDelegate = object : NSObject(), LuminaClipboardDelegateProtocol {
@@ -180,6 +181,52 @@ actual class RustEngineBridge actual constructor() {
             bridge.sendWhiteboardWithPathsJson(pathsJson, errorPtr)
         }
     }
+    actual fun sendChat(text: String) {
+        IosFfiInterop.runBool("sendChat") { errorPtr ->
+            bridge.sendChatWithText(text, errorPtr)
+        }
+    }
+
+    actual fun captureScreenshot(): RustVideoFrame {
+        val dict = IosFfiInterop.runResult("captureScreenshot") { errorPtr ->
+            bridge.captureScreenshotAndReturnError(errorPtr) as NSDictionary
+        }
+        return RustVideoFrame(
+            width = (dict.objectForKey("width") as? Number)?.toInt() ?: 0,
+            height = (dict.objectForKey("height") as? Number)?.toInt() ?: 0,
+            timestampUs = (dict.objectForKey("timestampUs") as? Number)?.toLong() ?: 0L,
+            data = (dict.objectForKey("data") as? NSData)?.toByteArray() ?: ByteArray(0),
+            stride = (dict.objectForKey("stride") as? Number)?.toInt() ?: 0,
+        )
+    }
+
+    actual fun requestSwitchSides() {
+        IosFfiInterop.runBool("requestSwitchSides") { errorPtr ->
+            bridge.requestSwitchSidesAndReturnError(errorPtr)
+        }
+    }
+
+    actual fun setReverseScroll(enabled: Boolean) {
+        IosFfiInterop.runBool("setReverseScroll") { errorPtr ->
+            bridge.setReverseScrollWithEnabled(enabled, errorPtr)
+        }
+    }
+
+    actual fun tcpTunnelOpen(localPort: Int): String =
+        IosFfiInterop.runResult("tcpTunnelOpen") { errorPtr ->
+            bridge.tcpTunnelOpenWithLocalPort(localPort.toUShort(), errorPtr)
+        }
+
+    actual fun tcpTunnelClose(tunnelId: String) {
+        IosFfiInterop.runBool("tcpTunnelClose") { errorPtr ->
+            bridge.tcpTunnelCloseWithTunnelId(tunnelId, errorPtr)
+        }
+    }
+
+    actual fun tcpTunnelList(): List<String> =
+        IosFfiInterop.runResult("tcpTunnelList") { errorPtr ->
+            (bridge.tcpTunnelListAndReturnError(errorPtr) as List<*>).filterIsInstance<String>()
+        }
 
     actual fun sendInput(serialized: String) {
         IosFfiInterop.runBool("sendInput") { errorPtr ->
@@ -454,6 +501,7 @@ actual class RustEngineBridge actual constructor() {
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+        chatCallback: (String, Boolean, Long) -> Unit,
     ) {
         bridge.startWebrtcControlPumpWithClipboardDelegate(
             object : NSObject(), LuminaClipboardDelegateProtocol {
