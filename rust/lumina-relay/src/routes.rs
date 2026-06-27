@@ -1,5 +1,6 @@
 //! HTTP route handlers and router construction.
 
+#[cfg(test)]
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::SocketAddr;
@@ -15,16 +16,17 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::services::ServeDir;
 
 #[cfg(test)]
-use {parking_lot::Mutex, std::sync::Arc};
+use {crate::store::RelayStore, parking_lot::Mutex, std::sync::Arc};
 
 use crate::auth::{
     generate_device_id, generate_password, generate_support_code, generate_totp_secret,
     hash_password, totp_provisioning_url, verify_password, verify_totp,
 };
 use crate::state::*;
+use crate::store::ReregisterResult;
 use crate::util::{
     client_ip, constant_time_eq, device_online, hash_viewer_ip, ice_servers, now_epoch,
-    persist_devices, rate_limited, relay_endpoint, resolve_authed_device, split_ice_urls,
+    rate_limited, relay_endpoint, resolve_authed_device, split_ice_urls,
     touch_session, validate_session_token,
 };
 
@@ -115,34 +117,28 @@ fn cors_layer() -> CorsLayer {
 
 /// Insert a brand-new device record (the requested id is known to be free).
 /// Returns its id and the one-time generated password.
-fn create_new_device(
-    devices: &mut HashMap<String, DeviceRecord>,
-    body: &RegisterDeviceRequest,
-) -> (String, Option<String>) {
-    let id = generate_device_id(devices);
+fn create_new_device(state: &AppState, body: &RegisterDeviceRequest) -> (String, Option<String>) {
+    let id = generate_device_id(|candidate| state.store.device_exists(candidate));
     let password = generate_password();
     let token = uuid::Uuid::new_v4().to_string();
-    devices.insert(
-        id.clone(),
-        DeviceRecord {
-            id: id.clone(),
-            name: body.name.clone(),
-            platform: body.platform.clone(),
-            public_key: String::new(),
-            password_hash: hash_password(&password),
-            token,
-            agreed_transport: String::new(),
-            host_cert_b64: body.host_cert_b64.clone(),
-            last_seen: now_epoch(),
-            pinned: false,
-            totp_secret: None,
-        },
-    );
+    state.store.upsert_device(&DeviceRecord {
+        id: id.clone(),
+        name: body.name.clone(),
+        platform: body.platform.clone(),
+        public_key: String::new(),
+        password_hash: hash_password(&password),
+        token,
+        agreed_transport: String::new(),
+        host_cert_b64: body.host_cert_b64.clone(),
+        last_seen: now_epoch(),
+        pinned: false,
+        totp_secret: None,
+    });
     (id, Some(password))
 }
 
-/// Append a session-history row. Bounded: when the log exceeds
-/// [`MAX_SESSION_HISTORY`] the oldest entries are dropped.
+/// Append a session-history row. Bounded to [`MAX_SESSION_HISTORY`] (newest kept)
+/// by the store on insert.
 fn record_session_log(
     state: &AppState,
     device_id: &str,
@@ -151,7 +147,7 @@ fn record_session_log(
     viewer_ip: &str,
 ) {
     let started_at = now_epoch();
-    let entry = SessionLogEntry {
+    state.store.insert_session_log(&SessionLogEntry {
         timestamp: started_at,
         device_id: device_id.to_string(),
         viewer_ip_hash: hash_viewer_ip(viewer_ip),
@@ -159,13 +155,7 @@ fn record_session_log(
         transport: transport.to_string(),
         started_at,
         ended_at: None,
-    };
-    let mut history = state.session_history.lock();
-    history.push(entry);
-    let overflow = history.len().saturating_sub(MAX_SESSION_HISTORY);
-    if overflow > 0 {
-        history.drain(0..overflow);
-    }
+    });
 }
 
 async fn relay_bootstrap(
@@ -218,20 +208,17 @@ async fn create_support_code(
     State(state): State<AppState>,
     Json(body): Json<SupportCodeCreateRequest>,
 ) -> impl IntoResponse {
-    let device = {
-        let devices = state.devices.lock();
-        devices.get(&body.device_id).cloned()
-    };
-    let Some(device) = device else {
+    let Some(device) = state.store.get_device(&body.device_id) else {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device" }))).into_response();
     };
     if device.token != body.token {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device" }))).into_response();
     }
-    let mut codes = state.support_codes.lock();
-    let code = generate_support_code(&codes);
+    let code = generate_support_code(|c| state.store.support_code_exists(c));
     let expires = now_epoch() + SUPPORT_CODE_TTL_SEC;
-    codes.insert(code.clone(), (device.id.clone(), device.password_hash.clone(), expires));
+    state
+        .store
+        .insert_support_code(&code, &device.id, &device.password_hash, expires);
     (
         StatusCode::OK,
         Json(json!({
@@ -252,21 +239,14 @@ async fn connect_support_code(
     if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_CONNECT) {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
     }
-    let entry = {
-        let mut codes = state.support_codes.lock();
-        codes.remove(body.code.trim())
-    };
-    let Some((device_id, _password_hash, expires)) = entry else {
+    let Some((device_id, _password_hash, expires)) = state.store.take_support_code(body.code.trim())
+    else {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid or expired code" }))).into_response();
     };
     if now_epoch() > expires {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid or expired code" }))).into_response();
     }
-    let device = {
-        let devices = state.devices.lock();
-        devices.get(&device_id).cloned()
-    };
-    let Some(device) = device else {
+    let Some(device) = state.store.get_device(&device_id) else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "device offline" }))).into_response();
     };
     if !device_online(device.last_seen) {
@@ -280,6 +260,9 @@ async fn connect_support_code(
         .session_transports
         .lock()
         .insert(session_id.clone(), "WEBRTC".into());
+    state
+        .store
+        .insert_session(&session_id, &device.id, &token, "WEBRTC", now_epoch());
     touch_session(&state, &session_id);
     record_session_log(&state, &device.id, &session_id, "WEBRTC", &client_ip(&headers, peer.0));
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
@@ -303,16 +286,13 @@ async fn pin_device(
     Path(id): Path<String>,
     Json(body): Json<PinDeviceRequest>,
 ) -> impl IntoResponse {
-    let mut devices = state.devices.lock();
-    let Some(device) = devices.get_mut(&id) else {
+    let Some(device) = state.store.get_device(&id) else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "device not found" }))).into_response();
     };
     if device.token != body.token {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid token" }))).into_response();
     }
-    device.pinned = body.pinned;
-    drop(devices);
-    persist_devices(&state);
+    state.store.set_device_pinned(&id, body.pinned);
     (StatusCode::OK, Json(json!({ "ok": true, "pinned": body.pinned }))).into_response()
 }
 
@@ -325,8 +305,7 @@ async fn enable_2fa(
     Path(id): Path<String>,
     Json(body): Json<TwoFaActionRequest>,
 ) -> impl IntoResponse {
-    let mut devices = state.devices.lock();
-    let Some(device) = devices.get_mut(&id) else {
+    let Some(device) = state.store.get_device(&id) else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "device not found" }))).into_response();
     };
     let supplied = body.token.trim();
@@ -335,9 +314,7 @@ async fn enable_2fa(
     }
     let secret = generate_totp_secret();
     let otpauth_url = totp_provisioning_url(&secret, "LuminaFlex", &device.name);
-    device.totp_secret = Some(secret.clone());
-    drop(devices);
-    persist_devices(&state);
+    state.store.set_device_totp(&id, Some(&secret));
     (
         StatusCode::OK,
         Json(TwoFaSetupResponse { secret, otpauth_url }),
@@ -352,8 +329,7 @@ async fn disable_2fa(
     Path(id): Path<String>,
     Json(body): Json<TwoFaActionRequest>,
 ) -> impl IntoResponse {
-    let mut devices = state.devices.lock();
-    let Some(device) = devices.get_mut(&id) else {
+    let Some(device) = state.store.get_device(&id) else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "device not found" }))).into_response();
     };
     let supplied = body.token.trim();
@@ -361,9 +337,7 @@ async fn disable_2fa(
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid token" }))).into_response();
     }
     let was_enabled = device.totp_secret.is_some();
-    device.totp_secret = None;
-    drop(devices);
-    persist_devices(&state);
+    state.store.set_device_totp(&id, None);
     (StatusCode::OK, Json(json!({ "ok": true, "enabled": false, "wasEnabled": was_enabled }))).into_response()
 }
 
@@ -406,22 +380,22 @@ async fn register_host(
     state.session_tokens.lock().insert(body.host_id.clone(), token.clone());
     state.sessions.lock().insert(body.host_id.clone(), body.host_id.clone());
     touch_session(&state, &body.host_id);
-    state.devices.lock().insert(
-        body.host_id.clone(),
-        DeviceRecord {
-            id: body.host_id.clone(),
-            name: body.host_id.clone(),
-            platform: "host".into(),
-            public_key: body.public_key.unwrap_or_default(),
-            password_hash: String::new(),
-            token: uuid::Uuid::new_v4().to_string(),
-            agreed_transport: String::new(),
-            host_cert_b64: None,
-            last_seen: now_epoch(),
-            pinned: false,
-            totp_secret: None,
-        },
-    );
+    state.store.upsert_device(&DeviceRecord {
+        id: body.host_id.clone(),
+        name: body.host_id.clone(),
+        platform: "host".into(),
+        public_key: body.public_key.unwrap_or_default(),
+        password_hash: String::new(),
+        token: uuid::Uuid::new_v4().to_string(),
+        agreed_transport: String::new(),
+        host_cert_b64: None,
+        last_seen: now_epoch(),
+        pinned: false,
+        totp_secret: None,
+    });
+    state
+        .store
+        .insert_session(&body.host_id, &body.host_id, &token, "", now_epoch());
     (StatusCode::OK, Json(json!({ "sessionId": body.host_id, "token": token }))).into_response()
 }
 
@@ -434,47 +408,39 @@ async fn register_device(
     if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
     }
-    let mut devices = state.devices.lock();
     // Re-registering an EXISTING device_id requires owner proof (the device
-    // token), compared in constant time. Without it we must neither mutate the
-    // record nor leak its bearer token — otherwise anyone could hijack a device
-    // id and overwrite its name/platform/host certificate. Existence check and
-    // mutation happen under the same lock to close the TOCTOU window.
-    let requested_exists = body
-        .device_id
-        .as_deref()
-        .is_some_and(|rid| devices.contains_key(rid));
-    let (device_id, generated_password) = if requested_exists {
-        let requested = body.device_id.clone().expect("device id present");
-        let stored = devices
-            .get(&requested)
-            .map(|record| record.token.clone())
-            .expect("device present");
-        let supplied = body.token.as_deref().map(str::trim).unwrap_or("");
-        if supplied.is_empty() || !constant_time_eq(stored.as_bytes(), supplied.as_bytes()) {
-            drop(devices);
-            return (
-                StatusCode::UNAUTHORIZED,
-                Json(json!({ "error": "device token required to update an existing device" })),
-            )
-                .into_response();
+    // token), compared in constant time. `reregister_device` performs the token
+    // check and the profile update under a single connection hold so a
+    // concurrent request cannot race the check against the update (the TOCTOU
+    // guarantee the old HashMap lock gave). A non-existent requested id falls
+    // through to a fresh registration (which assigns a new random id).
+    let (device_id, generated_password) = if let Some(rid) =
+        body.device_id.as_deref().filter(|s| !s.is_empty())
+    {
+        match state.store.reregister_device(
+            rid,
+            &body.name,
+            &body.platform,
+            body.host_cert_b64.as_deref(),
+            body.token.as_deref().unwrap_or(""),
+            now_epoch(),
+        ) {
+            ReregisterResult::InvalidToken => {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({ "error": "device token required to update an existing device" })),
+                )
+                    .into_response();
+            }
+            ReregisterResult::Ok => (rid.to_string(), None),
+            ReregisterResult::NotFound => create_new_device(&state, &body),
         }
-        let device = devices.get_mut(&requested).expect("device present");
-        device.name = body.name.clone();
-        device.platform = body.platform.clone();
-        device.last_seen = now_epoch();
-        if body.host_cert_b64.is_some() {
-            device.host_cert_b64 = body.host_cert_b64.clone();
-        }
-        (requested, None)
     } else {
-        create_new_device(&mut devices, &body)
+        create_new_device(&state, &body)
     };
-    let Some(device) = devices.get(&device_id).cloned() else {
+    let Some(device) = state.store.get_device(&device_id) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "device missing after register" }))).into_response();
     };
-    drop(devices);
-    persist_devices(&state);
     (
         StatusCode::OK,
         Json(json!({
@@ -496,11 +462,7 @@ async fn connect_device(
     if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_CONNECT) {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
     }
-    let device = {
-        let devices = state.devices.lock();
-        devices.get(&body.device_id).cloned()
-    };
-    let Some(device) = device else {
+    let Some(device) = state.store.get_device(&body.device_id) else {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device credentials" }))).into_response();
     };
     if device.password_hash.is_empty() || !verify_password(&body.password, &device.password_hash) {
@@ -533,6 +495,9 @@ async fn connect_device(
         .insert(session_id.clone(), agreed.clone());
     state.sessions.lock().insert(session_id.clone(), device.id.clone());
     state.session_tokens.lock().insert(session_id.clone(), token.clone());
+    state
+        .store
+        .insert_session(&session_id, &device.id, &token, &agreed, now_epoch());
     touch_session(&state, &session_id);
     record_session_log(
         &state,
@@ -560,15 +525,14 @@ async fn device_heartbeat(
     State(state): State<AppState>,
     Json(body): Json<HeartbeatRequest>,
 ) -> impl IntoResponse {
-    let mut devices = state.devices.lock();
-    let Some(device) = devices.get_mut(&body.device_id) else {
+    let Some(device) = state.store.get_device(&body.device_id) else {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device token" }))).into_response();
     };
     if device.token != body.token {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device token" }))).into_response();
     }
-    device.last_seen = now_epoch();
-    let last_seen = device.last_seen;
+    let last_seen = now_epoch();
+    state.store.set_device_last_seen(&body.device_id, last_seen);
     (StatusCode::OK, Json(json!({ "ok": true, "lastSeen": last_seen }))).into_response()
 }
 
@@ -589,10 +553,10 @@ async fn list_devices(
     ) else {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "authentication required" }))).into_response();
     };
-    let devices = state.devices.lock();
+    let devices = state.store.list_devices();
     // Only expose the caller's own device plus explicitly pinned (discoverable) devices.
     let items: Vec<DeviceListItem> = devices
-        .values()
+        .iter()
         .filter(|device| device_online(device.last_seen) && (device.id == caller || device.pinned))
         .map(|device| DeviceListItem {
             id: device.id.clone(),
@@ -614,11 +578,7 @@ async fn pending_session(
     if query.device_id.is_empty() || query.token.is_empty() {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "deviceId and token required" }))).into_response();
     }
-    let device = {
-        let devices = state.devices.lock();
-        devices.get(&query.device_id).cloned()
-    };
-    let Some(device) = device else {
+    let Some(device) = state.store.get_device(&query.device_id) else {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device token" }))).into_response();
     };
     if device.token != query.token {
@@ -670,6 +630,9 @@ async fn create_session(
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let session_id = body.host_id.clone();
     state.session_tokens.lock().insert(session_id.clone(), token.clone());
+    state
+        .store
+        .insert_session(&session_id, &body.host_id, &token, "", now_epoch());
     touch_session(&state, &session_id);
     Json(json!({ "sessionId": session_id, "token": token }))
 }
@@ -712,11 +675,9 @@ async fn session_history(
         .unwrap_or(SESSION_HISTORY_DEFAULT_LIMIT)
         .min(SESSION_HISTORY_DEFAULT_LIMIT);
     let sessions: Vec<Value> = state
-        .session_history
-        .lock()
+        .store
+        .recent_session_logs(limit)
         .iter()
-        .rev()
-        .take(limit)
         .map(|entry| {
             let ended = entry.ended_at.unwrap_or(now);
             json!({
@@ -756,9 +717,9 @@ async fn api_list_devices(
     {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "authentication required" }))).into_response();
     }
-    let devices = state.devices.lock();
+    let devices = state.store.list_devices();
     let items: Vec<DeviceListItem> = devices
-        .values()
+        .iter()
         .map(|device| DeviceListItem {
             id: device.id.clone(),
             name: device.name.clone(),
@@ -784,11 +745,7 @@ async fn api_create_session(
     if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_CONNECT) {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
     }
-    let device = {
-        let devices = state.devices.lock();
-        devices.get(&body.device_id).cloned()
-    };
-    let Some(device) = device else {
+    let Some(device) = state.store.get_device(&body.device_id) else {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device credentials" }))).into_response();
     };
     if device.token.is_empty()
@@ -812,6 +769,9 @@ async fn api_create_session(
         .insert(session_id.clone(), agreed.clone());
     state.sessions.lock().insert(session_id.clone(), device.id.clone());
     state.session_tokens.lock().insert(session_id.clone(), token.clone());
+    state
+        .store
+        .insert_session(&session_id, &device.id, &token, &agreed, now_epoch());
     touch_session(&state, &session_id);
     record_session_log(&state, &device.id, &session_id, &agreed, &client_ip(&headers, peer.0));
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
@@ -854,24 +814,17 @@ async fn api_session_status(
     }
     let now = now_epoch();
     let live = state.session_tokens.lock().contains_key(&id);
-    let entry = state
-        .session_history
-        .lock()
-        .iter()
-        .rev()
-        .find(|entry| entry.session_id == id)
-        .cloned();
-    if !live && entry.is_none() {
+    let session_row = state.store.get_session(&id);
+    let entry = state.store.find_session_log(&id);
+    if !live && session_row.is_none() && entry.is_none() {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "session not found" }))).into_response();
     }
-    let (started_at, ended_at, device_id, transport) = match entry {
-        Some(entry) => (
-            entry.started_at,
-            entry.ended_at,
-            entry.device_id,
-            entry.transport,
-        ),
-        None => (now, None, String::new(), "WEBRTC".into()),
+    let (started_at, ended_at, device_id, transport) = if let Some(row) = session_row {
+        (row.started_at, row.ended_at, row.device_id, row.transport)
+    } else if let Some(entry) = entry {
+        (entry.started_at, entry.ended_at, entry.device_id, entry.transport)
+    } else {
+        (now, None, String::new(), "WEBRTC".into())
     };
     let ended = ended_at.unwrap_or(now);
     (
@@ -958,20 +911,15 @@ async fn webrtc_signal_post(
 
 #[cfg(test)]
 pub(crate) fn test_state() -> AppState {
-    use std::path::PathBuf;
     AppState {
-        devices: Arc::new(Mutex::new(HashMap::new())),
+        store: Arc::new(RelayStore::in_memory().expect("in-memory relay store")),
         sessions: Arc::new(Mutex::new(HashMap::new())),
         session_tokens: Arc::new(Mutex::new(HashMap::new())),
         session_activity: Arc::new(Mutex::new(HashMap::new())),
         webrtc_signals: Arc::new(Mutex::new(HashMap::new())),
         rate_hits: Arc::new(Mutex::new(HashMap::new())),
         web_root: ".".into(),
-        devices_file: PathBuf::from("/tmp/lumina-relay-test-devices.json"),
         public_scheme: "http".into(),
-        support_codes: Arc::new(Mutex::new(HashMap::new())),
         session_transports: Arc::new(Mutex::new(HashMap::new())),
-        session_history: Arc::new(Mutex::new(Vec::new())),
-        devices_dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     }
 }

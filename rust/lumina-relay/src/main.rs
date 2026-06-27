@@ -5,6 +5,7 @@
 mod auth;
 mod routes;
 mod state;
+mod store;
 mod util;
 
 use std::net::SocketAddr;
@@ -15,7 +16,8 @@ use tracing::info;
 
 use routes::build_router;
 use state::AppState;
-use util::{devices_file_path, load_devices};
+use store::RelayStore;
+use util::{devices_file_path, relay_db_path};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -29,6 +31,9 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or(8080);
     let web_root = std::env::var("LUMINA_WEB_ROOT").unwrap_or_else(|_| "../app/web".into());
     let devices_file = devices_file_path();
+    let db_path = relay_db_path();
+    let store = Arc::new(RelayStore::open(&db_path)?);
+    store.migrate_from_json(&devices_file)?;
     let tls_cert = std::env::var("RELAY_TLS_CERT").ok();
     let tls_key = std::env::var("RELAY_TLS_KEY").ok();
     let public_scheme = std::env::var("RELAY_PUBLIC_SCHEME").unwrap_or_else(|_| {
@@ -40,24 +45,19 @@ async fn main() -> anyhow::Result<()> {
     });
 
     let state = AppState {
-        devices: Arc::new(Mutex::new(load_devices(&devices_file))),
+        store,
         sessions: Arc::new(Mutex::new(std::collections::HashMap::new())),
         session_tokens: Arc::new(Mutex::new(std::collections::HashMap::new())),
         session_activity: Arc::new(Mutex::new(std::collections::HashMap::new())),
         webrtc_signals: Arc::new(Mutex::new(std::collections::HashMap::new())),
         rate_hits: Arc::new(Mutex::new(std::collections::HashMap::new())),
         web_root,
-        devices_file,
         public_scheme,
-        support_codes: Arc::new(Mutex::new(std::collections::HashMap::new())),
         session_transports: Arc::new(Mutex::new(std::collections::HashMap::new())),
-        session_history: Arc::new(Mutex::new(Vec::new())),
-        devices_dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
 
     let app = build_router(state.clone(), true);
-    // Background maintenance: evict unbounded state and debounce device-registry persistence.
-    tokio::spawn(util::run_persist_loop(state.clone()));
+    // Background maintenance: evict unbounded ephemeral state.
     tokio::spawn(util::run_eviction_loop(state));
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let make_service = app.into_make_service_with_connect_info::<SocketAddr>();
@@ -314,8 +314,7 @@ mod tests {
 
         // The unauthorized attempt must not have mutated the record.
         {
-            let devices = state.devices.lock();
-            let dev = devices.get(&device_id).expect("device present");
+            let dev = state.store.get_device(&device_id).expect("device present");
             assert_eq!(dev.name, "alice");
             assert_eq!(dev.platform, "macos");
             assert_eq!(dev.host_cert_b64, None);
@@ -350,8 +349,7 @@ mod tests {
         assert_eq!(json["token"].as_str(), Some(token.as_str()));
         assert_eq!(json["name"].as_str(), Some("alice2"));
         {
-            let devices = state.devices.lock();
-            let dev = devices.get(&device_id).expect("device present");
+            let dev = state.store.get_device(&device_id).expect("device present");
             assert_eq!(dev.name, "alice2");
             assert_eq!(dev.platform, "ios");
             assert_eq!(dev.host_cert_b64.as_deref(), Some("CERT"));
@@ -443,14 +441,10 @@ mod tests {
         let state = test_state();
 
         // Expired support code is dropped, fresh one is kept.
-        state.support_codes.lock().insert(
-            "OLD".into(),
-            ("dev".into(), "hash".into(), now_epoch() - 1.0),
-        );
-        state.support_codes.lock().insert(
-            "OK".into(),
-            ("dev".into(), "hash".into(), now_epoch() + SUPPORT_CODE_TTL_SEC),
-        );
+        state.store.insert_support_code("OLD", "dev", "hash", now_epoch() - 1.0);
+        state
+            .store
+            .insert_support_code("OK", "dev", "hash", now_epoch() + SUPPORT_CODE_TTL_SEC);
 
         // Stale session (no activity within the online window) is pruned everywhere;
         // a freshly active session survives.
@@ -476,8 +470,8 @@ mod tests {
 
         evict_state(&state);
 
-        assert!(!state.support_codes.lock().contains_key("OLD"));
-        assert!(state.support_codes.lock().contains_key("OK"));
+        assert!(!state.store.support_code_exists("OLD"));
+        assert!(state.store.support_code_exists("OK"));
         assert!(!state.sessions.lock().contains_key("stale"));
         assert!(state.sessions.lock().contains_key("fresh"));
         assert!(!state.session_tokens.lock().contains_key("stale"));
@@ -676,7 +670,7 @@ mod tests {
         use crate::util::{evict_state, now_epoch};
 
         let state = test_state();
-        state.session_history.lock().push(SessionLogEntry {
+        state.store.insert_session_log(&SessionLogEntry {
             timestamp: now_epoch(),
             device_id: "dev".into(),
             viewer_ip_hash: "hash".into(),
@@ -695,11 +689,9 @@ mod tests {
         evict_state(&state);
 
         let entry = state
-            .session_history
-            .lock()
-            .first()
-            .expect("history entry retained")
-            .clone();
+            .store
+            .find_session_log("stale")
+            .expect("history entry retained");
         assert!(entry.ended_at.is_some(), "endedAt finalized on eviction");
     }
 
@@ -825,7 +817,7 @@ mod tests {
 
         // The secret is persisted on the device record (presence => enforced).
         assert_eq!(
-            state.devices.lock().get(&device_id).unwrap().totp_secret.as_deref(),
+            state.store.get_device(&device_id).unwrap().totp_secret.as_deref(),
             Some(secret.as_str())
         );
 
@@ -891,9 +883,8 @@ mod tests {
             StatusCode::OK
         );
         assert!(state
-            .devices
-            .lock()
-            .get(&device_id)
+            .store
+            .get_device(&device_id)
             .unwrap()
             .totp_secret
             .is_none());
@@ -945,9 +936,8 @@ mod tests {
             StatusCode::UNAUTHORIZED
         );
         assert!(state
-            .devices
-            .lock()
-            .get(&device_id)
+            .store
+            .get_device(&device_id)
             .unwrap()
             .totp_secret
             .is_none());

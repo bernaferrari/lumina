@@ -1,58 +1,29 @@
 //! Shared helpers: time, rate limiting, ICE, endpoint URLs.
 
-use std::fs;
 use std::net::{IpAddr, SocketAddr};
-use std::path::{Path as FsPath, PathBuf};
+use std::path::PathBuf;
 use std::sync::LazyLock;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::http::HeaderMap;
 use base64::Engine;
 use serde_json::{json, Value};
 
-use crate::state::{AppState, DeviceRecord, ONLINE_TIMEOUT_SEC, RATE_WINDOW, WEBRTC_SIGNAL_TTL_SEC};
+use crate::state::{AppState, ONLINE_TIMEOUT_SEC, RATE_WINDOW, WEBRTC_SIGNAL_TTL_SEC};
 
+/// Path of the legacy JSON device file — now only consulted once on startup to
+/// migrate its contents into the SQLite store (see [`RelayStore::migrate_from_json`]).
 pub(crate) fn devices_file_path() -> PathBuf {
     std::env::var("RELAY_DEVICES_FILE")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("relay/devices.json"))
 }
 
-pub(crate) fn load_devices(path: &FsPath) -> std::collections::HashMap<String, DeviceRecord> {
-    let Ok(raw) = fs::read_to_string(path) else {
-        return std::collections::HashMap::new();
-    };
-    let mut devices: std::collections::HashMap<String, DeviceRecord> =
-        serde_json::from_str(&raw).unwrap_or_default();
-    for (id, record) in &mut devices {
-        record.id.clone_from(id);
-    }
-    devices
-}
-
-pub(crate) fn save_devices(path: &FsPath, devices: &std::collections::HashMap<String, DeviceRecord>) {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let tmp = path.with_extension("json.tmp");
-    if let Ok(payload) = serde_json::to_string_pretty(devices) {
-        if fs::write(&tmp, payload).is_ok() {
-            let _ = fs::rename(tmp, path);
-        }
-    }
-}
-
-/// Mark the device registry dirty instead of rewriting the file under the devices
-/// lock on every register/pin. A background task (`run_persist_loop`) flushes it.
-pub(crate) fn persist_devices(state: &AppState) {
-    state.devices_dirty.store(true, Ordering::SeqCst);
-}
-
-/// Flush the device registry to disk now (background loop / shutdown).
-pub(crate) fn flush_devices(state: &AppState) {
-    let snapshot = state.devices.lock().clone();
-    save_devices(&state.devices_file, &snapshot);
+/// Path of the SQLite registry (`RELAY_DB_FILE`, default `relay/relay.db`).
+pub(crate) fn relay_db_path() -> PathBuf {
+    std::env::var("RELAY_DB_FILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("relay/relay.db"))
 }
 
 pub(crate) fn relay_endpoint(headers: &HeaderMap, addr: Option<SocketAddr>, scheme: &str) -> String {
@@ -313,8 +284,7 @@ pub(crate) fn resolve_authed_device(
         return None;
     }
     if let Some(did) = device_id.map(str::trim).filter(|s| !s.is_empty()) {
-        let devices = state.devices.lock();
-        if let Some(record) = devices.get(did) {
+        if let Some(record) = state.store.get_device(did) {
             if constant_time_eq(record.token.as_bytes(), token.as_bytes()) {
                 return Some(did.to_string());
             }
@@ -330,21 +300,18 @@ pub(crate) fn evict_state(state: &AppState) {
     let now = now_epoch();
 
     // Support codes carry an absolute expiry timestamp.
-    state
-        .support_codes
-        .lock()
-        .retain(|_, (_, _, expires)| *expires > now);
+    state.store.prune_expired_support_codes(now);
 
     // A session is stale when neither the session nor its owning device has seen
-    // activity within the online-timeout window.
+    // activity within the online-timeout window. The session/activity maps are
+    // cloned out first so no in-memory lock is held while the store is queried.
     let stale_ids: Vec<String> = {
         let sessions = state.sessions.lock().clone();
         let activity = state.session_activity.lock().clone();
-        let devices = state.devices.lock();
         sessions
             .iter()
             .filter_map(|(id, device_id)| {
-                let dev_last = devices.get(device_id).map(|d| d.last_seen).unwrap_or(0.0);
+                let dev_last = state.store.device_last_seen(device_id).unwrap_or(0.0);
                 let act = activity.get(id).copied().unwrap_or(0.0);
                 if now - dev_last.max(act) > ONLINE_TIMEOUT_SEC {
                     Some(id.clone())
@@ -359,16 +326,12 @@ pub(crate) fn evict_state(state: &AppState) {
         state.session_tokens.lock().remove(id);
         state.session_transports.lock().remove(id);
         state.session_activity.lock().remove(id);
+        state.store.end_session(id, now);
     }
 
     // Finalize session-history rows for pruned sessions (stamp endedAt once).
     if !stale_ids.is_empty() {
-        let mut history = state.session_history.lock();
-        for entry in history.iter_mut() {
-            if entry.ended_at.is_none() && stale_ids.iter().any(|id| id == &entry.session_id) {
-                entry.ended_at = Some(now);
-            }
-        }
+        state.store.finalize_session_logs(&stale_ids, now);
     }
 
     // Idle WebRTC signaling rooms.
@@ -391,16 +354,5 @@ pub(crate) async fn run_eviction_loop(state: AppState) {
     loop {
         interval.tick().await;
         evict_state(&state);
-    }
-}
-
-/// Background loop: flush the device registry at most every ~2s when dirty.
-pub(crate) async fn run_persist_loop(state: AppState) {
-    let mut interval = tokio::time::interval(Duration::from_secs(2));
-    loop {
-        interval.tick().await;
-        if state.devices_dirty.swap(false, Ordering::SeqCst) {
-            flush_devices(&state);
-        }
     }
 }

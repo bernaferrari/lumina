@@ -107,6 +107,8 @@ expect class RustEngineBridge() {
     fun tcpTunnelOpen(localPort: Int): String
     fun tcpTunnelClose(tunnelId: String)
     fun tcpTunnelList(): List<String>
+    fun secretSeal(key: ByteArray, plaintext: ByteArray): ByteArray
+    fun secretOpen(key: ByteArray, ciphertext: ByteArray): ByteArray
 }
 
 /** Sends Unicode text to the remote host via the FFI text-input path. */

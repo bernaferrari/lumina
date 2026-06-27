@@ -200,6 +200,16 @@ actual class RustEngineBridge actual constructor() {
         )
     }
 
+    actual fun secretSeal(key: ByteArray, plaintext: ByteArray): ByteArray =
+        IosFfiInterop.runResult("secretSeal") { errorPtr ->
+            bridge.secretSealKey(key.toNSData(), plaintext.toNSData(), errorPtr)
+        }.toByteArray()
+
+    actual fun secretOpen(key: ByteArray, ciphertext: ByteArray): ByteArray =
+        IosFfiInterop.runResult("secretOpen") { errorPtr ->
+            bridge.secretOpenKey(key.toNSData(), ciphertext.toNSData(), errorPtr)
+        }.toByteArray()
+
     actual fun requestSwitchSides() {
         IosFfiInterop.runBool("requestSwitchSides") { errorPtr ->
             bridge.requestSwitchSidesAndReturnError(errorPtr)

@@ -196,6 +196,14 @@ internal object UniffiBridgeCore {
         uniffi.lumina_ffi.tcpTunnelList()
     }
 
+    fun secretSeal(key: ByteArray, plaintext: ByteArray): ByteArray = ffiJvmCall {
+        uniffi.lumina_ffi.secretSeal(key, plaintext)
+    }
+
+    fun secretOpen(key: ByteArray, ciphertext: ByteArray): ByteArray = ffiJvmCall {
+        uniffi.lumina_ffi.secretOpen(key, ciphertext)
+    }
+
     fun setIncomingDirectory(path: String) {
         uniffi.lumina_ffi.setIncomingDirectory(path)
     }

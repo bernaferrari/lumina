@@ -1,7 +1,7 @@
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::error::{LuminaError, Result};
 
-use crate::DecodedFrame;
+use crate::{DecodedFrame, DecodedPixelBuffer, RetainedPixelBuffer};
 
 #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
 mod ffi {
@@ -25,6 +25,18 @@ mod ffi {
             out_pts_us: *mut i64,
         ) -> c_int;
         pub fn vt_decode_free_buffer(data: *mut u8);
+        pub fn vt_decode_frame_zero_copy(
+            session: *mut std::ffi::c_void,
+            data: *const u8,
+            data_len: usize,
+            pts_us: i64,
+            keyframe: c_int,
+            out_pixel_buffer: *mut *mut std::ffi::c_void,
+            out_width: *mut i32,
+            out_height: *mut i32,
+            out_pts_us: *mut i64,
+        ) -> c_int;
+        pub fn vt_decode_release_pixel_buffer(pixel_buffer: *mut std::ffi::c_void);
     }
 }
 
@@ -189,6 +201,63 @@ impl VideoToolboxDecoder {
             Ok(None)
         }
     }
+
+    /// Hardware zero-copy decode: decodes one access unit and returns the decoded frame as a
+    /// *retained* `CVPixelBuffer` (via [`DecodedPixelBuffer`]), with **no CPU BGRA→RGBA copy** —
+    /// the buffer stays on the GPU for direct Metal presentation. Returns `Ok(None)` when the
+    /// session produced no output; callers should then fall back to [`Self::decode`].
+    ///
+    /// Only available on macOS; returns `Ok(None)` elsewhere.
+    pub fn decode_zero_copy(
+        &mut self,
+        payload: &[u8],
+        timestamp_us: u64,
+        keyframe: bool,
+    ) -> Result<Option<DecodedPixelBuffer>> {
+        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        {
+            let mut out_pixel_buffer: *mut std::ffi::c_void = std::ptr::null_mut();
+            let mut out_width: i32 = 0;
+            let mut out_height: i32 = 0;
+            let mut out_pts_us: i64 = 0;
+            let pts = i64::try_from(timestamp_us).unwrap_or(i64::MAX);
+            let keyframe_flag = i32::from(keyframe);
+
+            let ok = unsafe {
+                ffi::vt_decode_frame_zero_copy(
+                    self.handle,
+                    payload.as_ptr(),
+                    payload.len(),
+                    pts,
+                    keyframe_flag,
+                    &mut out_pixel_buffer,
+                    &mut out_width,
+                    &mut out_height,
+                    &mut out_pts_us,
+                )
+            };
+            if ok == 0 || out_pixel_buffer.is_null() {
+                return Ok(None);
+            }
+
+            let width = u32::try_from(out_width).unwrap_or(self.width);
+            let height = u32::try_from(out_height).unwrap_or(self.height);
+            let timestamp_us = u64::try_from(out_pts_us).unwrap_or(timestamp_us);
+
+            Ok(Some(DecodedPixelBuffer::new(
+                width,
+                height,
+                timestamp_us,
+                RetainedPixelBuffer::new(out_pixel_buffer),
+            )))
+        }
+
+        #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+        {
+            let _ = (payload, timestamp_us, keyframe);
+            Ok(None)
+        }
+    }
 }
 
 impl Drop for VideoToolboxDecoder {
@@ -212,4 +281,14 @@ fn codec_id_for(codec: VideoCodec) -> i32 {
 #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
 fn codec_id_for(_codec: VideoCodec) -> i32 {
     0
+}
+
+/// Releases a retained `CVImageBufferRef` produced by [`VideoToolboxDecoder::decode_zero_copy`].
+/// No-op for a null pointer. Only the macOS VideoToolbox path ever retains a buffer.
+#[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+pub(crate) fn release_pixel_buffer(ptr: *mut std::ffi::c_void) {
+    if !ptr.is_null() {
+        // SAFETY: `ptr` is a CVImageBufferRef retained by `vt_decode_frame_zero_copy`.
+        unsafe { ffi::vt_decode_release_pixel_buffer(ptr) };
+    }
 }

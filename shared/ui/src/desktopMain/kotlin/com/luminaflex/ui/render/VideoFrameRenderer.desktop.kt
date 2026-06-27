@@ -16,6 +16,12 @@ import org.jetbrains.skia.ImageInfo
  * [Image.makeFromBitmap]. Compose Desktop rasterizes through Skia/Metal, so the
  * image is uploaded to the GPU before the next frame reuses the bitmap.
  *
+ * On macOS, [renderFromPixelBuffer] offers a zero-copy alternative: a retained `CVPixelBuffer`
+ * from VideoToolbox is presented directly through Skia's Metal backend (see [MetalVideoRenderer]),
+ * avoiding the CPU `BGRA→RGBA→Bitmap` copy entirely. This software [render] path remains the
+ * universal fallback (and the only path when a Metal bridge is unavailable or the frame arrives
+ * as RGBA bytes).
+ *
  * Scoping the bitmap to the instance (rather than a process-global mutable) keeps
  * concurrent sessions and multi-window viewers from aliasing the same buffer.
  */
@@ -23,6 +29,12 @@ actual class VideoFrameRenderer {
     private var skiaBitmap: Bitmap? = null
     private var cachedWidth: Int = 0
     private var cachedHeight: Int = 0
+
+    /**
+     * Zero-copy Metal presentation backend. Lazily wraps the Metal/Skia path; inactive until a
+     * native Metal bridge is available (see [MetalVideoRenderer]).
+     */
+    private val metalRenderer: MetalVideoRenderer = MetalVideoRenderer()
 
     actual fun render(frame: VideoFrame): ImageBitmap? {
         val width = frame.width
@@ -46,6 +58,21 @@ actual class VideoFrameRenderer {
         skiaBitmap.installPixels(info, frame.data, frame.stride)
         return Image.makeFromBitmap(skiaBitmap).toComposeImageBitmap()
     }
+
+    /**
+     * Zero-copy Metal presentation path. Renders a retained `CVPixelBuffer` ([pixelBufferPtr], a
+     * `CVImageBufferRef`) directly through Skia's Metal backend via [MetalVideoRenderer] — no CPU
+     * BGRA→RGBA copy. Returns `null` when Metal is unavailable or the texture cannot be created;
+     * the caller must then fall back to the software [render] path.
+     *
+     * This entry is desktop-only (the hardware pointer reaches the JVM through the FFI, see
+     * [MetalTextureBridge] for the remaining wiring). The software [render] path is unchanged.
+     */
+    fun renderFromPixelBuffer(pixelBufferPtr: Long, width: Int, height: Int, timestampUs: Long): ImageBitmap? =
+        metalRenderer.render(pixelBufferPtr, width, height, timestampUs)
+
+    /** True when [renderFromPixelBuffer] can present frames zero-copy on this host. */
+    val metalPresentationAvailable: Boolean get() = metalRenderer.available
 
     /** Test hook: the instance-owned Skia backing store (distinct per renderer). */
     internal val backingBitmapForTest: Bitmap? get() = skiaBitmap

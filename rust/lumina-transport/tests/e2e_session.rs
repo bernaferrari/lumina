@@ -59,8 +59,7 @@ fn install_ring_provider() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "hangs in the quinn loopback test harness on the 4th handshake message (ServerAccept); the handshake crypto itself is unit-tested in lumina_crypto (full_handshake_agrees_and_mutually_authenticates, wrong_credential_rejects) and the negative E2E test (wrong_credential_is_rejected) passes over real QUIC. The video round-trip needs the quinn stream-scheduling issue resolved."]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn e2e_video_round_trips_through_authenticated_e2ee_handshake() {
     install_ring_provider();
     // --- Host: bind a QUIC server on an ephemeral loopback port. ---
@@ -70,16 +69,30 @@ async fn e2e_video_round_trips_through_authenticated_e2ee_handshake() {
     let trusted_cert = server.identity().cert();
 
     // --- HOST task ---
-    // Accept one connection, open control + video streams, run the host side of
-    // the authenticated ECDHE handshake, then seal ONE synthetic keyframe with
-    // the host→viewer video key and send it over the video stream.
-    let host = async {
+    // Accept one connection, accept the viewer-opened control stream, run the
+    // host side of the authenticated ECDHE handshake, then open the video
+    // stream, seal ONE synthetic keyframe with the host→viewer video key, and
+    // send it. It runs on its OWN task (`tokio::spawn`), not `tokio::join!`-ed
+    // onto the viewer's task, so each side gets independent poll time — the
+    // real two-process layout.
+    //
+    // Stream DIRECTION is what made this test hang, fixed by one rule: the side
+    // that WRITES a stream must be the one that OPENS it. quinn only delivers a
+    // peer-opened stream to `accept_bi` once the peer has actually written to
+    // it (a STREAM frame) — a bare `open_bi` is invisible on the wire (verified
+    // against quinn 0.11.9: accept_bi does not resolve without a write). So the
+    // viewer opens control (it writes the first handshake message) and the host
+    // opens video (it writes the sealed keyframe); the other side accepts. The
+    // original test had the viewer open the video stream it never writes, so
+    // the host's `accept_video` waited forever.
+    let host_handle = tokio::spawn(async move {
         let conn = server.accept().await.expect("accept connection");
 
-        // Match the viewer's open order (control first, then video). QUIC
-        // bi-streams are accepted in FIFO order, so this pairs them up 1:1.
+        // Accept the viewer-OPENED control stream. quinn hands a peer-opened
+        // stream to accept_bi only once the peer writes to it, so this resolves
+        // exactly when the viewer's first handshake message (ClientHello)
+        // arrives.
         let mut control = conn.accept_control_stream().await.expect("accept control");
-        let mut video = conn.accept_video_stream().await.expect("accept video");
 
         // Authenticated ECDHE handshake — host side. A native viewer yields
         // `Ok(Some(secret))`; the browser/gateway fallback (`None`) is not in
@@ -89,6 +102,11 @@ async fn e2e_video_round_trips_through_authenticated_e2ee_handshake() {
             .expect("host handshake");
         let secret = secret.expect("native viewer handshake yields a SessionSecret");
         eprintln!("HOST: handshake done");
+
+        // Host OPENs the video stream because the host is the side that WRITES
+        // to it (the sealed keyframe). The viewer's accept_video resolves only
+        // once we write here — matching the host→viewer data direction.
+        let mut video = conn.open_video_stream().await.expect("open video");
 
         // Seal the synthetic payload with the host→viewer video channel key.
         let mut seal = Encryptor::new(&secret.key(LABEL_VIDEO_S2C));
@@ -112,25 +130,31 @@ async fn e2e_video_round_trips_through_authenticated_e2ee_handshake() {
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
 
         secret
-    };
+    });
 
     // --- VIEWER task ---
-    // Connect with the pinned cert, open control + video streams, run the
-    // viewer side of the handshake with the *matching* credential, then receive
-    // the one frame and decrypt it with the same video key.
+    // Connect with the pinned cert, OPEN the control stream (the viewer writes
+    // the first handshake message), run the viewer side of the handshake with
+    // the *matching* credential, then accept the host-opened video stream and
+    // decrypt the one frame with the same video key.
     let viewer = async {
         let client =
             QuicClient::with_trusted_cert(loopback_config(), &trusted_cert).expect("client bind");
         let conn = client.connect(server_addr).await.expect("connect");
-        eprintln!("VIEWER: handshake done");
+        eprintln!("VIEWER: connected");
 
+        // Viewer OPENs control because the handshake is viewer-initiated: it
+        // must write the ClientHello, and the host's accept_control resolves
+        // only once that write lands.
         let mut control = conn.open_control_stream().await.expect("open control");
-        let mut video = conn.open_video_stream().await.expect("open video");
 
         let secret = client_handshake(&mut control, CREDENTIAL)
             .await
             .expect("viewer handshake");
 
+        // Accept the host-OPENED video stream; this blocks until the host
+        // writes the sealed keyframe (right after its own handshake completes).
+        let mut video = conn.accept_video_stream().await.expect("accept video");
         let packet = video.recv_packet().await.expect("recv packet");
 
         let mut open = Decryptor::new(&secret.key(LABEL_VIDEO_S2C));
@@ -141,8 +165,21 @@ async fn e2e_video_round_trips_through_authenticated_e2ee_handshake() {
         (secret, packet, plaintext)
     };
 
-    // Run host and viewer concurrently over the real loopback QUIC connection.
-    let (host_secret, (viewer_secret, recv_packet, recv_plaintext)) = tokio::join!(host, viewer);
+    // Bound both halves at 10s so a future regression fails loudly instead of
+    // hanging the suite. 10s is comfortably above the loopback round-trip even
+    // under contention.
+    let (viewer_secret, recv_packet, recv_plaintext) =
+        tokio::time::timeout(std::time::Duration::from_secs(10), viewer)
+            .await
+            .expect("viewer did not complete the round-trip within 10s");
+
+    let host_secret = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        host_handle,
+    )
+    .await
+    .expect("host did not complete the round-trip within 10s")
+    .expect("host task panicked");
 
     // 1. The handshake succeeded on BOTH sides and both endpoints converged on
     //    the same host→viewer video key (mutual authentication + key agreement).

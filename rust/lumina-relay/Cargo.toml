@@ -27,3 +27,4 @@ ring = { workspace = true }
 axum-server = { version = "0.8", features = ["tls-rustls"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+rusqlite = { version = "0.32", features = ["bundled"] }

@@ -37,6 +37,7 @@ thiserror = { workspace = true }
 tokio = { workspace = true }
 parking_lot = "0.12"
 image = { workspace = true }
+chacha20poly1305 = { workspace = true }
 
 [[bin]]
 name = "uniffi-bindgen"

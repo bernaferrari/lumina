@@ -9,6 +9,7 @@ internal fun ffiErrorMessage(error: LuminaFfiException): String = when (error) {
     is LuminaFfiException.Transport -> "Transport error"
     is LuminaFfiException.FileTransfer -> "File transfer failed"
     is LuminaFfiException.AuthFailed -> "Authentication failed"
+    is LuminaFfiException.Crypto -> "Crypto error"
 }
 
 internal inline fun <T> ffiJvmCall(block: () -> T): T = try {

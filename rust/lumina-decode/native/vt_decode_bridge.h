@@ -35,6 +35,24 @@ int vt_decode_frame(
 
 void vt_decode_free_buffer(uint8_t *data);
 
+/// Zero-copy decode: decodes one access unit and returns a *retained* `CVImageBufferRef`
+/// (a CVPixelBuffer) the caller owns. Release it with `vt_decode_release_pixel_buffer`.
+/// No CPU BGRA→RGBA copy is performed — the buffer stays on the GPU for Metal presentation.
+/// `out_pixel_buffer` receives the CVImageBufferRef; returns 1 on success.
+int vt_decode_frame_zero_copy(
+    VtDecodeSession *session,
+    const uint8_t *data,
+    size_t data_len,
+    int64_t pts_us,
+    int keyframe,
+    void **out_pixel_buffer,
+    int32_t *out_width,
+    int32_t *out_height,
+    int64_t *out_pts_us);
+
+/// Releases a `CVImageBufferRef` previously taken via `vt_decode_frame_zero_copy`.
+void vt_decode_release_pixel_buffer(void *pixel_buffer);
+
 #ifdef __cplusplus
 }
 #endif
