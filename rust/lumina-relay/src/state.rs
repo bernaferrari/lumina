@@ -52,6 +52,10 @@ pub(crate) struct DeviceRecord {
     pub(crate) last_seen: f64,
     #[serde(default)]
     pub(crate) pinned: bool,
+    /// Base32 TOTP shared secret. When present, `/v1/devices/connect` requires a
+    /// valid `totpCode` (RFC 6238). Cleared by the 2FA disable endpoint.
+    #[serde(default)]
+    pub(crate) totp_secret: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -90,6 +94,25 @@ pub(crate) struct ConnectDeviceRequest {
     pub(crate) password: String,
     #[serde(default, rename = "transport")]
     pub(crate) transport: Option<String>,
+    /// Required when the device has a TOTP secret (2FA enabled).
+    #[serde(default, rename = "totpCode", alias = "totp_code")]
+    pub(crate) totp_code: Option<String>,
+}
+
+/// Body for the auth-gated 2FA endpoints (`token` = device owner proof, same
+/// bearer token used by pin/heartbeat).
+#[derive(Deserialize)]
+pub(crate) struct TwoFaActionRequest {
+    pub(crate) token: String,
+}
+
+/// Provisioning response for 2FA setup: the raw secret (manual entry) plus an
+/// `otpauth://` URL ready to render as a QR code.
+#[derive(Serialize)]
+pub(crate) struct TwoFaSetupResponse {
+    pub(crate) secret: String,
+    #[serde(rename = "otpauthUrl")]
+    pub(crate) otpauth_url: String,
 }
 
 #[derive(Deserialize)]

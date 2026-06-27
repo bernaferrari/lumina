@@ -102,6 +102,9 @@
           <button type="button" class="btn ghost btn-install" id="btn-install" hidden>
             Install app
           </button>
+          <button type="button" class="btn ghost btn-share" id="btn-share" hidden>
+            Share this computer
+          </button>
         </section>
 
         <div class="canvas-wrap" id="canvas-wrap" hidden>
@@ -148,6 +151,25 @@
         <div class="dialog-actions">
           <button type="button" class="btn ghost" id="text-cancel">Cancel</button>
           <button type="submit" class="btn primary">Send</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="share-dialog" class="dialog">
+      <form method="dialog" id="share-form">
+        <h2>Share this computer</h2>
+        <p class="lede">
+          Send this link or code to anyone — they connect in their browser, no install needed.
+        </p>
+        <div class="share-qr" id="share-qrcode" role="img" aria-label="QR code for the share link"></div>
+        <p class="share-code">Support code: <strong id="share-code"></strong></p>
+        <label class="share-url-field">
+          <span>Share link</span>
+          <input type="url" id="share-url" readonly placeholder="https://…" autocomplete="off" />
+        </label>
+        <p class="hint" id="share-status" data-tone="muted">Generating support code…</p>
+        <div class="dialog-actions">
+          <button type="button" class="btn ghost" id="share-done">Done</button>
+          <button type="button" class="btn primary" id="btn-share-copy">Copy link</button>
         </div>
       </form>
     </dialog>

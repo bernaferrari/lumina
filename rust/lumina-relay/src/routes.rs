@@ -18,7 +18,8 @@ use tower_http::services::ServeDir;
 use {parking_lot::Mutex, std::sync::Arc};
 
 use crate::auth::{
-    generate_device_id, generate_password, generate_support_code, hash_password, verify_password,
+    generate_device_id, generate_password, generate_support_code, generate_totp_secret,
+    hash_password, totp_provisioning_url, verify_password, verify_totp,
 };
 use crate::state::*;
 use crate::util::{
@@ -34,6 +35,9 @@ pub(crate) fn build_router(state: AppState, serve_web: bool) -> Router {
         .route("/v1/devices/support-code", post(create_support_code))
         .route("/v1/devices/support-connect", post(connect_support_code))
         .route("/v1/devices/{id}/pin", post(pin_device))
+        .route("/v1/devices/{id}/2fa/enable", post(enable_2fa))
+        .route("/v1/devices/{id}/2fa/setup", post(enable_2fa))
+        .route("/v1/devices/{id}/2fa/disable", post(disable_2fa))
         .route("/v1/hosts/register", post(register_host))
         .route("/v1/devices/register", post(register_device))
         .route("/v1/devices/connect", post(connect_device))
@@ -131,6 +135,7 @@ fn create_new_device(
             host_cert_b64: body.host_cert_b64.clone(),
             last_seen: now_epoch(),
             pinned: false,
+            totp_secret: None,
         },
     );
     (id, Some(password))
@@ -311,6 +316,57 @@ async fn pin_device(
     (StatusCode::OK, Json(json!({ "ok": true, "pinned": body.pinned }))).into_response()
 }
 
+/// `POST /v1/devices/{id}/2fa/enable` (also `/2fa/setup`) — generate a fresh
+/// TOTP secret, store it on the device (which turns on 2FA enforcement for
+/// `/connect`), and return the secret plus an `otpauth://` URL for QR
+/// provisioning. Auth-gated by the device's bearer token.
+async fn enable_2fa(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<TwoFaActionRequest>,
+) -> impl IntoResponse {
+    let mut devices = state.devices.lock();
+    let Some(device) = devices.get_mut(&id) else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "device not found" }))).into_response();
+    };
+    let supplied = body.token.trim();
+    if supplied.is_empty() || !constant_time_eq(device.token.as_bytes(), supplied.as_bytes()) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid token" }))).into_response();
+    }
+    let secret = generate_totp_secret();
+    let otpauth_url = totp_provisioning_url(&secret, "LuminaFlex", &device.name);
+    device.totp_secret = Some(secret.clone());
+    drop(devices);
+    persist_devices(&state);
+    (
+        StatusCode::OK,
+        Json(TwoFaSetupResponse { secret, otpauth_url }),
+    )
+        .into_response()
+}
+
+/// `POST /v1/devices/{id}/2fa/disable` — clear the stored TOTP secret, turning
+/// off 2FA enforcement on `/connect`. Auth-gated by the device's bearer token.
+async fn disable_2fa(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<TwoFaActionRequest>,
+) -> impl IntoResponse {
+    let mut devices = state.devices.lock();
+    let Some(device) = devices.get_mut(&id) else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "device not found" }))).into_response();
+    };
+    let supplied = body.token.trim();
+    if supplied.is_empty() || !constant_time_eq(device.token.as_bytes(), supplied.as_bytes()) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid token" }))).into_response();
+    }
+    let was_enabled = device.totp_secret.is_some();
+    device.totp_secret = None;
+    drop(devices);
+    persist_devices(&state);
+    (StatusCode::OK, Json(json!({ "ok": true, "enabled": false, "wasEnabled": was_enabled }))).into_response()
+}
+
 /// Account sign-in stub — no outbound email yet (CRD P1).
 async fn magic_link_request(Json(body): Json<MagicLinkRequestBody>) -> impl IntoResponse {
     let email = body.email.trim();
@@ -363,6 +419,7 @@ async fn register_host(
             host_cert_b64: None,
             last_seen: now_epoch(),
             pinned: false,
+            totp_secret: None,
         },
     );
     (StatusCode::OK, Json(json!({ "sessionId": body.host_id, "token": token }))).into_response()
@@ -448,6 +505,17 @@ async fn connect_device(
     };
     if device.password_hash.is_empty() || !verify_password(&body.password, &device.password_hash) {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device credentials" }))).into_response();
+    }
+    // 2FA: when the device has a stored TOTP secret, an additional one-time code
+    // is required (RFC 6238). Checked after the password so a valid password
+    // without the code still reveals nothing beyond "invalid credentials".
+    if let Some(secret) = &device.totp_secret {
+        let Some(code) = body.totp_code.as_deref() else {
+            return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "2FA code required" }))).into_response();
+        };
+        if !verify_totp(secret, code, now_epoch() as u64) {
+            return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid 2FA code" }))).into_response();
+        }
     }
     if !device_online(device.last_seen) {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "device offline" }))).into_response();

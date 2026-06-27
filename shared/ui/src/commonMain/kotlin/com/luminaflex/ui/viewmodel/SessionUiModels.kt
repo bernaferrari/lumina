@@ -10,6 +10,7 @@ import com.luminaflex.domain.security.SessionPermissions
 import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.engine.protocol.CollaboratorCursor
 import com.luminaflex.engine.protocol.FileTransferProgress
+import com.luminaflex.engine.protocol.ChatMessage
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
 
 data class SessionUiState(
@@ -71,6 +72,18 @@ data class SessionUiState(
     val rdpSftpAvailable: Boolean = false,
     val pendingVncAuth: PendingVncAuth? = null,
     val pendingRdpAuth: PendingRdpAuth? = null,
+    /** In-session chat messages exchanged with the host. */
+    val chatMessages: List<ChatMessage> = emptyList(),
+    /** When true, the chat side-panel is shown over the stream. */
+    val chatVisible: Boolean = false,
+    /** When true, viewer scroll wheel direction is inverted (natural scrolling). */
+    val reverseScroll: Boolean = false,
+    /** When true, the TCP tunnel management sheet is shown. */
+    val tunnelSheetVisible: Boolean = false,
+    /** Ids of currently active SOCKS5 tunnels. */
+    val tunnels: List<String> = emptyList(),
+    /** While true, a screenshot capture is in flight (disables the button). */
+    val screenshotBusy: Boolean = false,
 )
 
 data class PendingCertTrust(

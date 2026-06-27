@@ -28,6 +28,7 @@ import com.luminaflex.domain.security.SessionPermissions
 import com.luminaflex.engine.rust.FfiException
 import com.luminaflex.engine.protocol.ClipboardPayload
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
+import com.luminaflex.engine.protocol.ChatMessage
 import com.luminaflex.engine.protocol.RemoteFileEntry
 import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.ProtocolEngine
@@ -178,6 +179,13 @@ class SessionViewModel(
         onRemoteAudio = { frame ->
             sessionMedia.maybeRecordAudioFrame(frame)
             sessionMedia.playRemoteAudio(frame)
+        },
+        onChat = { message ->
+            intent {
+                reduce {
+                    state.copy(chatMessages = state.chatMessages + message)
+                }
+            }
         },
     )
 
@@ -891,6 +899,84 @@ class SessionViewModel(
     /** Toggle the transparent annotation overlay over the stream. */
     fun toggleAnnotationMode() = intent {
         reduce { state.copy(annotationMode = !state.annotationMode) }
+    }
+
+    // ── Chat ───────────────────────────────────────────────────────────────────
+    fun toggleChat() = intent {
+        reduce { state.copy(chatVisible = !state.chatVisible) }
+    }
+
+    fun sendChatMessage(text: String) = intent {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        reduce {
+            state.copy(
+                chatMessages = state.chatMessages + ChatMessage(
+                    text = trimmed,
+                    fromHost = false,
+                    timestampMs = kotlin.time.Clock.System.now().toEpochMilliseconds(),
+                ),
+            )
+        }
+        runCatching { rustBridge.sendChat(trimmed) }
+    }
+
+    // ── Screenshot ──────────────────────────────────────────────────────────────
+    fun takeScreenshot() = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.screenshotBusy) return@intent
+        reduce { state.copy(screenshotBusy = true) }
+        val saved = runCatching {
+            val frame = rustBridge.captureScreenshot()
+            com.luminaflex.ui.platform.saveScreenshotPng(
+                width = frame.width,
+                height = frame.height,
+                rgba = frame.data,
+            )
+        }.getOrNull()
+        reduce { state.copy(screenshotBusy = false) }
+        postSideEffect(
+            SessionSideEffect.ShowToast(saved?.let { "Saved screenshot to $it" } ?: "Couldn't capture screenshot"),
+        )
+    }
+
+    // ── Switch sides ────────────────────────────────────────────────────────────
+    fun switchSides() = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        runCatching { rustBridge.requestSwitchSides() }
+    }
+
+    // ── Reverse scroll ──────────────────────────────────────────────────────────
+    fun toggleReverseScroll() = intent {
+        val enabled = !state.reverseScroll
+        reduce { state.copy(reverseScroll = enabled) }
+        if (state.connectionStatus == ConnectionStatus.CONNECTED) {
+            runCatching { rustBridge.setReverseScroll(enabled) }
+        }
+    }
+
+    // ── TCP tunnels ─────────────────────────────────────────────────────────────
+    fun toggleTunnelSheet() = intent {
+        val visible = !state.tunnelSheetVisible
+        reduce { state.copy(tunnelSheetVisible = visible) }
+        if (visible && state.connectionStatus == ConnectionStatus.CONNECTED) refreshTunnels()
+    }
+
+    fun refreshTunnels() = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        val active = runCatching { rustBridge.tcpTunnelList() }.getOrDefault(emptyList())
+        reduce { state.copy(tunnels = active) }
+    }
+
+    fun openTunnel(localPort: Int) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        runCatching { rustBridge.tcpTunnelOpen(localPort) }
+        refreshTunnels()
+    }
+
+    fun closeTunnel(tunnelId: String) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        runCatching { rustBridge.tcpTunnelClose(tunnelId) }
+        refreshTunnels()
     }
 
     fun sendRemoteInput(event: InputEvent) = intent {

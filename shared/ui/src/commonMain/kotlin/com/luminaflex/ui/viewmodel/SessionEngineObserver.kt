@@ -4,6 +4,7 @@ import com.luminaflex.domain.model.AdaptiveStreamTuner
 import com.luminaflex.domain.model.StreamMetrics
 import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.engine.protocol.AudioFrame
+import com.luminaflex.engine.protocol.ChatMessage
 import com.luminaflex.engine.protocol.ClipboardPayload
 import com.luminaflex.engine.protocol.CollaboratorCursor
 import com.luminaflex.engine.protocol.FileTransferProgress
@@ -32,7 +33,8 @@ internal class SessionEngineObserver(
     private val onCollabCursor: suspend (CollaboratorCursor) -> Unit,
     private val onClipboardSyncActive: suspend (Boolean) -> Unit,
     private val onRemoteAudio: suspend (AudioFrame) -> Unit,
-) {
+    private val onChat: suspend (ChatMessage) -> Unit,
+)
     private var clipboardSyncJob: Job? = null
     private var lastLocalClipboardSent: String? = null
     private var lastRemoteClipboardReceived: String? = null
@@ -116,6 +118,11 @@ internal class SessionEngineObserver(
                         ),
                     )
                 }
+            }
+        }
+        scope.launch {
+            protocolEngine.observeChat().collectLatest { message ->
+                onChat(message)
             }
         }
     }

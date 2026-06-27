@@ -645,3 +645,59 @@ textarea {
     border-radius: var(--radius);
   }
 }
+
+/* Share-this-computer wormhole dialog */
+.btn-share {
+  margin-top: 12px;
+  width: 100%;
+}
+
+.share-qr {
+  display: flex;
+  justify-content: center;
+}
+
+.share-qr svg {
+  width: min(220px, 60vw);
+  height: auto;
+  border-radius: 12px;
+}
+
+.share-code {
+  margin: 0;
+  text-align: center;
+  color: var(--muted);
+}
+
+.share-code strong {
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.18em;
+  font-size: 1.05rem;
+}
+
+.share-url-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.share-url-field span {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.share-url-field input {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-high);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9rem;
+}
+
+#share-status[data-tone="error"] {
+  color: var(--danger);
+}

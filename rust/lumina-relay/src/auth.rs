@@ -79,3 +79,159 @@ pub(crate) fn generate_support_code(existing: &HashMap<String, (String, String, 
         }
     }
 }
+
+// --- TOTP (RFC 6238) -------------------------------------------------------
+//
+// Time-based one-time passwords for relay 2FA. Implemented directly on
+// `ring::hmac` (HMAC-SHA1, as mandated by RFC 4226/6238) plus a self-contained
+// RFC 4648 base32 codec — authenticator apps consume the shared secret in
+// base32 inside `otpauth://` provisioning URLs, so no extra dependency is added.
+
+/// RFC 4648 base32 alphabet (no padding) — what authenticator apps expect.
+const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+/// TOTP time step in seconds (RFC 6238 default).
+const TOTP_STEP_SEC: u64 = 30;
+/// TOTP code length in decimal digits (RFC 6238 default).
+const TOTP_DIGITS: u32 = 6;
+/// Length of a generated secret in bytes (160 bits, RFC 6238 §4 recommendation).
+const TOTP_SECRET_BYTES: usize = 20;
+
+/// Encode bytes as unpadded RFC 4648 base32.
+pub(crate) fn base32_encode(input: &[u8]) -> String {
+    let mut out = String::with_capacity(input.len() * 8 / 5 + 1);
+    let mut buffer: u64 = 0;
+    let mut bits: u32 = 0;
+    for &byte in input {
+        buffer = (buffer << 8) | byte as u64;
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            out.push(BASE32_ALPHABET[((buffer >> bits) & 0x1f) as usize] as char);
+        }
+    }
+    if bits > 0 {
+        out.push(BASE32_ALPHABET[((buffer << (5 - bits)) & 0x1f) as usize] as char);
+    }
+    out
+}
+
+/// Decode an RFC 4648 base32 string (padded or unpadded, case-insensitive).
+/// Returns `None` on any character outside the alphabet.
+pub(crate) fn base32_decode(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len() * 5 / 8 + 1);
+    let mut buffer: u64 = 0;
+    let mut bits: u32 = 0;
+    for ch in input.chars() {
+        if ch == '=' {
+            continue;
+        }
+        let value = match ch {
+            'A'..='Z' => (ch as u32) - (b'A' as u32),
+            'a'..='z' => (ch as u32) - (b'a' as u32),
+            '2'..='7' => 26 + (ch as u32) - (b'2' as u32),
+            _ => return None,
+        };
+        buffer = (buffer << 5) | value as u64;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buffer >> bits) & 0xff) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// Compute the raw (un-padded) RFC 6238 TOTP value for a given step `counter`,
+/// keyed by the decoded base32 `secret`. `None` if the secret is not valid base32
+/// or decodes to empty bytes.
+fn totp_raw(secret_base32: &str, counter: u64) -> Option<u32> {
+    let key_bytes = base32_decode(secret_base32)?;
+    if key_bytes.is_empty() {
+        return None;
+    }
+    // HMAC-SHA1 — required by RFC 4226 HOTP which RFC 6238 builds on.
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &key_bytes);
+    let tag = ring::hmac::sign(&key, &counter.to_be_bytes());
+    let digest: &[u8] = tag.as_ref();
+    // Dynamic truncation (RFC 4226 §5.3): offset from the low nibble of the last
+    // byte; SHA-1 digest is 20 bytes so offset+3 stays in bounds (≤19).
+    let offset = (digest[digest.len() - 1] & 0x0f) as usize;
+    let truncated = u32::from_be_bytes([
+        digest[offset] & 0x7f,
+        digest[offset + 1],
+        digest[offset + 2],
+        digest[offset + 3],
+    ]);
+    Some(truncated % 10u32.pow(TOTP_DIGITS))
+}
+
+/// Compute the 6-digit TOTP string for `secret` at `time_sec` (epoch seconds).
+/// Test-only: the relay verifies codes, it never generates them for users
+/// (that is the authenticator app's job).
+#[cfg(test)]
+pub(crate) fn totp_code(secret_base32: &str, time_sec: u64) -> Option<String> {
+    let value = totp_raw(secret_base32, time_sec / TOTP_STEP_SEC)?;
+    Some(format!("{value:0width$}", width = TOTP_DIGITS as usize))
+}
+
+/// Verify a user-supplied 6-digit code against the stored base32 secret.
+/// Accepts ±1 step (±30s) of clock skew. Digit comparison is constant-time so a
+/// wrong code leaks nothing about how close it was.
+pub(crate) fn verify_totp(secret_base32: &str, code: &str, time_sec: u64) -> bool {
+    use crate::util::constant_time_eq;
+    let counter = time_sec / TOTP_STEP_SEC;
+    let supplied = code.trim();
+    let mut matched = false;
+    // All three candidates are evaluated unconditionally (no early return) so the
+    // response time is independent of which step matched.
+    for delta in [-1_i64, 0, 1] {
+        let step = counter.saturating_add_signed(delta);
+        if let Some(value) = totp_raw(secret_base32, step) {
+            let expected = format!("{value:0width$}", width = TOTP_DIGITS as usize);
+            matched |= constant_time_eq(supplied.as_bytes(), expected.as_bytes());
+        }
+    }
+    matched
+}
+
+/// Generate a fresh TOTP shared secret: 20 random bytes, base32-encoded.
+pub(crate) fn generate_totp_secret() -> String {
+    let mut rng = rand::rng();
+    let mut bytes = [0u8; TOTP_SECRET_BYTES];
+    for slot in &mut bytes {
+        *slot = rng.random_range(0u16..256) as u8;
+    }
+    base32_encode(&bytes)
+}
+
+/// Percent-encode for a URL component (RFC 3986 unreserved set passes through).
+/// Used to build `otpauth://` labels/issuers from device-derived names.
+fn percent_encode(input: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(input.len());
+    for &b in input.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+    out
+}
+
+/// Build a QR-compatible `otpauth://totp/...` provisioning URL (the format Google
+/// Authenticator, 1Password, Aegis, etc. scan from a QR code).
+pub(crate) fn totp_provisioning_url(secret_base32: &str, issuer: &str, account: &str) -> String {
+    // Label is "Issuer:account" per the otpauth Key URI spec.
+    let label = format!("{issuer}:{account}");
+    format!(
+        "otpauth://totp/{label}?secret={secret}&issuer={issuer}&algorithm=SHA1&digits={digits}&period={step}",
+        label = percent_encode(&label),
+        secret = secret_base32,
+        issuer = percent_encode(issuer),
+        digits = TOTP_DIGITS,
+        step = TOTP_STEP_SEC,
+    )
+}

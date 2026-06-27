@@ -702,4 +702,266 @@ mod tests {
             .clone();
         assert!(entry.ended_at.is_some(), "endedAt finalized on eviction");
     }
+
+    #[test]
+    fn base32_roundtrip_and_rejects_invalid() {
+        use crate::auth::{base32_decode, base32_encode};
+        let cases: &[&[u8]] = &[b"", b"x", b"ab", b"abc", b"12345678901234567890", &[0xff; 20]];
+        for bytes in cases {
+            let encoded = base32_encode(bytes);
+            let decoded = base32_decode(&encoded).expect("round-trip decode");
+            assert_eq!(decoded.as_slice(), *bytes, "round-trip for {encoded}");
+        }
+        // Case-insensitive and padding-tolerant.
+        assert_eq!(
+            base32_decode("mfrgg===").as_deref(),
+            base32_decode("MFRGG").as_deref()
+        );
+        // Non-alphabet characters are rejected.
+        assert!(base32_decode("0189!").is_none());
+    }
+
+    #[test]
+    fn totp_matches_rfc6238_vectors_and_verifies() {
+        use crate::auth::{base32_encode, totp_code, verify_totp};
+        // RFC 6238 §B SHA-1 seed.
+        let secret = base32_encode(b"12345678901234567890");
+        // (time, 6-digit code) — published SHA-1 vectors truncated to 6 digits.
+        let cases = [
+            (59u64, "287082"),
+            (1_111_111_109, "081804"),
+            (1_111_111_111, "050471"),
+            (1_234_567_890, "005924"),
+            (2_000_000_000, "279037"),
+            (20_000_000_000, "353130"),
+        ];
+        for (time, expected) in cases {
+            let code = totp_code(&secret, time).expect("code computed");
+            assert_eq!(code, expected, "RFC 6238 vector at t={time}");
+            assert!(verify_totp(&secret, expected, time), "verify own code at t={time}");
+            // None of the published vectors equals "000000", so it is always wrong.
+            assert!(!verify_totp(&secret, "000000", time), "wrong code rejected at t={time}");
+        }
+    }
+
+    #[test]
+    fn totp_generation_and_verification_roundtrip() {
+        use crate::auth::{generate_totp_secret, totp_code, totp_provisioning_url, verify_totp};
+        use crate::util::now_epoch;
+
+        let secret = generate_totp_secret();
+        // 20 random bytes -> 32 unpadded base32 chars over A–Z, 2–7.
+        assert_eq!(secret.len(), 32, "20-byte secret encodes to 32 base32 chars");
+        assert!(secret
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || (b'2'..=b'7').contains(&b)));
+
+        let now = now_epoch() as u64;
+        let code = totp_code(&secret, now).expect("code");
+        assert_eq!(code.len(), 6);
+        assert!(code.chars().all(|c| c.is_ascii_digit()));
+
+        // Correct code verifies; a one-off-perturbed code does not.
+        assert!(verify_totp(&secret, &code, now));
+        let wrong = format!("{:0>6}", (code.parse::<u32>().unwrap_or(0) + 7) % 1_000_000);
+        assert_ne!(wrong, code);
+        assert!(!verify_totp(&secret, &wrong, now));
+
+        // Provisioning URL is otpauth-formatted and carries the secret + params.
+        let url = totp_provisioning_url(&secret, "LuminaFlex", "my-host");
+        assert!(url.starts_with("otpauth://totp/LuminaFlex%3Amy-host?"));
+        assert!(url.contains(&format!("secret={secret}")));
+        assert!(url.contains("digits=6") && url.contains("period=30") && url.contains("algorithm=SHA1"));
+    }
+
+    #[tokio::test]
+    async fn connect_device_requires_valid_totp_when_2fa_enabled() {
+        use crate::auth::totp_code;
+        use crate::util::now_epoch;
+
+        let state = test_state();
+        let app = build_router(state.clone(), false);
+
+        // Register + heartbeat so the device is online.
+        let json = register_json(
+            app.clone(),
+            r#"{"name":"2fa-host","platform":"macos"}"#,
+            "/v1/devices/register",
+        )
+        .await;
+        let device_id = json["deviceId"].as_str().expect("deviceId").to_string();
+        let password = json["password"].as_str().expect("password").to_string();
+        let token = json["token"].as_str().expect("token").to_string();
+
+        let hb = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/heartbeat")
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","token":"{token}"}}"#
+            )))
+            .expect("request");
+        assert_eq!(
+            app.clone().oneshot(hb).await.expect("oneshot").status(),
+            StatusCode::OK
+        );
+
+        // Enable 2FA — returns a fresh secret + otpauth URL.
+        let req = Request::builder()
+            .method("POST")
+            .uri(format!("/v1/devices/{device_id}/2fa/enable"))
+            .header("content-type", "application/json")
+            .body(Body::from(format!(r#"{{"token":"{token}"}}"#)))
+            .expect("request");
+        let resp = app.clone().oneshot(req).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = resp.into_body().collect().await.expect("body").to_bytes();
+        let json: Value = serde_json::from_slice(&body).expect("json");
+        let secret = json["secret"].as_str().expect("secret").to_string();
+        assert!(!secret.is_empty());
+        assert!(json["otpauthUrl"]
+            .as_str()
+            .is_some_and(|u| u.starts_with("otpauth://")));
+
+        // The secret is persisted on the device record (presence => enforced).
+        assert_eq!(
+            state.devices.lock().get(&device_id).unwrap().totp_secret.as_deref(),
+            Some(secret.as_str())
+        );
+
+        // Derive a guaranteed-correct and a guaranteed-wrong code now.
+        let real_code = totp_code(&secret, now_epoch() as u64).expect("totp");
+        let wrong_code = format!("{:0>6}", (real_code.parse::<u32>().unwrap_or(0) + 7) % 1_000_000);
+        assert_ne!(wrong_code, real_code);
+
+        let connect = "/v1/devices/connect";
+
+        // 1) No totpCode at all -> 401.
+        let req = Request::builder()
+            .method("POST")
+            .uri(connect)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","password":"{password}"}}"#
+            )))
+            .expect("request");
+        assert_eq!(
+            app.clone().oneshot(req).await.expect("oneshot").status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        // 2) Wrong code -> 401.
+        let req = Request::builder()
+            .method("POST")
+            .uri(connect)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","password":"{password}","totpCode":"{wrong_code}"}}"#
+            )))
+            .expect("request");
+        assert_eq!(
+            app.clone().oneshot(req).await.expect("oneshot").status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        // 3) Correct code -> 200 with a session.
+        let req = Request::builder()
+            .method("POST")
+            .uri(connect)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","password":"{password}","totpCode":"{real_code}"}}"#
+            )))
+            .expect("request");
+        let resp = app.clone().oneshot(req).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = resp.into_body().collect().await.expect("body").to_bytes();
+        let json: Value = serde_json::from_slice(&body).expect("json");
+        assert!(json["sessionId"].as_str().is_some());
+
+        // 4) Disable 2FA; connect without a code now succeeds again.
+        let req = Request::builder()
+            .method("POST")
+            .uri(format!("/v1/devices/{device_id}/2fa/disable"))
+            .header("content-type", "application/json")
+            .body(Body::from(format!(r#"{{"token":"{token}"}}"#)))
+            .expect("request");
+        assert_eq!(
+            app.clone().oneshot(req).await.expect("oneshot").status(),
+            StatusCode::OK
+        );
+        assert!(state
+            .devices
+            .lock()
+            .get(&device_id)
+            .unwrap()
+            .totp_secret
+            .is_none());
+
+        let req = Request::builder()
+            .method("POST")
+            .uri(connect)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","password":"{password}"}}"#
+            )))
+            .expect("request");
+        assert_eq!(app.oneshot(req).await.expect("oneshot").status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn two_fa_endpoints_require_owner_token() {
+        let state = test_state();
+        let app = build_router(state.clone(), false);
+        let json = register_json(
+            app.clone(),
+            r#"{"name":"gate","platform":"linux"}"#,
+            "/v1/devices/register",
+        )
+        .await;
+        let device_id = json["deviceId"].as_str().expect("deviceId").to_string();
+
+        // Unknown device -> 404 (no token leak).
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/000000000/2fa/enable")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"token":"x"}"#))
+            .expect("request");
+        assert_eq!(
+            app.clone().oneshot(req).await.expect("oneshot").status(),
+            StatusCode::NOT_FOUND
+        );
+
+        // Wrong token on enable -> 401, and no secret is stored.
+        let req = Request::builder()
+            .method("POST")
+            .uri(format!("/v1/devices/{device_id}/2fa/enable"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"token":"not-the-token"}"#))
+            .expect("request");
+        assert_eq!(
+            app.clone().oneshot(req).await.expect("oneshot").status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert!(state
+            .devices
+            .lock()
+            .get(&device_id)
+            .unwrap()
+            .totp_secret
+            .is_none());
+
+        // Wrong token on disable -> 401.
+        let req = Request::builder()
+            .method("POST")
+            .uri(format!("/v1/devices/{device_id}/2fa/disable"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"token":"nope"}"#))
+            .expect("request");
+        assert_eq!(
+            app.oneshot(req).await.expect("oneshot").status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
 }

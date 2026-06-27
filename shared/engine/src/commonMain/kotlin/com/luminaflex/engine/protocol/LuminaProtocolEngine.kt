@@ -35,6 +35,7 @@ class LuminaProtocolEngine(
     private val _collabCursors = MutableSharedFlow<CollaboratorCursor>(extraBufferCapacity = 16)
     private val _collabParticipants = MutableSharedFlow<CollaboratorParticipant>(extraBufferCapacity = 8)
     private val _remoteAudio = MutableSharedFlow<AudioFrame>(extraBufferCapacity = 8)
+    private val _chat = MutableSharedFlow<ChatMessage>(extraBufferCapacity = 16)
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
     override fun observeMetrics(): Flow<StreamMetrics> = _metrics.asStateFlow()
@@ -45,6 +46,8 @@ class LuminaProtocolEngine(
     override fun observeCollaboratorParticipants(): Flow<CollaboratorParticipant> =
         _collabParticipants.asSharedFlow()
     override fun observeRemoteAudio(): Flow<AudioFrame> = _remoteAudio.asSharedFlow()
+
+    override fun observeChat(): Flow<ChatMessage> = _chat.asSharedFlow()
 
     override suspend fun connect(session: NegotiatedSession): Result<Unit> = runCatching {
         bridge.configureFileTransfer()
@@ -101,6 +104,15 @@ class LuminaProtocolEngine(
                         sampleRate = sampleRate,
                         channels = channels,
                         timestampUs = timestampUs,
+                    ),
+                )
+            },
+            chatCallback = { text, fromHost, timestampUs ->
+                _chat.tryEmit(
+                    ChatMessage(
+                        text = text,
+                        fromHost = fromHost,
+                        timestampMs = timestampUs / 1_000L,
                     ),
                 )
             },

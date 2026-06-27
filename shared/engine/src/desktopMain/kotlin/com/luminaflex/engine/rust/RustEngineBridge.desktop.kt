@@ -52,6 +52,7 @@ actual class RustEngineBridge actual constructor() {
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+        chatCallback: (String, Boolean, Long) -> Unit,
     ) {
         UniffiBridgeCore.startControlPump(
             clipboardTextCallback,
@@ -60,6 +61,7 @@ actual class RustEngineBridge actual constructor() {
             collabCursorCallback,
             collabParticipantCallback,
             audioCallback,
+            chatCallback,
         )
     }
 
@@ -137,6 +139,29 @@ actual class RustEngineBridge actual constructor() {
     actual fun sendWhiteboard(pathsJson: String) {
         UniffiBridgeCore.sendWhiteboard(pathsJson)
     }
+    actual fun sendChat(text: String) {
+        UniffiBridgeCore.sendChat(text)
+    }
+
+    actual fun captureScreenshot(): RustVideoFrame =
+        UniffiBridgeCore.captureScreenshot()
+
+    actual fun requestSwitchSides() {
+        UniffiBridgeCore.requestSwitchSides()
+    }
+
+    actual fun setReverseScroll(enabled: Boolean) {
+        UniffiBridgeCore.setReverseScroll(enabled)
+    }
+
+    actual fun tcpTunnelOpen(localPort: Int): String =
+        UniffiBridgeCore.tcpTunnelOpen(localPort)
+
+    actual fun tcpTunnelClose(tunnelId: String) {
+        UniffiBridgeCore.tcpTunnelClose(tunnelId)
+    }
+
+    actual fun tcpTunnelList(): List<String> = UniffiBridgeCore.tcpTunnelList()
 
     actual fun setIncomingDirectory(path: String) {
         UniffiBridgeCore.setIncomingDirectory(path)
@@ -218,6 +243,7 @@ actual class RustEngineBridge actual constructor() {
         collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
         collabParticipantCallback: (String, String, Boolean) -> Unit,
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+        chatCallback: (String, Boolean, Long) -> Unit,
     ) = RustEngineBridgeWebRtc.startControlPump(
         clipboardTextCallback,
         clipboardImageCallback,
@@ -225,6 +251,7 @@ actual class RustEngineBridge actual constructor() {
         collabCursorCallback,
         collabParticipantCallback,
         audioCallback,
+        chatCallback,
     )
 }
 
