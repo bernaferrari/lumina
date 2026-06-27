@@ -22,12 +22,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -43,6 +47,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ExperimentalMaterial3Api
 import com.luminaflex.domain.security.SessionPermissions
 import com.luminaflex.ui.components.WhiteboardOverlay
 import com.luminaflex.ui.components.whiteboardClearJson
@@ -64,6 +72,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -76,6 +86,7 @@ import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.RemotePointerMode
 import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.engine.protocol.CollaboratorCursor
+import com.luminaflex.engine.protocol.ChatMessage
 import com.luminaflex.engine.protocol.VideoFrame
 import com.luminaflex.ui.components.HotCornerOverlay
 import com.luminaflex.ui.components.SessionControlsHint
@@ -273,6 +284,21 @@ fun SessionScreen(
         selectedIndex = state.selectedDisplayIndex,
         onDismiss = { viewModel.dismissDisplayPicker() },
         onSelect = { viewModel.selectDisplay(it) },
+    )
+
+    SessionChatSheet(
+        visible = state.chatVisible,
+        messages = state.chatMessages,
+        onSend = { viewModel.sendChatMessage(it) },
+        onDismiss = { viewModel.toggleChat() },
+    )
+
+    SessionTunnelSheet(
+        visible = state.tunnelSheetVisible,
+        tunnels = state.tunnels,
+        onOpen = { viewModel.openTunnel(it) },
+        onClose = { viewModel.closeTunnel(it) },
+        onDismiss = { viewModel.toggleTunnelSheet() },
     )
 
     LaunchedEffect(hostId) {
@@ -507,6 +533,15 @@ fun SessionScreen(
                             } else {
                                 null
                             },
+                            onChat = { viewModel.toggleChat() },
+                            chatVisible = state.chatVisible,
+                            onScreenshot = { viewModel.takeScreenshot() },
+                            onToggleAnnotation = { viewModel.toggleAnnotationMode() },
+                            annotationMode = state.annotationMode,
+                            onSwitchSides = { viewModel.switchSides() },
+                            onToggleReverseScroll = { viewModel.toggleReverseScroll() },
+                            reverseScroll = state.reverseScroll,
+                            onTunnels = { viewModel.toggleTunnelSheet() },
                         )
                     }
                 }
@@ -1193,5 +1228,141 @@ private fun PermissionSwitchRow(
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SessionChatSheet(
+    visible: Boolean,
+    messages: List<ChatMessage>,
+    onSend: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (!visible) return
+    val sheetState = rememberModalBottomSheetState()
+    var draft by remember { mutableStateOf("") }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+                .heightIn(min = 240.dp, max = 440.dp),
+        ) {
+            Text("Chat", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(messages) { message -> ChatBubble(message) }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = { draft = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Message") },
+                    singleLine = true,
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        onSend(draft)
+                        draft = ""
+                    },
+                    enabled = draft.isNotBlank(),
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatBubble(message: ChatMessage) {
+    val align = if (message.fromHost) Alignment.Start else Alignment.End
+    val container = if (message.fromHost) {
+        MaterialTheme.colorScheme.surfaceVariant
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val onContainer = if (message.fromHost) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        MaterialTheme.colorScheme.onPrimary
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = align,
+    ) {
+        Surface(color = container, shape = MaterialTheme.shapes.medium) {
+            Text(
+                text = message.text,
+                color = onContainer,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SessionTunnelSheet(
+    visible: Boolean,
+    tunnels: List<String>,
+    onOpen: (Int) -> Unit,
+    onClose: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (!visible) return
+    val sheetState = rememberModalBottomSheetState()
+    var port by remember { mutableStateOf("") }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Text("Tunnels", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Open a SOCKS5 proxy on 127.0.0.1 routed to the remote host.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = port,
+                    onValueChange = { s -> port = s.filter { it.isDigit() }.take(5) },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Local port") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = { port.toIntOrNull()?.let(onOpen) },
+                    enabled = port.toIntOrNull()?.let { it in 1..65535 } == true,
+                ) { Text("Open") }
+            }
+            Spacer(Modifier.height(12.dp))
+            if (tunnels.isEmpty()) {
+                Text("No active tunnels", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                tunnels.forEach { id ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(id, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { onClose(id) }) { Text("Close") }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
     }
 }

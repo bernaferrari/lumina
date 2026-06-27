@@ -34,7 +34,7 @@ internal class SessionEngineObserver(
     private val onClipboardSyncActive: suspend (Boolean) -> Unit,
     private val onRemoteAudio: suspend (AudioFrame) -> Unit,
     private val onChat: suspend (ChatMessage) -> Unit,
-)
+) {
     private var clipboardSyncJob: Job? = null
     private var lastLocalClipboardSent: String? = null
     private var lastRemoteClipboardReceived: String? = null
