@@ -17,6 +17,7 @@ mobile-openssl = ["lumina-vnc/vendored-openssl"]
 vnc-sftp = ["lumina-vnc/sftp"]
 audio-encode = ["lumina-encode/audio"]
 webrtc = ["lumina-transport/webrtc"]
+str0m-webrtc = ["lumina-transport/str0m-webrtc"]
 
 [dependencies]
 lumina-core = { path = "../lumina-core" }

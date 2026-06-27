@@ -5,7 +5,10 @@ use lumina_core::control::{
     MSG_DISPLAY_LIST,
 };
 use lumina_crypto::{Decryptor, password_video_key};
+#[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
 use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection};
+#[cfg(feature = "str0m-webrtc")]
+use lumina_transport::str0m_webrtc::{Str0mConfig as WebRtcConfig, Str0mConnection as WebRtcConnection};
 use parking_lot::Mutex;
 use tokio::runtime::Runtime;
 
@@ -157,13 +160,22 @@ pub fn webrtc_connect_host(
     }
 
     let runtime = Arc::new(Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
+    let rtc_config = WebRtcConfig {
+        signaling_url,
+        session_id,
+        session_token,
+        stun_url,
+    };
+    #[cfg(feature = "str0m-webrtc")]
     let connection = runtime
-        .block_on(WebRtcConnection::connect_host(WebRtcConfig {
-            signaling_url,
-            session_id,
-            session_token,
-            stun_url,
-        }))
+        .block_on(WebRtcConnection::connect_host(
+            rtc_config,
+            "0.0.0.0:0".parse().expect("valid socket addr"),
+        ))
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    #[cfg(not(feature = "str0m-webrtc"))]
+    let connection = runtime
+        .block_on(WebRtcConnection::connect_host(rtc_config))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
 
     let connection = Arc::new(connection);

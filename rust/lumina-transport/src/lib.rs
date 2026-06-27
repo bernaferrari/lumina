@@ -17,4 +17,6 @@ pub use lumina_core::protocol::VideoPacket;
 pub use relay::{RelayConfig, RelayConnector};
 #[cfg(feature = "webrtc")]
 pub use webrtc::{WebRtcConfig, WebRtcConnection};
+#[cfg(feature = "str0m-webrtc")]
+pub use str0m_webrtc::{Str0mConfig, Str0mConnection};
 pub use tls::SelfSigned;
