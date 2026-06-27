@@ -9,32 +9,48 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 
-private var cachedSkiaBitmap: Bitmap? = null
-private var cachedWidth: Int = 0
-private var cachedHeight: Int = 0
-
 /**
- * Reuses a Skia [Bitmap] backing store and uploads RGBA via [Bitmap.installPixels].
- * Compose Desktop renders through Skia/Metal on macOS — in-place pixel updates avoid
- * per-frame buffer allocation; [Image.makeFromBitmap] re-wraps the same backing store.
+ * Desktop (JVM/Skia) renderer. A single Skia [Bitmap] backing store is owned by
+ * the instance and reused across frames of the same dimensions; pixels are
+ * uploaded in place via [Bitmap.installPixels] and re-wrapped with
+ * [Image.makeFromBitmap]. Compose Desktop rasterizes through Skia/Metal, so the
+ * image is uploaded to the GPU before the next frame reuses the bitmap.
+ *
+ * Scoping the bitmap to the instance (rather than a process-global mutable) keeps
+ * concurrent sessions and multi-window viewers from aliasing the same buffer.
  */
-actual fun VideoFrame.toImageBitmap(): ImageBitmap? {
-    if (width <= 0 || height <= 0 || data.isEmpty()) return null
-    val requiredBytes = width * height * 4
-    if (data.size < requiredBytes) return null
+actual class VideoFrameRenderer {
+    private var skiaBitmap: Bitmap? = null
+    private var cachedWidth: Int = 0
+    private var cachedHeight: Int = 0
 
-    val info = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
-    val skiaBitmap = if (cachedWidth == width && cachedHeight == height && cachedSkiaBitmap != null) {
-        cachedSkiaBitmap!!
-    } else {
-        Bitmap().also { bitmap ->
-            bitmap.allocPixels(info)
-            cachedSkiaBitmap = bitmap
-            cachedWidth = width
-            cachedHeight = height
+    actual fun render(frame: VideoFrame): ImageBitmap? {
+        val width = frame.width
+        val height = frame.height
+        if (width <= 0 || height <= 0 || frame.data.isEmpty()) return null
+        val requiredBytes = width * height * 4
+        if (frame.data.size < requiredBytes) return null
+
+        val info = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
+        val skiaBitmap = if (cachedWidth == width && cachedHeight == height && this.skiaBitmap != null) {
+            this.skiaBitmap!!
+        } else {
+            Bitmap().also { bitmap ->
+                bitmap.allocPixels(info)
+                this.skiaBitmap = bitmap
+                cachedWidth = width
+                cachedHeight = height
+            }
         }
+
+        skiaBitmap.installPixels(info, frame.data, frame.stride)
+        return Image.makeFromBitmap(skiaBitmap).toComposeImageBitmap()
     }
 
-    skiaBitmap.installPixels(info, data, stride)
-    return Image.makeFromBitmap(skiaBitmap).toComposeImageBitmap()
+    /** Test hook: the instance-owned Skia backing store (distinct per renderer). */
+    internal val backingBitmapForTest: Bitmap? get() = skiaBitmap
+    /** Test hook: width last allocated into the backing store. */
+    internal val backingWidthForTest: Int get() = cachedWidth
+    /** Test hook: height last allocated into the backing store. */
+    internal val backingHeightForTest: Int get() = cachedHeight
 }

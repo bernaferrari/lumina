@@ -1,5 +1,6 @@
 use lumina_core::protocol::VideoPacket;
-use lumina_crypto::{decrypt_video_payload, Decryptor};
+use lumina_crypto::{Decryptor, decrypt_video_payload};
+use parking_lot::Mutex;
 
 #[cfg(feature = "software-decode")]
 use std::sync::Arc;
@@ -12,11 +13,11 @@ use lumina_transport::StreamMetricsSampler;
 #[cfg(feature = "software-decode")]
 use crate::{FrameCallback, LuminaStreamMetrics, LuminaVideoFrame, MetricsCallback};
 
-pub(crate) fn maybe_decrypt_packet(packet: &mut VideoPacket, decryptor: &Decryptor) -> bool {
+pub(crate) fn maybe_decrypt_packet(packet: &mut VideoPacket, decryptor: &Mutex<Decryptor>) -> bool {
     if !packet.encrypted {
         return true;
     }
-    match decrypt_video_payload(decryptor, &packet.payload) {
+    match decrypt_video_payload(&mut decryptor.lock(), &packet.payload) {
         Ok(plaintext) => {
             packet.payload = plaintext;
             packet.encrypted = false;
@@ -43,7 +44,7 @@ impl DecodePumpState {
 #[cfg(feature = "software-decode")]
 pub(crate) fn process_video_packet(
     packet: &mut VideoPacket,
-    decryptor: Option<&Decryptor>,
+    decryptor: Option<&Mutex<Decryptor>>,
     decoder: &mut VideoDecoder,
     frame_callback: &Arc<dyn FrameCallback>,
     metrics_callback: Option<&Arc<dyn MetricsCallback>>,

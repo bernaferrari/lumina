@@ -29,6 +29,8 @@ pub struct VideoDecoder {
     codec: VideoCodec,
     backend: Option<DecoderBackend>,
     rgba_buffer: Vec<u8>,
+    /// Written by the VideoToolbox path; HW decode reads dimensions from the frame itself.
+    #[allow(dead_code)]
     vt_dimensions: Option<(u32, u32)>,
 }
 
@@ -60,7 +62,7 @@ impl VideoDecoder {
     pub fn uses_hardware_decode(&self) -> bool {
         #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
         {
-            return matches!(self.backend, Some(DecoderBackend::VideoToolbox(_)));
+            matches!(self.backend, Some(DecoderBackend::VideoToolbox(_)))
         }
         #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
         {
@@ -74,15 +76,15 @@ impl VideoDecoder {
         timestamp_us: u64,
         width: u32,
         height: u32,
-        keyframe: bool,
+        _keyframe: bool,
     ) -> Result<Option<DecodedFrame>> {
         self.ensure_vt_backend(width, height)?;
 
         #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
         if let Some(DecoderBackend::VideoToolbox(decoder)) = &mut self.backend {
-            match decoder.decode(payload, timestamp_us, keyframe)? {
+            match decoder.decode(payload, timestamp_us, _keyframe)? {
                 Some(frame) => return Ok(Some(frame)),
-                None if keyframe => {
+                None if _keyframe => {
                     tracing::warn!(
                         "VideoToolbox {:?} decode failed on keyframe; falling back to software",
                         self.codec
@@ -173,7 +175,7 @@ impl VideoDecoder {
     fn try_vp8_backend() -> Result<Option<DecoderBackend>> {
         #[cfg(feature = "vpx")]
         {
-            return Ok(Some(DecoderBackend::Vpx(VpxDecoder::new(VideoCodec::Vp8)?)));
+            Ok(Some(DecoderBackend::Vpx(VpxDecoder::new(VideoCodec::Vp8)?)))
         }
         #[cfg(not(feature = "vpx"))]
         Err(LuminaError::Codec(
@@ -181,6 +183,7 @@ impl VideoDecoder {
         ))
     }
 
+    #[allow(dead_code)] // invoked only under the `videotoolbox` feature (HW decode fallback)
     fn software_backend_for(codec: VideoCodec) -> Result<Option<DecoderBackend>> {
         match codec {
             VideoCodec::Av1 => Self::try_av1_software_backend(),
@@ -204,7 +207,7 @@ impl VideoDecoder {
             let decoder = dav1d::Decoder::with_settings(&settings).map_err(|error| {
                 LuminaError::Codec(format!("dav1d decoder init failed: {error}"))
             })?;
-            return Ok(Some(DecoderBackend::Av1(decoder)));
+            Ok(Some(DecoderBackend::Av1(decoder)))
         }
         #[cfg(not(feature = "dav1d"))]
         Err(LuminaError::Codec(
@@ -215,7 +218,7 @@ impl VideoDecoder {
     fn try_vp9_software_backend() -> Result<Option<DecoderBackend>> {
         #[cfg(feature = "vpx")]
         {
-            return Ok(Some(DecoderBackend::Vpx(VpxDecoder::new(VideoCodec::Vp9)?)));
+            Ok(Some(DecoderBackend::Vpx(VpxDecoder::new(VideoCodec::Vp9)?)))
         }
         #[cfg(not(feature = "vpx"))]
         Err(LuminaError::Codec(

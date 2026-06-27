@@ -37,6 +37,10 @@ jobs:
   kotlin:
     name: Kotlin Build & Test
     runs-on: ubuntu-latest
+    # `contents: write` lets the dependency-submission step publish the
+    # dependency graph that powers Dependabot security alerts.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -58,13 +62,22 @@ jobs:
       - name: Build desktop
         run: ./gradlew :app:desktop:build --no-daemon
 
-      - name: Run JVM tests
+      # Same desktop-test set as scripts/ship.sh (single source of truth).
+      - name: Run desktop tests
         run: |
           ./gradlew :shared:domain:desktopTest \
-            :shared:engine:desktopTest \
             :shared:connectivity:desktopTest \
+            :shared:engine:desktopTest \
+            :shared:ui:desktopTest \
             :shared:plugins:desktopTest \
             --no-daemon
+
+      # Publishes the resolved Gradle dependency graph for Dependabot (push only;
+      # best-effort so it never breaks the build/test gate).
+      - name: Submit Gradle dependency graph
+        if: github.event_name == 'push'
+        continue-on-error: true
+        uses: gradle/actions/dependency-submission-action@v4
 
   android:
     name: Android Build
@@ -91,21 +104,41 @@ jobs:
         run: ./gradlew :app:android:assembleDebug --no-daemon
 
   relay:
-    name: Relay server smoke
+    name: Relay server smoke (Rust lumina-relay)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: Relay register and connect flow
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      # Smoke the production Rust relay (rust/lumina-relay), not the archived
+      # Python server. The relay reads RELAY_PORT / RELAY_DEVICES_FILE / LUMINA_WEB_ROOT.
+      - name: Build lumina-relay
+        run: cargo build --release -p lumina-relay --manifest-path rust/Cargo.toml
+
+      - name: Register / heartbeat / connect flow (Rust lumina-relay on :8787)
         run: |
-          RELAY_PORT=8787 python3 relay/relay-server.py &
-          sleep 2
+          set -euo pipefail
+          RELAY_BIN="$PWD/rust/target/release/lumina-relay"
+          RELAY_PORT=8787 \
+          RELAY_DEVICES_FILE=/tmp/lumina-relay-devices.json \
+          LUMINA_WEB_ROOT="$PWD/app/web" \
+          "$RELAY_BIN" &
+          RELAY_PID=$!
+          trap 'kill "$RELAY_PID" 2>/dev/null || true' EXIT
+          # Wait for the relay to start accepting connections.
+          for _ in $(seq 1 40); do
+            curl -sf http://127.0.0.1:8787/health >/dev/null 2>&1 && break
+            sleep 0.25
+          done
           BASE=http://127.0.0.1:8787
+          curl -sf "$BASE/health" | grep -q '"ok":true'
           REG=$(curl -sf -X POST "$BASE/v1/devices/register" \
             -H 'Content-Type: application/json' \
             -d '{"name":"ci-host","platform":"linux"}')
@@ -121,7 +154,7 @@ jobs:
           echo "$CONN" | python3 -c "import sys,json; d=json.load(sys.stdin); assert d.get('sessionId') and d.get('token')"
 
   web:
-    name: Web viewer crypto
+    name: Web viewer tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -131,10 +164,33 @@ jobs:
         with:
           node-version: 22
 
-      - name: Web E2EE vector test
-        run: node app/web/test/crypto.test.mjs
-
-      - name: Web protocol encode test
+      # Same web-test set as scripts/ship.sh (single source of truth).
+      - name: Web tests (protocol, crypto, relay, control)
         run: |
           node app/web/test/protocol.test.mjs
+          node app/web/test/crypto.test.mjs
           node app/web/test/relay.test.mjs
+          node app/web/test/control.test.mjs
+
+  supply-chain:
+    name: Dependency scan (cargo-deny)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      # Best-effort supply-chain gate: advisories warn (deny.toml), licenses are
+      # allow-listed to OSS, bans flag wildcards/duplicates. continue-on-error so a
+      # new advisory/license never red-flags the pipeline before triage.
+      - name: cargo-deny (advisories, bans, licenses)
+        continue-on-error: true
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          arguments: --manifest-path rust/Cargo.toml check advisories bans licenses

@@ -28,7 +28,7 @@ class SqlDelightHostRepository(
         database.hostsQueries.selectAll().asFlow().mapToList(luminaDbDispatcher),
         discovered,
     ) { rows, live ->
-        val saved = rows.map(::rowToHost)
+        val saved = rows.mapNotNull { row -> runCatching { rowToHost(row) }.getOrNull() }
         mergeHosts(saved, live)
     }
 
@@ -61,17 +61,34 @@ class SqlDelightHostRepository(
         discovered.value = hosts
     }
 
-    private fun rowToHost(row: com.luminaflex.domain.db.Remote_host): RemoteHost =
-        RemoteHost(
+    private fun rowToHost(row: com.luminaflex.domain.db.Remote_host): RemoteHost {
+        val platform = runCatching { Platform.valueOf(row.platform) }.getOrElse {
+            println(
+                "WARN [SqlDelightHostRepository] Unknown platform '${row.platform}' for host " +
+                    "'${row.id}'; defaulting to MACOS.",
+            )
+            Platform.MACOS
+        }
+        // Unreadable capabilities are a data-integrity / tampering signal: surface them as an
+        // error instead of silently resetting to Capability() defaults (which could mask an
+        // e2ee=false downgrade). observeHosts tolerates this per-row; getHost propagates it.
+        val capabilities = runCatching { json.decodeFromString<Capability>(row.capabilities_json) }
+            .getOrElse { error ->
+                println(
+                    "ERROR [SqlDelightHostRepository] Unreadable capabilities_json for host " +
+                        "'${row.id}'; treating as a connection error. ${error::class.simpleName}: ${error.message}",
+                )
+                throw HostCapabilitiesUnreadableException(row.id, error)
+            }
+        return RemoteHost(
             id = row.id,
             displayName = row.display_name,
-            platform = runCatching { Platform.valueOf(row.platform) }.getOrDefault(Platform.MACOS),
+            platform = platform,
             online = row.online == 1L,
             lastSeen = row.last_seen,
-            capabilities = runCatching {
-                json.decodeFromString<Capability>(row.capabilities_json)
-            }.getOrDefault(Capability()),
+            capabilities = capabilities,
         )
+    }
 
     private fun mergeHosts(saved: List<RemoteHost>, live: List<RemoteHost>): List<RemoteHost> {
         val byId = linkedMapOf<String, RemoteHost>()

@@ -78,7 +78,7 @@ fn send_encrypted_credential(
     session_key: &[u8; 8],
 ) -> Result<()> {
     let mut payload = value.as_bytes().to_vec();
-    while payload.len() % 8 != 0 {
+    while !payload.len().is_multiple_of(8) {
         payload.push(0);
     }
     let mut encrypted = Vec::with_capacity(payload.len());

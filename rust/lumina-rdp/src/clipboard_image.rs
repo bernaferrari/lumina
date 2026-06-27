@@ -90,7 +90,7 @@ fn dib_to_rgba(dib: &[u8]) -> Result<DynamicImage> {
         }
     }
     Ok(DynamicImage::ImageRgba8(
-        image::RgbaImage::from_raw(width as u32, height as u32, rgba)
+        image::RgbaImage::from_raw(width as u32, height, rgba)
             .ok_or_else(|| LuminaError::Other("Invalid DIB dimensions".into()))?,
     ))
 }

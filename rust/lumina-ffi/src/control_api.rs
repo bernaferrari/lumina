@@ -176,8 +176,12 @@ pub fn send_audio(samples: Vec<u8>) -> Result<(), LuminaFfiError> {
     if !ENGINE.lock().audio_enabled {
         return Ok(());
     }
+    let timestamp_us = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_micros() as u64)
+        .unwrap_or(0);
     dispatch_control_message(ControlMessage::audio_frame(&AudioFramePayload {
-        timestamp_us: 0,
+        timestamp_us,
         sample_rate: 48_000,
         channels: 1,
         samples,

@@ -1,6 +1,8 @@
 package com.luminaflex.domain.repository
 
 import com.luminaflex.domain.model.LuminaConfig
+import com.luminaflex.domain.security.sealedForStorage
+import com.luminaflex.domain.security.unsealedForRuntime
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,14 +39,14 @@ class PersistentConfigRepository(
         ensureLoaded()
         val updated = transform(config.value)
         config.value = updated
-        storage.write(json.encodeToString(updated))
+        storage.write(json.encodeToString(updated.sealedForStorage()))
     }
 
     override suspend fun loadFromYaml(yaml: String): LuminaConfig {
         ensureLoaded()
         val merged = LuminaConfigDefaults.apply(LuminaYamlDefaults.mergeFromYamlText(config.value, yaml))
         config.value = merged
-        storage.write(json.encodeToString(merged))
+        storage.write(json.encodeToString(merged.sealedForStorage()))
         return merged
     }
 
@@ -61,7 +63,13 @@ class PersistentConfigRepository(
                 ?.let { raw ->
                     runCatching { json.decodeFromString<LuminaConfig>(raw) }
                         .onSuccess { decoded ->
-                            config.value = LuminaConfigDefaults.apply(decoded)
+                            config.value = LuminaConfigDefaults.apply(decoded.unsealedForRuntime())
+                        }
+                        .onFailure { error ->
+                            println(
+                                "WARN [PersistentConfigRepository] Failed to decode persisted " +
+                                    "config (length=${raw.length}); keeping defaults. ${error::class.simpleName}: ${error.message}",
+                            )
                         }
                 }
             if (!hadPersisted) {

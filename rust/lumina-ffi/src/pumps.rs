@@ -14,6 +14,7 @@ use lumina_core::file_transfer::{
 #[cfg(feature = "software-decode")]
 use lumina_decode::VideoDecoder;
 use lumina_crypto::Decryptor;
+use parking_lot::Mutex;
 use lumina_transport::quic::VideoStream;
 
 use crate::control_api::dispatch_clipboard_payload;
@@ -24,17 +25,37 @@ use crate::types::{
 };
 
 pub(crate) fn spawn_quic_rtt_poller() {
-    thread::spawn(|| loop {
-        thread::sleep(Duration::from_secs(2));
-        let rtt_ms = ENGINE
-            .lock()
-            .quic_connection
-            .as_ref()
-            .map(lumina_transport::quic::QuicConnection::rtt_ms)
-            .unwrap_or(0.0);
-        if rtt_ms > 0.0 {
-            ENGINE.lock().latency_ms = rtt_ms;
+    let alive = ENGINE.lock().rtt_poller_alive.clone();
+    // Only one poller at a time; the previous one reset the flag when it exited
+    // (it terminates as soon as `connected` becomes false), so reconnects no
+    // longer leak a permanent thread each.
+    if alive.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    thread::spawn(move || {
+        loop {
+            thread::sleep(Duration::from_secs(2));
+            let stop = {
+                let mut state = ENGINE.lock();
+                if !state.connected {
+                    true
+                } else {
+                    let rtt_ms = state
+                        .quic_connection
+                        .as_ref()
+                        .map(lumina_transport::quic::QuicConnection::rtt_ms)
+                        .unwrap_or(0.0);
+                    if rtt_ms > 0.0 {
+                        state.latency_ms = rtt_ms;
+                    }
+                    false
+                }
+            };
+            if stop {
+                break;
+            }
         }
+        alive.store(false, std::sync::atomic::Ordering::SeqCst);
     });
 }
 
@@ -42,7 +63,7 @@ fn spawn_packet_pump<F>(
     stream: VideoStream,
     latency_ms: f64,
     metrics_callback: Option<Arc<dyn MetricsCallback>>,
-    decryptor: Option<Decryptor>,
+    decryptor: Option<Arc<Mutex<Decryptor>>>,
     on_packet: F,
 ) where
     F: Fn(LuminaEncodedPacket) + Send + 'static,
@@ -219,7 +240,7 @@ pub fn start_frame_pump(callback: Box<dyn FrameCallback>) {
                 };
                 crate::viewer_pump::process_video_packet(
                     &mut packet,
-                    decryptor.as_ref(),
+                    decryptor.as_deref(),
                     &mut decoder,
                     &callback,
                     metrics_callback.as_ref(),

@@ -38,8 +38,16 @@ class NegotiateCapabilitiesUseCase(
                 hostCaps.transport,
                 clientCaps.transport,
                 config.app.transportPreference,
+            ) ?: throw NoOverlappingTransportException(
+                hostCaps.transport,
+                clientCaps.transport,
+                config.app.transportPreference,
             ),
             videoCodec = pickVideoCodec(
+                setOf(hostCaps.videoCodec),
+                setOf(clientCaps.videoCodec),
+                config.streaming.preferredCodec,
+            ) ?: throw NoOverlappingCodecException(
                 hostCaps.videoCodec,
                 clientCaps.videoCodec,
                 config.streaming.preferredCodec,
@@ -65,14 +73,20 @@ class NegotiateCapabilitiesUseCase(
     private fun minResolution(a: Resolution, b: Resolution): Resolution =
         if (a.width.toLong() * a.height <= b.width.toLong() * b.height) a else b
 
+    /**
+     * True intersection: the result is ALWAYS in `hostSupported ∩ clientSupported`.
+     * `preferred` only wins when it is mutually supported; otherwise the best-ranked
+     * mutually-supported codec is chosen. Returns `null` when there is no common codec.
+     */
     private fun pickVideoCodec(
-        host: com.luminaflex.domain.model.VideoCodec,
-        client: com.luminaflex.domain.model.VideoCodec,
+        hostSupported: Set<com.luminaflex.domain.model.VideoCodec>,
+        clientSupported: Set<com.luminaflex.domain.model.VideoCodec>,
         preferred: com.luminaflex.domain.model.VideoCodec,
-    ): com.luminaflex.domain.model.VideoCodec {
-        if (host == client) return host
-        val candidates = listOf(host, client, preferred)
-        return candidates.minByOrNull { codecRank(it) } ?: host
+    ): com.luminaflex.domain.model.VideoCodec? {
+        val intersection = hostSupported.intersect(clientSupported)
+        if (intersection.isEmpty()) return null
+        if (preferred in intersection) return preferred
+        return intersection.minByOrNull(::codecRank)
     }
 
     private fun codecRank(codec: com.luminaflex.domain.model.VideoCodec): Int = when (codec) {

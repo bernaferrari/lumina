@@ -62,6 +62,8 @@ pub struct VncClient {
     extended_clipboard_enabled: bool,
 }
 
+// Intentionally kept flat: boxing the TLS stream would add a heap indirection on every transport read/write.
+#[allow(clippy::large_enum_variant)]
 enum VncTransport {
     Tcp(TcpStream),
     Tls(TlsVncStream),
@@ -721,7 +723,7 @@ impl VncClient {
         }
         let bpp = self.framebuffer.bpp();
         let pixel_bytes = w as usize * h as usize * bpp;
-        let mask_stride = (w as usize + 7) / 8;
+        let mask_stride = (w as usize).div_ceil(8);
         let mask_bytes = mask_stride * h as usize;
         let mut pixels = vec![0u8; pixel_bytes];
         self.read_fully(&mut pixels)?;

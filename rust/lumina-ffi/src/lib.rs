@@ -46,5 +46,6 @@ pub use vpx_decode::*;
 #[cfg(feature = "webrtc")]
 pub(crate) use control_api::dispatch_clipboard_payload;
 pub(crate) use engine::{send_control_message, to_lumina_display, ENGINE};
+pub(crate) use lumina_transport::handshake::{client_handshake, server_handshake};
 
 uniffi::setup_scaffolding!();

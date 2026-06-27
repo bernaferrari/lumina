@@ -11,6 +11,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import com.luminaflex.domain.model.IceServerConfig
+import com.luminaflex.domain.repository.ConfigRepository
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.koin.core.annotation.Singleton
@@ -117,7 +118,9 @@ private data class RelayHeartbeatResponse(
 )
 
 @Singleton(binds = [RelayDeviceRegistry::class])
-class KtorRelayDeviceRegistry : RelayDeviceRegistry {
+class KtorRelayDeviceRegistry(
+    private val configRepository: ConfigRepository,
+) : RelayDeviceRegistry {
     private val client = HttpClient {
         install(ContentNegotiation) {
             json(Json { ignoreUnknownKeys = true })
@@ -181,7 +184,14 @@ class KtorRelayDeviceRegistry : RelayDeviceRegistry {
     }
 
     override suspend fun listDevices(relayUrl: String): List<RelayDeviceInfo> {
-        val response: RelayDeviceListResponse = client.get("$relayUrl/v1/devices").body()
+        val connectivity = configRepository.getConfig().connectivity
+        val deviceId = connectivity.relayDeviceId?.trim()?.takeIf { it.isNotEmpty() }
+        val token = connectivity.relayDeviceToken?.trim()?.takeIf { it.isNotEmpty() }
+        // GET /v1/devices is now device-authed; with no device token yet (first run /
+        // anonymous) skip gracefully with an empty list rather than forcing a 401.
+        if (deviceId == null || token == null) return emptyList()
+        val response: RelayDeviceListResponse =
+            client.get(relayAuthedUrl(relayUrl, "/v1/devices", deviceId, token)).body()
         return response.devices
     }
 

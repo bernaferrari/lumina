@@ -1,25 +1,30 @@
 //! HTTP route handlers and router construction.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::convert::Infallible;
+use std::net::SocketAddr;
 
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{ConnectInfo, FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use parking_lot::Mutex;
 use serde_json::{json, Value};
-use tower_http::cors::CorsLayer;
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::services::ServeDir;
+
+#[cfg(test)]
+use {parking_lot::Mutex, std::sync::Arc};
 
 use crate::auth::{
     generate_device_id, generate_password, generate_support_code, hash_password, verify_password,
 };
 use crate::state::*;
 use crate::util::{
-    client_ip, device_online, ice_servers, now_epoch, persist_devices, rate_limited,
-    relay_endpoint, split_ice_urls, validate_session_token,
+    client_ip, constant_time_eq, device_online, ice_servers, now_epoch, persist_devices,
+    rate_limited, relay_endpoint, resolve_authed_device, split_ice_urls, touch_session,
+    validate_session_token,
 };
 
 pub(crate) fn build_router(state: AppState, serve_web: bool) -> Router {
@@ -39,7 +44,7 @@ pub(crate) fn build_router(state: AppState, serve_web: bool) -> Router {
         .route("/v1/sessions/{id}", get(get_session))
         .route("/v1/webrtc/signal", get(webrtc_signal_get).post(webrtc_signal_post))
         .route("/v1/auth/magic-link/request", post(magic_link_request))
-        .layer(CorsLayer::permissive())
+        .layer(cors_layer())
         .with_state(state.clone());
     if serve_web {
         router.fallback_service(
@@ -50,8 +55,103 @@ pub(crate) fn build_router(state: AppState, serve_web: bool) -> Router {
     }
 }
 
-async fn relay_bootstrap(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
-    let relay_url = relay_endpoint(&headers, None, &state.public_scheme);
+/// Extractor yielding the immediate TCP peer address when available.
+///
+/// `Option<ConnectInfo<SocketAddr>>` is not a valid axum 0.8 extractor (the
+/// optional-extractor trait is only implemented for `Path`/`Extension`/
+/// `MatchedPath`), so this reads the `ConnectInfo` extension directly and yields
+/// `None` when absent — which is exactly the case in `oneshot` tests.
+#[derive(Clone, Copy, Default)]
+struct PeerAddr(Option<SocketAddr>);
+
+impl<S> FromRequestParts<S> for PeerAddr
+where
+    S: Send + Sync,
+{
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self(
+            parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|ci| ci.0),
+        ))
+    }
+}
+
+/// CORS allowlist driven by `RELAY_ALLOWED_ORIGINS` (comma-separated origins).
+///
+/// When unset/empty, no cross-origin request is allowed (browsers still permit
+/// same-origin requests without CORS). This replaces the former
+/// `CorsLayer::permissive()` open relay.
+fn cors_layer() -> CorsLayer {
+    let origins: Vec<HeaderValue> = std::env::var("RELAY_ALLOWED_ORIGINS")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse::<HeaderValue>().ok())
+        .collect();
+    if origins.is_empty() {
+        return CorsLayer::new();
+    }
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+        .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
+        .allow_credentials(true)
+        .max_age(std::time::Duration::from_secs(600))
+}
+
+/// Insert a brand-new device record (the requested id is known to be free).
+/// Returns its id and the one-time generated password.
+fn create_new_device(
+    devices: &mut HashMap<String, DeviceRecord>,
+    body: &RegisterDeviceRequest,
+) -> (String, Option<String>) {
+    let id = generate_device_id(devices);
+    let password = generate_password();
+    let token = uuid::Uuid::new_v4().to_string();
+    devices.insert(
+        id.clone(),
+        DeviceRecord {
+            id: id.clone(),
+            name: body.name.clone(),
+            platform: body.platform.clone(),
+            public_key: String::new(),
+            password_hash: hash_password(&password),
+            token,
+            agreed_transport: String::new(),
+            host_cert_b64: body.host_cert_b64.clone(),
+            last_seen: now_epoch(),
+            pinned: false,
+        },
+    );
+    (id, Some(password))
+}
+
+async fn relay_bootstrap(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
+    Query(query): Query<AuthQuery>,
+) -> impl IntoResponse {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
+    }
+    // Never hand TURN credentials (or any bootstrap config) to anonymous callers.
+    if resolve_authed_device(
+        &state,
+        query.device_id.as_deref(),
+        query.session_id.as_deref(),
+        query.token.as_deref(),
+    )
+    .is_none()
+    {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "authentication required" }))).into_response();
+    }
+    let relay_url = relay_endpoint(&headers, peer.0, &state.public_scheme);
     let stun_urls = std::env::var("STUN_URLS")
         .ok()
         .filter(|v| !v.trim().is_empty())
@@ -61,15 +161,20 @@ async fn relay_bootstrap(State(state): State<AppState>, headers: HeaderMap) -> J
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_default();
     let turn_user = std::env::var("TURN_USERNAME").unwrap_or_default();
+    // TURN_CREDENTIAL is read ONLY from the environment (no baked-in default).
     let turn_cred = std::env::var("TURN_CREDENTIAL").unwrap_or_default();
-    Json(json!({
-        "relayUrl": relay_url,
-        "stunUrls": split_ice_urls(&stun_urls),
-        "turnUrl": turn_urls.split(',').next().unwrap_or("").trim(),
-        "turnUsername": turn_user,
-        "turnCredential": turn_cred,
-        "iceServers": ice_servers(),
-    }))
+    (
+        StatusCode::OK,
+        Json(json!({
+            "relayUrl": relay_url,
+            "stunUrls": split_ice_urls(&stun_urls),
+            "turnUrl": turn_urls.split(',').next().unwrap_or("").trim(),
+            "turnUsername": turn_user,
+            "turnCredential": turn_cred,
+            "iceServers": ice_servers(),
+        })),
+    )
+        .into_response()
 }
 
 async fn create_support_code(
@@ -104,9 +209,10 @@ async fn create_support_code(
 async fn connect_support_code(
     State(state): State<AppState>,
     headers: HeaderMap,
+    peer: PeerAddr,
     Json(body): Json<SupportCodeConnectRequest>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, None), RATE_MAX_CONNECT) {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_CONNECT) {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
     }
     let entry = {
@@ -137,7 +243,8 @@ async fn connect_support_code(
         .session_transports
         .lock()
         .insert(session_id.clone(), "WEBRTC".into());
-    let relay_endpoint = relay_endpoint(&headers, None, &state.public_scheme);
+    touch_session(&state, &session_id);
+    let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     (
         StatusCode::OK,
         Json(json!({
@@ -200,14 +307,16 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
 async fn register_host(
     State(state): State<AppState>,
     headers: HeaderMap,
+    peer: PeerAddr,
     Json(body): Json<RegisterHostRequest>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, None), RATE_MAX_DEFAULT) {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
     }
     let token = uuid::Uuid::new_v4().to_string();
     state.session_tokens.lock().insert(body.host_id.clone(), token.clone());
     state.sessions.lock().insert(body.host_id.clone(), body.host_id.clone());
+    touch_session(&state, &body.host_id);
     state.devices.lock().insert(
         body.host_id.clone(),
         DeviceRecord {
@@ -229,62 +338,47 @@ async fn register_host(
 async fn register_device(
     State(state): State<AppState>,
     headers: HeaderMap,
+    peer: PeerAddr,
     Json(body): Json<RegisterDeviceRequest>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, None), RATE_MAX_DEFAULT) {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
     }
     let mut devices = state.devices.lock();
-    let (device_id, generated_password) = if let Some(requested) = body.device_id.clone() {
-        if let Some(device) = devices.get_mut(&requested) {
-            device.name = body.name;
-            device.platform = body.platform;
-            device.last_seen = now_epoch();
-            if body.host_cert_b64.is_some() {
-                device.host_cert_b64 = body.host_cert_b64.clone();
-            }
-            (requested, None)
-        } else {
-            let id = generate_device_id(&devices);
-            let password = generate_password();
-            let token = uuid::Uuid::new_v4().to_string();
-            devices.insert(
-                id.clone(),
-                DeviceRecord {
-                    id: id.clone(),
-                    name: body.name,
-                    platform: body.platform,
-                    public_key: String::new(),
-                    password_hash: hash_password(&password),
-                    token,
-                    agreed_transport: String::new(),
-                    host_cert_b64: body.host_cert_b64.clone(),
-                    last_seen: now_epoch(),
-                    pinned: false,
-                },
-            );
-            (id, Some(password))
+    // Re-registering an EXISTING device_id requires owner proof (the device
+    // token), compared in constant time. Without it we must neither mutate the
+    // record nor leak its bearer token — otherwise anyone could hijack a device
+    // id and overwrite its name/platform/host certificate. Existence check and
+    // mutation happen under the same lock to close the TOCTOU window.
+    let requested_exists = body
+        .device_id
+        .as_deref()
+        .is_some_and(|rid| devices.contains_key(rid));
+    let (device_id, generated_password) = if requested_exists {
+        let requested = body.device_id.clone().expect("device id present");
+        let stored = devices
+            .get(&requested)
+            .map(|record| record.token.clone())
+            .expect("device present");
+        let supplied = body.token.as_deref().map(str::trim).unwrap_or("");
+        if supplied.is_empty() || !constant_time_eq(stored.as_bytes(), supplied.as_bytes()) {
+            drop(devices);
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "device token required to update an existing device" })),
+            )
+                .into_response();
         }
+        let device = devices.get_mut(&requested).expect("device present");
+        device.name = body.name.clone();
+        device.platform = body.platform.clone();
+        device.last_seen = now_epoch();
+        if body.host_cert_b64.is_some() {
+            device.host_cert_b64 = body.host_cert_b64.clone();
+        }
+        (requested, None)
     } else {
-        let id = generate_device_id(&devices);
-        let password = generate_password();
-        let token = uuid::Uuid::new_v4().to_string();
-        devices.insert(
-            id.clone(),
-            DeviceRecord {
-                id: id.clone(),
-                name: body.name,
-                platform: body.platform,
-                public_key: String::new(),
-                password_hash: hash_password(&password),
-                token,
-                agreed_transport: String::new(),
-                host_cert_b64: body.host_cert_b64.clone(),
-                last_seen: now_epoch(),
-                pinned: false,
-            },
-        );
-        (id, Some(password))
+        create_new_device(&mut devices, &body)
     };
     let Some(device) = devices.get(&device_id).cloned() else {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "device missing after register" }))).into_response();
@@ -306,9 +400,10 @@ async fn register_device(
 async fn connect_device(
     State(state): State<AppState>,
     headers: HeaderMap,
+    peer: PeerAddr,
     Json(body): Json<ConnectDeviceRequest>,
 ) -> impl IntoResponse {
-    if rate_limited(&state, &client_ip(&headers, None), RATE_MAX_CONNECT) {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_CONNECT) {
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
     }
     let device = {
@@ -337,7 +432,8 @@ async fn connect_device(
         .insert(session_id.clone(), agreed.clone());
     state.sessions.lock().insert(session_id.clone(), device.id.clone());
     state.session_tokens.lock().insert(session_id.clone(), token.clone());
-    let relay_endpoint = relay_endpoint(&headers, None, &state.public_scheme);
+    touch_session(&state, &session_id);
+    let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     (
         StatusCode::OK,
         Json(json!({
@@ -368,11 +464,28 @@ async fn device_heartbeat(
     (StatusCode::OK, Json(json!({ "ok": true, "lastSeen": last_seen }))).into_response()
 }
 
-async fn list_devices(State(state): State<AppState>) -> Json<Value> {
+async fn list_devices(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
+    Query(query): Query<AuthQuery>,
+) -> impl IntoResponse {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
+    }
+    let Some(caller) = resolve_authed_device(
+        &state,
+        query.device_id.as_deref(),
+        query.session_id.as_deref(),
+        query.token.as_deref(),
+    ) else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "authentication required" }))).into_response();
+    };
     let devices = state.devices.lock();
+    // Only expose the caller's own device plus explicitly pinned (discoverable) devices.
     let items: Vec<DeviceListItem> = devices
         .values()
-        .filter(|device| device_online(device.last_seen))
+        .filter(|device| device_online(device.last_seen) && (device.id == caller || device.pinned))
         .map(|device| DeviceListItem {
             id: device.id.clone(),
             name: device.name.clone(),
@@ -382,7 +495,7 @@ async fn list_devices(State(state): State<AppState>) -> Json<Value> {
             pinned: device.pinned,
         })
         .collect();
-    Json(json!({ "devices": items }))
+    (StatusCode::OK, Json(json!({ "devices": items }))).into_response()
 }
 
 async fn pending_session(
@@ -421,6 +534,7 @@ async fn pending_session(
         .get(&session_id)
         .cloned()
         .unwrap_or_else(|| "WEBRTC".into());
+    touch_session(&state, &session_id);
     let relay_endpoint = relay_endpoint(&headers, None, &state.public_scheme);
     (
         StatusCode::OK,
@@ -448,6 +562,7 @@ async fn create_session(
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let session_id = body.host_id.clone();
     state.session_tokens.lock().insert(session_id.clone(), token.clone());
+    touch_session(&state, &session_id);
     Json(json!({ "sessionId": session_id, "token": token }))
 }
 
@@ -496,6 +611,7 @@ async fn webrtc_signal_post(
     }
     let mut rooms = state.webrtc_signals.lock();
     let room = rooms.entry(body.session_id.clone()).or_default();
+    room.last_activity = now_epoch();
     match body.role.as_str() {
         "offer" | "answer" => {
             let payload = json!({
@@ -510,6 +626,11 @@ async fn webrtc_signal_post(
             }
         }
         "ice" if body.candidate.is_some() => {
+            // Bound memory: drop the oldest candidate(s) when the room is full.
+            if room.ice.len() >= MAX_ICE_CANDIDATES {
+                let overflow = room.ice.len() - MAX_ICE_CANDIDATES + 1;
+                room.ice.drain(0..overflow);
+            }
             room.ice.push(json!({
                 "candidate": body.candidate,
                 "sdpMid": body.sdp_mid,
@@ -528,6 +649,7 @@ pub(crate) fn test_state() -> AppState {
         devices: Arc::new(Mutex::new(HashMap::new())),
         sessions: Arc::new(Mutex::new(HashMap::new())),
         session_tokens: Arc::new(Mutex::new(HashMap::new())),
+        session_activity: Arc::new(Mutex::new(HashMap::new())),
         webrtc_signals: Arc::new(Mutex::new(HashMap::new())),
         rate_hits: Arc::new(Mutex::new(HashMap::new())),
         web_root: ".".into(),
@@ -535,5 +657,6 @@ pub(crate) fn test_state() -> AppState {
         public_scheme: "http".into(),
         support_codes: Arc::new(Mutex::new(HashMap::new())),
         session_transports: Arc::new(Mutex::new(HashMap::new())),
+        devices_dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     }
 }

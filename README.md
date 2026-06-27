@@ -47,7 +47,7 @@ The historical Python server lives under `scripts/archive/relay/` for API refere
 
 - JDK 17+
 - **Gradle 9.5.1** (wrapper) + **AGP 9.2.1**
-- Rust 1.80+ (`rustup`)
+- Rust 1.87+ (`rustup`) — the core uses 1.87-stable APIs (`is_multiple_of`, `div_ceil`)
 - Android SDK (for Android builds; **minSdk 26 / Android 8.0 Oreo**)
 - Xcode (for iOS builds, macOS only)
 
@@ -137,7 +137,7 @@ Full steps: [app/web/install.html](app/web/install.html) (also served at `/insta
 | `app/web` | Polished web UI — AV1 via WebCodecs, smooth scaling, paste/type, watch-only |
 | `app/web/extension` | Chrome MV3 extension — one-click open + auto-connect |
 | `lumina-web-gateway` | Rust bridge: one WS client ↔ QUIC viewer session to the host |
-| `relay/relay-server.py` | Serves the static web app + PWA manifest on `:8080` |
+| `lumina-relay` | Rust relay: device registry + WebRTC signaling; serves the static web app + PWA manifest on `:8080` |
 
 Best experience: Chrome or Edge on desktop/laptop with hardware AV1 decode. **LAN** uses the web gateway (`demo-web.sh`). **Relay** (9-digit device ID) uses WebRTC in the browser (`demo-relay.sh`) with E2EE when the host registers its certificate.
 
@@ -163,11 +163,11 @@ Relay API: `http://localhost:8080` · QUIC: `localhost:4433`
 LuminaFlex is tuned to beat **Chrome Remote Desktop**, **Screens**, and **macOS Screen Sharing** on LAN latency and visual quality. Current stack:
 
 | Stage | Today | Next (to match/beat native) |
-|-------|--------|-----------------------------|
-| Capture | scrap (BGRA zero-copy) | **ScreenCaptureKit** (macOS), DXGI (Win) |
-| Encode | rav1e preset 10 @ 12 Mbps, 60 fps | **VideoToolbox** / MediaCodec HW |
-| Transport | QUIC, latest-frame-wins queues | BBR tuning, optional FEC |
-| Decode | dav1d (desktop), MediaCodec (mobile) | GPU texture presentation (Metal/Surface) |
+|-------|-------|-----------------------------------------------------|
+| Capture | **ScreenCaptureKit** (macOS) / **DXGI** (Win) / scrap (Linux, BGRA zero-copy) | zero-copy GPU surface capture (Metal/DXGI), DMA-BUF (Linux) |
+| Encode | **VideoToolbox** (macOS) / **MediaCodec** (Android) / rav1e (software fallback) @ 12 Mbps, 60 fps | 10-bit HDR, perceptual ROI bitrate ladders |
+| Transport | QUIC + latest-frame-wins queues | **BBR** congestion control, optional **FEC** |
+| Decode | **MediaCodec** (Android) / dav1d (desktop, software) | **GPU texture presentation** (Metal / Surface) |
 
 **Already applied:** 60 fps defaults, 1080p downscale cap on large displays, frame-diff skip on static UIs, pipelined host capture/encode/send, non-blocking Android host QUIC send, `OnImageAvailableListener` capture (no polling), 12 Mbps AV1 bitrate.
 

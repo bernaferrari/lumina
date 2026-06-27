@@ -34,11 +34,12 @@ fn ice_servers_json(servers: &[Value]) -> Option<String> {
     serde_json::to_string(servers).ok()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_relay_poll(
     relay_url: String,
     device_id: String,
     device_token: String,
-    host_cert: Vec<u8>,
+    e2ee_credential: Vec<u8>,
     mut packet_rx: broadcast::Receiver<EncodedVideoFrame>,
     audio_rx: broadcast::Receiver<EncodedAudioFrame>,
     stream_config: Arc<StreamRuntimeConfig>,
@@ -49,7 +50,7 @@ pub fn spawn_relay_poll(
         let mut active_session: Option<String> = None;
         let mut webrtc: Option<Arc<WebRtcConnection>> = None;
         let mut control_task: Option<tokio::task::JoinHandle<()>> = None;
-        let mut encryptor = Encryptor::new(&lumina_crypto::session_key_from_cert(&host_cert));
+        let mut encryptor = Encryptor::new(&lumina_crypto::password_video_key(&e2ee_credential));
 
         loop {
             if webrtc.is_none() {

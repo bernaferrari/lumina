@@ -201,6 +201,8 @@ mod tests {
             timestamp_us: 0,
             data,
             format: PixelFormat::Rgba,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
         }
     }
 

@@ -192,6 +192,7 @@ fn wire_local_ice_candidates(peer: &Arc<RTCPeerConnection>, client: Client, conf
 }
 
 async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
+    require_https_signaling(&config)?;
     let client = Client::new();
     let peer = build_peer_connection(&parse_ice_servers(config.stun_url.as_deref())).await?;
     wire_local_ice_candidates(&peer, client.clone(), config.clone());
@@ -428,18 +429,19 @@ async fn poll_signal(
     config: &WebRtcConfig,
     role: &str,
 ) -> Result<Option<serde_json::Value>> {
-    let mut endpoint = format!(
+    let endpoint = format!(
         "{}/v1/webrtc/signal?sessionId={}&role={}",
         config.signaling_url.trim_end_matches('/'),
         config.session_id,
         role
     );
+    let mut request = client.get(&endpoint);
+    // Send the session token in an Authorization header, never the query string,
+    // so it does not leak into proxy/relay access logs.
     if let Some(token) = signal_token(config) {
-        endpoint.push_str("&token=");
-        endpoint.push_str(&token);
+        request = request.header("Authorization", format!("Bearer {token}"));
     }
-    let response = client
-        .get(endpoint)
+    let response = request
         .send()
         .await
         .map_err(|error| LuminaError::Transport(error.to_string()))?;
@@ -507,4 +509,18 @@ async fn collect_remote_ice(
 
 fn transport_err(error: webrtc::Error) -> LuminaError {
     LuminaError::Transport(error.to_string())
+}
+/// Reject non-`https://` signaling URLs so session tokens never travel in cleartext.
+fn require_https_signaling(config: &WebRtcConfig) -> Result<()> {
+    if !config
+        .signaling_url
+        .to_ascii_lowercase()
+        .starts_with("https://")
+    {
+        return Err(LuminaError::Transport(format!(
+            "insecure WebRTC signaling URL: must be https:// (got {})",
+            config.signaling_url
+        )));
+    }
+    Ok(())
 }

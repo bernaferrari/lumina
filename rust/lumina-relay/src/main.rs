@@ -43,6 +43,7 @@ async fn main() -> anyhow::Result<()> {
         devices: Arc::new(Mutex::new(load_devices(&devices_file))),
         sessions: Arc::new(Mutex::new(std::collections::HashMap::new())),
         session_tokens: Arc::new(Mutex::new(std::collections::HashMap::new())),
+        session_activity: Arc::new(Mutex::new(std::collections::HashMap::new())),
         webrtc_signals: Arc::new(Mutex::new(std::collections::HashMap::new())),
         rate_hits: Arc::new(Mutex::new(std::collections::HashMap::new())),
         web_root,
@@ -50,9 +51,13 @@ async fn main() -> anyhow::Result<()> {
         public_scheme,
         support_codes: Arc::new(Mutex::new(std::collections::HashMap::new())),
         session_transports: Arc::new(Mutex::new(std::collections::HashMap::new())),
+        devices_dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
 
-    let app = build_router(state, true);
+    let app = build_router(state.clone(), true);
+    // Background maintenance: evict unbounded state and debounce device-registry persistence.
+    tokio::spawn(util::run_persist_loop(state.clone()));
+    tokio::spawn(util::run_eviction_loop(state));
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let make_service = app.into_make_service_with_connect_info::<SocketAddr>();
 
@@ -263,5 +268,218 @@ mod tests {
         let stored = hash_password(plain);
         assert!(verify_password(plain, &stored));
         assert!(!verify_password("wrong", &stored));
+    }
+
+    async fn register_json(app: axum::Router, body: &str, uri: &str) -> Value {
+        let req = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("request");
+        let resp = app.oneshot(req).await.expect("oneshot");
+        let status = resp.status();
+        let bytes = resp.into_body().collect().await.expect("body").to_bytes();
+        let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        assert!(
+            json.get("error").is_none() || status == StatusCode::OK,
+            "unexpected status {status}: {json}"
+        );
+        json
+    }
+
+    #[tokio::test]
+    async fn register_device_existing_id_requires_token() {
+        let state = test_state();
+        let app = build_router(state.clone(), false);
+
+        // Initial registration of a brand-new device.
+        let json = register_json(app.clone(), r#"{"name":"alice","platform":"macos"}"#, "/v1/devices/register").await;
+        let device_id = json["deviceId"].as_str().expect("deviceId").to_string();
+        let token = json["token"].as_str().expect("token").to_string();
+
+        // Re-registering the SAME id WITHOUT the token must be rejected — no takeover,
+        // no host-cert overwrite, no token leak.
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/register")
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","name":"attacker","platform":"linux","hostCertB64":"EVIL"}}"#
+            )))
+            .expect("request");
+        let resp = app.clone().oneshot(req).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        // The unauthorized attempt must not have mutated the record.
+        {
+            let devices = state.devices.lock();
+            let dev = devices.get(&device_id).expect("device present");
+            assert_eq!(dev.name, "alice");
+            assert_eq!(dev.platform, "macos");
+            assert_eq!(dev.host_cert_b64, None);
+        }
+
+        // A WRONG token is also rejected.
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/register")
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","name":"evil","platform":"linux","token":"not-the-token"}}"#
+            )))
+            .expect("request");
+        let resp = app.clone().oneshot(req).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        // Re-registering WITH the correct token is allowed: fields update and the
+        // owner's bearer token is returned (only to the authenticated owner).
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/register")
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","name":"alice2","platform":"ios","token":"{token}","hostCertB64":"CERT"}}"#
+            )))
+            .expect("request");
+        let resp = app.clone().oneshot(req).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = resp.into_body().collect().await.expect("body").to_bytes();
+        let json: Value = serde_json::from_slice(&body).expect("json");
+        assert_eq!(json["token"].as_str(), Some(token.as_str()));
+        assert_eq!(json["name"].as_str(), Some("alice2"));
+        {
+            let devices = state.devices.lock();
+            let dev = devices.get(&device_id).expect("device present");
+            assert_eq!(dev.name, "alice2");
+            assert_eq!(dev.platform, "ios");
+            assert_eq!(dev.host_cert_b64.as_deref(), Some("CERT"));
+        }
+    }
+
+    #[tokio::test]
+    async fn list_devices_requires_auth_and_scopes_results() {
+        let state = test_state();
+        let app = build_router(state.clone(), false);
+
+        // Unauthenticated + unrate-limited-before: now must be 401.
+        let req = Request::builder()
+            .method("GET")
+            .uri("/v1/devices")
+            .body(Body::empty())
+            .expect("request");
+        let resp = app.clone().oneshot(req).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        // Register a device, then authenticate as it: only the caller's own device is returned.
+        let json = register_json(app.clone(), r#"{"name":"owner","platform":"macos"}"#, "/v1/devices/register").await;
+        let device_id = json["deviceId"].as_str().expect("deviceId").to_string();
+        let token = json["token"].as_str().expect("token").to_string();
+
+        // A bogus token must still be 401.
+        let req = Request::builder()
+            .method("GET")
+            .uri(format!("/v1/devices?deviceId={device_id}&token=wrong"))
+            .body(Body::empty())
+            .expect("request");
+        let resp = app.clone().oneshot(req).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        // The correct device token authorizes and scopes to the caller's device.
+        let req = Request::builder()
+            .method("GET")
+            .uri(format!("/v1/devices?deviceId={device_id}&token={token}"))
+            .body(Body::empty())
+            .expect("request");
+        let resp = app.oneshot(req).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = resp.into_body().collect().await.expect("body").to_bytes();
+        let json: Value = serde_json::from_slice(&body).expect("json");
+        let devices = json["devices"].as_array().expect("devices array");
+        assert_eq!(devices.len(), 1, "only the caller's own device is visible");
+        assert_eq!(devices[0]["id"].as_str(), Some(device_id.as_str()));
+    }
+
+    #[test]
+    fn client_ip_ignores_untrusted_forwarded_for() {
+        use crate::util::client_ip;
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            "9.9.9.9, 8.8.8.8".parse().expect("header value"),
+        );
+        let peer: std::net::SocketAddr = "1.2.3.4:8080".parse().expect("addr");
+        // RELAY_TRUSTED_PROXIES is unset in tests, so a forged X-Forwarded-For must be
+        // ignored and the real peer IP used as the rate-limit key.
+        assert_eq!(client_ip(&headers, Some(peer)), "1.2.3.4");
+        // No peer info available -> deterministic fallback.
+        assert_eq!(client_ip(&headers, None), "127.0.0.1");
+    }
+
+    #[test]
+    fn trusted_proxy_cidr_matching() {
+        use crate::util::{ip_trusted_by, parse_trusted_proxies};
+        use std::net::{IpAddr, Ipv4Addr};
+
+        let entries = parse_trusted_proxies("10.0.0.0/24, 192.168.1.1, 2001:db8::/32");
+        assert!(ip_trusted_by(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 255)), &entries));
+        assert!(ip_trusted_by(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)), &entries));
+        assert!(ip_trusted_by("2001:db8::1".parse::<IpAddr>().unwrap(), &entries));
+        // Outside the CIDR / not exact -> not trusted.
+        assert!(!ip_trusted_by(IpAddr::V4(Ipv4Addr::new(10, 0, 1, 1)), &entries));
+        assert!(!ip_trusted_by(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 2)), &entries));
+        assert!(!ip_trusted_by("8.8.8.8".parse::<IpAddr>().unwrap(), &entries));
+        // Garbage entries are skipped, valid ones kept.
+        let clean = parse_trusted_proxies("not-an-ip, , 1.2.3.4");
+        assert_eq!(clean.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn eviction_drops_expired_state() {
+        use crate::state::{ONLINE_TIMEOUT_SEC, SUPPORT_CODE_TTL_SEC, WebRtcRoom};
+        use crate::util::{evict_state, now_epoch};
+
+        let state = test_state();
+
+        // Expired support code is dropped, fresh one is kept.
+        state.support_codes.lock().insert(
+            "OLD".into(),
+            ("dev".into(), "hash".into(), now_epoch() - 1.0),
+        );
+        state.support_codes.lock().insert(
+            "OK".into(),
+            ("dev".into(), "hash".into(), now_epoch() + SUPPORT_CODE_TTL_SEC),
+        );
+
+        // Stale session (no activity within the online window) is pruned everywhere;
+        // a freshly active session survives.
+        state.sessions.lock().insert("stale".into(), "deviceA".into());
+        state.session_tokens.lock().insert("stale".into(), "tok".into());
+        state
+            .session_activity
+            .lock()
+            .insert("stale".into(), now_epoch() - (ONLINE_TIMEOUT_SEC + 10.0));
+
+        state.sessions.lock().insert("fresh".into(), "deviceB".into());
+        state.session_tokens.lock().insert("fresh".into(), "tok".into());
+        state.session_activity.lock().insert("fresh".into(), now_epoch());
+
+        // Idle WebRTC room (never written to) is collected.
+        state
+            .webrtc_signals
+            .lock()
+            .insert("room".into(), WebRtcRoom { last_activity: 0.0, ..Default::default() });
+
+        // Empty rate-limit bucket is pruned.
+        state.rate_hits.lock().insert("ip".into(), Vec::new());
+
+        evict_state(&state);
+
+        assert!(!state.support_codes.lock().contains_key("OLD"));
+        assert!(state.support_codes.lock().contains_key("OK"));
+        assert!(!state.sessions.lock().contains_key("stale"));
+        assert!(state.sessions.lock().contains_key("fresh"));
+        assert!(!state.session_tokens.lock().contains_key("stale"));
+        assert!(state.webrtc_signals.lock().get("room").is_none());
     }
 }

@@ -4,8 +4,7 @@ use lumina_core::control::{
     ControlMessage, MSG_AUDIO_FRAME, MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
     MSG_DISPLAY_LIST,
 };
-use lumina_crypto::{session_key_from_cert, Decryptor};
-use lumina_transport::tls;
+use lumina_crypto::{Decryptor, password_video_key};
 use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection};
 use parking_lot::Mutex;
 use tokio::runtime::Runtime;
@@ -32,7 +31,7 @@ enum WebRtcRole {
 struct WebRtcEngineState {
     connection: Option<Arc<WebRtcConnection>>,
     runtime: Option<Arc<Runtime>>,
-    decryptor: Option<Decryptor>,
+    decryptor: Option<Arc<Mutex<Decryptor>>>,
     role: Option<WebRtcRole>,
     displays: Vec<LuminaDisplay>,
     clipboard_callback: Option<Arc<dyn ClipboardCallback>>,
@@ -123,9 +122,9 @@ pub fn webrtc_connect_viewer(
         return Err(LuminaFfiError::AlreadyConnected);
     }
 
-    let cert = tls::load_certificate(&std::path::PathBuf::from(&cert_path))
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let session_key = session_key_from_cert(cert.as_ref());
+    let _ = cert_path; // host auth comes from the relay session; E2EE key is credential-derived
+    let credential = crate::engine::ENGINE.lock().viewer_credential.clone().unwrap_or_default();
+    let session_key = password_video_key(&credential);
 
     let runtime = Arc::new(Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
     let connection = runtime
@@ -140,7 +139,7 @@ pub fn webrtc_connect_viewer(
     let mut state = WEBRTC.lock();
     state.connection = Some(Arc::new(connection));
     state.runtime = Some(runtime);
-    state.decryptor = Some(Decryptor::new(&session_key));
+    state.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&session_key))));
     state.role = Some(WebRtcRole::Viewer);
     state.displays.clear();
     Ok(())
@@ -454,7 +453,7 @@ pub fn webrtc_start_frame_pump(
                 };
                 viewer_pump::process_video_packet(
                     &mut packet,
-                    decryptor.as_ref(),
+                    decryptor.as_deref(),
                     &mut decoder,
                     &frame_callback,
                     Some(&metrics_callback),

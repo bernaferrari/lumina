@@ -1,6 +1,6 @@
 package com.luminaflex.plugins
 
-internal actual fun createDynamicLoader(): PluginLoader = IosPluginLoader()
+internal actual fun createDynamicLoader(signatureVerifier: PluginSignatureVerifier): PluginLoader = IosPluginLoader()
 
 /** iOS loads only built-in plugins; dynamic JAR/WASM loading is desktop-only. */
 class IosPluginLoader : PluginLoader {

@@ -1,0 +1,64 @@
+# cargo-deny — https://embarkstudios.github.io/cargo-deny/
+# Supply-chain policy for the LuminaFlex Rust workspace (rust/Cargo.toml).
+# Run locally:  cargo deny --manifest-path rust/Cargo.toml check
+# Run in CI:    see the `supply-chain` job in .github/workflows/ci.yml
+
+# Build the dependency graph with every feature so optional-dep advisories surface.
+[graph]
+all-features = true
+
+# --- Advisories ---------------------------------------------------------------
+# cargo-deny >=0.19 dropped per-category "warn" severities: vulnerability/unsound/
+# unmaintained either error (within scope) or are skipped. We scope unmaintained/
+# unsound to *direct* workspace deps (transitive noise degrades to a note) and make
+# the CI step best-effort (continue-on-error) so new advisories surface without
+# red-flagging the pipeline before triage. Accepted advisories go in `ignore`.
+[advisories]
+db-urls = ["https://github.com/RustSec/advisory-db"]
+yanked = "warn"
+unmaintained = "workspace"
+unsound = "workspace"
+ignore = [
+    { id = "RUSTSEC-2023-0071", reason = "rsa Marvin timing side-channel; transitive via ironrdp/picky (third-party RDP client); no fixed release upstream; not observable in our synchronous client connect path" },
+    { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile unmaintained; transitive via rustls-native-certs/quinn/moq-native-ietf; not used directly by workspace code; functionality absorbed into rustls-pki-types upstream" },
+]
+
+# --- Licenses: allow-list common OSS licenses (everything else is denied) -----
+# cargo-deny >=0.19 removed the `default`/`unlicensed`/`copyleft` catch-alls, so
+# every license must be explicitly allowed. CI runs this best-effort
+# (continue-on-error); append a license here when a new dependency needs one.
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",             # Boost Software License — permissive, OSI approved
+    "ISC",
+    "MPL-2.0",             # weak copyleft, file-scoped — compatible
+    "Unicode-3.0",
+    "Zlib",
+    "CC0-1.0",
+    "Unlicense",
+    "NCSA",                # University of Illinois/NCSA — OSI approved (libfuzzer-sys)
+    "CDLA-Permissive-2.0", # webpki-root-certs
+]
+# 0.8 lets webpki's LICENSE resolve to ISC (detected at confidence 0.85).
+confidence-threshold = 0.8
+unused-allowed-license = "warn"
+
+# --- Bans: flag wildcard / duplicate deps; guard the rustls stance ------------
+[bans]
+multiple-versions = "warn"
+wildcards = "warn" # workspace build-deps legitimately use `*`
+# Guardrail: the workspace is rustls-based; fail if the openssl crate appears.
+deny = [
+    { name = "openssl", reason = "prefer rustls; no OpenSSL dependency in the workspace" },
+]
+
+# --- Sources: crates.io only, no arbitrary git/registry deps ------------------
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

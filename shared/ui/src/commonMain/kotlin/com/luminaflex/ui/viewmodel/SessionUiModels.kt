@@ -10,7 +10,6 @@ import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.engine.protocol.CollaboratorCursor
 import com.luminaflex.engine.protocol.FileTransferProgress
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
-import com.luminaflex.engine.protocol.VideoFrame
 
 data class SessionUiState(
     val hostId: String = "",
@@ -20,7 +19,6 @@ data class SessionUiState(
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val errorMessage: String? = null,
     val metrics: StreamMetrics = StreamMetrics(),
-    val latestFrame: VideoFrame? = null,
     val displays: List<RemoteDisplay> = emptyList(),
     val selectedDisplayIndex: Int = 0,
     val displayPickerVisible: Boolean = false,

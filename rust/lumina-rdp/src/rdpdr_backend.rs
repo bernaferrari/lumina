@@ -834,13 +834,13 @@ fn build_dir_entries(dir_path: &Path, pattern: &str) -> Result<Vec<DirEntry>, Nt
     let read_dir = fs::read_dir(dir_path).map_err(LuminaRdpdrBackend::io_error_status)?;
     let mut names = Vec::new();
     for entry in read_dir {
-        let entry = entry.map_err(|error| LuminaRdpdrBackend::io_error_status(error))?;
+        let entry = entry.map_err(LuminaRdpdrBackend::io_error_status)?;
         let file_name = entry.file_name().to_string_lossy().into_owned();
         if matches_pattern(&file_name, pattern) {
             names.push((file_name, entry.path()));
         }
     }
-    names.sort_by(|(a, _), (b, _)| a.to_lowercase().cmp(&b.to_lowercase()));
+    names.sort_by_key(|(name, _)| name.to_lowercase());
 
     for (name, path) in names {
         entries.push(DirEntry { name, path });

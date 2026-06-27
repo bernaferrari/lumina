@@ -35,6 +35,19 @@ const NAMED_CODES = {
   F10: 121,
   F11: 122,
   F12: 123,
+  // Punctuation — Windows OEM virtual-key codes (VK_OEM_*). Without these,
+  // hostKeyCode returned null while shouldCaptureKey still captured the key.
+  Backquote: 192, // VK_OEM_3 (` ~)
+  Minus: 189, // VK_OEM_MINUS (- _)
+  Equal: 187, // VK_OEM_PLUS (= +)
+  BracketLeft: 219, // VK_OEM_4 ([ {)
+  Backslash: 220, // VK_OEM_5 (\ |)
+  BracketRight: 221, // VK_OEM_6 (] })
+  Semicolon: 186, // VK_OEM_1 (; :)
+  Quote: 222, // VK_OEM_7 (' ")
+  Comma: 188, // VK_OEM_COMMA (, <)
+  Period: 190, // VK_OEM_PERIOD (. >)
+  Slash: 191, // VK_OEM_2 (/ ?)
 };
 
 export function hostKeyCode(event) {

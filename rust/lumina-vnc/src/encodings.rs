@@ -286,6 +286,8 @@ pub fn decode_zrle(
     Ok(())
 }
 
+// Eight positional fields mirror the ZRLE tile layout; a builder/struct would not aid clarity here.
+#[allow(clippy::too_many_arguments)]
 fn decode_zrle_tile(
     framebuffer: &mut Framebuffer,
     x: u16,
@@ -330,7 +332,7 @@ fn decode_zrle_tile(
                 5..=16 => 4,
                 _ => unreachable!(),
             };
-            let row_bytes = ((w as usize * bits_per_pixel + 7) / 8) * h as usize;
+            let row_bytes = (w as usize * bits_per_pixel).div_ceil(8) * h as usize;
             if data.len() < offset + row_bytes {
                 return Err(LuminaError::Other("ZRLE packed tile truncated".into()));
             }

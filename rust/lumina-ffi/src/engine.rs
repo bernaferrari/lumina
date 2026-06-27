@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use lumina_core::capabilities::CapabilitySet;
 use lumina_core::control::{ControlMessage, DisplayInfo};
@@ -44,7 +45,13 @@ pub(crate) struct EngineState {
     pub(crate) moq_active: bool,
     pub(crate) moq_packet_rx:
         Option<Arc<Mutex<tokio::sync::mpsc::Receiver<lumina_core::protocol::VideoPacket>>>>,
-    pub(crate) decryptor: Option<Decryptor>,
+    pub(crate) decryptor: Option<Arc<Mutex<Decryptor>>>,
+    /// Shared E2EE credential (device password / access code) supplied by the
+    /// viewer. Empty/None => ECDHE-only (transport-authenticated direct path).
+    pub(crate) viewer_credential: Option<Vec<u8>>,
+    /// Guards a single RTT poller thread across reconnects (fixes the per-connect
+    /// thread leak). The poller exits when `connected` becomes false.
+    pub(crate) rtt_poller_alive: Arc<AtomicBool>,
 }
 
 impl Default for EngineState {
@@ -74,6 +81,8 @@ impl Default for EngineState {
             moq_packet_rx: None,
             moq_active: false,
             decryptor: None,
+            viewer_credential: None,
+            rtt_poller_alive: Arc::new(AtomicBool::new(false)),
         }
     }
 }

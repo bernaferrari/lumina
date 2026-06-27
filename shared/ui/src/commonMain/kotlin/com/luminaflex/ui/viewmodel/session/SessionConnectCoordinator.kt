@@ -47,7 +47,7 @@ class SessionConnectCoordinator(
         RustBridgeErrorMapping.humanizeFfiFailure(message)
 
     fun shouldAutoReconnect(config: LuminaConfig, message: String): Boolean =
-        config.app.autoReconnectSessions && isTransientDisconnect(message)
+        SessionLifecyclePolicy.shouldAutoReconnect(config, message)
 
     suspend fun negotiateConnect(
         profile: ConnectionProfile,

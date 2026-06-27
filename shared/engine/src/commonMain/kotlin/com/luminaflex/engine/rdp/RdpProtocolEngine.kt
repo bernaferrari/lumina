@@ -25,9 +25,7 @@ import com.luminaflex.engine.protocol.TransferDirection
 import com.luminaflex.engine.protocol.VideoFrame
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -40,12 +38,19 @@ import kotlinx.coroutines.launch
 import kotlin.time.Clock
 
 /** Microsoft RDP viewer — Rust [lumina-rdp] / IronRDP on desktop and Android. */
-class RdpProtocolEngine : ProtocolEngine {
+class RdpProtocolEngine(
+    /**
+     * Outer scope used to run the frame pump. The engine does NOT own this scope; it launches a
+     * cancellable child ([sessionJob]) and cancels that child in [disconnect], so the scope
+     * survives disconnect and can be reused for reconnect. The previous self-managed
+     * `CoroutineScope(SupervisorJob())` was never torn down and leaked.
+     */
+    private val scope: CoroutineScope,
+) : ProtocolEngine {
     override val transport: TransportType = TransportType.RDP
     override var isConnected: Boolean = false
         private set
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var sessionJob: Job? = null
 
     private val _videoFrames = MutableSharedFlow<VideoFrame>(extraBufferCapacity = 2)
@@ -86,6 +91,7 @@ class RdpProtocolEngine : ProtocolEngine {
         sessionJob = scope.launch { pumpFrames() }
         if (session.sshTunnel != null) {
             runCatching { openSftp(session.sshTunnel!!) }
+                .onFailure { println("WARN [RdpProtocolEngine] SFTP open failed: ${it.message}") }
         }
     }
 

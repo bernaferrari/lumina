@@ -9,7 +9,11 @@ import kotlin.test.assertTrue
 
 /**
  * Session lifecycle characterization: reconnect policy, error humanization, input math edges.
- * These lock the contracts between SessionViewModel and its coordinators/services.
+ *
+ * These lock the contracts between SessionViewModel and its coordinators/services by
+ * exercising the REAL pure helpers — [SessionLifecyclePolicy], [SessionInputMath],
+ * [RustBridgeErrorMapping] — rather than re-implementing them. Any drift in the
+ * coordinator delegation surfaces here instead of passing silently.
  */
 class SessionLifecyclePolicyTest {
     @Test
@@ -17,10 +21,10 @@ class SessionLifecyclePolicyTest {
         val enabled = LuminaConfig().copy(app = LuminaConfig().app.copy(autoReconnectSessions = true))
         val disabled = LuminaConfig().copy(app = LuminaConfig().app.copy(autoReconnectSessions = false))
 
-        assertTrue(shouldAutoReconnect(enabled, "connection reset by peer"))
-        assertTrue(shouldAutoReconnect(enabled, "network timeout"))
-        assertFalse(shouldAutoReconnect(enabled, "invalid password"))
-        assertFalse(shouldAutoReconnect(disabled, "connection reset by peer"))
+        assertTrue(SessionLifecyclePolicy.shouldAutoReconnect(enabled, "connection reset by peer"))
+        assertTrue(SessionLifecyclePolicy.shouldAutoReconnect(enabled, "network timeout"))
+        assertFalse(SessionLifecyclePolicy.shouldAutoReconnect(enabled, "invalid password"))
+        assertFalse(SessionLifecyclePolicy.shouldAutoReconnect(disabled, "connection reset by peer"))
     }
 
     @Test
@@ -45,21 +49,28 @@ class SessionLifecyclePolicyTest {
     fun recordingToast_messages_cover_start_stop_export() {
         assertEquals(
             "Recording started",
-            recordingToast(partial = false, starting = true),
+            SessionLifecyclePolicy.recordingToastMessage(partialRecording = false, starting = true),
         )
         assertEquals(
             "Recording started (video only)",
-            recordingToast(partial = true, starting = true),
+            SessionLifecyclePolicy.recordingToastMessage(partialRecording = true, starting = true),
         )
         assertEquals(
             "Recording exported to /tmp/out.mp4",
-            recordingToast(partial = false, starting = false, exported = "/tmp/out.mp4"),
+            SessionLifecyclePolicy.recordingToastMessage(
+                partialRecording = false, starting = false, exportedPath = "/tmp/out.mp4",
+            ),
         )
         assertEquals(
             "Recording saved to /tmp/raw.lrec",
-            recordingToast(partial = false, starting = false, path = "/tmp/raw.lrec"),
+            SessionLifecyclePolicy.recordingToastMessage(
+                partialRecording = false, starting = false, path = "/tmp/raw.lrec",
+            ),
         )
-        assertEquals("Recording stopped", recordingToast(partial = false, starting = false))
+        assertEquals(
+            "Recording stopped",
+            SessionLifecyclePolicy.recordingToastMessage(partialRecording = false, starting = false),
+        )
     }
 
     @Test
@@ -81,25 +92,4 @@ class SessionLifecyclePolicyTest {
         // zero delta should not produce a move
         assertEquals(null, drag)
     }
-
-    // --- mirrors SessionConnectCoordinator / SessionMediaServices contracts ---
-
-    private fun shouldAutoReconnect(config: LuminaConfig, message: String): Boolean =
-        config.app.autoReconnectSessions && RustBridgeErrorMapping.isReconnectableFailure(message)
-
-    private fun recordingToast(
-        partial: Boolean,
-        starting: Boolean,
-        path: String? = null,
-        exported: String? = null,
-    ): String =
-        if (starting) {
-            if (partial) "Recording started (video only)" else "Recording started"
-        } else {
-            when {
-                exported != null -> "Recording exported to $exported"
-                path != null -> "Recording saved to $path"
-                else -> "Recording stopped"
-            }
-        }
 }

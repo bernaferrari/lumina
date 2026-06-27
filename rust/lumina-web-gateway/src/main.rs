@@ -12,7 +12,6 @@ use lumina_core::control::{
     MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START,
 };
 use lumina_encode::{pcm_i16_to_le_bytes, AudioDecoder};
-use lumina_crypto::session_key_from_cert;
 use lumina_transport::latest::LatestSlot;
 use lumina_transport::quic::{QuicClient, QuicConfig};
 use lumina_transport::tls;
@@ -55,7 +54,6 @@ async fn main() -> anyhow::Result<()> {
     let host_cert_der = std::fs::read(&args.cert)?;
     let host_cert = tls::load_certificate(&args.cert)?;
     let host_cert_b64 = STANDARD.encode(&host_cert_der);
-    let _session_key = session_key_from_cert(&host_cert_der);
     let client = Arc::new(QuicClient::with_trusted_cert(
         QuicConfig {
             bind_addr: "0.0.0.0:0".parse()?,
@@ -69,13 +67,16 @@ async fn main() -> anyhow::Result<()> {
         "web gateway listening on ws://{} (QUIC host {})",
         args.ws_bind, args.host
     );
-
+    // Cap concurrent WS bridges to bound memory/ FDs under connection flood.
+    let max_conns = Arc::new(tokio::sync::Semaphore::new(64));
     loop {
         let (stream, peer) = listener.accept().await?;
+        let permit = max_conns.clone().acquire_owned().await?;
         let client = Arc::clone(&client);
         let host = args.host;
         let cert_b64 = host_cert_b64.clone();
         tokio::spawn(async move {
+            let _permit = permit;
             if let Err(error) = handle_client(stream, peer, client, host, cert_b64).await {
                 warn!("web client {peer} ended: {error}");
             }

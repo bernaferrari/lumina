@@ -160,8 +160,7 @@ fn caps_max_monitors(payload: &[u8]) -> u32 {
         return 1;
     }
     u32::from_le_bytes(payload[8..12].try_into().unwrap_or([1, 0, 0, 0]))
-        .max(1)
-        .min(16)
+        .clamp(1, 16)
 }
 
 #[cfg(test)]

@@ -99,12 +99,13 @@ import com.luminaflex.ui.render.GpuVideoSurface
 import com.luminaflex.ui.platform.rememberFilePickerLauncher
 import com.luminaflex.ui.platform.rememberSessionFileDropModifier
 import com.luminaflex.ui.platform.rememberSessionWindowHost
-import com.luminaflex.ui.render.toImageBitmap
+import com.luminaflex.ui.render.VideoFrameRenderer
 import com.luminaflex.ui.theme.LocalLuminaExpressiveTokens
 import com.luminaflex.ui.theme.LuminaExpressiveMotion
 import com.luminaflex.ui.viewmodel.SessionViewModel
 import com.luminaflex.ui.viewmodel.connectivityPathLabel
 import org.koin.compose.koinInject
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -315,7 +316,7 @@ fun SessionScreen(
                     !state.watchOnlyMode
 
                 RemoteDesktopCanvas(
-                    frame = state.latestFrame,
+                    frameFlow = viewModel.frameFlow,
                     viewportPreset = state.viewportPreset,
                     smoothScaling = state.smoothScaling,
                     viewportZoom = state.viewportZoom,
@@ -625,7 +626,7 @@ private fun SessionErrorOverlay(
 
 @Composable
 private fun RemoteDesktopCanvas(
-    frame: VideoFrame?,
+    frameFlow: StateFlow<VideoFrame?>,
     viewportPreset: ViewportPreset,
     smoothScaling: Boolean = true,
     viewportZoom: Float = 1f,
@@ -650,8 +651,13 @@ private fun RemoteDesktopCanvas(
     onViewportTransform: (Float, Float, Float) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
+    // Only this composable subscribes to frameFlow, so a new frame (up to 60fps)
+    // recomposes ONLY the canvas — never the toolbar/status/input handlers in
+    // SessionScreen, which observe SessionUiState (no longer carries the frame).
+    val frame = frameFlow.collectAsState().value
+    val renderer = remember { VideoFrameRenderer() }
     val imageBitmap = remember(frame?.timestampUs) {
-        frame?.takeUnless { usesGpuVideoSurface && it.data.isEmpty() }?.toImageBitmap()
+        frame?.takeUnless { usesGpuVideoSurface && it.data.isEmpty() }?.let { renderer.render(it) }
     }
     val gpuSurfaceFrame = frame != null && usesGpuVideoSurface && frame.data.isEmpty()
     val phoneFrame = !viewportPreset.isFull

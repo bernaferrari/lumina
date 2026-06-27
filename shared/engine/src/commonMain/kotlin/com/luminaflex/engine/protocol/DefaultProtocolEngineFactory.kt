@@ -7,6 +7,9 @@ import com.luminaflex.domain.connectivity.TransportRegistry
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.engine.rdp.RdpProtocolEngine
 import com.luminaflex.engine.vnc.VncProtocolEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import org.koin.core.annotation.Singleton
@@ -15,6 +18,14 @@ import org.koin.core.annotation.Singleton
 class DefaultProtocolEngineFactory(
     private val rustBridge: com.luminaflex.engine.rust.RustEngineBridge,
 ) : ProtocolEngineFactory {
+    /**
+     * Shared application-lifetime scope handed to VNC/RDP engines. Each engine launches a
+     * cancellable child job (cancelled on disconnect) into this scope rather than owning its own
+     * never-cancelled scope. One scope for the lifetime of this singleton factory avoids per-engine
+     * scope leaks.
+     */
+    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
 
     override fun create(transport: TransportType, capabilities: Capability): ProtocolEngine =
         when (TransportRegistry.engineKind(transport)) {
@@ -23,8 +34,8 @@ class DefaultProtocolEngineFactory(
             TransportRegistry.EngineKind.LUMINA_MOQ ->
                 LuminaProtocolEngine(rustBridge, TransportType.MOQ)
             TransportRegistry.EngineKind.WEBRTC -> WebRtcProtocolEngine(rustBridge)
-            TransportRegistry.EngineKind.VNC -> VncProtocolEngine()
-            TransportRegistry.EngineKind.RDP -> RdpProtocolEngine()
+            TransportRegistry.EngineKind.VNC -> VncProtocolEngine(scope = engineScope)
+            TransportRegistry.EngineKind.RDP -> RdpProtocolEngine(engineScope)
         }
 
     override fun supportedTransports(): List<TransportType> = listOf(
