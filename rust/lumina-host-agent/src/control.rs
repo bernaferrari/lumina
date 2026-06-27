@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use lumina_capture::list_displays;
 use lumina_core::control::{
-    ControlMessage, MSG_AUDIO_FRAME, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_CLIPBOARD,
-    MSG_CURTAIN, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
+    ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
+    MSG_CLIPBOARD, MSG_CURTAIN, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
     MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS,
     MSG_SELECT_DISPLAY, MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO,
 };
@@ -347,6 +347,14 @@ async fn handle_control_message(
                 Err(error) => warn!("invalid curtain payload: {error}"),
             },
             MSG_FILE_ACK | MSG_DISPLAY_LIST | MSG_DIR_LIST => {}
+            MSG_CHAT => match message.parse_chat() {
+                Ok(chat) => info!(
+                    "chat from {}: {}",
+                    if chat.from_host { "host" } else { "viewer" },
+                    chat.text
+                ),
+                Err(error) => warn!("invalid chat payload: {error}"),
+            },
             other => warn!("unexpected control message type: {other}"),
         }
     Ok(())

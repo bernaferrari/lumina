@@ -2,8 +2,8 @@
 
 use crate::errors::LuminaFfiError;
 use crate::types::{
-    AudioCallback, ClipboardCallback, CollabCallback, EncodedPacketCallback, FileTransferCallback,
-    FrameCallback, MetricsCallback,
+    AudioCallback, ChatCallback, ClipboardCallback, CollabCallback, EncodedPacketCallback,
+    FileTransferCallback, FrameCallback, MetricsCallback,
 };
 
 #[uniffi::export]
@@ -60,5 +60,6 @@ fn webrtc_start_control_pump(
     _file_callback: Box<dyn FileTransferCallback>,
     _collab_callback: Box<dyn CollabCallback>,
     _audio_callback: Box<dyn AudioCallback>,
+    _chat_callback: Box<dyn ChatCallback>,
 ) {
 }

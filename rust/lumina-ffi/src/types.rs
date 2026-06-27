@@ -136,3 +136,8 @@ pub trait AudioCallback: Send + Sync {
         samples: Vec<u8>,
     );
 }
+
+#[uniffi::export(callback_interface)]
+pub trait ChatCallback: Send + Sync {
+    fn on_chat(&self, text: String, from_host: bool, timestamp_us: u64);
+}

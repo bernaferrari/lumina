@@ -36,6 +36,14 @@ interface RelayDeviceRegistry {
 
     suspend fun createSupportCode(relayUrl: String, deviceId: String, token: String): RelaySupportCode
 
+    /**
+     * Builds a shareable [com.luminaflex.domain.model.SessionInvitation] for *this*
+     * device from the stored relay registration, minting a one-time support code
+     * (best-effort) via [createSupportCode]. Reads relay url / device id / token /
+     * password from config. Fails when the device is not registered with a relay.
+     */
+    suspend fun createInvitation(): Result<com.luminaflex.domain.model.SessionInvitation>
+
     suspend fun setDevicePinned(relayUrl: String, deviceId: String, token: String, pinned: Boolean)
 
     suspend fun listDevices(relayUrl: String): List<RelayDeviceInfo>
@@ -175,6 +183,26 @@ class KtorRelayDeviceRegistry(
             contentType(ContentType.Application.Json)
             setBody(mapOf("deviceId" to deviceId, "token" to token))
         }.body()
+
+    override suspend fun createInvitation(): Result<com.luminaflex.domain.model.SessionInvitation> = runCatching {
+        val connectivity = configRepository.getConfig().connectivity
+        val relayUrl = connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: error("No relay URL configured")
+        val deviceId = connectivity.relayDeviceId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: error("Device is not registered with the relay")
+        val token = connectivity.relayDeviceToken?.trim()?.takeIf { it.isNotEmpty() }
+            ?: error("Missing relay device token")
+        // Support code is best-effort: a usable invitation only needs device id +
+        // password, so a transient relay hiccup must not block sharing.
+        val supportCode = runCatching { createSupportCode(relayUrl, deviceId, token).code }
+            .getOrNull()
+        com.luminaflex.domain.model.SessionInvitation(
+            deviceId = deviceId,
+            password = connectivity.relayDevicePassword?.takeIf { it.isNotBlank() },
+            relayUrl = relayUrl,
+            supportCode = supportCode,
+        )
+    }
 
     override suspend fun setDevicePinned(relayUrl: String, deviceId: String, token: String, pinned: Boolean) {
         client.post("$relayUrl/v1/devices/$deviceId/pin") {

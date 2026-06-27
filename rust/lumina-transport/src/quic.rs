@@ -152,6 +152,23 @@ impl QuicConnection {
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
         Ok(ControlStream::new(send, recv))
     }
+    /// Open a raw bidirectional QUIC stream, returning the unframed send/recv
+    /// halves. Used by the viewer to open a TCP tunnel bi-stream.
+    pub async fn open_bi_stream(&self) -> Result<(SendStream, RecvStream)> {
+        self.connection
+            .open_bi()
+            .await
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    /// Accept a raw bidirectional QUIC stream. Used by the host to receive
+    /// incoming TCP tunnel bi-streams opened by the viewer.
+    pub async fn accept_bi_stream(&self) -> Result<(SendStream, RecvStream)> {
+        self.connection
+            .accept_bi()
+            .await
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
 
     pub fn rtt_ms(&self) -> f64 {
         self.connection.rtt().as_secs_f64() * 1000.0
@@ -373,4 +390,52 @@ pub fn spawn_receiver(mut stream: VideoStream, _buffer: usize) -> FrameReceiver 
     });
 
     FrameReceiver { rx }
+}
+
+/// Host-side TCP tunnel acceptor. Repeatedly accepts QUIC bi-streams, reads a
+/// tunnel header, dials the requested target over TCP, and bridges both
+/// directions. Returns when the QUIC connection stops accepting streams.
+///
+/// Each dialed target is bridged in its own task so one slow or stalled target
+/// cannot block tunneling for the rest of the session.
+pub async fn run_tunnel_acceptor(connection: QuicConnection) {
+    loop {
+        let (send, mut recv) = match connection.accept_bi_stream().await {
+            Ok(pair) => pair,
+            Err(error) => {
+                tracing::debug!("tunnel accept_bi ended: {error}");
+                break;
+            }
+        };
+        let target = match lumina_core::tunnel::read_tunnel_header(&mut recv).await {
+            Ok(target) => target,
+            Err(error) => {
+                tracing::warn!("tunnel header invalid, dropping stream: {error}");
+                continue;
+            }
+        };
+        tracing::debug!("tunnel opened to {}:{}", target.0, target.1);
+        tokio::spawn(bridge_tunnel(target, send, recv));
+    }
+}
+
+/// Dial the tunnel target and bridge it to the QUIC stream until either side
+/// closes or errors. On dial failure the stream is simply dropped, which the
+/// viewer observes as a closed connection.
+async fn bridge_tunnel((host, port): (String, u16), mut send: SendStream, mut recv: RecvStream) {
+    let mut target = match tokio::net::TcpStream::connect((host.as_str(), port)).await {
+        Ok(stream) => stream,
+        Err(error) => {
+            tracing::warn!("tunnel dial {host}:{port} failed: {error}");
+            return;
+        }
+    };
+    let (mut rd, mut wr) = target.split();
+    let upstream = tokio::io::copy(&mut rd, &mut send);
+    let downstream = tokio::io::copy(&mut recv, &mut wr);
+    tokio::pin!(upstream, downstream);
+    tokio::select! {
+        _ = &mut upstream => {}
+        _ = &mut downstream => {}
+    }
 }

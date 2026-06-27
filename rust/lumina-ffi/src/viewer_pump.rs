@@ -80,13 +80,16 @@ pub(crate) fn process_video_packet(
     state
         .sampler
         .record_frame(packet.timestamp_us, packet.payload.len());
-    frame_callback.on_frame(LuminaVideoFrame {
+    let frame = LuminaVideoFrame {
         width: decoded.width,
         height: decoded.height,
         timestamp_us: decoded.timestamp_us,
         data: decoded.rgba,
         stride,
-    });
+    };
+    // Keep the most recent decoded frame for `capture_screenshot`.
+    crate::ENGINE.lock().last_frame = Some(frame.clone());
+    frame_callback.on_frame(frame);
 
     let Some(metrics_callback) = metrics_callback else {
         return;

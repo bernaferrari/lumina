@@ -8,7 +8,9 @@ import com.luminaflex.connectivity.vnc.VncMachineStore
 import com.luminaflex.connectivity.vnc.toVncMachine
 import com.luminaflex.connectivity.vnc.connectionProfileForHost
 import com.luminaflex.domain.model.RdpMachine
+import com.luminaflex.domain.model.SessionInvitation
 import com.luminaflex.domain.model.VncMachine
+import com.luminaflex.domain.usecase.GenerateInvitationUseCase
 import com.luminaflex.domain.security.CredentialVault
 import com.luminaflex.domain.repository.SessionRepository
 import com.luminaflex.connectivity.ConnectionMode
@@ -23,6 +25,8 @@ import com.luminaflex.domain.security.PinHasher
 import com.luminaflex.domain.model.ConnectivityPath
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.RemoteHost
+import com.luminaflex.domain.model.Platform
+import com.luminaflex.domain.model.SavedHost
 import com.luminaflex.domain.model.FrameRateOption
 import com.luminaflex.domain.model.StreamQualityPreset
 import com.luminaflex.domain.model.TransportPreference
@@ -32,6 +36,7 @@ import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.repository.HostRepository
+import com.luminaflex.domain.repository.SavedHostRepository
 import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.network.WakeOnLan
@@ -46,6 +51,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.time.Clock
 import org.orbitmvi.orbit.Container
 import org.orbitmvi.orbit.ContainerHost
 import org.koin.core.annotation.Factory
@@ -94,6 +100,7 @@ data class HomeState(
     val hosts: List<RemoteHost> = emptyList(),
     val savedHosts: List<RemoteHost> = emptyList(),
     val nearbyHosts: List<RemoteHost> = emptyList(),
+    val addressBook: List<SavedHost> = emptyList(),
     val isDiscovering: Boolean = false,
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val connectionMode: ConnectionMode = ConnectionMode.IDLE,
@@ -108,6 +115,13 @@ data class HomeState(
     val relayDevicePassword: String? = null,
     val relayDeviceName: String? = null,
     val isRegisteringRelayDevice: Boolean = false,
+    /** Parsed from an inbound `lumina://connect` / web invitation link; pre-fills the connect form. */
+    val pendingInvitation: SessionInvitation? = null,
+    /** Share-this-computer invitation dialog: the generated deep link (null while loading/error). */
+    val invitationDialogVisible: Boolean = false,
+    val invitationUrl: String? = null,
+    val invitationWebUrl: String? = null,
+    val isGeneratingInvitation: Boolean = false,
     val vncMachines: List<VncMachine> = emptyList(),
     val addVncMachineSheetVisible: Boolean = false,
     val rdpMachines: List<RdpMachine> = emptyList(),
@@ -127,7 +141,9 @@ class HomeViewModel(
     private val homeSettings: HomeSettingsCoordinator,
     private val homeConnect: HomeConnectCoordinator,
     private val hostRepository: HostRepository,
+    private val savedHostRepository: SavedHostRepository,
     private val relayDeviceRegistry: RelayDeviceRegistry,
+    private val generateInvitation: GenerateInvitationUseCase,
     private val relayBootstrapClient: RelayBootstrapClient,
     private val relayHostSessionWatcher: RelayHostSessionWatcher,
     private val hostPreviewStore: HostPreviewStore,
@@ -165,6 +181,11 @@ class HomeViewModel(
                         )
                     }
                 }
+            }
+        }
+        scope.launch {
+            savedHostRepository.observeSavedHosts().collectLatest { book ->
+                intent { reduce { state.copy(addressBook = book) } }
             }
         }
         scope.launch {
@@ -355,7 +376,121 @@ class HomeViewModel(
         discoverHosts(showErrors = false)
     }
 
+    /** Add (or replace) a manual address-book entry from the Address Book screen. */
+    fun addSavedHost(
+        hostId: String,
+        displayName: String,
+        platform: Platform,
+        notes: String,
+        colorHex: String?,
+    ) = intent {
+        val trimmedId = hostId.trim()
+        val trimmedName = displayName.trim().ifEmpty { trimmedId }
+        if (trimmedId.isEmpty()) return@intent
+        interactionLogger.action("screen.address_book", "address_book.add", mapOf("host_id" to trimmedId))
+        val now = Clock.System.now().toString()
+        val existing = state.addressBook.find { it.hostId == trimmedId }
+        savedHostRepository.upsert(
+            SavedHost(
+                id = existing?.id ?: trimmedId,
+                hostId = trimmedId,
+                displayName = trimmedName,
+                platform = platform,
+                lastConnected = existing?.lastConnected ?: now,
+                notes = notes.trim(),
+                colorHex = colorHex,
+                iconEmoji = existing?.iconEmoji,
+            ),
+        )
+        postSideEffect(HomeSideEffect.ShowMessage("Saved ${trimmedName}"))
+    }
+
+    /** Edit an existing address-book entry (notes / color / display name / platform). */
+    fun updateSavedHost(host: SavedHost) = intent {
+        interactionLogger.action("screen.address_book", "address_book.update", mapOf("host_id" to host.hostId))
+        savedHostRepository.upsert(host)
+        postSideEffect(HomeSideEffect.ShowMessage("Updated ${host.displayName}"))
+    }
+
+    fun removeFromAddressBook(id: String) = intent {
+        interactionLogger.action("screen.address_book", "address_book.delete", mapOf("id" to id))
+        savedHostRepository.delete(id)
+        postSideEffect(HomeSideEffect.ShowMessage("Removed from address book"))
+    }
+
+    /** Connect straight from an address-book entry, refreshing [SavedHost.lastConnected]. */
+    fun connectToSavedHost(host: SavedHost) = intent {
+        val now = Clock.System.now().toString()
+        savedHostRepository.upsert(host.copy(lastConnected = now))
+        interactionLogger.setSessionContext(hostId = host.hostId)
+        interactionLogger.action(
+            "screen.address_book",
+            "address_book.connect",
+            mapOf("host_id" to host.hostId, "host_name" to host.displayName),
+        )
+        reduce {
+            state.copy(
+                connectionStatus = ConnectionStatus.CONNECTING,
+                settings = state.settings.copy(lastConnectedHostName = host.displayName),
+            )
+        }
+        postSideEffect(HomeSideEffect.NavigateToSession(host.hostId))
+    }
+
     suspend fun createHostSupportCode(): String? = homeConnect.createHostSupportCode()
+
+    /** Opens the share-invitation dialog and generates a fresh deep link from this device's relay registration. */
+    fun openInvitationDialog() = intent {
+        reduce {
+            state.copy(
+                invitationDialogVisible = true,
+                isGeneratingInvitation = true,
+                invitationUrl = null,
+                invitationWebUrl = null,
+            )
+        }
+        val result = relayDeviceRegistry.createInvitation()
+        result.fold(
+            onSuccess = { invitation ->
+                val url = generateInvitation(invitation)
+                val webUrl = generateInvitation.webUrl(invitation)
+                reduce {
+                    state.copy(
+                        invitationUrl = url,
+                        invitationWebUrl = webUrl,
+                        isGeneratingInvitation = false,
+                    )
+                }
+                if (url == null) {
+                    postSideEffect(HomeSideEffect.ShowMessage("Register this device with a relay to share an invitation."))
+                }
+            },
+            onFailure = { error ->
+                reduce { state.copy(isGeneratingInvitation = false, invitationDialogVisible = false) }
+                postSideEffect(HomeSideEffect.ShowMessage(error.message ?: "Couldn't create invitation."))
+            },
+        )
+    }
+
+    fun closeInvitationDialog() = intent {
+        reduce { state.copy(invitationDialogVisible = false) }
+    }
+
+    /**
+     * Consumes an inbound invitation deep link (`lumina://connect?…` or
+     * `https://relay/#deviceId=…`): parses it, persists the relay URL, and exposes
+     * the invitation as [HomeState.pendingInvitation] so the connect form pre-fills.
+     * Returns true when [raw] was a recognized invitation link.
+     */
+    fun consumeInvitationDeepLink(raw: String) = intent {
+        val invitation = homeConnect.parseInvitationDeepLink(raw) ?: return@intent
+        homeConnect.applyInvitation(invitation)
+        reduce { state.copy(pendingInvitation = invitation) }
+    }
+
+    fun clearPendingInvitation() = intent {
+        reduce { state.copy(pendingInvitation = null) }
+    }
 
     fun connectToRelayDevice(deviceId: String, password: String) = intent {
         val trimmedId = homeConnect.validateRelayDeviceId(deviceId)
@@ -507,6 +642,21 @@ class HomeViewModel(
         interactionLogger.setSessionContext(hostId = hostId)
         interactionLogger.action("screen.home", "host.connect", mapOf("host_id" to hostId, "host_name" to displayName))
         homeConnect.prepareHostConnect(hostId, displayName, host)
+        // Auto-save: every connect adds/refreshes the host in the address book, preserving any
+        // user-edited notes / color / icon while refreshing display name, platform, lastConnected.
+        val existingEntry = state.addressBook.find { it.hostId == hostId }
+        savedHostRepository.upsert(
+            SavedHost(
+                id = existingEntry?.id ?: hostId,
+                hostId = hostId,
+                displayName = displayName,
+                platform = host?.platform ?: existingEntry?.platform ?: Platform.WEB,
+                lastConnected = Clock.System.now().toString(),
+                notes = existingEntry?.notes.orEmpty(),
+                colorHex = existingEntry?.colorHex,
+                iconEmoji = existingEntry?.iconEmoji,
+            ),
+        )
         reduce {
             state.copy(
                 connectionStatus = ConnectionStatus.CONNECTING,

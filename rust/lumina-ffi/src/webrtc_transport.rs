@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::thread;
 use lumina_core::control::{
-    ControlMessage, MSG_AUDIO_FRAME, MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
-    MSG_DISPLAY_LIST,
+    ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
+    MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST,
 };
 use lumina_crypto::{Decryptor, password_video_key};
 #[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
@@ -20,9 +20,9 @@ use lumina_transport::StreamMetricsSampler;
 
 use crate::viewer_pump;
 use crate::{
-    AudioCallback, ClipboardCallback, CollabCallback, EncodedPacketCallback, FileTransferCallback,
-    FrameCallback, LuminaDisplay, LuminaEncodedPacket, LuminaFfiError, LuminaStreamMetrics,
-    MetricsCallback,
+    AudioCallback, ChatCallback, ClipboardCallback, CollabCallback, EncodedPacketCallback,
+    FileTransferCallback, FrameCallback, LuminaDisplay, LuminaEncodedPacket, LuminaFfiError,
+    LuminaStreamMetrics, MetricsCallback,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,6 +41,7 @@ struct WebRtcEngineState {
     file_callback: Option<Arc<dyn FileTransferCallback>>,
     collab_callback: Option<Arc<dyn CollabCallback>>,
     audio_callback: Option<Arc<dyn AudioCallback>>,
+    chat_callback: Option<Arc<dyn ChatCallback>>,
 }
 
 static WEBRTC: Mutex<WebRtcEngineState> = Mutex::new(WebRtcEngineState {
@@ -53,6 +54,7 @@ static WEBRTC: Mutex<WebRtcEngineState> = Mutex::new(WebRtcEngineState {
     file_callback: None,
     collab_callback: None,
     audio_callback: None,
+    chat_callback: None,
 });
 
 pub(crate) fn is_connected() -> bool {
@@ -483,6 +485,7 @@ pub fn webrtc_start_control_pump(
     file_callback: Box<dyn FileTransferCallback>,
     collab_callback: Box<dyn CollabCallback>,
     audio_callback: Box<dyn AudioCallback>,
+    chat_callback: Box<dyn ChatCallback>,
 ) {
     {
         let mut state = WEBRTC.lock();
@@ -490,6 +493,7 @@ pub fn webrtc_start_control_pump(
         state.file_callback = Some(Arc::from(file_callback));
         state.collab_callback = Some(Arc::from(collab_callback));
         state.audio_callback = Some(Arc::from(audio_callback));
+        state.chat_callback = Some(Arc::from(chat_callback));
     }
 
     let (connection, runtime) = {
@@ -511,13 +515,14 @@ pub fn webrtc_start_control_pump(
                     Err(_) => continue,
                 };
 
-                let (clipboard, file, collab, audio) = {
+                let (clipboard, file, collab, audio, chat) = {
                     let state = WEBRTC.lock();
                     (
                         state.clipboard_callback.clone(),
                         state.file_callback.clone(),
                         state.collab_callback.clone(),
                         state.audio_callback.clone(),
+                        state.chat_callback.clone(),
                     )
                 };
 
@@ -580,6 +585,13 @@ pub fn webrtc_start_control_pump(
                                     samples,
                                 );
                             }
+                        }
+                    }
+                    MSG_CHAT => {
+                        if let (Some(callback), Ok(payload)) =
+                            (chat, message.parse_chat())
+                        {
+                            callback.on_chat(payload.text, payload.from_host, payload.timestamp_us);
                         }
                     }
                     _ => {

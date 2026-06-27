@@ -19,6 +19,7 @@ mod rdp;
 mod rdp_sftp;
 mod session_api;
 mod types;
+mod tunnel;
 mod viewer_pump;
 mod vnc;
 #[cfg(feature = "vnc-sftp")]

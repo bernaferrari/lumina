@@ -392,6 +392,12 @@ pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(),
                     }
                 });
 
+                // Accept TCP tunnel bi-streams opened by the viewer and dial
+                // their targets on the host machine. Runs until the QUIC
+                // connection closes.
+                let tunnel_conn = connection.clone();
+                tokio::spawn(lumina_transport::quic::run_tunnel_acceptor(tunnel_conn));
+
                 let (packet_tx, packet_rx) = sync_channel(PACKET_QUEUE_DEPTH);
                 spawn_packet_sender(runtime_loop.clone(), video_stream, packet_rx);
 

@@ -1,0 +1,30 @@
+CREATE TABLE saved_host (
+    id TEXT NOT NULL PRIMARY KEY,
+    host_id TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    last_connected TEXT,
+    notes TEXT NOT NULL DEFAULT '',
+    color_hex TEXT,
+    icon_emoji TEXT,
+    updated_at TEXT NOT NULL
+);
+
+selectAllSavedHosts:
+SELECT * FROM saved_host ORDER BY display_name;
+
+selectSavedHostById:
+SELECT * FROM saved_host WHERE id = ?;
+
+selectSavedHostByHostId:
+SELECT * FROM saved_host WHERE host_id = ?;
+
+upsertSavedHost:
+INSERT OR REPLACE INTO saved_host(id, host_id, display_name, platform, last_connected, notes, color_hex, icon_emoji, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+deleteSavedHostById:
+DELETE FROM saved_host WHERE id = ?;
+
+deleteSavedHostByHostId:
+DELETE FROM saved_host WHERE host_id = ?;

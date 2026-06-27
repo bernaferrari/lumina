@@ -5,8 +5,8 @@ use std::thread;
 use std::time::Duration;
 
 use lumina_core::control::{
-    MSG_AUDIO_FRAME, MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST,
-    MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START, MSG_VIEWER_VIDEO,
+    MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
+    MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START, MSG_VIEWER_VIDEO,
 };
 use lumina_core::file_transfer::{
     finish_transfer, register_incoming_transfer, transfer_total_bytes, write_incoming_chunk,
@@ -20,8 +20,8 @@ use lumina_transport::quic::VideoStream;
 use crate::control_api::dispatch_clipboard_payload;
 use crate::engine::{to_lumina_display, ENGINE};
 use crate::types::{
-    AudioCallback, ClipboardCallback, CollabCallback, EncodedPacketCallback, FileTransferCallback,
-    FrameCallback, LuminaEncodedPacket, LuminaStreamMetrics, MetricsCallback,
+    AudioCallback, ChatCallback, ClipboardCallback, CollabCallback, EncodedPacketCallback,
+    FileTransferCallback, FrameCallback, LuminaEncodedPacket, LuminaStreamMetrics, MetricsCallback,
 };
 
 pub(crate) fn spawn_quic_rtt_poller() {
@@ -264,12 +264,14 @@ pub fn start_control_pump(
     file_callback: Box<dyn FileTransferCallback>,
     collab_callback: Box<dyn CollabCallback>,
     audio_callback: Box<dyn AudioCallback>,
+    chat_callback: Box<dyn ChatCallback>,
 ) {
     let mut state = ENGINE.lock();
     state.clipboard_callback = Some(Arc::from(clipboard_callback));
     state.file_callback = Some(Arc::from(file_callback));
     state.collab_callback = Some(Arc::from(collab_callback));
     state.audio_callback = Some(Arc::from(audio_callback));
+    state.chat_callback = Some(Arc::from(chat_callback));
 
     let Some(control) = state.control_stream.clone() else {
         return;
@@ -278,6 +280,7 @@ pub fn start_control_pump(
     let file = state.file_callback.clone();
     let collab = state.collab_callback.clone();
     let audio = state.audio_callback.clone();
+    let chat = state.chat_callback.clone();
 
     thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Runtime::new() else {
@@ -404,6 +407,13 @@ pub fn start_control_pump(
                         }
                     }
                     MSG_VIEWER_VIDEO => {}
+                    MSG_CHAT => {
+                        if let (Some(callback), Ok(payload)) =
+                            (chat.clone(), message.parse_chat())
+                        {
+                            callback.on_chat(payload.text, payload.from_host, payload.timestamp_us);
+                        }
+                    }
                     _ => {}
                 }
             }

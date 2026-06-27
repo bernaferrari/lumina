@@ -9,9 +9,11 @@ import com.luminaflex.connectivity.vnc.connectionProfileForHost
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.RdpMachine
 import com.luminaflex.domain.model.RemoteHost
+import com.luminaflex.domain.model.SessionInvitation
 import com.luminaflex.domain.model.TransportPreference
 import com.luminaflex.domain.model.VncMachine
 import com.luminaflex.domain.model.userLabel
+import com.luminaflex.domain.usecase.InvitationLinks
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.repository.HostRepository
 import com.luminaflex.domain.repository.SessionRepository
@@ -147,12 +149,48 @@ class HomeConnectCoordinator(
         }.getOrNull()
     }
 
+    /**
+     * Parses a `lumina://connect?…` app link or `https://relay/#deviceId=…` web URL
+     * into a [SessionInvitation]. Returns `null` for anything that is not an
+     * invitation link (so unrelated deep links keep flowing through their own handlers).
+     */
+    fun parseInvitationDeepLink(raw: String): SessionInvitation? =
+        InvitationLinks.parse(raw)
+
+    /**
+     * Applies an invitation parsed from a deep link: persists the relay URL (so the
+     * viewer talks to the right relay) and returns the normalized invitation so the
+     * connect form can pre-fill device id / password / support code.
+     */
+    suspend fun applyInvitation(invitation: SessionInvitation): SessionInvitation {
+        val relayUrl = invitation.relayUrl?.trim()?.takeIf { it.isNotEmpty() }
+        if (relayUrl != null) {
+            configRepository.updateConfig {
+                it.copy(connectivity = it.connectivity.copy(relayUrl = relayUrl))
+            }
+            runCatching { syncRelayBootstrap(relayUrl, relayBootstrapClient, configRepository) }
+        }
+        return invitation
+    }
+
+    /**
+     * Builds + sends a Wake-on-LAN magic packet for [macAddress] to [broadcastHost].
+     * Exposed as a [Result] so the UI can react to success/failure directly.
+     */
+    suspend fun wakeOnLan(macAddress: String, broadcastHost: String): Result<Unit> {
+        val address = macAddress.trim()
+        if (address.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Missing MAC address"))
+        }
+        return WakeOnLan.send(macAddress = address, broadcastAddress = broadcastHost)
+    }
+
     suspend fun wakeMessage(machineName: String, mac: String?, broadcastHost: String): String {
         val address = mac?.trim().orEmpty()
         if (address.isEmpty()) {
             return "Add a wake MAC address for $machineName"
         }
-        return WakeOnLan.send(macAddress = address, broadcastAddress = broadcastHost).fold(
+        return wakeOnLan(address, broadcastHost).fold(
             onSuccess = { "Wake packet sent to $machineName" },
             onFailure = { error -> error.message ?: "Couldn't wake $machineName" },
         )

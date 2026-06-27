@@ -13,8 +13,8 @@ use parking_lot::Mutex;
 
 use crate::errors::LuminaFfiError;
 use crate::types::{
-    AudioCallback, ClipboardCallback, CollabCallback, FileTransferCallback, FrameCallback,
-    LuminaDisplay, MetricsCallback,
+    AudioCallback, ChatCallback, ClipboardCallback, CollabCallback, FileTransferCallback,
+    FrameCallback, LuminaDisplay, LuminaVideoFrame, MetricsCallback,
 };
 
 pub(crate) const DEFAULT_HOST: SocketAddr =
@@ -33,11 +33,13 @@ pub(crate) struct EngineState {
     pub(crate) displays: Vec<LuminaDisplay>,
     pub(crate) latency_ms: f64,
     pub(crate) frame_callback: Option<Arc<dyn FrameCallback>>,
+    pub(crate) last_frame: Option<LuminaVideoFrame>,
     pub(crate) metrics_callback: Option<Arc<dyn MetricsCallback>>,
     pub(crate) clipboard_callback: Option<Arc<dyn ClipboardCallback>>,
     pub(crate) file_callback: Option<Arc<dyn FileTransferCallback>>,
     pub(crate) collab_callback: Option<Arc<dyn CollabCallback>>,
     pub(crate) audio_callback: Option<Arc<dyn AudioCallback>>,
+    pub(crate) chat_callback: Option<Arc<dyn ChatCallback>>,
     pub(crate) audio_enabled: bool,
     pub(crate) next_transfer_id: u64,
     pub(crate) upload_totals: HashMap<String, u64>,
@@ -69,11 +71,13 @@ impl Default for EngineState {
             displays: Vec::new(),
             latency_ms: 0.0,
             frame_callback: None,
+            last_frame: None,
             metrics_callback: None,
             clipboard_callback: None,
             file_callback: None,
             collab_callback: None,
             audio_callback: None,
+            chat_callback: None,
             audio_enabled: false,
             next_transfer_id: 1,
             upload_totals: HashMap::new(),
