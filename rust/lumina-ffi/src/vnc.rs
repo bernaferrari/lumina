@@ -3,6 +3,8 @@ use std::sync::Mutex;
 use lumina_vnc::{
     VncAuthMode, VncClient, VncConnectOptions, VncDisplay, SshTunnelOptions, VncEndpoint,
 };
+#[cfg(feature = "vnc-sftp")]
+use lumina_vnc::{SshPortForward, SshTunnelConfig};
 
 use crate::{LuminaFfiError, LuminaVideoFrame};
 
@@ -14,6 +16,15 @@ struct VncSessionState {
 }
 
 static VNC: Mutex<Option<VncSessionState>> = Mutex::new(None);
+/// Open SSH local forwards (`ssh -L`) keyed by id. Gated behind `vnc-sftp`
+/// (same feature as SFTP — both pull in `ssh2`).
+#[cfg(feature = "vnc-sftp")]
+static SSH_TUNNELS: std::sync::LazyLock<
+    Mutex<std::collections::HashMap<u32, SshPortForward>>,
+> = std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+#[cfg(feature = "vnc-sftp")]
+static SSH_TUNNEL_NEXT_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
 #[derive(uniffi::Record, Clone)]
 pub struct LuminaVncSshConfig {
@@ -225,6 +236,56 @@ pub fn vnc_send_clipboard_image(data: Vec<u8>, mime_type: Option<String>) -> Res
             .send_client_clipboard_image(&data, mime_type.as_deref())
             .map_err(|_| LuminaFfiError::Transport)
     })
+}
+
+/// Open a local TCP port forwarded to `target_host:target_port` over SSH —
+/// equivalent to `ssh -L 127.0.0.1:local_port:target_host:target_port ssh_host`.
+///
+/// Connect a third-party VNC/RDP/web client to `127.0.0.1:<local_port>` and its
+/// traffic is transparently tunneled through the SSH host in `config`.
+/// Returns the tunnel id to pass to [`ssh_tunnel_close`].
+#[cfg(feature = "vnc-sftp")]
+#[uniffi::export]
+pub fn ssh_tunnel_open(
+    config: LuminaVncSshConfig,
+    target_host: String,
+    target_port: u16,
+    local_port: u16,
+) -> Result<u32, LuminaFfiError> {
+    let tunnel_config = SshTunnelConfig {
+        host: config.host,
+        port: config.port,
+        username: config.username,
+        password: config.password,
+        private_key_path: config.private_key_path,
+        remote_host: target_host,
+        remote_port: target_port,
+    };
+    let forward = SshPortForward::open(&tunnel_config, local_port).map_err(LuminaFfiError::from)?;
+    let id = SSH_TUNNEL_NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut tunnels = SSH_TUNNELS.lock().map_err(|_| LuminaFfiError::Transport)?;
+    tunnels.insert(id, forward);
+    Ok(id)
+}
+
+/// The locally bound port for tunnel `id` (useful after `ssh_tunnel_open` with
+/// `local_port = 0`, where the OS picks a free port).
+#[cfg(feature = "vnc-sftp")]
+#[uniffi::export]
+pub fn ssh_tunnel_local_port(id: u32) -> Result<u16, LuminaFfiError> {
+    let tunnels = SSH_TUNNELS.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let forward = tunnels.get(&id).ok_or(LuminaFfiError::NotInitialized)?;
+    Ok(forward.local_port())
+}
+
+/// Stop and remove a tunnel opened with [`ssh_tunnel_open`]. Active forwarded
+/// connections drain until their peers close.
+#[cfg(feature = "vnc-sftp")]
+#[uniffi::export]
+pub fn ssh_tunnel_close(id: u32) -> Result<(), LuminaFfiError> {
+    let mut tunnels = SSH_TUNNELS.lock().map_err(|_| LuminaFfiError::Transport)?;
+    tunnels.remove(&id).ok_or(LuminaFfiError::NotInitialized)?;
+    Ok(())
 }
 
 fn build_connect_options(config: &LuminaVncConnectConfig) -> Result<VncConnectOptions, LuminaFfiError> {

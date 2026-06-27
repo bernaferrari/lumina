@@ -36,6 +36,7 @@ expect class RustEngineBridge() {
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
     )
     fun sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean)
+    fun sendWhiteboard(pathsJson: String)
     fun startHost(bindAddr: String, certPath: String, fps: Int)
     fun stopHost()
     fun hostIsViewerConnected(): Boolean

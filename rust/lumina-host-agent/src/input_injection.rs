@@ -1,6 +1,29 @@
 use serde_json::Value;
 use tracing::warn;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Session-level reverse-scroll flag set from the viewer via
+/// `MSG_SET_SCROLL_DIR`. When true, vertical scroll delta is negated before
+/// being injected into the host OS.
+static REVERSE_SCROLL: AtomicBool = AtomicBool::new(false);
+
+/// Update the reverse-scroll preference (called from the control loop).
+pub fn set_reverse_scroll(enabled: bool) {
+    REVERSE_SCROLL.store(enabled, Ordering::Relaxed);
+}
+
+/// Negate vertical scroll delta when reverse-scroll is requested. Kept as a
+/// free function so the inversion logic is unit-testable without the OS
+/// injection layer.
+pub(crate) fn resolve_scroll_dy(raw_dy: i32, reversed: bool) -> i32 {
+    if reversed {
+        raw_dy.saturating_neg()
+    } else {
+        raw_dy
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use platform::{inject_paste_text, inject_text};
 
@@ -47,7 +70,8 @@ pub fn inject_input(
             inject_mouse_button(button, pressed);
         }
         "mouse_scroll" => {
-            let dy = value.get("dy").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let raw_dy = value.get("dy").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let dy = resolve_scroll_dy(raw_dy, REVERSE_SCROLL.load(Ordering::Relaxed));
             inject_mouse_scroll(dy);
         }
         "key" => {
@@ -239,4 +263,26 @@ fn inject_text(_text: &str) {}
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 fn inject_paste_text(text: &str) {
     inject_text(text);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scroll_dy_is_negated_when_reversed() {
+        assert_eq!(resolve_scroll_dy(3, false), 3);
+        assert_eq!(resolve_scroll_dy(3, true), -3);
+        assert_eq!(resolve_scroll_dy(0, true), 0);
+        // -i32::MIN overflows; saturating_neg clamps to i32::MAX (no panic).
+        assert_eq!(resolve_scroll_dy(i32::MIN, true), i32::MAX);
+    }
+
+    #[test]
+    fn set_reverse_scroll_persists_flag() {
+        set_reverse_scroll(true);
+        assert!(REVERSE_SCROLL.load(Ordering::Relaxed));
+        set_reverse_scroll(false);
+        assert!(!REVERSE_SCROLL.load(Ordering::Relaxed));
+    }
 }

@@ -3989,6 +3989,7 @@ dependencies = [
  "http-body-util",
  "parking_lot",
  "rand 0.10.1",
+ "ring",
  "scrypt",
  "serde",
  "serde_json",

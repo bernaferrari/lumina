@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use lumina_core::control::{
     MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
-    MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START, MSG_VIEWER_VIDEO,
+    MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START, MSG_INPUT,
+    MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
 };
 use lumina_core::file_transfer::{
     finish_transfer, register_incoming_transfer, transfer_total_bytes, write_incoming_chunk,
@@ -407,6 +408,26 @@ pub fn start_control_pump(
                         }
                     }
                     MSG_VIEWER_VIDEO => {}
+                    MSG_SWITCH_SIDES => {
+                        // Reverse control: flip this viewer's input-direction flag.
+                        let mut state = ENGINE.lock();
+                        state.switched_sides = !state.switched_sides;
+                        tracing::info!(
+                            "viewer switch-sides: input reversed ({}active)",
+                            if state.switched_sides { "" } else { "in" }
+                        );
+                    }
+                    MSG_INPUT => {
+                        // Only apply remote input locally when reverse control is active.
+                        if ENGINE.lock().switched_sides {
+                            match message.parse_input_json() {
+                                Ok(json) => crate::host::host_forward_input(json),
+                                Err(error) => {
+                                    tracing::warn!("invalid reversed input on viewer: {error}")
+                                }
+                            }
+                        }
+                    }
                     MSG_CHAT => {
                         if let (Some(callback), Ok(payload)) =
                             (chat.clone(), message.parse_chat())

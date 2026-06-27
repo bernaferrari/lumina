@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -75,6 +76,13 @@ fun LuminaInvitationSheet(
                     )
                 }
             } else if (url != null) {
+                // QR for the app deep link so a phone can scan instead of type.
+                // The web link is a superset that also works without the app, so
+                // prefer it for the scannable code when both are available.
+                LuminaQrCode(
+                    content = webUrl ?: url,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
                 InvitationLinkRow(label = "App link", value = url, onCopy = onCopy)
                 webUrl?.let { InvitationLinkRow(label = "Web link", value = it, onCopy = onCopy) }
             } else {

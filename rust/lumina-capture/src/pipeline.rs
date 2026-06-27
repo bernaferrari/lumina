@@ -40,6 +40,16 @@ impl CapturePipeline {
         })
     }
 
+    /// Build a pipeline around an already-constructed backend (e.g. the camera
+    /// source), instead of the platform screen backend selected by
+    /// [`backend::create`](crate::backend::create).
+    pub fn with_backend(backend: Box<dyn CaptureBackend>) -> Self {
+        Self {
+            backend,
+            frame_count: 0,
+        }
+    }
+
     pub fn capture_frame(&mut self) -> Result<CapturedFrame> {
         self.frame_count += 1;
         self.backend.capture_frame()

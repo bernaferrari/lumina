@@ -24,6 +24,7 @@ import com.luminaflex.connectivity.vnc.isVncSession
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.domain.model.VncAuthMode
 import com.luminaflex.domain.security.CredentialVault
+import com.luminaflex.domain.security.SessionPermissions
 import com.luminaflex.engine.rust.FfiException
 import com.luminaflex.engine.protocol.ClipboardPayload
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
@@ -840,12 +841,12 @@ class SessionViewModel(
 
     fun sendRemoteSpecialKey(key: RemoteSpecialKey) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        sessionInput.sendSpecialKey(engine, key, state.isVncSession)
+        sessionInput.sendSpecialKey(engine, key, state.isVncSession, state.permissions)
     }
 
     fun sendRemoteKey(keyCode: Int) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        sessionInput.sendKeyCode(engine, keyCode, state.isVncSession)
+        sessionInput.sendKeyCode(engine, keyCode, state.isVncSession, state.permissions)
     }
 
     fun reportCursor(x: Float, y: Float, active: Boolean) = intent {
@@ -859,6 +860,7 @@ class SessionViewModel(
         reduce {
             state.copy(
                 watchOnlyMode = watchOnly,
+                permissions = if (watchOnly) SessionPermissions.WatchOnly else SessionPermissions.FullControl,
                 keyboardSheetVisible = if (watchOnly) false else state.keyboardSheetVisible,
                 touchBarSheetVisible = if (watchOnly) false else state.touchBarSheetVisible,
             )
@@ -868,21 +870,44 @@ class SessionViewModel(
         }
     }
 
+    /**
+     * Toggle a single flag on the viewer-side permission profile (Settings).
+     * Watch-only is owned by [toggleWatchOnlyMode]; while active the fine-grained
+     * toggles are disabled in the UI.
+     */
+    fun updatePermission(transform: (SessionPermissions) -> SessionPermissions) = intent {
+        reduce { state.copy(permissions = transform(state.permissions)) }
+    }
+
+    /**
+     * Send whiteboard/annotation strokes to the host for relay to other viewers.
+     * [pathsJson] is a JSON array of WhiteboardPath objects. Annotations are
+     * viewer-local overlays, so this is allowed regardless of input permissions.
+     */
+    fun sendWhiteboard(pathsJson: String) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        runCatching { rustBridge.sendWhiteboard(pathsJson) }
+    }
+    /** Toggle the transparent annotation overlay over the stream. */
+    fun toggleAnnotationMode() = intent {
+        reduce { state.copy(annotationMode = !state.annotationMode) }
+    }
+
     fun sendRemoteInput(event: InputEvent) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        sessionInput.sendEvent(engine, event)
+        sessionInput.sendEvent(engine, event, state.permissions)
     }
 
     fun sendAbsoluteTap(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = frameSink.value ?: return@intent
-        sessionInput.sendAbsoluteTap(engine, frame, normalizedX, normalizedY)
+        sessionInput.sendAbsoluteTap(engine, frame, normalizedX, normalizedY, state.permissions)
     }
 
     fun sendTrackpadTap() = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = frameSink.value ?: return@intent
-        sessionInput.sendTrackpadTap(engine, frame, state.trackpadCursorX, state.trackpadCursorY)
+        sessionInput.sendTrackpadTap(engine, frame, state.trackpadCursorX, state.trackpadCursorY, state.permissions)
     }
 
     fun sendTrackpadDrag(
@@ -909,7 +934,7 @@ class SessionViewModel(
                 trackpadCursorY = norm.second,
             )
         }
-        sessionInput.sendEvent(engine, InputEvent.MouseMove(point.x, point.y))
+        sessionInput.sendEvent(engine, InputEvent.MouseMove(point.x, point.y), state.permissions)
     }
 
     fun togglePointerMode() = intent {
@@ -970,7 +995,7 @@ class SessionViewModel(
         ) {
             return@intent
         }
-        sessionInput.sendText(engine, text, mode)?.onSuccess {
+        sessionInput.sendText(engine, text, mode, state.permissions)?.onSuccess {
             postSideEffect(
                 SessionSideEffect.ShowToast(
                     when (mode) {
@@ -987,29 +1012,29 @@ class SessionViewModel(
     fun sendAbsoluteMove(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = frameSink.value ?: return@intent
-        sessionInput.sendAbsoluteMove(engine, frame, normalizedX, normalizedY)
+        sessionInput.sendAbsoluteMove(engine, frame, normalizedX, normalizedY, state.permissions)
     }
 
     fun sendAbsoluteDragStart(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = frameSink.value ?: return@intent
-        sessionInput.sendAbsoluteDragStart(engine, frame, normalizedX, normalizedY)
+        sessionInput.sendAbsoluteDragStart(engine, frame, normalizedX, normalizedY, state.permissions)
     }
 
     fun sendAbsoluteDragEnd() = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        sessionInput.sendAbsoluteDragEnd(engine)
+        sessionInput.sendAbsoluteDragEnd(engine, state.permissions)
     }
 
     fun sendRightClick(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = frameSink.value ?: return@intent
-        sessionInput.sendRightClick(engine, frame, normalizedX, normalizedY)
+        sessionInput.sendRightClick(engine, frame, normalizedX, normalizedY, state.permissions)
     }
 
     fun sendMouseScroll(deltaX: Int, deltaY: Int) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
-        sessionInput.sendScroll(engine, deltaX, deltaY)
+        sessionInput.sendScroll(engine, deltaX, deltaY, state.permissions)
     }
 
     fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) = intent {
@@ -1073,7 +1098,7 @@ class SessionViewModel(
     }
 
     fun sendFromClipboard() = intent {
-        when (val outcome = sessionRemoteIo.sendClipboardToHost(engine)) {
+        when (val outcome = sessionRemoteIo.sendClipboardToHost(engine, state.permissions)) {
             SessionRemoteIo.ClipboardSendOutcome.Empty -> notifyClipboardEmpty()
             is SessionRemoteIo.ClipboardSendOutcome.TextPaste -> {
                 outcome.result
@@ -1152,7 +1177,7 @@ class SessionViewModel(
             loadRemoteFinderPath(entry.path)
             return@intent
         }
-        sessionRemoteIo.downloadFile(engine, entry)
+        sessionRemoteIo.downloadFile(engine, entry, state.permissions)
             ?.onSuccess {
                 postSideEffect(SessionSideEffect.ShowToast("Downloading ${entry.name}…"))
             }
@@ -1170,7 +1195,7 @@ class SessionViewModel(
         }
         val remoteDir = state.finderListing?.currentPath?.takeIf { it.isNotBlank() }
         val fileName = sessionRemoteIo.fileNameOf(localPath)
-        sessionRemoteIo.uploadToFinder(engine, localPath, remoteDir)
+        sessionRemoteIo.uploadToFinder(engine, localPath, remoteDir, state.permissions)
             ?.onSuccess {
                 postSideEffect(SessionSideEffect.ShowToast("Uploading $fileName to remote folder…"))
             }
@@ -1181,7 +1206,7 @@ class SessionViewModel(
 
     private fun loadRemoteFinderPath(path: String) = intent {
         reduce { state.copy(finderLoading = true) }
-        sessionRemoteIo.listDirectory(engine, path)
+        sessionRemoteIo.listDirectory(engine, path, state.permissions)
             .onSuccess { listing ->
                 reduce {
                     state.copy(
@@ -1209,7 +1234,7 @@ class SessionViewModel(
             return@intent
         }
         val fileName = sessionRemoteIo.fileNameOf(path)
-        sessionRemoteIo.uploadFile(engine, path)
+        sessionRemoteIo.uploadFile(engine, path, state.permissions)
             ?.onSuccess {
                 postSideEffect(SessionSideEffect.ShowToast("Sending $fileName…"))
             }

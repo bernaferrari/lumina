@@ -16,5 +16,7 @@ pub use extended_clipboard::ExtendedClipboardData;
 pub use protocol::{
     parse_vnc_endpoint, SshTunnelOptions, VncAuthMode, VncConnectOptions, VncEndpoint,
 };
+#[cfg(feature = "ssh-tunnel")]
+pub use tunnel::{SshPortForward, SshTunnel, SshTunnelConfig};
 #[cfg(feature = "sftp")]
 pub use sftp::{SftpClient, SftpEntry};

@@ -158,6 +158,45 @@ docker compose up --build
 
 Relay API: `http://localhost:8080` · QUIC: `localhost:4433`
 
+#### Relay HTTP API
+
+All endpoints are JSON over HTTP. `GET`/auth endpoints take credentials as
+query params (`?deviceId=&token=` for a device bearer token, or
+`?sessionId=&token=` for a session token). `POST` bodies are JSON.
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `POST` | `/v1/devices/register` | — | Register a device; returns `deviceId` + one-time `password` + bearer `token`. |
+| `POST` | `/v1/devices/heartbeat` | device token | Keep a device marked online (refreshes `lastSeen`). |
+| `POST` | `/v1/devices/connect` | password | Open a relay session for a device; returns `sessionId` + `token` + ICE. |
+| `GET`  | `/v1/devices` | token | List the caller's own + pinned devices. |
+| `GET`  | `/v1/devices/pending` | device token | Poll for a pending inbound session. |
+| `POST` | `/v1/devices/support-code` | device token | Mint a one-time support code. |
+| `POST` | `/v1/devices/support-connect` | code | Redeem a support code into a session. |
+| `GET`  | `/v1/sessions/{id}` | — | Fetch a session token by id. |
+| `GET`  | `/v1/sessions/history` | token | Recent session-connect log (hashed viewer IP, transport, duration). |
+| `POST` | `/v1/webrtc/signal` | session token | Exchange WebRTC SDP / ICE for a session. |
+
+##### Automation REST API (AnyDesk parity)
+
+These endpoints expose the relay for programmatic control. All are auth-gated
+(a valid device bearer token or session token).
+
+| Method | Path | Body / Query | Description |
+|--------|------|-------------|-------------|
+| `GET`  | `/v1/api/devices` | `?deviceId=&token=` | List **all** registered devices with live `online` status. |
+| `POST` | `/v1/api/sessions/create` | `{"deviceId","token",?"transport"}` | Open a session using the device bearer token (no password); returns `sessionId` + `token`. |
+| `GET`  | `/v1/api/sessions/{id}/status` | `?deviceId=&token=` | Session status: `active`/`ended`, transport, `startedAt`, `durationSec`. |
+
+Example (create + check a session):
+
+```bash
+curl -sX POST http://localhost:8080/v1/api/sessions/create \
+  -H 'content-type: application/json' \
+  -d '{"deviceId":"123456789","token":"<bearer-token>"}'
+curl -s "http://localhost:8080/v1/api/sessions/<sessionId>/status?deviceId=123456789&token=<bearer-token>"
+```
+
 ## Performance targets
 
 LuminaFlex is tuned to beat **Chrome Remote Desktop**, **Screens**, and **macOS Screen Sharing** on LAN latency and visual quality. Current stack:

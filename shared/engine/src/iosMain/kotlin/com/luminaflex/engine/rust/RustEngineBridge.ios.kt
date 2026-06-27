@@ -175,6 +175,11 @@ actual class RustEngineBridge actual constructor() {
             bridge.sendCollabCursorWithParticipantId(participantId, name, x, y, active, errorPtr)
         }
     }
+    actual fun sendWhiteboard(pathsJson: String) {
+        IosFfiInterop.runBool("sendWhiteboard") { errorPtr ->
+            bridge.sendWhiteboardWithPathsJson(pathsJson, errorPtr)
+        }
+    }
 
     actual fun sendInput(serialized: String) {
         IosFfiInterop.runBool("sendInput") { errorPtr ->

@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use clap::{Parser, ValueEnum};
 use lumina_capture::pipeline::{CaptureConfig, CapturePipeline};
 use lumina_core::capabilities::VideoCodec;
-use lumina_capture::{black_frame, downscale_for_encode, CapturedFrame};
+use lumina_capture::{CameraBackend, CameraConfig, black_frame, downscale_for_encode, CapturedFrame};
 use lumina_crypto::{Encryptor, LABEL_VIDEO_S2C, encrypt_video_payload, password_video_key};
 use lumina_core::file_transfer::set_incoming_directory;
 use lumina_core::protocol::VideoPacket;
@@ -61,6 +61,15 @@ impl From<HostCodec> for VideoCodec {
     }
 }
 
+/// What the host streams to viewers.
+#[derive(Debug, Clone, Copy, ValueEnum, PartialEq, Eq)]
+enum Source {
+    /// Capture and stream the display (default).
+    Screen,
+    /// Capture and stream a system camera.
+    Camera,
+}
+
 #[derive(Parser, Debug)]
 #[command(name = "lumina-host-agent", about = "LuminaFlex headless host agent")]
 struct Args {
@@ -96,6 +105,14 @@ struct Args {
 
     #[arg(long, default_value = "0")]
     display: usize,
+
+    /// Stream source: screen (default) or camera.
+    #[arg(long, value_enum, default_value_t = Source::Screen)]
+    source: Source,
+
+    /// Camera device index when `--source camera` (0 = default camera).
+    #[arg(long, default_value = "0")]
+    camera_index: usize,
 
     /// rav1e speed 0 (best quality) – 10 (fastest). Default 10 for interactive remote desktop.
     #[arg(long, default_value = "10")]
@@ -204,6 +221,8 @@ async fn main() -> anyhow::Result<()> {
     let capture_display = display_index.clone();
     let capture_speed = args.speed_preset;
     let capture_codec = VideoCodec::from(args.codec);
+    let capture_source = args.source;
+    let capture_camera_index = args.camera_index;
     moq_publish::spawn_if_enabled(args.moq_relay.as_deref(), &args.cert_out, &packet_tx, &e2ee_credential);
     std::thread::spawn(move || {
         run_capture_encode_loop(
@@ -212,6 +231,8 @@ async fn main() -> anyhow::Result<()> {
             capture_packet_tx,
             capture_speed,
             capture_codec,
+            capture_source,
+            capture_camera_index,
         );
     });
     info!("shared capture encoder started");
@@ -352,16 +373,34 @@ async fn stream_to_client(
     Ok(())
 }
 
-fn open_capture_pipeline(display_index: usize, fps: u32) -> CapturePipeline {
+fn open_capture_pipeline(
+    display_index: usize,
+    fps: u32,
+    source: Source,
+    camera_index: usize,
+) -> CapturePipeline {
     loop {
-        match CapturePipeline::new(CaptureConfig {
-            display_index,
-            target_fps: fps,
-            ..Default::default()
-        }) {
+        let pipeline = match source {
+            Source::Screen => CapturePipeline::new(CaptureConfig {
+                display_index,
+                target_fps: fps,
+                ..Default::default()
+            }),
+            Source::Camera => CameraBackend::new(&CameraConfig {
+                device_index: camera_index,
+                target_fps: fps,
+                ..Default::default()
+            })
+            .map(|backend| CapturePipeline::with_backend(Box::new(backend))),
+        };
+        match pipeline {
             Ok(pipeline) => return pipeline,
             Err(error) => {
-                warn!("screen capture unavailable ({error}); retrying in 1s");
+                let label = match source {
+                    Source::Screen => "screen",
+                    Source::Camera => "camera",
+                };
+                warn!("{label} capture unavailable ({error}); retrying in 1s");
                 thread::sleep(CAPTURE_RETRY_INTERVAL);
             }
         }
@@ -374,6 +413,8 @@ fn run_capture_encode_loop(
     packet_tx: tokio::sync::broadcast::Sender<EncodedVideoFrame>,
     speed_preset: u8,
     video_codec: VideoCodec,
+    source: Source,
+    camera_index: usize,
 ) {
     let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
     let frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
@@ -383,7 +424,7 @@ fn run_capture_encode_loop(
     let mut active_bitrate = bitrate_kbps;
     let mut active_fps = fps;
     let mut active_matrix = color_matrix;
-    let mut capture = open_capture_pipeline(active_display, active_fps);
+    let mut capture = open_capture_pipeline(active_display, active_fps, source, camera_index);
     let mut encoder = open_encoder(
         video_codec,
         active_fps,
@@ -413,7 +454,7 @@ fn run_capture_encode_loop(
             active_bitrate = bitrate_kbps;
             active_fps = fps;
             active_matrix = color_matrix;
-            capture = open_capture_pipeline(active_display, active_fps);
+            capture = open_capture_pipeline(active_display, active_fps, source, camera_index);
             encoder = open_encoder(
                 video_codec,
                 active_fps,

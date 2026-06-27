@@ -16,7 +16,7 @@ windows-hw = ["lumina-encode/windows-mf"]
 
 [dependencies]
 lumina-core = { path = "../lumina-core" }
-lumina-capture = { path = "../lumina-capture" }
+lumina-capture = { path = "../lumina-capture", features = ["camera"] }
 lumina-encode = { path = "../lumina-encode" }
 lumina-moq = { path = "../lumina-moq" }
 lumina-transport = { path = "../lumina-transport", features = ["webrtc"] }

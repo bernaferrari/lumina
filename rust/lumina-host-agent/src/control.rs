@@ -8,7 +8,7 @@ use lumina_core::control::{
     ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
     MSG_CLIPBOARD, MSG_CURTAIN, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
     MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS,
-    MSG_SELECT_DISPLAY, MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO,
+    MSG_SELECT_DISPLAY, MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO, MSG_WHITEBOARD,
 };
 use lumina_core::file_browser::{list_directory, resolve_upload_directory};
 use lumina_core::file_transfer::{
@@ -346,6 +346,17 @@ async fn handle_control_message(
                 }
                 Err(error) => warn!("invalid curtain payload: {error}"),
             },
+            MSG_SET_SCROLL_DIR => match message.parse_scroll_dir() {
+                Ok(reversed) => {
+                    input_injection::set_reverse_scroll(reversed);
+                    if reversed {
+                        info!("reverse scroll enabled — viewer scroll inverted on host");
+                    } else {
+                        info!("reverse scroll disabled");
+                    }
+                }
+                Err(error) => warn!("invalid scroll-direction payload: {error}"),
+            },
             MSG_FILE_ACK | MSG_DISPLAY_LIST | MSG_DIR_LIST => {}
             MSG_CHAT => match message.parse_chat() {
                 Ok(chat) => info!(
@@ -354,6 +365,18 @@ async fn handle_control_message(
                     chat.text
                 ),
                 Err(error) => warn!("invalid chat payload: {error}"),
+            },
+            MSG_WHITEBOARD => match message.parse_whiteboard() {
+                Ok(paths) => {
+                    if paths.iter().any(|path| path.clear) {
+                        info!("whiteboard cleared by viewer");
+                    } else {
+                        let strokes = paths.len();
+                        let points: usize = paths.iter().map(|path| path.points.len()).sum();
+                        info!("whiteboard annotation: {strokes} stroke(s), {points} point(s)");
+                    }
+                }
+                Err(error) => warn!("invalid whiteboard payload: {error}"),
             },
             other => warn!("unexpected control message type: {other}"),
         }

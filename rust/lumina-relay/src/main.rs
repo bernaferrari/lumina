@@ -51,6 +51,7 @@ async fn main() -> anyhow::Result<()> {
         public_scheme,
         support_codes: Arc::new(Mutex::new(std::collections::HashMap::new())),
         session_transports: Arc::new(Mutex::new(std::collections::HashMap::new())),
+        session_history: Arc::new(Mutex::new(Vec::new())),
         devices_dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     };
 
@@ -481,5 +482,224 @@ mod tests {
         assert!(state.sessions.lock().contains_key("fresh"));
         assert!(!state.session_tokens.lock().contains_key("stale"));
         assert!(state.webrtc_signals.lock().get("room").is_none());
+    }
+
+    #[tokio::test]
+    async fn session_history_requires_auth_and_logs_connects() {
+        let state = test_state();
+        let app = build_router(state.clone(), false);
+
+        // No auth -> 401.
+        let req = Request::builder()
+            .method("GET")
+            .uri("/v1/sessions/history")
+            .body(Body::empty())
+            .expect("request");
+        assert_eq!(
+            app.clone().oneshot(req).await.expect("oneshot").status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        let json = register_json(
+            app.clone(),
+            r#"{"name":"hist","platform":"macos"}"#,
+            "/v1/devices/register",
+        )
+        .await;
+        let device_id = json["deviceId"].as_str().expect("deviceId").to_string();
+        let password = json["password"].as_str().expect("password").to_string();
+        let token = json["token"].as_str().expect("token").to_string();
+
+        let hb = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/heartbeat")
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","token":"{token}"}}"#
+            )))
+            .expect("request");
+        assert_eq!(
+            app.clone().oneshot(hb).await.expect("oneshot").status(),
+            StatusCode::OK
+        );
+
+        // Connect records a history row (viewer IP is hashed, never raw).
+        let connect = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/connect")
+            .header("content-type", "application/json")
+            .header("host", "relay.test:8080")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","password":"{password}"}}"#
+            )))
+            .expect("request");
+        assert_eq!(
+            app.clone().oneshot(connect).await.expect("oneshot").status(),
+            StatusCode::OK
+        );
+
+        let req = Request::builder()
+            .method("GET")
+            .uri(format!("/v1/sessions/history?deviceId={device_id}&token={token}"))
+            .body(Body::empty())
+            .expect("request");
+        let resp = app.clone().oneshot(req).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = resp.into_body().collect().await.expect("body").to_bytes();
+        let json: Value = serde_json::from_slice(&body).expect("json");
+        let sessions = json["sessions"].as_array().expect("sessions array");
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0]["deviceId"].as_str(), Some(device_id.as_str()));
+        let ip_hash = sessions[0]["viewerIpHash"].as_str().expect("viewerIpHash");
+        assert!(!ip_hash.is_empty());
+        assert!(!ip_hash.contains('.'), "raw IP must not leak into history");
+        assert_eq!(sessions[0]["active"].as_bool(), Some(true));
+        assert!(sessions[0]["durationSec"].as_f64().is_some_and(|d| d >= 0.0));
+    }
+
+    #[tokio::test]
+    async fn rest_api_devices_session_create_and_status() {
+        let state = test_state();
+        let app = build_router(state.clone(), false);
+
+        // Automation endpoints are auth-gated.
+        let req = Request::builder()
+            .method("GET")
+            .uri("/v1/api/devices")
+            .body(Body::empty())
+            .expect("request");
+        assert_eq!(
+            app.clone().oneshot(req).await.expect("oneshot").status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        let json = register_json(
+            app.clone(),
+            r#"{"name":"api","platform":"linux"}"#,
+            "/v1/devices/register",
+        )
+        .await;
+        let device_id = json["deviceId"].as_str().expect("deviceId").to_string();
+        let token = json["token"].as_str().expect("token").to_string();
+
+        let hb = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/heartbeat")
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","token":"{token}"}}"#
+            )))
+            .expect("request");
+        assert_eq!(
+            app.clone().oneshot(hb).await.expect("oneshot").status(),
+            StatusCode::OK
+        );
+
+        // Authed list returns the registered device.
+        let req = Request::builder()
+            .method("GET")
+            .uri(format!("/v1/api/devices?deviceId={device_id}&token={token}"))
+            .body(Body::empty())
+            .expect("request");
+        let resp = app.clone().oneshot(req).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = resp.into_body().collect().await.expect("body").to_bytes();
+        let json: Value = serde_json::from_slice(&body).expect("json");
+        let devices = json["devices"].as_array().expect("devices");
+        assert!(devices.iter().any(|d| d["id"].as_str() == Some(device_id.as_str())));
+
+        // Wrong bearer token -> 401.
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/api/sessions/create")
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","token":"wrong"}}"#
+            )))
+            .expect("request");
+        assert_eq!(
+            app.clone().oneshot(req).await.expect("oneshot").status(),
+            StatusCode::UNAUTHORIZED
+        );
+
+        // Correct bearer token creates a session.
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/api/sessions/create")
+            .header("content-type", "application/json")
+            .header("host", "relay.test:8080")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","token":"{token}"}}"#
+            )))
+            .expect("request");
+        let resp = app.clone().oneshot(req).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = resp.into_body().collect().await.expect("body").to_bytes();
+        let json: Value = serde_json::from_slice(&body).expect("json");
+        let session_id = json["sessionId"].as_str().expect("sessionId").to_string();
+        assert!(json["token"].as_str().is_some_and(|t| !t.is_empty()));
+
+        // Status reflects an active session.
+        let req = Request::builder()
+            .method("GET")
+            .uri(format!(
+                "/v1/api/sessions/{session_id}/status?deviceId={device_id}&token={token}"
+            ))
+            .body(Body::empty())
+            .expect("request");
+        let resp = app.clone().oneshot(req).await.expect("oneshot");
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = resp.into_body().collect().await.expect("body").to_bytes();
+        let json: Value = serde_json::from_slice(&body).expect("json");
+        assert_eq!(json["status"].as_str(), Some("active"));
+        assert_eq!(json["active"].as_bool(), Some(true));
+        assert_eq!(json["deviceId"].as_str(), Some(device_id.as_str()));
+        assert!(json["durationSec"].as_f64().is_some_and(|d| d >= 0.0));
+
+        // Unknown session -> 404.
+        let req = Request::builder()
+            .method("GET")
+            .uri(format!(
+                "/v1/api/sessions/nope/status?deviceId={device_id}&token={token}"
+            ))
+            .body(Body::empty())
+            .expect("request");
+        assert_eq!(
+            app.oneshot(req).await.expect("oneshot").status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[tokio::test]
+    async fn eviction_finalizes_session_history() {
+        use crate::state::{ONLINE_TIMEOUT_SEC, SessionLogEntry};
+        use crate::util::{evict_state, now_epoch};
+
+        let state = test_state();
+        state.session_history.lock().push(SessionLogEntry {
+            timestamp: now_epoch(),
+            device_id: "dev".into(),
+            viewer_ip_hash: "hash".into(),
+            session_id: "stale".into(),
+            transport: "WEBRTC".into(),
+            started_at: now_epoch(),
+            ended_at: None,
+        });
+        // Same id in the live registry but stale activity -> evicted.
+        state.sessions.lock().insert("stale".into(), "dev".into());
+        state
+            .session_activity
+            .lock()
+            .insert("stale".into(), now_epoch() - (ONLINE_TIMEOUT_SEC + 10.0));
+
+        evict_state(&state);
+
+        let entry = state
+            .session_history
+            .lock()
+            .first()
+            .expect("history entry retained")
+            .clone();
+        assert!(entry.ended_at.is_some(), "endedAt finalized on eviction");
     }
 }
