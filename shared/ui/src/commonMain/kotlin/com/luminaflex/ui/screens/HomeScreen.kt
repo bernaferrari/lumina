@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.ContactPage
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingActionButton
@@ -42,13 +43,15 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import com.luminaflex.ui.security.SetPinDialog
-import com.luminaflex.ui.components.LuminaRenameHostDialog
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import com.luminaflex.ui.security.SetPinDialog
+import com.luminaflex.ui.components.LuminaRenameHostDialog
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.RdpMachine
 import com.luminaflex.domain.model.RemoteHost
@@ -56,8 +59,9 @@ import com.luminaflex.domain.model.VncMachine
 import com.luminaflex.ui.components.LuminaAddRdpMachineSheet
 import com.luminaflex.ui.components.LuminaAddVncMachineSheet
 import com.luminaflex.ui.components.LuminaAmbientBackground
-import com.luminaflex.ui.components.LuminaErrorCard
+import com.luminaflex.ui.components.LuminaInvitationSheet
 import com.luminaflex.ui.components.LuminaExpressiveSurface
+import com.luminaflex.ui.components.LuminaErrorCard
 import com.luminaflex.ui.components.LuminaHostPreviewCard
 import com.luminaflex.ui.components.LuminaLoadingIndicator
 import com.luminaflex.ui.components.LuminaContinueDeviceCard
@@ -88,6 +92,7 @@ import org.koin.compose.koinInject
 @Composable
 fun HomeScreen(
     onHostSelected: (String) -> Unit,
+    onOpenAddressBook: () -> Unit = {},
     homeResumeToken: Int = 0,
     viewModel: HomeViewModel = koinInject(),
     previewStore: HostPreviewStore = koinInject(),
@@ -95,6 +100,7 @@ fun HomeScreen(
     val state by viewModel.container.stateFlow.collectAsState()
     TrackInteractionSurface(surface = "screen.home")
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     var showSetPinDialog by remember { mutableStateOf(false) }
     var relayUrlDraft by remember(state.relayUrl) { mutableStateOf(state.relayUrl.orEmpty()) }
     var renameHostId by remember { mutableStateOf<String?>(null) }
@@ -210,6 +216,18 @@ fun HomeScreen(
         onSave = { machine, password -> viewModel.saveRdpMachine(machine, password) },
     )
 
+    LuminaInvitationSheet(
+        visible = state.invitationDialogVisible,
+        url = state.invitationUrl,
+        webUrl = state.invitationWebUrl,
+        isLoading = state.isGeneratingInvitation,
+        onCopy = { link ->
+            writeClipboardText(link)
+            scope.launch { snackbarHostState.showSnackbar("Invitation link copied") }
+        },
+        onDismiss = { viewModel.closeInvitationDialog() },
+    )
+
     LuminaAmbientBackground {
         Scaffold(
             modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -231,6 +249,9 @@ fun HomeScreen(
                         }
                     },
                     actions = {
+                        IconButton(onClick = onOpenAddressBook) {
+                            Icon(Icons.Rounded.ContactPage, contentDescription = "Address book")
+                        }
                         IconButton(onClick = { viewModel.openSettings() }) {
                             Icon(Icons.Rounded.Settings, contentDescription = "Settings")
                         }
@@ -312,6 +333,7 @@ fun HomeScreen(
                             onManualConnect = { viewModel.connectToAddress(it) },
                             onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
                             onContinueLastDevice = { viewModel.connectToHost(it) },
+                            onShareInvitation = { viewModel.openInvitationDialog() },
                         )
 
                         vncMachineGridItems(
@@ -409,6 +431,7 @@ fun HomeScreen(
                             onManualConnect = { viewModel.connectToAddress(it) },
                             onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
                             onContinueLastDevice = { viewModel.connectToHost(it) },
+                            onShareInvitation = { viewModel.openInvitationDialog() },
                         )
 
                         vncMachineListItems(
@@ -584,10 +607,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.homeHeaderItems(
     onManualConnect: (String) -> Unit,
     onRelayConnect: (String, String) -> Unit,
     onContinueLastDevice: (String) -> Unit,
+    onShareInvitation: () -> Unit,
 ) {
     item {
         LuminaExpressiveSurface {
-            HomeWelcomeHeader()
+            HomeWelcomeHeader(
+                canShareInvitation = !state.relayDeviceId.isNullOrBlank(),
+                onShareInvitation = onShareInvitation,
+            )
         }
     }
 
@@ -626,10 +653,14 @@ private fun androidx.compose.foundation.lazy.grid.LazyGridScope.homeHeaderItems(
     onManualConnect: (String) -> Unit,
     onRelayConnect: (String, String) -> Unit,
     onContinueLastDevice: (String) -> Unit,
+    onShareInvitation: () -> Unit,
 ) {
     item(span = { GridItemSpan(2) }) {
         LuminaExpressiveSurface {
-            HomeWelcomeHeader()
+            HomeWelcomeHeader(
+                canShareInvitation = !state.relayDeviceId.isNullOrBlank(),
+                onShareInvitation = onShareInvitation,
+            )
         }
     }
 
@@ -830,7 +861,10 @@ private fun RdpMachinePreviewItem(
 }
 
 @Composable
-private fun HomeWelcomeHeader() {
+private fun HomeWelcomeHeader(
+    canShareInvitation: Boolean = false,
+    onShareInvitation: () -> Unit = {},
+) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (showHostProminentOnHome && supportsHostMode) {
             Text(
@@ -844,6 +878,14 @@ private fun HomeWelcomeHeader() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             HostModeButton(modifier = Modifier.padding(top = 8.dp))
+            if (canShareInvitation) {
+                TextButton(
+                    onClick = onShareInvitation,
+                    modifier = Modifier.padding(top = 2.dp),
+                ) {
+                    Text("Share invitation link")
+                }
+            }
         } else {
             Text(
                 text = "Connect to your computers",
@@ -861,6 +903,14 @@ private fun HomeWelcomeHeader() {
                     modifier = Modifier.padding(top = 4.dp),
                 ) {
                     Text(homeShareLinkLabel())
+                }
+            }
+            if (canShareInvitation) {
+                TextButton(
+                    onClick = onShareInvitation,
+                    modifier = Modifier.padding(top = 2.dp),
+                ) {
+                    Text("Share invitation link")
                 }
             }
         }

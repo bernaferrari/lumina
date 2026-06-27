@@ -3884,6 +3884,7 @@ dependencies = [
 name = "lumina-ffi"
 version = "0.1.0"
 dependencies = [
+ "image",
  "lumina-core",
  "lumina-crypto",
  "lumina-decode",

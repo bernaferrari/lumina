@@ -4,6 +4,7 @@ import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.NegotiatedSession
 import com.luminaflex.domain.model.RemoteHost
+import com.luminaflex.domain.model.SavedHost
 import com.luminaflex.domain.model.StreamMetrics
 import kotlinx.coroutines.flow.Flow
 
@@ -22,6 +23,16 @@ interface HostRepository {
     suspend fun removeHost(id: String)
     suspend fun discoverLocalHosts(): List<RemoteHost>
     suspend fun publishDiscovered(hosts: List<RemoteHost>)
+}
+
+interface SavedHostRepository {
+    fun observeSavedHosts(): Flow<List<SavedHost>>
+    suspend fun getAll(): List<SavedHost>
+    suspend fun getById(id: String): SavedHost?
+    suspend fun getByHostId(hostId: String): SavedHost?
+    suspend fun upsert(host: SavedHost)
+    suspend fun delete(id: String)
+    suspend fun deleteByHostId(hostId: String)
 }
 
 interface SessionRepository {

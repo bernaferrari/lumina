@@ -36,6 +36,7 @@ tracing = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 parking_lot = "0.12"
+image = { workspace = true }
 
 [[bin]]
 name = "uniffi-bindgen"

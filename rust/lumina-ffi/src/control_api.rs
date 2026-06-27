@@ -9,7 +9,7 @@ use lumina_core::control::{
 
 use crate::engine::{dispatch_control_message, send_control_message, ENGINE};
 use crate::errors::LuminaFfiError;
-use crate::types::ClipboardCallback;
+use crate::types::{ClipboardCallback, LuminaVideoFrame};
 
 /// Send Unicode text to the remote host (virtual keyboard / IME).
 #[uniffi::export]
@@ -186,4 +186,109 @@ pub fn send_audio(samples: Vec<u8>) -> Result<(), LuminaFfiError> {
         channels: 1,
         samples,
     }))
+}
+
+/// Send an in-session chat message to the remote host.
+///
+/// `from_host` is `false` because the viewer originates the message; the host
+/// flips it when relaying chat back so each side knows the sender.
+#[uniffi::export]
+pub fn send_chat(text: String) -> Result<(), LuminaFfiError> {
+    dispatch_control_message(ControlMessage::chat(text, false))
+}
+
+/// Capture the most recently decoded video frame as a screenshot.
+///
+/// Returns a [`LuminaVideoFrame`] whose `data` holds PNG-encoded bytes (with
+/// `stride == 0` to denote compression) when the PNG encoder succeeds;
+/// otherwise the raw RGBA buffer with `stride == width * 4`. Requires the
+/// software-decode frame pump to have produced at least one frame — the
+/// encoded-packet-only path has no decoded buffer to snapshot.
+#[uniffi::export]
+pub fn capture_screenshot() -> Result<LuminaVideoFrame, LuminaFfiError> {
+    let frame = ENGINE
+        .lock()
+        .last_frame
+        .clone()
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    Ok(encode_screenshot_png(frame))
+}
+
+/// Encode an RGBA [`LuminaVideoFrame`] to PNG when its layout is a tight
+/// `width * 4` stride; fall back to the raw frame on any mismatch.
+fn encode_screenshot_png(frame: LuminaVideoFrame) -> LuminaVideoFrame {
+    let tight_stride = frame.width.wrapping_mul(4);
+    if frame.stride != tight_stride
+        || frame.data.len() != (frame.width as usize) * (frame.height as usize) * 4
+    {
+        return frame;
+    }
+    let Some(image) =
+        image::RgbaImage::from_raw(frame.width, frame.height, frame.data.clone())
+    else {
+        return frame;
+    };
+    let mut png = Vec::new();
+    if image
+        .write_to(
+            &mut std::io::Cursor::new(&mut png),
+            image::ImageFormat::Png,
+        )
+        .is_err()
+    {
+        return frame;
+    }
+    LuminaVideoFrame {
+        width: frame.width,
+        height: frame.height,
+        timestamp_us: frame.timestamp_us,
+        data: png,
+        stride: 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_rgba_frame_to_png() {
+        // 2x2 opaque-red RGBA frame, tight stride (width * 4).
+        let pixel = [0xff, 0x00, 0x00, 0xff];
+        let data = pixel.repeat(4);
+        let frame = LuminaVideoFrame {
+            width: 2,
+            height: 2,
+            timestamp_us: 123,
+            data: data.clone(),
+            stride: 8,
+        };
+        let encoded = encode_screenshot_png(frame);
+        assert_eq!(encoded.stride, 0, "PNG path sets stride sentinel to 0");
+        assert_eq!(encoded.width, 2);
+        assert_eq!(encoded.height, 2);
+        assert_eq!(encoded.timestamp_us, 123);
+        // PNG signature header.
+        assert_eq!(&encoded.data[..8], b"\x89PNG\r\n\x1a\n");
+        // Decode the PNG back and confirm pixels survive the round trip.
+        let decoded = image::load_from_memory_with_format(&encoded.data, image::ImageFormat::Png)
+            .expect("decode png")
+            .to_rgba8();
+        assert_eq!(decoded.dimensions(), (2, 2));
+        assert_eq!(decoded.into_raw(), data);
+    }
+
+    #[test]
+    fn falls_back_to_raw_rgba_on_stride_mismatch() {
+        let frame = LuminaVideoFrame {
+            width: 2,
+            height: 2,
+            timestamp_us: 0,
+            data: vec![0u8; 16],
+            stride: 12, // != width * 4
+        };
+        let out = encode_screenshot_png(frame.clone());
+        assert_eq!(out.stride, 12);
+        assert_eq!(out.data, frame.data);
+    }
 }

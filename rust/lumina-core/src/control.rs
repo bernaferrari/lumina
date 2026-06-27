@@ -22,6 +22,7 @@ pub const MSG_LIST_DIR: u8 = 15;
 pub const MSG_DIR_LIST: u8 = 16;
 pub const MSG_FILE_DOWNLOAD_REQUEST: u8 = 17;
 pub const MSG_HANDSHAKE: u8 = 18;
+pub const MSG_CHAT: u8 = 20;
 
 pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
 
@@ -152,6 +153,13 @@ pub struct ViewerVideoPayload {
     pub timestamp_us: u64,
     pub keyframe: bool,
     pub payload: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChatMessagePayload {
+    pub text: String,
+    pub timestamp_us: u64,
+    pub from_host: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -297,6 +305,22 @@ impl ControlMessage {
         }
     }
 
+    pub fn chat(text: impl Into<String>, from_host: bool) -> Self {
+        let timestamp_us = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_micros() as u64)
+            .unwrap_or(0);
+        Self {
+            kind: MSG_CHAT,
+            payload: serde_json::to_vec(&ChatMessagePayload {
+                text: text.into(),
+                timestamp_us,
+                from_host,
+            })
+            .unwrap_or_default(),
+        }
+    }
+
     pub fn file_ack(transfer_id: impl Into<String>, bytes_received: u64) -> Self {
         let payload = serde_json::to_vec(&FileAckPayload {
             transfer_id: transfer_id.into(),
@@ -409,6 +433,11 @@ impl ControlMessage {
         Ok(payload.enabled)
     }
 
+    pub fn parse_chat(&self) -> Result<ChatMessagePayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
     pub fn parse_list_dir(&self) -> Result<crate::file_browser::ListDirPayload> {
         serde_json::from_slice(&self.payload)
             .map_err(|error| LuminaError::Transport(error.to_string()))
@@ -506,5 +535,17 @@ mod tests {
         assert_eq!(offset, 128);
         assert!(!eof);
         assert_eq!(data, b"chunk-bytes");
+    }
+
+    #[test]
+    fn round_trips_chat() {
+        let original = ControlMessage::chat("hello from viewer", false);
+        let encoded = original.encode();
+        let decoded = ControlMessage::decode(&encoded).expect("decode");
+        assert_eq!(decoded.kind, MSG_CHAT);
+        let parsed = decoded.parse_chat().expect("chat");
+        assert_eq!(parsed.text, "hello from viewer");
+        assert!(!parsed.from_host);
+        assert!(parsed.timestamp_us > 0);
     }
 }

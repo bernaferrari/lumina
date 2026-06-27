@@ -188,6 +188,7 @@ pub fn disconnect() -> Result<(), LuminaFfiError> {
     state.video_stream = None;
     state.control_stream = None;
     state.quic_connection = None;
+    crate::tunnel::clear_all_tunnels();
     state.runtime = None;
     state.displays.clear();
     state.decryptor = None;

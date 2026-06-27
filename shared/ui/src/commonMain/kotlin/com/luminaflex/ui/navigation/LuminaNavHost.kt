@@ -25,6 +25,7 @@ import com.luminaflex.ui.platform.LuminaBackHandler
 import com.luminaflex.ui.platform.luminaPlatformBackShortcuts
 import com.luminaflex.ui.screens.HomeScreen
 import com.luminaflex.ui.screens.SessionScreen
+import com.luminaflex.ui.screens.AddressBookScreen
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -77,7 +78,16 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null) {
                         onHostSelected = { hostId ->
                             backStack.add(LuminaSessionRoute(hostId))
                         },
+                        onOpenAddressBook = { backStack.add(LuminaAddressBookRoute) },
                         homeResumeToken = homeResumeToken,
+                    )
+                }
+                entry<LuminaAddressBookRoute> {
+                    AddressBookScreen(
+                        onBack = navigateBack,
+                        onHostSelected = { hostId ->
+                            backStack.add(LuminaSessionRoute(hostId))
+                        },
                     )
                 }
                 entry<LuminaSessionRoute> { route ->

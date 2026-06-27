@@ -307,6 +307,10 @@ async fn stream_to_client(
         }
     });
     info!("video stream opened to {}", connection.remote_address());
+    // Accept TCP tunnel bi-streams opened by the viewer and dial their targets
+    // on this host. Runs until the QUIC connection stops accepting streams.
+    let tunnel_conn = connection.clone();
+    tokio::spawn(lumina_transport::quic::run_tunnel_acceptor(tunnel_conn));
 
     let (_, _, _, initial_fps, _) = stream_config.snapshot();
     let frame_interval = Duration::from_micros(1_000_000 / u64::from(initial_fps.max(1)));
