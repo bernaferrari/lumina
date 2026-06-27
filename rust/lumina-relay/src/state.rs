@@ -1,37 +1,32 @@
 //! Relay application state and request/response DTOs.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub(crate) type SupportCodeEntry = (String, String, f64);
+use crate::store::RelayStore;
 
 #[derive(Clone)]
 pub(crate) struct AppState {
-    pub(crate) devices: Arc<Mutex<HashMap<String, DeviceRecord>>>,
+    /// Durable device/session/support-code/session-history registry (SQLite).
+    pub(crate) store: Arc<RelayStore>,
+    /// Live session_id -> owning device id (ephemeral hot index).
     pub(crate) sessions: Arc<Mutex<HashMap<String, String>>>,
+    /// session_id -> bearer token used to authorize signal/heartbeat traffic
+    /// (auth cache; stays in memory).
     pub(crate) session_tokens: Arc<Mutex<HashMap<String, String>>>,
     /// session_id -> last activity epoch-seconds (drives eviction).
     pub(crate) session_activity: Arc<Mutex<HashMap<String, f64>>>,
     pub(crate) webrtc_signals: Arc<Mutex<HashMap<String, WebRtcRoom>>>,
     pub(crate) rate_hits: Arc<Mutex<HashMap<String, Vec<Instant>>>>,
     pub(crate) web_root: String,
-    pub(crate) devices_file: PathBuf,
     pub(crate) public_scheme: String,
-    pub(crate) support_codes: Arc<Mutex<HashMap<String, SupportCodeEntry>>>,
-    /// session_id -> agreed transport (MOQ, WEBRTC, QUIC)
+    /// session_id -> agreed transport (MOQ, WEBRTC, QUIC) — ephemeral.
     pub(crate) session_transports: Arc<Mutex<HashMap<String, String>>>,
-    /// Append-only session history log (newest pushed at the end), bounded by
-    /// [`MAX_SESSION_HISTORY`]. Populated on every successful session connect.
-    pub(crate) session_history: Arc<Mutex<Vec<SessionLogEntry>>>,
-    /// Debounce flag: set by `persist_devices`, flushed by the background persist loop.
-    pub(crate) devices_dirty: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

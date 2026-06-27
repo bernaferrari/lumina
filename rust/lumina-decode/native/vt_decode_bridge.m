@@ -21,6 +21,11 @@ struct VtDecodeSession {
     int32_t out_height;
     int64_t out_pts_us;
     int has_frame;
+    /// Retained decoded `CVImageBufferRef` for the zero-copy (Metal) path; released on the
+    /// next frame, transferred to the caller by `vt_decode_frame_zero_copy`, or freed in destroy.
+    CVImageBufferRef retained_pixel_buffer;
+    /// When set, the output callback skips the CPU BGRA→RGBA conversion and only retains the buffer.
+    int zero_copy;
 };
 
 static int32_t even_dim(int32_t value) {
@@ -73,6 +78,28 @@ static void vt_decode_output_callback(
     }
 
     if (status != noErr || image_buffer == NULL) {
+        dispatch_semaphore_signal(dec->decode_sem);
+        return;
+    }
+
+    // Retain the decoded pixel buffer for the zero-copy (Metal) path. Released on the next
+    // frame, transferred to the caller by vt_decode_frame_zero_copy, or freed in destroy.
+    if (dec->retained_pixel_buffer != NULL) {
+        CVBufferRelease(dec->retained_pixel_buffer);
+    }
+    dec->retained_pixel_buffer = CVBufferRetain(image_buffer);
+
+    if (dec->zero_copy) {
+        // Zero-copy path: skip the CPU BGRA→RGBA conversion — the buffer stays on the GPU.
+        dec->out_width = (int32_t)CVPixelBufferGetWidth(image_buffer);
+        dec->out_height = (int32_t)CVPixelBufferGetHeight(image_buffer);
+        if (presentation_time_stamp.timescale > 0) {
+            dec->out_pts_us = (int64_t)((presentation_time_stamp.value * 1000000) /
+                                        presentation_time_stamp.timescale);
+        } else {
+            dec->out_pts_us = (int64_t)presentation_time_stamp.value;
+        }
+        dec->has_frame = 1;
         dispatch_semaphore_signal(dec->decode_sem);
         return;
     }
@@ -251,6 +278,9 @@ void vt_decode_destroy(VtDecodeSession *session) {
         CFRelease(session->session);
     }
     free(session->rgba_buffer);
+    if (session->retained_pixel_buffer != NULL) {
+        CVBufferRelease(session->retained_pixel_buffer);
+    }
     free(session);
 }
 
@@ -269,30 +299,9 @@ int vt_decode_ensure_dimensions(VtDecodeSession *session, int32_t width, int32_t
     return recreate_session(session, w, h);
 }
 
-int vt_decode_frame(
-    VtDecodeSession *session,
-    const uint8_t *data,
-    size_t data_len,
-    int64_t pts_us,
-    int keyframe,
-    uint8_t **out_rgba,
-    size_t *out_len,
-    int32_t *out_width,
-    int32_t *out_height,
-    int64_t *out_pts_us) {
-    if (session == NULL || data == NULL || data_len == 0 || out_rgba == NULL || out_len == NULL ||
-        out_width == NULL || out_height == NULL || out_pts_us == NULL) {
-        return 0;
-    }
-
-    *out_rgba = NULL;
-    *out_len = 0;
-    session->has_frame = 0;
-
-    if (session->session == NULL) {
-        return 0;
-    }
-
+/// Builds a ready `CMSampleBufferRef` (one access unit, `pts_us` at 1 MHz timescale) backed by a
+/// copy of `data`. Returns NULL on failure. Used by both the RGBA and zero-copy decode paths.
+static CMSampleBufferRef build_sample_buffer(const uint8_t *data, size_t data_len, int64_t pts_us) {
     CMBlockBufferRef block = NULL;
     OSStatus block_status = CMBlockBufferCreateWithMemoryBlock(
         kCFAllocatorDefault,
@@ -305,12 +314,12 @@ int vt_decode_frame(
         0,
         &block);
     if (block_status != kCMBlockBufferNoErr || block == NULL) {
-        return 0;
+        return NULL;
     }
 
     if (CMBlockBufferReplaceDataBytes(data, block, 0, data_len) != kCMBlockBufferNoErr) {
         CFRelease(block);
-        return 0;
+        return NULL;
     }
 
     CMSampleBufferRef sample = NULL;
@@ -333,6 +342,38 @@ int vt_decode_frame(
         &sample);
     CFRelease(block);
     if (sample_status != noErr || sample == NULL) {
+        return NULL;
+    }
+    return sample;
+}
+
+int vt_decode_frame(
+    VtDecodeSession *session,
+    const uint8_t *data,
+    size_t data_len,
+    int64_t pts_us,
+    int keyframe,
+    uint8_t **out_rgba,
+    size_t *out_len,
+    int32_t *out_width,
+    int32_t *out_height,
+    int64_t *out_pts_us) {
+    if (session == NULL || data == NULL || data_len == 0 || out_rgba == NULL || out_len == NULL ||
+        out_width == NULL || out_height == NULL || out_pts_us == NULL) {
+        return 0;
+    }
+
+    session->zero_copy = 0;
+    *out_rgba = NULL;
+    *out_len = 0;
+    session->has_frame = 0;
+
+    if (session->session == NULL) {
+        return 0;
+    }
+
+    CMSampleBufferRef sample = build_sample_buffer(data, data_len, pts_us);
+    if (sample == NULL) {
         return 0;
     }
 
@@ -372,4 +413,67 @@ int vt_decode_frame(
 
 void vt_decode_free_buffer(uint8_t *data) {
     free(data);
+}
+
+int vt_decode_frame_zero_copy(
+    VtDecodeSession *session,
+    const uint8_t *data,
+    size_t data_len,
+    int64_t pts_us,
+    int keyframe,
+    void **out_pixel_buffer,
+    int32_t *out_width,
+    int32_t *out_height,
+    int64_t *out_pts_us) {
+    if (session == NULL || data == NULL || data_len == 0 || out_pixel_buffer == NULL ||
+        out_width == NULL || out_height == NULL || out_pts_us == NULL) {
+        return 0;
+    }
+
+    *out_pixel_buffer = NULL;
+    session->zero_copy = 1;
+    session->has_frame = 0;
+
+    if (session->session == NULL) {
+        return 0;
+    }
+
+    CMSampleBufferRef sample = build_sample_buffer(data, data_len, pts_us);
+    if (sample == NULL) {
+        return 0;
+    }
+
+    VTDecodeFrameFlags flags = keyframe ? 0 : kVTDecodeFrame_EnableAsynchronousDecompression;
+    OSStatus decode_status = VTDecompressionSessionDecodeFrame(
+        session->session,
+        sample,
+        flags,
+        NULL,
+        NULL);
+    CFRelease(sample);
+
+    if (decode_status != noErr) {
+        return 0;
+    }
+
+    dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC);
+    dispatch_semaphore_wait(session->decode_sem, timeout);
+
+    if (!session->has_frame || session->retained_pixel_buffer == NULL) {
+        return 0;
+    }
+
+    // Transfer ownership of the retained pixel buffer to the caller (must release it).
+    *out_pixel_buffer = session->retained_pixel_buffer;
+    session->retained_pixel_buffer = NULL;
+    *out_width = session->out_width;
+    *out_height = session->out_height;
+    *out_pts_us = session->out_pts_us;
+    return 1;
+}
+
+void vt_decode_release_pixel_buffer(void *pixel_buffer) {
+    if (pixel_buffer != NULL) {
+        CVBufferRelease((CVImageBufferRef)pixel_buffer);
+    }
 }

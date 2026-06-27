@@ -16,6 +16,91 @@ pub struct DecodedFrame {
     pub rgba: Vec<u8>,
 }
 
+/// RAII handle to a retained CoreVideo `CVImageBufferRef` (a decoded `CVPixelBuffer`) from the
+/// VideoToolbox zero-copy path. The reference is released on drop. Empty (`null`) on platforms
+/// without the VideoToolbox zero-copy path, where no buffer is ever produced.
+pub struct RetainedPixelBuffer {
+    ptr: *mut std::ffi::c_void,
+}
+
+impl RetainedPixelBuffer {
+    pub(crate) const fn null() -> Self {
+        Self {
+            ptr: std::ptr::null_mut(),
+        }
+    }
+
+    #[allow(dead_code)] // only invoked on the macOS VideoToolbox path
+    pub(crate) const fn new(ptr: *mut std::ffi::c_void) -> Self {
+        Self { ptr }
+    }
+
+    /// Raw `CVImageBufferRef` for direct GPU interop (e.g. wrapping as a Metal texture), or null
+    /// when no buffer is retained. The reference is not released while this handle owns it.
+    pub const fn as_ptr(&self) -> *mut std::ffi::c_void {
+        self.ptr
+    }
+
+    /// True when no buffer is retained.
+    pub const fn is_null(&self) -> bool {
+        self.ptr.is_null()
+    }
+}
+
+impl Drop for RetainedPixelBuffer {
+    fn drop(&mut self) {
+        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        {
+            crate::videotoolbox::release_pixel_buffer(self.ptr);
+        }
+    }
+}
+
+/// A hardware-decoded video frame held as a retained CoreVideo `CVPixelBuffer`, with **no CPU
+/// RGBA copy** — produced by [`VideoDecoder::decode_zero_copy`] on the macOS VideoToolbox path.
+/// The retained buffer is released on drop unless ownership is transferred via
+/// [`DecodedPixelBuffer::take_pixel_buffer_ptr`] for direct GPU presentation.
+pub struct DecodedPixelBuffer {
+    pub width: u32,
+    pub height: u32,
+    pub timestamp_us: u64,
+    pixel_buffer: RetainedPixelBuffer,
+}
+
+impl DecodedPixelBuffer {
+    #[allow(dead_code)] // only invoked on the macOS VideoToolbox path
+    pub(crate) const fn new(
+        width: u32,
+        height: u32,
+        timestamp_us: u64,
+        pixel_buffer: RetainedPixelBuffer,
+    ) -> Self {
+        Self {
+            width,
+            height,
+            timestamp_us,
+            pixel_buffer,
+        }
+    }
+
+    /// Raw `CVImageBufferRef` (CVPixelBuffer) for direct GPU interop, or null when no buffer is
+    /// retained (software decode, non-macOS). Does not transfer ownership.
+    pub fn pixel_buffer_ptr(&self) -> *mut std::ffi::c_void {
+        self.pixel_buffer.as_ptr()
+    }
+
+    /// Transfers ownership of the retained `CVImageBufferRef` to the caller. The returned pointer
+    /// must be released via [`release_pixel_buffer`] (or `CFRelease` on macOS). Returns null when
+    /// no buffer was retained. After this call the frame holds no buffer.
+    pub fn take_pixel_buffer_ptr(mut self) -> *mut std::ffi::c_void {
+        let owned = std::mem::replace(&mut self.pixel_buffer, RetainedPixelBuffer::null());
+        let ptr = owned.as_ptr();
+        // Caller now owns the CoreVideo reference; do not release it on drop.
+        std::mem::forget(owned);
+        ptr
+    }
+}
+
 enum DecoderBackend {
     #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
     VideoToolbox(VideoToolboxDecoder),
@@ -110,6 +195,34 @@ impl VideoDecoder {
             #[cfg(feature = "vpx")]
             DecoderBackend::Vpx(decoder) => decoder.decode(payload, timestamp_us, &mut self.rgba_buffer),
         }
+    }
+
+    /// Hardware zero-copy decode: on the macOS VideoToolbox path, decodes the access unit and
+    /// returns the retained `CVPixelBuffer` (no CPU RGBA copy) for direct GPU presentation.
+    /// Returns `Ok(None)` on the software path or when no frame was produced — callers should
+    /// then fall back to [`Self::decode`] for the RGBA buffer.
+    pub fn decode_zero_copy(
+        &mut self,
+        payload: &[u8],
+        timestamp_us: u64,
+        width: u32,
+        height: u32,
+        keyframe: bool,
+    ) -> Result<Option<DecodedPixelBuffer>> {
+        self.ensure_vt_backend(width, height)?;
+
+        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        if let Some(DecoderBackend::VideoToolbox(decoder)) = &mut self.backend {
+            return decoder.decode_zero_copy(payload, timestamp_us, keyframe);
+        }
+
+        #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+        {
+            // No hardware path: nothing to decode zero-copy. Params are consumed only on macOS.
+            let _ = (payload, timestamp_us, keyframe);
+        }
+
+        Ok(None)
     }
 
     /// Backward-compatible decode without explicit dimensions (software paths only).
@@ -334,6 +447,20 @@ fn clamp_u8(value: i32) -> u8 {
 fn pixel_offset(stride: u32, x: u32, y: u32) -> Option<usize> {
     let byte_offset = u64::from(y) * u64::from(stride) + u64::from(x) * 4;
     usize::try_from(byte_offset).ok()
+}
+
+/// Releases a `CVImageBufferRef` previously obtained via
+/// [`DecodedPixelBuffer::take_pixel_buffer_ptr`]. Safe to call with a null pointer; no-op on
+/// platforms without the VideoToolbox zero-copy path.
+pub fn release_pixel_buffer(ptr: *mut std::ffi::c_void) {
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    {
+        crate::videotoolbox::release_pixel_buffer(ptr);
+    }
+    #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+    {
+        let _ = ptr;
+    }
 }
 
 #[cfg(test)]

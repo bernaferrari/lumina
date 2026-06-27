@@ -1,0 +1,676 @@
+//! Persistent SQLite-backed registry for the relay: devices, sessions, support
+//! codes, and the append-only session-history log.
+//!
+//! Replaces the former in-memory `HashMap` device registry plus the JSON file
+//! that was periodically flushed. The store writes through on every mutation,
+//! so the debounce/dirty machinery is obsolete. Ephemeral state (session auth
+//! tokens, WebRTC signaling rooms, rate-limit buckets, session-activity timing)
+//! remains in memory — only durable registry data lives here.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use parking_lot::Mutex;
+use rusqlite::{params, Connection, OptionalExtension, Row};
+
+use crate::state::{DeviceRecord, SessionLogEntry, MAX_SESSION_HISTORY};
+use crate::util::constant_time_eq;
+
+/// Durable relay registry backed by a single SQLite connection.
+pub(crate) struct RelayStore {
+    conn: Mutex<Connection>,
+}
+
+/// Outcome of an atomic re-register: the owner-token check and the profile
+/// update run under a single connection hold, preserving the TOCTOU guarantee
+/// the old HashMap lock gave (check-then-mutuate as one step).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ReregisterResult {
+    /// Existing device updated; owner token matched.
+    Ok,
+    /// No device with that id — caller should create a fresh one instead.
+    NotFound,
+    /// Device exists but the supplied owner token did not match.
+    InvalidToken,
+}
+
+/// Live metadata for a session row (used for status reporting).
+pub(crate) struct SessionRecord {
+    pub(crate) device_id: String,
+    pub(crate) transport: String,
+    pub(crate) started_at: f64,
+    pub(crate) ended_at: Option<f64>,
+}
+
+impl RelayStore {
+    /// Open (or create) the registry file and ensure the schema.
+    pub(crate) fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let conn = Connection::open(path)
+            .with_context(|| format!("opening relay store at {}", path.display()))?;
+        Self::init(&conn)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    /// Isolated in-memory store for tests.
+    #[cfg(test)]
+    pub(crate) fn in_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        Self::init(&conn)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    fn init(conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA busy_timeout = 5000;
+             CREATE TABLE IF NOT EXISTS devices (
+                 id               TEXT PRIMARY KEY,
+                 name             TEXT NOT NULL,
+                 platform         TEXT NOT NULL,
+                 public_key       TEXT NOT NULL,
+                 password_hash    TEXT NOT NULL,
+                 token            TEXT NOT NULL,
+                 agreed_transport TEXT NOT NULL,
+                 host_cert_b64    TEXT,
+                 totp_secret      TEXT,
+                 pinned           INTEGER NOT NULL,
+                 last_seen        REAL NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS sessions (
+                 session_id TEXT PRIMARY KEY,
+                 device_id  TEXT NOT NULL,
+                 token      TEXT NOT NULL,
+                 transport  TEXT NOT NULL,
+                 started_at REAL NOT NULL,
+                 ended_at   REAL
+             );
+             CREATE TABLE IF NOT EXISTS support_codes (
+                 code          TEXT PRIMARY KEY,
+                 device_id     TEXT NOT NULL,
+                 password_hash TEXT NOT NULL,
+                 expires       REAL NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS session_history (
+                 id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                 timestamp      REAL NOT NULL,
+                 device_id      TEXT NOT NULL,
+                 viewer_ip_hash TEXT NOT NULL,
+                 session_id     TEXT NOT NULL,
+                 transport      TEXT NOT NULL,
+                 started_at     REAL NOT NULL,
+                 ended_at       REAL
+             );
+             CREATE INDEX IF NOT EXISTS idx_session_history_session_id
+                 ON session_history(session_id);",
+        )?;
+        Ok(())
+    }
+
+    /// One-shot import of a legacy `devices.json` into the SQLite registry,
+    /// then rename the file aside so it is never re-imported. No-op when the
+    /// legacy file is absent.
+    pub(crate) fn migrate_from_json(&self, json_path: &Path) -> Result<()> {
+        if !json_path.exists() {
+            return Ok(());
+        }
+        let raw = std::fs::read_to_string(json_path)
+            .with_context(|| format!("reading legacy {}", json_path.display()))?;
+        let devices: HashMap<String, DeviceRecord> = serde_json::from_str(&raw)
+            .with_context(|| format!("parsing legacy {}", json_path.display()))?;
+        let mut count = 0usize;
+        for (id, mut record) in devices {
+            if record.id.is_empty() {
+                record.id.clone_from(&id);
+            }
+            if self.upsert_device(&record) {
+                count += 1;
+            }
+        }
+        let bak = json_path.with_extension("bak");
+        std::fs::rename(json_path, &bak)
+            .with_context(|| format!("renaming {} to {}", json_path.display(), bak.display()))?;
+        tracing::info!("migrated {count} device(s) from {} into SQLite", json_path.display());
+        Ok(())
+    }
+
+    // --- devices ------------------------------------------------------------
+
+    /// Insert or fully replace a device record. Returns `true` on success.
+    pub(crate) fn upsert_device(&self, device: &DeviceRecord) -> bool {
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT OR REPLACE INTO devices
+                (id, name, platform, public_key, password_hash, token,
+                 agreed_transport, host_cert_b64, totp_secret, pinned, last_seen)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                device.id,
+                device.name,
+                device.platform,
+                device.public_key,
+                device.password_hash,
+                device.token,
+                device.agreed_transport,
+                device.host_cert_b64,
+                device.totp_secret,
+                device.pinned as i64,
+                device.last_seen,
+            ],
+        )
+        .is_ok()
+    }
+
+    pub(crate) fn get_device(&self, id: &str) -> Option<DeviceRecord> {
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT id, name, platform, public_key, password_hash, token,
+                    agreed_transport, host_cert_b64, totp_secret, pinned, last_seen
+             FROM devices WHERE id = ?1",
+            params![id],
+            row_to_device,
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    pub(crate) fn device_exists(&self, id: &str) -> bool {
+        let conn = self.conn.lock();
+        conn.query_row("SELECT 1 FROM devices WHERE id = ?1", params![id], |_| Ok(()))
+            .optional()
+            .is_ok_and(|o| o.is_some())
+    }
+
+    pub(crate) fn list_devices(&self) -> Vec<DeviceRecord> {
+        let conn = self.conn.lock();
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT id, name, platform, public_key, password_hash, token,
+                    agreed_transport, host_cert_b64, totp_secret, pinned, last_seen
+             FROM devices",
+        ) else {
+            return Vec::new();
+        };
+        stmt.query_map([], row_to_device)
+            .map(|rows| rows.filter_map(|item| item.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn device_last_seen(&self, id: &str) -> Option<f64> {
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT last_seen FROM devices WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    /// Returns `true` if a row was updated.
+    pub(crate) fn set_device_last_seen(&self, id: &str, last_seen: f64) -> bool {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE devices SET last_seen = ?2 WHERE id = ?1",
+            params![id, last_seen],
+        )
+        .is_ok_and(|n| n == 1)
+    }
+
+    pub(crate) fn set_device_pinned(&self, id: &str, pinned: bool) -> bool {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE devices SET pinned = ?2 WHERE id = ?1",
+            params![id, pinned as i64],
+        )
+        .is_ok_and(|n| n == 1)
+    }
+
+    /// `secret = None` clears 2FA. Returns `true` if a row was updated.
+    pub(crate) fn set_device_totp(&self, id: &str, secret: Option<&str>) -> bool {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE devices SET totp_secret = ?2 WHERE id = ?1",
+            params![id, secret],
+        )
+        .is_ok_and(|n| n == 1)
+    }
+
+    /// Atomic re-register: load the stored owner token, verify it in constant
+    /// time, and update the mutable profile fields — all under one connection
+    /// hold so a concurrent request cannot race the check against the update.
+    /// `host_cert_b64 = None` keeps the existing certificate (no overwrite).
+    pub(crate) fn reregister_device(
+        &self,
+        id: &str,
+        name: &str,
+        platform: &str,
+        host_cert_b64: Option<&str>,
+        expected_token: &str,
+        last_seen: f64,
+    ) -> ReregisterResult {
+        let conn = self.conn.lock();
+        let stored: Option<String> = conn
+            .query_row(
+                "SELECT token FROM devices WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        let Some(stored) = stored else {
+            return ReregisterResult::NotFound;
+        };
+        let supplied = expected_token.trim();
+        if supplied.is_empty() || !constant_time_eq(stored.as_bytes(), supplied.as_bytes()) {
+            return ReregisterResult::InvalidToken;
+        }
+        let _ = conn.execute(
+            "UPDATE devices
+                SET name = ?2, platform = ?3, last_seen = ?4,
+                    host_cert_b64 = COALESCE(?5, host_cert_b64)
+             WHERE id = ?1",
+            params![id, name, platform, last_seen, host_cert_b64],
+        );
+        ReregisterResult::Ok
+    }
+
+    // --- sessions (durable ledger) -----------------------------------------
+
+    /// Insert (or refresh) a session row. On conflict the token is updated and
+    /// any prior `ended_at` is cleared, but `started_at`/`device_id` are kept.
+    pub(crate) fn insert_session(
+        &self,
+        session_id: &str,
+        device_id: &str,
+        token: &str,
+        transport: &str,
+        started_at: f64,
+    ) {
+        let conn = self.conn.lock();
+        let _ = conn.execute(
+            "INSERT INTO sessions (session_id, device_id, token, transport, started_at, ended_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL)
+             ON CONFLICT(session_id) DO UPDATE SET
+                 token = excluded.token,
+                 ended_at = NULL",
+            params![session_id, device_id, token, transport, started_at],
+        );
+    }
+
+    pub(crate) fn get_session(&self, session_id: &str) -> Option<SessionRecord> {
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT device_id, transport, started_at, ended_at
+             FROM sessions WHERE session_id = ?1",
+            params![session_id],
+            |row| {
+                Ok(SessionRecord {
+                    device_id: row.get(0)?,
+                    transport: row.get(1)?,
+                    started_at: row.get(2)?,
+                    ended_at: row.get(3)?,
+                })
+            },
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    /// Stamp `ended_at` on a still-open session row (idempotent).
+    pub(crate) fn end_session(&self, session_id: &str, ended_at: f64) {
+        let conn = self.conn.lock();
+        let _ = conn.execute(
+            "UPDATE sessions SET ended_at = ?2
+             WHERE session_id = ?1 AND ended_at IS NULL",
+            params![session_id, ended_at],
+        );
+    }
+
+    // --- support codes -----------------------------------------------------
+
+    pub(crate) fn insert_support_code(
+        &self,
+        code: &str,
+        device_id: &str,
+        password_hash: &str,
+        expires: f64,
+    ) {
+        let conn = self.conn.lock();
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO support_codes (code, device_id, password_hash, expires)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![code, device_id, password_hash, expires],
+        );
+    }
+
+    pub(crate) fn support_code_exists(&self, code: &str) -> bool {
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT 1 FROM support_codes WHERE code = ?1",
+            params![code],
+            |_| Ok(()),
+        )
+        .optional()
+        .is_ok_and(|o| o.is_some())
+    }
+
+    /// Atomically consume a support code: return its payload and delete it.
+    pub(crate) fn take_support_code(&self, code: &str) -> Option<(String, String, f64)> {
+        let conn = self.conn.lock();
+        let row = conn
+            .query_row(
+                "SELECT device_id, password_hash, expires FROM support_codes WHERE code = ?1",
+                params![code],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, f64>(2)?)),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        if row.is_some() {
+            let _ = conn.execute("DELETE FROM support_codes WHERE code = ?1", params![code]);
+        }
+        row
+    }
+
+    pub(crate) fn prune_expired_support_codes(&self, now: f64) {
+        let conn = self.conn.lock();
+        let _ = conn.execute("DELETE FROM support_codes WHERE expires <= ?1", params![now]);
+    }
+
+    // --- session history ---------------------------------------------------
+
+    pub(crate) fn insert_session_log(&self, entry: &SessionLogEntry) {
+        let conn = self.conn.lock();
+        let inserted = conn
+            .execute(
+                "INSERT INTO session_history
+                    (timestamp, device_id, viewer_ip_hash, session_id, transport, started_at, ended_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    entry.timestamp,
+                    entry.device_id,
+                    entry.viewer_ip_hash,
+                    entry.session_id,
+                    entry.transport,
+                    entry.started_at,
+                    entry.ended_at,
+                ],
+            )
+            .is_ok();
+        if inserted {
+            // Keep only the newest MAX_SESSION_HISTORY rows.
+            let _ = conn.execute(
+                "DELETE FROM session_history
+                 WHERE id NOT IN (
+                     SELECT id FROM session_history ORDER BY id DESC LIMIT ?1
+                 )",
+                params![MAX_SESSION_HISTORY as i64],
+            );
+        }
+    }
+
+    /// Newest-first history rows (capped at `limit`).
+    pub(crate) fn recent_session_logs(&self, limit: usize) -> Vec<SessionLogEntry> {
+        let conn = self.conn.lock();
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT timestamp, device_id, viewer_ip_hash, session_id, transport, started_at, ended_at
+             FROM session_history ORDER BY id DESC LIMIT ?1",
+        ) else {
+            return Vec::new();
+        };
+        stmt.query_map(params![limit as i64], row_to_log)
+            .map(|rows| rows.filter_map(|item| item.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Newest matching row for a session id.
+    pub(crate) fn find_session_log(&self, session_id: &str) -> Option<SessionLogEntry> {
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT timestamp, device_id, viewer_ip_hash, session_id, transport, started_at, ended_at
+             FROM session_history WHERE session_id = ?1 ORDER BY id DESC LIMIT 1",
+            params![session_id],
+            row_to_log,
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    /// Finalize `ended_at` for every still-open row whose session was pruned.
+    pub(crate) fn finalize_session_logs(&self, session_ids: &[String], ended_at: f64) {
+        if session_ids.is_empty() {
+            return;
+        }
+        let conn = self.conn.lock();
+        for id in session_ids {
+            let _ = conn.execute(
+                "UPDATE session_history SET ended_at = ?2
+                 WHERE session_id = ?1 AND ended_at IS NULL",
+                params![id, ended_at],
+            );
+        }
+    }
+}
+
+fn row_to_device(row: &Row<'_>) -> rusqlite::Result<DeviceRecord> {
+    Ok(DeviceRecord {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        platform: row.get(2)?,
+        public_key: row.get(3)?,
+        password_hash: row.get(4)?,
+        token: row.get(5)?,
+        agreed_transport: row.get(6)?,
+        host_cert_b64: row.get(7)?,
+        totp_secret: row.get(8)?,
+        pinned: row.get::<_, i64>(9)? != 0,
+        last_seen: row.get(10)?,
+    })
+}
+
+fn row_to_log(row: &Row<'_>) -> rusqlite::Result<SessionLogEntry> {
+    Ok(SessionLogEntry {
+        timestamp: row.get(0)?,
+        device_id: row.get(1)?,
+        viewer_ip_hash: row.get(2)?,
+        session_id: row.get(3)?,
+        transport: row.get(4)?,
+        started_at: row.get(5)?,
+        ended_at: row.get(6)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::DeviceRecord;
+
+    fn rec(id: &str, name: &str, pinned: bool, totp: Option<&str>) -> DeviceRecord {
+        DeviceRecord {
+            id: id.into(),
+            name: name.into(),
+            platform: "macos".into(),
+            public_key: "pk".into(),
+            password_hash: "hash".into(),
+            token: "tok".into(),
+            agreed_transport: "WEBRTC".into(),
+            host_cert_b64: Some("cert".into()),
+            last_seen: 42.0,
+            pinned,
+            totp_secret: totp.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn device_roundtrip_preserves_all_fields() {
+        let store = RelayStore::in_memory().unwrap();
+        assert!(store.upsert_device(&rec("111111111", "host", true, Some("SECRET"))));
+        let got = store.get_device("111111111").unwrap();
+        assert_eq!(got.name, "host");
+        assert!(got.pinned);
+        assert_eq!(got.totp_secret.as_deref(), Some("SECRET"));
+        assert_eq!(got.host_cert_b64.as_deref(), Some("cert"));
+        assert_eq!(got.last_seen, 42.0);
+        assert!(store.device_exists("111111111"));
+        assert!(!store.device_exists("nope"));
+        assert!(store.device_last_seen("111111111").is_some());
+
+        // Mutations write through.
+        assert!(store.set_device_pinned("111111111", false));
+        assert!(store.set_device_totp("111111111", None));
+        assert!(store.set_device_last_seen("111111111", 99.0));
+        let got = store.get_device("111111111").unwrap();
+        assert!(!got.pinned);
+        assert!(got.totp_secret.is_none());
+        assert_eq!(got.last_seen, 99.0);
+        // Non-existent target -> no row touched.
+        assert!(!store.set_device_pinned("zzz", true));
+    }
+
+    #[test]
+    fn reregister_is_atomic_and_token_gated() {
+        let store = RelayStore::in_memory().unwrap();
+        store.upsert_device(&rec("777777777", "owner", false, None));
+        // Wrong token -> rejected, no mutation.
+        assert_eq!(
+            store.reregister_device("777777777", "evil", "linux", None, "wrong", 1.0),
+            ReregisterResult::InvalidToken
+        );
+        assert_eq!(store.get_device("777777777").unwrap().name, "owner");
+        // Correct token -> updated; host_cert kept when None supplied.
+        assert_eq!(
+            store.reregister_device("777777777", "owner2", "ios", None, "tok", 2.0),
+            ReregisterResult::Ok
+        );
+        let got = store.get_device("777777777").unwrap();
+        assert_eq!(got.name, "owner2");
+        assert_eq!(got.platform, "ios");
+        assert_eq!(got.last_seen, 2.0);
+        assert_eq!(got.host_cert_b64.as_deref(), Some("cert"));
+        // Unknown id -> NotFound (caller creates fresh).
+        assert_eq!(
+            store.reregister_device("000000000", "x", "y", None, "tok", 0.0),
+            ReregisterResult::NotFound
+        );
+    }
+
+    #[test]
+    fn support_codes_are_consumed_atomically() {
+        let store = RelayStore::in_memory().unwrap();
+        store.insert_support_code("ABC123", "dev", "hash", 10.0);
+        assert!(store.support_code_exists("ABC123"));
+        let taken = store.take_support_code("ABC123").unwrap();
+        assert_eq!(taken, ("dev".into(), "hash".into(), 10.0));
+        // Consumed -> gone.
+        assert!(!store.support_code_exists("ABC123"));
+        assert!(store.take_support_code("ABC123").is_none());
+        // Expiry pruning.
+        store.insert_support_code("OLD", "d", "h", 1.0);
+        store.insert_support_code("NEW", "d", "h", 100.0);
+        store.prune_expired_support_codes(50.0);
+        assert!(!store.support_code_exists("OLD"));
+        assert!(store.support_code_exists("NEW"));
+    }
+
+    #[test]
+    fn session_history_is_newest_first_and_bounded() {
+        let store = RelayStore::in_memory().unwrap();
+        for i in 0..(MAX_SESSION_HISTORY + 50) {
+            store.insert_session_log(&SessionLogEntry {
+                timestamp: i as f64,
+                device_id: "dev".into(),
+                viewer_ip_hash: "h".into(),
+                session_id: format!("s{i}"),
+                transport: "WEBRTC".into(),
+                started_at: i as f64,
+                ended_at: None,
+            });
+        }
+        let recent = store.recent_session_logs(5);
+        assert_eq!(recent.len(), 5);
+        // Newest first.
+        assert_eq!(recent[0].session_id, format!("s{}", MAX_SESSION_HISTORY + 49));
+        // The cap trimmed the oldest; only MAX_SESSION_HISTORY rows survive.
+        assert!(store.find_session_log("s0").is_none());
+        assert!(store.find_session_log(&format!("s{}", MAX_SESSION_HISTORY + 49)).is_some());
+        // Finalize stamps ended_at once.
+        store.finalize_session_logs(&[format!("s{}", MAX_SESSION_HISTORY + 49)], 999.0);
+        assert_eq!(
+            store.find_session_log(&format!("s{}", MAX_SESSION_HISTORY + 49)).unwrap().ended_at,
+            Some(999.0)
+        );
+    }
+
+    #[test]
+    fn sessions_ledger_insert_get_end() {
+        let store = RelayStore::in_memory().unwrap();
+        store.insert_session("sess", "dev", "tok", "MOQ", 10.0);
+        let row = store.get_session("sess").unwrap();
+        assert_eq!(row.device_id, "dev");
+        assert_eq!(row.transport, "MOQ");
+        assert_eq!(row.started_at, 10.0);
+        assert!(row.ended_at.is_none());
+        store.end_session("sess", 20.0);
+        assert_eq!(store.get_session("sess").unwrap().ended_at, Some(20.0));
+        // Re-insert clears ended_at (session revived).
+        store.insert_session("sess", "dev", "tok2", "MOQ", 10.0);
+        assert!(store.get_session("sess").unwrap().ended_at.is_none());
+    }
+
+    #[test]
+    fn migrate_from_json_imports_then_renames_to_bak() {
+        let dir = std::env::temp_dir().join(format!("lumina-relay-mig-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("relay.db");
+        let json_path = dir.join("devices.json");
+
+        // A legacy registry exactly as the old code serialized it (camelCase serde
+        // renames + an entry whose `id` field is empty and must be backfilled).
+        let legacy = serde_json::json!({
+            "111111111": {
+                "id": "111111111", "name": "host-a", "platform": "macos",
+                "public_key": "pk", "password_hash": "h", "token": "tok-a",
+                "agreedTransport": "WEBRTC", "hostCertB64": "CERT", "lastSeen": 7.0,
+                "pinned": true, "totp_secret": "SECRET"
+            },
+            "222222222": {
+                "id": "", "name": "host-b", "platform": "linux",
+                "password_hash": "h2", "token": "tok-b", "lastSeen": 8.0, "pinned": false
+            }
+        });
+        std::fs::write(&json_path, legacy.to_string()).unwrap();
+
+        let store = RelayStore::open(&db_path).unwrap();
+        store.migrate_from_json(&json_path).unwrap();
+
+        // Both rows imported; the empty `id` was backfilled from the map key.
+        let a = store.get_device("111111111").unwrap();
+        assert_eq!(a.name, "host-a");
+        assert!(a.pinned);
+        assert_eq!(a.totp_secret.as_deref(), Some("SECRET"));
+        let b = store.get_device("222222222").unwrap();
+        assert_eq!(b.name, "host-b");
+
+        // The legacy file was renamed aside (.bak), original path gone.
+        assert!(!json_path.exists());
+        assert!(dir.join("devices.bak").exists());
+
+        // Re-running migration is a no-op (no legacy file present).
+        store.migrate_from_json(&json_path).unwrap();
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

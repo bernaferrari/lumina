@@ -1,11 +1,7 @@
 //! Password hashing and ID generation.
 
-use std::collections::HashMap;
-
 use base64::Engine;
 use rand::RngExt;
-
-use crate::state::DeviceRecord;
 
 pub(crate) fn hash_password(plain: &str) -> String {
     let salt: [u8; 16] = rand::rng().random();
@@ -48,13 +44,16 @@ pub(crate) fn verify_password(plain: &str, stored: &str) -> bool {
     plain == stored
 }
 
-pub(crate) fn generate_device_id(devices: &HashMap<String, DeviceRecord>) -> String {
+/// Generate a fresh 9-digit device id that does not already exist. Uniqueness
+/// is decided by the caller-supplied `exists` predicate, typically backed by
+/// the registry store so ids are unique across persistence, not just in memory.
+pub(crate) fn generate_device_id(exists: impl Fn(&str) -> bool) -> String {
     let mut rng = rand::rng();
     loop {
         let id: String = (0..9)
             .map(|_| char::from(b'0' + rng.random_range(0..10)))
             .collect();
-        if !devices.contains_key(&id) {
+        if !exists(&id) {
             return id;
         }
     }
@@ -68,13 +67,13 @@ pub(crate) fn generate_password() -> String {
         .collect()
 }
 
-pub(crate) fn generate_support_code(existing: &HashMap<String, (String, String, f64)>) -> String {
+pub(crate) fn generate_support_code(exists: impl Fn(&str) -> bool) -> String {
     let mut rng = rand::rng();
     loop {
         let code: String = (0..6)
             .map(|_| char::from(b'0' + rng.random_range(0..10)))
             .collect();
-        if !existing.contains_key(&code) {
+        if !exists(&code) {
             return code;
         }
     }

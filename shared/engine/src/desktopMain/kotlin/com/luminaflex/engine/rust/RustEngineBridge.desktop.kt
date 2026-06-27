@@ -163,6 +163,12 @@ actual class RustEngineBridge actual constructor() {
 
     actual fun tcpTunnelList(): List<String> = UniffiBridgeCore.tcpTunnelList()
 
+    actual fun secretSeal(key: ByteArray, plaintext: ByteArray): ByteArray =
+        UniffiBridgeCore.secretSeal(key, plaintext)
+
+    actual fun secretOpen(key: ByteArray, ciphertext: ByteArray): ByteArray =
+        UniffiBridgeCore.secretOpen(key, ciphertext)
+
     actual fun setIncomingDirectory(path: String) {
         UniffiBridgeCore.setIncomingDirectory(path)
     }

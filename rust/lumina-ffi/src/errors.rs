@@ -8,6 +8,9 @@ pub enum LuminaFfiError {
     /// E2EE handshake failed: the peer could not be authenticated (wrong
     /// credential / unauthorized viewer) or the handshake was malformed.
     AuthFailed,
+    /// At-rest credential AEAD failed: bad key length, malformed ciphertext,
+    /// or authentication-tag mismatch (tampering / wrong key).
+    Crypto,
 }
 
 impl std::fmt::Display for LuminaFfiError {
@@ -19,6 +22,7 @@ impl std::fmt::Display for LuminaFfiError {
             Self::Transport => write!(f, "transport error"),
             Self::FileTransfer => write!(f, "file transfer failed"),
             Self::AuthFailed => write!(f, "end-to-end authentication failed"),
+            Self::Crypto => write!(f, "credential cryptography failed"),
         }
     }
 }
