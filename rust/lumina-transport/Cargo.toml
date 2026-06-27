@@ -8,6 +8,7 @@ license.workspace = true
 [features]
 default = ["webrtc"]
 webrtc = ["dep:webrtc", "dep:bytes"]
+str0m-webrtc = ["dep:str0m"]
 
 [dependencies]
 bytes = { version = "1.12", optional = true }
@@ -26,3 +27,4 @@ rustls = { workspace = true }
 rcgen = { workspace = true }
 rustls-pemfile = { workspace = true }
 webrtc = { version = "0.17.1", optional = true }
+str0m = { version = "0.20", default-features = false, features = ["rust-crypto"], optional = true }
