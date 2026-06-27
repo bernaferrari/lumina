@@ -931,6 +931,7 @@ class SessionViewModel(
                 width = frame.width,
                 height = frame.height,
                 rgba = frame.data,
+                stride = frame.stride,
             )
         }.getOrNull()
         reduce { state.copy(screenshotBusy = false) }

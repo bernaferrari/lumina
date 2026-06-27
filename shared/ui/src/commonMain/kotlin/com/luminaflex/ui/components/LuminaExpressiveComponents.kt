@@ -28,6 +28,11 @@ import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -114,6 +119,15 @@ fun LuminaSessionFloatingToolbar(
     onToggleTouchBar: (() -> Unit)? = null,
     fileTransferLabel: String = "Send file",
     clipboardLabel: String = "Paste",
+    onChat: () -> Unit = {},
+    chatVisible: Boolean = false,
+    onScreenshot: () -> Unit = {},
+    onToggleAnnotation: () -> Unit = {},
+    annotationMode: Boolean = false,
+    onSwitchSides: () -> Unit = {},
+    onToggleReverseScroll: () -> Unit = {},
+    reverseScroll: Boolean = false,
+    onTunnels: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var overflowOpen by remember { mutableStateOf(false) }
@@ -216,6 +230,24 @@ fun LuminaSessionFloatingToolbar(
                 ),
             )
         }
+        add(SessionOverflowAction("Switch sides", Icons.Rounded.SwapHoriz, onClick = onSwitchSides))
+        add(SessionOverflowAction("Tunnels", Icons.Rounded.VpnKey, onClick = onTunnels))
+        add(
+            SessionOverflowAction(
+                label = if (reverseScroll) "Natural scroll on" else "Natural scroll",
+                icon = Icons.Rounded.SwapVert,
+                selected = reverseScroll,
+                onClick = onToggleReverseScroll,
+            ),
+        )
+        add(
+            SessionOverflowAction(
+                label = if (annotationMode) "Stop drawing" else "Whiteboard",
+                icon = Icons.Rounded.Edit,
+                selected = annotationMode,
+                onClick = onToggleAnnotation,
+            ),
+        )
     }
 
     HorizontalFloatingToolbar(
@@ -257,6 +289,13 @@ fun LuminaSessionFloatingToolbar(
                         onClick = onToggleTouchBar,
                     )
                 }
+                LuminaToolbarAction(
+                    label = if (chatVisible) "Close chat" else "Chat",
+                    icon = Icons.AutoMirrored.Rounded.Chat,
+                    selected = chatVisible,
+                    onClick = onChat,
+                )
+                LuminaToolbarAction("Capture", Icons.Rounded.PhotoCamera, false, onScreenshot)
 
                 Box {
                     LuminaToolbarAction(
