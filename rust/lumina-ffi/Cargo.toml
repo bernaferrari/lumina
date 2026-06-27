@@ -10,10 +10,12 @@ crate-type = ["cdylib", "staticlib", "lib"]
 name = "lumina_ffi"
 
 [features]
-default = ["software-decode", "webrtc"]
+default = ["software-decode", "webrtc", "vnc-sftp", "audio-encode"]
 software-decode = ["dep:lumina-decode", "lumina-decode/dav1d", "lumina-decode/vpx", "lumina-decode/videotoolbox"]
 mobile-vpx-decode = ["dep:lumina-decode", "lumina-decode/vpx"]
 mobile-openssl = ["lumina-vnc/vendored-openssl"]
+vnc-sftp = ["lumina-vnc/sftp"]
+audio-encode = ["lumina-encode/audio"]
 webrtc = ["lumina-transport/webrtc"]
 
 [dependencies]
@@ -23,7 +25,7 @@ lumina-transport = { path = "../lumina-transport" }
 lumina-moq = { path = "../lumina-moq" }
 lumina-crypto = { path = "../lumina-crypto" }
 lumina-discovery = { path = "../lumina-discovery" }
-lumina-vnc = { path = "../lumina-vnc" }
+lumina-vnc = { path = "../lumina-vnc", default-features = false }
 lumina-rdp = { path = "../lumina-rdp" }
 lumina-encode = { path = "../lumina-encode", default-features = false }
 uniffi = { workspace = true }
