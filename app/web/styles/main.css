@@ -680,6 +680,67 @@ textarea {
   width: 100%;
 }
 
+.btn-screen-share {
+  margin-top: 8px;
+  width: 100%;
+  font-size: 1rem;
+}
+
+/* Web host — screen sharing from the browser */
+.host-card {
+  width: min(520px, 100%);
+  padding: 32px;
+  border-radius: calc(var(--radius) + 4px);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  text-align: center;
+  animation: fade-in 0.3s ease;
+}
+
+.host-card h2 {
+  margin: 0 0 16px;
+  font-size: 1.5rem;
+  letter-spacing: -0.02em;
+}
+
+.host-device-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+.host-label {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.host-device-id {
+  font-family: monospace;
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: var(--accent);
+  user-select: all;
+}
+
+.host-status {
+  color: var(--muted);
+  margin: 8px 0 20px;
+  font-size: 0.9rem;
+}
+
+.host-status[data-tone="error"] {
+  color: var(--danger, #e5484d);
+}
+
+.host-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+}
+
 .share-qr {
   display: flex;
   justify-content: center;
