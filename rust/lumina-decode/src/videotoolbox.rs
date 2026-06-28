@@ -274,6 +274,8 @@ fn codec_id_for(codec: VideoCodec) -> i32 {
     match codec {
         VideoCodec::Av1 => 1,
         VideoCodec::Vp9 => 2,
+        VideoCodec::H264 => 3,
+        VideoCodec::H265 => 4,
         _ => 0,
     }
 }

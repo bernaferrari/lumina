@@ -125,11 +125,8 @@ impl VideoDecoder {
             VideoCodec::Av1 => Self::try_av1_backend()?,
             VideoCodec::Vp9 => Self::try_vp9_backend()?,
             VideoCodec::Vp8 => Self::try_vp8_backend()?,
-            other => {
-                return Err(LuminaError::Codec(format!(
-                    "unsupported Lumina video codec: {other:?}"
-                )));
-            }
+            VideoCodec::H264 => Self::try_h264_backend()?,
+            VideoCodec::H265 => Self::try_h265_backend()?,
         };
 
         Ok(Self {
@@ -296,15 +293,77 @@ impl VideoDecoder {
         ))
     }
 
+    /// H.264 decode: VideoToolbox on macOS (same `VTDecompressionSession` as AV1/VP9, just a
+    /// different codec type). On Android, MediaCodec decodes H.264 natively — but that path
+    /// runs in the Kotlin platform layer, so the Rust crate exposes only a stub here. With no
+    /// hardware decoder and no ffmpeg/pure-Rust H.264 decoder wired, surface an explicit error
+    /// so the host re-negotiates a VP9/AV1 session.
+    fn try_h264_backend() -> Result<Option<DecoderBackend>> {
+        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        if VideoToolboxDecoder::available(VideoCodec::H264) {
+            if let Ok(decoder) = VideoToolboxDecoder::new(VideoCodec::H264, 0, 0) {
+                return Ok(Some(DecoderBackend::VideoToolbox(decoder)));
+            }
+            tracing::warn!("VideoToolbox H264 init failed; no H264 software fallback");
+        }
+
+        #[cfg(target_os = "android")]
+        {
+            return Self::try_mediacodec_backend(VideoCodec::H264);
+        }
+
+        Self::no_software_decoder(VideoCodec::H264)
+    }
+
+    /// H.265/HEVC decode: same routing as H.264 — VideoToolbox on macOS, MediaCodec stub on
+    /// Android, and no software fallback otherwise (negotiate VP9/AV1).
+    fn try_h265_backend() -> Result<Option<DecoderBackend>> {
+        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+        if VideoToolboxDecoder::available(VideoCodec::H265) {
+            if let Ok(decoder) = VideoToolboxDecoder::new(VideoCodec::H265, 0, 0) {
+                return Ok(Some(DecoderBackend::VideoToolbox(decoder)));
+            }
+            tracing::warn!("VideoToolbox H265 init failed; no H265 software fallback");
+        }
+
+        #[cfg(target_os = "android")]
+        {
+            return Self::try_mediacodec_backend(VideoCodec::H265);
+        }
+
+        Self::no_software_decoder(VideoCodec::H265)
+    }
+
+    /// No pure-software H.264/H.265 path exists in this crate (no ffmpeg; a pure-Rust decoder
+    /// such as `openh264` is not wired). Returning `Err` lets the caller's capability
+    /// negotiation fall back to VP9/AV1 for the session instead of silently producing nothing.
+    fn no_software_decoder(codec: VideoCodec) -> Result<Option<DecoderBackend>> {
+        Err(LuminaError::Codec(format!(
+            "no hardware {codec:?} decoder on this platform and no software fallback; \
+             negotiate VP9/AV1 instead"
+        )))
+    }
+
+    /// MediaCodec decodes H.264/H.265 natively on Android, but through the Kotlin platform
+    /// layer — the Rust decode crate has no JNI bridge yet. This stub returns an explicit
+    /// error so negotiation falls back to a VP9/AV1 session.
+    #[cfg(target_os = "android")]
+    fn try_mediacodec_backend(codec: VideoCodec) -> Result<Option<DecoderBackend>> {
+        Err(LuminaError::Codec(format!(
+            "MediaCodec {codec:?} decode runs in the platform layer; \
+             Rust bridge not wired — negotiate VP9/AV1 instead"
+        )))
+    }
+
     #[allow(dead_code)] // invoked only under the `videotoolbox` feature (HW decode fallback)
     fn software_backend_for(codec: VideoCodec) -> Result<Option<DecoderBackend>> {
         match codec {
             VideoCodec::Av1 => Self::try_av1_software_backend(),
             VideoCodec::Vp9 => Self::try_vp9_software_backend(),
             VideoCodec::Vp8 => Self::try_vp8_backend(),
-            other => Err(LuminaError::Codec(format!(
-                "unsupported Lumina video codec: {other:?}"
-            ))),
+            // No pure-Rust/software H.264 or H.265 decoder is wired; surface the gap so the
+            // VideoToolbox keyframe-failure fallback re-negotiates instead of looping.
+            VideoCodec::H264 | VideoCodec::H265 => Self::no_software_decoder(codec),
         }
     }
 
@@ -489,9 +548,33 @@ mod tests {
     }
 
     #[test]
-    fn rejects_h264() {
-        let decoder = VideoDecoder::try_new(VideoCodec::H264);
-        assert!(decoder.is_err());
+    fn h264_hw_decoder_or_negotiation_fallback() {
+        match VideoDecoder::try_new(VideoCodec::H264) {
+            Ok(decoder) => {
+                assert_eq!(decoder.codec(), VideoCodec::H264);
+                #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+                if crate::videotoolbox::VideoToolboxDecoder::available(VideoCodec::H264) {
+                    assert!(decoder.uses_hardware_decode());
+                }
+            }
+            // No HW H.264 on this platform and no software fallback: negotiation falls back to VP9/AV1.
+            Err(_) => {}
+        }
+    }
+
+    #[test]
+    fn h265_hw_decoder_or_negotiation_fallback() {
+        match VideoDecoder::try_new(VideoCodec::H265) {
+            Ok(decoder) => {
+                assert_eq!(decoder.codec(), VideoCodec::H265);
+                #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+                if crate::videotoolbox::VideoToolboxDecoder::available(VideoCodec::H265) {
+                    assert!(decoder.uses_hardware_decode());
+                }
+            }
+            // No HW H.265 on this platform and no software fallback: negotiation falls back to VP9/AV1.
+            Err(_) => {}
+        }
     }
 
     #[cfg(all(feature = "videotoolbox", target_os = "macos"))]

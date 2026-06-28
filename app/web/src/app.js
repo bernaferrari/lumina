@@ -419,7 +419,7 @@ async function decodePacket(packet) {
 async function ensureCodecs() {
   const codecs = await probeDecoderSupport();
   if (codecs.length === 0) {
-    setStatus("This browser lacks WebCodecs (AV1/VP9/VP8)", "error");
+    setStatus("This browser lacks WebCodecs video decode (H264/H265/AV1/VP9/VP8)", "error");
     return false;
   }
   return true;
@@ -619,7 +619,7 @@ async function connect(wsUrl, hostLabel) {
 
   const gatewayCodecs = await probeDecoderSupport();
   if (gatewayCodecs.length === 0) {
-    setStatus("This browser lacks WebCodecs (AV1/VP9/VP8)", "error");
+    setStatus("This browser lacks WebCodecs video decode (H264/H265/AV1/VP9/VP8)", "error");
     return;
   }
 

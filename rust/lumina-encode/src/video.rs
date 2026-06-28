@@ -357,21 +357,24 @@ fn even_dimension(value: u32) -> u32 {
 /// platform API.
 ///
 /// **Hardware is preferred** whenever its feature is compiled in for the host
-/// platform; rav1e / vpx are software fallbacks only. (`open` still falls back
-/// to software if a hardware session cannot be created at runtime — e.g. no
-/// suitable GPU — so the preference is a *first try*, not a hard requirement.)
+/// platform; rav1e is the software fallback for AV1 only. H.264/HEVC have no
+/// acceptable software encoder for interactive remote desktop, so when no HW
+/// backend is compiled in `open` returns an error rather than silently emitting
+/// AV1 frames under the wrong label. (`open` still falls back to software if a
+/// hardware session cannot be created at runtime — e.g. no suitable GPU — so
+/// the preference is a *first try*, not a hard requirement.)
 ///
 /// Variants are intentionally *not* `cfg`-gated: the enum is a pure choice and
 /// `select_backend` is what restricts which one a given build can ever return.
 /// This keeps `open`'s match exhaustive on every platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackendChoice {
-    /// rav1e software AV1 — the always-available fallback.
+    /// rav1e software AV1 — the always-available AV1 fallback.
     Av1Rav1e,
     /// libvpx software VP8/VP9.
     Vpx,
-    /// macOS VideoToolbox AV1 hardware (feature `videotoolbox`, macOS 14+).
-    VideoToolboxAv1,
+    /// macOS VideoToolbox hardware (AV1/H264/H265; feature `videotoolbox`).
+    VideoToolbox,
     /// Windows Media Foundation H.264 hardware (feature `windows-mf`).
     MediaFoundationH264,
 }
@@ -381,20 +384,37 @@ pub enum BackendChoice {
 ///
 /// This is the single source of truth for "which encoder wins"; `open` consults
 /// it and then performs the actual instantiation (with runtime HW fallback).
-/// Android MediaCodec would slot in identically behind a `mediacodec` feature +
-/// `target_os = "android"` arm once that backend lands.
+/// Preference follows [`lumina_core::capabilities::codec_rank`]:
+/// H265 > H264 > AV1 > VP9 > VP8 — H.264/HEVC win because hardware encode
+/// support is near-universal across VideoToolbox, Media Foundation, and
+/// MediaCodec, while AV1 hardware is still uneven.
+///
+/// When a codec has no HW backend compiled in for the host platform,
+/// `Av1Rav1e` is returned as a sentinel: `open` then errors for any non-AV1
+/// codec rather than mislabelling AV1 output. Android MediaCodec would slot in
+/// identically behind a `mediacodec` feature + `target_os = "android"` arm once
+/// that backend lands.
 #[allow(unreachable_code)]
 pub fn select_backend(codec: VideoCodec) -> BackendChoice {
     match codec {
+        // H265: VideoToolbox HEVC (macOS). No Windows software path; open()
+        // errors off-macOS since HEVC SW encode is far too slow for interactive.
+        VideoCodec::H265 => {
+            #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+            return BackendChoice::VideoToolbox;
+            BackendChoice::Av1Rav1e
+        }
+        // H264: VideoToolbox (macOS) → Media Foundation (Windows) → none.
         VideoCodec::H264 => {
+            #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+            return BackendChoice::VideoToolbox;
             #[cfg(all(feature = "windows-mf", target_os = "windows"))]
             return BackendChoice::MediaFoundationH264;
-            // No H.264 backend compiled in; open() reports the error.
             BackendChoice::Av1Rav1e
         }
         VideoCodec::Av1 => {
             #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
-            return BackendChoice::VideoToolboxAv1;
+            return BackendChoice::VideoToolbox;
             BackendChoice::Av1Rav1e
         }
         VideoCodec::Vp8 | VideoCodec::Vp9 => {
@@ -402,7 +422,6 @@ pub fn select_backend(codec: VideoCodec) -> BackendChoice {
             return BackendChoice::Vpx;
             BackendChoice::Av1Rav1e
         }
-        VideoCodec::H265 => BackendChoice::Av1Rav1e,
     }
 }
 
@@ -410,7 +429,7 @@ pub fn select_backend(codec: VideoCodec) -> BackendChoice {
 pub enum VideoEncoderBackend {
     Av1Software(Box<VideoEncoder>),
     #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
-    Av1VideoToolbox(Box<crate::videotoolbox::VideoToolboxEncoder>),
+    VideoToolbox(Box<crate::videotoolbox::VideoToolboxEncoder>),
     #[cfg(feature = "vpx")]
     Vpx(crate::vpx::VpxEncoder),
     #[cfg(all(feature = "windows-mf", target_os = "windows"))]
@@ -450,33 +469,39 @@ impl VideoEncoderBackend {
                     ))
                 }
             }
-            BackendChoice::VideoToolboxAv1 => {
-                // Hardware AV1 preferred; fall back to software rav1e if the
-                // VideoToolbox session cannot be created at runtime.
+            BackendChoice::VideoToolbox => {
+                // VideoToolbox handles AV1/H264/H265 from `config.codec`.
+                // For AV1, `VideoToolboxEncoder::new` always succeeds (it keeps
+                // a rav1e fallback when the HW session cannot be created); for
+                // H264/H265 it returns Err with no software fallback.
                 #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
                 {
                     match crate::videotoolbox::VideoToolboxEncoder::new(config.clone()) {
                         Ok(hw) => {
-                            tracing::info!(
-                                "host encoder: VideoToolbox AV1 hardware (rav1e fallback on VT miss)"
-                            );
-                            return Ok(Self::Av1VideoToolbox(Box::new(hw)));
+                            tracing::info!("host encoder: VideoToolbox {:?} hardware", config.codec);
+                            Ok(Self::VideoToolbox(Box::new(hw)))
                         }
-                        Err(error) => tracing::warn!(
-                            "VideoToolbox AV1 unavailable, using software rav1e: {error}"
-                        ),
+                        Err(error) => {
+                            tracing::warn!("VideoToolbox {:?} unavailable: {error}", config.codec);
+                            Err(error)
+                        }
                     }
                 }
-                tracing::info!("host encoder: rav1e AV1 (motion-adaptive)");
-                Ok(Self::Av1Software(Box::new(VideoEncoder::new(config))))
+                #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+                {
+                    Err(LuminaError::Codec(format!(
+                        "{:?} VideoToolbox encoder is only available on macOS",
+                        config.codec
+                    )))
+                }
             }
             BackendChoice::Av1Rav1e => {
-                // Codec with no hardware backend negotiated (H265, or H264
-                // off-Windows): rav1e AV1 is the last-resort software path.
-                // H265 is not implemented at all.
-                if matches!(config.codec, VideoCodec::H265) {
+                // rav1e is AV1-only. Any other codec reaching here has no HW
+                // backend compiled in for the host platform and no SW fallback.
+                if config.codec != VideoCodec::Av1 {
                     return Err(LuminaError::Codec(format!(
-                        "{:?} host encoding is not implemented",
+                        "{:?} host encoding has no software fallback; \
+                         no hardware encoder compiled in for this platform",
                         config.codec
                     )));
                 }
@@ -495,7 +520,7 @@ impl VideoEncoderBackend {
         match self {
             Self::Av1Software(encoder) => encoder.encode(frame, force_keyframe, motion),
             #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
-            Self::Av1VideoToolbox(encoder) => encoder.encode(frame, force_keyframe, motion),
+            Self::VideoToolbox(encoder) => encoder.encode(frame, force_keyframe, motion),
             #[cfg(feature = "vpx")]
             Self::Vpx(encoder) => encoder.encode(frame, force_keyframe, motion),
             #[cfg(all(feature = "windows-mf", target_os = "windows"))]
@@ -507,7 +532,7 @@ impl VideoEncoderBackend {
         match self {
             Self::Av1Software(encoder) => encoder.drain_packets(),
             #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
-            Self::Av1VideoToolbox(encoder) => encoder.drain_packets(),
+            Self::VideoToolbox(encoder) => encoder.drain_packets(),
             #[cfg(feature = "vpx")]
             Self::Vpx(encoder) => encoder.drain_packets(),
             #[cfg(all(feature = "windows-mf", target_os = "windows"))]
@@ -548,7 +573,51 @@ mod tests {
     #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
     #[test]
     fn av1_prefers_videotoolbox_hardware() {
-        assert_eq!(select_backend(VideoCodec::Av1), BackendChoice::VideoToolboxAv1);
+        assert_eq!(select_backend(VideoCodec::Av1), BackendChoice::VideoToolbox);
+    }
+
+    /// With `videotoolbox` on macOS, H.264 must PREFER the VideoToolbox HW path
+    /// (kCMVideoCodecType_H264), not the rav1e sentinel.
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    #[test]
+    fn h264_prefers_videotoolbox_hardware() {
+        assert_eq!(select_backend(VideoCodec::H264), BackendChoice::VideoToolbox);
+    }
+
+    /// With `videotoolbox` on macOS, H.265 must PREFER the VideoToolbox HEVC
+    /// path (kCMVideoCodecType_HEVC), not the rav1e sentinel.
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    #[test]
+    fn h265_prefers_videotoolbox_hardware() {
+        assert_eq!(select_backend(VideoCodec::H265), BackendChoice::VideoToolbox);
+    }
+
+    /// Without any H.264 HW backend, select_backend must return the rav1e
+    /// sentinel; `VideoEncoderBackend::open` then turns that into a hard error
+    /// for H.264 (no software fallback) rather than emitting AV1.
+    #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+    #[cfg(not(all(feature = "windows-mf", target_os = "windows")))]
+    #[test]
+    fn h264_without_hardware_selects_sentinel_and_open_errors() {
+        assert_eq!(select_backend(VideoCodec::H264), BackendChoice::Av1Rav1e);
+        assert!(VideoEncoderBackend::open(VideoEncoderConfig {
+            codec: VideoCodec::H264,
+            ..Default::default()
+        })
+        .is_err());
+    }
+
+    /// H.265 off-macOS has no HW backend: select returns the sentinel and open
+    /// errors (HEVC software encode is far too slow for interactive use).
+    #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+    #[test]
+    fn h265_without_hardware_selects_sentinel_and_open_errors() {
+        assert_eq!(select_backend(VideoCodec::H265), BackendChoice::Av1Rav1e);
+        assert!(VideoEncoderBackend::open(VideoEncoderConfig {
+            codec: VideoCodec::H265,
+            ..Default::default()
+        })
+        .is_err());
     }
 
     /// With `windows-mf` on Windows, H.264 must PREFER the hardware path.

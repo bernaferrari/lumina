@@ -48,6 +48,7 @@ enum HostCodec {
     Vp9,
     Vp8,
     H264,
+    H265,
 }
 
 impl From<HostCodec> for VideoCodec {
@@ -57,6 +58,7 @@ impl From<HostCodec> for VideoCodec {
             HostCodec::Vp9 => VideoCodec::Vp9,
             HostCodec::Vp8 => VideoCodec::Vp8,
             HostCodec::H264 => VideoCodec::H264,
+            HostCodec::H265 => VideoCodec::H265,
         }
     }
 }
@@ -117,8 +119,10 @@ struct Args {
     /// rav1e speed 0 (best quality) – 10 (fastest). Default 10 for interactive remote desktop.
     #[arg(long, default_value = "10")]
     speed_preset: u8,
-
-    /// Video codec: AV1 (default, motion-adaptive rav1e), VP9, VP8, or H264 (Windows MF).
+    /// Video codec: AV1 (default, motion-adaptive rav1e), VP9, VP8, H264, or H265.
+    /// H264/H265 use platform hardware encode (VideoToolbox on macOS, Media
+    /// Foundation on Windows) and fall back to an error when no HW encoder is
+    /// available — neither has an interactive software fallback.
     #[arg(long, value_enum, default_value_t = HostCodec::Av1)]
     codec: HostCodec,
 

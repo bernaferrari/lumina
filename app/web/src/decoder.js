@@ -1,10 +1,40 @@
-/** Adaptive WebCodecs decoder — AV1 → VP9 → VP8 (Chrome Remote Desktop family). */
+/** Adaptive WebCodecs decoder — H265 → H264 → AV1 → VP9 → VP8 fallback chain.
+ *  Mirrors the Rust negotiation rank (H265 > H264 > AV1 > VP9 > VP8): H.265 first where the
+ *  browser exposes it, then universally-HW H.264, then the AV1/VP9/VP8 family. */
+
+import { VIDEO_CODEC_STRINGS } from "./protocol.js";
 
 const CODEC_CANDIDATES = [
-  { codec: "av01.0.05M.08", label: "AV1" },
-  { codec: "vp09.00.10.08", label: "VP9" },
-  { codec: "vp8", label: "VP8" },
+  { label: "H265", codecs: VIDEO_CODEC_STRINGS.H265 },
+  { label: "H264", codecs: VIDEO_CODEC_STRINGS.H264 },
+  { label: "AV1", codecs: VIDEO_CODEC_STRINGS.AV1 },
+  { label: "VP9", codecs: VIDEO_CODEC_STRINGS.VP9 },
+  { label: "VP8", codecs: VIDEO_CODEC_STRINGS.VP8 },
 ];
+
+/**
+ * Probes each codec string for a candidate (in priority order) and returns the first
+ * configuration the browser reports as supported via `VideoDecoder.isConfigSupported()`,
+ * or `null` if none is. H.265/H.264 may accept one FourCC form but not another, so we try them all.
+ */
+async function pickSupportedCodec(codecs, width, height) {
+  for (const codec of codecs) {
+    const config = {
+      codec,
+      codedWidth: width,
+      codedHeight: height,
+      optimizeForLatency: true,
+      hardwareAcceleration: "prefer-hardware",
+    };
+    try {
+      const result = await VideoDecoder.isConfigSupported(config);
+      if (result.supported) return { config };
+    } catch {
+      /* unsupported — try the next string */
+    }
+  }
+  return null;
+}
 
 export class Av1Decoder {
   constructor(onFrame) {
@@ -32,21 +62,8 @@ export class Av1Decoder {
     this.close();
 
     for (const candidate of CODEC_CANDIDATES) {
-      const config = {
-        codec: candidate.codec,
-        codedWidth: width,
-        codedHeight: height,
-        optimizeForLatency: true,
-        hardwareAcceleration: "prefer-hardware",
-      };
-      let supported = false;
-      try {
-        const result = await VideoDecoder.isConfigSupported(config);
-        supported = result.supported;
-      } catch {
-        supported = false;
-      }
-      if (!supported) continue;
+      const chosen = await pickSupportedCodec(candidate.codecs, width, height);
+      if (!chosen) continue;
 
       this.decoder = new VideoDecoder({
         output: (frame) => {
@@ -57,7 +74,7 @@ export class Av1Decoder {
           console.error(`${candidate.label} decode error`, error);
         },
       });
-      this.decoder.configure(config);
+      this.decoder.configure(chosen.config);
       this.activeCodec = candidate.label;
       this.configured = true;
       this.configuredWidth = width;
@@ -118,18 +135,8 @@ export async function probeDecoderSupport() {
   if (typeof VideoDecoder === "undefined") return [];
   const supported = [];
   for (const candidate of CODEC_CANDIDATES) {
-    try {
-      const result = await VideoDecoder.isConfigSupported({
-        codec: candidate.codec,
-        codedWidth: 1920,
-        codedHeight: 1080,
-        optimizeForLatency: true,
-        hardwareAcceleration: "prefer-hardware",
-      });
-      if (result.supported) supported.push(candidate.label);
-    } catch {
-      /* unsupported */
-    }
+    const chosen = await pickSupportedCodec(candidate.codecs, 1920, 1080);
+    if (chosen) supported.push(candidate.label);
   }
   return supported;
 }

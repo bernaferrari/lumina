@@ -26,6 +26,23 @@ export function parseVideoPacket(buffer) {
   };
 }
 
+/**
+ * Canonical WebCodecs codec strings for each negotiated video codec.
+ *
+ * H.264 ('avc1.*') is universally HW-decoded in browsers; H.265/HEVC ('hvc1.*' / 'hev1.*')
+ * varies (Safari 17+, Chrome on some platforms). Each codec lists probe strings in priority
+ * order — the decoder tests `VideoDecoder.isConfigSupported()` and takes the first accepted.
+ * The map is intentionally separate from the decoder so the protocol layer owns the codec
+ * identity and the decoder only owns the fallback *order*.
+ */
+export const VIDEO_CODEC_STRINGS = {
+  H265: ["hvc1.1.6.L93.B0", "hev1.1.6.L93.B0"], // HEVC main profile
+  H264: ["avc1.42E01E", "avc1.640028"], // H.264 baseline (low-latency) / high
+  AV1: ["av01.0.05M.08"],
+  VP9: ["vp09.00.10.08"],
+  VP8: ["vp8"],
+};
+
 export function mouseMove(x, y) {
   return JSON.stringify({ type: "mouse_move", x, y });
 }

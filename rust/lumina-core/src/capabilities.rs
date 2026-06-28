@@ -150,11 +150,29 @@ fn pick_transport(host: TransportKind, client: TransportKind) -> Option<Transpor
 }
 
 /// Intersection of two singleton video codecs: the value when equal, else none.
-/// Once these become multi-codec sets, preference (codec rank) would tie-break
-/// within the mutually-supported subset; for the current single-codec model
-/// the only common codec is the one both sides advertise.
+/// Once these become multi-codec sets, [`codec_rank`] tie-breaks within the
+/// mutually-supported subset; for the current single-codec model the only
+/// common codec is the one both sides advertise.
 fn pick_video_codec(host: VideoCodec, client: VideoCodec) -> Option<VideoCodec> {
     (host == client).then_some(host)
+}
+/// Preference rank for video codecs during negotiation: H265 > H264 > AV1 >
+/// VP9 > VP8. Higher is better.
+///
+/// H.264/H.265 win because hardware encode/decode support is near-universal
+/// across VideoToolbox, Media Foundation, and MediaCodec; AV1 hardware is
+/// still uneven; VP8/VP9 are software-only on most hosts. This is the single
+/// source of truth for codec preference — used as a tie-break AMONG
+/// mutually-supported codecs only, never to invent a codec one side did not
+/// advertise.
+pub fn codec_rank(codec: VideoCodec) -> u8 {
+    match codec {
+        VideoCodec::H265 => 5,
+        VideoCodec::H264 => 4,
+        VideoCodec::Av1 => 3,
+        VideoCodec::Vp9 => 2,
+        VideoCodec::Vp8 => 1,
+    }
 }
 
 #[cfg(test)]
@@ -265,5 +283,28 @@ mod tests {
         assert_eq!(agreed.max_fps, 60); // min of the two
         assert!(!agreed.collaboration); // && -> false
         assert!(agreed.e2ee); // && -> true
+    }
+
+    #[test]
+    fn codec_rank_prefers_h265_then_h264_then_av1_then_vp9_then_vp8() {
+        // Higher rank = preferred. H.264/H.265 lead because HW support is
+        // near-universal; AV1 hardware is uneven; VP8/VP9 trail.
+        assert!(codec_rank(VideoCodec::H265) > codec_rank(VideoCodec::H264));
+        assert!(codec_rank(VideoCodec::H264) > codec_rank(VideoCodec::Av1));
+        assert!(codec_rank(VideoCodec::Av1) > codec_rank(VideoCodec::Vp9));
+        assert!(codec_rank(VideoCodec::Vp9) > codec_rank(VideoCodec::Vp8));
+
+        // Picking the max-ranked of a set reproduces the documented order.
+        let best = [
+            VideoCodec::Vp8,
+            VideoCodec::Av1,
+            VideoCodec::H264,
+            VideoCodec::Vp9,
+            VideoCodec::H265,
+        ]
+        .into_iter()
+        .max_by_key(|codec| codec_rank(*codec))
+        .unwrap();
+        assert_eq!(best, VideoCodec::H265);
     }
 }
