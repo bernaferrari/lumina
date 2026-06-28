@@ -19,6 +19,8 @@ import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.repository.ConfigRepository
 import org.koin.compose.koinInject
+import com.luminaflex.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 actual fun HostModeButton(modifier: Modifier) {
@@ -49,8 +51,8 @@ actual fun HostModeButton(modifier: Modifier) {
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
             ) {
-                Icon(Icons.Rounded.Stop, contentDescription = "Stop sharing")
-                Text("Stop sharing", modifier = Modifier.padding(start = 8.dp))
+                Icon(Icons.Rounded.Stop, contentDescription = stringResource(Res.string.host_stop_sharing))
+                Text(stringResource(Res.string.host_stop_sharing), modifier = Modifier.padding(start = 8.dp))
             }
         } else {
             Button(
@@ -58,8 +60,8 @@ actual fun HostModeButton(modifier: Modifier) {
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
             ) {
-                Icon(Icons.Rounded.ScreenShare, contentDescription = "Start sharing this screen")
-                Text("Start sharing", modifier = Modifier.padding(start = 8.dp))
+                Icon(Icons.Rounded.ScreenShare, contentDescription = stringResource(Res.string.host_start_sharing))
+                Text(stringResource(Res.string.host_start_sharing), modifier = Modifier.padding(start = 8.dp))
             }
         }
         Text(

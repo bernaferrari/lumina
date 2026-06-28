@@ -33,6 +33,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.ui.theme.LuminaExpressiveMotion
+import com.luminaflex.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /** Semantic tone for transient feedback surfaces. */
 enum class LuminaFeedbackTone {
@@ -148,12 +150,13 @@ fun LuminaConnectionStatusPill(
 }
 
 /** Friendly session status line for headers and overlays. */
+@Composable
 fun sessionStatusCopy(status: ConnectionStatus): String = when (status) {
-    ConnectionStatus.CONNECTED -> "Connected"
-    ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> "Connecting…"
-    ConnectionStatus.RECONNECTING -> "Reconnecting…"
-    ConnectionStatus.ERROR -> "Couldn't connect"
-    ConnectionStatus.DISCONNECTED -> "Not connected"
+    ConnectionStatus.CONNECTED -> stringResource(Res.string.status_connected)
+    ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> stringResource(Res.string.status_connecting)
+    ConnectionStatus.RECONNECTING -> stringResource(Res.string.status_reconnecting)
+    ConnectionStatus.ERROR -> stringResource(Res.string.status_error)
+    ConnectionStatus.DISCONNECTED -> stringResource(Res.string.status_not_connected)
 }
 
 /** Secondary hint under the status line — actionable, not technical. */

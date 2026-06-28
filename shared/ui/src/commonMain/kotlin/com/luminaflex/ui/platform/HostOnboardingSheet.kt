@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.ui.components.LuminaLoadingIndicator
 import com.luminaflex.ui.components.LuminaRelayUrlCard
+import com.luminaflex.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.OutlinedTextField
 import kotlinx.coroutines.launch
@@ -104,16 +106,16 @@ fun HostOnboardingSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(
-                text = "Step ${stepIndex + 1} of ${steps.size}",
+                text = stringResource(Res.string.onb_step_of, stepIndex + 1, steps.size),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             when (step) {
                 HostOnboardingStep.RelayUrlSetup -> {
-                    Text("Relay for remote access", style = MaterialTheme.typography.headlineSmall)
+                    Text(stringResource(Res.string.onb_relay_title), style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        text = "Add your relay URL so friends can reach you with a 9-digit ID when you're away from home Wi‑Fi.",
+                        text = stringResource(Res.string.onb_relay_body),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -128,9 +130,9 @@ fun HostOnboardingSheet(
                     }
                 }
                 HostOnboardingStep.PinSetup -> {
-                    Text("Protect this device", style = MaterialTheme.typography.headlineSmall)
+                    Text(stringResource(Res.string.onb_pin_title), style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        text = "Set a PIN so only you can open LuminaFlex on this computer while screen sharing is enabled.",
+                        text = stringResource(Res.string.onb_pin_body),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -139,12 +141,12 @@ fun HostOnboardingSheet(
                             onClick = onSetPinRequested,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(if (hasPinSet) "PIN set — continue" else "Set PIN")
+                            Text(if (hasPinSet) stringResource(Res.string.onb_pin_set_continue) else stringResource(Res.string.settings_set_pin))
                         }
                     }
                 }
                 HostOnboardingStep.Welcome -> {
-                    Text("Share this computer", style = MaterialTheme.typography.headlineSmall)
+                    Text(stringResource(Res.string.onb_welcome_title), style = MaterialTheme.typography.headlineSmall)
                     Text(
                         text = "In a minute you'll be ready for others to connect to ${hostOnboardingDeviceLabel()}. " +
                             "We'll set up remote access, a trust certificate, and optional PIN protection.",
@@ -184,7 +186,7 @@ fun HostOnboardingSheet(
                     onOpenSettings = onOpenRemoteControlSettings,
                 )
                 HostOnboardingStep.Ready -> {
-                    Text("You're all set", style = MaterialTheme.typography.headlineSmall)
+                    Text(stringResource(Res.string.onb_ready_title), style = MaterialTheme.typography.headlineSmall)
                     Text(
                         text = "Start sharing when you're ready. Viewers can find this device on your network" +
                             if (!relayUrl.isNullOrBlank() && !relayDeviceId.isNullOrBlank()) {
@@ -204,7 +206,7 @@ fun HostOnboardingSheet(
             ) {
                 if (stepIndex > 0) {
                     OutlinedButton(onClick = { stepIndex -= 1 }) {
-                        Text("Back")
+                        Text(stringResource(Res.string.back))
                     }
                 }
                 if (step != HostOnboardingStep.Ready) {
@@ -219,7 +221,7 @@ fun HostOnboardingSheet(
                         enabled = continueEnabled,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Continue")
+                        Text(stringResource(Res.string.continue_label))
                     }
                 } else {
                     Button(
@@ -230,7 +232,7 @@ fun HostOnboardingSheet(
                         enabled = !isRegisteringRelay,
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Start sharing")
+                        Text(stringResource(Res.string.onb_start_sharing))
                     }
                 }
             }
@@ -259,9 +261,9 @@ private fun RelayStepContent(
     supportCodeBusy: Boolean = false,
     onCreateSupportCode: (() -> Unit)? = null,
 ) {
-    Text("Connect from anywhere", style = MaterialTheme.typography.headlineSmall)
+    Text(stringResource(Res.string.settings_anywhere), style = MaterialTheme.typography.headlineSmall)
     Text(
-        text = "Share this 9-digit ID and password so others can reach you through the relay.",
+        text = stringResource(Res.string.onb_relay_share_body),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -272,7 +274,7 @@ private fun RelayStepContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 LuminaLoadingIndicator(size = 24.dp)
-                Text("Registering with relay…", style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(Res.string.onb_registering), style = MaterialTheme.typography.bodyMedium)
             }
         }
         !relayDeviceId.isNullOrBlank() -> {
@@ -307,7 +309,7 @@ private fun RelayStepContent(
                     if (supportCodeBusy) {
                         LuminaLoadingIndicator(size = 20.dp)
                     } else {
-                        Text("Create one-time help code")
+                        Text(stringResource(Res.string.onb_create_help_code))
                     }
                 }
             }
@@ -318,7 +320,7 @@ private fun RelayStepContent(
                         onCopied("Device ID copied")
                     },
                 ) {
-                    Text("Copy ID")
+                    Text(stringResource(Res.string.onb_copy_id))
                 }
                 if (!relayDevicePassword.isNullOrBlank()) {
                     FilledTonalButton(
@@ -327,7 +329,7 @@ private fun RelayStepContent(
                             onCopied("Password copied")
                         },
                     ) {
-                        Text("Copy password")
+                        Text(stringResource(Res.string.onb_copy_password))
                     }
                 }
             }
@@ -344,9 +346,9 @@ private fun RelayStepContent(
 
 @Composable
 private fun TrustStepContent(fingerprint: String?) {
-    Text("Trust certificate", style = MaterialTheme.typography.headlineSmall)
+    Text(stringResource(Res.string.onb_trust_title), style = MaterialTheme.typography.headlineSmall)
     Text(
-        text = "Viewers verify this fingerprint on first connect.",
+        text = stringResource(Res.string.onb_trust_body),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -390,7 +392,7 @@ private fun RemoteControlStepContent(
     hint: String,
     onOpenSettings: (() -> Unit)?,
 ) {
-    Text("Remote control", style = MaterialTheme.typography.headlineSmall)
+    Text(stringResource(Res.string.onb_remote_title), style = MaterialTheme.typography.headlineSmall)
     Text(
         text = hint,
         style = MaterialTheme.typography.bodySmall,
@@ -401,7 +403,7 @@ private fun RemoteControlStepContent(
             onClick = onOpenSettings,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text("Open Accessibility settings")
+            Text(stringResource(Res.string.onb_open_accessibility))
         }
     }
 }

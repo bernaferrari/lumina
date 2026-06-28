@@ -27,6 +27,8 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.luminaflex.ui.theme.LuminaExpressiveMotion
+import com.luminaflex.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun LuminaQuickStartGuide(
@@ -36,31 +38,31 @@ fun LuminaQuickStartGuide(
     LuminaExpressiveSurface(modifier = modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(
-                text = "Three steps to your desktop",
+                text = stringResource(Res.string.quick_title),
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "On the computer you want to reach, open Lumina and turn on Share this computer — then come back here.",
+                text = stringResource(Res.string.quick_intro),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             QuickStep(
                 number = 1,
-                title = "Share from the host",
-                body = "Open Lumina on that computer and complete the sharing setup (relay + trust).",
+                title = stringResource(Res.string.quick_step1_title),
+                body = stringResource(Res.string.quick_step1_body),
             )
             QuickStep(
                 number = 2,
-                title = "Find on this device",
-                body = "Tap Find my devices on your network, or enter the 9-digit code from the host.",
+                title = stringResource(Res.string.quick_step2_title),
+                body = stringResource(Res.string.quick_step2_body),
             )
             QuickStep(
                 number = 3,
-                title = "Open and control",
-                body = "Tap Open on the right card. Use ≡ for files, audio, privacy screen, and display options.",
+                title = stringResource(Res.string.quick_step3_title),
+                body = stringResource(Res.string.quick_step3_body),
             )
 
             Spacer(modifier = Modifier.height(4.dp))
@@ -75,7 +77,7 @@ fun LuminaQuickStartGuide(
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(modifier = Modifier.size(8.dp))
-                Text("Find my devices")
+                Text(stringResource(Res.string.home_find_devices))
             }
         }
     }

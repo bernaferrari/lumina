@@ -2,6 +2,7 @@ package com.luminaflex.ui.render
 
 import com.luminaflex.engine.protocol.PixelFormat
 import com.luminaflex.engine.protocol.VideoFrame
+import org.jetbrains.skia.ColorType
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -72,6 +73,32 @@ class VideoFrameRendererTest {
     }
 
     @Test
+    fun render_uses_bgra_color_type_for_bgra_frame() {
+        val renderer = VideoFrameRenderer()
+        val out = renderer.render(bgraFrame(width = 4, height = 4, timestampUs = 1, b = 255, g = 0, r = 0))
+        assertNotNull(out)
+        assertEquals(4, out.width)
+        assertEquals(4, out.height)
+        // VideoToolbox emits BGRA; the renderer must sample it natively rather than forcing RGBA.
+        assertEquals(ColorType.BGRA_8888, renderer.backingColorTypeForTest)
+    }
+
+    @Test
+    fun reallocates_bitmap_when_format_changes() {
+        val renderer = VideoFrameRenderer()
+        renderer.render(rgbaFrame(4, 4, timestampUs = 1, r = 255, g = 0, b = 0))
+        assertEquals(ColorType.RGBA_8888, renderer.backingColorTypeForTest)
+        val rgbaBitmap = renderer.backingBitmapForTest
+        assertNotNull(rgbaBitmap)
+
+        // Same dimensions, different pixel format → the backing store must be rebuilt for the new
+        // color type rather than having BGRA bytes installed into an RGBA bitmap.
+        renderer.render(bgraFrame(4, 4, timestampUs = 2, b = 0, g = 255, r = 0))
+        assertEquals(ColorType.BGRA_8888, renderer.backingColorTypeForTest)
+        assertNotSame(rgbaBitmap, renderer.backingBitmapForTest)
+    }
+
+    @Test
     fun render_returns_null_for_invalid_frames() {
         val renderer = VideoFrameRenderer()
         assertNull(renderer.render(VideoFrame(0, 0, 1, ByteArray(0), stride = 0)))
@@ -104,6 +131,33 @@ class VideoFrameRendererTest {
             data = data,
             stride = width * 4,
             format = PixelFormat.RGBA,
+        )
+    }
+
+    private fun bgraFrame(
+        width: Int,
+        height: Int,
+        timestampUs: Long,
+        b: Int,
+        g: Int,
+        r: Int,
+    ): VideoFrame {
+        val data = ByteArray(width * height * 4)
+        var i = 0
+        while (i < data.size) {
+            data[i] = b.toByte()
+            data[i + 1] = g.toByte()
+            data[i + 2] = r.toByte()
+            data[i + 3] = 0xFF.toByte() // opaque
+            i += 4
+        }
+        return VideoFrame(
+            width = width,
+            height = height,
+            timestampUs = timestampUs,
+            data = data,
+            stride = width * 4,
+            format = PixelFormat.BGRA,
         )
     }
 }

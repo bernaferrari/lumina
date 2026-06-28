@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Common buttons & actions -->
+    <string name="cancel">Abbrechen</string>
+    <string name="back">Zurück</string>
+    <string name="continue_label">Weiter</string>
+    <string name="done">Fertig</string>
+    <string name="remove">Entfernen</string>
+    <string name="save">Speichern</string>
+    <string name="connect">Verbinden</string>
+    <string name="open">Öffnen</string>
+    <string name="close">Schließen</string>
+    <string name="clear">Leeren</string>
+    <string name="edit">Bearbeiten</string>
+    <string name="delete">Löschen</string>
+    <string name="add">Hinzufügen</string>
+    <string name="send">Senden</string>
+
+    <!-- Home screen -->
+    <string name="home_title">Ihre Geräte</string>
+    <string name="home_nearby">In der Nähe</string>
+    <string name="home_my_computers">Meine Computer</string>
+    <string name="home_find_devices">Meine Geräte suchen</string>
+    <string name="home_searching">Suche…</string>
+    <string name="home_find_devices_cd">Geräte suchen</string>
+    <string name="home_address_book_cd">Adressbuch</string>
+    <string name="home_settings_cd">Einstellungen</string>
+    <string name="home_add_windows_cd">Windows-PC hinzufügen</string>
+    <string name="home_add_vnc_cd">VNC-Computer hinzufügen</string>
+    <string name="home_share_invitation">Einladungslink teilen</string>
+    <string name="home_invitation_copied">Einladungslink kopiert</string>
+    <string name="home_connectivity_copied">Verbindungseinstellungen kopiert (YAML)</string>
+    <string name="home_connect_header">Mit Ihren Computern verbinden</string>
+    <string name="home_share_this_computer">Diesen Computer freigeben</string>
+    <string name="home_share_subtitle">Lassen Sie eine andere Person sich sicher verbinden — wir führen Sie durch Relay und Vertrauen.</string>
+
+    <string name="home_vnc_computers">VNC-Computer</string>
+    <string name="home_windows_pcs">Windows-PCs</string>
+    <string name="home_no_devices">Noch keine Geräte</string>
+    <string name="home_no_devices_desc">Aktivieren Sie die Freigabe auf einem Computer und durchsuchen Sie dann Ihr Netzwerk.</string>
+    <!-- Quick start guide -->
+    <string name="quick_title">Drei Schritte zu Ihrem Desktop</string>
+    <string name="quick_intro">Öffnen Sie auf dem Computer, den Sie erreichen möchten, Lumina und aktivieren Sie Diesen Computer freigeben — kommen Sie dann hierher zurück.</string>
+    <string name="quick_step1_title">Vom Host freigeben</string>
+    <string name="quick_step1_body">Öffnen Sie Lumina auf diesem Computer und schließen Sie die Einrichtung der Freigabe ab (Relay + Vertrauen).</string>
+    <string name="quick_step2_title">Auf diesem Gerät suchen</string>
+    <string name="quick_step2_body">Tippen Sie auf Meine Geräte suchen in Ihrem Netzwerk oder geben Sie den 9-stelligen Code vom Host ein.</string>
+    <string name="quick_step3_title">Öffnen und steuern</string>
+    <string name="quick_step3_body">Tippen Sie auf Öffnen auf der rechten Karte. Verwenden Sie ≡ für Dateien, Audio, Datenschutzbildschirm und Anzeigeoptionen.</string>
+
+    <!-- Address book -->
+    <string name="address_book_title">Adressbuch</string>
+    <string name="ab_back_cd">Zurück</string>
+    <string name="ab_no_saved">Noch keine Computer gespeichert</string>
+    <string name="ab_no_saved_desc">Verbinden Sie sich mit einem Gerät und es wird automatisch gespeichert, oder fügen Sie eines manuell hinzu.</string>
+    <string name="ab_add_title">Computer hinzufügen</string>
+    <string name="ab_edit_title">Computer bearbeiten</string>
+    <string name="ab_remove_title">%1$s entfernen?</string>
+    <string name="ab_remove_desc">Dies entfernt den Eintrag aus Ihrem Adressbuch. Anmeldedaten werden separat aufbewahrt.</string>
+    <string name="ab_device_id">Geräte-ID / Host</string>
+    <string name="ab_display_name">Anzeigename</string>
+    <string name="ab_notes_optional">Notizen (optional)</string>
+    <string name="ab_platform">Plattform</string>
+    <string name="ab_accent_color">Akzentfarbe</string>
+    <string name="ab_edit_cd">Bearbeiten</string>
+    <string name="ab_delete_cd">Löschen</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Einstellungen</string>
+    <string name="settings_done">Fertig</string>
+    <string name="settings_intro">Ändern Sie dies nur, wenn Sie möchten — die Standardeinstellungen reichen für die meisten.</string>
+    <string name="settings_auto_find">Geräte automatisch suchen</string>
+    <string name="settings_auto_find_desc">Sucht beim Öffnen der App nach Computern in Ihrem WLAN.</string>
+    <string name="settings_auto_find_soon">Auf diesem Gerät bald verfügbar — geben Sie vorerst eine Adresse ein oder nutzen Sie einen gespeicherten Computer.</string>
+    <string name="settings_auto_connect">Letzten Computer automatisch öffnen</string>
+    <string name="settings_auto_connect_desc_off">Verbinden Sie sich einmal mit einem Computer, dann können Sie dies aktivieren.</string>
+    <string name="settings_tailscale">Tailscale verwenden</string>
+    <string name="settings_tailscale_desc">Verbinden Sie sich über Ihr privates Tailnet, wenn Sie unterwegs sind.</string>
+    <string name="settings_phone_viewport">Viewer-Fenster in Smartphonegröße</string>
+    <string name="settings_phone_viewport_desc">Verkleinert das Fenster, damit es wie ein Handydisplay wirkt — ideal zum Testen von Apps.</string>
+    <string name="settings_host_notif">Benachrichtigung beim Teilen</string>
+    <string name="settings_host_notif_desc">Zeigt auf diesem Gerät einen kleinen Hinweis, während andere Ihren Bildschirm sehen können.</string>
+    <string name="settings_picture_quality">Bildqualität</string>
+    <string name="settings_high_color">Hohe Farbqualität</string>
+    <string name="settings_lock_fps">Bildrate sperren</string>
+    <string name="settings_lock_fps_desc">Hält stabile %1$d fps. Die adaptive Qualität ändert nur Auflösung und Bitrate.</string>
+    <string name="settings_anywhere">Von überall verbinden</string>
+    <string name="settings_relay_desc">Relay-URL für 9-stellige IDs, Support-Codes und NAT-Traversal. Für nur LAN leer lassen.</string>
+    <string name="settings_relay_url">Relay-URL</string>
+    <string name="settings_relay_placeholder">https://relay.beispiel.com</string>
+    <string name="settings_reconnect">Nach Abbruch neu verbinden</string>
+    <string name="settings_reconnect_desc">Versucht einmal, die Sitzung fortzusetzen, wenn die Verbindung kurz aussetzt.</string>
+    <string name="settings_transport">Sitzungstransport</string>
+    <string name="settings_viewer">Viewer</string>
+    <string name="settings_smooth">Weiche Skalierung</string>
+    <string name="settings_smooth_desc">Weicht das Bild auf, wenn der Stream an Ihr Fenster angepasst wird. Für ein knackscharfes Bild deaktivieren.</string>
+    <string name="settings_appearance">Erscheinungsbild</string>
+    <string name="settings_privacy">Datenschutz</string>
+    <string name="settings_e2e">Ende-zu-Ende-Verschlüsselung</string>
+    <string name="settings_lock_pin">App mit PIN sperren</string>
+    <string name="settings_change_pin">PIN ändern</string>
+    <string name="settings_set_pin">PIN festlegen</string>
+    <string name="settings_biometric">Mit Face ID oder Fingerabdruck entsperren</string>
+    <string name="settings_biometric_desc">Überspringt die PIN, wenn Ihr Gerät Sie erkennt.</string>
+    <string name="settings_conn_security">Verbindungssicherheit</string>
+    <string name="settings_trusted_devices">Vertraute Geräte</string>
+    <string name="settings_quick_corners">Schnellaktionen in den Ecken</string>
+    <string name="settings_quick_corners_desc">Tippen Sie während einer Sitzung auf eine Ecke für Menü, Datenschutzmodus, Nur-Ansehen oder Trennen.</string>
+    <string name="settings_background">Hintergrund</string>
+    <string name="settings_advanced">Erweitert</string>
+    <string name="settings_dev_mode">Entwicklermodus</string>
+    <string name="settings_dev_mode_desc">Interaktionsprotokolle, ausführliche Host-Ausgabe und weitere Debug-Werkzeuge.</string>
+    <string name="settings_save_history">Interaktionsverlauf speichern</string>
+    <string name="settings_save_history_desc">Schreibt JSONL-Ereignisse lokal zur Fehlerbehebung. Nichts wird hochgeladen.</string>
+    <string name="settings_copy_yaml">Verbindungseinstellungen kopieren (YAML)</string>
+    <string name="settings_turn_server">TURN-Server (WAN)</string>
+    <string name="settings_turn_url">TURN-URL</string>
+    <string name="settings_turn_user">TURN-Benutzername</string>
+    <string name="settings_turn_pass">TURN-Passwort</string>
+    <string name="settings_experimental">Experimentelle Sitzungsfunktionen</string>
+    <string name="settings_collab">Kollaborations-Mauszeiger</string>
+    <string name="settings_collab_desc">Collaborator-Zeiger während nativer Sitzungen anzeigen.</string>
+    <string name="settings_ai">KI-Assistent-Hooks</string>
+    <string name="settings_ai_desc">Für künftige Sitzungs-Assistentenzfunktionen reserviert.</string>
+    <string name="settings_printing">RDP-Druckaushandlung</string>
+    <string name="settings_printing_desc">Druck auf kompatiblen Windows-RDP-Hosts ankündigen.</string>
+    <string name="settings_trust_last">Zuletzt verbundenes Gerät vertrauen</string>
+
+    <!-- Session screen -->
+    <string name="session_trust_host">Diesem Host vertrauen?</string>
+    <string name="session_trust_body">Sie verbinden sich mit %1$s. Bestätigen Sie, dass dieser Zertifikats-Fingerabdruck zum Host passt, bevor Sie fortfahren.</string>
+    <string name="session_trust_connect">Vertrauen und verbinden</string>
+    <string name="session_watch_only">Nur ansehen</string>
+    <string name="session_privacy_on">Datenschutz an</string>
+    <string name="session_send_file">Datei senden</string>
+    <string name="session_send_photo">Foto senden</string>
+    <string name="session_paste_now">Jetzt einfügen</string>
+    <string name="session_paste_photo">Foto einfügen</string>
+    <string name="session_sending_file">Datei wird gesendet…</string>
+    <string name="session_something_wrong">Etwas ist schiefgelaufen</string>
+    <string name="session_leave_cd">Sitzung verlassen</string>
+    <string name="session_hide_controls_cd">Bedienelemente ausblenden</string>
+    <string name="session_show_controls_cd">Bedienelemente einblenden</string>
+    <string name="session_couldnt_connect">Verbindung fehlgeschlagen</string>
+    <string name="session_connect_help">Bestätigen Sie, dass der Host freigibt, wach und in Ihrem Netzwerk oder Relay erreichbar ist.</string>
+    <string name="session_go_back">Zurück</string>
+    <string name="session_try_again">Erneut versuchen</string>
+    <string name="session_controls_hint">Bedienelemente erscheinen unten, sobald Sie drin sind</string>
+    <string name="session_done_drawing">Zeichnung fertig</string>
+    <string name="session_annotate">Kommentieren</string>
+    <string name="session_permissions">Berechtigungen</string>
+    <string name="session_allow_input">Eingabe erlauben</string>
+    <string name="session_allow_file_transfer">Dateiübertragung erlauben</string>
+    <string name="session_allow_clipboard">Zwischenablage erlauben</string>
+    <string name="session_allow_chat">Chat erlauben</string>
+    <string name="session_chat">Chat</string>
+    <string name="session_message">Nachricht</string>
+    <string name="session_send_cd">Senden</string>
+    <string name="session_tunnels">Tunnel</string>
+    <string name="session_tunnels_desc">Öffnet einen SOCKS5-Proxy auf 127.0.0.1, der zum Remote-Host geleitet wird.</string>
+    <string name="session_local_port">Lokaler Port</string>
+    <string name="session_no_tunnels">Keine aktiven Tunnel</string>
+
+    <!-- Connection status -->
+    <string name="status_connected">Verbunden</string>
+    <string name="status_connecting">Verbindung…</string>
+    <string name="status_reconnecting">Erneute Verbindung…</string>
+    <string name="status_error">Verbindung fehlgeschlagen</string>
+    <string name="status_not_connected">Nicht verbunden</string>
+    <string name="connecting_decoding">Fast geschafft — Ihr Bildschirm wird geladen…</string>
+    <string name="connecting_reconnecting">Verbindung unterbrochen — Sitzung wird wiederhergestellt…</string>
+    <string name="connecting_error">Prüfen Sie, dass das andere Gerät wach ist, Lumina geöffnet ist und Sie im selben Netz sind (oder einen Relay-Code nutzen).</string>
+    <string name="connecting_setup">Sichere Verbindung wird eingerichtet…</string>
+
+    <!-- Host mode / sharing -->
+    <string name="host_start_sharing">Freigabe starten</string>
+    <string name="host_stop_sharing">Freigabe stoppen</string>
+
+    <!-- Host onboarding -->
+    <string name="onb_step_of">Schritt %1$d von %2$d</string>
+    <string name="onb_welcome_title">Diesen Computer freigeben</string>
+    <string name="onb_relay_title">Relay für Fernzugriff</string>
+    <string name="onb_relay_body">Fügen Sie Ihre Relay-URL hinzu, damit Freunde Sie mit einer 9-stelligen ID erreichen können, wenn Sie nicht im heimischen WLAN sind.</string>
+    <string name="onb_pin_title">Dieses Gerät schützen</string>
+    <string name="onb_pin_body">Legen Sie eine PIN fest, damit nur Sie LuminaFlex auf diesem Computer öffnen können, während die Bildschirmfreigabe aktiv ist.</string>
+    <string name="onb_pin_set_continue">PIN festgelegt — weiter</string>
+    <string name="onb_ready_title">Alles bereit</string>
+    <string name="onb_relay_share_body">Teilen Sie diese 9-stellige ID und das Passwort, damit andere Sie über das Relay erreichen können.</string>
+    <string name="onb_registering">Registrierung beim Relay…</string>
+    <string name="onb_copy_id">ID kopieren</string>
+    <string name="onb_copy_password">Passwort kopieren</string>
+    <string name="onb_create_help_code">Einmaligen Hilfscode erstellen</string>
+    <string name="onb_id_copied">Geräte-ID kopiert</string>
+    <string name="onb_password_copied">Passwort kopiert</string>
+    <string name="onb_support_copied">Support-Code kopiert</string>
+    <string name="onb_trust_title">Vertrauenszertifikat</string>
+    <string name="onb_trust_body">Viewer überprüfen diesen Fingerabdruck bei der ersten Verbindung.</string>
+    <string name="onb_remote_title">Fernsteuerung</string>
+    <string name="onb_open_accessibility">Bedienungshilfen-Einstellungen öffnen</string>
+    <string name="onb_start_sharing">Freigabe starten</string>
+</resources>
