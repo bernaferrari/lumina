@@ -2,6 +2,8 @@
 pub mod audio;
 pub mod diff;
 pub mod fast_av1;
+#[cfg(feature = "svt-av1-encode")]
+pub mod svt_av1;
 pub mod motion;
 pub mod video;
 pub mod yuv;
@@ -21,3 +23,5 @@ pub use diff::FrameDiff;
 pub use fast_av1::FastAv1Tuning;
 pub use motion::{compute_motion_diff, MotionMetrics};
 pub use video::{EncodedVideoFrame, VideoEncoder, VideoEncoderBackend, VideoEncoderConfig};
+#[cfg(feature = "svt-av1-encode")]
+pub use svt_av1::SvtAv1Encoder;

@@ -12,4 +12,11 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=CoreVideo");
         println!("cargo:rustc-link-lib=framework=Foundation");
     }
+
+    // SVT-AV1: link to the system library (brew install svt-av1 / apt install svt-av1).
+    // No source build — keeps dev iteration fast (~0s vs 15min).
+    #[cfg(feature = "svt-av1-encode")]
+    {
+        println!("cargo:rustc-link-lib=dylib=SvtAv1Enc");
+    }
 }
