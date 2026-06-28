@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Av1Decoder, probeDecoderSupport } from "../src/decoder.js";
+import { Av1Decoder, probeDecoderSupport, resetDecoderProbeCache } from "../src/decoder.js";
 import { VIDEO_CODEC_STRINGS } from "../src/protocol.js";
 
 // --- minimal WebCodecs mock (Node has no VideoDecoder) ---
@@ -29,7 +29,13 @@ globalThis.VideoDecoder = MockVideoDecoder;
 function reset(dec) {
   if (dec) dec.close();
   SUPPORTED = new Set();
+  resetDecoderProbeCache();
 }
+
+// Each scenario below swaps the global `VideoDecoder`'s reported support to
+// model a different browser — a "restart the page" operation — so the memoised
+// probe must be cleared between them. reset() (and explicit resets before each
+// probe scenario) handle that; real browsers never need to clear it.
 
 // --- the codec string mapping must carry H264 + H265, in priority order ---
 assert.deepEqual(Object.keys(VIDEO_CODEC_STRINGS), ["H265", "H264", "AV1", "VP9", "VP8"]);
@@ -80,10 +86,28 @@ console.log("decoder.test.mjs ok (codec string mapping)");
 // --- nothing supported: ensure() fails and probe returns [] ---
 {
   SUPPORTED = new Set();
+  resetDecoderProbeCache();
   const dec = new Av1Decoder(() => {});
   assert.equal(await dec.ensure(640, 480), false);
   assert.equal(dec.configured, false);
   assert.equal(await probeDecoderSupport().then((l) => l.length), 0);
   reset(dec);
   console.log("decoder.test.mjs ok (no supported codec)");
+}
+
+// --- the probe is memoised: a second call reuses the cache instead of
+// re-running isConfigSupported, so a capability change after the first probe
+// is ignored (capabilities are fixed for a page lifetime in real browsers) ---
+{
+  resetDecoderProbeCache();
+  SUPPORTED = new Set(["avc1.42E01E"]);
+  const first = await probeDecoderSupport();
+  assert.deepEqual(first, ["H264"]);
+  // Swapping capabilities AFTER the first probe must not change the result —
+  // proving the cache served the second call without re-probing.
+  SUPPORTED = new Set(["vp8", "av01.0.05M.08"]);
+  const cached = await probeDecoderSupport();
+  assert.deepEqual(cached, ["H264"]);
+  reset();
+  console.log("decoder.test.mjs ok (probe result is memoised across calls)");
 }

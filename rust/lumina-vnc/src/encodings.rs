@@ -329,8 +329,8 @@ fn decode_zrle_tile(
             let bits_per_pixel = match palette_size {
                 2 => 1,
                 3 | 4 => 2,
-                5..=16 => 4,
-                _ => unreachable!(),
+                // palette_size is bounded to 2..=16 by the outer `2..=16` match arm.
+                _ => 4,
             };
             let row_bytes = (w as usize * bits_per_pixel).div_ceil(8) * h as usize;
             if data.len() < offset + row_bytes {

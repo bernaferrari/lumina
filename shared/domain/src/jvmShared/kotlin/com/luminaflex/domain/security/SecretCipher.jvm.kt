@@ -31,6 +31,14 @@ internal actual object SecretCipher {
     private val key: SecretKeySpec by lazy { deriveKey() }
 
     actual fun encrypt(plaintext: String): String {
+        // Prefer the Rust AEAD when the engine has registered it; fall back to the
+        // built-in AES-GCM (the default that keeps the domain self-contained and
+        // tested when the engine is absent).
+        val backend = SecretCipherBackend.seal
+        if (backend != null) {
+            val sealed = runCatching { backend(plaintext.encodeToByteArray()) }.getOrNull()
+            if (sealed != null) return SECRET_CIPHER_PREFIX + Base64.encode(sealed)
+        }
         val iv = ByteArray(IV_BYTES).also { secureRandom.nextBytes(it) }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
@@ -39,9 +47,20 @@ internal actual object SecretCipher {
         return SECRET_CIPHER_PREFIX + Base64.encode(iv + sealed)
     }
 
-    actual fun decrypt(ciphertext: String): String? = runCatching {
+    actual fun decrypt(ciphertext: String): String? {
         if (!isSealed(ciphertext)) return null
-        val blob = Base64.decode(ciphertext.removePrefix(SECRET_CIPHER_PREFIX))
+        val blob = runCatching { Base64.decode(ciphertext.removePrefix(SECRET_CIPHER_PREFIX)) }
+            .getOrNull() ?: return null
+        // Prefer the Rust AEAD; if it declines (null) or faults, fall back to the
+        // built-in AES-GCM so values sealed before the engine was up still open.
+        val backend = SecretCipherBackend.open
+        if (backend != null) {
+            runCatching { backend(blob) }.getOrNull()?.let { return it.decodeToString() }
+        }
+        return platformDecrypt(blob)
+    }
+
+    private fun platformDecrypt(blob: ByteArray): String? = runCatching {
         if (blob.size <= IV_BYTES) return null
         val iv = blob.copyOfRange(0, IV_BYTES)
         val sealed = blob.copyOfRange(IV_BYTES, blob.size)

@@ -52,7 +52,7 @@ pub fn resolve_shortcuts() -> Vec<DirShortcut> {
         shortcuts.push(DirShortcut {
             id: "home".into(),
             label: "Home".into(),
-            path: home_str.clone(),
+            path: home_str,
         });
 
         #[cfg(target_os = "macos")]

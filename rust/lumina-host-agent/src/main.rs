@@ -551,7 +551,7 @@ fn open_encoder(
         color_matrix,
         speed_preset,
     };
-    VideoEncoderBackend::open(config.clone()).unwrap_or_else(|error| {
+    VideoEncoderBackend::open(config).unwrap_or_else(|error| {
         panic!("{codec:?} encoder failed ({error}); pick a supported codec via --codec");
     })
 }

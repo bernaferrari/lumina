@@ -8,7 +8,7 @@ license.workspace = true
 [features]
 default = ["rav1e-encode", "vpx", "audio"]
 rav1e-encode = []
-svt-av1-encode = []
+svt-av1-encode = ["dep:shiguredo_svt_av1"]
 videotoolbox = []
 windows-mf = ["dep:windows"]
 sck = ["lumina-capture/sck"]

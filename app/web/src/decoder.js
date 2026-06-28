@@ -12,6 +12,11 @@ const CODEC_CANDIDATES = [
   { label: "VP8", codecs: VIDEO_CODEC_STRINGS.VP8 },
 ];
 
+// A browser's WebCodecs decode capabilities are fixed for the page lifetime, so
+// memoise the probe result and reuse it instead of running up to five
+// `VideoDecoder.isConfigSupported()` calls on every connect/reconnect.
+let probeCache = null;
+
 /**
  * Probes each codec string for a candidate (in priority order) and returns the first
  * configuration the browser reports as supported via `VideoDecoder.isConfigSupported()`,
@@ -132,11 +137,25 @@ export class Av1Decoder {
 }
 
 export async function probeDecoderSupport() {
-  if (typeof VideoDecoder === "undefined") return [];
+  if (probeCache) return probeCache;
+  if (typeof VideoDecoder === "undefined") {
+    probeCache = [];
+    return probeCache;
+  }
   const supported = [];
   for (const candidate of CODEC_CANDIDATES) {
     const chosen = await pickSupportedCodec(candidate.codecs, 1920, 1080);
     if (chosen) supported.push(candidate.label);
   }
+  probeCache = supported;
   return supported;
+}
+
+/**
+ * Drop the memoised probe result. Capabilities are fixed for a page lifetime,
+ * so production callers never need this — it exists so tests that model
+ * different browsers by swapping the global `VideoDecoder` get a fresh probe.
+ */
+export function resetDecoderProbeCache() {
+  probeCache = null;
 }

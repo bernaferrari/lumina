@@ -1860,6 +1860,16 @@ public enum LuminaFfiError: Swift.Error, Equatable, Hashable, Foundation.Localiz
     case ConnectionFailed
     case Transport
     case FileTransfer
+    /**
+     * E2EE handshake failed: the peer could not be authenticated (wrong
+     * credential / unauthorized viewer) or the handshake was malformed.
+     */
+    case AuthFailed
+    /**
+     * At-rest credential AEAD failed: bad key length, malformed ciphertext,
+     * or authentication-tag mismatch (tampering / wrong key).
+     */
+    case Crypto
 
     
 
@@ -1894,6 +1904,8 @@ public struct FfiConverterTypeLuminaFfiError: FfiConverterRustBuffer {
         case 3: return .ConnectionFailed
         case 4: return .Transport
         case 5: return .FileTransfer
+        case 6: return .AuthFailed
+        case 7: return .Crypto
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -1924,6 +1936,14 @@ public struct FfiConverterTypeLuminaFfiError: FfiConverterRustBuffer {
         
         case .FileTransfer:
             writeInt(&buf, Int32(5))
+        
+        
+        case .AuthFailed:
+            writeInt(&buf, Int32(6))
+        
+        
+        case .Crypto:
+            writeInt(&buf, Int32(7))
         
         }
     }
@@ -2083,6 +2103,145 @@ public func FfiConverterCallbackInterfaceAudioCallback_lift(_ handle: UInt64) th
 #endif
 public func FfiConverterCallbackInterfaceAudioCallback_lower(_ v: AudioCallback) -> UInt64 {
     return FfiConverterCallbackInterfaceAudioCallback.lower(v)
+}
+
+
+
+
+public protocol ChatCallback: AnyObject, Sendable {
+    
+    func onChat(text: String, fromHost: Bool, timestampUs: UInt64) 
+    
+}
+
+
+// Put the implementation in a struct so we don't pollute the top-level namespace
+fileprivate struct UniffiCallbackInterfaceChatCallback {
+
+    // Create the VTable using a series of closures.
+    // Swift automatically converts these into C callback functions.
+    //
+    // Store the vtable directly.
+    static let vtable: UniffiVTableCallbackInterfaceChatCallback = UniffiVTableCallbackInterfaceChatCallback(
+        uniffiFree: { (uniffiHandle: UInt64) -> () in
+            do {
+                try FfiConverterCallbackInterfaceChatCallback.handleMap.remove(handle: uniffiHandle)
+            } catch {
+                print("Uniffi callback interface ChatCallback: handle missing in uniffiFree")
+            }
+        },
+        uniffiClone: { (uniffiHandle: UInt64) -> UInt64 in
+            do {
+                return try FfiConverterCallbackInterfaceChatCallback.handleMap.clone(handle: uniffiHandle)
+            } catch {
+                fatalError("Uniffi callback interface ChatCallback: handle missing in uniffiClone")
+            }
+        },
+        onChat: { (
+            uniffiHandle: UInt64,
+            text: RustBuffer,
+            fromHost: Int8,
+            timestampUs: UInt64,
+            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> () in
+                guard let uniffiObj = try? FfiConverterCallbackInterfaceChatCallback.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.onChat(
+                     text: try FfiConverterString.lift(text),
+                     fromHost: try FfiConverterBool.lift(fromHost),
+                     timestampUs: try FfiConverterUInt64.lift(timestampUs)
+                )
+            }
+
+            
+            let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        }
+    )
+
+    // Rust stores this pointer for future callback invocations, so it must live
+    // for the process lifetime (not just for the init function call).
+    //
+    // `nonisolated(unsafe)` is needed under Swift 6 strict concurrency.
+    // This is safe because the pointee is initialized once during static init
+    // and never mutated by either side of the FFI.  Its fields are C function pointers.
+    nonisolated(unsafe) static let vtablePtr: UnsafePointer<UniffiVTableCallbackInterfaceChatCallback> = {
+        let ptr = UnsafeMutablePointer<UniffiVTableCallbackInterfaceChatCallback>.allocate(capacity: 1)
+        ptr.initialize(to: vtable)
+        return UnsafePointer(ptr)
+    }()
+}
+
+private func uniffiCallbackInitChatCallback() {
+    uniffi_lumina_ffi_fn_init_callback_vtable_chatcallback(UniffiCallbackInterfaceChatCallback.vtablePtr)
+}
+
+// FfiConverter protocol for callback interfaces
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterCallbackInterfaceChatCallback {
+    fileprivate static let handleMap = UniffiHandleMap<ChatCallback>()
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+extension FfiConverterCallbackInterfaceChatCallback : FfiConverter {
+    typealias SwiftType = ChatCallback
+    typealias FfiType = UInt64
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lift(_ handle: UInt64) throws -> SwiftType {
+        try handleMap.get(handle: handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func lower(_ v: SwiftType) -> UInt64 {
+        return handleMap.insert(obj: v)
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public static func write(_ v: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(v))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceChatCallback_lift(_ handle: UInt64) throws -> ChatCallback {
+    return try FfiConverterCallbackInterfaceChatCallback.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterCallbackInterfaceChatCallback_lower(_ v: ChatCallback) -> UInt64 {
+    return FfiConverterCallbackInterfaceChatCallback.lower(v)
 }
 
 
@@ -3410,6 +3569,31 @@ fileprivate struct FfiConverterOptionTypeLuminaVncSshConfig: FfiConverterRustBuf
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
+    typealias SwiftType = [String]
+
+    public static func write(_ value: [String], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterString.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [String]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceData: FfiConverterRustBuffer {
     typealias SwiftType = [Data]
 
@@ -3606,80 +3790,60 @@ fileprivate struct FfiConverterSequenceTypeLuminaSftpEntry: FfiConverterRustBuff
         return seq
     }
 }
-public func certFingerprintFromPath(certPath: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-    uniffi_lumina_ffi_fn_func_cert_fingerprint_from_path(
-        FfiConverterString.lower(certPath),$0
+/**
+ * Capture the most recently decoded video frame as a screenshot.
+ *
+ * Returns a [`LuminaVideoFrame`] whose `data` holds PNG-encoded bytes (with
+ * `stride == 0` to denote compression) when the PNG encoder succeeds;
+ * otherwise the raw RGBA buffer with `stride == width * 4`. Requires the
+ * software-decode frame pump to have produced at least one frame — the
+ * encoded-packet-only path has no decoded buffer to snapshot.
+ */
+public func captureScreenshot()throws  -> LuminaVideoFrame  {
+    return try  FfiConverterTypeLuminaVideoFrame_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_capture_screenshot($0
     )
 })
 }
-public func connect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-    uniffi_lumina_ffi_fn_func_connect($0
-    )
-}
-}
-public func decodeVpxFrame(codec: String, payload: Data, timestampUs: UInt64) -> LuminaVideoFrame?  {
-    return try!  FfiConverterOptionTypeLuminaVideoFrame.lift(try! rustCall() {
-    uniffi_lumina_ffi_fn_func_decode_vpx_frame(
-        FfiConverterString.lower(codec),
-        FfiConverterData.lower(payload),
-        FfiConverterUInt64.lower(timestampUs),$0
+/**
+ * Whether reverse control is currently active on this viewer — i.e. whether
+ * incoming input is being applied locally. Mirrors the flag flipped by
+ * [`request_switch_sides`] / [`MSG_SWITCH_SIDES`].
+ */
+public func isSwitchedSides() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_func_is_switched_sides($0
     )
 })
 }
-public func disconnect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-    uniffi_lumina_ffi_fn_func_disconnect($0
-    )
-}
-}
-public func fetchDisplays()throws  -> [LuminaDisplay]  {
-    return try  FfiConverterSequenceTypeLuminaDisplay.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-    uniffi_lumina_ffi_fn_func_fetch_displays($0
-    )
-})
-}
-public func fetchRemoteDirectory(path: String)throws  -> LuminaRemoteDirListing  {
-    return try  FfiConverterTypeLuminaRemoteDirListing_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-    uniffi_lumina_ffi_fn_func_fetch_remote_directory(
-        FfiConverterString.lower(path),$0
-    )
-})
-}
-public func getDisplays() -> [LuminaDisplay]  {
-    return try!  FfiConverterSequenceTypeLuminaDisplay.lift(try! rustCall() {
-    uniffi_lumina_ffi_fn_func_get_displays($0
-    )
-})
-}
-public func initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String)  {try! rustCall() {
-    uniffi_lumina_ffi_fn_func_initialize(
-        FfiConverterString.lower(sessionId),
-        FfiConverterOptionString.lower(relayEndpoint),
-        FfiConverterString.lower(capabilitiesJson),$0
-    )
-}
-}
-public func releaseVpxDecoder()  {try! rustCall() {
-    uniffi_lumina_ffi_fn_func_release_vpx_decoder($0
-    )
-}
-}
-public func requestRemoteFileDownload(path: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-    uniffi_lumina_ffi_fn_func_request_remote_file_download(
-        FfiConverterString.lower(path),$0
-    )
-})
-}
-public func selectDisplay(index: UInt32)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-    uniffi_lumina_ffi_fn_func_select_display(
-        FfiConverterUInt32.lower(index),$0
+/**
+ * Request a switch of sides (reverse control).
+ *
+ * Sends [`MSG_SWITCH_SIDES`] to the remote peer and, on success, flips this
+ * viewer's input-direction flag so subsequent *incoming* input messages are
+ * applied locally instead of being ignored. The host flips its own flag on
+ * receipt and stops injecting input locally. Calling again flips both back.
+ */
+public func requestSwitchSides()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_request_switch_sides($0
     )
 }
 }
 public func sendAudio(samples: Data)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_send_audio(
         FfiConverterData.lower(samples),$0
+    )
+}
+}
+/**
+ * Send an in-session chat message to the remote host.
+ *
+ * `from_host` is `false` because the viewer originates the message; the host
+ * flips it when relaying chat back so each side knows the sender.
+ */
+public func sendChat(text: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_send_chat(
+        FfiConverterString.lower(text),$0
     )
 }
 }
@@ -3748,58 +3912,35 @@ public func sendViewerVideo(width: UInt32, height: UInt32, timestampUs: UInt64, 
     )
 }
 }
-public func setIncomingDirectory(path: String)  {try! rustCall() {
-    uniffi_lumina_ffi_fn_func_set_incoming_directory(
-        FfiConverterString.lower(path),$0
+/**
+ * Send whiteboard/annotation strokes to the remote host.
+ *
+ * `paths_json` is a JSON array of `WhiteboardPath` objects produced by the
+ * viewer overlay. It is parsed (validated) here so malformed strokes are
+ * dropped at the FFI boundary; on success the host receives the message and
+ * relays it to other viewers so annotations stay in sync across participants.
+ */
+public func sendWhiteboard(pathsJson: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_send_whiteboard(
+        FfiConverterString.lower(pathsJson),$0
+    )
+}
+}
+/**
+ * Toggle reverse (natural) scroll direction on the remote host.
+ *
+ * When enabled, the host negates vertical scroll delta before injecting, so a
+ * viewer with natural scrolling can drive a host set to classic scroll (or
+ * vice-versa) without the two feeling inverted.
+ */
+public func setReverseScroll(enabled: Bool)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_set_reverse_scroll(
+        FfiConverterBool.lower(enabled),$0
     )
 }
 }
 public func startAudio()  {try! rustCall() {
     uniffi_lumina_ffi_fn_func_start_audio($0
-    )
-}
-}
-public func startControlPump(clipboardCallback: ClipboardCallback, fileCallback: FileTransferCallback, collabCallback: CollabCallback, audioCallback: AudioCallback)  {try! rustCall() {
-    uniffi_lumina_ffi_fn_func_start_control_pump(
-        FfiConverterCallbackInterfaceClipboardCallback_lower(clipboardCallback),
-        FfiConverterCallbackInterfaceFileTransferCallback_lower(fileCallback),
-        FfiConverterCallbackInterfaceCollabCallback_lower(collabCallback),
-        FfiConverterCallbackInterfaceAudioCallback_lower(audioCallback),$0
-    )
-}
-}
-public func startEncodedFramePump(callback: EncodedPacketCallback)  {try! rustCall() {
-    uniffi_lumina_ffi_fn_func_start_encoded_frame_pump(
-        FfiConverterCallbackInterfaceEncodedPacketCallback_lower(callback),$0
-    )
-}
-}
-public func startFileTransfer(path: String, direction: String)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-    uniffi_lumina_ffi_fn_func_start_file_transfer(
-        FfiConverterString.lower(path),
-        FfiConverterString.lower(direction),$0
-    )
-})
-}
-public func startFileTransferTo(path: String, direction: String, remotePath: String?)throws  -> String  {
-    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
-    uniffi_lumina_ffi_fn_func_start_file_transfer_to(
-        FfiConverterString.lower(path),
-        FfiConverterString.lower(direction),
-        FfiConverterOptionString.lower(remotePath),$0
-    )
-})
-}
-public func startFramePump(callback: FrameCallback)  {try! rustCall() {
-    uniffi_lumina_ffi_fn_func_start_frame_pump(
-        FfiConverterCallbackInterfaceFrameCallback_lower(callback),$0
-    )
-}
-}
-public func startMetricsPump(callback: MetricsCallback)  {try! rustCall() {
-    uniffi_lumina_ffi_fn_func_start_metrics_pump(
-        FfiConverterCallbackInterfaceMetricsCallback_lower(callback),$0
     )
 }
 }
@@ -3833,6 +3974,43 @@ public func vncDiscoverHosts(timeoutMs: UInt64)throws  -> [LuminaDiscoveredHost]
     return try  FfiConverterSequenceTypeLuminaDiscoveredHost.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_vnc_discover_hosts(
         FfiConverterUInt64.lower(timeoutMs),$0
+    )
+})
+}
+public func fetchRemoteDirectory(path: String)throws  -> LuminaRemoteDirListing  {
+    return try  FfiConverterTypeLuminaRemoteDirListing_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_fetch_remote_directory(
+        FfiConverterString.lower(path),$0
+    )
+})
+}
+public func requestRemoteFileDownload(path: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_request_remote_file_download(
+        FfiConverterString.lower(path),$0
+    )
+})
+}
+public func setIncomingDirectory(path: String)  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_set_incoming_directory(
+        FfiConverterString.lower(path),$0
+    )
+}
+}
+public func startFileTransfer(path: String, direction: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_start_file_transfer(
+        FfiConverterString.lower(path),
+        FfiConverterString.lower(direction),$0
+    )
+})
+}
+public func startFileTransferTo(path: String, direction: String, remotePath: String?)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_start_file_transfer_to(
+        FfiConverterString.lower(path),
+        FfiConverterString.lower(direction),
+        FfiConverterOptionString.lower(remotePath),$0
     )
 })
 }
@@ -3920,6 +4098,25 @@ public func hostStreamConfig() -> HostStreamConfig  {
     )
 })
 }
+/**
+ * Whether reverse control is active on the host.
+ */
+public func hostSwitchedSides() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_func_host_switched_sides($0
+    )
+})
+}
+/**
+ * Set the host's expected E2EE credential (device password / access code).
+ * `None` => ECDHE-only (attended / transport-authenticated direct sessions).
+ */
+public func setHostCredential(credential: String?)  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_set_host_credential(
+        FfiConverterOptionString.lower(credential),$0
+    )
+}
+}
 public func setHostInputCallback(callback: HostInputCallback)  {try! rustCall() {
     uniffi_lumina_ffi_fn_func_set_host_input_callback(
         FfiConverterCallbackInterfaceHostInputCallback_lower(callback),$0
@@ -3936,6 +4133,34 @@ public func startHost(bindAddr: String, certPath: String, fps: UInt32)throws   {
 }
 public func stopHost()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_stop_host($0
+    )
+}
+}
+public func startControlPump(clipboardCallback: ClipboardCallback, fileCallback: FileTransferCallback, collabCallback: CollabCallback, audioCallback: AudioCallback, chatCallback: ChatCallback)  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_start_control_pump(
+        FfiConverterCallbackInterfaceClipboardCallback_lower(clipboardCallback),
+        FfiConverterCallbackInterfaceFileTransferCallback_lower(fileCallback),
+        FfiConverterCallbackInterfaceCollabCallback_lower(collabCallback),
+        FfiConverterCallbackInterfaceAudioCallback_lower(audioCallback),
+        FfiConverterCallbackInterfaceChatCallback_lower(chatCallback),$0
+    )
+}
+}
+public func startEncodedFramePump(callback: EncodedPacketCallback)  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_start_encoded_frame_pump(
+        FfiConverterCallbackInterfaceEncodedPacketCallback_lower(callback),$0
+    )
+}
+}
+public func startFramePump(callback: FrameCallback)  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_start_frame_pump(
+        FfiConverterCallbackInterfaceFrameCallback_lower(callback),$0
+    )
+}
+}
+public func startMetricsPump(callback: MetricsCallback)  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_start_metrics_pump(
+        FfiConverterCallbackInterfaceMetricsCallback_lower(callback),$0
     )
 }
 }
@@ -4153,6 +4378,166 @@ public func rdpSshExec(command: String)throws  -> LuminaSshExecResult  {
     )
 })
 }
+/**
+ * Open a blob produced by [`secret_seal`]: `nonce(12) || ciphertext + tag(16)`.
+ *
+ * Returns [`LuminaFfiError::Crypto`] on a bad key, a truncated blob, or any
+ * authentication-tag mismatch (tampering / wrong key). The Kotlin wrapper turns
+ * that into `null` so callers can fall back to a migration / plaintext path.
+ */
+public func secretOpen(key: Data, ciphertext: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_secret_open(
+        FfiConverterData.lower(key),
+        FfiConverterData.lower(ciphertext),$0
+    )
+})
+}
+/**
+ * Seal `plaintext` under the 32-byte `key`, returning
+ * `nonce(12) || ciphertext + tag(16)`.
+ *
+ * Each call mints a fresh random nonce, so sealing the same plaintext twice
+ * yields distinct ciphertexts and never reuses a (key, nonce) pair.
+ */
+public func secretSeal(key: Data, plaintext: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_secret_seal(
+        FfiConverterData.lower(key),
+        FfiConverterData.lower(plaintext),$0
+    )
+})
+}
+public func certFingerprintFromPath(certPath: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_cert_fingerprint_from_path(
+        FfiConverterString.lower(certPath),$0
+    )
+})
+}
+public func connect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_connect($0
+    )
+}
+}
+public func disconnect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_disconnect($0
+    )
+}
+}
+public func fetchDisplays()throws  -> [LuminaDisplay]  {
+    return try  FfiConverterSequenceTypeLuminaDisplay.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_fetch_displays($0
+    )
+})
+}
+public func getDisplays() -> [LuminaDisplay]  {
+    return try!  FfiConverterSequenceTypeLuminaDisplay.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_func_get_displays($0
+    )
+})
+}
+public func initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String)  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_initialize(
+        FfiConverterString.lower(sessionId),
+        FfiConverterOptionString.lower(relayEndpoint),
+        FfiConverterString.lower(capabilitiesJson),$0
+    )
+}
+}
+public func moqConnect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_moq_connect($0
+    )
+}
+}
+public func selectDisplay(index: UInt32)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_select_display(
+        FfiConverterUInt32.lower(index),$0
+    )
+}
+}
+/**
+ * Set the shared E2EE credential (device password / access code) the viewer
+ * will prove during the handshake. `None` => ECDHE-only.
+ */
+public func setSessionCredential(credential: String?)  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_set_session_credential(
+        FfiConverterOptionString.lower(credential),$0
+    )
+}
+}
+/**
+ * Close a tunnel opened with [`tcp_tunnel_open`] by id. No-op if unknown.
+ */
+public func tcpTunnelClose(tunnelId: String)  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_tcp_tunnel_close(
+        FfiConverterString.lower(tunnelId),$0
+    )
+}
+}
+/**
+ * List the ids of currently active tunnels.
+ */
+public func tcpTunnelList() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_func_tcp_tunnel_list($0
+    )
+})
+}
+/**
+ * Open a SOCKS5 proxy listening on `127.0.0.1:{local_port}`. Each accepted
+ * SOCKS5 CONNECT request is routed over a fresh QUIC bi-stream to the remote
+ * host, which dials the requested target. Returns the tunnel id.
+ *
+ * Requires an active viewer session ([`crate::connect`]); returns
+ * [`LuminaFfiError::NotInitialized`] otherwise.
+ */
+public func tcpTunnelOpen(localPort: UInt16)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_tcp_tunnel_open(
+        FfiConverterUInt16.lower(localPort),$0
+    )
+})
+}
+/**
+ * Stop and remove a tunnel opened with [`ssh_tunnel_open`]. Active forwarded
+ * connections drain until their peers close.
+ */
+public func sshTunnelClose(id: UInt32)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_ssh_tunnel_close(
+        FfiConverterUInt32.lower(id),$0
+    )
+}
+}
+/**
+ * The locally bound port for tunnel `id` (useful after `ssh_tunnel_open` with
+ * `local_port = 0`, where the OS picks a free port).
+ */
+public func sshTunnelLocalPort(id: UInt32)throws  -> UInt16  {
+    return try  FfiConverterUInt16.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_ssh_tunnel_local_port(
+        FfiConverterUInt32.lower(id),$0
+    )
+})
+}
+/**
+ * Open a local TCP port forwarded to `target_host:target_port` over SSH —
+ * equivalent to `ssh -L 127.0.0.1:local_port:target_host:target_port ssh_host`.
+ *
+ * Connect a third-party VNC/RDP/web client to `127.0.0.1:<local_port>` and its
+ * traffic is transparently tunneled through the SSH host in `config`.
+ * Returns the tunnel id to pass to [`ssh_tunnel_close`].
+ */
+public func sshTunnelOpen(config: LuminaVncSshConfig, targetHost: String, targetPort: UInt16, localPort: UInt16)throws  -> UInt32  {
+    return try  FfiConverterUInt32.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_ssh_tunnel_open(
+        FfiConverterTypeLuminaVncSshConfig_lower(config),
+        FfiConverterString.lower(targetHost),
+        FfiConverterUInt16.lower(targetPort),
+        FfiConverterUInt16.lower(localPort),$0
+    )
+})
+}
 public func vncConnect(endpoint: String, password: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_vnc_connect(
         FfiConverterString.lower(endpoint),
@@ -4310,6 +4695,20 @@ public func vncSshExec(command: String)throws  -> LuminaSshExecResult  {
     )
 })
 }
+public func decodeVpxFrame(codec: String, payload: Data, timestampUs: UInt64) -> LuminaVideoFrame?  {
+    return try!  FfiConverterOptionTypeLuminaVideoFrame.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_func_decode_vpx_frame(
+        FfiConverterString.lower(codec),
+        FfiConverterData.lower(payload),
+        FfiConverterUInt64.lower(timestampUs),$0
+    )
+})
+}
+public func releaseVpxDecoder()  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_release_vpx_decoder($0
+    )
+}
+}
 public func webrtcConnectHost(signalingUrl: String, sessionId: String, sessionToken: String?, stunUrl: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_webrtc_connect_host(
         FfiConverterString.lower(signalingUrl),
@@ -4346,12 +4745,13 @@ public func webrtcSendInput(serialized: String)throws   {try rustCallWithError(F
     )
 }
 }
-public func webrtcStartControlPump(clipboardCallback: ClipboardCallback, fileCallback: FileTransferCallback, collabCallback: CollabCallback, audioCallback: AudioCallback)  {try! rustCall() {
+public func webrtcStartControlPump(clipboardCallback: ClipboardCallback, fileCallback: FileTransferCallback, collabCallback: CollabCallback, audioCallback: AudioCallback, chatCallback: ChatCallback)  {try! rustCall() {
     uniffi_lumina_ffi_fn_func_webrtc_start_control_pump(
         FfiConverterCallbackInterfaceClipboardCallback_lower(clipboardCallback),
         FfiConverterCallbackInterfaceFileTransferCallback_lower(fileCallback),
         FfiConverterCallbackInterfaceCollabCallback_lower(collabCallback),
-        FfiConverterCallbackInterfaceAudioCallback_lower(audioCallback),$0
+        FfiConverterCallbackInterfaceAudioCallback_lower(audioCallback),
+        FfiConverterCallbackInterfaceChatCallback_lower(chatCallback),$0
     )
 }
 }
@@ -4385,103 +4785,82 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_cert_fingerprint_from_path() != 30071) {
+    if (uniffi_lumina_ffi_checksum_func_capture_screenshot() != 30625) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_connect() != 17402) {
+    if (uniffi_lumina_ffi_checksum_func_is_switched_sides() != 12074) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_decode_vpx_frame() != 3211) {
+    if (uniffi_lumina_ffi_checksum_func_request_switch_sides() != 65517) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_disconnect() != 2368) {
+    if (uniffi_lumina_ffi_checksum_func_send_audio() != 37096) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_fetch_displays() != 18338) {
+    if (uniffi_lumina_ffi_checksum_func_send_chat() != 55423) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_fetch_remote_directory() != 61045) {
+    if (uniffi_lumina_ffi_checksum_func_send_clipboard() != 15096) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_get_displays() != 26302) {
+    if (uniffi_lumina_ffi_checksum_func_send_clipboard_payload() != 10291) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_initialize() != 19177) {
+    if (uniffi_lumina_ffi_checksum_func_send_collab_cursor() != 2915) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_release_vpx_decoder() != 15210) {
+    if (uniffi_lumina_ffi_checksum_func_send_curtain() != 33866) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_request_remote_file_download() != 40888) {
+    if (uniffi_lumina_ffi_checksum_func_send_input() != 18165) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_select_display() != 58934) {
+    if (uniffi_lumina_ffi_checksum_func_send_stream_config() != 36961) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_send_audio() != 6503) {
+    if (uniffi_lumina_ffi_checksum_func_send_text_input() != 22571) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_send_clipboard() != 55829) {
+    if (uniffi_lumina_ffi_checksum_func_send_viewer_video() != 48004) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_send_clipboard_payload() != 55046) {
+    if (uniffi_lumina_ffi_checksum_func_send_whiteboard() != 9409) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_send_collab_cursor() != 34959) {
+    if (uniffi_lumina_ffi_checksum_func_set_reverse_scroll() != 28325) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_send_curtain() != 20934) {
+    if (uniffi_lumina_ffi_checksum_func_start_audio() != 14359) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_send_input() != 33922) {
+    if (uniffi_lumina_ffi_checksum_func_stop_audio() != 8328) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_send_stream_config() != 58157) {
+    if (uniffi_lumina_ffi_checksum_func_mdns_advertise() != 57383) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_send_text_input() != 10686) {
+    if (uniffi_lumina_ffi_checksum_func_mdns_discover_hosts() != 41863) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_send_viewer_video() != 24117) {
+    if (uniffi_lumina_ffi_checksum_func_mdns_stop_advertising() != 45346) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_set_incoming_directory() != 10883) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_discover_hosts() != 25459) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_start_audio() != 64623) {
+    if (uniffi_lumina_ffi_checksum_func_fetch_remote_directory() != 44344) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_start_control_pump() != 34836) {
+    if (uniffi_lumina_ffi_checksum_func_request_remote_file_download() != 54943) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_start_encoded_frame_pump() != 25904) {
+    if (uniffi_lumina_ffi_checksum_func_set_incoming_directory() != 34070) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_start_file_transfer() != 4527) {
+    if (uniffi_lumina_ffi_checksum_func_start_file_transfer() != 46688) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_start_file_transfer_to() != 45540) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_start_frame_pump() != 39459) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_start_metrics_pump() != 51156) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_stop_audio() != 13556) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_mdns_advertise() != 61542) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_mdns_discover_hosts() != 22310) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_mdns_stop_advertising() != 59267) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_vnc_discover_hosts() != 1038) {
+    if (uniffi_lumina_ffi_checksum_func_start_file_transfer_to() != 58468) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_close() != 50057) {
@@ -4490,22 +4869,22 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_is_open() != 11612) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_open() != 63463) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_open() != 55350) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_request_download() != 10790) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_request_download() != 28959) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_set_incoming_directory() != 48052) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_start_progress_pump() != 22255) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_start_progress_pump() != 58046) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_start_transfer() != 46386) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_start_transfer() != 28513) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_start_transfer_to() != 22115) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_start_transfer_to() != 28531) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_host_curtain_enabled() != 52201) {
@@ -4514,196 +4893,271 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_host_is_viewer_connected() != 48468) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_host_send_audio() != 33892) {
+    if (uniffi_lumina_ffi_checksum_func_host_send_audio() != 63794) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_host_send_video_packet() != 34846) {
+    if (uniffi_lumina_ffi_checksum_func_host_send_video_packet() != 7355) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_host_stream_config() != 22678) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_host_switched_sides() != 60918) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_set_host_credential() != 4314) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_set_host_input_callback() != 55302) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_start_host() != 29639) {
+    if (uniffi_lumina_ffi_checksum_func_start_host() != 52130) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_stop_host() != 7723) {
+    if (uniffi_lumina_ffi_checksum_func_stop_host() != 30516) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_connect_config() != 28676) {
+    if (uniffi_lumina_ffi_checksum_func_start_control_pump() != 54016) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_desktop_name() != 57420) {
+    if (uniffi_lumina_ffi_checksum_func_start_encoded_frame_pump() != 52422) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_start_frame_pump() != 31470) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_start_metrics_pump() != 63390) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_rdp_connect_config() != 12869) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_rdp_desktop_name() != 9346) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_rdp_disconnect() != 5671) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_height() != 56854) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_height() != 18388) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_list_displays() != 13039) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_list_displays() != 65346) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_poll() != 41261) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_poll() != 20508) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_poll_audio_pcm() != 13881) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_poll_audio_pcm() != 18175) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_poll_clipboard_image() != 17372) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_poll_clipboard_image() != 42550) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_poll_clipboard_text() != 22823) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_poll_clipboard_text() != 57354) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_request_frame() != 31325) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_request_frame() != 43439) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_request_remote_clipboard() != 37693) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_request_remote_clipboard() != 33143) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_select_display() != 39905) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_select_display() != 2274) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_send_clipboard_image() != 25659) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_send_clipboard_image() != 18513) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_send_clipboard_text() != 16320) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_send_clipboard_text() != 16676) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_send_key() != 38357) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_send_key() != 44318) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_send_pointer() != 44906) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_send_pointer() != 20385) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_send_wheel() != 61953) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_send_wheel() != 60351) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_share_download() != 28397) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_share_download() != 63193) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_share_list_directory() != 40311) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_share_list_directory() != 58277) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_share_read_bytes() != 42624) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_share_read_bytes() != 34026) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_share_upload_local() != 2717) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_share_upload_local() != 42288) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_share_write_bytes() != 12500) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_share_write_bytes() != 42203) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_width() != 11322) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_width() != 40587) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_rdp_sftp_close() != 54079) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_download() != 27181) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_download() != 11752) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_rdp_sftp_is_open() != 33821) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_list() != 49044) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_list() != 8591) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_open() != 46709) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_open() != 35840) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_read_bytes() != 42924) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_read_bytes() != 54782) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_upload() != 4251) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_upload() != 50263) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_upload_bytes() != 16970) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_sftp_upload_bytes() != 6529) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_rdp_ssh_exec() != 30099) {
+    if (uniffi_lumina_ffi_checksum_func_rdp_ssh_exec() != 49677) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_connect() != 10968) {
+    if (uniffi_lumina_ffi_checksum_func_secret_open() != 13056) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_connect_config() != 18032) {
+    if (uniffi_lumina_ffi_checksum_func_secret_seal() != 5305) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_cursor_rgba() != 7934) {
+    if (uniffi_lumina_ffi_checksum_func_cert_fingerprint_from_path() != 43966) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_desktop_name() != 6076) {
+    if (uniffi_lumina_ffi_checksum_func_connect() != 28460) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_disconnect() != 21181) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_fetch_displays() != 2128) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_get_displays() != 7807) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_initialize() != 1830) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_moq_connect() != 11365) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_select_display() != 18142) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_set_session_credential() != 18521) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_tcp_tunnel_close() != 14608) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_tcp_tunnel_list() != 34736) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_tcp_tunnel_open() != 23702) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_ssh_tunnel_close() != 52483) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_ssh_tunnel_local_port() != 35192) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_ssh_tunnel_open() != 38079) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_vnc_connect() != 10176) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_vnc_connect_config() != 55635) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_vnc_cursor_rgba() != 44489) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_vnc_desktop_name() != 4936) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_disconnect() != 2284) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_height() != 41129) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_height() != 25464) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_list_displays() != 27234) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_list_displays() != 10973) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_poll() != 29072) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_poll() != 46571) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_request_frame() != 16437) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_request_frame() != 18307) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_select_display() != 12049) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_select_display() != 15055) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_send_clipboard() != 37614) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_send_clipboard() != 27727) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_send_clipboard_image() != 35394) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_send_clipboard_image() != 19467) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_send_key() != 20440) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_send_key() != 49881) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_send_pointer() != 19799) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_send_pointer() != 30243) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_width() != 33994) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_width() != 20915) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_sftp_close() != 18969) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_download() != 7868) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_download() != 7645) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_sftp_is_open() != 35305) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_list() != 40855) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_list() != 21307) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_open() != 18874) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_open() != 38660) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_read_bytes() != 56794) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_read_bytes() != 13775) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_upload() != 15671) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_upload() != 15081) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_upload_bytes() != 58869) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_sftp_upload_bytes() != 7959) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_ssh_exec() != 53608) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_ssh_exec() != 55748) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_webrtc_connect_host() != 63853) {
+    if (uniffi_lumina_ffi_checksum_func_decode_vpx_frame() != 60268) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_webrtc_connect_viewer() != 26016) {
+    if (uniffi_lumina_ffi_checksum_func_release_vpx_decoder() != 18853) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_webrtc_connect_host() != 27493) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_webrtc_connect_viewer() != 29470) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_webrtc_disconnect() != 11931) {
@@ -4712,46 +5166,49 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_webrtc_is_connected() != 22228) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_webrtc_send_input() != 12639) {
+    if (uniffi_lumina_ffi_checksum_func_webrtc_send_input() != 13001) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_webrtc_start_control_pump() != 47210) {
+    if (uniffi_lumina_ffi_checksum_func_webrtc_start_control_pump() != 42049) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_webrtc_start_encoded_frame_pump() != 6413) {
+    if (uniffi_lumina_ffi_checksum_func_webrtc_start_encoded_frame_pump() != 43026) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_webrtc_start_frame_pump() != 37364) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_method_audiocallback_on_audio_frame() != 43942) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_method_clipboardcallback_on_clipboard() != 30381) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_method_clipboardcallback_on_clipboard_image() != 47876) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_method_collabcallback_on_cursor() != 22885) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_method_collabcallback_on_participant() != 27619) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_method_encodedpacketcallback_on_packet() != 51600) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_method_filetransfercallback_on_progress() != 10033) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_method_framecallback_on_frame() != 31423) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_method_metricscallback_on_metrics() != 49916) {
+    if (uniffi_lumina_ffi_checksum_func_webrtc_start_frame_pump() != 141) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_hostinputcallback_on_input_json() != 52020) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_audiocallback_on_audio_frame() != 16682) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_chatcallback_on_chat() != 6790) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_clipboardcallback_on_clipboard() != 51174) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_clipboardcallback_on_clipboard_image() != 60874) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_collabcallback_on_cursor() != 47303) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_collabcallback_on_participant() != 14484) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_encodedpacketcallback_on_packet() != 16254) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_filetransfercallback_on_progress() != 46546) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_framecallback_on_frame() != 32988) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_metricscallback_on_metrics() != 11304) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_luminavncclipboardcallback_on_clipboard() != 10971) {
@@ -4762,6 +5219,7 @@ private let initializationResult: InitializationResult = {
     }
 
     uniffiCallbackInitAudioCallback()
+    uniffiCallbackInitChatCallback()
     uniffiCallbackInitClipboardCallback()
     uniffiCallbackInitCollabCallback()
     uniffiCallbackInitEncodedPacketCallback()

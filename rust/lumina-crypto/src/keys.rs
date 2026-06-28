@@ -123,10 +123,8 @@ impl SessionSecret {
         let okm = self
             .prk
             .expand(&info, KeyMaterial(32))
-            .map_err(|_| LuminaError::Crypto("HKDF expand failed".into()))
             .expect("HKDF expand of 32 bytes is always valid for a 32-byte output");
         okm.fill(&mut key)
-            .map_err(|_| LuminaError::Crypto("HKDF fill failed".into()))
             .expect("fill into a 32-byte buffer cannot fail");
         key
     }

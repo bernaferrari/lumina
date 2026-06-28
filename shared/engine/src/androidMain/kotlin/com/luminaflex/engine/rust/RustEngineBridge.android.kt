@@ -8,6 +8,7 @@ import com.luminaflex.engine.decode.PlatformVideoDecoder
 import com.luminaflex.engine.decode.createPlatformVideoDecoder
 import com.luminaflex.engine.host.HostStreamRuntimeConfig
 import com.luminaflex.engine.protocol.InputEvent
+import com.luminaflex.engine.security.bindSecretCipherBackend
 import org.koin.core.annotation.Singleton
 import uniffi.lumina_ffi.EncodedPacketCallback
 
@@ -19,6 +20,10 @@ actual class RustEngineBridge actual constructor() {
     init {
         System.setProperty("jna.nounpack", "true")
         System.loadLibrary("lumina_ffi")
+        // Register the Rust credential AEAD as the domain's preferred cipher
+        // backend the moment the bridge exists; the domain falls back to its
+        // built-in AES-GCM until then (and in its own unit tests).
+        bindSecretCipherBackend(this::secretSeal, this::secretOpen)
     }
 
     actual fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) {

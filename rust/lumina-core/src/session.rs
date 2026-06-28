@@ -62,7 +62,7 @@ impl SessionManager {
         self.sessions
             .write()
             .map_err(|e| LuminaError::Other(e.to_string()))?
-            .insert(config.session_id.clone(), handle.clone());
+            .insert(config.session_id, handle.clone());
         Ok(handle)
     }
 

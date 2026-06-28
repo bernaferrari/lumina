@@ -309,7 +309,7 @@ fn nv12_to_yuv420(frame: &CapturedFrame) -> Result<Yuv420Frame> {
         u_plane,
         v_plane,
         y_stride,
-        uv_stride: usize::try_from(uv_width).expect("uv width fits usize"),
+        uv_stride: uv_width as usize,
         width,
         height,
     })
