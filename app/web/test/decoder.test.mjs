@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { Av1Decoder, probeDecoderSupport } from "../src/decoder.js";
+import { VIDEO_CODEC_STRINGS } from "../src/protocol.js";
+
+// --- minimal WebCodecs mock (Node has no VideoDecoder) ---
+// `SUPPORTED` holds the codec strings the "browser" reports as supported; tests
+// reassign it to model different platforms. `isConfigSupported` reads it live.
+var SUPPORTED = new Set();
+
+class MockVideoDecoder {
+  constructor(init) {
+    this.init = init;
+    this.configured = null;
+    this.closed = false;
+  }
+  configure(config) {
+    this.configured = config;
+  }
+  decode() {}
+  close() {
+    this.closed = true;
+  }
+}
+MockVideoDecoder.isConfigSupported = async (config) => ({
+  supported: SUPPORTED.has(config.codec),
+});
+globalThis.VideoDecoder = MockVideoDecoder;
+
+function reset(dec) {
+  if (dec) dec.close();
+  SUPPORTED = new Set();
+}
+
+// --- the codec string mapping must carry H264 + H265, in priority order ---
+assert.deepEqual(Object.keys(VIDEO_CODEC_STRINGS), ["H265", "H264", "AV1", "VP9", "VP8"]);
+assert.ok(VIDEO_CODEC_STRINGS.H264.includes("avc1.42E01E"), "H264 baseline string");
+assert.ok(VIDEO_CODEC_STRINGS.H264.includes("avc1.640028"), "H264 high string");
+assert.ok(VIDEO_CODEC_STRINGS.H265.includes("hvc1.1.6.L93.B0"), "H265 main-profile string");
+console.log("decoder.test.mjs ok (codec string mapping)");
+
+// --- fallback order: no H265/AV1, so H264 wins over VP9/VP8 ---
+{
+  SUPPORTED = new Set(["avc1.42E01E", "vp09.00.10.08", "vp8"]);
+  const dec = new Av1Decoder(() => {});
+  assert.equal(await dec.ensure(1920, 1080), true);
+  assert.equal(dec.activeCodec, "H264");
+  assert.equal(dec.configured, true);
+  reset(dec);
+  console.log("decoder.test.mjs ok (H264 > VP9 > VP8 fallback order)");
+}
+
+// --- H265 probe: when the browser exposes HEVC it is chosen ahead of H264 ---
+{
+  SUPPORTED = new Set(["hvc1.1.6.L93.B0", "avc1.42E01E"]);
+  const dec = new Av1Decoder(() => {});
+  assert.equal(await dec.ensure(1920, 1080), true);
+  assert.equal(dec.activeCodec, "H265");
+  reset(dec);
+  console.log("decoder.test.mjs ok (H265 probe wins over H264)");
+}
+
+// --- H265 falls back to H264 when only the hev1 form is exposed ---
+{
+  SUPPORTED = new Set(["hev1.1.6.L93.B0", "avc1.42E01E"]);
+  const dec = new Av1Decoder(() => {});
+  assert.equal(await dec.ensure(1280, 720), true);
+  assert.equal(dec.activeCodec, "H265");
+  reset(dec);
+  console.log("decoder.test.mjs ok (H265 hev1 alternate string probed)");
+}
+
+// --- probeDecoderSupport returns only supported codecs, in priority order ---
+{
+  SUPPORTED = new Set(["avc1.640028", "vp09.00.10.08", "vp8"]); // H264, VP9, VP8; no H265/AV1
+  const labels = await probeDecoderSupport();
+  assert.deepEqual(labels, ["H264", "VP9", "VP8"]);
+  console.log("decoder.test.mjs ok (probeDecoderSupport priority order)");
+}
+
+// --- nothing supported: ensure() fails and probe returns [] ---
+{
+  SUPPORTED = new Set();
+  const dec = new Av1Decoder(() => {});
+  assert.equal(await dec.ensure(640, 480), false);
+  assert.equal(dec.configured, false);
+  assert.equal(await probeDecoderSupport().then((l) => l.length), 0);
+  reset(dec);
+  console.log("decoder.test.mjs ok (no supported codec)");
+}

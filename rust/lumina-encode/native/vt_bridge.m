@@ -1,20 +1,24 @@
-#import "vt_av1_bridge.h"
+#import "vt_bridge.h"
 
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
-#import <Foundation/Foundation.h>
 #import <VideoToolbox/VideoToolbox.h>
+#import <Foundation/Foundation.h>
 #import <dispatch/dispatch.h>
-#import <stdlib.h>
 #import <string.h>
 
-struct VtAv1Encoder {
+/// One VideoToolbox compression session. The codec type is fixed at creation
+/// (a `VTCompressionSession` is codec-specific), but the encode pipeline is
+/// identical for AV1, H.264, and HEVC — only the `codecType` passed to
+/// `VTCompressionSessionCreate` differs.
+struct VtEncoder {
     VTCompressionSessionRef session;
     int32_t width;
     int32_t height;
     OSType pixel_format;
     int32_t fps;
     int32_t bitrate_bps;
+    int32_t codec_type;
     dispatch_semaphore_t encode_sem;
     uint8_t *latest_payload;
     size_t latest_len;
@@ -37,7 +41,7 @@ static void vt_output_callback(
     CMSampleBufferRef sample_buffer) {
     (void)source_frame_ref_con;
     (void)info_flags;
-    struct VtAv1Encoder *enc = (struct VtAv1Encoder *)output_callback_ref_con;
+    struct VtEncoder *enc = (struct VtEncoder *)output_callback_ref_con;
     if (status != noErr || sample_buffer == NULL || enc == NULL) {
         if (enc != NULL) {
             dispatch_semaphore_signal(enc->encode_sem);
@@ -88,7 +92,7 @@ static void vt_output_callback(
     dispatch_semaphore_signal(enc->encode_sem);
 }
 
-static int recreate_session(struct VtAv1Encoder *enc, int32_t width, int32_t height, OSType pixel_format) {
+static int recreate_session(struct VtEncoder *enc, int32_t width, int32_t height, OSType pixel_format) {
     if (enc->session != NULL) {
         VTCompressionSessionInvalidate(enc->session);
         CFRelease(enc->session);
@@ -108,7 +112,7 @@ static int recreate_session(struct VtAv1Encoder *enc, int32_t width, int32_t hei
         kCFAllocatorDefault,
         width,
         height,
-        kCMVideoCodecType_AV1,
+        (CMVideoCodecType)enc->codec_type,
         NULL,
         (__bridge CFDictionaryRef)attrs,
         NULL,
@@ -128,23 +132,42 @@ static int recreate_session(struct VtAv1Encoder *enc, int32_t width, int32_t hei
     return 1;
 }
 
-int vt_av1_available(void) {
-    if (@available(macOS 14.0, *)) {
+int vt_encoder_available(int32_t codec_type) {
+    OSType type = (OSType)codec_type;
+    if (type == kCMVideoCodecType_AV1) {
+        if (@available(macOS 14.0, *)) {
+            return 1;
+        }
+        return 0;
+    }
+    if (type == kCMVideoCodecType_HEVC) {
+        if (@available(macOS 10.13, *)) {
+            return 1;
+        }
+        return 0;
+    }
+    if (type == kCMVideoCodecType_H264) {
         return 1;
     }
     return 0;
 }
 
-VtAv1Encoder *vt_av1_encoder_create(int32_t width, int32_t height, int32_t fps, int32_t bitrate_kbps) {
-    if (!vt_av1_available()) {
+VtEncoder *vt_encoder_create(
+    int32_t width,
+    int32_t height,
+    int32_t fps,
+    int32_t bitrate_kbps,
+    int32_t codec_type) {
+    if (!vt_encoder_available(codec_type)) {
         return NULL;
     }
-    struct VtAv1Encoder *enc = (struct VtAv1Encoder *)calloc(1, sizeof(struct VtAv1Encoder));
+    struct VtEncoder *enc = (struct VtEncoder *)calloc(1, sizeof(struct VtEncoder));
     if (enc == NULL) {
         return NULL;
     }
     enc->fps = fps > 0 ? fps : 60;
     enc->bitrate_bps = (bitrate_kbps > 0 ? bitrate_kbps : 12000) * 1000;
+    enc->codec_type = codec_type;
     enc->encode_sem = dispatch_semaphore_create(0);
     if (enc->encode_sem == NULL) {
         free(enc);
@@ -153,13 +176,14 @@ VtAv1Encoder *vt_av1_encoder_create(int32_t width, int32_t height, int32_t fps, 
     int32_t w = even_dim(width > 0 ? width : 1280);
     int32_t h = even_dim(height > 0 ? height : 720);
     if (!recreate_session(enc, w, h, kCVPixelFormatType_32BGRA)) {
+        free(enc->latest_payload);
         free(enc);
         return NULL;
     }
     return enc;
 }
 
-void vt_av1_encoder_destroy(VtAv1Encoder *encoder) {
+void vt_encoder_destroy(VtEncoder *encoder) {
     if (encoder == NULL) {
         return;
     }
@@ -200,7 +224,7 @@ static CVPixelBufferRef create_pixel_buffer_from_bgra(
 }
 
 static int vt_encode_pixel_buffer_internal(
-    VtAv1Encoder *encoder,
+    VtEncoder *encoder,
     CVPixelBufferRef pixel_buffer,
     int32_t width,
     int32_t height,
@@ -277,8 +301,8 @@ static int vt_encode_pixel_buffer_internal(
     return 1;
 }
 
-int vt_av1_encoder_encode(
-    VtAv1Encoder *encoder,
+int vt_encoder_encode(
+    VtEncoder *encoder,
     const uint8_t *bgra,
     int32_t width,
     int32_t height,
@@ -305,8 +329,8 @@ int vt_av1_encoder_encode(
     return ok;
 }
 
-int vt_av1_encoder_encode_pixel_buffer(
-    VtAv1Encoder *encoder,
+int vt_encoder_encode_pixel_buffer(
+    VtEncoder *encoder,
     void *pixel_buffer,
     int32_t width,
     int32_t height,
@@ -327,6 +351,6 @@ int vt_av1_encoder_encode_pixel_buffer(
         is_keyframe);
 }
 
-void vt_av1_free_buffer(uint8_t *data) {
+void vt_encoder_free_buffer(uint8_t *data) {
     free(data);
 }

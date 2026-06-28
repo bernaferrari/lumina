@@ -1,4 +1,13 @@
-//! macOS VideoToolbox AV1 hardware encoder (feature `videotoolbox`, macOS 14+).
+//! macOS VideoToolbox hardware encoder (feature `videotoolbox`).
+//!
+//! One backend for AV1 (macOS 14+), H.264, and HEVC: a `VTCompressionSession`
+//! is codec-specific, but the encode pipeline is identical — only the
+//! `codecType` constant passed to `VTCompressionSessionCreate` changes. That
+//! constant is selected from `VideoEncoderConfig::codec`.
+//!
+//! Only AV1 keeps a software fallback (rav1e): H.264/HEVC software encode is
+//! too slow for interactive remote desktop, so a missing HW session is a hard
+//! error for those codecs rather than a silent quality cliff.
 
 use lumina_capture::CapturedFrame;
 use lumina_core::capabilities::VideoCodec;
@@ -8,20 +17,20 @@ use crate::fast_av1::tune_from_metrics;
 use crate::motion::MotionMetrics;
 use crate::video::{EncodedVideoFrame, VideoEncoder, VideoEncoderConfig};
 
-#[cfg(all(feature = "videotoolbox", target_os = "macos"))]
 mod ffi {
     use std::os::raw::c_int;
 
     extern "C" {
-        pub fn vt_av1_available() -> c_int;
-        pub fn vt_av1_encoder_create(
+        pub fn vt_encoder_available(codec_type: i32) -> c_int;
+        pub fn vt_encoder_create(
             width: i32,
             height: i32,
             fps: i32,
             bitrate_kbps: i32,
+            codec_type: i32,
         ) -> *mut std::ffi::c_void;
-        pub fn vt_av1_encoder_destroy(encoder: *mut std::ffi::c_void);
-        pub fn vt_av1_encoder_encode(
+        pub fn vt_encoder_destroy(encoder: *mut std::ffi::c_void);
+        pub fn vt_encoder_encode(
             encoder: *mut std::ffi::c_void,
             bgra: *const u8,
             width: i32,
@@ -33,7 +42,8 @@ mod ffi {
             out_len: *mut usize,
             is_keyframe: *mut c_int,
         ) -> c_int;
-        pub fn vt_av1_encoder_encode_pixel_buffer(
+        #[cfg(feature = "sck")]
+        pub fn vt_encoder_encode_pixel_buffer(
             encoder: *mut std::ffi::c_void,
             pixel_buffer: *mut std::ffi::c_void,
             width: i32,
@@ -44,53 +54,90 @@ mod ffi {
             out_len: *mut usize,
             is_keyframe: *mut c_int,
         ) -> c_int;
-        pub fn vt_av1_free_buffer(data: *mut u8);
+        pub fn vt_encoder_free_buffer(data: *mut u8);
+    }
+}
+
+/// VideoToolbox codec-type FourCCs, mirroring CoreMedia's `CMVideoCodecType`
+/// constants (see `native/vt_bridge.h`). All values fit in a positive `i32`.
+const VT_CODEC_AV1: i32 = 0x61763031; // 'av01'
+const VT_CODEC_H264: i32 = 0x61766331; // 'avc1'
+const VT_CODEC_HEVC: i32 = 0x68766331; // 'hvc1'
+
+/// Maps a negotiated codec to its VideoToolbox codec-type constant, or `None`
+/// for codecs VideoToolbox cannot encode (VP8/VP9).
+fn vt_codec_type(codec: VideoCodec) -> Option<i32> {
+    match codec {
+        VideoCodec::Av1 => Some(VT_CODEC_AV1),
+        VideoCodec::H264 => Some(VT_CODEC_H264),
+        VideoCodec::H265 => Some(VT_CODEC_HEVC),
+        VideoCodec::Vp8 | VideoCodec::Vp9 => None,
     }
 }
 
 pub struct VideoToolboxEncoder {
-    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    /// Non-null when a live `VTCompressionSession` is active; null once the HW
+    /// session could not be created (AV1 then degrades to `fallback`).
     handle: *mut std::ffi::c_void,
+    codec: VideoCodec,
     config: VideoEncoderConfig,
-    fallback: VideoEncoder,
+    /// rav1e fallback, built only for AV1 (the sole software codec rav1e
+    /// speaks). `None` for H.264/HEVC, which have no acceptable SW path.
+    fallback: Option<VideoEncoder>,
     frame_count: u64,
-    #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
-    _unused: (),
 }
 
 impl VideoToolboxEncoder {
     pub fn new(config: VideoEncoderConfig) -> Result<Self> {
-        let fallback = VideoEncoder::new(config.clone());
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
-        {
-            if unsafe { ffi::vt_av1_available() } != 0 {
-                let fps = i32::try_from(config.max_fps.max(1)).unwrap_or(60);
-                let bitrate = i32::try_from(config.target_bitrate_kbps.max(800)).unwrap_or(12_000);
-                let width =
-                    i32::try_from(config.encode_width.max(2)).unwrap_or(1920);
-                let height =
-                    i32::try_from(config.encode_height.max(2)).unwrap_or(1080);
-                let handle = unsafe { ffi::vt_av1_encoder_create(width, height, fps, bitrate) };
-                if !handle.is_null() {
-                    tracing::info!("VideoToolbox AV1 hardware encoder active");
-                    return Ok(Self {
-                        handle,
-                        config,
-                        fallback,
-                        frame_count: 0,
-                    });
-                }
-                tracing::warn!("VideoToolbox AV1 init failed; using rav1e fallback");
+        let codec = config.codec;
+        // rav1e is AV1-only; never waste a context on a codec it can't encode.
+        let fallback = (codec == VideoCodec::Av1).then(|| VideoEncoder::new(config.clone()));
+
+        let Some(codec_type) = vt_codec_type(codec) else {
+            return Err(LuminaError::Codec(format!(
+                "VideoToolbox cannot encode {codec:?}"
+            )));
+        };
+
+        if unsafe { ffi::vt_encoder_available(codec_type) } != 0 {
+            let fps = i32::try_from(config.max_fps.max(1)).unwrap_or(60);
+            let bitrate = i32::try_from(config.target_bitrate_kbps.max(800)).unwrap_or(12_000);
+            let width = i32::try_from(config.encode_width.max(2)).unwrap_or(1920);
+            let height = i32::try_from(config.encode_height.max(2)).unwrap_or(1080);
+            let handle =
+                unsafe { ffi::vt_encoder_create(width, height, fps, bitrate, codec_type) };
+            if !handle.is_null() {
+                tracing::info!("VideoToolbox {codec:?} hardware encoder active");
+                return Ok(Self {
+                    handle,
+                    codec,
+                    config,
+                    fallback,
+                    frame_count: 0,
+                });
             }
+            // HW available per the OS check but session creation failed.
+            if fallback.is_some() {
+                tracing::warn!("VideoToolbox {codec:?} init failed; using rav1e fallback");
+            } else {
+                return Err(LuminaError::Codec(format!(
+                    "VideoToolbox {codec:?} init failed and no software fallback exists"
+                )));
+            }
+        } else if fallback.is_some() {
+            tracing::warn!("VideoToolbox {codec:?} unavailable on this macOS; using rav1e fallback");
+        } else {
+            return Err(LuminaError::Codec(format!(
+                "VideoToolbox {codec:?} unavailable on this macOS and no software fallback exists"
+            )));
         }
+
         Ok(Self {
-            #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
             handle: std::ptr::null_mut(),
+            codec,
             config,
             fallback,
             frame_count: 0,
-            #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
-            _unused: (),
         })
     }
 
@@ -100,20 +147,25 @@ impl VideoToolboxEncoder {
         force_keyframe: bool,
         motion: &MotionMetrics,
     ) -> Result<Vec<EncodedVideoFrame>> {
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
-        {
-            if !self.handle.is_null() {
-                return self.encode_vt(frame, force_keyframe, motion);
-            }
+        if !self.handle.is_null() {
+            return self.encode_vt(frame, force_keyframe, motion);
         }
-        self.fallback.encode(frame, force_keyframe, motion)
+        match &mut self.fallback {
+            Some(encoder) => encoder.encode(frame, force_keyframe, motion),
+            None => Err(LuminaError::Codec(format!(
+                "VideoToolbox {:?} session unavailable and no software fallback exists",
+                self.codec
+            ))),
+        }
     }
 
     pub fn drain_packets(&mut self) -> Result<Vec<EncodedVideoFrame>> {
-        self.fallback.drain_packets()
+        match &mut self.fallback {
+            Some(encoder) => encoder.drain_packets(),
+            None => Ok(Vec::new()),
+        }
     }
 
-    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
     fn encode_vt(
         &mut self,
         frame: &CapturedFrame,
@@ -141,9 +193,9 @@ impl VideoToolboxEncoder {
         let mut out_len: usize = 0;
         let mut is_keyframe: i32 = 0;
         let ok = unsafe {
-            #[cfg(all(feature = "sck", target_os = "macos"))]
+            #[cfg(feature = "sck")]
             if let Some(pixel_buffer) = frame.pixel_buffer_ptr() {
-                ffi::vt_av1_encoder_encode_pixel_buffer(
+                ffi::vt_encoder_encode_pixel_buffer(
                     self.handle,
                     pixel_buffer,
                     width,
@@ -155,7 +207,7 @@ impl VideoToolboxEncoder {
                     &mut is_keyframe,
                 )
             } else {
-                ffi::vt_av1_encoder_encode(
+                ffi::vt_encoder_encode(
                     self.handle,
                     frame.data.as_ptr(),
                     width,
@@ -168,9 +220,9 @@ impl VideoToolboxEncoder {
                     &mut is_keyframe,
                 )
             }
-            #[cfg(not(all(feature = "sck", target_os = "macos")))]
+            #[cfg(not(feature = "sck"))]
             {
-                ffi::vt_av1_encoder_encode(
+                ffi::vt_encoder_encode(
                     self.handle,
                     frame.data.as_ptr(),
                     width,
@@ -185,11 +237,19 @@ impl VideoToolboxEncoder {
             }
         };
         if ok == 0 || out_ptr.is_null() || out_len == 0 {
-            return self.fallback.encode(frame, force_keyframe, motion);
+            // HW encode produced nothing. AV1 can still use rav1e; H.264/HEVC
+            // have no SW fallback and must surface the failure.
+            return match &mut self.fallback {
+                Some(encoder) => encoder.encode(frame, force_keyframe, motion),
+                None => Err(LuminaError::Codec(format!(
+                    "VideoToolbox {:?} encode produced no output",
+                    self.codec
+                ))),
+            };
         }
 
         let data = unsafe { std::slice::from_raw_parts(out_ptr, out_len) }.to_vec();
-        unsafe { ffi::vt_av1_free_buffer(out_ptr) };
+        unsafe { ffi::vt_encoder_free_buffer(out_ptr) };
 
         Ok(vec![EncodedVideoFrame {
             data,
@@ -197,16 +257,15 @@ impl VideoToolboxEncoder {
             timestamp_us: u64::try_from(pts).unwrap_or(0),
             width: frame.width,
             height: frame.height,
-            codec: VideoCodec::Av1,
+            codec: self.codec,
         }])
     }
 }
 
 impl Drop for VideoToolboxEncoder {
     fn drop(&mut self) {
-        #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
         if !self.handle.is_null() {
-            unsafe { ffi::vt_av1_encoder_destroy(self.handle) };
+            unsafe { ffi::vt_encoder_destroy(self.handle) };
         }
     }
 }

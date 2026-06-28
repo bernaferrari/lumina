@@ -38,6 +38,10 @@ static CMVideoCodecType codec_from_id(int32_t codec) {
             return kCMVideoCodecType_AV1;
         case 2:
             return kCMVideoCodecType_VP9;
+        case 3:
+            return kCMVideoCodecType_H264;
+        case 4:
+            return kCMVideoCodecType_HEVC;
         default:
             return 0;
     }

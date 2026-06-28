@@ -9,7 +9,7 @@ extern "C" {
 
 typedef struct VtDecodeSession VtDecodeSession;
 
-/// 1 = AV1, 2 = VP9
+/// 1 = AV1, 2 = VP9, 3 = H264, 4 = HEVC (H265).
 int vt_decode_codec_available(int32_t codec);
 
 /// Creates a decoder handle. Pass 0×0 dimensions to defer session creation until ensure_dimensions.
