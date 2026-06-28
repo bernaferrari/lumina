@@ -16,7 +16,7 @@ class AndroidHardwareVideoEncoder(
     private val height: Int,
     private val fps: Int = 60,
     private val bitrateBps: Int = 12_000_000,
-    preferredCodec: VideoCodec = VideoCodec.AV1,
+    preferredCodec: VideoCodec = VideoCodec.H264,
 ) {
     val activeCodec: VideoCodec
     private var codec: MediaCodec? = null

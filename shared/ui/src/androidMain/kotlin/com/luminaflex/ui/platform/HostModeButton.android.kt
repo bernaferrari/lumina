@@ -55,11 +55,11 @@ actual fun HostModeButton(modifier: Modifier) {
     val configRepository: ConfigRepository = koinInject()
     val homeViewModel: HomeViewModel = koinInject()
     val homeState by homeViewModel.container.stateFlow.collectAsState()
+    val appConfig by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
     var relayUrlDraft by remember(appConfig.connectivity.relayUrl) {
         mutableStateOf(appConfig.connectivity.relayUrl.orEmpty())
     }
     var showHostPinDialog by remember { mutableStateOf(false) }
-    val appConfig by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
     val profile = StreamQualityProfiles.resolve(appConfig.streaming)
     val hostManager = remember { getKoin().get<HostSessionManager>() }
     val running by hostManager.state.collectAsState()

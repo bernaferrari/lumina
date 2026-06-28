@@ -36,9 +36,11 @@ internal object AndroidMediaCodecSupport {
 
     fun findEncoderMime(preferred: VideoCodec): Pair<String, VideoCodec> {
         val candidates = when (preferred) {
-            VideoCodec.AV1 -> listOf(VideoCodec.AV1, VideoCodec.VP9)
-            VideoCodec.VP9 -> listOf(VideoCodec.VP9, VideoCodec.AV1)
-            else -> listOf(VideoCodec.AV1, VideoCodec.VP9)
+            VideoCodec.H265 -> listOf(VideoCodec.H265, VideoCodec.H264, VideoCodec.AV1, VideoCodec.VP9)
+            VideoCodec.H264 -> listOf(VideoCodec.H264, VideoCodec.H265, VideoCodec.AV1, VideoCodec.VP9)
+            VideoCodec.AV1 -> listOf(VideoCodec.AV1, VideoCodec.H264, VideoCodec.VP9)
+            VideoCodec.VP9 -> listOf(VideoCodec.VP9, VideoCodec.H264, VideoCodec.AV1)
+            else -> listOf(VideoCodec.AV1, VideoCodec.H264, VideoCodec.VP9)
         }
         val codecList = MediaCodecList(MediaCodecList.REGULAR_CODECS)
 
@@ -129,17 +131,33 @@ internal object AndroidMediaCodecSupport {
     }
 
     private fun decoderCandidates(preferred: VideoCodec): List<String> = when (preferred) {
+        VideoCodec.H265 -> listOf(
+            MediaFormat.MIMETYPE_VIDEO_HEVC,
+            MediaFormat.MIMETYPE_VIDEO_AVC,
+            MediaFormat.MIMETYPE_VIDEO_AV1,
+            MediaFormat.MIMETYPE_VIDEO_VP9,
+        )
+        VideoCodec.H264 -> listOf(
+            MediaFormat.MIMETYPE_VIDEO_AVC,
+            MediaFormat.MIMETYPE_VIDEO_HEVC,
+            MediaFormat.MIMETYPE_VIDEO_AV1,
+            MediaFormat.MIMETYPE_VIDEO_VP9,
+        )
         VideoCodec.VP8 -> listOf(
             MediaFormat.MIMETYPE_VIDEO_VP8,
             MediaFormat.MIMETYPE_VIDEO_VP9,
+            MediaFormat.MIMETYPE_VIDEO_AVC,
             MediaFormat.MIMETYPE_VIDEO_AV1,
         )
         VideoCodec.VP9 -> listOf(
             MediaFormat.MIMETYPE_VIDEO_VP9,
+            MediaFormat.MIMETYPE_VIDEO_AVC,
             MediaFormat.MIMETYPE_VIDEO_AV1,
             MediaFormat.MIMETYPE_VIDEO_VP8,
         )
         else -> listOf(
+            MediaFormat.MIMETYPE_VIDEO_AVC,
+            MediaFormat.MIMETYPE_VIDEO_HEVC,
             MediaFormat.MIMETYPE_VIDEO_AV1,
             MediaFormat.MIMETYPE_VIDEO_VP9,
             MediaFormat.MIMETYPE_VIDEO_VP8,
@@ -154,7 +172,8 @@ internal object AndroidMediaCodecSupport {
         }
         VideoCodec.VP9 -> MediaFormat.MIMETYPE_VIDEO_VP9
         VideoCodec.VP8 -> MediaFormat.MIMETYPE_VIDEO_VP8
-        else -> null
+        VideoCodec.H264 -> MediaFormat.MIMETYPE_VIDEO_AVC
+        VideoCodec.H265 -> MediaFormat.MIMETYPE_VIDEO_HEVC
     }
 
     private fun isMimeSupportedOnDevice(mime: String): Boolean =
