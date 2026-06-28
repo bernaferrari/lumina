@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Common buttons & actions -->
+    <string name="cancel">Cancel</string>
+    <string name="back">Back</string>
+    <string name="continue_label">Continue</string>
+    <string name="done">Done</string>
+    <string name="remove">Remove</string>
+    <string name="save">Save</string>
+    <string name="connect">Connect</string>
+    <string name="open">Open</string>
+    <string name="close">Close</string>
+    <string name="clear">Clear</string>
+    <string name="edit">Edit</string>
+    <string name="delete">Delete</string>
+    <string name="add">Add</string>
+    <string name="send">Send</string>
+
+    <!-- Home screen -->
+    <string name="home_title">Your devices</string>
+    <string name="home_nearby">Nearby</string>
+    <string name="home_my_computers">My computers</string>
+    <string name="home_find_devices">Find my devices</string>
+    <string name="home_searching">Searching…</string>
+    <string name="home_find_devices_cd">Find devices</string>
+    <string name="home_address_book_cd">Address book</string>
+    <string name="home_settings_cd">Settings</string>
+    <string name="home_add_windows_cd">Add Windows PC</string>
+    <string name="home_add_vnc_cd">Add VNC computer</string>
+    <string name="home_share_invitation">Share invitation link</string>
+    <string name="home_invitation_copied">Invitation link copied</string>
+    <string name="home_connectivity_copied">Connectivity settings copied (YAML)</string>
+    <string name="home_connect_header">Connect to your computers</string>
+    <string name="home_share_this_computer">Share this computer</string>
+    <string name="home_share_subtitle">Let someone else connect securely — we\'ll walk you through relay and trust.</string>
+
+    <string name="home_vnc_computers">VNC computers</string>
+    <string name="home_windows_pcs">Windows PCs</string>
+    <string name="home_no_devices">No devices yet</string>
+    <string name="home_no_devices_desc">Turn on sharing on a computer, then search your network.</string>
+    <!-- Quick start guide -->
+    <string name="quick_title">Three steps to your desktop</string>
+    <string name="quick_intro">On the computer you want to reach, open Lumina and turn on Share this computer — then come back here.</string>
+    <string name="quick_step1_title">Share from the host</string>
+    <string name="quick_step1_body">Open Lumina on that computer and complete the sharing setup (relay + trust).</string>
+    <string name="quick_step2_title">Find on this device</string>
+    <string name="quick_step2_body">Tap Find my devices on your network, or enter the 9-digit code from the host.</string>
+    <string name="quick_step3_title">Open and control</string>
+    <string name="quick_step3_body">Tap Open on the right card. Use ≡ for files, audio, privacy screen, and display options.</string>
+
+    <!-- Address book -->
+    <string name="address_book_title">Address Book</string>
+    <string name="ab_back_cd">Back</string>
+    <string name="ab_no_saved">No saved computers yet</string>
+    <string name="ab_no_saved_desc">Connect to a device and it\'s saved automatically, or add one manually.</string>
+    <string name="ab_add_title">Add computer</string>
+    <string name="ab_edit_title">Edit computer</string>
+    <string name="ab_remove_title">Remove %1$s?</string>
+    <string name="ab_remove_desc">This removes the entry from your address book. Credentials are kept separately.</string>
+    <string name="ab_device_id">Device ID / host</string>
+    <string name="ab_display_name">Display name</string>
+    <string name="ab_notes_optional">Notes (optional)</string>
+    <string name="ab_platform">Platform</string>
+    <string name="ab_accent_color">Accent color</string>
+    <string name="ab_edit_cd">Edit</string>
+    <string name="ab_delete_cd">Delete</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_done">Done</string>
+    <string name="settings_intro">Only change these if you want to — defaults work for most people.</string>
+    <string name="settings_auto_find">Find devices automatically</string>
+    <string name="settings_auto_find_desc">Looks for computers on your Wi‑Fi when you open the app.</string>
+    <string name="settings_auto_find_soon">Coming soon on this device — enter an address or use a saved computer for now.</string>
+    <string name="settings_auto_connect">Open last computer automatically</string>
+    <string name="settings_auto_connect_desc_off">Connect to a computer once — then you can turn this on.</string>
+    <string name="settings_tailscale">Use Tailscale</string>
+    <string name="settings_tailscale_desc">Connect through your private tailnet when you\'re away from home.</string>
+    <string name="settings_phone_viewport">Phone-sized viewer window</string>
+    <string name="settings_phone_viewport_desc">Shrinks the window to feel like a phone screen — great for testing apps.</string>
+    <string name="settings_host_notif">Notification while sharing</string>
+    <string name="settings_host_notif_desc">Shows a small notice on this device while others can see your screen.</string>
+    <string name="settings_picture_quality">Picture quality</string>
+    <string name="settings_high_color">High quality color</string>
+    <string name="settings_lock_fps">Lock frame rate</string>
+    <string name="settings_lock_fps_desc">Keeps a steady %1$d fps. Adaptive quality only changes resolution and bitrate.</string>
+    <string name="settings_anywhere">Connect from anywhere</string>
+    <string name="settings_relay_desc">Relay URL for 9-digit IDs, support codes, and NAT traversal. Leave blank for LAN-only.</string>
+    <string name="settings_relay_url">Relay URL</string>
+    <string name="settings_relay_placeholder">https://relay.example.com</string>
+    <string name="settings_reconnect">Reconnect after a drop</string>
+    <string name="settings_reconnect_desc">Try once to resume if the connection blips during a session.</string>
+    <string name="settings_transport">Session transport</string>
+    <string name="settings_viewer">Viewer</string>
+    <string name="settings_smooth">Smooth scaling</string>
+    <string name="settings_smooth_desc">Softens the image when the stream is resized to fit your window. Turn off for a crisp, pixel-sharp look.</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_privacy">Privacy</string>
+    <string name="settings_e2e">End-to-end encryption</string>
+    <string name="settings_lock_pin">Lock app with PIN</string>
+    <string name="settings_change_pin">Change PIN</string>
+    <string name="settings_set_pin">Set PIN</string>
+    <string name="settings_biometric">Unlock with Face ID or fingerprint</string>
+    <string name="settings_biometric_desc">Skip the PIN when your device recognizes you.</string>
+    <string name="settings_conn_security">Connection security</string>
+    <string name="settings_trusted_devices">Trusted devices</string>
+    <string name="settings_quick_corners">Quick actions on screen corners</string>
+    <string name="settings_quick_corners_desc">During a session, tap a corner for menu, privacy mode, watch-only, or disconnect.</string>
+    <string name="settings_background">Background</string>
+    <string name="settings_advanced">Advanced</string>
+    <string name="settings_dev_mode">Developer mode</string>
+    <string name="settings_dev_mode_desc">Interaction logs, verbose host output, and other debug tools.</string>
+    <string name="settings_save_history">Save interaction history</string>
+    <string name="settings_save_history_desc">Writes JSONL events locally for debugging. Nothing is uploaded.</string>
+    <string name="settings_copy_yaml">Copy connectivity settings (YAML)</string>
+    <string name="settings_turn_server">TURN server (WAN)</string>
+    <string name="settings_turn_url">TURN URL</string>
+    <string name="settings_turn_user">TURN username</string>
+    <string name="settings_turn_pass">TURN password</string>
+    <string name="settings_experimental">Experimental session features</string>
+    <string name="settings_collab">Collaboration cursors</string>
+    <string name="settings_collab_desc">Show collaborator pointers during native sessions.</string>
+    <string name="settings_ai">AI assist hooks</string>
+    <string name="settings_ai_desc">Reserved for future session assist features.</string>
+    <string name="settings_printing">RDP printing negotiation</string>
+    <string name="settings_printing_desc">Advertise printing on compatible Windows RDP hosts.</string>
+    <string name="settings_trust_last">Trust last connected device</string>
+
+    <!-- Session screen -->
+    <string name="session_trust_host">Trust this host?</string>
+    <string name="session_trust_body">You\'re connecting to %1$s. Verify this certificate fingerprint matches the host before continuing.</string>
+    <string name="session_trust_connect">Trust and connect</string>
+    <string name="session_watch_only">Watch only</string>
+    <string name="session_privacy_on">Privacy on</string>
+    <string name="session_send_file">Send file</string>
+    <string name="session_send_photo">Send photo</string>
+    <string name="session_paste_now">Paste now</string>
+    <string name="session_paste_photo">Paste photo</string>
+    <string name="session_sending_file">Sending file…</string>
+    <string name="session_something_wrong">Something went wrong</string>
+    <string name="session_leave_cd">Leave session</string>
+    <string name="session_hide_controls_cd">Hide controls</string>
+    <string name="session_show_controls_cd">Show controls</string>
+    <string name="session_couldnt_connect">Couldn\'t connect</string>
+    <string name="session_connect_help">Confirm the host is sharing, awake, and reachable on your network or relay.</string>
+    <string name="session_go_back">Go back</string>
+    <string name="session_try_again">Try again</string>
+    <string name="session_controls_hint">Controls appear at the bottom once you\'re in</string>
+    <string name="session_done_drawing">Done drawing</string>
+    <string name="session_annotate">Annotate</string>
+    <string name="session_permissions">Permissions</string>
+    <string name="session_allow_input">Allow input</string>
+    <string name="session_allow_file_transfer">Allow file transfer</string>
+    <string name="session_allow_clipboard">Allow clipboard</string>
+    <string name="session_allow_chat">Allow chat</string>
+    <string name="session_chat">Chat</string>
+    <string name="session_message">Message</string>
+    <string name="session_send_cd">Send</string>
+    <string name="session_tunnels">Tunnels</string>
+    <string name="session_tunnels_desc">Open a SOCKS5 proxy on 127.0.0.1 routed to the remote host.</string>
+    <string name="session_local_port">Local port</string>
+    <string name="session_no_tunnels">No active tunnels</string>
+
+    <!-- Connection status -->
+    <string name="status_connected">Connected</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_reconnecting">Reconnecting…</string>
+    <string name="status_error">Couldn\'t connect</string>
+    <string name="status_not_connected">Not connected</string>
+    <string name="connecting_decoding">Almost there — bringing your screen in…</string>
+    <string name="connecting_reconnecting">Connection dropped — restoring your session…</string>
+    <string name="connecting_error">Check that the other device is awake, Lumina is open, and you\'re on the same network (or using a relay code).</string>
+    <string name="connecting_setup">Setting up a secure connection…</string>
+
+    <!-- Host mode / sharing -->
+    <string name="host_start_sharing">Start sharing</string>
+    <string name="host_stop_sharing">Stop sharing</string>
+
+    <!-- Host onboarding -->
+    <string name="onb_step_of">Step %1$d of %2$d</string>
+    <string name="onb_welcome_title">Share this computer</string>
+    <string name="onb_relay_title">Relay for remote access</string>
+    <string name="onb_relay_body">Add your relay URL so friends can reach you with a 9-digit ID when you\'re away from home Wi‑Fi.</string>
+    <string name="onb_pin_title">Protect this device</string>
+    <string name="onb_pin_body">Set a PIN so only you can open LuminaFlex on this computer while screen sharing is enabled.</string>
+    <string name="onb_pin_set_continue">PIN set — continue</string>
+    <string name="onb_ready_title">You\'re all set</string>
+    <string name="onb_relay_share_body">Share this 9-digit ID and password so others can reach you through the relay.</string>
+    <string name="onb_registering">Registering with relay…</string>
+    <string name="onb_copy_id">Copy ID</string>
+    <string name="onb_copy_password">Copy password</string>
+    <string name="onb_create_help_code">Create one-time help code</string>
+    <string name="onb_id_copied">Device ID copied</string>
+    <string name="onb_password_copied">Password copied</string>
+    <string name="onb_support_copied">Support code copied</string>
+    <string name="onb_trust_title">Trust certificate</string>
+    <string name="onb_trust_body">Viewers verify this fingerprint on first connect.</string>
+    <string name="onb_remote_title">Remote control</string>
+    <string name="onb_open_accessibility">Open Accessibility settings</string>
+    <string name="onb_start_sharing">Start sharing</string>
+</resources>

@@ -5,24 +5,30 @@ import androidx.compose.ui.graphics.ImageBitmap
 /**
  * macOS zero-copy presentation path: renders a hardware-decoded frame held as a retained
  * [CVPixelBuffer] (an IOSurface-backed BGRA texture) straight through Skia's **Metal** backend,
- * skipping the CPU `BGRA→RGBA→Skia Bitmap` copy the software [VideoFrameRenderer] performs.
+ * skipping the CPU `BGRA→RGBA→Skia Bitmap` path the software [VideoFrameRenderer] performs.
  *
- * ## Pipeline
+ * ## Why the adoption runs entirely in native code
  *
- * The VideoToolbox decoder (rust/lumina-decode) hands us a retained `CVImageBufferRef` as a raw
- * pointer (see `VideoDecoder::decode_zero_copy` / `DecodedPixelBuffer::take_pixel_buffer_ptr`).
- * That pixel buffer is IOSurface-backed, so Skia can adopt it directly as a Metal texture with no
- * pixel readback — the "key win": Skia renders directly from the Metal texture.
+ * The full `CVPixelBuffer → IOSurface → MTLTexture → SkImage` adoption cannot be assembled from
+ * Kotlin on skiko 0.148.x:
+ * - `org.jetbrains.skia.BackendTexture`'s `(ptr: Long)` constructor is **module-internal**
+ *   (compiler-enforced, even though the JVM bytecode flag is `ACC_PUBLIC`), and
+ *   `BackendTexture.Companion` only offers `makeGL(...)` — there is no public way to build the
+ *   Metal `GrBackendTexture` that `Image.adoptTextureFrom` requires.
+ * - `DirectContext.makeMetal` and `Image.adoptTextureFrom` *are* public, but without a public Metal
+ *   `BackendTexture` they are unusable here. Building that backend texture needs
+ *   `GrBackendTextures::MakeMetal`, a C++ Skia call that neither Kotlin nor Rust (which does not
+ *   link Skia) can make.
+ * - Compose/skiko also does not expose the `DirectContext`/`MTLDevice` its canvas renders with, so
+ *   even a natively-adopted texture on a bridge-owned device cannot composite into the Compose
+ *   canvas. The robust GPU path is therefore a native `CAMetalLayer` surface composited alongside
+ *   Compose (or a future skiko/Compose that exposes its GPU context).
  *
- * Because skiko 0.148.x does **not** expose any public GPU-image constructor — `Image(long)`,
- * `BackendTexture(long)` and `DirectContext(long)` are all module-internal, and
- * `BackendTexture.Companion` only offers a GL factory — the IOSurface→`MTLTexture`→`SkImage` step
- * cannot be assembled from Kotlin. It is delegated to the native [MetalTextureBridge], which owns
- * the Metal device/Skia context and either hands back a GPU-backed [ImageBitmap] or renders the
- * texture straight to a `CAMetalLayer` surface. See [MetalTextureBridge] for the native contract.
- *
- * The frame is `BGRA_8888` (VideoToolbox emits `kCVPixelFormatType_32BGRA`), so this path also
- * eliminates the software renderer's BGRA→RGBA channel permutation.
+ * All of which is why this class delegates the entire GPU step to a native [MetalTextureBridge]:
+ * the bridge owns the Metal device/Skia context and returns a GPU-backed [ImageBitmap] (or renders
+ * straight to a `CAMetalLayer`). See [MetalTextureBridge] for the native contract. The frame is
+ * `BGRA_8888` (VideoToolbox emits `kCVPixelFormatType_32BGRA`), so a working bridge also eliminates
+ * the software renderer's BGRA→RGBA permutation.
  *
  * ## Availability & fallback
  *
@@ -37,7 +43,7 @@ import androidx.compose.ui.graphics.ImageBitmap
  */
 class MetalVideoRenderer {
     /**
-     * Native bridge that owns the Metal device/Skia context and performs the GPU-image adoption.
+     * Native bridge that owns the Metal device/Skia context and performs the full GPU adoption.
      * Defaults to [UnavailableMetalTextureBridge] (software fallback) until a native impl loads.
      */
     private val bridge: MetalTextureBridge = MetalTextureBridge.load()

@@ -49,6 +49,8 @@ import com.luminaflex.ui.platform.supportsHostMode
 import com.luminaflex.ui.platform.supportsMdnsDiscovery
 import com.luminaflex.ui.platform.supportsPhoneViewportSetting
 import com.luminaflex.ui.viewmodel.HomeSettingsState
+import com.luminaflex.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -97,7 +99,7 @@ fun SettingsSheet(
     if (prefersSettingsDialog) {
         AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text("Settings") },
+            title = { Text(stringResource(Res.string.settings_title)) },
             text = {
                 SettingsBody(
                     settings = settings,
@@ -141,7 +143,7 @@ fun SettingsSheet(
             },
             confirmButton = {
                 TextButton(onClick = onDismiss) {
-                    Text("Done")
+                    Text(stringResource(Res.string.settings_done))
                 }
             },
         )
@@ -239,54 +241,54 @@ private fun SettingsBody(
     ) {
         if (!prefersSettingsDialog) {
             Text(
-                text = "Settings",
+                text = stringResource(Res.string.settings_title),
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
         Text(
-            text = "Only change these if you want to — defaults work for most people.",
+            text = stringResource(Res.string.settings_intro),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(16.dp))
 
         SettingsToggle(
-            title = "Find devices automatically",
+            title = stringResource(Res.string.settings_auto_find),
             description = if (supportsMdnsDiscovery) {
-                "Looks for computers on your Wi‑Fi when you open the app."
+                stringResource(Res.string.settings_auto_find_desc)
             } else {
-                "Coming soon on this device — enter an address or use a saved computer for now."
+                stringResource(Res.string.settings_auto_find_soon)
             },
             checked = settings.autoFindDevices,
             enabled = supportsMdnsDiscovery,
             onCheckedChange = onAutoFindDevicesChanged,
         )
         SettingsToggle(
-            title = "Open last computer automatically",
+            title = stringResource(Res.string.settings_auto_connect),
             description = autoConnectDescription(settings),
             checked = settings.autoConnectEnabled,
             enabled = settings.lastConnectedHostName != null,
             onCheckedChange = onAutoConnectChanged,
         )
         SettingsToggle(
-            title = "Use Tailscale",
-            description = "Connect through your private tailnet when you're away from home.",
+            title = stringResource(Res.string.settings_tailscale),
+            description = stringResource(Res.string.settings_tailscale_desc),
             checked = settings.tailscaleEnabled,
             onCheckedChange = onTailscaleChanged,
         )
         if (supportsPhoneViewportSetting) {
             SettingsToggle(
-                title = "Phone-sized viewer window",
-                description = "Shrinks the window to feel like a phone screen — great for testing apps.",
+                title = stringResource(Res.string.settings_phone_viewport),
+                description = stringResource(Res.string.settings_phone_viewport_desc),
                 checked = settings.phoneViewportDefault,
                 onCheckedChange = onPhoneViewportChanged,
             )
         }
         if (showHostNotificationToggle) {
             SettingsToggle(
-                title = "Notification while sharing",
-                description = "Shows a small notice on this device while others can see your screen.",
+                title = stringResource(Res.string.settings_host_notif),
+                description = stringResource(Res.string.settings_host_notif_desc),
                 checked = settings.hostLiveNotification,
                 onCheckedChange = onHostNotificationChanged,
             )
@@ -294,7 +296,7 @@ private fun SettingsBody(
 
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "Picture quality",
+            text = stringResource(Res.string.settings_picture_quality),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -309,7 +311,7 @@ private fun SettingsBody(
             onSelected = onStreamQualityChanged,
         )
         SettingsToggle(
-            title = "High quality color",
+            title = stringResource(Res.string.settings_high_color),
             description = if (supportsPhoneViewportSetting) {
                 "Full color depth and wide P3 when supported. Uses more bandwidth."
             } else {
@@ -319,8 +321,8 @@ private fun SettingsBody(
             onCheckedChange = onHighQualityColorChanged,
         )
         SettingsToggle(
-            title = "Lock frame rate",
-            description = "Keeps a steady ${settings.targetFps} fps. Adaptive quality only changes resolution and bitrate.",
+            title = stringResource(Res.string.settings_lock_fps),
+            description = stringResource(Res.string.settings_lock_fps_desc, settings.targetFps),
             checked = settings.frameRateLock,
             onCheckedChange = onFrameRateLockChanged,
         )
@@ -332,20 +334,20 @@ private fun SettingsBody(
 
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "Connect from anywhere",
+            text = stringResource(Res.string.settings_anywhere),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = "Relay URL for 9-digit IDs, support codes, and NAT traversal. Leave blank for LAN-only.",
+            text = stringResource(Res.string.settings_relay_desc),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = 8.dp),
         )
         SettingsTextField(
             value = settings.relayUrl,
-            label = "Relay URL",
-            placeholder = "https://relay.example.com",
+            label = stringResource(Res.string.settings_relay_url),
+            placeholder = stringResource(Res.string.settings_relay_placeholder),
             onValueChange = onRelayUrlChanged,
         )
         if (settings.relayOnboardingHint.isNotBlank()) {
@@ -357,13 +359,13 @@ private fun SettingsBody(
             )
         }
         SettingsToggle(
-            title = "Reconnect after a drop",
-            description = "Try once to resume if the connection blips during a session.",
+            title = stringResource(Res.string.settings_reconnect),
+            description = stringResource(Res.string.settings_reconnect_desc),
             checked = settings.autoReconnectSessions,
             onCheckedChange = onAutoReconnectSessionsChanged,
         )
         Text(
-            text = "Session transport",
+            text = stringResource(Res.string.settings_transport),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
@@ -375,20 +377,20 @@ private fun SettingsBody(
         )
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "Viewer",
+            text = stringResource(Res.string.settings_viewer),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
         )
         SettingsToggle(
-            title = "Smooth scaling",
-            description = "Softens the image when the stream is resized to fit your window. Turn off for a crisp, pixel-sharp look.",
+            title = stringResource(Res.string.settings_smooth),
+            description = stringResource(Res.string.settings_smooth_desc),
             checked = settings.smoothScaling,
             onCheckedChange = onSmoothScalingChanged,
         )
 
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "Appearance",
+            text = stringResource(Res.string.settings_appearance),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -400,12 +402,12 @@ private fun SettingsBody(
 
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "Privacy",
+            text = stringResource(Res.string.settings_privacy),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
-            text = "End-to-end encryption",
+            text = stringResource(Res.string.settings_e2e),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = 4.dp),
@@ -418,7 +420,7 @@ private fun SettingsBody(
             color = MaterialTheme.colorScheme.outline,
         )
         SettingsToggle(
-            title = "Lock app with PIN",
+            title = stringResource(Res.string.settings_lock_pin),
             description = if (settings.hasPinSet) {
                 "Ask for your PIN when you open LuminaFlex."
             } else {
@@ -432,16 +434,16 @@ private fun SettingsBody(
             onClick = onSetPinRequested,
             modifier = Modifier.padding(vertical = 4.dp),
         ) {
-            Text(if (settings.hasPinSet) "Change PIN" else "Set PIN")
+            Text(if (settings.hasPinSet) stringResource(Res.string.settings_change_pin) else stringResource(Res.string.settings_set_pin))
         }
         SettingsToggle(
-            title = "Unlock with Face ID or fingerprint",
-            description = "Skip the PIN when your device recognizes you.",
+            title = stringResource(Res.string.settings_biometric),
+            description = stringResource(Res.string.settings_biometric_desc),
             checked = settings.biometricUnlock,
             onCheckedChange = onBiometricUnlockChanged,
         )
         Text(
-            text = "Connection security",
+            text = stringResource(Res.string.settings_conn_security),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
@@ -454,7 +456,7 @@ private fun SettingsBody(
             color = MaterialTheme.colorScheme.outline,
         )
         Text(
-            text = "Trusted devices",
+            text = stringResource(Res.string.settings_trusted_devices),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
@@ -482,7 +484,7 @@ private fun SettingsBody(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 TextButton(onClick = { onRemoveTrustedHost(hostId) }) {
-                    Text("Remove")
+                    Text(stringResource(Res.string.remove))
                 }
             }
         }
@@ -492,15 +494,15 @@ private fun SettingsBody(
         ) {
             Text(
                 if (settings.lastConnectedHostId.isNullOrBlank()) {
-                    "Trust last connected device"
+                    stringResource(Res.string.settings_trust_last)
                 } else {
                     "Trust ${settings.lastConnectedHostId}"
                 },
             )
         }
         SettingsToggle(
-            title = "Quick actions on screen corners",
-            description = "During a session, tap a corner for menu, privacy mode, watch-only, or disconnect.",
+            title = stringResource(Res.string.settings_quick_corners),
+            description = stringResource(Res.string.settings_quick_corners_desc),
             checked = settings.hotCorners,
             onCheckedChange = onHotCornersChanged,
         )
@@ -518,7 +520,7 @@ private fun SettingsBody(
         if (supportsMenuBarIconSetting) {
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "Background",
+                text = stringResource(Res.string.settings_background),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -559,20 +561,20 @@ private fun SettingsBody(
 
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "Advanced",
+            text = stringResource(Res.string.settings_advanced),
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurface,
         )
         SettingsToggle(
-            title = "Developer mode",
-            description = "Interaction logs, verbose host output, and other debug tools.",
+            title = stringResource(Res.string.settings_dev_mode),
+            description = stringResource(Res.string.settings_dev_mode_desc),
             checked = settings.developerMode,
             onCheckedChange = onDeveloperModeChanged,
         )
         if (settings.developerMode) {
             SettingsToggle(
-                title = "Save interaction history",
-                description = "Writes JSONL events locally for debugging. Nothing is uploaded.",
+                title = stringResource(Res.string.settings_save_history),
+                description = stringResource(Res.string.settings_save_history_desc),
                 checked = settings.auditLogging,
                 onCheckedChange = onAuditLoggingChanged,
             )
@@ -580,52 +582,52 @@ private fun SettingsBody(
                 onClick = onExportConfigYaml,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             ) {
-                Text("Copy connectivity settings (YAML)")
+                Text(stringResource(Res.string.settings_copy_yaml))
             }
             DeveloperLogPath()
             Text(
-                text = "TURN server (WAN)",
+                text = stringResource(Res.string.settings_turn_server),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
             )
             SettingsTextField(
                 value = settings.turnUrl,
-                label = "TURN URL",
+                label = stringResource(Res.string.settings_turn_url),
                 placeholder = "turn:turn.example.com:3478",
                 onValueChange = onTurnUrlChanged,
             )
             SettingsTextField(
                 value = settings.turnUsername,
-                label = "TURN username",
+                label = stringResource(Res.string.settings_turn_user),
                 onValueChange = onTurnUsernameChanged,
             )
             SettingsTextField(
                 value = settings.turnCredential,
-                label = "TURN password",
+                label = stringResource(Res.string.settings_turn_pass),
                 onValueChange = onTurnCredentialChanged,
             )
             Text(
-                text = "Experimental session features",
+                text = stringResource(Res.string.settings_experimental),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
             )
             SettingsToggle(
-                title = "Collaboration cursors",
-                description = "Show collaborator pointers during native sessions.",
+                title = stringResource(Res.string.settings_collab),
+                description = stringResource(Res.string.settings_collab_desc),
                 checked = settings.collaboration,
                 onCheckedChange = onCollaborationChanged,
             )
             SettingsToggle(
-                title = "AI assist hooks",
-                description = "Reserved for future session assist features.",
+                title = stringResource(Res.string.settings_ai),
+                description = stringResource(Res.string.settings_ai_desc),
                 checked = settings.aiAssist,
                 onCheckedChange = onAiAssistChanged,
             )
             SettingsToggle(
-                title = "RDP printing negotiation",
-                description = "Advertise printing on compatible Windows RDP hosts.",
+                title = stringResource(Res.string.settings_printing),
+                description = stringResource(Res.string.settings_printing_desc),
                 checked = settings.printing,
                 onCheckedChange = onPrintingChanged,
             )

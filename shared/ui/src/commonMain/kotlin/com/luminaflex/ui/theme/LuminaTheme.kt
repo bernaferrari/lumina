@@ -29,10 +29,13 @@ val LocalLuminaExpressiveTokens = staticCompositionLocalOf {
 @Composable
 fun LuminaTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    dynamicColor: Boolean = true,
     colorSchemeOverride: ColorScheme? = null,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = colorSchemeOverride ?: if (darkTheme) LuminaDarkColorScheme else LuminaLightColorScheme
+    val colorScheme = colorSchemeOverride
+        ?: if (dynamicColor) rememberLuminaDynamicColorScheme(darkTheme)
+        else if (darkTheme) LuminaDarkColorScheme else LuminaLightColorScheme
     val tokens = if (darkTheme) {
         LuminaExpressiveTokens(
             gradientPrimary = LuminaPalette.AuroraCyan,

@@ -60,6 +60,8 @@ import com.luminaflex.ui.viewmodel.HomeSideEffect
 import com.luminaflex.ui.viewmodel.HomeViewModel
 import com.luminaflex.ui.viewmodel.friendlyPlatformLabel
 import org.koin.compose.koinInject
+import com.luminaflex.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /** Accent colors offered when creating/editing an address-book entry. */
 private val ADDRESS_BOOK_COLORS = listOf(
@@ -100,10 +102,10 @@ fun AddressBookScreen(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             LargeTopAppBar(
-                title = { Text("Address Book") },
+                title = { Text(stringResource(Res.string.address_book_title)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(Res.string.ab_back_cd))
                     }
                 },
                 scrollBehavior = scrollBehavior,
@@ -114,7 +116,7 @@ fun AddressBookScreen(
             ExtendedFloatingActionButton(
                 onClick = { showAddDialog = true },
                 icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text("Add") },
+                text = { Text(stringResource(Res.string.add)) },
             )
         },
     ) { padding ->
@@ -133,13 +135,13 @@ fun AddressBookScreen(
                 )
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    "No saved computers yet",
+                    stringResource(Res.string.ab_no_saved),
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Connect to a device and it's saved automatically, or add one manually.",
+                    stringResource(Res.string.ab_no_saved_desc),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -169,7 +171,7 @@ fun AddressBookScreen(
 
     if (showAddDialog) {
         AddressBookEntryDialog(
-            title = "Add computer",
+            title = stringResource(Res.string.ab_add_title),
             initialHostId = "",
             initialDisplayName = "",
             initialPlatform = Platform.WEB,
@@ -186,7 +188,7 @@ fun AddressBookScreen(
 
     editing?.let { host ->
         AddressBookEntryDialog(
-            title = "Edit computer",
+            title = stringResource(Res.string.ab_edit_title),
             initialHostId = host.hostId,
             initialDisplayName = host.displayName,
             initialPlatform = host.platform,
@@ -207,15 +209,15 @@ fun AddressBookScreen(
         LuminaExpressiveDialog(
             visible = true,
             onDismiss = { pendingDelete = null },
-            title = "Remove ${host.displayName}?",
-            confirmLabel = "Remove",
+            title = stringResource(Res.string.ab_remove_title, host.displayName),
+            confirmLabel = stringResource(Res.string.remove),
             onConfirm = {
                 viewModel.removeFromAddressBook(host.id)
                 pendingDelete = null
             },
         ) {
             Text(
-                "This removes the entry from your address book. Credentials are kept separately.",
+                stringResource(Res.string.ab_remove_desc),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -283,13 +285,13 @@ private fun SavedHostRow(
                 )
             }
             IconButton(onClick = onEdit) {
-                Icon(Icons.Rounded.Edit, contentDescription = "Edit")
+                Icon(Icons.Rounded.Edit, contentDescription = stringResource(Res.string.ab_edit_cd))
             }
             IconButton(onClick = onDelete) {
-                Icon(Icons.Rounded.Delete, contentDescription = "Delete")
+                Icon(Icons.Rounded.Delete, contentDescription = stringResource(Res.string.ab_delete_cd))
             }
             Spacer(Modifier.width(4.dp))
-            FilledTonalButton(onClick = onConnect) { Text("Connect") }
+            FilledTonalButton(onClick = onConnect) { Text(stringResource(Res.string.connect)) }
         }
     }
 }
@@ -319,7 +321,7 @@ private fun AddressBookEntryDialog(
         visible = true,
         onDismiss = onDismiss,
         title = title,
-        confirmLabel = "Save",
+        confirmLabel = stringResource(Res.string.save),
         confirmEnabled = hostId.trim().isNotEmpty(),
         onConfirm = {
             onConfirm(hostId.trim(), name.trim(), platform, notes.trim(), selectedColor)
@@ -329,7 +331,7 @@ private fun AddressBookEntryDialog(
             OutlinedTextField(
                 value = hostId,
                 onValueChange = { if (hostIdEditable) hostId = it },
-                label = { Text("Device ID / host") },
+                label = { Text(stringResource(Res.string.ab_device_id)) },
                 singleLine = true,
                 enabled = hostIdEditable,
                 modifier = Modifier.fillMaxWidth(),
@@ -337,17 +339,17 @@ private fun AddressBookEntryDialog(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("Display name") },
+                label = { Text(stringResource(Res.string.ab_display_name)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 value = notes,
                 onValueChange = { notes = it },
-                label = { Text("Notes (optional)") },
+                label = { Text(stringResource(Res.string.ab_notes_optional)) },
                 modifier = Modifier.fillMaxWidth(),
             )
-            Text("Platform", style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(Res.string.ab_platform), style = MaterialTheme.typography.labelLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Platform.entries.forEach { p ->
                     FilterChip(
@@ -357,7 +359,7 @@ private fun AddressBookEntryDialog(
                     )
                 }
             }
-            Text("Accent color", style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(Res.string.ab_accent_color), style = MaterialTheme.typography.labelLarge)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 ADDRESS_BOOK_COLORS.forEach { hex ->
                     val color = parseHexColor(hex) ?: MaterialTheme.colorScheme.primary

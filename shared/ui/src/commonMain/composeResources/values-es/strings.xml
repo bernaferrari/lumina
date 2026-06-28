@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Common buttons & actions -->
+    <string name="cancel">Cancelar</string>
+    <string name="back">Atrás</string>
+    <string name="continue_label">Continuar</string>
+    <string name="done">Hecho</string>
+    <string name="remove">Quitar</string>
+    <string name="save">Guardar</string>
+    <string name="connect">Conectar</string>
+    <string name="open">Abrir</string>
+    <string name="close">Cerrar</string>
+    <string name="clear">Borrar</string>
+    <string name="edit">Editar</string>
+    <string name="delete">Eliminar</string>
+    <string name="add">Añadir</string>
+    <string name="send">Enviar</string>
+
+    <!-- Home screen -->
+    <string name="home_title">Tus dispositivos</string>
+    <string name="home_nearby">Cerca</string>
+    <string name="home_my_computers">Mis equipos</string>
+    <string name="home_find_devices">Buscar mis dispositivos</string>
+    <string name="home_searching">Buscando…</string>
+    <string name="home_find_devices_cd">Buscar dispositivos</string>
+    <string name="home_address_book_cd">Libreta de direcciones</string>
+    <string name="home_settings_cd">Ajustes</string>
+    <string name="home_add_windows_cd">Añadir PC Windows</string>
+    <string name="home_add_vnc_cd">Añadir equipo VNC</string>
+    <string name="home_share_invitation">Compartir enlace de invitación</string>
+    <string name="home_invitation_copied">Enlace de invitación copiado</string>
+    <string name="home_connectivity_copied">Ajustes de conectividad copiados (YAML)</string>
+    <string name="home_connect_header">Conéctate a tus equipos</string>
+    <string name="home_share_this_computer">Comparte este equipo</string>
+    <string name="home_share_subtitle">Permite que otra persona se conecte de forma segura: te guiaremos por el relay y la confianza.</string>
+
+    <string name="home_vnc_computers">Equipos VNC</string>
+    <string name="home_windows_pcs">PC Windows</string>
+    <string name="home_no_devices">Aún no hay dispositivos</string>
+    <string name="home_no_devices_desc">Activa el uso compartido en un equipo y luego busca en tu red.</string>
+    <!-- Quick start guide -->
+    <string name="quick_title">Tres pasos para tu escritorio</string>
+    <string name="quick_intro">En el equipo al que quieres acceder, abre Lumina y activa Compartir este equipo; luego vuelve aquí.</string>
+    <string name="quick_step1_title">Comparte desde el host</string>
+    <string name="quick_step1_body">Abre Lumina en ese equipo y completa la configuración de uso compartido (relay + confianza).</string>
+    <string name="quick_step2_title">Búscalo en este dispositivo</string>
+    <string name="quick_step2_body">Toca Buscar mis dispositivos en tu red o introduce el código de 9 dígitos del host.</string>
+    <string name="quick_step3_title">Abre y controla</string>
+    <string name="quick_step3_body">Toca Abrir en la tarjeta de la derecha. Usa ≡ para archivos, audio, pantalla de privacidad y opciones de pantalla.</string>
+
+    <!-- Address book -->
+    <string name="address_book_title">Libreta de direcciones</string>
+    <string name="ab_back_cd">Atrás</string>
+    <string name="ab_no_saved">Aún no hay equipos guardados</string>
+    <string name="ab_no_saved_desc">Conéctate a un dispositivo y se guardará automáticamente, o añade uno manualmente.</string>
+    <string name="ab_add_title">Añadir equipo</string>
+    <string name="ab_edit_title">Editar equipo</string>
+    <string name="ab_remove_title">¿Quitar %1$s?</string>
+    <string name="ab_remove_desc">Esto elimina la entrada de tu libreta de direcciones. Las credenciales se guardan por separado.</string>
+    <string name="ab_device_id">ID de dispositivo / host</string>
+    <string name="ab_display_name">Nombre para mostrar</string>
+    <string name="ab_notes_optional">Notas (opcional)</string>
+    <string name="ab_platform">Plataforma</string>
+    <string name="ab_accent_color">Color de acento</string>
+    <string name="ab_edit_cd">Editar</string>
+    <string name="ab_delete_cd">Eliminar</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Ajustes</string>
+    <string name="settings_done">Hecho</string>
+    <string name="settings_intro">Cambia esto solo si quieres: los valores predeterminados sirven para la mayoría.</string>
+    <string name="settings_auto_find">Buscar dispositivos automáticamente</string>
+    <string name="settings_auto_find_desc">Busca equipos en tu Wi‑Fi al abrir la aplicación.</string>
+    <string name="settings_auto_find_soon">Próximamente en este dispositivo: introduce una dirección o usa un equipo guardado por ahora.</string>
+    <string name="settings_auto_connect">Abrir el último equipo automáticamente</string>
+    <string name="settings_auto_connect_desc_off">Conéctate a un equipo una vez y luego podrás activar esto.</string>
+    <string name="settings_tailscale">Usar Tailscale</string>
+    <string name="settings_tailscale_desc">Conéctate a través de tu tailnet privada cuando no estés en casa.</string>
+    <string name="settings_phone_viewport">Ventana del visor tamaño teléfono</string>
+    <string name="settings_phone_viewport_desc">Reduce la ventana para que parezca la pantalla de un teléfono; ideal para probar apps.</string>
+    <string name="settings_host_notif">Notificación al compartir</string>
+    <string name="settings_host_notif_desc">Muestra un pequeño aviso en este dispositivo mientras otros pueden ver tu pantalla.</string>
+    <string name="settings_picture_quality">Calidad de imagen</string>
+    <string name="settings_high_color">Color de alta calidad</string>
+    <string name="settings_lock_fps">Fijar velocidad de fotogramas</string>
+    <string name="settings_lock_fps_desc">Mantiene %1$d fps estables. La calidad adaptativa solo cambia resolución y bitrate.</string>
+    <string name="settings_anywhere">Conéctate desde cualquier lugar</string>
+    <string name="settings_relay_desc">URL del relay para IDs de 9 dígitos, códigos de soporte y NAT traversal. Déjalo en blanco para solo LAN.</string>
+    <string name="settings_relay_url">URL del relay</string>
+    <string name="settings_relay_placeholder">https://relay.ejemplo.com</string>
+    <string name="settings_reconnect">Reconectar tras una caída</string>
+    <string name="settings_reconnect_desc">Intenta una vez reanudar la sesión si la conexión falla un momento.</string>
+    <string name="settings_transport">Transporte de sesión</string>
+    <string name="settings_viewer">Visor</string>
+    <string name="settings_smooth">Escalado suave</string>
+    <string name="settings_smooth_desc">Suaviza la imagen al redimensionar la transmisión para tu ventana. Desactívalo para una imagen nítida y definida.</string>
+    <string name="settings_appearance">Apariencia</string>
+    <string name="settings_privacy">Privacidad</string>
+    <string name="settings_e2e">Cifrado de extremo a extremo</string>
+    <string name="settings_lock_pin">Bloquear la app con PIN</string>
+    <string name="settings_change_pin">Cambiar PIN</string>
+    <string name="settings_set_pin">Definir PIN</string>
+    <string name="settings_biometric">Desbloquear con Face ID o huella</string>
+    <string name="settings_biometric_desc">Omite el PIN cuando tu dispositivo te reconozca.</string>
+    <string name="settings_conn_security">Seguridad de conexión</string>
+    <string name="settings_trusted_devices">Dispositivos de confianza</string>
+    <string name="settings_quick_corners">Acciones rápidas en las esquinas</string>
+    <string name="settings_quick_corners_desc">Durante una sesión, toca una esquina para menú, modo privacidad, solo visualización o desconexión.</string>
+    <string name="settings_background">Segundo plano</string>
+    <string name="settings_advanced">Avanzado</string>
+    <string name="settings_dev_mode">Modo desarrollador</string>
+    <string name="settings_dev_mode_desc">Registros de interacción, salida detallada del host y otras herramientas de depuración.</string>
+    <string name="settings_save_history">Guardar historial de interacciones</string>
+    <string name="settings_save_history_desc">Escribe eventos JSONL localmente para depuración. No se sube nada.</string>
+    <string name="settings_copy_yaml">Copiar ajustes de conectividad (YAML)</string>
+    <string name="settings_turn_server">Servidor TURN (WAN)</string>
+    <string name="settings_turn_url">URL de TURN</string>
+    <string name="settings_turn_user">Usuario de TURN</string>
+    <string name="settings_turn_pass">Contraseña de TURN</string>
+    <string name="settings_experimental">Funciones experimentales de sesión</string>
+    <string name="settings_collab">Cursores de colaboración</string>
+    <string name="settings_collab_desc">Mostrar punteros de colaboradores en sesiones nativas.</string>
+    <string name="settings_ai">Enganches de asistencia por IA</string>
+    <string name="settings_ai_desc">Reservado para futuras funciones de asistencia en sesión.</string>
+    <string name="settings_printing">Negociación de impresión RDP</string>
+    <string name="settings_printing_desc">Anunciar impresión en hosts Windows RDP compatibles.</string>
+    <string name="settings_trust_last">Confiar en el último dispositivo conectado</string>
+
+    <!-- Session screen -->
+    <string name="session_trust_host">¿Confiar en este host?</string>
+    <string name="session_trust_body">Te estás conectando a %1$s. Verifica que esta huella de certificado coincide con el host antes de continuar.</string>
+    <string name="session_trust_connect">Confiar y conectar</string>
+    <string name="session_watch_only">Solo visualización</string>
+    <string name="session_privacy_on">Privacidad activada</string>
+    <string name="session_send_file">Enviar archivo</string>
+    <string name="session_send_photo">Enviar foto</string>
+    <string name="session_paste_now">Pegar ahora</string>
+    <string name="session_paste_photo">Pegar foto</string>
+    <string name="session_sending_file">Enviando archivo…</string>
+    <string name="session_something_wrong">Algo salió mal</string>
+    <string name="session_leave_cd">Salir de la sesión</string>
+    <string name="session_hide_controls_cd">Ocultar controles</string>
+    <string name="session_show_controls_cd">Mostrar controles</string>
+    <string name="session_couldnt_connect">No se pudo conectar</string>
+    <string name="session_connect_help">Confirma que el host está compartiendo, despierto y accesible en tu red o relay.</string>
+    <string name="session_go_back">Volver</string>
+    <string name="session_try_again">Reintentar</string>
+    <string name="session_controls_hint">Los controles aparecen abajo cuando estés dentro</string>
+    <string name="session_done_drawing">Terminar dibujo</string>
+    <string name="session_annotate">Anotar</string>
+    <string name="session_permissions">Permisos</string>
+    <string name="session_allow_input">Permitir entrada</string>
+    <string name="session_allow_file_transfer">Permitir transferencia de archivos</string>
+    <string name="session_allow_clipboard">Permitir portapapeles</string>
+    <string name="session_allow_chat">Permitir chat</string>
+    <string name="session_chat">Chat</string>
+    <string name="session_message">Mensaje</string>
+    <string name="session_send_cd">Enviar</string>
+    <string name="session_tunnels">Túneles</string>
+    <string name="session_tunnels_desc">Abre un proxy SOCKS5 en 127.0.0.1 dirigido al host remoto.</string>
+    <string name="session_local_port">Puerto local</string>
+    <string name="session_no_tunnels">Sin túneles activos</string>
+
+    <!-- Connection status -->
+    <string name="status_connected">Conectado</string>
+    <string name="status_connecting">Conectando…</string>
+    <string name="status_reconnecting">Reconectando…</string>
+    <string name="status_error">No se pudo conectar</string>
+    <string name="status_not_connected">No conectado</string>
+    <string name="connecting_decoding">Casi listo: trayendo tu pantalla…</string>
+    <string name="connecting_reconnecting">Se cayó la conexión: restaurando tu sesión…</string>
+    <string name="connecting_error">Comprueba que el otro dispositivo está despierto, Lumina está abierta y usáis la misma red (o un código de relay).</string>
+    <string name="connecting_setup">Configurando una conexión segura…</string>
+
+    <!-- Host mode / sharing -->
+    <string name="host_start_sharing">Empezar a compartir</string>
+    <string name="host_stop_sharing">Dejar de compartir</string>
+
+    <!-- Host onboarding -->
+    <string name="onb_step_of">Paso %1$d de %2$d</string>
+    <string name="onb_welcome_title">Comparte este equipo</string>
+    <string name="onb_relay_title">Relay para acceso remoto</string>
+    <string name="onb_relay_body">Añade tu URL de relay para que tus amigos puedan contactarte con un ID de 9 dígitos cuando no estés en el Wi‑Fi de casa.</string>
+    <string name="onb_pin_title">Protege este dispositivo</string>
+    <string name="onb_pin_body">Define un PIN para que solo tú puedas abrir LuminaFlex en este equipo mientras el uso compartido de pantalla esté activo.</string>
+    <string name="onb_pin_set_continue">PIN definido: continuar</string>
+    <string name="onb_ready_title">Ya está todo listo</string>
+    <string name="onb_relay_share_body">Comparte este ID de 9 dígitos y contraseña para que otros puedan contactarte a través del relay.</string>
+    <string name="onb_registering">Registrando con el relay…</string>
+    <string name="onb_copy_id">Copiar ID</string>
+    <string name="onb_copy_password">Copiar contraseña</string>
+    <string name="onb_create_help_code">Crear código de ayuda de un solo uso</string>
+    <string name="onb_id_copied">ID de dispositivo copiado</string>
+    <string name="onb_password_copied">Contraseña copiada</string>
+    <string name="onb_support_copied">Código de soporte copiado</string>
+    <string name="onb_trust_title">Certificado de confianza</string>
+    <string name="onb_trust_body">Los visores verifican esta huella en la primera conexión.</string>
+    <string name="onb_remote_title">Control remoto</string>
+    <string name="onb_open_accessibility">Abrir ajustes de Accesibilidad</string>
+    <string name="onb_start_sharing">Empezar a compartir</string>
+</resources>

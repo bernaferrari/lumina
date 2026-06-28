@@ -2,6 +2,7 @@ package com.luminaflex.ui.render
 
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import com.luminaflex.engine.protocol.PixelFormat
 import com.luminaflex.engine.protocol.VideoFrame
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
@@ -11,16 +12,20 @@ import org.jetbrains.skia.ImageInfo
 
 /**
  * Desktop (JVM/Skia) renderer. A single Skia [Bitmap] backing store is owned by
- * the instance and reused across frames of the same dimensions; pixels are
+ * the instance and reused across frames of the same dimensions + color type; pixels are
  * uploaded in place via [Bitmap.installPixels] and re-wrapped with
  * [Image.makeFromBitmap]. Compose Desktop rasterizes through Skia/Metal, so the
  * image is uploaded to the GPU before the next frame reuses the bitmap.
  *
- * On macOS, [renderFromPixelBuffer] offers a zero-copy alternative: a retained `CVPixelBuffer`
- * from VideoToolbox is presented directly through Skia's Metal backend (see [MetalVideoRenderer]),
- * avoiding the CPU `BGRA→RGBA→Bitmap` copy entirely. This software [render] path remains the
- * universal fallback (and the only path when a Metal bridge is unavailable or the frame arrives
- * as RGBA bytes).
+ * The [render] path honors [VideoFrame.format]: BGRA frames (VideoToolbox's native output) are
+ * sampled with [ColorType.BGRA_8888], RGBA frames with [ColorType.RGBA_8888]. Skia handles both
+ * natively, so the upstream pipeline can hand us VideoToolbox's BGRA bytes directly and skip the
+ * CPU `BGRA→RGBA` permutation that a format-blind renderer would force.
+ *
+ * On macOS, [renderFromPixelBuffer] is the hardware (IOSurface) entry: a retained `CVPixelBuffer`
+ * from VideoToolbox is adopted as a Metal texture via [MetalVideoRenderer]. It is inactive until a
+ * native Metal bridge loads (see [MetalTextureBridge]); until then it returns `null` and callers
+ * use this software [render] path, which remains the universal fallback.
  *
  * Scoping the bitmap to the instance (rather than a process-global mutable) keeps
  * concurrent sessions and multi-window viewers from aliasing the same buffer.
@@ -29,6 +34,7 @@ actual class VideoFrameRenderer {
     private var skiaBitmap: Bitmap? = null
     private var cachedWidth: Int = 0
     private var cachedHeight: Int = 0
+    private var cachedColorType: ColorType = ColorType.RGBA_8888
 
     /**
      * Zero-copy Metal presentation backend. Lazily wraps the Metal/Skia path; inactive until a
@@ -43,8 +49,18 @@ actual class VideoFrameRenderer {
         val requiredBytes = width * height * 4
         if (frame.data.size < requiredBytes) return null
 
-        val info = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
-        val skiaBitmap = if (cachedWidth == width && cachedHeight == height && this.skiaBitmap != null) {
+        // Honor the declared pixel format: VideoToolbox emits BGRA, libvpx/dav1d emit RGBA.
+        // Skia samples both natively, so mapping the format here lets the upstream pipeline skip
+        // a CPU BGRA↔RGBA permutation it would otherwise have to perform before handing us bytes.
+        val colorType = when (frame.format) {
+            PixelFormat.BGRA -> ColorType.BGRA_8888
+            else -> ColorType.RGBA_8888
+        }
+        val info = ImageInfo(width, height, colorType, ColorAlphaType.UNPREMUL)
+        val skiaBitmap = if (
+            cachedWidth == width && cachedHeight == height &&
+            cachedColorType == colorType && this.skiaBitmap != null
+        ) {
             this.skiaBitmap!!
         } else {
             Bitmap().also { bitmap ->
@@ -52,6 +68,7 @@ actual class VideoFrameRenderer {
                 this.skiaBitmap = bitmap
                 cachedWidth = width
                 cachedHeight = height
+                cachedColorType = colorType
             }
         }
 
@@ -80,4 +97,6 @@ actual class VideoFrameRenderer {
     internal val backingWidthForTest: Int get() = cachedWidth
     /** Test hook: height last allocated into the backing store. */
     internal val backingHeightForTest: Int get() = cachedHeight
+    /** Test hook: Skia color type last allocated into the backing store. */
+    internal val backingColorTypeForTest: ColorType get() = cachedColorType
 }
