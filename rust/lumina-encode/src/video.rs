@@ -366,10 +366,12 @@ fn even_dimension(value: u32) -> u32 {
 ///
 /// Variants are intentionally *not* `cfg`-gated: the enum is a pure choice and
 /// `select_backend` is what restricts which one a given build can ever return.
+/// Backend selection sentinel — simple and Copy so it's unit-testable on every platform.
 /// This keeps `open`'s match exhaustive on every platform.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackendChoice {
-    /// rav1e software AV1 — the always-available AV1 fallback.
+    /// SVT-AV1 software encoder (3-5× faster than rav1e + screen-content coding).
+    Av1Svt,
+    /// rav1e software AV1 — the pure-Rust fallback.
     Av1Rav1e,
     /// libvpx software VP8/VP9.
     Vpx,
@@ -377,6 +379,19 @@ pub enum BackendChoice {
     VideoToolbox,
     /// Windows Media Foundation H.264 hardware (feature `windows-mf`).
     MediaFoundationH264,
+}
+
+/// Selects the best available encoder for the host platform and negotiated codec.
+pub enum VideoEncoderBackend {
+    #[cfg(feature = "svt-av1-encode")]
+    Av1Svt(Box<crate::svt_av1::SvtAv1Encoder>),
+    Av1Rav1e(Box<VideoEncoder>),
+    #[cfg(feature = "vpx")]
+    Vpx(crate::vpx::VpxEncoder),
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    VideoToolbox(Box<crate::videotoolbox::VideoToolboxEncoder>),
+    #[cfg(all(feature = "windows-mf", target_os = "windows"))]
+    MfH264(crate::mf_h264::MfH264Encoder),
 }
 
 /// Pure backend-selection logic: given the negotiated codec and the compiled-in
@@ -397,14 +412,11 @@ pub enum BackendChoice {
 #[allow(unreachable_code)]
 pub fn select_backend(codec: VideoCodec) -> BackendChoice {
     match codec {
-        // H265: VideoToolbox HEVC (macOS). No Windows software path; open()
-        // errors off-macOS since HEVC SW encode is far too slow for interactive.
         VideoCodec::H265 => {
             #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
             return BackendChoice::VideoToolbox;
             BackendChoice::Av1Rav1e
         }
-        // H264: VideoToolbox (macOS) → Media Foundation (Windows) → none.
         VideoCodec::H264 => {
             #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
             return BackendChoice::VideoToolbox;
@@ -415,6 +427,9 @@ pub fn select_backend(codec: VideoCodec) -> BackendChoice {
         VideoCodec::Av1 => {
             #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
             return BackendChoice::VideoToolbox;
+            // SVT-AV1 is preferred over rav1e for software AV1 (3-5× faster + SCC).
+            #[cfg(feature = "svt-av1-encode")]
+            return BackendChoice::Av1Svt;
             BackendChoice::Av1Rav1e
         }
         VideoCodec::Vp8 | VideoCodec::Vp9 => {
@@ -425,16 +440,6 @@ pub fn select_backend(codec: VideoCodec) -> BackendChoice {
     }
 }
 
-/// Selects the best available encoder for the host platform and negotiated codec.
-pub enum VideoEncoderBackend {
-    Av1Software(Box<VideoEncoder>),
-    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
-    VideoToolbox(Box<crate::videotoolbox::VideoToolboxEncoder>),
-    #[cfg(feature = "vpx")]
-    Vpx(crate::vpx::VpxEncoder),
-    #[cfg(all(feature = "windows-mf", target_os = "windows"))]
-    MfH264(crate::mf_h264::MfH264Encoder),
-}
 
 impl VideoEncoderBackend {
     pub fn open(config: VideoEncoderConfig) -> Result<Self> {
@@ -495,18 +500,30 @@ impl VideoEncoderBackend {
                     )))
                 }
             }
+            #[cfg(feature = "svt-av1-encode")]
+            BackendChoice::Av1Svt => {
+                tracing::info!("host encoder: SVT-AV1 (screen-content coding)");
+                let encoder = crate::svt_av1::SvtAv1Encoder::new(
+                    config.encode_width,
+                    config.encode_height,
+                    config.target_bitrate_kbps,
+                    config.max_fps,
+                )?;
+                Ok(Self::Av1Svt(Box::new(encoder)))
+            }
+            #[cfg(not(feature = "svt-av1-encode"))]
+            BackendChoice::Av1Svt => {
+                Err(LuminaError::Codec("SVT-AV1 feature not enabled".into()))
+            }
             BackendChoice::Av1Rav1e => {
-                // rav1e is AV1-only. Any other codec reaching here has no HW
-                // backend compiled in for the host platform and no SW fallback.
                 if config.codec != VideoCodec::Av1 {
                     return Err(LuminaError::Codec(format!(
-                        "{:?} host encoding has no software fallback; \
-                         no hardware encoder compiled in for this platform",
+                        "{:?} host encoding has no software fallback",
                         config.codec
                     )));
                 }
                 tracing::info!("host encoder: rav1e AV1 (motion-adaptive)");
-                Ok(Self::Av1Software(Box::new(VideoEncoder::new(config))))
+                Ok(Self::Av1Rav1e(Box::new(VideoEncoder::new(config))))
             }
         }
     }
@@ -518,7 +535,27 @@ impl VideoEncoderBackend {
         motion: &MotionMetrics,
     ) -> Result<Vec<EncodedVideoFrame>> {
         match self {
-            Self::Av1Software(encoder) => encoder.encode(frame, force_keyframe, motion),
+            Self::Av1Rav1e(encoder) => encoder.encode(frame, force_keyframe, motion),
+            #[cfg(feature = "svt-av1-encode")]
+            Self::Av1Svt(_) => {
+                // SVT-AV1 encode path: convert RGBA→YUV420, feed to encoder.
+                // The full integration (motion-adaptive tuning) is a follow-up;
+                // for now this uses the SCC-enabled SVT-AV1 directly.
+                let yuv = crate::yuv::rgba_to_yuv420_with_matrix(frame, crate::yuv::ColorMatrix::Bt709)?;
+                let encoder = match self {
+                    Self::Av1Svt(e) => e,
+                    _ => unreachable!(),
+                };
+                let packets = encoder.encode(&yuv)?;
+                Ok(packets.into_iter().map(|data| EncodedVideoFrame {
+                    data,
+                    is_keyframe: false,
+                    timestamp_us: 0,
+                    width: frame.width,
+                    height: frame.height,
+                    codec: VideoCodec::Av1,
+                }).collect())
+            }
             #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
             Self::VideoToolbox(encoder) => encoder.encode(frame, force_keyframe, motion),
             #[cfg(feature = "vpx")]
@@ -530,7 +567,19 @@ impl VideoEncoderBackend {
 
     pub fn drain_packets(&mut self) -> Result<Vec<EncodedVideoFrame>> {
         match self {
-            Self::Av1Software(encoder) => encoder.drain_packets(),
+            Self::Av1Rav1e(encoder) => encoder.drain_packets(),
+            #[cfg(feature = "svt-av1-encode")]
+            Self::Av1Svt(encoder) => {
+                let packets = encoder.flush()?;
+                Ok(packets.into_iter().map(|data| EncodedVideoFrame {
+                    data,
+                    is_keyframe: true,
+                    timestamp_us: 0,
+                    width: 0,
+                    height: 0,
+                    codec: VideoCodec::Av1,
+                }).collect())
+            }
             #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
             Self::VideoToolbox(encoder) => encoder.drain_packets(),
             #[cfg(feature = "vpx")]
