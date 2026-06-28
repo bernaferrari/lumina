@@ -8,8 +8,8 @@ TARGET="${1:-release}"
 EXTRA=()
 [[ "$TARGET" == "release" ]] && EXTRA+=(--release)
 
-ANDROID_BASE=(-p lumina-ffi --no-default-features --features webrtc,mobile-openssl)
-IOS_FLAGS=(-p lumina-ffi --no-default-features --features webrtc,mobile-vpx-decode,mobile-openssl)
+ANDROID_BASE=(-p lumina-ffi --no-default-features --features webrtc,mobile-vpx-decode,mobile-openssl,vnc-sftp,audio-encode)
+IOS_FLAGS=(-p lumina-ffi --no-default-features --features webrtc,mobile-vpx-decode,mobile-openssl,vnc-sftp,audio-encode)
 IOS_DIR="$ROOT/shared/engine/lumina-ffi-ios"
 BINDINGS_DIR="$IOS_DIR/Sources"
 VPX_VERSION="${VPX_VERSION:-1.14.1}"

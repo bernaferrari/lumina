@@ -51,6 +51,7 @@ import {
   getStoredHostRegistration,
 } from "./wormhole.js";
 import { renderQrSvg } from "./qr.js";
+import { WebHost } from "./host.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -136,6 +137,12 @@ const els = {
   btnShareCopy: $("btn-share-copy"),
   shareStatus: $("share-status"),
   shareDone: $("share-done"),
+  btnScreenShare: $("btn-screen-share"),
+  hostCard: $("host-card"),
+  hostDeviceId: $("host-device-id"),
+  hostStatus: $("host-status"),
+  btnStopShare: $("btn-stop-share"),
+  btnCopyDeviceId: $("btn-copy-device-id"),
 };
 
 const stream = new StreamCanvas(els.canvas, { smoothScaling: true });
@@ -954,6 +961,90 @@ function bindChrome() {
   els.btnShare?.addEventListener("click", openShareDialog);
   els.btnShareCopy?.addEventListener("click", copyShareLink);
   els.shareDone?.addEventListener("click", () => els.shareDialog.close());
+
+// === Web Host Mode — share your screen from the browser ===
+
+let webHost = null;
+
+async function startScreenShare() {
+  if (webHost) return;
+
+  webHost = new WebHost({
+    relayBaseUrl: relayBaseUrl(),
+    onStatus: (msg, isError) => setHostStatus(msg, isError),
+    onState: (st) => updateHostUI(st),
+    onViewer: (connected) => {
+      if (connected) {
+        setHostStatus("Viewer connected — streaming your screen");
+      } else {
+        setHostStatus("Viewer disconnected — waiting for new viewer…");
+      }
+    },
+  });
+
+  try {
+    await webHost.registerDevice();
+    await webHost.startCapture({ width: 1920, height: 1080, fps: 30, bitrate: 4_000_000 });
+    showHostCard(webHost.getDeviceId());
+    await webHost.waitForViewer();
+  } catch (error) {
+    console.warn("screen share failed", error);
+    setHostStatus(error.message || "Screen share failed", true);
+    stopScreenShare();
+  }
+}
+
+function stopScreenShare() {
+  webHost?.stop();
+  webHost = null;
+  els.hostCard.hidden = true;
+  els.connectCard.hidden = false;
+  els.btnScreenShare.disabled = false;
+}
+
+function showHostCard(deviceId) {
+  els.connectCard.hidden = true;
+  els.hostCard.hidden = false;
+  els.hostDeviceId.textContent = deviceId || "—";
+  els.btnScreenShare.disabled = true;
+}
+
+function setHostStatus(msg, isError = false) {
+  els.hostStatus.textContent = msg;
+  els.hostStatus.dataset.tone = isError ? "error" : "muted";
+}
+
+function updateHostUI(state) {
+  switch (state) {
+    case "capturing":
+      setHostStatus("Screen captured — registering with relay…");
+      break;
+    case "waiting":
+      setHostStatus("Waiting for a viewer to connect…");
+      break;
+    case "streaming":
+      setHostStatus("Streaming!");
+      break;
+    case "stopped":
+      stopScreenShare();
+      break;
+    default:
+      break;
+  }
+}
+
+els.btnScreenShare?.addEventListener("click", startScreenShare);
+els.btnStopShare?.addEventListener("click", stopScreenShare);
+els.btnCopyDeviceId?.addEventListener("click", async () => {
+  const id = webHost?.getDeviceId();
+  if (!id) return;
+  try {
+    await navigator.clipboard.writeText(id);
+    setHostStatus("Device ID copied — share it so someone can connect");
+  } catch {
+    setHostStatus("Copy failed — select the device ID manually", true);
+  }
+});
 
   window.addEventListener("resize", () => {
     stream.resizeToDisplay();

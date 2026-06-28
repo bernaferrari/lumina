@@ -105,6 +105,23 @@
           <button type="button" class="btn ghost btn-share" id="btn-share" hidden>
             Share this computer
           </button>
+          <button type="button" class="btn ghost btn-screen-share" id="btn-screen-share">
+            🖥 Share my screen
+          </button>
+        </section>
+
+        <section class="host-card" id="host-card" hidden>
+          <h2>Sharing your screen</h2>
+          <div class="host-device-row">
+            <span class="host-label">Device ID:</span>
+            <code class="host-device-id" id="host-device-id">—</code>
+          </div>
+          <p class="host-status" id="host-status">Initializing…</p>
+          <div class="host-actions">
+            <button type="button" class="btn primary" id="btn-stop-share">Stop sharing</button>
+            <button type="button" class="btn ghost" id="btn-copy-device-id">Copy device ID</button>
+          </div>
+        </section>
         </section>
 
         <div class="canvas-wrap" id="canvas-wrap" hidden>
