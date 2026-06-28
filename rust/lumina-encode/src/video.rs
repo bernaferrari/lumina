@@ -368,6 +368,7 @@ fn even_dimension(value: u32) -> u32 {
 /// `select_backend` is what restricts which one a given build can ever return.
 /// Backend selection sentinel — simple and Copy so it's unit-testable on every platform.
 /// This keeps `open`'s match exhaustive on every platform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackendChoice {
     /// SVT-AV1 software encoder (3-5× faster than rav1e + screen-content coding).
     Av1Svt,
@@ -537,15 +538,11 @@ impl VideoEncoderBackend {
         match self {
             Self::Av1Rav1e(encoder) => encoder.encode(frame, force_keyframe, motion),
             #[cfg(feature = "svt-av1-encode")]
-            Self::Av1Svt(_) => {
+            Self::Av1Svt(encoder) => {
                 // SVT-AV1 encode path: convert RGBA→YUV420, feed to encoder.
                 // The full integration (motion-adaptive tuning) is a follow-up;
                 // for now this uses the SCC-enabled SVT-AV1 directly.
                 let yuv = crate::yuv::rgba_to_yuv420_with_matrix(frame, crate::yuv::ColorMatrix::Bt709)?;
-                let encoder = match self {
-                    Self::Av1Svt(e) => e,
-                    _ => unreachable!(),
-                };
                 let packets = encoder.encode(&yuv)?;
                 Ok(packets.into_iter().map(|data| EncodedVideoFrame {
                     data,
@@ -569,16 +566,13 @@ impl VideoEncoderBackend {
         match self {
             Self::Av1Rav1e(encoder) => encoder.drain_packets(),
             #[cfg(feature = "svt-av1-encode")]
-            Self::Av1Svt(encoder) => {
-                let packets = encoder.flush()?;
-                Ok(packets.into_iter().map(|data| EncodedVideoFrame {
-                    data,
-                    is_keyframe: true,
-                    timestamp_us: 0,
-                    width: 0,
-                    height: 0,
-                    codec: VideoCodec::Av1,
-                }).collect())
+            Self::Av1Svt(_encoder) => {
+                // drain_packets is invoked between frames, not at end of
+                // stream. SVT-AV1's `encode()` already drains every available
+                // packet in the same call (via its next_frame loop), so there
+                // is nothing left to pull here. Calling `flush()` mid-stream
+                // would emit an EOS marker and corrupt the bitstream.
+                Ok(Vec::new())
             }
             #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
             Self::VideoToolbox(encoder) => encoder.drain_packets(),
@@ -611,11 +605,20 @@ mod tests {
         }
     }
 
-    /// Without the `videotoolbox` feature, AV1 must resolve to software rav1e.
+    /// Without the `videotoolbox` feature, AV1 must resolve to a *software*
+    /// encoder: SVT-AV1 when its feature is enabled (preferred — 3-5× faster
+    /// with native screen-content coding), otherwise rav1e.
     #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
     #[test]
     fn av1_falls_back_to_software_without_videotoolbox() {
-        assert_eq!(select_backend(VideoCodec::Av1), BackendChoice::Av1Rav1e);
+        #[cfg(feature = "svt-av1-encode")]
+        {
+            assert_eq!(select_backend(VideoCodec::Av1), BackendChoice::Av1Svt);
+        }
+        #[cfg(not(feature = "svt-av1-encode"))]
+        {
+            assert_eq!(select_backend(VideoCodec::Av1), BackendChoice::Av1Rav1e);
+        }
     }
 
     /// With `videotoolbox` on macOS, AV1 must PREFER the hardware path.

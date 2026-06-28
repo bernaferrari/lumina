@@ -106,7 +106,7 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
         max_height: negotiated_caps.max_height,
         bitrate_kbps: negotiated_caps.bitrate_kbps,
         max_fps: negotiated_caps.max_fps,
-        color_space: negotiated_caps.color_space.clone(),
+        color_space: negotiated_caps.color_space,
     };
     send_control_message(
         &runtime,

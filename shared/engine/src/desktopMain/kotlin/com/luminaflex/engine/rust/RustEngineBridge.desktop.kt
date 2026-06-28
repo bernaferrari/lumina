@@ -4,12 +4,19 @@ import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.RemoteDisplay
 import com.luminaflex.engine.host.HostStreamRuntimeConfig
 import com.luminaflex.engine.protocol.InputEvent
+import com.luminaflex.engine.security.bindSecretCipherBackend
 import org.koin.core.annotation.Singleton
 import uniffi.lumina_ffi.FrameCallback
 
 @Singleton
 actual class RustEngineBridge actual constructor() {
     private val serializer = RustBridgeSerializer()
+    init {
+        // Register the Rust credential AEAD as the domain's preferred cipher
+        // backend the moment the bridge exists; the domain falls back to its
+        // built-in AES-GCM until then (and in its own unit tests).
+        bindSecretCipherBackend(this::secretSeal, this::secretOpen)
+    }
 
     actual fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) {
         UniffiBridgeCore.initialize(sessionId, relayEndpoint, capabilitiesJson)

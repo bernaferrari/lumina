@@ -82,7 +82,6 @@ fn run_capture_loop(
     let frame_samples = usize::from(channels.max(1)) * 960;
 
     let err_fn = |error| warn!("audio stream error: {error}");
-    let sender_clone = sender.clone();
     let enabled_clone = enabled.clone();
 
     let stream = match sample_format {
@@ -99,7 +98,7 @@ fn run_capture_loop(
                     sample_rate,
                     channels,
                     &mut encoder,
-                    &sender_clone,
+                    &sender,
                     &mut started,
                 );
             },
@@ -119,7 +118,7 @@ fn run_capture_loop(
                     sample_rate,
                     channels,
                     &mut encoder,
-                    &sender_clone,
+                    &sender,
                     &mut started,
                 );
             },

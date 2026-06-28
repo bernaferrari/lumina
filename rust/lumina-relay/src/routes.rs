@@ -486,7 +486,6 @@ async fn connect_device(
     let token = uuid::Uuid::new_v4().to_string();
     let agreed = body
         .transport
-        .clone()
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| "WEBRTC".into());
     state
@@ -760,7 +759,6 @@ async fn api_create_session(
     let token = uuid::Uuid::new_v4().to_string();
     let agreed = body
         .transport
-        .clone()
         .filter(|t| !t.is_empty())
         .unwrap_or_else(|| "WEBRTC".into());
     state

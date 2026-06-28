@@ -9,6 +9,7 @@ import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.RemoteDirShortcut
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
 import com.luminaflex.engine.protocol.RemoteFileEntry
+import com.luminaflex.engine.security.bindSecretCipherBackend
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
@@ -31,6 +32,12 @@ import platform.posix.memcpy
 actual class RustEngineBridge actual constructor() {
     private val serializer = RustBridgeSerializer()
     private val bridge = LuminaFfiBridge.shared()
+    init {
+        // Register the Rust credential AEAD as the domain's preferred cipher
+        // backend the moment the bridge exists; the domain falls back to its
+        // built-in AES-CBC + HMAC until then (and in its own unit tests).
+        bindSecretCipherBackend(this::secretSeal, this::secretOpen)
+    }
 
     actual fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) {
         bridge.initializeWithSessionId(sessionId, relayEndpoint, capabilitiesJson)

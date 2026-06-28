@@ -507,8 +507,7 @@ impl LuminaRdpdrBackend {
 
         if req.initial_query != 0 {
             let dir_path = path.clone();
-            let pattern = req.path.clone();
-            let entries = match build_dir_entries(&dir_path, &pattern) {
+            let entries = match build_dir_entries(&dir_path, &req.path) {
                 Ok(entries) => entries,
                 Err(status) => {
                     return Ok(Self::respond(RdpdrPdu::ClientDriveQueryDirectoryResponse(

@@ -1,12 +1,9 @@
 //! Build `moq_native_ietf::tls::Config` from Lumina host certificate (DER).
 
-use std::io::Cursor;
-
 use anyhow::Context;
 use lumina_transport::tls;
 use moq_native_ietf::tls::{Args as TlsArgs, Config as MoqTlsConfig};
 use rustls::pki_types::CertificateDer;
-use rustls_pemfile::certs;
 use std::path::Path;
 
 /// Trust a single Lumina host cert (DER file) for MoQT client connections.
@@ -51,25 +48,4 @@ fn base64_pem_block(data: &[u8], out: &mut Vec<u8>) {
         out.extend_from_slice(chunk);
         out.push(b'\n');
     }
-}
-
-/// Parse PEM chain for moq-native server (relay-sidecar on host).
-#[allow(dead_code)]
-pub fn server_tls_from_pem(cert_pem: &Path, key_pem: &Path) -> anyhow::Result<MoqTlsConfig> {
-    TlsArgs {
-        cert: vec![cert_pem.to_path_buf()],
-        key: vec![key_pem.to_path_buf()],
-        root: vec![],
-        disable_verify: false,
-    }
-    .load()
-}
-
-#[allow(dead_code)]
-pub fn read_certs_from_pem(path: &Path) -> anyhow::Result<Vec<CertificateDer<'static>>> {
-    let mut file = Cursor::new(std::fs::read(path)?);
-    let certs: Vec<CertificateDer<'static>> = certs(&mut file)
-        .collect::<Result<Vec<_>, _>>()
-        .context("parse pem certs")?;
-    Ok(certs)
 }

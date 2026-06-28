@@ -549,32 +549,26 @@ mod tests {
 
     #[test]
     fn h264_hw_decoder_or_negotiation_fallback() {
-        match VideoDecoder::try_new(VideoCodec::H264) {
-            Ok(decoder) => {
-                assert_eq!(decoder.codec(), VideoCodec::H264);
-                #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
-                if crate::videotoolbox::VideoToolboxDecoder::available(VideoCodec::H264) {
-                    assert!(decoder.uses_hardware_decode());
-                }
+        if let Ok(decoder) = VideoDecoder::try_new(VideoCodec::H264) {
+            assert_eq!(decoder.codec(), VideoCodec::H264);
+            #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+            if crate::videotoolbox::VideoToolboxDecoder::available(VideoCodec::H264) {
+                assert!(decoder.uses_hardware_decode());
             }
-            // No HW H.264 on this platform and no software fallback: negotiation falls back to VP9/AV1.
-            Err(_) => {}
         }
+        // No HW H.264 on this platform and no software fallback: negotiation falls back to VP9/AV1.
     }
 
     #[test]
     fn h265_hw_decoder_or_negotiation_fallback() {
-        match VideoDecoder::try_new(VideoCodec::H265) {
-            Ok(decoder) => {
-                assert_eq!(decoder.codec(), VideoCodec::H265);
-                #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
-                if crate::videotoolbox::VideoToolboxDecoder::available(VideoCodec::H265) {
-                    assert!(decoder.uses_hardware_decode());
-                }
+        if let Ok(decoder) = VideoDecoder::try_new(VideoCodec::H265) {
+            assert_eq!(decoder.codec(), VideoCodec::H265);
+            #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+            if crate::videotoolbox::VideoToolboxDecoder::available(VideoCodec::H265) {
+                assert!(decoder.uses_hardware_decode());
             }
-            // No HW H.265 on this platform and no software fallback: negotiation falls back to VP9/AV1.
-            Err(_) => {}
         }
+        // No HW H.265 on this platform and no software fallback: negotiation falls back to VP9/AV1.
     }
 
     #[cfg(all(feature = "videotoolbox", target_os = "macos"))]

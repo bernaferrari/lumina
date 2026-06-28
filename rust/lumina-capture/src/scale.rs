@@ -68,10 +68,10 @@ fn nv12_to_rgba_buffer(frame: &CapturedFrame) -> Result<ImageBuffer<Rgba<u8>, Ve
     let mut buffer = ImageBuffer::new(frame.width, frame.height);
     for y in 0..frame.height {
         for x in 0..frame.width {
-            let y_idx = usize::try_from(y).unwrap() * y_stride + usize::try_from(x).unwrap();
+            let y_idx = y as usize * y_stride + x as usize;
             let y_val = frame.data.get(y_idx).copied().unwrap_or(16);
-            let uv_row = usize::try_from(y / 2).unwrap();
-            let uv_col = usize::try_from((x / 2) * 2).unwrap();
+            let uv_row = (y / 2) as usize;
+            let uv_col = ((x / 2) * 2) as usize;
             let uv_idx = uv_offset + uv_row * uv_stride + uv_col;
             let u = frame.data.get(uv_idx).copied().unwrap_or(128);
             let v = frame.data.get(uv_idx + 1).copied().unwrap_or(128);
@@ -97,6 +97,8 @@ fn to_rgba_buffer(frame: &CapturedFrame) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>
         return nv12_to_rgba_buffer(frame);
     }
 
+    // Nv12 is handled above; BGRA swaps R/B and forces opaque alpha.
+    let bgr = matches!(frame.format, PixelFormat::Bgra);
     let mut buffer = ImageBuffer::new(frame.width, frame.height);
     for y in 0..frame.height {
         for x in 0..frame.width {
@@ -106,20 +108,20 @@ fn to_rgba_buffer(frame: &CapturedFrame) -> Result<ImageBuffer<Rgba<u8>, Vec<u8>
             if offset + 3 >= frame.data.len() {
                 continue;
             }
-            let pixel = match frame.format {
-                PixelFormat::Rgba => Rgba([
-                    frame.data[offset],
-                    frame.data[offset + 1],
-                    frame.data[offset + 2],
-                    frame.data[offset + 3],
-                ]),
-                PixelFormat::Bgra => Rgba([
+            let pixel = if bgr {
+                Rgba([
                     frame.data[offset + 2],
                     frame.data[offset + 1],
                     frame.data[offset],
                     255,
-                ]),
-                PixelFormat::Nv12 => unreachable!("handled above"),
+                ])
+            } else {
+                Rgba([
+                    frame.data[offset],
+                    frame.data[offset + 1],
+                    frame.data[offset + 2],
+                    frame.data[offset + 3],
+                ])
             };
             buffer.put_pixel(x, y, pixel);
         }

@@ -43,7 +43,7 @@ pub fn rdp_sftp_is_open() -> bool {
 pub fn rdp_sftp_list(path: String) -> Result<LuminaSftpListing, LuminaFfiError> {
     let guard = SFTP.lock().map_err(|_| LuminaFfiError::Transport)?;
     let client = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
-    let current = if path.is_empty() { ".".to_string() } else { path.clone() };
+    let current = if path.is_empty() { ".".to_string() } else { path };
     let entries = client
         .list_directory(&current)
         .map_err(|_| LuminaFfiError::Transport)?

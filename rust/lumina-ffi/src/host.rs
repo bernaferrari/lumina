@@ -539,7 +539,7 @@ pub fn host_send_audio(samples: Vec<u8>) -> Result<(), LuminaFfiError> {
     };
 
     if let Some(tx) = HOST_AUDIO_TX.lock().clone() {
-        let _ = tx.try_send(frame.clone());
+        let _ = tx.try_send(frame);
         return Ok(());
     }
 

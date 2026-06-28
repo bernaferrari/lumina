@@ -15,8 +15,6 @@ use crate::yuv::Yuv420Frame;
 /// SVT-AV1 encoder wrapping the shiguredo binding with screen-content coding.
 pub struct SvtAv1Encoder {
     encoder: shiguredo_svt_av1::Encoder,
-    width: u32,
-    height: u32,
 }
 
 impl SvtAv1Encoder {
@@ -52,9 +50,9 @@ impl SvtAv1Encoder {
         config.cdef_level = Some(0);                    // no CDEF
 
         // Threading.
-        config.level_of_parallelism = std::thread::available_parallelism()
+        config.level_of_parallelism = Some(std::thread::available_parallelism()
             .map(|n| n.get() as u32)
-            .unwrap_or(4);
+            .unwrap_or(4));
 
         let encoder = Encoder::new(config).map_err(|e| {
             LuminaError::Codec(format!("SVT-AV1 encoder init failed: {e}"))
@@ -65,7 +63,7 @@ impl SvtAv1Encoder {
             width, height, bitrate_kbps
         );
 
-        Ok(Self { encoder, width, height })
+        Ok(Self { encoder })
     }
 
     /// Encode one YUV420 frame → AV1 packets.
