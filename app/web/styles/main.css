@@ -768,6 +768,57 @@ textarea {
   justify-content: center;
 }
 
+.host-conn-info {
+  margin: 4px 0 12px;
+  font-size: 0.82rem;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.02em;
+}
+
+.host-quality {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin: 12px 0 20px;
+}
+
+.quality-chip {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface-high);
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 7px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s var(--ease-out), color 0.15s var(--ease-out),
+    border-color 0.15s var(--ease-out), transform 0.1s var(--ease-out);
+}
+
+.quality-chip:hover {
+  border-color: rgba(47, 125, 255, 0.45);
+  color: var(--text);
+}
+
+.quality-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.quality-chip:active {
+  transform: scale(0.96);
+}
+
+.quality-chip.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
 .share-qr {
   display: flex;
   justify-content: center;

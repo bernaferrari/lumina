@@ -143,6 +143,8 @@ const els = {
   hostStatus: $("host-status"),
   btnStopShare: $("btn-stop-share"),
   btnCopyDeviceId: $("btn-copy-device-id"),
+  hostQuality: $("host-quality"),
+  hostConnInfo: $("host-conn-info"),
 };
 
 const stream = new StreamCanvas(els.canvas, { smoothScaling: true });
@@ -967,8 +969,10 @@ async function startScreenShare() {
     onViewer: (connected) => {
       if (connected) {
         setHostStatus("Viewer connected — streaming your screen");
+        showHostQuality(true);
       } else {
         setHostStatus("Viewer disconnected — waiting for new viewer…");
+        showHostQuality(false);
       }
     },
   });
@@ -998,11 +1002,27 @@ function showHostCard(deviceId) {
   els.hostCard.hidden = false;
   els.hostDeviceId.textContent = deviceId || "—";
   els.btnScreenShare.disabled = true;
+  showHostQuality(false);
+  document.querySelectorAll("[data-quality]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.quality === "balanced");
+  });
 }
 
 function setHostStatus(msg, isError = false) {
   els.hostStatus.textContent = msg;
   els.hostStatus.dataset.tone = isError ? "error" : "muted";
+}
+function updateHostConnInfo() {
+  if (!els.hostConnInfo || !webHost) return;
+  const codec = webHost.codecChoice?.name || "—";
+  const mbps = webHost.bitrate ? (webHost.bitrate / 1_000_000).toFixed(1) : "—";
+  els.hostConnInfo.textContent = `${codec} · ${mbps} Mbps`;
+}
+
+function showHostQuality(visible) {
+  if (els.hostQuality) els.hostQuality.hidden = !visible;
+  if (els.hostConnInfo) els.hostConnInfo.hidden = !visible;
+  if (visible) updateHostConnInfo();
 }
 
 function updateHostUI(state) {
@@ -1035,6 +1055,14 @@ els.btnCopyDeviceId?.addEventListener("click", async () => {
   } catch {
     setHostStatus("Copy failed — select the device ID manually", true);
   }
+});
+document.querySelectorAll("[data-quality]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("[data-quality]").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    webHost?.setQualityPreset(btn.dataset.quality);
+    updateHostConnInfo();
+  });
 });
 
   window.addEventListener("resize", () => {
