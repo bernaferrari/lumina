@@ -7,4 +7,4 @@ import androidx.compose.ui.Modifier
 actual fun rememberSessionFileDropModifier(
     enabled: Boolean,
     onFilesDropped: (List<String>) -> Unit,
-): Modifier = Modifier
+): Modifier = Modifier.onFileDrop(enabled, onFilesDropped)

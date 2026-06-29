@@ -124,7 +124,6 @@ internal class LowLatencyMediaCodecDecoder(
             when {
                 outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> break
                 outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> continue
-                outputIndex == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> continue
                 outputIndex < 0 -> continue
                 else -> {
                     val shouldRender = bufferInfo.size > 0

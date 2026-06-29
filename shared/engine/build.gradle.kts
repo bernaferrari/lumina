@@ -9,6 +9,9 @@ plugins {
 kotlin {
     applyDefaultHierarchyTemplate()
     jvmToolchain(17)
+    compilerOptions {
+        freeCompilerArgs.add("-Xexpect-actual-classes")
+    }
 
     android {
         namespace = "com.luminaflex.engine"
@@ -65,6 +68,7 @@ kotlin {
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.koin.core)
             implementation(libs.koin.annotations)
+            implementation(libs.ktor.client.core)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
@@ -80,13 +84,20 @@ kotlin {
             dependsOn(jvmShared)
             dependencies {
                 implementation(libs.androidx.core.ktx)
+                implementation(libs.ktor.client.okhttp)
             }
         }
         val desktopMain by getting {
             dependsOn(jvmShared)
+            dependencies {
+                implementation(libs.ktor.client.cio)
+            }
         }
         iosMain {
             resources.srcDir("src/iosMain/resources")
+            dependencies {
+                implementation(libs.ktor.client.darwin)
+            }
         }
     }
 }

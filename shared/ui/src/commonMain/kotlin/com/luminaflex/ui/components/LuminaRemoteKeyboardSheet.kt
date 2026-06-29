@@ -13,7 +13,7 @@ import com.luminaflex.ui.platform.luminaSafeDrawingPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -26,7 +26,8 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,7 +62,7 @@ fun LuminaRemoteKeyboardSheet(
 
     var draft by remember(visible) { mutableStateOf("") }
     var deliveryMode by remember(visible) { mutableStateOf(RemoteTextDeliveryMode.PASTE) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -199,7 +200,7 @@ fun LuminaRemoteKeyboardSheet(
                     enabled = draft.isNotEmpty(),
                     modifier = Modifier.weight(1f),
                 ) {
-                    Icon(Icons.Rounded.Send, contentDescription = null)
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null)
                     Text(
                         when (deliveryMode) {
                             RemoteTextDeliveryMode.PASTE -> "Paste to remote"

@@ -28,7 +28,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,7 +53,7 @@ fun LuminaRemoteFinderSheet(
 ) {
     if (!visible) return
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -102,7 +103,7 @@ fun LuminaRemoteFinderSheet(
 
             if (!listing?.shortcuts.isNullOrEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listing!!.shortcuts, key = { it.id }) { shortcut ->
+                    items(listing.shortcuts, key = { it.id }) { shortcut ->
                         FilterChip(
                             selected = listing.currentPath == shortcut.path,
                             onClick = { onOpenPath(shortcut.path) },
@@ -160,7 +161,7 @@ fun LuminaRemoteFinderSheet(
                         contentPadding = PaddingValues(bottom = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        items(listing!!.entries, key = { it.path }) { entry ->
+                        items(listing.entries, key = { it.path }) { entry ->
                             RemoteFinderRow(
                                 entry = entry,
                                 onClick = {

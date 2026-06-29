@@ -8,18 +8,7 @@ import io.github.vinceglb.filekit.readBytes
 import okio.Path.Companion.toPath
 
 internal suspend fun stagePlatformFileForTransfer(file: PlatformFile): Result<String> {
-    file.absolutePath()?.let { return Result.success(it) }
-
-    val stagingDir = resolveUploadStagingDirectory().toPath()
-    val safeName = LuminaOkio.sanitizeFileName(file.name)
-    val target = stagingDir / "lumina_upload_$safeName"
-
-    return runCatching {
-        LuminaOkio.ensureDirectory(stagingDir).getOrThrow()
-        val bytes = file.readBytes()
-        LuminaOkio.writeBytes(target, bytes).getOrThrow()
-        target.toString()
-    }
+    return Result.success(file.absolutePath())
 }
 
 suspend fun stageClipboardImageForTransfer(image: ClipboardContent.Image): Result<String> {

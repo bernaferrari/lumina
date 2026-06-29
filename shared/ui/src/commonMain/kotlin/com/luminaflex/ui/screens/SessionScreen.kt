@@ -129,12 +129,6 @@ fun SessionScreen(
     val sessionFileDropModifier = rememberSessionFileDropModifier(fileDropEnabled) { paths ->
         paths.forEach { path -> viewModel.uploadFile(path) }
     }
-    DisposableEffect(state.connectionStatus, windowHost, config.features.fileDragDrop, state.watchOnlyMode) {
-        windowHost.setFileDropHandler(fileDropEnabled) { paths ->
-            paths.forEach { path -> viewModel.uploadFile(path) }
-        }
-        onDispose { windowHost.setFileDropHandler(enabled = false, onFilesDropped = null) }
-    }
 
     LuminaRemoteKeyboardSheet(
         visible = state.keyboardSheetVisible,

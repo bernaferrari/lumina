@@ -77,7 +77,7 @@ class CredentialVaultTest {
         assertTrue(SecretCipher.isSealed(after.password_encrypted!!))
         assertTrue(SecretCipher.isSealed(after.vnc_password!!))
         assertNotEquals(legacyBlob, after.password_encrypted)
-        assertEquals(legacyPassword, SecretCipher.decrypt(after.password_encrypted!!))
+        assertEquals(legacyPassword, SecretCipher.decrypt(after.password_encrypted))
     }
 
     @Test

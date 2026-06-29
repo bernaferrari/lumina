@@ -45,9 +45,13 @@ import com.luminaflex.ui.platform.readHostCertBase64
 import com.luminaflex.ui.platform.supportsHostMode
 import com.luminaflex.ui.viewmodel.home.HomeConnectCoordinator
 import com.luminaflex.ui.viewmodel.home.HomeSettingsCoordinator
+import com.luminaflex.engine.host.HostStatusChecker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -160,6 +164,12 @@ class HomeViewModel(
 
     private var autoConnectAttempted = false
     private var relayHeartbeatJob: Job? = null
+    private var hostStatusJob: Job? = null
+    private var hostStatusCreds: RelayStatusCreds? = null
+
+    private val _hostStatuses = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    /** Relay-derived online state keyed by host id (only relay device ids are polled). */
+    val hostStatuses: StateFlow<Map<String, Boolean>> = _hostStatuses.asStateFlow()
 
     init {
         scope.launch {
@@ -202,6 +212,7 @@ class HomeViewModel(
                     }
                 }
                 ensureRelayDeviceRegistered(config)
+                startHostStatusPolling(config)
             }
         }
         scope.launch {
@@ -1066,6 +1077,53 @@ class HomeViewModel(
             }
         }
     }
+
+    /**
+     * Starts (or restarts) a background poll that refreshes [hostStatuses] from the
+     * relay every [HOST_STATUS_POLL_MS]. Independent of host mode — a viewer that is
+     * registered with the relay (own device id + token) can still check whether its
+     * saved hosts are online. When the relay is unconfigured the poll stops and the
+     * status map is cleared so stale dots don't linger.
+     */
+    private fun startHostStatusPolling(config: LuminaConfig) {
+        val relayUrl = config.connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() }
+        val deviceId = config.connectivity.relayDeviceId?.trim()?.takeIf { it.isNotEmpty() }
+        val token = config.connectivity.relayDeviceToken?.trim()?.takeIf { it.isNotEmpty() }
+        if (relayUrl == null || deviceId == null || token == null) {
+            hostStatusJob?.cancel()
+            hostStatusJob = null
+            hostStatusCreds = null
+            if (_hostStatuses.value.isNotEmpty()) _hostStatuses.value = emptyMap()
+            return
+        }
+        val creds = RelayStatusCreds(relayUrl, deviceId, token)
+        if (creds == hostStatusCreds) return // already polling with these credentials
+        hostStatusCreds = creds
+        hostStatusJob?.cancel()
+        val checker = HostStatusChecker(relayUrl, deviceId, token)
+        hostStatusJob = scope.launch {
+            while (isActive) {
+                val hostIds = relayHostIds()
+                if (hostIds.isNotEmpty()) {
+                    runCatching { checker.checkAll(hostIds) }
+                        .onSuccess { result ->
+                            _hostStatuses.value = result.mapValues { it.value.online }
+                        }
+                }
+                delay(HOST_STATUS_POLL_MS)
+            }
+        }
+    }
+
+    /** Relay device ids currently shown on the home screen (saved + nearby). */
+    private fun relayHostIds(): List<String> {
+        val current = container.stateFlow.value
+        return (current.savedHosts.asSequence() + current.hosts.asSequence())
+            .map { it.id }
+            .filter { isRelayDeviceId(it) }
+            .distinct()
+            .toList()
+    }
 }
 
 private fun LuminaConfig.toHomeSettings(): HomeSettingsState {
@@ -1144,3 +1202,9 @@ fun friendlyPlatformLabel(platform: com.luminaflex.domain.model.Platform): Strin
     com.luminaflex.domain.model.Platform.IOS -> "iPhone"
     com.luminaflex.domain.model.Platform.WEB -> "Web"
 }
+
+/** Credentials used to authenticate the relay status poll; a change restarts the poll. */
+private data class RelayStatusCreds(val relayUrl: String, val deviceId: String, val token: String)
+
+/** How often [HomeViewModel.hostStatuses] is refreshed from the relay. */
+private const val HOST_STATUS_POLL_MS: Long = 15_000L
