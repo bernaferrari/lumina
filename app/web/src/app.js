@@ -861,7 +861,13 @@ function bindInput() {
 function bindChrome() {
   els.connectForm.addEventListener("submit", (event) => {
     event.preventDefault();
-    const parsed = parseHostInput(els.hostInput.value.trim());
+    let parsed;
+    try {
+      parsed = parseHostInput(els.hostInput.value.trim());
+    } catch (e) {
+      setStatus(e.message || "Invalid host", "error");
+      return;
+    }
     if (!parsed) return;
     if (parsed.mode === "relay") {
       connectRelay(parsed.deviceId, els.relayPassword.value.trim());
@@ -873,7 +879,14 @@ function bindChrome() {
 
   els.hostInput.addEventListener("input", () => {
     updateRelayPasswordVisibility();
-    const parsed = parseHostInput(els.hostInput.value.trim());
+    // Live preview only — ignore validation errors while typing; the submit
+    // handler is where malformed input is surfaced to the user.
+    let parsed;
+    try {
+      parsed = parseHostInput(els.hostInput.value.trim());
+    } catch {
+      return;
+    }
     if (parsed?.mode === "gateway" && parsed.wsUrl) {
       els.wsUrl.value = parsed.wsUrl;
     }
@@ -1110,12 +1123,6 @@ function bootstrap() {
   bindChrome();
   registerServiceWorker();
 
-  // The Share button only makes sense once this browser holds a relay host
-  // registration (deviceId + token) to mint support codes from.
-  if (getStoredHostRegistration() && els.btnShare) {
-    els.btnShare.hidden = false;
-  }
-
   if (wormholeCode) {
     // The code is one-time — strip it from the URL so a refresh doesn't replay
     // a dead code into "invalid or expired".
@@ -1125,7 +1132,13 @@ function bootstrap() {
   }
 
   if (shouldAutoConnect()) {
-    const parsed = parseHostInput(host);
+    let parsed;
+    try {
+      parsed = parseHostInput(host);
+    } catch (e) {
+      setStatus(e.message || "Invalid host", "error");
+      return;
+    }
     if (!parsed) return;
     if (parsed.mode === "relay") {
       const password = els.relayPassword.value.trim();

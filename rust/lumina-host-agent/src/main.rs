@@ -145,6 +145,9 @@ struct Args {
     /// MoQT relay URL for Media over QUIC (e.g. `https://127.0.0.1:4443/`). Requires `moq-relay-ietf` listening.
     #[arg(long)]
     moq_relay: Option<String>,
+    /// Maximum simultaneous relay viewers (fan-out cap). 0 disables relay fan-out.
+    #[arg(long, default_value_t = relay_host::DEFAULT_MAX_VIEWERS)]
+    max_viewers: usize,
 
 }
 
@@ -251,12 +254,13 @@ async fn main() -> anyhow::Result<()> {
             device_id.clone(),
             device_token.clone(),
             e2ee_credential.clone(),
-            packet_tx.subscribe(),
-            audio_tx.subscribe(),
+            packet_tx.clone(),
+            audio_tx.clone(),
             stream_config.clone(),
             display_index.clone(),
+            args.max_viewers,
         );
-        info!("relay WebRTC poll enabled for device {device_id}");
+        info!("relay WebRTC poll enabled for device {device_id} (max_viewers={})", args.max_viewers);
     }
 
     loop {

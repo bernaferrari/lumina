@@ -1,3 +1,9 @@
+/**
+ * Host input parsing and recents management for the connect screen.
+ *
+ * @module web/connect
+ */
+
 import { isRelayDeviceId } from "./relay.js";
 
 const RECENTS_KEY = "lumina.recentHosts";
@@ -6,17 +12,89 @@ const MAX_RECENTS = 6;
 
 export { isRelayDeviceId };
 
+/** IPv4 dotted-quad with 0–255 per octet. */
+const IPV4_RE = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
+/**
+ * RFC 1123 hostname: labels of letters/digits/hyphens (1–63 chars, not starting
+ * or ending with a hyphen), single-label names allowed, total ≤ 253 characters.
+ */
+const HOSTNAME_RE =
+  /^(?=.{1,253}$)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
+
+/**
+ * Test whether a string is a valid IPv4 address.
+ *
+ * @param {string} value Candidate string.
+ * @returns {boolean}
+ */
+function isIpv4(value) {
+  return IPV4_RE.test(value);
+}
+
+/**
+ * Test whether a string is a valid RFC 1123 hostname (single or multi-label).
+ *
+ * @param {string} value Candidate string.
+ * @returns {boolean}
+ */
+function isHostname(value) {
+  return HOSTNAME_RE.test(value);
+}
+
+/**
+ * Validate a bare host (IPv4 or hostname), throwing a clear message otherwise.
+ *
+ * @param {string} host Host candidate (already trimmed, no scheme/port).
+ * @returns {string} The validated host.
+ * @throws {Error} If `host` is neither a valid IPv4 address nor hostname.
+ */
+function validateHost(host) {
+  if (isIpv4(host) || isHostname(host)) return host;
+  throw new Error(
+    `"${host}" is not a valid IP address or hostname (letters, digits, hyphens and dots only)`,
+  );
+}
+
+/**
+ * Resolve the default host target. Precedence: `?host=` query param, the saved
+ * `lumina.host` localStorage value, the page hostname, then `127.0.0.1`.
+ *
+ * @returns {string} A non-empty default host string.
+ */
 export function defaultHost() {
   const params = new URLSearchParams(location.search);
   if (params.get("host")) return params.get("host").trim();
   return localStorage.getItem("lumina.host") || location.hostname || "127.0.0.1";
 }
 
+/**
+ * Whether the page should auto-connect on load (`?connect=1` or `?autoconnect=1`).
+ *
+ * @returns {boolean}
+ */
 export function shouldAutoConnect() {
   const params = new URLSearchParams(location.search);
   return params.get("connect") === "1" || params.get("autoconnect") === "1";
 }
 
+/**
+ * Parse free-form connect-bar input into a typed target descriptor.
+ *
+ * Recognises, in order:
+ *   1. A 9-digit relay device ID → `{ mode: "relay", deviceId, label }`.
+ *   2. A `ws://`/`wss://` URL → `{ mode: "gateway", wsUrl, host, label }`.
+ *   3. A `host:port` pair → `{ mode: "gateway", wsUrl, host, label }`.
+ *   4. A bare IP/hostname → `{ mode: "gateway", wsUrl: <scheme>//<host>:8090, host, label }`.
+ *
+ * Whitespace-only input resolves to `null` (no-op for callers). Any non-empty
+ * input that is not a relay ID, a WebSocket URL, or a valid IP/hostname throws
+ * a descriptive {@link Error}.
+ *
+ * @param {string} input Raw connect-bar text.
+ * @returns {{ mode: "relay", deviceId: string, label: string } |
+ *           { mode: "gateway", wsUrl: string, host: string, label: string } | null}
+ * @throws {Error} If `input` is non-empty but does not match any supported format.
+ */
 export function parseHostInput(input) {
   const raw = (input || "").trim();
   if (!raw) return null;
@@ -26,19 +104,30 @@ export function parseHostInput(input) {
   }
 
   if (raw.startsWith("ws://") || raw.startsWith("wss://")) {
-    return { mode: "gateway", wsUrl: raw, host: hostFromWsUrl(raw), label: raw };
+    const host = hostFromWsUrl(raw);
+    validateHost(host);
+    return { mode: "gateway", wsUrl: raw, host, label: raw };
   }
 
   const secure = location.protocol === "https:";
   const protocol = secure ? "wss:" : "ws:";
 
   if (raw.includes(":") && !raw.includes("://")) {
-    return { mode: "gateway", wsUrl: `${protocol}//${raw}`, host: raw.split(":")[0], label: raw };
+    const hostPart = raw.split(":")[0];
+    validateHost(hostPart);
+    return { mode: "gateway", wsUrl: `${protocol}//${raw}`, host: hostPart, label: raw };
   }
 
+  validateHost(raw);
   return { mode: "gateway", wsUrl: `${protocol}//${raw}:8090`, host: raw, label: raw };
 }
 
+/**
+ * Extract the hostname from a WebSocket URL, falling back to the raw input.
+ *
+ * @param {string} wsUrl A `ws://`/`wss://` URL.
+ * @returns {string} The hostname, or `wsUrl` when parsing fails.
+ */
 export function hostFromWsUrl(wsUrl) {
   try {
     const url = new URL(wsUrl);
@@ -48,10 +137,22 @@ export function hostFromWsUrl(wsUrl) {
   }
 }
 
+/**
+ * Resolve a WebSocket gateway URL for a host string, or `null` when unparseable.
+ *
+ * @param {string} host Host input (passed through {@link parseHostInput}).
+ * @returns {string | null}
+ */
 export function gatewayUrlForHost(host) {
   return parseHostInput(host)?.wsUrl ?? null;
 }
 
+/**
+ * Read the saved recent-hosts list from localStorage, capped at {@link MAX_RECENTS}.
+ * Corrupt or non-array storage degrades gracefully to an empty list.
+ *
+ * @returns {string[]} Saved host strings (most-recent first).
+ */
 export function getRecentHosts() {
   try {
     const parsed = JSON.parse(localStorage.getItem(RECENTS_KEY) || "[]");
@@ -61,6 +162,13 @@ export function getRecentHosts() {
   }
 }
 
+/**
+ * Persist a host to the recents list (deduplicated, most-recent first) and as
+ * the default `lumina.host`. No-op for empty input.
+ *
+ * @param {string} host Host string to remember.
+ * @returns {void}
+ */
 export function rememberHost(host) {
   const trimmed = (host || "").trim();
   if (!trimmed) return;
@@ -70,6 +178,12 @@ export function rememberHost(host) {
   localStorage.setItem("lumina.host", trimmed);
 }
 
+/**
+ * Read the saved recent relay-device list from localStorage, capped at
+ * {@link MAX_RECENTS}. Corrupt storage degrades gracefully to an empty list.
+ *
+ * @returns {{ deviceId: string }[]} Saved relay devices (most-recent first).
+ */
 export function getRecentRelayDevices() {
   try {
     const parsed = JSON.parse(localStorage.getItem(RELAY_RECENTS_KEY) || "[]");
@@ -79,6 +193,13 @@ export function getRecentRelayDevices() {
   }
 }
 
+/**
+ * Persist a relay device ID to the recents list (deduplicated, most-recent
+ * first). No-op for empty or non-9-digit input.
+ *
+ * @param {string} deviceId 9-digit relay device identifier.
+ * @returns {void}
+ */
 export function rememberRelayDevice(deviceId) {
   const trimmed = (deviceId || "").trim();
   if (!isRelayDeviceId(trimmed)) return;
@@ -87,6 +208,15 @@ export function rememberRelayDevice(deviceId) {
   localStorage.setItem(RELAY_RECENTS_KEY, JSON.stringify(recents.slice(0, MAX_RECENTS)));
 }
 
+/**
+ * Build a shareable viewer URL with optional `?host=` and `?connect=1` params.
+ *
+ * @param {object} opts
+ * @param {string} [opts.viewerBase] Viewer origin. Defaults to the page origin.
+ * @param {string} [opts.host]       Host string to prefill (optional).
+ * @param {boolean} [opts.autoConnect=true] Whether to append `?connect=1`.
+ * @returns {string} The absolute viewer URL.
+ */
 export function buildViewerUrl({ viewerBase, host, autoConnect = true }) {
   const base = (viewerBase || location.origin).replace(/\/$/, "");
   const url = new URL(base);

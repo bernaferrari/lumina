@@ -125,6 +125,11 @@
     <string name="settings_printing">RDP printing negotiation</string>
     <string name="settings_printing_desc">Advertise printing on compatible Windows RDP hosts.</string>
     <string name="settings_trust_last">Trust last connected device</string>
+    <string name="settings_codec_caps">Codec &amp; limits</string>
+    <string name="settings_codec_caps_desc">Applied when you start your next session.</string>
+    <string name="settings_codec">Codec</string>
+    <string name="settings_resolution_cap">Resolution cap</string>
+    <string name="settings_frame_rate_cap">Frame rate cap</string>
 
     <!-- Session screen -->
     <string name="session_trust_host">Trust this host?</string>

@@ -1,5 +1,7 @@
 /**
  * File transfer helpers for the web viewer (extracted from app.js).
+ *
+ * @module web/session-files
  */
 
 import {
@@ -9,13 +11,28 @@ import {
 } from "./protocol.js";
 
 /**
+ * Build the per-session file-transfer controller.
+ *
+ * The controller owns upload/download bookkeeping and feeds control frames to
+ * the supplied `sendControlFrame` sink. Incoming transfers (host → viewer
+ * downloads) are buffered in memory and offered as a browser download on EOF.
+ *
  * @param {{
  *   getEls: () => object,
  *   getState: () => object,
  *   getSessionUi: () => object,
  *   sendControlFrame: (buffer: ArrayBuffer) => boolean,
  *   setStatus: (text: string, tone?: string) => void,
- * }} deps
+ * }} deps Injected session dependencies.
+ * @returns {{
+ *   updateFileStatus: (text: string) => void,
+ *   clearFileTransfers: () => void,
+ *   handleFileStart: (start: object) => void,
+ *   handleFileChunk: (chunk: object) => void,
+ *   handleFileAck: (ack: object) => void,
+ *   finishIncomingDownload: (transferId: string, incoming: object) => void,
+ *   uploadSelectedFile: (file: File) => Promise<void>,
+ * }}
  */
 export function createSessionFiles({
   getEls,
@@ -26,6 +43,12 @@ export function createSessionFiles({
 }) {
   let nextTransferId = 1;
 
+  /**
+   * Show or clear the file-status line (hidden when `text` is empty).
+   *
+   * @param {string} text Status text (empty hides the element).
+   * @returns {void}
+   */
   function updateFileStatus(text) {
     const els = getEls();
     if (!els.fileStatus) return;
@@ -33,6 +56,12 @@ export function createSessionFiles({
     els.fileStatus.textContent = text;
   }
 
+  /**
+   * Drop all in-flight upload/download bookkeeping and clear the status line.
+   * Called on disconnect/reconnect.
+   *
+   * @returns {void}
+   */
   function clearFileTransfers() {
     const sessionUi = getSessionUi();
     sessionUi.fileTransfers.clear();
@@ -40,6 +69,14 @@ export function createSessionFiles({
     updateFileStatus("");
   }
 
+  /**
+   * Register the start of a transfer (UPLOAD or DOWNLOAD) and seed its
+   * bookkeeping entry + status line. DOWNLOAD entries buffer incoming chunks;
+   * UPLOAD entries track acknowledged bytes.
+   *
+   * @param {{ transfer_id?: string, direction?: string, file_name?: string, total_bytes?: number }} start Start descriptor.
+   * @returns {void}
+   */
   function handleFileStart(start) {
     const sessionUi = getSessionUi();
     const transferId = start.transfer_id;
@@ -62,6 +99,14 @@ export function createSessionFiles({
     updateFileStatus(`Sending ${start.file_name ?? "file"}…`);
   }
 
+  /**
+   * Assemble a completed incoming download into a Blob and trigger a browser
+   * download, then clear its bookkeeping and briefly show a "Saved" status.
+   *
+   * @param {string} transferId       Transfer identifier.
+   * @param {{ fileName: string, chunks: Map<number, Uint8Array> }} incoming Incoming bookkeeping.
+   * @returns {void}
+   */
   function finishIncomingDownload(transferId, incoming) {
     const sessionUi = getSessionUi();
     const parts = Array.from(incoming.chunks.entries()).sort((a, b) => a[0] - b[0]);
@@ -77,6 +122,13 @@ export function createSessionFiles({
     window.setTimeout(() => updateFileStatus(""), 4000);
   }
 
+  /**
+   * Buffer an incoming file chunk, update progress, and finalise the download
+   * when the `eof` flag is set. Accepts raw `data` bytes or `data_b64` base64.
+   *
+   * @param {{ transfer_id?: string, offset?: number, eof?: boolean, data?: Uint8Array, data_b64?: string }} chunk Chunk descriptor.
+   * @returns {void}
+   */
   function handleFileChunk(chunk) {
     const sessionUi = getSessionUi();
     const transferId = chunk.transfer_id;
@@ -105,6 +157,13 @@ export function createSessionFiles({
     }
   }
 
+  /**
+   * Apply a host ACK for an upload, update progress, and finalise when the
+   * acknowledged bytes reach the total.
+   *
+   * @param {{ transfer_id?: string, bytes_received?: number }} ack Ack descriptor.
+   * @returns {void}
+   */
   function handleFileAck(ack) {
     const sessionUi = getSessionUi();
     const transfer = sessionUi.fileTransfers.get(ack.transfer_id);
@@ -121,6 +180,14 @@ export function createSessionFiles({
     }
   }
 
+  /**
+   * Upload a selected `File` over the active session, chunked at
+   * {@link FILE_CHUNK_SIZE}. No-op when there is no connected transport; sets
+   * an error status and aborts if any chunk cannot be sent.
+   *
+   * @param {File} file The file to upload.
+   * @returns {Promise<void>}
+   */
   async function uploadSelectedFile(file) {
     if (!file) return;
     const state = getState();
@@ -180,8 +247,9 @@ export function createSessionFiles({
  *
  * Idempotent — safe to call on every connect; binds at most once per element.
  *
- * @param {HTMLElement} canvasEl the stream canvas that should accept drops
- * @param {{ uploadSelectedFile: (file: File) => Promise<void> }} sessionFiles
+ * @param {HTMLElement} canvasEl the stream canvas that should accept drops.
+ * @param {{ uploadSelectedFile: (file: File) => Promise<void> }} sessionFiles The session-files controller.
+ * @returns {void}
  */
 const dragDropBound = new WeakSet();
 
@@ -235,7 +303,12 @@ export function setupDragDrop(canvasEl, sessionFiles) {
   });
 }
 
-/** True when the in-flight drag is carrying files (vs. text/links). */
+/**
+ * True when the in-flight drag is carrying files (vs. text/links).
+ *
+ * @param {DragEvent} event Drag event.
+ * @returns {boolean}
+ */
 function dragHasFiles(event) {
   const types = event.dataTransfer?.types;
   if (!types) return false;
@@ -245,7 +318,12 @@ function dragHasFiles(event) {
   return false;
 }
 
-/** Collect every File from a drop's DataTransfer (items API, then files list). */
+/**
+ * Collect every `File` from a drop's `DataTransfer` (items API, then files list).
+ *
+ * @param {DataTransfer | null} dataTransfer Drop data transfer.
+ * @returns {File[]}
+ */
 function extractDroppedFiles(dataTransfer) {
   if (!dataTransfer) return [];
   if (dataTransfer.items && dataTransfer.items.length) {

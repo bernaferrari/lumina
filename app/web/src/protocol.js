@@ -1,3 +1,45 @@
+/**
+ * LuminaFlex wire protocol — video packets and control-frame encoding.
+ *
+ * @module web/protocol
+ */
+
+import {
+  MSG_AUDIO_FRAME,
+  MSG_FILE_CHUNK,
+  MSG_FILE_START,
+  MSG_INPUT,
+  MSG_LIST_DISPLAYS,
+  MSG_SELECT_DISPLAY,
+  MSG_COLLAB_CURSOR,
+} from "./control.js";
+
+const CONTROL_MAGIC = [0x4c, 0x4d, 0x4e, 0x43];
+const FILE_CHUNK_SIZE = 64 * 1024;
+
+/**
+ * Parse a LuminaFlex video packet from an `ArrayBuffer`.
+ *
+ * Layout (little-endian):
+ *   [0..4)   magic "LMN1"
+ *   [4]      flags  (bit 0 = keyframe, bit 1 = encrypted)
+ *   [5..13)  timestamp_us  (u64)
+ *   [13..17) width  (u32)
+ *   [17..21) height (u32)
+ *   [21..25) payload_len (u32)
+ *   [25..]   payload
+ *
+ * @param {ArrayBuffer} buffer Raw packet bytes.
+ * @returns {{
+ *   keyframe: boolean,
+ *   encrypted: boolean,
+ *   timestampUs: number,
+ *   width: number,
+ *   height: number,
+ *   payload: ArrayBuffer,
+ * } | null} Parsed fields, or `null` when the buffer is too short, the magic is
+ *   wrong, or the declared payload length exceeds the buffer.
+ */
 export function parseVideoPacket(buffer) {
   if (buffer.byteLength < 25) return null;
   const view = new DataView(buffer);
@@ -34,6 +76,8 @@ export function parseVideoPacket(buffer) {
  * order — the decoder tests `VideoDecoder.isConfigSupported()` and takes the first accepted.
  * The map is intentionally separate from the decoder so the protocol layer owns the codec
  * identity and the decoder only owns the fallback *order*.
+ *
+ * @type {Record<string, string[]>}
  */
 export const VIDEO_CODEC_STRINGS = {
   H265: ["hvc1.1.6.L93.B0", "hev1.1.6.L93.B0"], // HEVC main profile
@@ -43,44 +87,78 @@ export const VIDEO_CODEC_STRINGS = {
   VP8: ["vp8"],
 };
 
+/**
+ * Encode a mouse-move event as a JSON control string.
+ *
+ * @param {number} x Pointer X coordinate (host space).
+ * @param {number} y Pointer Y coordinate (host space).
+ * @returns {string} JSON string for `encodeControlInput`.
+ */
 export function mouseMove(x, y) {
   return JSON.stringify({ type: "mouse_move", x, y });
 }
 
+/**
+ * Encode a mouse-button event as a JSON control string.
+ *
+ * @param {number} button  Button index (0 = primary/left).
+ * @param {boolean} pressed `true` on press, `false` on release.
+ * @returns {string} JSON string for `encodeControlInput`.
+ */
 export function mouseButton(button, pressed) {
   return JSON.stringify({ type: "mouse_button", button, pressed });
 }
 
+/**
+ * Encode a keyboard event as a JSON control string.
+ *
+ * @param {string} code   `KeyboardEvent.code` (e.g. "KeyA", "Enter").
+ * @param {boolean} pressed `true` on keydown, `false` on keyup.
+ * @returns {string} JSON string for `encodeControlInput`.
+ */
 export function keyEvent(code, pressed) {
   return JSON.stringify({ type: "key", code, pressed });
 }
 
+/**
+ * Encode a mouse-scroll event as a JSON control string.
+ *
+ * @param {number} dx Horizontal scroll delta.
+ * @param {number} dy Vertical scroll delta.
+ * @returns {string} JSON string for `encodeControlInput`.
+ */
 export function mouseScroll(dx, dy) {
   return JSON.stringify({ type: "mouse_scroll", dx, dy });
 }
 
+/**
+ * Encode a paste-text event as a JSON control string.
+ *
+ * @param {string} text Text to paste on the host clipboard.
+ * @returns {string} JSON string for `encodeControlInput`.
+ */
 export function pasteText(text) {
   return JSON.stringify({ type: "paste_text", text });
 }
 
+/**
+ * Encode a text-input event (composition/IME) as a JSON control string.
+ *
+ * @param {string} text Text to inject into the host input field.
+ * @returns {string} JSON string for `encodeControlInput`.
+ */
 export function textInput(text) {
   return JSON.stringify({ type: "text", text });
 }
 
-import {
-  MSG_AUDIO_FRAME,
-  MSG_FILE_CHUNK,
-  MSG_FILE_START,
-  MSG_INPUT,
-  MSG_LIST_DISPLAYS,
-  MSG_SELECT_DISPLAY,
-  MSG_COLLAB_CURSOR,
-} from "./control.js";
-
-const CONTROL_MAGIC = [0x4c, 0x4d, 0x4e, 0x43];
-const FILE_CHUNK_SIZE = 64 * 1024;
-
-/** Encode an LMNC control frame. */
+/**
+ * Encode an LMNC control frame: 4-byte magic `LMNC`, 1-byte `kind`, 4-byte
+ * little-endian payload length, then the payload bytes.
+ *
+ * @param {number} kind Control message kind (one of the `MSG_*` constants).
+ * @param {Uint8Array | ArrayBufferLike} [payloadBytes] Optional payload bytes.
+ * @returns {ArrayBuffer} The framed control message.
+ */
 export function encodeControlMessage(kind, payloadBytes = new Uint8Array(0)) {
   const payload = payloadBytes instanceof Uint8Array ? payloadBytes : new Uint8Array(payloadBytes);
   const buffer = new ArrayBuffer(9 + payload.length);
@@ -93,40 +171,64 @@ export function encodeControlMessage(kind, payloadBytes = new Uint8Array(0)) {
   return buffer;
 }
 
-/** Wrap JSON input for lumina-control WebRTC data channel (LMNC + MSG_INPUT). */
+/**
+ * Wrap a JSON input string into an LMNC + `MSG_INPUT` frame for the
+ * `lumina-control` WebRTC data channel.
+ *
+ * @param {string} jsonPayload JSON-encoded input event (e.g. from {@link mouseMove}).
+ * @returns {ArrayBuffer} The framed control message.
+ */
 export function encodeControlInput(jsonPayload) {
   return encodeControlMessage(MSG_INPUT, new TextEncoder().encode(jsonPayload));
 }
 
-/** Request the host display list (MSG_LIST_DISPLAYS). */
+/**
+ * Request the host display list (`MSG_LIST_DISPLAYS`).
+ *
+ * @returns {ArrayBuffer} The framed control message.
+ */
 export function encodeControlListDisplays() {
   return encodeControlMessage(MSG_LIST_DISPLAYS);
 }
 
-/** Switch the streamed display (MSG_SELECT_DISPLAY / 7). */
+/**
+ * Switch the streamed display (`MSG_SELECT_DISPLAY` / 7).
+ *
+ * @param {number} index Zero-based display index.
+ * @returns {ArrayBuffer} The framed control message.
+ */
 export function encodeControlSelectDisplay(index) {
   const payload = new TextEncoder().encode(JSON.stringify({ index }));
   return encodeControlMessage(MSG_SELECT_DISPLAY, payload);
 }
 
 /**
- * Begin a file transfer (MSG_FILE_START / 2).
- * @param {{ transfer_id: string, file_name: string, total_bytes: number, direction: string, remote_path?: string }} start
+ * Begin a file transfer (`MSG_FILE_START` / 2).
+ *
+ * @param {{ transfer_id: string, file_name: string, total_bytes: number, direction: string, remote_path?: string }} start Transfer descriptor.
+ * @returns {ArrayBuffer} The framed control message.
  */
 export function encodeControlFileStart(start) {
   const payload = new TextEncoder().encode(JSON.stringify(start));
   return encodeControlMessage(MSG_FILE_START, payload);
 }
 
-/** Broadcast a collaboration cursor position (MSG_COLLAB_CURSOR / 8). */
+/**
+ * Broadcast a collaboration cursor position (`MSG_COLLAB_CURSOR` / 8).
+ *
+ * @param {object} cursor Cursor descriptor (e.g. `{ x, y, id, name }`).
+ * @returns {ArrayBuffer} The framed control message.
+ */
 export function encodeControlCollabCursor(cursor) {
   const payload = new TextEncoder().encode(JSON.stringify(cursor));
   return encodeControlMessage(MSG_COLLAB_CURSOR, payload);
 }
 
 /**
- * Send a bidirectional audio frame (MSG_AUDIO_FRAME / 10).
- * @param {{ timestamp_us?: number, sample_rate?: number, channels?: number, samples: Int16Array | Uint8Array }} frame
+ * Send a bidirectional audio frame (`MSG_AUDIO_FRAME` / 10).
+ *
+ * @param {{ timestamp_us?: number, sample_rate?: number, channels?: number, samples: Int16Array | Uint8Array }} frame Audio frame.
+ * @returns {ArrayBuffer} The framed control message.
  */
 export function encodeControlAudioFrame(frame) {
   const samples = frame.samples instanceof Int16Array
@@ -144,11 +246,13 @@ export function encodeControlAudioFrame(frame) {
 }
 
 /**
- * Send a file chunk (MSG_FILE_CHUNK / 3).
- * @param {string} transferId
- * @param {number} offset
- * @param {Uint8Array} data
- * @param {boolean} eof
+ * Send a file chunk (`MSG_FILE_CHUNK` / 3).
+ *
+ * @param {string} transferId  Transfer identifier from the matching `MSG_FILE_START`.
+ * @param {number} offset      Byte offset of this chunk within the file.
+ * @param {Uint8Array} data    Chunk payload bytes.
+ * @param {boolean} eof        `true` when this is the final chunk.
+ * @returns {ArrayBuffer} The framed control message.
  */
 export function encodeControlFileChunk(transferId, offset, data, eof) {
   const idBytes = new TextEncoder().encode(transferId);

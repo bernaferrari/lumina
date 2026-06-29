@@ -1,5 +1,19 @@
 package com.luminaflex.ui.screens
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.ArrowDropUp
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.luminaflex.domain.model.CodecPreference
+import com.luminaflex.domain.model.FrameRateCap
+import com.luminaflex.domain.model.ResolutionCap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.foundation.layout.Column
@@ -12,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -93,6 +108,9 @@ fun SettingsSheet(
     onAutoReconnectSessionsChanged: (Boolean) -> Unit = {},
     onTransportPreferenceChanged: (com.luminaflex.domain.model.TransportPreference) -> Unit = {},
     onExportConfigYaml: () -> Unit = {},
+    onCodecPreferenceChanged: (CodecPreference) -> Unit = {},
+    onResolutionCapChanged: (ResolutionCap) -> Unit = {},
+    onFrameRateCapChanged: (FrameRateCap) -> Unit = {},
 ) {
 
     TrackInteractionSurface(surface = "sheet.settings")
@@ -137,6 +155,9 @@ fun SettingsSheet(
                     onAutoReconnectSessionsChanged = onAutoReconnectSessionsChanged,
                     onTransportPreferenceChanged = onTransportPreferenceChanged,
                     onExportConfigYaml = onExportConfigYaml,
+                    onCodecPreferenceChanged = onCodecPreferenceChanged,
+                    onResolutionCapChanged = onResolutionCapChanged,
+                    onFrameRateCapChanged = onFrameRateCapChanged,
                     modifier = Modifier
                         .widthIn(max = 480.dp)
                         .heightIn(max = 560.dp),
@@ -191,6 +212,9 @@ fun SettingsSheet(
                 onAutoReconnectSessionsChanged = onAutoReconnectSessionsChanged,
                 onTransportPreferenceChanged = onTransportPreferenceChanged,
                 onExportConfigYaml = onExportConfigYaml,
+                onCodecPreferenceChanged = onCodecPreferenceChanged,
+                onResolutionCapChanged = onResolutionCapChanged,
+                onFrameRateCapChanged = onFrameRateCapChanged,
             )
         }
     }
@@ -232,6 +256,9 @@ private fun SettingsBody(
     onAutoReconnectSessionsChanged: (Boolean) -> Unit = {},
     onTransportPreferenceChanged: (com.luminaflex.domain.model.TransportPreference) -> Unit = {},
     onExportConfigYaml: () -> Unit = {},
+    onCodecPreferenceChanged: (CodecPreference) -> Unit = {},
+    onResolutionCapChanged: (ResolutionCap) -> Unit = {},
+    onFrameRateCapChanged: (FrameRateCap) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -331,6 +358,36 @@ private fun SettingsBody(
             selectedFps = settings.targetFps,
             enabled = settings.frameRateLock,
             onSelected = onTargetFpsChanged,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = stringResource(Res.string.settings_codec_caps),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = stringResource(Res.string.settings_codec_caps_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 8.dp),
+        )
+        SettingsDropdown(
+            label = stringResource(Res.string.settings_codec),
+            selected = settings.codecPreference,
+            options = codecPreferenceOptions(),
+            onSelected = onCodecPreferenceChanged,
+        )
+        SettingsDropdown(
+            label = stringResource(Res.string.settings_resolution_cap),
+            selected = settings.resolutionCap,
+            options = ResolutionCap.entries.map { it to it.label },
+            onSelected = onResolutionCapChanged,
+        )
+        SettingsDropdown(
+            label = stringResource(Res.string.settings_frame_rate_cap),
+            selected = settings.frameRateCap,
+            options = FrameRateCap.entries.map { it to it.label },
+            onSelected = onFrameRateCapChanged,
         )
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -765,6 +822,59 @@ private fun FrameRatePicker(
         }
     }
     Spacer(modifier = Modifier.height(8.dp))
+}
+
+private fun codecPreferenceOptions(): List<Pair<CodecPreference, String>> = listOf(
+    CodecPreference.AUTO to "Auto (recommended)",
+    CodecPreference.H265 to "H265",
+    CodecPreference.H264 to "H264",
+    CodecPreference.AV1 to "AV1",
+    CodecPreference.VP9 to "VP9",
+)
+
+@Composable
+private fun <T> SettingsDropdown(
+    label: String,
+    selected: T,
+    options: List<Pair<T, String>>,
+    onSelected: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = options.firstOrNull { it.first == selected }?.second.orEmpty()
+    Box {
+        OutlinedTextField(
+            value = selectedLabel,
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text(label) },
+            trailingIcon = {
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ArrowDropUp else Icons.Rounded.ArrowDropDown,
+                    contentDescription = null,
+                )
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+        )
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            options.forEach { (value, optionLabel) ->
+                DropdownMenuItem(
+                    text = { Text(optionLabel) },
+                    onClick = {
+                        onSelected(value)
+                        expanded = false
+                    },
+                )
+            }
+        }
+        // Tap target over the read-only field; idempotent open avoids reopening on outside-dismiss.
+        Box(modifier = Modifier.matchParentSize().clickable { expanded = true })
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

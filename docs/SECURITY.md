@@ -1,0 +1,39 @@
+# Security
+
+LuminaFlex is end-to-end encrypted: media keys are derived between viewer and host and never touch the relay. This is a brief model — full detail lives in [ARCHITECTURE.md §4](../ARCHITECTURE.md).
+
+## End-to-end encryption
+
+Session keys are established over the control stream by an authenticated ephemeral **X25519 ECDHE** handshake (length-prefixed JSON frames before normal traffic):
+
+```
+viewer                                               host
+ClientHello{eph_pub, random}           ─────►
+                                       ◄─────        ServerHello{eph_pub, random}
+AuthProof{client→proof}                ─────►        (host verifies; aborts on mismatch)
+                                       ◄─────        AuthProof{server→proof}
+```
+
+Both sides derive a `SessionSecret` via **HKDF-SHA256** over the ECDHE shared secret, a credential the relay cannot see, and the full transcript (binds public keys + randoms → blocks downgrade/reflection). Per-stream **ChaCha20-Poly1305** subkeys are derived with distinct labels (`ctrl-c2s/s2c`, `video-s2c`, `audio-c2s/s2c`, `auth`), so each AEAD channel has an independent monotonic nonce counter.
+
+**Properties:** forward secrecy (ephemeral keys), relay-resistant (the relay never learns the plaintext credential). The relay/WebRTC path uses a credential-derived `password_video_key` (no forward secrecy) only when no data-channel ECDHE is run.
+
+## Credential storage
+
+- `CredentialVault` persists per-host VNC/RDP/relay passwords in a SQLDelight `host_credential` table, sealed with `SecretCipher`.
+- `SecretCipher` is **encrypt-then-MAC AEAD**: prefers a Rust ChaCha20-Poly1305 backend the engine registers at startup, falling back to JVM AES-GCM / iOS Keychain-derived keys so a faulty backend never locks a user out.
+- Config credential fields are sealed at the storage boundary; config files are `chmod 0600` on POSIX. Legacy Base64 plaintext values are migrated one-shot on next read.
+
+## Relay security
+
+- HTTP signaling over **axum + rustls TLS** (`:8080`); device registry backed by **rusqlite**.
+- On register, issues a **9-digit device ID** + one-time password; stores only a **scrypt hash** — never plaintext.
+- Brokers WebRTC SDP/ICE, serves STUN/TURN bootstrap, and rate-limits requests.
+- **Cannot decrypt media** — it never holds the session credential.
+- Tokens are scoped: a device bearer token vs. a session token; all automation endpoints are auth-gated.
+
+## Responsible disclosure
+
+Found a vulnerability? **Do not open a public issue.** Use GitHub's **Report a vulnerability** (Security → Advisories) on [luminaflex/lumina-flex](https://github.com/luminaflex/lumina-flex/security/advisories/new) with a description and repro. We acknowledge within 72 hours and target a fix + advisory within 90 days, crediting reporters in the advisory.
+
+Security-relevant code: `rust/lumina-crypto`, `rust/lumina-relay`, `:shared:domain` (`CredentialVault`, `SecretCipher`).

@@ -1,33 +1,106 @@
-/** Relay device API — 9-digit ID connect flow. */
+/**
+ * Relay device API — 9-digit ID connect flow.
+ *
+ * @module web/relay
+ */
 
+import { ConnectionError, AuthenticationError } from "./errors.js";
+
+/** Matches a 9-digit relay device identifier. */
 const RELAY_DEVICE_RE = /^\d{9}$/;
 
+/**
+ * Test whether a string looks like a 9-digit relay device identifier.
+ * Surrounding whitespace is tolerated.
+ *
+ * @param {string} input Candidate identifier.
+ * @returns {boolean} `true` when `input` trims to exactly 9 digits.
+ */
 export function isRelayDeviceId(input) {
   return RELAY_DEVICE_RE.test((input || "").trim());
 }
 
+/**
+ * Derive the relay base URL from the current page origin, with any trailing
+ * slash removed so callers can safely append path segments.
+ *
+ * @returns {string} The page origin without a trailing slash.
+ */
 export function relayBaseUrl() {
   return location.origin.replace(/\/$/, "");
 }
 
+/**
+ * Fetch the list of currently-online relay devices.
+ *
+ * @param {string} [baseUrl] Relay origin. Defaults to {@link relayBaseUrl}.
+ * @returns {Promise<Array<unknown>>} Resolves to the `devices` array (empty if absent).
+ * @throws {ConnectionError} If the request fails or the server returns a non-OK status.
+ */
 export async function listRelayDevices(baseUrl = relayBaseUrl()) {
-  const response = await fetch(`${baseUrl}/v1/devices`);
+  const url = `${baseUrl}/v1/devices`;
+  let response;
+  try {
+    response = await fetch(url);
+  } catch (e) {
+    throw new ConnectionError(`Device list failed: cannot reach ${url}`, { url, cause: e });
+  }
   if (!response.ok) {
-    throw new Error(`Device list failed (${response.status})`);
+    throw new ConnectionError(`Device list failed (${response.status})`, { url, status: response.status });
   }
   const data = await response.json();
   return Array.isArray(data.devices) ? data.devices : [];
 }
 
+/**
+ * Connect to a relay device by its 9-digit ID and password.
+ *
+ * Validates both inputs before making any network call.
+ *
+ * @param {string} deviceId 9-digit relay device identifier.
+ * @param {string} password Device password (non-empty).
+ * @param {string} [baseUrl] Relay origin. Defaults to {@link relayBaseUrl}.
+ * @returns {Promise<object>} Resolves to the session descriptor returned by the relay.
+ * @throws {Error} If `deviceId` is not a valid 9-digit ID or `password` is empty.
+ * @throws {AuthenticationError} If the relay rejects the credentials (HTTP 401/403).
+ * @throws {ConnectionError} If the request fails transport or returns another non-OK status.
+ */
 export async function connectToRelayDevice(deviceId, password, baseUrl = relayBaseUrl()) {
-  const response = await fetch(`${baseUrl}/v1/devices/connect`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ deviceId, password }),
-  });
+  const id = (deviceId || "").trim();
+  if (!isRelayDeviceId(id)) {
+    throw new Error(
+      `Invalid device ID "${deviceId}": expected exactly 9 digits`,
+    );
+  }
+  if (typeof password !== "string" || password.trim() === "") {
+    throw new Error("Password is required to connect to a relay device");
+  }
+
+  const url = `${baseUrl}/v1/devices/connect`;
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId: id, password }),
+    });
+  } catch (e) {
+    throw new ConnectionError(`Relay connect failed: cannot reach ${url}`, { url, cause: e });
+  }
+
+  if (response.status === 401 || response.status === 403) {
+    const body = await response.json().catch(() => ({}));
+    throw new AuthenticationError(
+      body.error || `Authentication failed (${response.status})`,
+      { status: response.status },
+    );
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.error || `Connect failed (${response.status})`);
+    throw new ConnectionError(
+      body.error || `Connect failed (${response.status})`,
+      { url, status: response.status },
+    );
   }
   return response.json();
 }

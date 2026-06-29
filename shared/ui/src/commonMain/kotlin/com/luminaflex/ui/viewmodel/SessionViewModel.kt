@@ -289,7 +289,7 @@ class SessionViewModel(
                 rdpPassword = rdpPassword,
             )
         } catch (error: Exception) {
-            val message = error.message ?: "Couldn't connect. Check that the other device is online."
+            val message = classifyConnectionError(error)
             interactionLogger.state(
                 "screen.session",
                 "connection_status",
@@ -387,7 +387,7 @@ class SessionViewModel(
                 vncPassword = password,
             )
         } catch (error: Exception) {
-            val message = error.message ?: "Couldn't connect. Check that the other device is online."
+            val message = classifyConnectionError(error)
             reduce {
                 state.copy(
                     connectionStatus = ConnectionStatus.ERROR,
@@ -442,7 +442,7 @@ class SessionViewModel(
                 rdpPassword = password,
             )
         } catch (error: Exception) {
-            val message = error.message ?: "Couldn't connect. Check that the other device is online."
+            val message = classifyConnectionError(error)
             reduce {
                 state.copy(
                     connectionStatus = ConnectionStatus.ERROR,
@@ -636,7 +636,7 @@ class SessionViewModel(
                 pendingVncNegotiated = negotiated
                 return@intent
             }
-            val message = error.message ?: "Couldn't connect. Check that the other device is online."
+            val message = classifyConnectionError(error)
             interactionLogger.state(
                 "screen.session",
                 "connection_status",
@@ -1405,4 +1405,41 @@ class SessionViewModel(
                 postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't send file"))
             }
     }
+}
+
+/**
+ * User-friendly connection-failure copy. Maps opaque transport / Rust errors to a
+ * small set of actionable messages surfaced via [SessionUiState.errorMessage].
+ */
+internal fun classifyConnectionError(error: Throwable): String {
+    val text = error.message?.lowercase().orEmpty()
+    // Auth/credential failures first — they read like "couldn't connect" but the
+    // fix is the password, not the network.
+    if (text.contains("auth") || text.contains("password") || text.contains("credential") ||
+        text.contains("unauthorized") || text.contains("forbidden")
+    ) {
+        return ConnectionErrorMessages.AUTH_FAILED
+    }
+    return when {
+        text.contains("relay") || text.contains("502") || text.contains("503") || text.contains("504") ->
+            ConnectionErrorMessages.RELAY_ERROR
+        text.contains("timeout") || text.contains("timed out") || text.contains("deadline") ||
+            text.contains("expired") ->
+            ConnectionErrorMessages.NETWORK_TIMEOUT
+        text.contains("refused") || text.contains("reset by peer") || text.contains("connection reset") ->
+            ConnectionErrorMessages.CONNECTION_REFUSED
+        text.contains("not found") || text.contains("no such host") || text.contains("unknown host") ||
+            text.contains("name resolution") || text.contains("unable to resolve") ->
+            ConnectionErrorMessages.HOST_NOT_FOUND
+        else -> ConnectionErrorMessages.GENERIC
+    }
+}
+
+internal object ConnectionErrorMessages {
+    const val HOST_NOT_FOUND = "Host not found — check the address and try again"
+    const val CONNECTION_REFUSED = "Connection refused — is LuminaFlex running on the remote computer?"
+    const val AUTH_FAILED = "Authentication failed — check your password"
+    const val NETWORK_TIMEOUT = "Network timeout — check your internet connection"
+    const val RELAY_ERROR = "Relay error — the relay server may be down. Try again later."
+    const val GENERIC = "Couldn't connect. Check that the other device is online."
 }

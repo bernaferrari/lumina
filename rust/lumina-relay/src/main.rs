@@ -220,6 +220,95 @@ mod tests {
         assert_eq!(pending_json["agreedTransport"].as_str(), Some("MOQ"));
     }
 
+    #[tokio::test]
+    async fn pending_all_returns_every_session_for_multi_viewer() {
+        let state = test_state();
+        let app = build_router(state.clone(), false);
+
+        // Register a device and mark it online.
+        let register = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/register")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"multi-host","platform":"macos"}"#))
+            .expect("request");
+        let register_response = app.clone().oneshot(register).await.expect("oneshot");
+        assert_eq!(register_response.status(), StatusCode::OK);
+        let register_body = register_response.into_body().collect().await.expect("body").to_bytes();
+        let register_json: Value = serde_json::from_slice(&register_body).expect("json");
+        let device_id = register_json["deviceId"].as_str().expect("deviceId").to_string();
+        let password = register_json["password"].as_str().expect("password").to_string();
+        let token = register_json["token"].as_str().expect("token").to_string();
+
+        let heartbeat = Request::builder()
+            .method("POST")
+            .uri("/v1/devices/heartbeat")
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"deviceId":"{device_id}","token":"{token}"}}"#
+            )))
+            .expect("request");
+        assert_eq!(
+            app.clone().oneshot(heartbeat).await.expect("oneshot").status(),
+            StatusCode::OK
+        );
+
+        // Two viewers connect concurrently — each gets its own session id.
+        for _ in 0..2 {
+            let connect = Request::builder()
+                .method("POST")
+                .uri("/v1/devices/connect")
+                .header("content-type", "application/json")
+                .header("host", "relay.test:8080")
+                .body(Body::from(format!(
+                    r#"{{"deviceId":"{device_id}","password":"{password}"}}"#
+                )))
+                .expect("request");
+            let connect_response = app.clone().oneshot(connect).await.expect("oneshot");
+            assert_eq!(connect_response.status(), StatusCode::OK);
+        }
+
+        // all=true fans out the full pending set as {"sessions": [...]}.
+        let pending = Request::builder()
+            .method("GET")
+            .uri(format!(
+                "/v1/devices/pending?deviceId={device_id}&token={token}&all=true"
+            ))
+            .header("host", "relay.test:8080")
+            .body(Body::empty())
+            .expect("request");
+        let pending_response = app.clone().oneshot(pending).await.expect("oneshot");
+        assert_eq!(pending_response.status(), StatusCode::OK);
+        let pending_body = pending_response.into_body().collect().await.expect("body").to_bytes();
+        let pending_json: Value = serde_json::from_slice(&pending_body).expect("json");
+        let sessions = pending_json["sessions"].as_array().expect("sessions array");
+        assert_eq!(sessions.len(), 2, "both concurrent sessions are returned");
+        let mut ids = std::collections::HashSet::new();
+        for entry in sessions {
+            assert!(entry["sessionId"].as_str().is_some());
+            assert!(entry["sessionToken"].as_str().is_some());
+            assert_eq!(entry["relayEndpoint"].as_str(), Some("http://relay.test:8080"));
+            assert!(entry["iceServers"].as_array().is_some());
+            ids.insert(entry["sessionId"].as_str().unwrap().to_string());
+        }
+        assert_eq!(ids.len(), 2, "session ids are distinct");
+
+        // Backward compatibility: without all=true the single-session shape is
+        // returned (a bare object, not wrapped in "sessions").
+        let single = Request::builder()
+            .method("GET")
+            .uri(format!("/v1/devices/pending?deviceId={device_id}&token={token}"))
+            .header("host", "relay.test:8080")
+            .body(Body::empty())
+            .expect("request");
+        let single_response = app.oneshot(single).await.expect("oneshot");
+        assert_eq!(single_response.status(), StatusCode::OK);
+        let single_body = single_response.into_body().collect().await.expect("body").to_bytes();
+        let single_json: Value = serde_json::from_slice(&single_body).expect("json");
+        assert!(single_json["sessionId"].as_str().is_some());
+        assert!(single_json.get("sessions").is_none(), "no wrapping without all=true");
+    }
+
     #[test]
     fn split_ice_urls_parses_comma_separated_entries() {
         assert_eq!(

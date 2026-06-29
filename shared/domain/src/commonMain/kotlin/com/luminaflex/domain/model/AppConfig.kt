@@ -67,6 +67,42 @@ enum class FrameRateOption(val fps: Int, val label: String) {
             entries.find { it.fps == fps } ?: FPS_60
     }
 }
+@Serializable
+enum class CodecPreference {
+    /** Let the host and viewer negotiate the best mutually-supported codec. */
+    AUTO,
+    H265,
+    H264,
+    AV1,
+    VP9,
+    ;
+
+    /** Concrete [VideoCodec] to prefer, or null for automatic selection. */
+    fun toVideoCodec(): VideoCodec? = when (this) {
+        AUTO -> null
+        H265 -> VideoCodec.H265
+        H264 -> VideoCodec.H264
+        AV1 -> VideoCodec.AV1
+        VP9 -> VideoCodec.VP9
+    }
+}
+
+/** Hard ceiling on stream resolution; NATIVE leaves it uncapped. */
+@Serializable
+enum class ResolutionCap(val label: String, val width: Int, val height: Int) {
+    NATIVE("Native", width = 0, height = 0),
+    FHD_1080P("1080p", width = 1920, height = 1080),
+    HD_720P("720p", width = 1280, height = 720),
+    SD_540P("540p", width = 960, height = 540),
+}
+
+/** Hard ceiling on stream frame rate, independent of the adaptive target fps. */
+@Serializable
+enum class FrameRateCap(val fps: Int, val label: String) {
+    FPS_60(60, "60fps"),
+    FPS_30(30, "30fps"),
+    FPS_15(15, "15fps"),
+}
 
 @Serializable
 data class StreamingSettings(
@@ -80,6 +116,12 @@ data class StreamingSettings(
     val preferredCodec: VideoCodec = VideoCodec.AV1,
     val gpuAcceleration: Boolean = true,
     val regionOfInterest: Boolean = true,
+    /** User-facing codec preference; AUTO lets negotiation pick the best mutually-supported codec. */
+    val codecPreference: CodecPreference = CodecPreference.AUTO,
+    /** Hard ceiling on stream resolution; NATIVE leaves it uncapped. */
+    val resolutionCap: ResolutionCap = ResolutionCap.NATIVE,
+    /** Hard ceiling on stream frame rate, independent of [targetFps]/[frameRateLock]. */
+    val frameRateCap: FrameRateCap = FrameRateCap.FPS_60,
     /** User preference only; FEC is not applied on the Lumina wire yet. */
     val forwardErrorCorrection: Boolean = false,
 )
