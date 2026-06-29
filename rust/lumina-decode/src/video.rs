@@ -5,7 +5,7 @@ use lumina_core::error::{LuminaError, Result};
 #[cfg(feature = "vpx")]
 use crate::vpx::VpxDecoder;
 
-#[cfg(feature = "videotoolbox")]
+#[cfg(all(feature = "videotoolbox", target_os = "macos"))]
 use crate::videotoolbox::VideoToolboxDecoder;
 
 #[derive(Debug, Clone)]

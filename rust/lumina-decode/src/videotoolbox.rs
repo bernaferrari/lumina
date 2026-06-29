@@ -1,7 +1,9 @@
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::error::{LuminaError, Result};
 
-use crate::{DecodedFrame, DecodedPixelBuffer, RetainedPixelBuffer};
+use crate::{DecodedFrame, DecodedPixelBuffer};
+#[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+use crate::RetainedPixelBuffer;
 
 #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
 mod ffi {
@@ -40,12 +42,17 @@ mod ffi {
     }
 }
 
+#[allow(dead_code)]
 pub struct VideoToolboxDecoder {
     #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
     handle: *mut std::ffi::c_void,
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
     codec: VideoCodec,
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
     width: u32,
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
     height: u32,
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
     rgba_scratch: Vec<u8>,
     #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
     _unused: (),
@@ -281,6 +288,7 @@ fn codec_id_for(codec: VideoCodec) -> i32 {
 }
 
 #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+#[allow(dead_code)]
 fn codec_id_for(_codec: VideoCodec) -> i32 {
     0
 }

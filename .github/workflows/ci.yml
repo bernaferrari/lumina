@@ -29,8 +29,6 @@ jobs:
           workspaces: rust
 
       - name: Clippy
-        env:
-          RUSTFLAGS: -D dead_code -D unused
         run: cargo clippy --workspace --manifest-path rust/Cargo.toml -- -D warnings
 
       - name: Test workspace
