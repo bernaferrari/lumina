@@ -1,7 +1,6 @@
 package com.luminaflex.ui.viewmodel
 
 import com.luminaflex.connectivity.ConnectivityManager
-import com.luminaflex.domain.model.AdaptiveStreamTuner
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.RemotePointerMode
@@ -41,9 +40,13 @@ import com.luminaflex.domain.security.CertTrustException
 import com.luminaflex.domain.security.CertTrustPolicy
 import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.engine.platform.stageRelayHostCert
+import com.luminaflex.engine.quality.AdaptiveQualityController
+import com.luminaflex.engine.quality.AdaptiveQualityLevel
+import com.luminaflex.engine.quality.QualityPreset
 import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.plugins.SessionPluginCoordinator
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -103,15 +106,23 @@ class SessionViewModel(
     private var engine: ProtocolEngine? = null
     private var lastProfile: ConnectionProfile? = null
     private var autoReconnectAttempted = false
-    private var adaptiveTuner: AdaptiveStreamTuner? = null
-    private var adaptiveQualityEnabled: Boolean = false
-    private var lastAdaptiveTuneMs: Long = 0L
+    private var adaptiveQuality: AdaptiveQualityController? = null
+    private var adaptiveQualityLevelJob: Job? = null
+    private val _adaptiveQualityLevel = MutableStateFlow(AdaptiveQualityLevel.EXCELLENT)
+    /** Current adaptive quality rung (EXCELLENT→CRITICAL), driven by [AdaptiveQualityController]. */
+    val adaptiveQualityLevel: StateFlow<AdaptiveQualityLevel> = _adaptiveQualityLevel.asStateFlow()
+    private val _qualityPreset = MutableStateFlow(QualityPreset.AUTO)
+    /** User-selected preset. AUTO adapts to the network; the others freeze the level. */
+    val qualityPreset: StateFlow<QualityPreset> = _qualityPreset.asStateFlow()
     private var pendingNegotiated: NegotiatedSession? = null
     private var pendingVncNegotiated: NegotiatedSession? = null
     private val engineObserver = SessionEngineObserver(
         scope = scope,
         pluginCoordinator = pluginCoordinator,
-        onMetrics = { metrics -> intent { reduce { state.copy(metrics = metrics) } } },
+        onMetrics = { metrics ->
+            adaptiveQuality?.updateMetrics(metrics)
+            intent { reduce { state.copy(metrics = metrics) } }
+        },
         onFrame = { frame, presets, resolved ->
             sessionMedia.maybeRecordVideoFrame(frame)
             // Frames bypass the Orbit intent queue: they're high-frequency (up to 60fps)
@@ -532,16 +543,13 @@ class SessionViewModel(
                 rdpSftpAvailable = rdpSession && negotiated.sshTunnel != null,
             )
         }
-        adaptiveQualityEnabled = streaming.adaptiveQuality && !protocolBridgeSession
-        adaptiveTuner = if (streaming.adaptiveQuality && !protocolBridgeSession) {
-            AdaptiveStreamTuner(
-                ceiling = qualityProfile,
-                lockFrameRate = streaming.frameRateLock,
-            )
-        } else {
-            null
-        }
-        lastAdaptiveTuneMs = 0L
+        val colorSpace = qualityProfile.colorSpace.name
+        val adaptiveActive = setupAdaptiveQuality(
+            protocolEngine = protocolEngine,
+            colorSpace = colorSpace,
+            adaptiveEnabled = streaming.adaptiveQuality && !protocolBridgeSession,
+        )
+        reduce { state.copy(adaptiveQualityActive = adaptiveActive) }
 
         protocolEngine.connect(negotiated).onSuccess {
             interactionLogger.setSessionContext(sessionId = negotiated.sessionId, hostId = hostId)
@@ -593,15 +601,24 @@ class SessionViewModel(
             pluginCoordinator.onSessionConnected(negotiated.sessionId)
             engineObserver.observe(
                 protocolEngine = protocolEngine,
-                adaptiveQualityEnabled = adaptiveQualityEnabled,
-                adaptiveTuner = adaptiveTuner,
-                lastAdaptiveTuneMsProvider = { lastAdaptiveTuneMs },
-                lastAdaptiveTuneMsUpdater = { lastAdaptiveTuneMs = it },
                 currentViewportPreset = { state.viewportPreset },
-                onStreamQualityLabel = { label ->
-                    intent { reduce { state.copy(streamQualityLabel = label) } }
-                },
             )
+            // A manual preset freezes the stream at its fixed level; apply it on connect so
+            // it takes effect immediately. AUTO adapts up/down from the negotiated config.
+            adaptiveQuality?.let { controller ->
+                if (controller.currentPreset() != QualityPreset.AUTO) {
+                    val level = controller.level.value
+                    scope.launch {
+                        protocolEngine.sendStreamConfig(
+                            maxWidth = level.width,
+                            maxHeight = level.height,
+                            bitrateKbps = level.bitrateKbps,
+                            maxFps = level.maxFps,
+                            colorSpace = colorSpace,
+                        )
+                    }
+                }
+            }
         }.onFailure { error ->
             if (vncSession && isVncAuthFailure(error)) {
                 reduce {
@@ -636,6 +653,63 @@ class SessionViewModel(
         }
         pendingNegotiated = null
         pendingVncNegotiated = null
+    }
+
+    /** Selects a quality preset. AUTO adapts to the network; the others freeze the level. */
+    fun setQualityPreset(preset: QualityPreset) = intent {
+        _qualityPreset.value = preset
+        adaptiveQuality?.setPreset(preset)
+    }
+
+    /**
+     * Builds the per-session [AdaptiveQualityController]. Live metrics fed via the
+     * session metrics flow drive it; each level change requests a new stream config and
+     * publishes the level for the UI. Bridge sessions, or sessions with adaptive quality
+     * disabled, get no controller and keep the default level.
+     */
+    private fun setupAdaptiveQuality(
+        protocolEngine: ProtocolEngine,
+        colorSpace: String,
+        adaptiveEnabled: Boolean,
+    ): Boolean {
+        adaptiveQualityLevelJob?.cancel()
+        adaptiveQuality = null
+        if (!adaptiveEnabled) return false
+        val controller = AdaptiveQualityController(
+            initialPreset = _qualityPreset.value,
+            onConfigChange = { bitrateKbps, maxFps, maxWidth, maxHeight ->
+                scope.launch {
+                    protocolEngine.sendStreamConfig(
+                        maxWidth = maxWidth,
+                        maxHeight = maxHeight,
+                        bitrateKbps = bitrateKbps,
+                        maxFps = maxFps,
+                        colorSpace = colorSpace,
+                    )
+                }
+            },
+        )
+        adaptiveQuality = controller
+        adaptiveQualityLevelJob = scope.launch {
+            controller.level.collect { level ->
+                _adaptiveQualityLevel.value = level
+                intent {
+                    reduce { state.copy(streamQualityLabel = qualityLabel(controller.currentPreset(), level)) }
+                }
+            }
+        }
+        return true
+    }
+
+    private fun qualityLabel(preset: QualityPreset, level: AdaptiveQualityLevel): String {
+        val dims = "${level.width}×${level.height}"
+        val mode = when (preset) {
+            QualityPreset.AUTO -> "Auto"
+            QualityPreset.QUALITY -> "Quality"
+            QualityPreset.BALANCED -> "Balanced"
+            QualityPreset.LOW_BANDWIDTH -> "Data Saver"
+        }
+        return if (preset == QualityPreset.AUTO) "$mode · ${level.name} ($dims)" else "$mode · $dims"
     }
 
 
@@ -711,9 +785,10 @@ class SessionViewModel(
             }
         }
         sessionMedia.stopAll(engine)
-        adaptiveTuner = null
-        adaptiveQualityEnabled = false
-        lastAdaptiveTuneMs = 0L
+        adaptiveQualityLevelJob?.cancel()
+        adaptiveQualityLevelJob = null
+        adaptiveQuality = null
+        _adaptiveQualityLevel.value = AdaptiveQualityLevel.EXCELLENT
         engine?.disconnect()
         engine = null
         reduce {
@@ -725,6 +800,7 @@ class SessionViewModel(
                 clipboardPreview = null,
                 audioEnabled = false,
                 recordingEnabled = false,
+                adaptiveQualityActive = false,
             )
         }
         if (hostId.isNotBlank() && frame != null) {

@@ -41,6 +41,8 @@ data class SessionUiState(
     val viewportPresetBarVisible: Boolean = false,
     val availableViewportPresets: List<ViewportPreset> = ViewportPreset.defaults,
     val streamQualityLabel: String = "Smart · 1080p",
+    /** Whether adaptive quality is active for this session (non-bridge, setting enabled). */
+    val adaptiveQualityActive: Boolean = false,
     val keyboardSheetVisible: Boolean = false,
     val touchBarSheetVisible: Boolean = false,
     /** VNC session targeting macOS Screen Sharing — enables Touch Bar controls. */
