@@ -1,6 +1,5 @@
 package com.luminaflex.ui.viewmodel
 
-import com.luminaflex.domain.model.AdaptiveStreamTuner
 import com.luminaflex.domain.model.StreamMetrics
 import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.engine.protocol.AudioFrame
@@ -44,26 +43,11 @@ internal class SessionEngineObserver(
 
     fun observe(
         protocolEngine: ProtocolEngine,
-        adaptiveQualityEnabled: Boolean,
-        adaptiveTuner: AdaptiveStreamTuner?,
-        lastAdaptiveTuneMsProvider: () -> Long,
-        lastAdaptiveTuneMsUpdater: (Long) -> Unit,
         currentViewportPreset: () -> ViewportPreset,
-        onStreamQualityLabel: suspend (String) -> Unit,
     ) {
         scope.launch {
             protocolEngine.observeMetrics().collectLatest { metrics ->
                 onMetrics(metrics)
-                if (adaptiveQualityEnabled) {
-                    maybeTuneStreamQuality(
-                        protocolEngine = protocolEngine,
-                        metrics = metrics,
-                        tuner = adaptiveTuner,
-                        lastAdaptiveTuneMsProvider = lastAdaptiveTuneMsProvider,
-                        lastAdaptiveTuneMsUpdater = lastAdaptiveTuneMsUpdater,
-                        onStreamQualityLabel = onStreamQualityLabel,
-                    )
-                }
             }
         }
         scope.launch {
@@ -214,30 +198,6 @@ internal class SessionEngineObserver(
             ),
         )
         onClipboardPreview("Image copied from remote", showToast)
-    }
-
-    private suspend fun maybeTuneStreamQuality(
-        protocolEngine: ProtocolEngine,
-        metrics: StreamMetrics,
-        tuner: AdaptiveStreamTuner?,
-        lastAdaptiveTuneMsProvider: () -> Long,
-        lastAdaptiveTuneMsUpdater: (Long) -> Unit,
-        onStreamQualityLabel: suspend (String) -> Unit,
-    ) {
-        val activeTuner = tuner ?: return
-        val now = Clock.System.now().toEpochMilliseconds()
-        if (now - lastAdaptiveTuneMsProvider() < 3_000) return
-        lastAdaptiveTuneMsUpdater(now)
-
-        val tuned = activeTuner.tune(metrics) ?: return
-        protocolEngine.sendStreamConfig(
-            maxWidth = tuned.resolution.width,
-            maxHeight = tuned.resolution.height,
-            bitrateKbps = tuned.targetBitrateKbps,
-            maxFps = tuned.targetFps,
-            colorSpace = tuned.colorSpace.name,
-        )
-        onStreamQualityLabel("${tuned.label} · ${tuned.resolution.width}×${tuned.resolution.height}")
     }
 
     private fun buildAvailablePresets(streamPreset: ViewportPreset?): List<ViewportPreset> =

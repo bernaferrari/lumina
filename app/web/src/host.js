@@ -15,6 +15,11 @@ const SIGNAL_POLL_MS = 200;
 const SESSION_POLL_MS = 1000;
 const DEFAULT_BITRATE = 4_000_000;
 const DEFAULT_FPS = 30;
+const QUALITY_PRESETS = {
+  quality: { bitrate: 8_000_000, fps: 30 },
+  balanced: { bitrate: 4_000_000, fps: 30 },
+  "data-saver": { bitrate: 1_500_000, fps: 15 },
+};
 
 /**
  * Pick the best codec the browser's VideoEncoder supports.
@@ -482,6 +487,21 @@ export class WebHost {
         latencyMode: "realtime",
       });
     }
+  }
+
+  /**
+   * Apply a named quality preset — sets bitrate and target framerate,
+   * reconfiguring the encoder live.
+   * @param {"quality"|"balanced"|"data-saver"} preset
+   */
+  setQualityPreset(preset) {
+    const config = QUALITY_PRESETS[preset];
+    if (!config) {
+      console.warn(`Unknown quality preset: ${preset}`);
+      return;
+    }
+    this.fps = config.fps;
+    this.setBitrate(config.bitrate);
   }
 
   /**
