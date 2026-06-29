@@ -22,6 +22,7 @@ use crate::clipboard_sync::{
 use crate::curtain;
 use crate::file_ops;
 use crate::input_injection;
+use crate::audit;
 
 static VIEWER_AUDIO_TX: LazyLock<SyncSender<(u32, u8, Vec<u8>)>> =
     LazyLock::new(audio_playback::spawn_viewer_audio_playback);
@@ -39,6 +40,7 @@ pub async fn run_control_loop(
     display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
     on_disconnect: DisconnectPowerAction,
+    session_id: String,
     mut audio_rx: broadcast::Receiver<EncodedAudioFrame>,
 ) -> Result<()> {
     if let Ok(displays) = list_displays() {
@@ -88,13 +90,13 @@ pub async fn run_control_loop(
                         break;
                     }
                 };
-
                 if let Err(error) = handle_control_message(
                     &mut stream,
                     message,
                     &display_index,
                     &stream_config,
                     &mut clipboard,
+                    &session_id,
                 )
                 .await
                 {
@@ -115,6 +117,7 @@ pub async fn run_control_loop(
                             warn!("failed to push host clipboard to viewer: {error}");
                         } else {
                             info!("clipboard synced to viewer ({length} chars)");
+                            audit::record_clipboard_sync(&session_id, "to_viewer");
                         }
                     }
                 } else if let Some(image_payload) = read_host_clipboard_image() {
@@ -135,6 +138,7 @@ pub async fn run_control_loop(
                             warn!("failed to push host clipboard image to viewer: {error}");
                         } else {
                             info!("clipboard image synced to viewer ({byte_count} bytes)");
+                            audit::record_clipboard_sync(&session_id, "to_viewer");
                         }
                     }
                 }
@@ -151,6 +155,7 @@ async fn handle_control_message(
     display_index: &Arc<AtomicUsize>,
     stream_config: &Arc<StreamRuntimeConfig>,
     clipboard: &mut ClipboardSyncState,
+    session_id: &str,
 ) -> Result<()> {
     match message.kind {
             MSG_LIST_DISPLAYS => {
@@ -174,6 +179,7 @@ async fn handle_control_message(
                         info!("clipboard image updated from viewer ({byte_count} bytes)");
                     }
                     set_host_clipboard(&payload);
+                    audit::record_clipboard_sync(session_id, "to_host");
                 }
                 Err(error) => warn!("invalid clipboard payload: {error}"),
             },
@@ -227,7 +233,11 @@ async fn handle_control_message(
                             request.path
                         );
                     } else {
+                        let size = std::fs::metadata(&request.path)
+                            .map(|meta| meta.len())
+                            .unwrap_or(0);
                         info!("sent remote file to viewer: {}", request.path);
+                        audit::record_file_transfer(session_id, "download", &request.path, size);
                     }
                 }
                 Err(error) => warn!("invalid file download request: {error}"),
@@ -239,10 +249,14 @@ async fn handle_control_message(
                         .as_deref()
                         .and_then(|path| resolve_upload_directory(Some(path)).ok());
                     match register_incoming_transfer_to(&start, destination.as_deref()) {
-                        Ok(path) => info!(
-                            "file transfer started: {} -> {} ({} bytes)",
-                            start.transfer_id, path.display(), start.total_bytes
-                        ),
+                        Ok(path) => {
+                            info!(
+                                "file transfer started: {} -> {} ({} bytes)",
+                                start.transfer_id, path.display(), start.total_bytes
+                            );
+                            let name = start.remote_path.as_deref().unwrap_or(&start.transfer_id);
+                            audit::record_file_transfer(session_id, "upload", name, start.total_bytes);
+                        }
                         Err(error) => warn!("failed to register file transfer: {error}"),
                     }
                 }
@@ -332,6 +346,7 @@ async fn handle_control_message(
                         display_w,
                         display_h,
                     );
+                    audit::record_input_injection(session_id, classify_input_kind(&json));
                 }
                 Err(error) => warn!("invalid input payload: {error}"),
             },
@@ -381,5 +396,21 @@ async fn handle_control_message(
             other => warn!("unexpected control message type: {other}"),
         }
     Ok(())
+}
+
+/// Coarse input category for audit logging: mouse, keyboard, or touch.
+fn classify_input_kind(json: &str) -> &'static str {
+    let kind = serde_json::from_str::<serde_json::Value>(json)
+        .ok()
+        .and_then(|value| value.get("type").and_then(|t| t.as_str()).map(str::to_owned));
+    match kind.as_deref() {
+        Some("key") | Some("text") | Some("paste_text") => "keyboard",
+        Some("touch")
+        | Some("touch_start")
+        | Some("touch_move")
+        | Some("touch_end") => "touch",
+        // mouse_move, mouse_button, mouse_scroll, and anything unrecognized.
+        _ => "mouse",
+    }
 }
 

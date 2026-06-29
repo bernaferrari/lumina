@@ -105,6 +105,8 @@ data class HomeSettingsState(
     val codecPreference: CodecPreference = CodecPreference.AUTO,
     val resolutionCap: ResolutionCap = ResolutionCap.NATIVE,
     val frameRateCap: FrameRateCap = FrameRateCap.FPS_60,
+    /** First-run wizard dismissed; suppresses the onboarding overlay. */
+    val onboardingCompleted: Boolean = false,
 )
 
 data class HomeState(
@@ -137,6 +139,8 @@ data class HomeState(
     val addVncMachineSheetVisible: Boolean = false,
     val rdpMachines: List<RdpMachine> = emptyList(),
     val addRdpMachineSheetVisible: Boolean = false,
+    /** True once the persisted config has been applied; gates first-run UI that would otherwise flash before hydration. */
+    val configHydrated: Boolean = false,
 )
 
 sealed interface HomeSideEffect {
@@ -215,6 +219,7 @@ class HomeViewModel(
                             relayDeviceId = config.connectivity.relayDeviceId,
                             relayDevicePassword = config.connectivity.relayDevicePassword,
                             relayDeviceName = config.connectivity.relayDeviceName,
+                            configHydrated = true,
                         )
                     }
                 }
@@ -705,6 +710,17 @@ class HomeViewModel(
     fun closeSettings() = intent {
         interactionLogger.action("sheet.settings", "settings.close")
         reduce { state.copy(settingsVisible = false) }
+    }
+
+    /**
+     * Dismisses the first-run onboarding wizard permanently by persisting
+     * [com.luminaflex.domain.model.AppSettings.onboardingCompleted]. Called both
+     * when the user finishes the wizard and when they tap Skip on any step.
+     */
+    fun completeOnboarding() = intent {
+        interactionLogger.action("screen.home", "onboarding.complete")
+        homeSettings.setOnboardingCompleted(true)
+        reduce { state.copy(settings = state.settings.copy(onboardingCompleted = true)) }
     }
 
     fun exportSettingsYaml() = intent {
@@ -1202,6 +1218,7 @@ private fun LuminaConfig.toHomeSettings(): HomeSettingsState {
         codecPreference = streaming.codecPreference,
         resolutionCap = streaming.resolutionCap,
         frameRateCap = streaming.frameRateCap,
+        onboardingCompleted = app.onboardingCompleted,
     )
 }
 

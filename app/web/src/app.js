@@ -30,6 +30,7 @@ import { RemoteAudioPlayer } from "./audio.js";
 import {
   decryptVideoPayload,
   importSessionKey,
+  performEcdheHandshake,
   probeChaCha20Poly1305,
   sessionKeyFromPassword,
 } from "./crypto.js";
@@ -95,9 +96,18 @@ const els = {
   overlayMessage: $("overlay-message"),
   statusLabel: $("status-label"),
   metrics: $("metrics"),
-  metricFps: $("metric-fps"),
-  metricBitrate: $("metric-bitrate"),
-  metricLatency: $("metric-latency"),
+  healthSummary: $("health-summary"),
+  healthPanel: $("health-panel"),
+  hdRtt: $("hd-rtt"),
+  hdFps: $("hd-fps"),
+  hdBitrate: $("hd-bitrate"),
+  signalBars: $("signal-bars"),
+  rttSparkline: $("rtt-sparkline"),
+  displaySelect: $("display-select"),
+  themeToggle: $("theme-toggle"),
+  btnHelp: $("btn-help"),
+  helpDialog: $("help-dialog"),
+  helpClose: $("help-close"),
   btnDisconnect: $("btn-disconnect"),
   bottomBar: $("bottom-bar"),
   connectForm: $("connect-form"),
@@ -125,6 +135,7 @@ const els = {
   displayCancel: $("display-cancel"),
   btnInstall: $("btn-install"),
   btnReconnect: $("btn-reconnect"),
+  btnReconnectCancel: $("btn-reconnect-cancel"),
   textDialog: $("text-dialog"),
   textForm: $("text-form"),
   textInput: $("text-input"),
@@ -337,11 +348,10 @@ function handleJsonMessage(data) {
   switch (data.type) {
     case "gateway_ready":
       setStatus(`Gateway ready · ${data.host ?? "host"}`);
-      if (data.e2ee) {
-        // Browser E2EE over the gateway derives the video key from the device
-        // password (relay-style, matching rust password_video_key). The native
-        // apps perform a full ECDHE handshake; a browser gateway handshake is a
-        // tracked follow-up.
+      if (data.e2ee && !state.ecdheActive) {
+        // Password-derived E2EE fallback (matches rust password_video_key).
+        // Skipped when an ECDHE handshake already installed forward-secret
+        // keys — those win over the no-forward-secrecy password key.
         const password = els.relayPassword.value.trim();
         if (password) {
           prepareE2ee(password).catch((error) => {
@@ -355,15 +365,16 @@ function handleJsonMessage(data) {
       break;
     case "connected":
       state.connected = true;
+      stopAutoReconnect();
       enableAudioSupport();
       setStatus("Connected", "ok");
       showOverlay("Waiting for video…", true);
       els.canvas.focus();
       break;
     case "metrics":
-      els.metricFps.textContent = `${data.fps ?? "—"} fps`;
-      els.metricBitrate.textContent = `${data.bitrate_mbps ?? "—"} Mbps`;
-      els.metricLatency.textContent = `${data.latency_ms ?? "—"} ms`;
+      latestMetrics.fps = data.fps ?? null;
+      latestMetrics.bitrateMbps = data.bitrate_mbps ?? null;
+      latestMetrics.latencyMs = data.latency_ms ?? null;
       break;
     case "clipboard":
     case "audio_pcm":
@@ -401,6 +412,62 @@ async function prepareE2ee(password) {
   const sessionKey = await sessionKeyFromPassword(password);
   state.sessionCryptoKey = await importSessionKey(sessionKey);
   state.e2eeReady = true;
+}
+
+/**
+ * Try a forward-secret ECDHE handshake on a freshly-opened gateway WebSocket.
+ *
+ * Sends a ClientHello as the first message and races a 3 s ServerHello wait.
+ * On success the derived video/audio/control keys replace the password-derived
+ * key and `state.ecdheActive` suppresses the gateway_ready password fallback.
+ * On any failure or timeout the existing password path keeps working.
+ */
+async function attemptGatewayEcdhe(socket) {
+  const password = els.relayPassword.value.trim();
+  if (!password) {
+    console.info("E2EE: no device password — skipping ECDHE (password fallback only)");
+    return;
+  }
+  if (!(await probeChaCha20Poly1305())) {
+    console.info("E2EE: browser lacks ChaCha20-Poly1305 — using password-derived keys");
+    return;
+  }
+
+  const controlChannel = {
+    send: (text) => {
+      if (socket.readyState === WebSocket.OPEN) socket.send(text);
+    },
+    waitForMessage: (timeoutMs) =>
+      new Promise((resolve) => {
+        const claim = (text) => {
+          clearTimeout(timer);
+          resolve(text);
+        };
+        const timer = setTimeout(() => {
+          // Only clear the slot if it still belongs to this wait; a reconnect
+          // may have already replaced it.
+          if (state.handshakeResolve === claim) state.handshakeResolve = null;
+          resolve(null);
+        }, timeoutMs);
+        state.handshakeResolve = claim;
+      }),
+  };
+
+  const keys = await performEcdheHandshake(controlChannel, password);
+  // The socket may have been torn down (teardownTransports) during the wait.
+  if (socket.readyState === WebSocket.CLOSED || state.socket !== socket) return;
+
+  if (keys) {
+    state.sessionCryptoKey = keys.videoKey;
+    state.audioCryptoKey = keys.audioKey;
+    state.controlCryptoKey = keys.controlKey;
+    state.ecdheActive = true;
+    state.e2eeReady = true;
+    console.info("E2EE: ECDHE handshake complete — forward-secret session keys active");
+    setStatus("Connected · ECDHE", "ok");
+  } else {
+    console.info("E2EE: ECDHE unavailable — falling back to password-derived keys");
+  }
 }
 
 async function decodePacket(packet) {
@@ -467,6 +534,7 @@ async function connectRelaySession(session) {
     onConnectionState: (connectionState) => {
       if (connectionState === "connected") {
         state.connected = true;
+        stopAutoReconnect();
         enableAudioSupport();
         setStatus("Connected via relay", "ok");
         sendControlFrame(encodeControlListDisplays());
@@ -476,14 +544,14 @@ async function connectRelaySession(session) {
         state.connected = false;
         resetAudioState();
         setStatus("Relay connection lost", "error");
-        showOverlay("Relay connection lost — tap Reconnect", true, { showReconnect: true });
+        scheduleAutoReconnect("Relay connection lost");
       }
     },
   });
 
   state.webrtc = viewer;
-  await viewer.connect();
   state.connected = true;
+  stopAutoReconnect();
   enableAudioSupport();
   setStatus("Connected via relay", "ok");
   els.canvas.focus();
@@ -492,6 +560,8 @@ async function connectRelaySession(session) {
 // Common relay-session preamble: probe codecs, tear down any prior transport,
 // reset UI/state, and flip into the session view with a connecting overlay.
 function beginRelayConnect({ hostLabel, pathChip, overlay }) {
+  suppressAutoReconnect = false;
+  stopAutoReconnect();
   teardownTransports();
   resetSessionUi();
   state.transport = "relay";
@@ -624,6 +694,8 @@ async function connect(wsUrl, hostLabel) {
     return;
   }
 
+  suppressAutoReconnect = false;
+  stopAutoReconnect();
   teardownTransports();
   resetSessionUi();
 
@@ -640,7 +712,11 @@ async function connect(wsUrl, hostLabel) {
   state.lastHostLabel = hostLabel || wsUrl;
   state.lastRelayPassword = null;
   state.sessionCryptoKey = null;
+  state.audioCryptoKey = null;
+  state.controlCryptoKey = null;
   state.e2eeReady = false;
+  state.ecdheActive = false;
+  state.handshakeResolve = null;
 
   showSession(true);
   setupDragDrop(els.canvas, sessionFiles);
@@ -651,14 +727,33 @@ async function connect(wsUrl, hostLabel) {
   const socket = new WebSocket(wsUrl);
   socket.binaryType = "arraybuffer";
   state.socket = socket;
-
   socket.addEventListener("open", () => {
     localStorage.setItem("lumina.wsUrl", wsUrl);
     els.wsUrl.value = wsUrl;
+    // Attempt a forward-secret ECDHE handshake as the very first message. If
+    // the host cannot answer within 3 s, performEcdheHandshake returns null
+    // and the password-derived fallback (gateway_ready handler) takes over.
+    attemptGatewayEcdhe(socket);
   });
 
   socket.addEventListener("message", async (event) => {
     if (typeof event.data === "string") {
+      // A pending ECDHE handshake claims its ServerHello before normal
+      // dispatch; everything else flows through handleJsonMessage as usual.
+      if (state.handshakeResolve) {
+        let parsed;
+        try {
+          parsed = JSON.parse(event.data);
+        } catch {
+          parsed = null;
+        }
+        if (parsed?.type === "server_hello") {
+          const resolve = state.handshakeResolve;
+          state.handshakeResolve = null;
+          resolve(event.data);
+          return;
+        }
+      }
       try {
         handleJsonMessage(JSON.parse(event.data));
       } catch (error) {
@@ -676,15 +771,17 @@ async function connect(wsUrl, hostLabel) {
     state.connected = false;
     resetAudioState();
     decoder.close();
-    setStatus("Disconnected", "error");
-    showOverlay("Disconnected — tap Reconnect or go back", true, { showReconnect: true });
+    if (suppressAutoReconnect) {
+      setStatus("Disconnected", "error");
+      showOverlay("Disconnected — tap Reconnect or go back", true, { showReconnect: true });
+    } else {
+      scheduleAutoReconnect("Connection lost");
+    }
   });
 
   socket.addEventListener("error", () => {
     setStatus("Connection failed — is Lumina running on that computer?", "error");
-    showOverlay("Could not reach the gateway. Start the host and web gateway.", true, {
-      showReconnect: true,
-    });
+    // The close handler (which always follows) drives the overlay/reconnect.
   });
 }
 
@@ -698,6 +795,8 @@ function reconnect() {
 }
 
 function disconnect() {
+  suppressAutoReconnect = true;
+  stopAutoReconnect();
   teardownTransports();
   resetAudioState();
   state.connected = false;
@@ -894,6 +993,29 @@ function bindChrome() {
 
   els.btnDisconnect.addEventListener("click", disconnect);
   els.btnReconnect.addEventListener("click", reconnect);
+  els.btnReconnectCancel.addEventListener("click", cancelReconnect);
+
+  els.themeToggle?.addEventListener("click", toggleTheme);
+
+  els.btnHelp?.addEventListener("click", openHelp);
+  els.helpClose?.addEventListener("click", closeHelp);
+  // Native <dialog>: clicking the backdrop (the dialog element itself, not its
+  // form) closes the help overlay.
+  els.helpDialog?.addEventListener("click", (event) => {
+    if (event.target === els.helpDialog) closeHelp();
+  });
+
+  els.healthSummary?.addEventListener("click", () => {
+    const open = !els.healthPanel.hidden;
+    els.healthPanel.hidden = open;
+    els.healthSummary.setAttribute("aria-expanded", String(!open));
+    if (!open) drawSparkline();
+  });
+
+  els.displaySelect?.addEventListener("change", () => {
+    const index = Number(els.displaySelect.value);
+    if (Number.isFinite(index)) selectDisplay(index);
+  });
 
   els.smoothScaling.addEventListener("change", (event) => {
     stream.setSmoothScaling(event.target.checked);
@@ -1098,6 +1220,356 @@ document.querySelectorAll("[data-quality]").forEach((btn) => {
   });
 }
 
+// ===========================================================================
+// Feature: dark/light theme toggle (persisted in localStorage).
+// ===========================================================================
+const THEME_STORAGE_KEY = "lumina.theme";
+
+function resolveInitialTheme() {
+  const stored = localStorage.getItem(THEME_STORAGE_KEY);
+  if (stored === "dark" || stored === "light") return stored;
+  // No pinned choice → follow the system (light match → light, else dark).
+  return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+
+function applyTheme(theme) {
+  if (theme !== "dark" && theme !== "light") return;
+  document.documentElement.dataset.theme = theme;
+  if (els.themeToggle) {
+    els.themeToggle.textContent = theme === "dark" ? "☀️" : "🌙";
+    els.themeToggle.setAttribute("aria-pressed", String(theme === "dark"));
+  }
+}
+
+function initTheme() {
+  applyTheme(resolveInitialTheme());
+}
+
+function toggleTheme() {
+  const current = document.documentElement.dataset.theme || resolveInitialTheme();
+  const next = current === "dark" ? "light" : "dark";
+  applyTheme(next);
+  localStorage.setItem(THEME_STORAGE_KEY, next);
+}
+
+// ===========================================================================
+// Feature: connection health dashboard (RTT / FPS / Bitrate / signal bars +
+// a 30-second RTT sparkline). Rendered once a second from the metrics stream.
+// ===========================================================================
+const latestMetrics = { fps: null, bitrateMbps: null, latencyMs: null };
+const RTT_HISTORY_MAX = 30;
+let rttHistory = [];
+let healthTimer = null;
+
+function rttTone(rtt) {
+  if (rtt == null || !Number.isFinite(rtt)) return "";
+  if (rtt < 50) return "good";
+  if (rtt < 100) return "warn";
+  return "bad";
+}
+
+function signalLevel(rtt) {
+  if (rtt == null || !Number.isFinite(rtt)) return 0;
+  if (rtt < 50) return 4;
+  if (rtt < 100) return 3;
+  if (rtt < 150) return 2;
+  if (rtt < 250) return 1;
+  return 0;
+}
+
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+function renderHealthDashboard() {
+  const { fps, bitrateMbps, latencyMs } = latestMetrics;
+  if (els.hdRtt) {
+    els.hdRtt.textContent = latencyMs != null && Number.isFinite(latencyMs)
+      ? `${Math.round(latencyMs)}`
+      : "—";
+    const tone = rttTone(latencyMs);
+    if (tone) els.hdRtt.dataset.tone = tone;
+    else delete els.hdRtt.dataset.tone;
+  }
+  if (els.hdFps) {
+    els.hdFps.textContent = fps != null && Number.isFinite(fps) ? `${Math.round(fps)}` : "—";
+  }
+  if (els.hdBitrate) {
+    els.hdBitrate.textContent =
+      bitrateMbps != null && Number.isFinite(bitrateMbps) ? `${(+bitrateMbps).toFixed(1)}` : "—";
+  }
+  if (els.signalBars) {
+    els.signalBars.dataset.level = String(signalLevel(latencyMs));
+  }
+}
+
+function drawSparkline() {
+  const canvas = els.rttSparkline;
+  if (!canvas) return;
+  const ctx = canvas.getContext?.("2d");
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const samples = rttHistory.slice();
+  while (samples.length < RTT_HISTORY_MAX) samples.unshift(null);
+  const known = samples.filter((s) => s != null);
+  const maxRtt = Math.max(50, ...known);
+  const pad = 5;
+  const innerH = h - pad * 2;
+  const stepX = w / (RTT_HISTORY_MAX - 1);
+  const yFor = (v) => (v == null ? null : h - pad - (Math.min(v, maxRtt) / maxRtt) * innerH);
+
+  // Baseline.
+  ctx.strokeStyle = cssVar("--border") || "rgba(127,127,127,0.3)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, h - pad);
+  ctx.lineTo(w, h - pad);
+  ctx.stroke();
+
+  const accent = cssVar("--accent") || "#2f7dff";
+  const pts = samples.map((v, i) => ({ x: i * stepX, y: yFor(v) })).filter((p) => p.y != null);
+  if (pts.length >= 2) {
+    // Area fill under the line.
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, h - pad);
+    for (const p of pts) ctx.lineTo(p.x, p.y);
+    ctx.lineTo(pts[pts.length - 1].x, h - pad);
+    ctx.closePath();
+    ctx.fillStyle = `${accent}33`;
+    ctx.fill();
+
+    // Line.
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (const p of pts.slice(1)) ctx.lineTo(p.x, p.y);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.75;
+    ctx.stroke();
+  }
+}
+
+function startHealthLoop() {
+  if (healthTimer != null) return;
+  healthTimer = setInterval(() => {
+    renderHealthDashboard();
+    const rtt = latestMetrics.latencyMs;
+    rttHistory.push(rtt != null && Number.isFinite(rtt) ? rtt : null);
+    if (rttHistory.length > RTT_HISTORY_MAX) rttHistory.shift();
+    if (!els.healthPanel?.hidden) drawSparkline();
+  }, 1000);
+}
+
+// ===========================================================================
+// Feature: auto-reconnection with exponential backoff.
+// Backoff schedule: 1s, 2s, 4s, 8s, 16s, 30s (capped at 30s).
+// ===========================================================================
+const RECONNECT_DELAYS = [1, 2, 4, 8, 16, 30];
+let suppressAutoReconnect = false;
+const reconnectState = { active: false, attempt: 0, countdownTimer: null };
+
+function canReconnect() {
+  if (state.transport === "relay" && state.lastHostLabel && state.lastRelayPassword) return true;
+  if (state.transport === "gateway" && state.lastWsUrl) return true;
+  return false;
+}
+
+function clearReconnectTimers() {
+  if (reconnectState.countdownTimer != null) {
+    clearInterval(reconnectState.countdownTimer);
+    reconnectState.countdownTimer = null;
+  }
+}
+
+function showReconnectCountdown(reason, remaining, attempt) {
+  els.overlayMessage.textContent = `Reconnecting in ${remaining}s… (attempt ${attempt})`;
+  els.overlayMessage.dataset.tone = "reconnecting";
+  els.overlay.hidden = false;
+  els.btnReconnect.hidden = true;
+  els.btnReconnectCancel.hidden = false;
+  setStatus(reason || "Reconnecting…", "connecting");
+}
+
+function scheduleAutoReconnect(reason) {
+  // Intentional disconnect (or exhausted retries) leaves the manual overlay.
+  if (suppressAutoReconnect) return;
+  if (reconnectState.active) return; // already retrying
+  if (!canReconnect()) {
+    setStatus("Reconnect unavailable", "error");
+    showOverlay("Disconnected — tap Reconnect or go back", true, { showReconnect: true });
+    return;
+  }
+  reconnectState.active = true;
+  reconnectState.attempt = 0;
+  armNextReconnect(reason);
+}
+
+function armNextReconnect(reason) {
+  const idx = Math.min(reconnectState.attempt, RECONNECT_DELAYS.length - 1);
+  const wait = RECONNECT_DELAYS[idx];
+  reconnectState.attempt += 1;
+  const attempt = reconnectState.attempt;
+  let remaining = wait;
+  showReconnectCountdown(reason, remaining, attempt);
+  reconnectState.countdownTimer = setInterval(() => {
+    remaining -= 1;
+    if (remaining <= 0) {
+      clearReconnectTimers();
+      // If a prior attempt already reconnected, stop entirely.
+      if (state.connected || suppressAutoReconnect) {
+        stopAutoReconnect();
+        return;
+      }
+      reconnect();
+      armNextReconnect("Still reconnecting…");
+    } else {
+      showReconnectCountdown(reason, remaining, attempt);
+    }
+  }, 1000);
+}
+
+function stopAutoReconnect() {
+  reconnectState.active = false;
+  reconnectState.attempt = 0;
+  clearReconnectTimers();
+  if (els.btnReconnectCancel) els.btnReconnectCancel.hidden = true;
+  if (els.overlayMessage) delete els.overlayMessage.dataset.tone;
+  // On a successful reconnect, clear the reconnecting overlay.
+  if (state.connected && els.overlay && !els.overlay.hidden) {
+    showOverlay("", false);
+  }
+}
+
+function cancelReconnect() {
+  suppressAutoReconnect = true;
+  stopAutoReconnect();
+  setStatus("Reconnect cancelled", "error");
+  showOverlay("Reconnect cancelled — tap Reconnect or go back", true, { showReconnect: true });
+}
+
+// ===========================================================================
+// Feature: keyboard-shortcut overlay + global viewer shortcuts.
+// ===========================================================================
+function isTypingTarget(target) {
+  if (!target) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!target.isContentEditable;
+}
+
+function anyDialogOpen() {
+  return Array.from(document.querySelectorAll("dialog")).some((d) => d.open);
+}
+
+function openHelp() {
+  if (!els.helpDialog) return;
+  if (typeof els.helpDialog.showModal === "function") els.helpDialog.showModal();
+  else els.helpDialog.setAttribute("open", "");
+}
+
+function closeHelp() {
+  if (!els.helpDialog) return;
+  if (typeof els.helpDialog.close === "function") els.helpDialog.close();
+  else els.helpDialog.removeAttribute("open");
+}
+
+function toggleFullscreen() {
+  const el = els.canvasWrap || document.documentElement;
+  try {
+    if (!document.fullscreenElement) el?.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  } catch (_) {
+    /* fullscreen may be blocked — ignore */
+  }
+}
+
+function screenshotCanvas() {
+  const canvas = els.canvas;
+  if (!canvas || typeof canvas.toBlob !== "function") return;
+  try {
+    canvas.toBlob((blob) => {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `lumina-${new Date().toISOString().replace(/[:.]/g, "-")}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      setStatus("Screenshot saved", "ok");
+    }, "image/png");
+  } catch (error) {
+    setStatus("Could not capture screenshot", "error");
+  }
+}
+
+function pasteLocalClipboard() {
+  if (!state.connected || state.watchOnly) return;
+  navigator.clipboard
+    ?.readText()
+    .then((text) => {
+      if (text) sendInput(pasteText(text));
+    })
+    .catch(() => setStatus("Clipboard blocked — allow paste permission", "error"));
+}
+
+function handleGlobalKeydown(event) {
+  // Help overlay: Esc closes it (native dialog does too; guard double-fire).
+  if (els.helpDialog?.open) {
+    if (event.key === "Escape" && !event.defaultPrevented) {
+      closeHelp();
+      event.preventDefault();
+    }
+    return;
+  }
+  // Let any other open dialog handle keys natively (Esc closes it, etc.).
+  if (anyDialogOpen()) return;
+  // Don't hijack shortcuts while typing in form fields.
+  if (isTypingTarget(event.target)) return;
+
+  const mod = event.ctrlKey || event.metaKey;
+
+  // Ctrl/Cmd+Shift+S → screenshot.
+  if (mod && event.shiftKey && (event.code === "KeyS" || event.key === "S" || event.key === "s")) {
+    event.preventDefault();
+    screenshotCanvas();
+    return;
+  }
+  // Ctrl/Cmd+V → paste local clipboard to remote.
+  if (mod && !event.shiftKey && !event.altKey && (event.code === "KeyV" || event.key === "v" || event.key === "V")) {
+    if (state.connected) {
+      event.preventDefault();
+      pasteLocalClipboard();
+    }
+    return;
+  }
+  // F11 → fullscreen (best effort; some browsers reserve it).
+  if (event.key === "F11") {
+    event.preventDefault();
+    toggleFullscreen();
+    return;
+  }
+  // Esc → disconnect (when a session is live).
+  if (event.key === "Escape") {
+    if (state.connected) {
+      event.preventDefault();
+      disconnect();
+    }
+    return;
+  }
+  // ? (Shift+/) → help.
+  if (event.key === "?" || (event.code === "Slash" && event.shiftKey)) {
+    event.preventDefault();
+    openHelp();
+  }
+}
+
+function bindShortcuts() {
+  window.addEventListener("keydown", handleGlobalKeydown, true);
+}
+
 function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
   navigator.serviceWorker.register("/sw.js").catch((error) => {
@@ -1119,8 +1591,11 @@ function bootstrap() {
   renderRecentHosts();
   renderRelayDevices();
   loadRelayDeviceList().catch(() => {});
+  initTheme();
   bindInput();
   bindChrome();
+  bindShortcuts();
+  startHealthLoop();
   registerServiceWorker();
 
   if (wormholeCode) {

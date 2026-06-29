@@ -19,29 +19,51 @@
   </head>
   <body>
     <div id="app" class="app">
-      <header class="top-bar" id="top-bar">
-        <div class="brand">
-          <span class="brand-mark" aria-hidden="true"></span>
-          <div>
-            <p class="brand-name">LuminaFlex</p>
-            <p class="brand-sub" id="status-label" role="status" aria-live="polite">Remote desktop</p>
+        <header class="top-bar" id="top-bar">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true"></span>
+            <div>
+              <p class="brand-name">LuminaFlex</p>
+              <p class="brand-sub" id="status-label" role="status" aria-live="polite">Remote desktop</p>
+            </div>
+            <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Toggle dark and light theme" title="Toggle theme (light/dark)">🌙</button>
           </div>
-        </div>
-        <div class="metrics" id="metrics" hidden>
-          <span id="metric-fps">— fps</span>
-          <span class="dot">·</span>
-          <span id="metric-bitrate">— Mbps</span>
-          <span class="dot">·</span>
-          <span id="metric-latency">— ms</span>
-        </div>
-        <div class="top-actions">
-          <label class="toggle" title="Smooth scaling when resizing the stream">
-            <input type="checkbox" id="smooth-scaling" checked />
-            <span>Smooth</span>
-          </label>
-          <button type="button" class="btn ghost" id="btn-disconnect" hidden>Disconnect</button>
-        </div>
-      </header>
+          <div class="metrics" id="metrics" hidden>
+            <button type="button" class="health-summary" id="health-summary" aria-expanded="false" aria-haspopup="true" title="Connection health">
+              <span class="health-metric">
+                <span class="health-label">RTT</span>
+                <span class="health-value" id="hd-rtt">—</span>
+              </span>
+              <span class="health-metric">
+                <span class="health-label">FPS</span>
+                <span class="health-value" id="hd-fps">—</span>
+              </span>
+              <span class="health-metric">
+                <span class="health-label">Mbps</span>
+                <span class="health-value" id="hd-bitrate">—</span>
+              </span>
+              <span class="signal-bars" id="signal-bars" aria-hidden="true">
+                <span class="bar"></span>
+                <span class="bar"></span>
+                <span class="bar"></span>
+                <span class="bar"></span>
+              </span>
+            </button>
+            <select id="display-select" class="display-select" hidden aria-label="Switch remote display"></select>
+            <div class="health-panel" id="health-panel" hidden>
+              <canvas id="rtt-sparkline" width="240" height="56" aria-label="RTT history"></canvas>
+              <p class="health-panel-label">RTT · last 30s</p>
+            </div>
+          </div>
+          <div class="top-actions">
+            <label class="toggle" title="Smooth scaling when resizing the stream">
+              <input type="checkbox" id="smooth-scaling" checked />
+              <span>Smooth</span>
+            </label>
+            <button type="button" class="btn ghost btn-help" id="btn-help" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
+            <button type="button" class="btn ghost" id="btn-disconnect" hidden>Disconnect</button>
+          </div>
+        </header>
 
       <main class="stage" id="stage">
         <section class="connect-card" id="connect-card">
@@ -137,6 +159,7 @@
             <div class="overlay-content">
               <p id="overlay-message">Connecting…</p>
               <button type="button" class="btn primary" id="btn-reconnect" hidden>Reconnect</button>
+              <button type="button" class="btn ghost" id="btn-reconnect-cancel" hidden>Cancel</button>
             </div>
           </div>
         </div>
@@ -193,6 +216,22 @@
         <div class="dialog-actions">
           <button type="button" class="btn ghost" id="share-done">Done</button>
           <button type="button" class="btn primary" id="btn-share-copy">Copy link</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="help-dialog" class="dialog help-dialog">
+      <form method="dialog">
+        <h2>Keyboard shortcuts</h2>
+        <ul class="shortcut-list">
+          <li><span class="shortcut-keys"><kbd>Ctrl</kbd>+<kbd>V</kbd></span><span class="shortcut-desc">Paste clipboard to remote</span></li>
+          <li><span class="shortcut-keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></span><span class="shortcut-desc">Capture a screenshot</span></li>
+          <li><span class="shortcut-keys"><kbd>Esc</kbd></span><span class="shortcut-desc">Disconnect / close overlay</span></li>
+          <li><span class="shortcut-keys"><kbd>F11</kbd></span><span class="shortcut-desc">Toggle fullscreen</span></li>
+          <li><span class="shortcut-keys"><kbd>?</kbd></span><span class="shortcut-desc">Show this help</span></li>
+        </ul>
+        <div class="dialog-actions">
+          <button type="button" class="btn primary" id="help-close">Got it</button>
         </div>
       </form>
     </dialog>

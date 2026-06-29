@@ -42,7 +42,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.luminaflex.ui.security.SetPinDialog
 import com.luminaflex.ui.components.LuminaRenameHostDialog
 import com.luminaflex.ui.components.NoDevicesFoundIllustration
@@ -63,9 +65,14 @@ import com.luminaflex.ui.components.LuminaLoadingIndicator
 import com.luminaflex.ui.components.LuminaQuickStartGuide
 import com.luminaflex.ui.components.homeFooterConnectItems
 import com.luminaflex.ui.components.homeSavedHostsItems
+import com.luminaflex.ui.components.session.RecordingsHomeEntry
+import com.luminaflex.ui.components.session.SessionRecordingPlayer
+import com.luminaflex.ui.components.session.SessionRecordingsSheet
 
 import com.luminaflex.ui.platform.rememberLuminaSafePadding
 import com.luminaflex.ui.platform.supportsHostNotificationSetting
+import com.luminaflex.ui.platform.SessionRecording
+import com.luminaflex.ui.platform.listSessionRecordings
 import com.luminaflex.ui.theme.LuminaExpressiveMotion
 import com.luminaflex.ui.viewmodel.HomeViewModel
 import com.luminaflex.ui.platform.TrackInteractionSurface
@@ -92,6 +99,9 @@ fun HomeScreen(
     var relayUrlDraft by remember(state.relayUrl) { mutableStateOf(state.relayUrl.orEmpty()) }
     var renameHostId by remember { mutableStateOf<String?>(null) }
     var renameHostName by remember { mutableStateOf("") }
+    var showRecordings by remember { mutableStateOf(false) }
+    var playingRecording by remember { mutableStateOf<SessionRecording?>(null) }
+    var recordings by remember { mutableStateOf<List<SessionRecording>>(emptyList()) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
 
@@ -103,6 +113,12 @@ fun HomeScreen(
         if (homeResumeToken > 0) {
             viewModel.onReturnedFromSession()
         }
+    }
+
+    // Load saved recordings on first show and refresh whenever a session ends
+    // (homeResumeToken bumps on return), since a session may have produced a new capture.
+    LaunchedEffect(Unit, homeResumeToken) {
+        recordings = withContext(Dispatchers.IO) { listSessionRecordings() }
     }
 
     LaunchedEffect(viewModel) {
@@ -218,6 +234,7 @@ fun HomeScreen(
         onDismiss = { viewModel.closeInvitationDialog() },
     )
 
+    Box(Modifier.fillMaxSize()) {
     LuminaAmbientBackground {
         Scaffold(
             modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -274,6 +291,14 @@ fun HomeScreen(
                             onContinueLastDevice = { viewModel.connectToHost(it) },
                             onShareInvitation = { viewModel.openInvitationDialog() },
                         )
+                        if (recordings.isNotEmpty()) {
+                            item(span = { GridItemSpan(2) }) {
+                                RecordingsHomeEntry(
+                                    recordings = recordings,
+                                    onOpen = { showRecordings = true },
+                                )
+                            }
+                        }
 
                         vncMachineGridItems(
                             machines = state.vncMachines,
@@ -374,6 +399,14 @@ fun HomeScreen(
                             onContinueLastDevice = { viewModel.connectToHost(it) },
                             onShareInvitation = { viewModel.openInvitationDialog() },
                         )
+                        if (recordings.isNotEmpty()) {
+                            item {
+                                RecordingsHomeEntry(
+                                    recordings = recordings,
+                                    onOpen = { showRecordings = true },
+                                )
+                            }
+                        }
 
                         vncMachineListItems(
                             machines = state.vncMachines,
@@ -514,5 +547,34 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+        // First-run onboarding wizard — only after config has hydrated (so returning
+        // users don't see a flash), never completed, and with no hosts yet saved.
+        if (state.configHydrated &&
+            !state.settings.onboardingCompleted &&
+            state.savedHosts.isEmpty() &&
+            state.hosts.isEmpty()
+        ) {
+            OnboardingWizard(onDismiss = { viewModel.completeOnboarding() })
+        }
+
+        playingRecording?.let { recording ->
+            SessionRecordingPlayer(
+                recordingDir = recording.dir,
+                title = recording.name,
+                onDismiss = { playingRecording = null },
+            )
+        }
+
+        SessionRecordingsSheet(
+            visible = showRecordings,
+            recordings = recordings,
+            onPlay = { recording ->
+                showRecordings = false
+                playingRecording = recording
+            },
+            onDismiss = { showRecordings = false },
+        )
     }
 }

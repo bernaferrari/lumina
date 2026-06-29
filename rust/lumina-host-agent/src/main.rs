@@ -1,5 +1,6 @@
 mod audio_capture;
 mod audio_playback;
+mod audit;
 mod clipboard_sync;
 mod control;
 mod curtain;
@@ -16,6 +17,7 @@ mod webrtc_control;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -41,6 +43,13 @@ use tracing_subscriber::EnvFilter;
 const CHANGE_SKIP_THRESHOLD: f64 = 0.3;
 
 const CAPTURE_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Monotonic counter for direct-QUIC session ids used in audit records.
+static SESSION_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_session_id() -> String {
+    format!("sess-{}", SESSION_ID.fetch_add(1, Ordering::Relaxed))
+}
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum HostCodec {
@@ -149,6 +158,11 @@ struct Args {
     #[arg(long, default_value_t = relay_host::DEFAULT_MAX_VIEWERS)]
     max_viewers: usize,
 
+    /// Path to a SQLite file for structured audit logging of security-relevant
+    /// events (viewer connect/disconnect, auth, transfers, clipboard, input).
+    /// Omit to disable persistence (events are still emitted via tracing).
+    #[arg(long)]
+    audit_log: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -156,13 +170,18 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env().add_directive("lumina=info".parse()?))
         .init();
-
     let args = Args::parse();
     let e2ee_credential = args
         .device_password
         .clone()
         .map(String::into_bytes)
         .unwrap_or_default();
+    if let Some(path) = &args.audit_log {
+        audit::init(path)?;
+        info!("audit log enabled: {}", path.display());
+    } else {
+        info!("audit log disabled (pass --audit-log <path> to enable persistence)");
+    }
     let incoming = dirs::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".luminaflex")
@@ -265,16 +284,22 @@ async fn main() -> anyhow::Result<()> {
 
     loop {
         let connection = quic_server.accept().await?;
-        info!("viewer connected from {}", connection.remote_address());
+        let remote = connection.remote_address();
+        let session_id = next_session_id();
+        let started = Instant::now();
+        let session_start = chrono::Utc::now();
+        info!("viewer connected from {remote}");
+        audit::record_viewer_connected(&session_id, &remote.to_string());
         let on_disconnect =
             power_action::DisconnectPowerAction::from_cli(&args.on_disconnect);
         let moq_enabled = args.moq_relay.is_some();
-        if let Err(error) = if moq_enabled {
+        let result = if moq_enabled {
             moq_control::stream_moq_control_only(
                 connection,
                 display_index.clone(),
                 stream_config.clone(),
                 on_disconnect,
+                session_id.clone(),
                 audio_tx.subscribe(),
             )
             .await
@@ -284,22 +309,35 @@ async fn main() -> anyhow::Result<()> {
                 display_index.clone(),
                 stream_config.clone(),
                 e2ee_credential.clone(),
+                session_id.clone(),
                 on_disconnect,
                 packet_tx.subscribe(),
                 audio_tx.subscribe(),
             )
             .await
-        } {
-            warn!("streaming session ended: {error}");
+        };
+        let reason = match result {
+            Ok(()) => "completed",
+            Err(error) => {
+                warn!("streaming session ended: {error}");
+                "error"
+            }
+        };
+        audit::record_viewer_disconnected(&session_id, reason, started.elapsed());
+        if audit::is_enabled() {
+            let session_events = audit::get_audit_events(session_start);
+            info!(session = %session_id, audit_events = session_events.len(), "session audit summary");
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn stream_to_client(
     connection: lumina_transport::quic::QuicConnection,
     display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
     e2ee_credential: Vec<u8>,
+    session_id: String,
     on_disconnect: power_action::DisconnectPowerAction,
     mut packet_rx: tokio::sync::broadcast::Receiver<EncodedVideoFrame>,
     audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
@@ -312,13 +350,18 @@ async fn stream_to_client(
     // the gateway (which translates the control protocol) fall back to
     // password-derived video E2EE with a plaintext control stream.
     let video_key = match lumina_transport::server_handshake(&mut control_stream, &e2ee_credential).await {
-        Ok(Some(secret)) => secret.key(LABEL_VIDEO_S2C),
+        Ok(Some(secret)) => {
+            audit::record_auth_attempt(&session_id, true);
+            secret.key(LABEL_VIDEO_S2C)
+        }
         Ok(None) => {
             tracing::info!("browser/gateway viewer: password-derived video E2EE");
+            audit::record_auth_attempt(&session_id, true);
             password_video_key(&e2ee_credential)
         }
         Err(error) => {
             warn!("viewer E2EE handshake failed: {error}");
+            audit::record_auth_attempt(&session_id, false);
             return Err(error);
         }
     };
@@ -328,6 +371,7 @@ async fn stream_to_client(
             control_display,
             control_stream_config,
             on_disconnect,
+            session_id,
             audio_rx,
         )
         .await

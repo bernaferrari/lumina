@@ -23,8 +23,35 @@
   font-family: "DM Sans", system-ui, -apple-system, sans-serif;
 }
 
+/* Default light fallback (prefers-color-scheme: light). The :root values
+   above already define light; this block keeps them stable when no explicit
+   theme is pinned and is skipped when the user has chosen dark explicitly. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --bg: #f5f7fb;
+    --surface: #ffffff;
+    --surface-high: #eef2f8;
+    --border: rgba(15, 23, 42, 0.10);
+    --text: #0f172a;
+    --muted: #5b6b7e;
+    --accent: #2f7dff;
+    --accent-strong: #1f6bea;
+    --success: #1a9f6a;
+    --danger: #d23b3b;
+    --bar-bg: rgba(255, 255, 255, 0.72);
+    --card-bg: rgba(255, 255, 255, 0.92);
+    --press: rgba(15, 23, 42, 0.05);
+    --glow-1: rgba(110, 168, 255, 0.10);
+    --glow-2: rgba(95, 212, 154, 0.08);
+    --shadow: 0 24px 60px rgba(15, 23, 42, 0.12);
+    --focus-ring: 0 0 0 3px rgba(47, 125, 255, 0.30);
+  }
+}
+
+/* System dark default — applied only when the user has not pinned light. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     color-scheme: dark;
     --bg: #0f1419;
     --surface: #171d26;
@@ -44,6 +71,50 @@
     --shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
     --focus-ring: 0 0 0 3px rgba(110, 168, 255, 0.28);
   }
+}
+
+/* Explicit user-pinned themes — win over the system media query so the
+   toggle always overrides prefers-color-scheme. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f5f7fb;
+  --surface: #ffffff;
+  --surface-high: #eef2f8;
+  --border: rgba(15, 23, 42, 0.10);
+  --text: #0f172a;
+  --muted: #5b6b7e;
+  --accent: #2f7dff;
+  --accent-strong: #1f6bea;
+  --success: #1a9f6a;
+  --danger: #d23b3b;
+  --bar-bg: rgba(255, 255, 255, 0.72);
+  --card-bg: rgba(255, 255, 255, 0.92);
+  --press: rgba(15, 23, 42, 0.05);
+  --glow-1: rgba(110, 168, 255, 0.10);
+  --glow-2: rgba(95, 212, 154, 0.08);
+  --shadow: 0 24px 60px rgba(15, 23, 42, 0.12);
+  --focus-ring: 0 0 0 3px rgba(47, 125, 255, 0.30);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f1419;
+  --surface: #171d26;
+  --surface-high: #1f2733;
+  --border: rgba(255, 255, 255, 0.08);
+  --text: #f3f6fb;
+  --muted: #9aa8bc;
+  --accent: #6ea8ff;
+  --accent-strong: #4d8fff;
+  --success: #5fd49a;
+  --danger: #ff7b7b;
+  --bar-bg: rgba(15, 20, 25, 0.72);
+  --card-bg: rgba(23, 29, 38, 0.88);
+  --press: rgba(255, 255, 255, 0.05);
+  --glow-1: rgba(110, 168, 255, 0.18);
+  --glow-2: rgba(95, 212, 154, 0.12);
+  --shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+  --focus-ring: 0 0 0 3px rgba(110, 168, 255, 0.28);
 }
 
 * {
@@ -867,4 +938,256 @@ textarea {
 
 #share-status[data-tone="error"] {
   color: var(--danger);
+}
+
+/* === Theme toggle === */
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  margin-left: 4px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 1rem;
+  line-height: 1;
+  transition: transform 120ms var(--ease-out), background 120ms ease, border-color 120ms ease;
+}
+
+.theme-toggle:hover {
+  border-color: rgba(110, 168, 255, 0.5);
+}
+
+.theme-toggle:active {
+  transform: scale(0.92);
+}
+
+.theme-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* === Connection health dashboard === */
+.metrics {
+  position: relative;
+}
+
+.health-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.health-summary:hover {
+  border-color: rgba(110, 168, 255, 0.5);
+}
+
+.health-summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.health-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.health-label {
+  color: var(--muted);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.health-value {
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+/* RTT colour-coding: green < 50ms, yellow < 100ms, red otherwise. */
+.health-value[data-tone="good"] {
+  color: var(--success);
+}
+
+.health-value[data-tone="warn"] {
+  color: #d99a1a;
+}
+
+.health-value[data-tone="bad"] {
+  color: var(--danger);
+}
+
+/* 4-bar signal indicator */
+.signal-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 16px;
+  margin-left: 2px;
+}
+
+.signal-bars .bar {
+  width: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  transition: height 160ms ease;
+}
+
+.signal-bars .bar:nth-child(1) { height: 5px; }
+.signal-bars .bar:nth-child(2) { height: 9px; }
+.signal-bars .bar:nth-child(3) { height: 13px; }
+.signal-bars .bar:nth-child(4) { height: 16px; }
+
+.signal-bars[data-level="1"] .bar:nth-child(-n+1),
+.signal-bars[data-level="2"] .bar:nth-child(-n+2),
+.signal-bars[data-level="3"] .bar:nth-child(-n+3),
+.signal-bars[data-level="4"] .bar:nth-child(-n+4) {
+  background: var(--accent);
+}
+
+.signal-bars[data-level="1"] .bar:nth-child(1) { background: var(--danger); }
+.signal-bars[data-level="2"] .bar:nth-child(-n+2) { background: #d99a1a; }
+.signal-bars[data-level="3"] .bar:nth-child(-n+3) { background: var(--success); }
+.signal-bars[data-level="4"] .bar:nth-child(-n+4) { background: var(--success); }
+
+/* Expandable RTT-history sparkline panel */
+.health-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 20;
+  width: 268px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  animation: lumina-card-in 160ms var(--ease-out);
+}
+
+.health-panel #rtt-sparkline {
+  width: 100%;
+  height: 56px;
+  display: block;
+}
+
+.health-panel-label {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  text-align: center;
+}
+
+/* === Multi-monitor selector === */
+.display-select {
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+  cursor: pointer;
+  max-width: 200px;
+}
+
+.display-select:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* === Reconnect overlay buttons === */
+.overlay-content .btn + .btn {
+  margin-top: 4px;
+}
+
+/* === Keyboard-shortcut help dialog === */
+.help-dialog {
+  width: min(440px, calc(100vw - 32px));
+}
+
+.shortcut-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.shortcut-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.shortcut-list li:last-child {
+  border-bottom: none;
+}
+
+.shortcut-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.shortcut-desc {
+  color: var(--muted);
+  font-size: 0.9rem;
+  text-align: right;
+}
+
+.shortcut-list kbd {
+  display: inline-block;
+  min-width: 26px;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 7px;
+  background: var(--surface-high);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  text-align: center;
+}
+
+.btn-help {
+  min-width: 34px;
+  font-weight: 700;
+}
+
+/* === Reconnecting overlay countdown === */
+#overlay-message[data-tone="reconnecting"] {
+  color: var(--accent);
+}
+
+/* The health dashboard & selectors wrap gracefully on small screens. */
+@media (max-width: 720px) {
+  .health-summary {
+    gap: 10px;
+    padding: 5px 10px;
+  }
+  .health-label {
+    display: none;
+  }
+  .display-select {
+    max-width: 130px;
+  }
 }

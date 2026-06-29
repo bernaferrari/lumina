@@ -1,7 +1,20 @@
 # Production TLS relay stack (includes base + TLS overlays).
+#
+# Quick start:
 #   ./scripts/onboard-relay-prod.sh
 # Manual:
 #   docker compose -f docker-compose.prod.yml --env-file infra/relay/prod.env up -d
+#
+# ── Required environment (set in infra/relay/prod.env) ──────────────────────
+#   DOMAIN        Public hostname clients connect to, e.g. relay.example.com
+#   TURN_SECRET   Shared secret for TURN credential derivation
+# ── Optional (with defaults) ────────────────────────────────────────────────
+#   RELAY_PUBLIC_PORT        Public HTTPS port           (default 443)
+#   RELAY_TLS_CERT_HOST      Host path to TLS cert       (default ./infra/certs/relay.crt)
+#   RELAY_TLS_KEY_HOST       Host path to TLS key        (default ./infra/certs/relay.key)
+#   RELAY_TLS_CERT / RELAY_TLS_KEY
+#                            In-container cert/key paths (default /certs/relay.{crt,key})
+#   TURN_USERNAME            TURN username               (default lumina)
 
 include:
   - docker-compose.yml
@@ -15,17 +28,34 @@ services:
       - ${RELAY_TLS_KEY_HOST:-./infra/certs/relay.key}:/etc/coturn/certs/relay.key:ro
 
   lumina-relay:
+    restart: always
     ports: !override
       - "${RELAY_PUBLIC_PORT:-443}:8080"
       - "4433:4433"
     volumes: !override
       - ${RELAY_TLS_CERT_HOST:-./infra/certs/relay.crt}:/certs/relay.crt:ro
       - ${RELAY_TLS_KEY_HOST:-./infra/certs/relay.key}:/certs/relay.key:ro
+      # Named volume → SQLite registry survives container recreation.
+      - lumina-relay-data:/data
     environment:
       RELAY_PUBLIC_SCHEME: https
       RELAY_TLS_CERT: ${RELAY_TLS_CERT:-/certs/relay.crt}
       RELAY_TLS_KEY: ${RELAY_TLS_KEY:-/certs/relay.key}
+      # Both stores persist on the lumina-relay-data volume mounted at /data.
+      RELAY_DB_FILE: /data/relay.db
+      RELAY_DEVICES_FILE: /data/devices.json
       STUN_URLS: "stun:${DOMAIN}:3478"
       TURN_URLS: "turn:${DOMAIN}:3478?transport=udp,turn:${DOMAIN}:3478?transport=tcp,turns:${DOMAIN}:5349?transport=tcp"
       TURN_USERNAME: ${TURN_USERNAME:-lumina}
       TURN_CREDENTIAL: ${TURN_SECRET}
+    # Relay serves HTTPS internally once RELAY_TLS_* is set, so the liveness
+    # probe uses https (-k ignores the cert being issued for ${DOMAIN}).
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sk https://localhost:8080/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  lumina-relay-data:

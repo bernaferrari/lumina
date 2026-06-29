@@ -15,6 +15,7 @@ pub async fn stream_moq_control_only(
     display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
     on_disconnect: DisconnectPowerAction,
+    session_id: String,
     audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
 ) -> lumina_core::error::Result<()> {
     let control_stream = connection.accept_control_stream().await?;
@@ -27,6 +28,7 @@ pub async fn stream_moq_control_only(
         display_index,
         stream_config,
         on_disconnect,
+        session_id,
         audio_rx,
     )
     .await

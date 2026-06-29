@@ -33,6 +33,8 @@ data class AppSettings(
     val hideDockWhenBackgrounded: Boolean = false,
     /** Session wire protocol preference (see [TransportPreference]). */
     val transportPreference: TransportPreference = TransportPreference.AUTO,
+    /** True after the first-run onboarding wizard completed or was skipped. */
+    val onboardingCompleted: Boolean = false,
 )
 
 @Serializable
