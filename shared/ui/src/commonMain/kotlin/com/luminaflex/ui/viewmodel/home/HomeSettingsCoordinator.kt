@@ -53,4 +53,7 @@ class HomeSettingsCoordinator(
 
     suspend fun setHideDockWhenBackgrounded(enabled: Boolean) =
         update { it.copy(app = it.app.copy(hideDockWhenBackgrounded = enabled)) }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) =
+        update { it.copy(app = it.app.copy(onboardingCompleted = completed)) }
 }

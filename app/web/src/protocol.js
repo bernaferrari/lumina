@@ -267,4 +267,80 @@ export function encodeControlFileChunk(transferId, offset, data, eof) {
   return encodeControlMessage(MSG_FILE_CHUNK, bytes);
 }
 
+// --- ECDHE handshake messages (browser ↔ host key agreement) ---------------
+//
+// The browser viewer announces an ephemeral P-256 public key as a JSON text
+// message on the control channel; the host replies with its own. These mirror
+// the ClientHello/ServerHello exchange in rust/lumina-crypto::handshake but
+// travel as JSON over the gateway WebSocket rather than length-prefixed binary
+// frames, so a browser that cannot run the QUIC handshake still gets a
+// forward-secret session. See crypto.js::performEcdheHandshake.
+export const MSG_CLIENT_HELLO = 20;
+export const MSG_SERVER_HELLO = 21;
+
+/**
+ * Encode a ClientHello (the viewer's ephemeral ECDHE public key) as a JSON
+ * control-channel text message.
+ *
+ * @param {string} publicKeyB64 Base64 of the P-256 SPKI public key.
+ * @returns {string} JSON text ready to send over the WebSocket.
+ */
+export function encodeClientHello(publicKeyB64) {
+  return JSON.stringify({ type: "client_hello", publicKey: publicKeyB64 });
+}
+
+/**
+ * Encode a ServerHello (the host's ephemeral ECDHE public key).
+ *
+ * @param {string} publicKeyB64 Base64 of the P-256 SPKI public key.
+ * @returns {string} JSON text ready to send over the WebSocket.
+ */
+export function encodeServerHello(publicKeyB64) {
+  return JSON.stringify({ type: "server_hello", publicKey: publicKeyB64 });
+}
+
+/**
+ * Decode a ClientHello text message produced by {@link encodeClientHello}.
+ *
+ * @param {string} text
+ * @returns {{ type: "client_hello", publicKey: string } | null}
+ */
+export function decodeClientHello(text) {
+  return decodeHandshakeMessage(text, "client_hello");
+}
+
+/**
+ * Decode a ServerHello text message produced by {@link encodeServerHello}.
+ *
+ * @param {string} text
+ * @returns {{ type: "server_hello", publicKey: string } | null}
+ */
+export function decodeServerHello(text) {
+  return decodeHandshakeMessage(text, "server_hello");
+}
+
+/**
+ * Parse and validate a handshake JSON message of the expected type.
+ * @param {string} text
+ * @param {"client_hello" | "server_hello"} expectedType
+ * @returns {{ type: string, publicKey: string } | null}
+ */
+function decodeHandshakeMessage(text, expectedType) {
+  try {
+    const msg = JSON.parse(text);
+    if (
+      msg &&
+      typeof msg === "object" &&
+      msg.type === expectedType &&
+      typeof msg.publicKey === "string" &&
+      msg.publicKey.length > 0
+    ) {
+      return { type: msg.type, publicKey: msg.publicKey };
+    }
+  } catch {
+    // not valid JSON — not a handshake message
+  }
+  return null;
+}
+
 export { FILE_CHUNK_SIZE };

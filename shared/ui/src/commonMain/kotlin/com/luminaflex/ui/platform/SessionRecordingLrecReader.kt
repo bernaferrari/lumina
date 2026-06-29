@@ -11,6 +11,17 @@ internal data class LrecVideoFrame(
     val rgba: ByteArray,
 )
 
+/**
+ * A decoded LREC video frame with its original capture timestamp (microseconds).
+ * Used by [SessionRecordingPlayer] to drive the timeline and playback cadence.
+ */
+internal data class LrecTimedVideoFrame(
+    val timestampUs: Long,
+    val width: Int,
+    val height: Int,
+    val rgba: ByteArray,
+)
+
 internal data class LrecAudio(
     val pcm: ByteArray,
     val sampleRate: Int,
@@ -38,6 +49,33 @@ internal object SessionRecordingLrecReader {
                 flattenStride(data, width, height, stride)
             }
             frames += LrecVideoFrame(width, height, stride, rgba)
+        }
+        return frames.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * Reads every video frame together with its capture timestamp. Unlike
+     * [readVideoFrames] (which drops timing for the export path), this preserves
+     * the per-frame [LrecTimedVideoFrame.timestampUs] so playback can compute a
+     * true timeline, duration, and FPS-scaled cadence. Returns `null` when the
+     * recording is missing, malformed, or empty.
+     */
+    fun readTimedVideoFrames(recordingDir: String): List<LrecTimedVideoFrame>? {
+        val videoPath = "$recordingDir/video.lrec".toPath()
+        if (!FileSystem.SYSTEM.exists(videoPath)) return null
+        val bytes = FileSystem.SYSTEM.read(videoPath) { readByteArray() }
+        val buffer = Buffer().write(bytes)
+        if (buffer.readUtf8() != "LREC1") return null
+        val frames = mutableListOf<LrecTimedVideoFrame>()
+        while (!buffer.exhausted()) {
+            val timestampUs = buffer.readLong()
+            val width = buffer.readInt()
+            val height = buffer.readInt()
+            val stride = buffer.readInt()
+            val size = buffer.readInt()
+            val data = buffer.readByteArray(size.toLong())
+            val rgba = if (stride == width * 4) data else flattenStride(data, width, height, stride)
+            frames += LrecTimedVideoFrame(timestampUs, width, height, rgba)
         }
         return frames.takeIf { it.isNotEmpty() }
     }

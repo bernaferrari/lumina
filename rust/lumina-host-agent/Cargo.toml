@@ -28,6 +28,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 clap = { version = "4.6", features = ["derive"] }
 anyhow = { workspace = true }
+parking_lot = "0.12"
+rusqlite = { version = "0.32", features = ["bundled"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 arboard = "3.6"
 image = { workspace = true }
 base64 = "0.22"

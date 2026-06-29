@@ -56,11 +56,36 @@ export function createSessionDisplays({
     }
   }
 
+  function renderDisplayDropdown() {
+    const els = getEls();
+    if (!els.displaySelect) return;
+    const sessionUi = getSessionUi();
+    const count = sessionUi.displays.length;
+    if (count <= 1) {
+      els.displaySelect.hidden = true;
+      els.displaySelect.innerHTML = "";
+      return;
+    }
+    els.displaySelect.hidden = false;
+    els.displaySelect.innerHTML = "";
+    for (const display of sessionUi.displays) {
+      const option = document.createElement("option");
+      option.value = String(display.index);
+      option.textContent = display.name || `Display ${display.index + 1}`;
+      if (display.width && display.height) {
+        option.textContent += ` · ${display.width}×${display.height}`;
+      }
+      if (display.index === selectedDisplayIndex) option.selected = true;
+      els.displaySelect.appendChild(option);
+    }
+  }
+
   function selectDisplay(index) {
     const sessionUi = getSessionUi();
     selectedDisplayIndex = index;
     updateDisplayButton();
     renderDisplayPicker();
+    renderDisplayDropdown();
     if (sendControlFrame(encodeControlSelectDisplay(index))) {
       const current = sessionUi.displays.find((display) => display.index === index);
       setStatus(`Switched to ${current?.name ?? `display ${index + 1}`}`, "ok");
@@ -75,6 +100,7 @@ export function createSessionDisplays({
     }
     updateDisplayButton();
     renderDisplayPicker();
+    renderDisplayDropdown();
     return displays;
   }
 
@@ -83,6 +109,7 @@ export function createSessionDisplays({
     selectedDisplayIndex = 0;
     updateDisplayButton();
     renderDisplayPicker();
+    renderDisplayDropdown();
   }
 
   function resetDisplays() {
@@ -92,6 +119,7 @@ export function createSessionDisplays({
   return {
     updateDisplayButton,
     renderDisplayPicker,
+    renderDisplayDropdown,
     selectDisplay,
     applyDisplaysEvent,
     clearDisplays,

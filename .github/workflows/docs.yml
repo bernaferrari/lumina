@@ -1,0 +1,67 @@
+name: RustDoc
+
+# Build and publish the Rust workspace API documentation to GitHub Pages.
+# Triggers on pushes to the long-lived branches; also runnable manually.
+
+on:
+  push:
+    branches: [main, nmb]
+  workflow_dispatch:
+
+# GitHub Pages deployment requires these permissions.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Allow only one concurrent Pages deployment.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build RustDoc
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies (xcap/scrap screen capture libs)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwayland-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-shm0-dev libxcb-render0-dev libxcb-util-dev libegl-dev libgl-dev libvpx-dev libopus-dev libssl-dev libdav1d-dev libasound2-dev libgbm-dev pkg-config nasm yasm
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Generate documentation
+        run: cargo doc --workspace --no-deps --manifest-path rust/Cargo.toml
+
+      - name: Add landing-page redirect
+        run: |
+          printf '<!DOCTYPE html>\n<html>\n  <head>\n    <meta charset="utf-8">\n    <meta http-equiv="refresh" content="0; url=lumina_core/index.html">\n    <title>LuminaFlex Rust API Docs</title>\n  </head>\n  <body>\n    Redirecting to <a href="lumina_core/index.html">lumina_core</a>…\n  </body>\n</html>\n' > rust/target/doc/index.html
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: rust/target/doc
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
