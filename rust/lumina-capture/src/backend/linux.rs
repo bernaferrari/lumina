@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use lumina_core::error::{LuminaError, Result};
 use tracing::info;
-use xcap::video_recorder::Frame;
+use xcap::Frame;
 use xcap::{Monitor, VideoRecorder};
 
 use crate::frame::{CapturedFrame, PixelFormat};
