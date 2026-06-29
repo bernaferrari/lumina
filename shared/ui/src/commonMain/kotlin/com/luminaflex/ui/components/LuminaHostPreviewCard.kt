@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Computer
@@ -66,6 +67,8 @@ fun LuminaHostPreviewCard(
     onRename: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
     onSetTransport: ((TransportPreference) -> Unit)? = null,
+    /** Online status dot: green when online, gray when offline, hidden when null. */
+    online: Boolean? = null,
     modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -142,7 +145,7 @@ fun LuminaHostPreviewCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    LuminaStatusDot(active = true)
+                    online?.let { OnlineStatusDot(online = it) }
                     Column {
                         Text(
                             text = displayName,
@@ -259,3 +262,17 @@ private fun platformIcon(platform: Platform): ImageVector = when (platform) {
     Platform.WEB -> Icons.Rounded.Tablet
     Platform.WINDOWS, Platform.MACOS, Platform.LINUX -> Icons.Rounded.Computer
 }
+
+/** Subtle 8dp presence indicator pinned next to the host name. */
+@Composable
+private fun OnlineStatusDot(online: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(8.dp)
+            .clip(CircleShape)
+            .background(if (online) OnlineColor else OfflineColor),
+    )
+}
+
+private val OnlineColor = Color(0xFF34C759)
+private val OfflineColor = Color(0xFF8E8E93)

@@ -596,7 +596,7 @@ internal object UniffiBridgeCore {
         ffiJvmCall {
             val result = uniffi.lumina_ffi.vncSshExec(command)
             com.luminaflex.engine.platform.RustSshExecResult(
-                exitCode = result.exitCode.toInt(),
+                exitCode = result.exitCode,
                 output = result.output,
             )
         }

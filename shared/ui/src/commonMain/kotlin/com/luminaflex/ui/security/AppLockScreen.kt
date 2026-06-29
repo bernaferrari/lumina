@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Backspace
+import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Button
@@ -142,7 +142,7 @@ private fun PinKeypad(
                     when (key) {
                         "" -> Spacer(modifier = Modifier.size(72.dp))
                         "⌫" -> IconButton(onClick = onBackspace, modifier = Modifier.size(72.dp)) {
-                            Icon(Icons.Rounded.Backspace, contentDescription = "Backspace")
+                            Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "Backspace")
                         }
                         else -> OutlinedButton(
                             onClick = { onDigit(key) },

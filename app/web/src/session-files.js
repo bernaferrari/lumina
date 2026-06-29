@@ -172,3 +172,91 @@ export function createSessionFiles({
     uploadSelectedFile,
   };
 }
+
+/**
+ * Wire HTML drag-and-drop onto the session canvas. Dragging files over the
+ * canvas highlights the drop zone; dropping uploads each file through the
+ * existing SFTP upload path (`sessionFiles.uploadSelectedFile`).
+ *
+ * Idempotent — safe to call on every connect; binds at most once per element.
+ *
+ * @param {HTMLElement} canvasEl the stream canvas that should accept drops
+ * @param {{ uploadSelectedFile: (file: File) => Promise<void> }} sessionFiles
+ */
+const dragDropBound = new WeakSet();
+
+export function setupDragDrop(canvasEl, sessionFiles) {
+  if (!canvasEl || dragDropBound.has(canvasEl)) return;
+  dragDropBound.add(canvasEl);
+
+  const dropZone = canvasEl.closest(".canvas-wrap") || canvasEl;
+  // dragenter/leave fire for every child element, so count nesting depth to
+  // keep the highlight stable while the pointer moves across the canvas.
+  let dragDepth = 0;
+
+  const activate = () => {
+    dragDepth += 1;
+    dropZone.classList.add("drop-active");
+  };
+
+  const deactivate = () => {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) dropZone.classList.remove("drop-active");
+  };
+
+  canvasEl.addEventListener("dragenter", (event) => {
+    if (!dragHasFiles(event)) return;
+    event.preventDefault();
+    activate();
+  });
+
+  canvasEl.addEventListener("dragover", (event) => {
+    if (!dragHasFiles(event)) return;
+    // preventDefault is required to permit a subsequent drop.
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  });
+
+  canvasEl.addEventListener("dragleave", () => {
+    if (dragDepth > 0) deactivate();
+  });
+
+  canvasEl.addEventListener("drop", async (event) => {
+    // Always swallow the drop so the browser never navigates to the file.
+    event.preventDefault();
+    dragDepth = 0;
+    dropZone.classList.remove("drop-active");
+    const files = extractDroppedFiles(event.dataTransfer);
+    for (const file of files) {
+      // Upload sequentially: control frames for concurrent files would
+      // interleave and corrupt the transfer state machine.
+      await sessionFiles.uploadSelectedFile(file);
+    }
+  });
+}
+
+/** True when the in-flight drag is carrying files (vs. text/links). */
+function dragHasFiles(event) {
+  const types = event.dataTransfer?.types;
+  if (!types) return false;
+  for (const type of types) {
+    if (type === "Files") return true;
+  }
+  return false;
+}
+
+/** Collect every File from a drop's DataTransfer (items API, then files list). */
+function extractDroppedFiles(dataTransfer) {
+  if (!dataTransfer) return [];
+  if (dataTransfer.items && dataTransfer.items.length) {
+    const files = [];
+    for (const item of dataTransfer.items) {
+      if (item.kind === "file") {
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    if (files.length) return files;
+  }
+  return dataTransfer.files ? Array.from(dataTransfer.files) : [];
+}

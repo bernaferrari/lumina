@@ -32,7 +32,7 @@ class SessionPermissionPolicyTest {
     fun denyCarriesReadableReason() {
         val decision = SessionPermissionPolicy.checkInput(SessionPermissions.WatchOnly)
         assertTrue(decision is PermissionDecision.Deny)
-        val reason = (decision as PermissionDecision.Deny).reason
+        val reason = decision.reason
         assertTrue(reason.isNotEmpty())
     }
 

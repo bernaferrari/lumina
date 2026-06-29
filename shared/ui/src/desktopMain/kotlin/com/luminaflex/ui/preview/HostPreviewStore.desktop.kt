@@ -30,7 +30,7 @@ internal actual suspend fun encodePreviewToFile(hostId: String, frame: VideoFram
 internal actual suspend fun decodePreviewFromFile(path: String): ImageBitmap? {
     val file = File(path)
     if (!file.exists()) return null
-    return Image.makeFromEncoded(file.readBytes())?.toComposeImageBitmap()
+    return Image.makeFromEncoded(file.readBytes()).toComposeImageBitmap()
 }
 
 internal actual suspend fun readStoredPath(hostId: String): String? {

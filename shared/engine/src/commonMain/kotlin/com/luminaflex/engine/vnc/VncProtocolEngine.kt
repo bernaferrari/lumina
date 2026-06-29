@@ -251,9 +251,6 @@ class VncProtocolEngine(
             error("VNC privacy curtain requires an SSH tunnel")
         }
         val tunnel = sshTunnel!!
-        check(PlatformRust.vncSftpIsOpen() || tunnel != null) {
-            "SSH session is not open"
-        }
         if (!PlatformRust.vncSftpIsOpen()) {
             openSftp(tunnel)
         }

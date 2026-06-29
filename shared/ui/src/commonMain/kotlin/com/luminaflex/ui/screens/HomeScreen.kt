@@ -84,6 +84,7 @@ fun HomeScreen(
     previewStore: com.luminaflex.ui.preview.HostPreviewStore = koinInject(),
 ) {
     val state by viewModel.container.stateFlow.collectAsState()
+    val hostStatuses by viewModel.hostStatuses.collectAsState()
     TrackInteractionSurface(surface = "screen.home")
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -299,6 +300,7 @@ fun HomeScreen(
                                 },
                                 onRemove = { viewModel.removeSavedHost(host.id) },
                                 onSetTransport = { viewModel.setSavedHostTransport(host.id, it) },
+                                online = hostStatuses[host.id],
                             )
                         }
 
@@ -334,6 +336,7 @@ fun HomeScreen(
                                 host = host,
                                 previewStore = previewStore,
                                 onConnect = { viewModel.connectToHost(host.id) },
+                                online = hostStatuses[host.id],
                             )
                         }
 
@@ -453,6 +456,7 @@ fun HomeScreen(
                                     },
                                     onRemove = { viewModel.removeSavedHost(host.id) },
                                     onSetTransport = { viewModel.setSavedHostTransport(host.id, it) },
+                                    online = hostStatuses[host.id],
                                 )
                             }
                             item {
@@ -489,6 +493,7 @@ fun HomeScreen(
                                     host = host,
                                     previewStore = previewStore,
                                     onConnect = { viewModel.connectToHost(host.id) },
+                                    online = hostStatuses[host.id],
                                 )
                             }
                         }

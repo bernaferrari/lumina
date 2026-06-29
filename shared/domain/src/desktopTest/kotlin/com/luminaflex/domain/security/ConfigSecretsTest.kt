@@ -30,7 +30,7 @@ class ConfigSecretsTest {
         assertTrue(SecretCipher.isSealed(sealed.connectivity.relayDeviceToken!!))
         assertTrue(SecretCipher.isSealed(sealed.connectivity.turnCredential!!))
         assertTrue(SecretCipher.isSealed(sealed.viewer.relayConnectPassword!!))
-        assertFalse(sealed.connectivity.turnCredential!!.contains("turn-cred"))
+        assertFalse(sealed.connectivity.turnCredential.contains("turn-cred"))
 
         // encrypt → store → load → decrypt == original.
         val restored = sealed.unsealedForRuntime()
@@ -50,7 +50,7 @@ class ConfigSecretsTest {
         // …and the next write seals it in place (one-shot config migration).
         val stored = legacy.sealedForStorage()
         assertTrue(SecretCipher.isSealed(stored.connectivity.turnCredential!!))
-        assertEquals("plain-turn-secret", SecretCipher.decrypt(stored.connectivity.turnCredential!!))
+        assertEquals("plain-turn-secret", SecretCipher.decrypt(stored.connectivity.turnCredential))
     }
 
     @Test

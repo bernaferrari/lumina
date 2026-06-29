@@ -37,6 +37,7 @@ internal fun HostPreviewItem(
     onRename: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
     onSetTransport: ((TransportPreference) -> Unit)? = null,
+    online: Boolean? = null,
 ) {
     LuminaHostPreviewCard(
         hostId = host.id,
@@ -49,6 +50,7 @@ internal fun HostPreviewItem(
         onRename = onRename,
         onRemove = onRemove,
         onSetTransport = onSetTransport,
+        online = online,
     )
 }
 
@@ -60,6 +62,7 @@ internal fun HomeSavedHostPreviewItem(
     onRename: () -> Unit,
     onRemove: () -> Unit,
     onSetTransport: (TransportPreference) -> Unit,
+    online: Boolean? = null,
 ) {
     HostPreviewItem(
         host = host,
@@ -69,6 +72,7 @@ internal fun HomeSavedHostPreviewItem(
         onRename = onRename,
         onRemove = onRemove,
         onSetTransport = onSetTransport,
+        online = online,
     )
 }
 

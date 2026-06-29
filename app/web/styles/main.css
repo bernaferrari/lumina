@@ -448,6 +448,33 @@ textarea {
   min-width: 140px;
 }
 
+/* Drag-and-drop highlight onto the session canvas. The pseudo-element is
+   always present and opacity-toggled so the highlight fades in/out smoothly. */
+.canvas-wrap::after {
+  content: "Drop files to upload to remote";
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+  color: #fff;
+  font-size: 1.2rem;
+  font-weight: 600;
+  background: rgba(47, 125, 255, 0.28);
+  backdrop-filter: blur(2px);
+  border: 3px dashed rgba(255, 255, 255, 0.9);
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s var(--ease-out);
+}
+
+.canvas-wrap.drop-active::after {
+  opacity: 1;
+}
+
 .bottom-bar {
   display: flex;
   align-items: center;

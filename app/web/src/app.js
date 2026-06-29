@@ -41,7 +41,7 @@ import {
 } from "./session-state.js";
 import { createSessionControl } from "./session-control.js";
 import { createSessionCollab } from "./session-collab.js";
-import { createSessionFiles } from "./session-files.js";
+import { createSessionFiles, setupDragDrop } from "./session-files.js";
 import { createSessionDisplays } from "./session-displays.js";
 import {
   parseShareCode,
@@ -498,6 +498,7 @@ function beginRelayConnect({ hostLabel, pathChip, overlay }) {
   state.e2eeReady = false;
 
   showSession(true);
+  setupDragDrop(els.canvas, sessionFiles);
   showOverlay(overlay, true);
   setStatus(`Connecting to ${hostLabel}…`);
   setPathChip(pathChip);
@@ -640,6 +641,7 @@ async function connect(wsUrl, hostLabel) {
   state.e2eeReady = false;
 
   showSession(true);
+  setupDragDrop(els.canvas, sessionFiles);
   showOverlay("Connecting…", true);
   setStatus(`Connecting to ${hostLabel || wsUrl}…`);
   setPathChip("Direct");
@@ -852,17 +854,6 @@ function bindInput() {
   els.canvas.addEventListener("keydown", forwardKey);
   els.canvas.addEventListener("keyup", forwardKey);
 
-  els.canvas.addEventListener("dragover", (event) => {
-    if (!state.connected || state.watchOnly) return;
-    event.preventDefault();
-  });
-
-  els.canvas.addEventListener("drop", async (event) => {
-    if (!state.connected || state.watchOnly) return;
-    event.preventDefault();
-    const file = event.dataTransfer?.files?.[0];
-    if (file) await uploadSelectedFile(file);
-  });
 }
 
 function bindChrome() {

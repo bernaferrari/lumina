@@ -71,6 +71,8 @@ class CertTrustPolicyTest {
     fun needsTrustPromptExceptionIsACertTrustException() {
         // Existing handlers that catch CertTrustException stay fail-closed (no silent downgrade)
         // even before a dedicated prompt UI is wired up.
-        assertTrue(NeedsTrustPromptException("host", "fp") is CertTrustException)
+        assertFailsWith<CertTrustException> {
+            throw NeedsTrustPromptException("host", "fp")
+        }
     }
 }

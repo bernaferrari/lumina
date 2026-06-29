@@ -13,6 +13,7 @@ kotlin {
 
     compilerOptions {
         freeCompilerArgs.add("-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi")
+        freeCompilerArgs.add("-Xexpect-actual-classes")
     }
 
     android {
@@ -44,14 +45,14 @@ kotlin {
             implementation(project(":shared:connectivity"))
             implementation(project(":shared:network"))
             implementation(project(":shared:plugins"))
-            implementation(compose.runtime)
-            implementation(compose.foundation)
-            implementation(compose.animation)
+            implementation(libs.compose.runtime)
+            implementation(libs.compose.foundation)
+            implementation(libs.compose.animation)
             implementation(libs.compose.material3)
             implementation(libs.material.kolor)
-            implementation(compose.materialIconsExtended)
-            implementation(compose.ui)
-            implementation(compose.components.resources)
+            implementation(libs.compose.material.icons.extended)
+            implementation(libs.compose.ui)
+            implementation(libs.compose.components.resources)
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor3)
             implementation(libs.kotlinx.coroutines.core)
