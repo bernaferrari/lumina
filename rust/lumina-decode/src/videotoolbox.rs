@@ -46,13 +46,9 @@ mod ffi {
 pub struct VideoToolboxDecoder {
     #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
     handle: *mut std::ffi::c_void,
-    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
     codec: VideoCodec,
-    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
     width: u32,
-    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
     height: u32,
-    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
     rgba_scratch: Vec<u8>,
     #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
     _unused: (),
