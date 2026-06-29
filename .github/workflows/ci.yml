@@ -13,6 +13,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install system dependencies (xcap/scrap screen capture libs)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwayland-dev libxcb1-dev libxrandr-dev libdbus-1-dev
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -37,12 +42,15 @@ jobs:
   kotlin:
     name: Kotlin Build & Test
     runs-on: ubuntu-latest
-    # `contents: write` lets the dependency-submission step publish the
-    # dependency graph that powers Dependabot security alerts.
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install system dependencies (xcap/scrap screen capture libs)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwayland-dev libxcb1-dev libxrandr-dev libdbus-1-dev
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -62,7 +70,6 @@ jobs:
       - name: Build desktop
         run: ./gradlew :app:desktop:build --no-daemon
 
-      # Same desktop-test set as scripts/ship.sh (single source of truth).
       - name: Run desktop tests
         run: |
           ./gradlew :shared:domain:desktopTest \
@@ -72,18 +79,21 @@ jobs:
             :shared:plugins:desktopTest \
             --no-daemon
 
-      # Publishes the resolved Gradle dependency graph for Dependabot (push only;
-      # best-effort so it never breaks the build/test gate).
       - name: Submit Gradle dependency graph
         if: github.event_name == 'push'
         continue-on-error: true
-        uses: gradle/actions/dependency-submission-action@v4
+        uses: gradle/actions/dependency-submission@v4
 
   android:
     name: Android Build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install system dependencies (xcap/scrap screen capture libs)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwayland-dev libxcb1-dev libxrandr-dev libdbus-1-dev
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -117,8 +127,6 @@ jobs:
         with:
           workspaces: rust
 
-      # Smoke the production Rust relay (rust/lumina-relay), not the archived
-      # Python server. The relay reads RELAY_PORT / RELAY_DEVICES_FILE / LUMINA_WEB_ROOT.
       - name: Build lumina-relay
         run: cargo build --release -p lumina-relay --manifest-path rust/Cargo.toml
 
@@ -132,7 +140,6 @@ jobs:
           "$RELAY_BIN" &
           RELAY_PID=$!
           trap 'kill "$RELAY_PID" 2>/dev/null || true' EXIT
-          # Wait for the relay to start accepting connections.
           for _ in $(seq 1 40); do
             curl -sf http://127.0.0.1:8787/health >/dev/null 2>&1 && break
             sleep 0.25
@@ -164,13 +171,12 @@ jobs:
         with:
           node-version: 22
 
-      # Same web-test set as scripts/ship.sh (single source of truth).
-      - name: Web tests (protocol, crypto, relay, control)
+      - name: Web tests (all suites)
         run: |
-          node app/web/test/protocol.test.mjs
-          node app/web/test/crypto.test.mjs
-          node app/web/test/relay.test.mjs
-          node app/web/test/control.test.mjs
+          for f in app/web/test/*.test.mjs; do
+            echo "== $f =="
+            node "$f"
+          done
 
   supply-chain:
     name: Dependency scan (cargo-deny)
@@ -186,9 +192,6 @@ jobs:
         with:
           workspaces: rust
 
-      # Best-effort supply-chain gate: advisories warn (deny.toml), licenses are
-      # allow-listed to OSS, bans flag wildcards/duplicates. continue-on-error so a
-      # new advisory/license never red-flags the pipeline before triage.
       - name: cargo-deny (advisories, bans, licenses)
         continue-on-error: true
         uses: EmbarkStudios/cargo-deny-action@v2
