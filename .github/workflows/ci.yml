@@ -16,7 +16,7 @@ jobs:
       - name: Install system dependencies (xcap/scrap screen capture libs)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libwayland-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+          sudo apt-get install -y -qq libwayland-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libegl-dev libgl-dev
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -50,7 +50,7 @@ jobs:
       - name: Install system dependencies (xcap/scrap screen capture libs)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libwayland-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+          sudo apt-get install -y -qq libwayland-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libegl-dev libgl-dev
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -93,7 +93,7 @@ jobs:
       - name: Install system dependencies (xcap/scrap screen capture libs)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libwayland-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+          sudo apt-get install -y -qq libwayland-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libegl-dev libgl-dev
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
