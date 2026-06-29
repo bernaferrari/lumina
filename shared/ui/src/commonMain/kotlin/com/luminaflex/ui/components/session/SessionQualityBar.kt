@@ -12,7 +12,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.Canvas
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -100,12 +105,55 @@ private fun QualityLevelBadge(level: AdaptiveQualityLevel) {
         color = level.containerColor(),
         contentColor = level.contentColor(),
     ) {
-        Text(
-            text = level.displayLabel(),
+        Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
-        )
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            SignalStrengthIcon(
+                bars = level.signalBars(),
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = level.displayLabel(),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+/** Lit-bar count (4 = full strength) for the current adaptive quality rung. */
+private fun AdaptiveQualityLevel.signalBars(): Int = when (this) {
+    AdaptiveQualityLevel.EXCELLENT -> 4
+    AdaptiveQualityLevel.GOOD -> 3
+    AdaptiveQualityLevel.FAIR -> 2
+    AdaptiveQualityLevel.POOR -> 1
+    AdaptiveQualityLevel.CRITICAL -> 1
+}
+
+/** Wi-Fi-style signal glyph: four rising bars, the first [bars] lit, rest dimmed. */
+@Composable
+private fun SignalStrengthIcon(
+    bars: Int,
+    modifier: Modifier = Modifier,
+) {
+    val active = LocalContentColor.current
+    val inactive = active.copy(alpha = 0.3f)
+    Canvas(modifier = modifier) {
+        val total = 4
+        val gap = 1.5f
+        val barWidth = (size.width - gap * (total - 1)) / total
+        val unit = size.height / total
+        for (i in 0 until total) {
+            val rank = i + 1
+            val barHeight = unit * rank
+            drawRect(
+                color = if (rank <= bars) active else inactive,
+                topLeft = Offset(i * (barWidth + gap), size.height - barHeight),
+                size = Size(barWidth, barHeight),
+            )
+        }
     }
 }
 

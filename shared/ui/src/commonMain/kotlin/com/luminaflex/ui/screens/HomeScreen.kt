@@ -170,6 +170,9 @@ fun HomeScreen(
         onAutoReconnectSessionsChanged = viewModel::setAutoReconnectSessions,
         onTransportPreferenceChanged = viewModel::setTransportPreference,
         onExportConfigYaml = viewModel::exportSettingsYaml,
+        onCodecPreferenceChanged = viewModel::setCodecPreference,
+        onResolutionCapChanged = viewModel::setResolutionCap,
+        onFrameRateCapChanged = viewModel::setFrameRateCap,
     )
 
     SetPinDialog(

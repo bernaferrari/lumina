@@ -146,6 +146,11 @@ pub(crate) struct PendingQuery {
     #[serde(alias = "deviceId")]
     pub(crate) device_id: String,
     pub(crate) token: String,
+    /// When `true`, return *all* pending sessions for the device as
+    /// `{"sessions": [...]}` (multi-viewer fan-out). Without it the endpoint
+    /// keeps its backward-compatible single-session shape.
+    #[serde(default)]
+    pub(crate) all: bool,
 }
 
 /// Auth carried as query params for `GET` endpoints (`/v1/devices`, `/v1/bootstrap`).

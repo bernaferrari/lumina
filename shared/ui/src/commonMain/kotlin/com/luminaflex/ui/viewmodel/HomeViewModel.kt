@@ -28,6 +28,10 @@ import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.SavedHost
 import com.luminaflex.domain.model.FrameRateOption
+import com.luminaflex.domain.model.CodecPreference
+import com.luminaflex.domain.model.FrameRateCap
+import com.luminaflex.domain.model.ResolutionCap
+import com.luminaflex.domain.model.VideoCodec
 import com.luminaflex.domain.model.StreamQualityPreset
 import com.luminaflex.domain.model.TransportPreference
 import com.luminaflex.domain.model.userLabel
@@ -98,6 +102,9 @@ data class HomeSettingsState(
     val relayOnboardingHint: String = "",
     val autoReconnectSessions: Boolean = true,
     val transportPreference: TransportPreference = TransportPreference.AUTO,
+    val codecPreference: CodecPreference = CodecPreference.AUTO,
+    val resolutionCap: ResolutionCap = ResolutionCap.NATIVE,
+    val frameRateCap: FrameRateCap = FrameRateCap.FPS_60,
 )
 
 data class HomeState(
@@ -952,6 +959,35 @@ class HomeViewModel(
         reduce { state.copy(settings = state.settings.copy(targetFps = option.fps)) }
     }
 
+    fun setCodecPreference(preference: CodecPreference) = intent {
+        // A concrete choice also drives the negotiation-preferred codec so it takes
+        // effect on the next session; AUTO falls back to the system default (AV1).
+        val resolvedCodec = preference.toVideoCodec() ?: VideoCodec.AV1
+        updateConfig { config ->
+            config.copy(
+                streaming = config.streaming.copy(
+                    codecPreference = preference,
+                    preferredCodec = resolvedCodec,
+                ),
+            )
+        }
+        reduce { state.copy(settings = state.settings.copy(codecPreference = preference)) }
+    }
+
+    fun setResolutionCap(cap: ResolutionCap) = intent {
+        updateConfig { config ->
+            config.copy(streaming = config.streaming.copy(resolutionCap = cap))
+        }
+        reduce { state.copy(settings = state.settings.copy(resolutionCap = cap)) }
+    }
+
+    fun setFrameRateCap(cap: FrameRateCap) = intent {
+        updateConfig { config ->
+            config.copy(streaming = config.streaming.copy(frameRateCap = cap))
+        }
+        reduce { state.copy(settings = state.settings.copy(frameRateCap = cap)) }
+    }
+
     fun setHighQualityColor(enabled: Boolean) = intent {
         interactionLogger.state("sheet.settings", "high_quality_color", mapOf("enabled" to enabled.toString()))
         val config = configRepository.getConfig()
@@ -1163,6 +1199,9 @@ private fun LuminaConfig.toHomeSettings(): HomeSettingsState {
         relayOnboardingHint = relayOnboardingHintLine(this),
         autoReconnectSessions = app.autoReconnectSessions,
         transportPreference = app.transportPreference,
+        codecPreference = streaming.codecPreference,
+        resolutionCap = streaming.resolutionCap,
+        frameRateCap = streaming.frameRateCap,
     )
 }
 

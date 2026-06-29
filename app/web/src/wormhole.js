@@ -11,25 +11,36 @@
  *
  * These helpers are pure (no DOM) so they unit-test cleanly and mirror the
  * Kotlin `SessionInvitation` deep-link format produced by InviteWoL.
+ *
+ * @module web/wormhole
  */
 
 import { relayBaseUrl } from "./relay.js";
+import { ConnectionError, AuthenticationError } from "./errors.js";
 
-/** 6-digit support codes. */
+/** Matches a 6-digit support code. @type {RegExp} */
 export const SUPPORT_CODE_RE = /^\d{6}$/;
 
+/**
+ * Test whether a string looks like a 6-digit support code.
+ * Surrounding whitespace is tolerated.
+ *
+ * @param {string} input Candidate code.
+ * @returns {boolean} `true` when `input` trims to exactly 6 digits.
+ */
 export function isSupportCode(input) {
   return SUPPORT_CODE_RE.test((input || "").trim());
 }
 
 /**
- * Build the short share URL a host hands out: `<relayUrl>#code=XXXXXX`.
+ * Build the short share URL a host hands out: `<relayUrl>/#code=XXXXXX`.
  * The code lives in the URL fragment so it never reaches a server log or the
  * relay's access logs — only the recipient's browser parses it.
  *
  * @param {string} relayUrl Relay origin (e.g. "https://relay.example.com").
  * @param {string} code     6-digit support code.
- * @returns {string}
+ * @returns {string} The absolute share URL.
+ * @throws {Error} If `relayUrl` is empty or `code` is not a valid 6-digit code.
  */
 export function generateShareUrl(relayUrl, code) {
   const base = (relayUrl || "").trim().replace(/\/+$/, "");
@@ -45,7 +56,7 @@ export function generateShareUrl(relayUrl, code) {
  * surrounding whitespace. Returns the code string or `null` when absent/invalid.
  *
  * @param {string} [hash] Defaults to `location.hash`.
- * @returns {string | null}
+ * @returns {string | null} The 6-digit code, or `null` when absent or malformed.
  */
 export function parseShareCode(hash) {
   const raw = (hash == null ? "" : String(hash)).trim();
@@ -69,18 +80,30 @@ export function parseShareCode(hash) {
  * @param {string} baseUrl  Relay origin.
  * @param {string} deviceId 9-digit relay device ID.
  * @param {string} token    Device registration token.
- * @returns {Promise<{ code: string, expiresAt: number, expiresInSec: number }>}
+ * @returns {Promise<{ code: string, expiresAt: number, expiresInSec: number }>} The minted code and its expiry.
+ * @throws {AuthenticationError} If the relay rejects the device token (HTTP 401/403).
+ * @throws {ConnectionError} If the request fails transport or returns another non-OK status.
  */
 export async function createSupportCode(baseUrl, deviceId, token) {
   const origin = (baseUrl || relayBaseUrl()).replace(/\/+$/, "");
-  const response = await fetch(`${origin}/v1/devices/support-code`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ deviceId, token }),
-  });
+  const url = `${origin}/v1/devices/support-code`;
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId, token }),
+    });
+  } catch (e) {
+    throw new ConnectionError(`support-code failed: cannot reach ${url}`, { url, cause: e });
+  }
+  if (response.status === 401 || response.status === 403) {
+    const body = await response.json().catch(() => ({}));
+    throw new AuthenticationError(body.error || `Authentication failed (${response.status})`, { status: response.status });
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.error || `support-code failed (${response.status})`);
+    throw new ConnectionError(body.error || `support-code failed (${response.status})`, { url, status: response.status });
   }
   return response.json();
 }
@@ -94,23 +117,44 @@ export async function createSupportCode(baseUrl, deviceId, token) {
  * @param {string} code    6-digit support code.
  * @returns {Promise<{ deviceId: string, sessionId: string, token: string,
  *                     relayEndpoint: string, hostCertB64?: string,
- *                     iceServers: unknown[], agreedTransport: string }>}
+ *                     iceServers: unknown[], agreedTransport: string }>} The session descriptor.
+ * @throws {AuthenticationError} If the code is invalid or expired (HTTP 401/403/410).
+ * @throws {ConnectionError} If the request fails transport or returns another non-OK status.
  */
 export async function connectSupportCode(baseUrl, code) {
   const origin = (baseUrl || relayBaseUrl()).replace(/\/+$/, "");
-  const response = await fetch(`${origin}/v1/devices/support-connect`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code }),
-  });
+  const clean = (code || "").trim();
+  if (!isSupportCode(clean)) {
+    throw new Error(`Invalid support code "${code}": expected exactly 6 digits`);
+  }
+  const url = `${origin}/v1/devices/support-connect`;
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: clean }),
+    });
+  } catch (e) {
+    throw new ConnectionError(`support-connect failed: cannot reach ${url}`, { url, cause: e });
+  }
+  if (response.status === 401 || response.status === 403 || response.status === 410) {
+    const body = await response.json().catch(() => ({}));
+    throw new AuthenticationError(body.error || `Code rejected (${response.status})`, { status: response.status });
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.error || `support-connect failed (${response.status})`);
+    throw new ConnectionError(body.error || `support-connect failed (${response.status})`, { url, status: response.status });
   }
   return response.json();
 }
 
-/** Read a stored host registration (deviceId + token) if the web host set one. */
+/**
+ * Read a stored host registration (`deviceId` + `token`) if the web host set
+ * one in localStorage. Returns `null` when either value is absent.
+ *
+ * @returns {{ deviceId: string, token: string } | null}
+ */
 export function getStoredHostRegistration() {
   const deviceId = localStorage.getItem("lumina.hostDeviceId");
   const token = localStorage.getItem("lumina.hostDeviceToken");
@@ -118,7 +162,14 @@ export function getStoredHostRegistration() {
   return { deviceId, token };
 }
 
-/** Persist a host registration so "Share this screen" works without re-entry. */
+/**
+ * Persist a host registration so "Share this screen" works without re-entry.
+ * Only writes truthy values; passing `null`/empty leaves the previous value.
+ *
+ * @param {string} deviceId 9-digit relay device identifier.
+ * @param {string} token   Device registration token.
+ * @returns {void}
+ */
 export function rememberHostRegistration(deviceId, token) {
   if (deviceId) localStorage.setItem("lumina.hostDeviceId", deviceId);
   if (token) localStorage.setItem("lumina.hostDeviceToken", token);

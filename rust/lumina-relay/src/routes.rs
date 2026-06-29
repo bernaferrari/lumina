@@ -569,6 +569,37 @@ async fn list_devices(
     (StatusCode::OK, Json(json!({ "devices": items }))).into_response()
 }
 
+/// Build a single pending-session JSON payload. Shared by the
+/// backward-compatible single-session response and the `all=true` array so the
+/// shape never drifts between the two modes.
+fn pending_session_payload(
+    state: &AppState,
+    headers: &HeaderMap,
+    session_id: &str,
+    session_token: &str,
+    device: &DeviceRecord,
+) -> Value {
+    let agreed = state
+        .session_transports
+        .lock()
+        .get(session_id)
+        .cloned()
+        .unwrap_or_else(|| "WEBRTC".into());
+    let relay_endpoint = relay_endpoint(headers, None, &state.public_scheme);
+    json!({
+        "sessionId": session_id,
+        "sessionToken": session_token,
+        "relayEndpoint": relay_endpoint,
+        "hostCertB64": device.host_cert_b64.clone(),
+        "iceServers": ice_servers(),
+        "agreedTransport": agreed,
+    })
+}
+
+/// `GET /v1/devices/pending` — returns the oldest pending session for a device
+/// as a single JSON object (backward compatible). With `?all=true` it instead
+/// returns **every** pending session at once as `{"sessions": [...]}`, which is
+/// what the host-agent polls to fan a single encoder out to many viewers.
 async fn pending_session(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -583,6 +614,37 @@ async fn pending_session(
     if device.token != query.token {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device token" }))).into_response();
     }
+
+    if query.all {
+        // Every pending session owned by this device, paired with its token.
+        // The ephemeral maps are locked only long enough to clone the ids, so
+        // payload construction (which itself locks the transport map) never
+        // nests locks.
+        let session_ids: Vec<String> = state
+            .sessions
+            .lock()
+            .iter()
+            .filter(|(_, dev)| *dev == &query.device_id)
+            .map(|(sid, _)| sid.clone())
+            .collect();
+        let entries: Vec<(String, String)> = {
+            let tokens = state.session_tokens.lock();
+            session_ids
+                .into_iter()
+                .filter_map(|sid| tokens.get(&sid).map(|tok| (sid, tok.clone())))
+                .collect()
+        };
+        let sessions: Vec<Value> = entries
+            .iter()
+            .map(|(sid, tok)| {
+                touch_session(&state, sid);
+                pending_session_payload(&state, &headers, sid, tok, &device)
+            })
+            .collect();
+        return (StatusCode::OK, Json(json!({ "sessions": sessions }))).into_response();
+    }
+
+    // Backward-compatible single (oldest) pending session.
     let session_id = state
         .sessions
         .lock()
@@ -591,30 +653,12 @@ async fn pending_session(
     let Some(session_id) = session_id else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "no pending session" }))).into_response();
     };
-    let token = state.session_tokens.lock().get(&session_id).cloned();
-    let Some(session_token) = token else {
+    let Some(session_token) = state.session_tokens.lock().get(&session_id).cloned() else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "session expired" }))).into_response();
     };
-    let agreed = state
-        .session_transports
-        .lock()
-        .get(&session_id)
-        .cloned()
-        .unwrap_or_else(|| "WEBRTC".into());
     touch_session(&state, &session_id);
-    let relay_endpoint = relay_endpoint(&headers, None, &state.public_scheme);
-    (
-        StatusCode::OK,
-        Json(json!({
-            "sessionId": session_id,
-            "sessionToken": session_token,
-            "relayEndpoint": relay_endpoint,
-            "hostCertB64": device.host_cert_b64,
-            "iceServers": ice_servers(),
-            "agreedTransport": agreed,
-        })),
-    )
-        .into_response()
+    let payload = pending_session_payload(&state, &headers, &session_id, &session_token, &device);
+    (StatusCode::OK, Json(payload)).into_response()
 }
 
 async fn create_session(
