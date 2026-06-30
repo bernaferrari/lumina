@@ -17,6 +17,12 @@ import com.luminaflex.ui.viewmodel.session.SessionConnectCoordinator
 import com.luminaflex.ui.viewmodel.session.SessionInputActions
 import com.luminaflex.ui.viewmodel.session.SessionMediaServices
 import com.luminaflex.ui.viewmodel.session.SessionRemoteIo
+import com.luminaflex.ui.viewmodel.session.SessionChatController
+import com.luminaflex.ui.viewmodel.session.SessionDisplayController
+import com.luminaflex.ui.viewmodel.session.SessionFeatureController
+import com.luminaflex.ui.viewmodel.session.SessionFinderController
+import com.luminaflex.ui.viewmodel.session.SessionTunnelController
+import com.luminaflex.ui.viewmodel.session.SessionViewportController
 import com.luminaflex.connectivity.rdp.isRdpSession
 import com.luminaflex.connectivity.vnc.isMacOsVncTarget
 import com.luminaflex.connectivity.vnc.isVncSession
@@ -26,8 +32,6 @@ import com.luminaflex.domain.security.CredentialVault
 import com.luminaflex.domain.security.SessionPermissions
 import com.luminaflex.engine.rust.FfiException
 import com.luminaflex.engine.protocol.ClipboardPayload
-import com.luminaflex.engine.protocol.RemoteDirectoryListing
-import com.luminaflex.engine.protocol.ChatMessage
 import com.luminaflex.engine.protocol.RemoteFileEntry
 import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.ProtocolEngine
@@ -198,6 +202,48 @@ class SessionViewModel(
                 }
             }
         },
+    )
+
+    // ── Domain delegates ───────────────────────────────────────────────────────
+    // Each controller owns one feature slice (viewport, features, tunnels, chat,
+    // display picker, finder) and mutates this VM's Orbit state through the shared
+    // ContainerHost (this). Public methods below delegate to them.
+    private val viewportController = SessionViewportController(
+        host = this,
+        scope = scope,
+        configRepository = configRepository,
+        interactionLogger = interactionLogger,
+        frameProvider = { frameSink.value },
+    )
+    private val featureController = SessionFeatureController(
+        host = this,
+        scope = scope,
+        sessionMedia = sessionMedia,
+        interactionLogger = interactionLogger,
+        rustBridge = rustBridge,
+        engineProvider = { engine },
+    )
+    private val tunnelController = SessionTunnelController(
+        host = this,
+        scope = scope,
+        rustBridge = rustBridge,
+    )
+    private val chatController = SessionChatController(
+        host = this,
+        scope = scope,
+        rustBridge = rustBridge,
+    )
+    private val displayController = SessionDisplayController(
+        host = this,
+        scope = scope,
+        engineProvider = { engine },
+    )
+    private val finderController = SessionFinderController(
+        host = this,
+        scope = scope,
+        sessionRemoteIo = sessionRemoteIo,
+        interactionLogger = interactionLogger,
+        engineProvider = { engine },
     )
 
     fun connect(hostId: String, profile: ConnectionProfile? = null) = intent {
@@ -812,116 +858,23 @@ class SessionViewModel(
         postSideEffect(SessionSideEffect.Disconnected)
     }
 
-    fun toggleViewportPresetBar() = intent {
-        reduce { state.copy(viewportPresetBarVisible = !state.viewportPresetBarVisible) }
-    }
+    fun toggleViewportPresetBar() = viewportController.toggleViewportPresetBar()
 
-    fun selectViewportPreset(presetId: String) = intent {
-        val preset = state.availableViewportPresets.find { it.id == presetId }
-            ?: ViewportPreset.byId(presetId)
-        reduce { state.copy(viewportPreset = preset) }
-        persistViewportPreset(preset.id)
-        postSideEffect(SessionSideEffect.ShowToast("${preset.label} viewport"))
-    }
+    fun selectViewportPreset(presetId: String) = viewportController.selectViewportPreset(presetId)
 
-    fun cycleViewportPreset() = intent {
-        val streamFrame = frameSink.value?.let { it.width to it.height }
-        val next = ViewportPreset.cycle(state.viewportPreset, streamFrame)
-        val resolved = state.availableViewportPresets.find { it.id == next.id } ?: next
-        reduce { state.copy(viewportPreset = resolved, viewportPresetBarVisible = true) }
-        persistViewportPreset(resolved.id)
-        postSideEffect(SessionSideEffect.ShowToast("${resolved.label} viewport"))
-    }
-
-    private suspend fun persistViewportPreset(presetId: String) {
-        configRepository.updateConfig { config ->
-            config.copy(
-                viewer = config.viewer.copy(lastViewportPresetId = presetId),
-            )
-        }
-    }
-
-    private suspend fun persistPointerMode(mode: RemotePointerMode) {
-        configRepository.updateConfig { config ->
-            config.copy(
-                viewer = config.viewer.copy(lastPointerMode = mode.id),
-            )
-        }
-    }
+    fun cycleViewportPreset() = viewportController.cycleViewportPreset()
 
     fun toggleToolbar() = intent {
         reduce { state.copy(toolbarVisible = !state.toolbarVisible) }
     }
 
-    fun toggleCurtainMode() = intent {
-        val enabled = !state.curtainMode
-        interactionLogger.action("screen.session", "curtain.toggle", mapOf("enabled" to enabled.toString()))
-        sessionMedia.sendCurtain(engine, enabled)
-            ?.onSuccess {
-                reduce { state.copy(curtainMode = enabled) }
-                val message = if (enabled) {
-                    "Privacy screen on — locals can't see your desktop"
-                } else {
-                    "Privacy screen off"
-                }
-                postSideEffect(SessionSideEffect.ShowToast(message))
-            }
-            ?.onFailure { error ->
-                postSideEffect(
-                    SessionSideEffect.ShowToast(error.message ?: "Couldn't toggle privacy screen"),
-                )
-            }
-            ?: run {
-                reduce { state.copy(curtainMode = enabled) }
-            }
-    }
+    fun toggleCurtainMode() = featureController.toggleCurtainMode()
 
-    fun toggleCollaboration() = intent {
-        if (!state.collaborationSupported) {
-            postSideEffect(SessionSideEffect.ShowToast("Together mode isn't available for this session"))
-            return@intent
-        }
-        val enabled = !state.collaborationEnabled
-        interactionLogger.action("screen.session", "collaboration.toggle", mapOf("enabled" to enabled.toString()))
-        if (enabled) {
-            sessionMedia.sendCollabCursor(engine, state.trackpadCursorX, state.trackpadCursorY, active = true)
-        } else {
-            sessionMedia.sendCollabCursor(engine, 0f, 0f, active = false)
-            reduce { state.copy(collaboratorCursors = emptyMap()) }
-        }
-        reduce { state.copy(collaborationEnabled = enabled) }
-        val message = if (enabled) "Together mode on" else "Together mode off"
-        postSideEffect(SessionSideEffect.ShowToast(message))
-    }
+    fun toggleCollaboration() = featureController.toggleCollaboration()
 
-    fun toggleAudio() = intent {
-        if (!state.audioSupported) return@intent
-        val enabled = !state.audioEnabled
-        interactionLogger.action("screen.session", "audio.toggle", mapOf("enabled" to enabled.toString()))
-        sessionMedia.setAudioEnabled(enabled, engine)
-        reduce { state.copy(audioEnabled = enabled) }
-    }
+    fun toggleAudio() = featureController.toggleAudio()
 
-    fun toggleRecording() = intent {
-        if (!state.recordingSupported) return@intent
-        val enabled = !state.recordingEnabled
-        if (enabled) {
-            sessionMedia.startRecording(state.hostId)
-            postSideEffect(
-                SessionSideEffect.ShowToast(
-                    sessionMedia.recordingToastMessage(state.partialRecording, starting = true),
-                ),
-            )
-        } else {
-            val stop = sessionMedia.stopRecording()
-            postSideEffect(
-                SessionSideEffect.ShowToast(
-                    sessionMedia.recordingToastMessage(state.partialRecording, starting = false, stop = stop),
-                ),
-            )
-        }
-        reduce { state.copy(recordingEnabled = enabled) }
-    }
+    fun toggleRecording() = featureController.toggleRecording()
 
     fun sendRemoteSpecialKey(key: RemoteSpecialKey) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
@@ -938,21 +891,7 @@ class SessionViewModel(
         sessionMedia.sendCollabCursor(engine, x, y, active)
     }
 
-    fun toggleWatchOnlyMode() = intent {
-        val watchOnly = !state.watchOnlyMode
-        interactionLogger.action("screen.session", "watch_only.toggle", mapOf("enabled" to watchOnly.toString()))
-        reduce {
-            state.copy(
-                watchOnlyMode = watchOnly,
-                permissions = if (watchOnly) SessionPermissions.WatchOnly else SessionPermissions.FullControl,
-                keyboardSheetVisible = if (watchOnly) false else state.keyboardSheetVisible,
-                touchBarSheetVisible = if (watchOnly) false else state.touchBarSheetVisible,
-            )
-        }
-        if (watchOnly) {
-            postSideEffect(SessionSideEffect.ShowToast("Watch only — your touches won't move the remote mouse"))
-        }
-    }
+    fun toggleWatchOnlyMode() = featureController.toggleWatchOnlyMode()
 
     /**
      * Toggle a single flag on the viewer-side permission profile (Settings).
@@ -963,98 +902,34 @@ class SessionViewModel(
         reduce { state.copy(permissions = transform(state.permissions)) }
     }
 
-    /**
-     * Send whiteboard/annotation strokes to the host for relay to other viewers.
-     * [pathsJson] is a JSON array of WhiteboardPath objects. Annotations are
-     * viewer-local overlays, so this is allowed regardless of input permissions.
-     */
-    fun sendWhiteboard(pathsJson: String) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
-        runCatching { rustBridge.sendWhiteboard(pathsJson) }
-    }
+    /** Send whiteboard/annotation strokes to the host (see [SessionFeatureController]). */
+    fun sendWhiteboard(pathsJson: String) = featureController.sendWhiteboard(pathsJson)
+
     /** Toggle the transparent annotation overlay over the stream. */
-    fun toggleAnnotationMode() = intent {
-        reduce { state.copy(annotationMode = !state.annotationMode) }
-    }
+    fun toggleAnnotationMode() = featureController.toggleAnnotationMode()
 
     // ── Chat ───────────────────────────────────────────────────────────────────
-    fun toggleChat() = intent {
-        reduce { state.copy(chatVisible = !state.chatVisible) }
-    }
+    fun toggleChat() = chatController.toggleChat()
 
-    fun sendChatMessage(text: String) = intent {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty() || state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
-        reduce {
-            state.copy(
-                chatMessages = state.chatMessages + ChatMessage(
-                    text = trimmed,
-                    fromHost = false,
-                    timestampMs = kotlin.time.Clock.System.now().toEpochMilliseconds(),
-                ),
-            )
-        }
-        runCatching { rustBridge.sendChat(trimmed) }
-    }
+    fun sendChatMessage(text: String) = chatController.sendChatMessage(text)
 
     // ── Screenshot ──────────────────────────────────────────────────────────────
-    fun takeScreenshot() = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.screenshotBusy) return@intent
-        reduce { state.copy(screenshotBusy = true) }
-        val saved = runCatching {
-            val frame = rustBridge.captureScreenshot()
-            com.luminaflex.ui.platform.saveScreenshotPng(
-                width = frame.width,
-                height = frame.height,
-                rgba = frame.data,
-                stride = frame.stride,
-            )
-        }.getOrNull()
-        reduce { state.copy(screenshotBusy = false) }
-        postSideEffect(
-            SessionSideEffect.ShowToast(saved?.let { "Saved screenshot to $it" } ?: "Couldn't capture screenshot"),
-        )
-    }
+    fun takeScreenshot() = featureController.takeScreenshot()
 
     // ── Switch sides ────────────────────────────────────────────────────────────
-    fun switchSides() = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
-        runCatching { rustBridge.requestSwitchSides() }
-    }
+    fun switchSides() = featureController.switchSides()
 
     // ── Reverse scroll ──────────────────────────────────────────────────────────
-    fun toggleReverseScroll() = intent {
-        val enabled = !state.reverseScroll
-        reduce { state.copy(reverseScroll = enabled) }
-        if (state.connectionStatus == ConnectionStatus.CONNECTED) {
-            runCatching { rustBridge.setReverseScroll(enabled) }
-        }
-    }
+    fun toggleReverseScroll() = featureController.toggleReverseScroll()
 
     // ── TCP tunnels ─────────────────────────────────────────────────────────────
-    fun toggleTunnelSheet() = intent {
-        val visible = !state.tunnelSheetVisible
-        reduce { state.copy(tunnelSheetVisible = visible) }
-        if (visible && state.connectionStatus == ConnectionStatus.CONNECTED) refreshTunnels()
-    }
+    fun toggleTunnelSheet() = tunnelController.toggleTunnelSheet()
 
-    fun refreshTunnels() = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
-        val active = runCatching { rustBridge.tcpTunnelList() }.getOrDefault(emptyList())
-        reduce { state.copy(tunnels = active) }
-    }
+    fun refreshTunnels() = tunnelController.refreshTunnels()
 
-    fun openTunnel(localPort: Int) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
-        runCatching { rustBridge.tcpTunnelOpen(localPort) }
-        refreshTunnels()
-    }
+    fun openTunnel(localPort: Int) = tunnelController.openTunnel(localPort)
 
-    fun closeTunnel(tunnelId: String) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
-        runCatching { rustBridge.tcpTunnelClose(tunnelId) }
-        refreshTunnels()
-    }
+    fun closeTunnel(tunnelId: String) = tunnelController.closeTunnel(tunnelId)
 
     fun sendRemoteInput(event: InputEvent) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
@@ -1100,22 +975,7 @@ class SessionViewModel(
         sessionInput.sendEvent(engine, InputEvent.MouseMove(point.x, point.y), state.permissions)
     }
 
-    fun togglePointerMode() = intent {
-        val next = when (state.pointerMode) {
-            RemotePointerMode.TRACKPAD -> RemotePointerMode.ABSOLUTE
-            RemotePointerMode.ABSOLUTE -> RemotePointerMode.TRACKPAD
-        }
-        reduce {
-            state.copy(
-                pointerMode = next,
-                trackpadCursorX = 0.5f,
-                trackpadCursorY = 0.5f,
-            )
-        }
-        persistPointerMode(next)
-        interactionLogger.action("screen.session", "pointer_mode.change", mapOf("mode" to next.id))
-        postSideEffect(SessionSideEffect.ShowToast("${next.label} mode"))
-    }
+    fun togglePointerMode() = viewportController.togglePointerMode()
 
     fun toggleKeyboardSheet() = intent {
         val visible = !state.keyboardSheetVisible
@@ -1200,55 +1060,18 @@ class SessionViewModel(
         sessionInput.sendScroll(engine, deltaX, deltaY, state.permissions)
     }
 
-    fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) = intent {
-        reduce {
-            state.copy(
-                viewportZoom = zoom.coerceIn(1f, 4f),
-                viewportPanX = panX,
-                viewportPanY = panY,
-            )
-        }
-    }
+    fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) =
+        viewportController.updateViewportTransform(zoom, panX, panY)
 
-    fun resetViewportTransform() = intent {
-        reduce {
-            state.copy(
-                viewportZoom = 1f,
-                viewportPanX = 0f,
-                viewportPanY = 0f,
-            )
-        }
-    }
+    fun resetViewportTransform() = viewportController.resetViewportTransform()
 
-    fun showDisplayPicker() = intent {
-        if (state.displays.size <= 1) return@intent
-        reduce { state.copy(displayPickerVisible = true) }
-    }
+    fun showDisplayPicker() = displayController.showDisplayPicker()
 
-    fun dismissDisplayPicker() = intent {
-        reduce { state.copy(displayPickerVisible = false) }
-    }
+    fun dismissDisplayPicker() = displayController.dismissDisplayPicker()
 
-    fun selectDisplay(index: Int) = intent {
-        val display = state.displays.find { it.index == index } ?: return@intent
-        engine?.selectDisplay(display.index)
-        reduce { state.copy(selectedDisplayIndex = display.index, displayPickerVisible = false) }
-        postSideEffect(SessionSideEffect.ShowToast("Showing ${display.name}"))
-    }
+    fun selectDisplay(index: Int) = displayController.selectDisplay(index)
 
-    fun cycleDisplay() = intent {
-        val displays = state.displays
-        if (displays.isEmpty()) return@intent
-        if (displays.size > 2) {
-            reduce { state.copy(displayPickerVisible = true) }
-            return@intent
-        }
-        val currentIndex = displays.indexOfFirst { it.index == state.selectedDisplayIndex }.coerceAtLeast(0)
-        val next = displays[(currentIndex + 1) % displays.size]
-        engine?.selectDisplay(next.index)
-        reduce { state.copy(selectedDisplayIndex = next.index) }
-        postSideEffect(SessionSideEffect.ShowToast("Showing ${next.name}"))
-    }
+    fun cycleDisplay() = displayController.cycleDisplay()
 
     fun syncClipboardToHost(text: String) = intent {
         engine?.sendClipboard(ClipboardPayload(text = text))
@@ -1305,91 +1128,19 @@ class SessionViewModel(
         postSideEffect(SessionSideEffect.ShowToast("Couldn't prepare that file for sending"))
     }
 
-    fun openRemoteFinder() = intent {
-        interactionLogger.action("screen.session", "finder.open")
-        reduce { state.copy(finderVisible = true) }
-        loadRemoteFinderPath("")
-    }
+    fun openRemoteFinder() = finderController.openRemoteFinder()
 
-    fun closeRemoteFinder() = intent {
-        interactionLogger.action("sheet.remote_finder", "finder.close")
-        reduce {
-            state.copy(
-                finderVisible = false,
-                finderLoading = false,
-            )
-        }
-    }
+    fun closeRemoteFinder() = finderController.closeRemoteFinder()
 
-    fun refreshRemoteFinder() = intent {
-        val path = state.finderListing?.currentPath.orEmpty()
-        loadRemoteFinderPath(path)
-    }
+    fun refreshRemoteFinder() = finderController.refreshRemoteFinder()
 
-    fun openRemoteFinderPath(path: String) = intent {
-        loadRemoteFinderPath(path)
-    }
+    fun openRemoteFinderPath(path: String) = finderController.openRemoteFinderPath(path)
 
-    fun remoteFinderNavigateUp() = intent {
-        val parent = state.finderListing?.parentPath ?: return@intent
-        loadRemoteFinderPath(parent)
-    }
+    fun remoteFinderNavigateUp() = finderController.remoteFinderNavigateUp()
 
-    fun downloadRemoteFinderFile(entry: RemoteFileEntry) = intent {
-        if (entry.isDirectory) {
-            loadRemoteFinderPath(entry.path)
-            return@intent
-        }
-        sessionRemoteIo.downloadFile(engine, entry, state.permissions)
-            ?.onSuccess {
-                postSideEffect(SessionSideEffect.ShowToast("Downloading ${entry.name}…"))
-            }
-            ?.onFailure { error ->
-                postSideEffect(
-                    SessionSideEffect.ShowToast(error.message ?: "Couldn't download file"),
-                )
-            }
-    }
+    fun downloadRemoteFinderFile(entry: RemoteFileEntry) = finderController.downloadRemoteFinderFile(entry)
 
-    fun uploadToRemoteFinderDirectory(localPath: String) = intent {
-        if (localPath.isBlank()) {
-            postSideEffect(SessionSideEffect.ShowToast("No file selected"))
-            return@intent
-        }
-        val remoteDir = state.finderListing?.currentPath?.takeIf { it.isNotBlank() }
-        val fileName = sessionRemoteIo.fileNameOf(localPath)
-        sessionRemoteIo.uploadToFinder(engine, localPath, remoteDir, state.permissions)
-            ?.onSuccess {
-                postSideEffect(SessionSideEffect.ShowToast("Uploading $fileName to remote folder…"))
-            }
-            ?.onFailure { error ->
-                postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't upload file"))
-            }
-    }
-
-    private fun loadRemoteFinderPath(path: String) = intent {
-        reduce { state.copy(finderLoading = true) }
-        sessionRemoteIo.listDirectory(engine, path, state.permissions)
-            .onSuccess { listing ->
-                reduce {
-                    state.copy(
-                        finderListing = listing,
-                        finderLoading = false,
-                    )
-                }
-            }
-            .onFailure { error ->
-                reduce {
-                    state.copy(
-                        finderLoading = false,
-                        finderListing = RemoteDirectoryListing(
-                            currentPath = path,
-                            error = error.message ?: "Couldn't read remote folder",
-                        ),
-                    )
-                }
-            }
-    }
+    fun uploadToRemoteFinderDirectory(localPath: String) = finderController.uploadToRemoteFinderDirectory(localPath)
 
     fun uploadFile(path: String) = intent {
         if (path.isBlank()) {

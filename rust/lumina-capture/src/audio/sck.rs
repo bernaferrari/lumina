@@ -173,9 +173,7 @@ fn audio_buffer_list_to_i16(
             interleaved.push(channel.get(frame).copied().unwrap_or(0));
         }
         if planar.len() < channel_count {
-            for _ in planar.len()..channel_count {
-                interleaved.push(0);
-            }
+            interleaved.extend(std::iter::repeat_n(0, channel_count - planar.len()));
         }
     }
     interleaved

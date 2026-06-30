@@ -1,0 +1,194 @@
+package com.luminaflex.ui.viewmodel.session
+
+import com.luminaflex.domain.model.ConnectionStatus
+import com.luminaflex.engine.protocol.ProtocolEngine
+import com.luminaflex.domain.security.SessionPermissions
+import com.luminaflex.engine.rust.RustEngineBridge
+import com.luminaflex.eventlog.InteractionLogger
+import com.luminaflex.ui.platform.saveScreenshotPng
+import com.luminaflex.ui.viewmodel.SessionSideEffect
+import com.luminaflex.ui.viewmodel.SessionUiState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import org.orbitmvi.orbit.ContainerHost
+
+/**
+ * Feature toggles + side-effecting actions (curtain, collaboration, audio,
+ * recording, switch-sides, reverse scroll, watch-only, annotation, screenshot,
+ * whiteboard), extracted from [com.luminaflex.ui.viewmodel.SessionViewModel].
+ * The VM remains the single Orbit source of truth for [SessionUiState]; this
+ * controller mutates it through the shared [ContainerHost] and exposes its slice
+ * as [state].
+ */
+class SessionFeatureController(
+    private val host: ContainerHost<SessionUiState, SessionSideEffect>,
+    scope: CoroutineScope,
+    private val sessionMedia: SessionMediaServices,
+    private val interactionLogger: InteractionLogger,
+    private val rustBridge: RustEngineBridge,
+    private val engineProvider: () -> ProtocolEngine?,
+) {
+    /** The feature-toggle slice of [SessionUiState]. */
+    data class Slice(
+        val curtainMode: Boolean,
+        val collaborationEnabled: Boolean,
+        val audioEnabled: Boolean,
+        val recordingEnabled: Boolean,
+        val reverseScroll: Boolean,
+        val watchOnlyMode: Boolean,
+        val annotationMode: Boolean,
+        val screenshotBusy: Boolean,
+    )
+
+    private val uiState: StateFlow<SessionUiState> = host.container.stateFlow
+
+    val state: StateFlow<Slice> = uiState
+        .map { it.toSlice() }
+        .stateIn(scope, SharingStarted.Eagerly, uiState.value.toSlice())
+
+    private fun SessionUiState.toSlice() = Slice(
+        curtainMode = curtainMode,
+        collaborationEnabled = collaborationEnabled,
+        audioEnabled = audioEnabled,
+        recordingEnabled = recordingEnabled,
+        reverseScroll = reverseScroll,
+        watchOnlyMode = watchOnlyMode,
+        annotationMode = annotationMode,
+        screenshotBusy = screenshotBusy,
+    )
+
+    fun toggleCurtainMode() = host.intent {
+        val enabled = !state.curtainMode
+        interactionLogger.action("screen.session", "curtain.toggle", mapOf("enabled" to enabled.toString()))
+        sessionMedia.sendCurtain(engineProvider(), enabled)
+            ?.onSuccess {
+                reduce { state.copy(curtainMode = enabled) }
+                val message = if (enabled) {
+                    "Privacy screen on — locals can't see your desktop"
+                } else {
+                    "Privacy screen off"
+                }
+                postSideEffect(SessionSideEffect.ShowToast(message))
+            }
+            ?.onFailure { error ->
+                postSideEffect(
+                    SessionSideEffect.ShowToast(error.message ?: "Couldn't toggle privacy screen"),
+                )
+            }
+            ?: run {
+                reduce { state.copy(curtainMode = enabled) }
+            }
+    }
+
+    fun toggleCollaboration() = host.intent {
+        if (!state.collaborationSupported) {
+            postSideEffect(SessionSideEffect.ShowToast("Together mode isn't available for this session"))
+            return@intent
+        }
+        val enabled = !state.collaborationEnabled
+        interactionLogger.action("screen.session", "collaboration.toggle", mapOf("enabled" to enabled.toString()))
+        if (enabled) {
+            sessionMedia.sendCollabCursor(engineProvider(), state.trackpadCursorX, state.trackpadCursorY, active = true)
+        } else {
+            sessionMedia.sendCollabCursor(engineProvider(), 0f, 0f, active = false)
+            reduce { state.copy(collaboratorCursors = emptyMap()) }
+        }
+        reduce { state.copy(collaborationEnabled = enabled) }
+        val message = if (enabled) "Together mode on" else "Together mode off"
+        postSideEffect(SessionSideEffect.ShowToast(message))
+    }
+
+    fun toggleAudio() = host.intent {
+        if (!state.audioSupported) return@intent
+        val enabled = !state.audioEnabled
+        interactionLogger.action("screen.session", "audio.toggle", mapOf("enabled" to enabled.toString()))
+        sessionMedia.setAudioEnabled(enabled, engineProvider())
+        reduce { state.copy(audioEnabled = enabled) }
+    }
+
+    fun toggleRecording() = host.intent {
+        if (!state.recordingSupported) return@intent
+        val enabled = !state.recordingEnabled
+        if (enabled) {
+            sessionMedia.startRecording(state.hostId)
+            postSideEffect(
+                SessionSideEffect.ShowToast(
+                    sessionMedia.recordingToastMessage(state.partialRecording, starting = true),
+                ),
+            )
+        } else {
+            val stop = sessionMedia.stopRecording()
+            postSideEffect(
+                SessionSideEffect.ShowToast(
+                    sessionMedia.recordingToastMessage(state.partialRecording, starting = false, stop = stop),
+                ),
+            )
+        }
+        reduce { state.copy(recordingEnabled = enabled) }
+    }
+
+    /** Toggle the transparent annotation overlay over the stream. */
+    fun toggleAnnotationMode() = host.intent {
+        reduce { state.copy(annotationMode = !state.annotationMode) }
+    }
+
+    /**
+     * Send whiteboard/annotation strokes to the host for relay to other viewers.
+     * [pathsJson] is a JSON array of WhiteboardPath objects. Annotations are
+     * viewer-local overlays, so this is allowed regardless of input permissions.
+     */
+    fun sendWhiteboard(pathsJson: String) = host.intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        runCatching { rustBridge.sendWhiteboard(pathsJson) }
+    }
+
+    fun takeScreenshot() = host.intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.screenshotBusy) return@intent
+        reduce { state.copy(screenshotBusy = true) }
+        val saved = runCatching {
+            val frame = rustBridge.captureScreenshot()
+            saveScreenshotPng(
+                width = frame.width,
+                height = frame.height,
+                rgba = frame.data,
+                stride = frame.stride,
+            )
+        }.getOrNull()
+        reduce { state.copy(screenshotBusy = false) }
+        postSideEffect(
+            SessionSideEffect.ShowToast(saved?.let { "Saved screenshot to $it" } ?: "Couldn't capture screenshot"),
+        )
+    }
+
+    fun switchSides() = host.intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        runCatching { rustBridge.requestSwitchSides() }
+    }
+
+    fun toggleReverseScroll() = host.intent {
+        val enabled = !state.reverseScroll
+        reduce { state.copy(reverseScroll = enabled) }
+        if (state.connectionStatus == ConnectionStatus.CONNECTED) {
+            runCatching { rustBridge.setReverseScroll(enabled) }
+        }
+    }
+
+    fun toggleWatchOnlyMode() = host.intent {
+        val watchOnly = !state.watchOnlyMode
+        interactionLogger.action("screen.session", "watch_only.toggle", mapOf("enabled" to watchOnly.toString()))
+        reduce {
+            state.copy(
+                watchOnlyMode = watchOnly,
+                permissions = if (watchOnly) SessionPermissions.WatchOnly else SessionPermissions.FullControl,
+                keyboardSheetVisible = if (watchOnly) false else state.keyboardSheetVisible,
+                touchBarSheetVisible = if (watchOnly) false else state.touchBarSheetVisible,
+            )
+        }
+        if (watchOnly) {
+            postSideEffect(SessionSideEffect.ShowToast("Watch only — your touches won't move the remote mouse"))
+        }
+    }
+}

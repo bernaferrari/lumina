@@ -63,10 +63,10 @@ pub fn compute_gpu_motion_diff(
             y += block_size;
         }
 
-        return Some(GpuMotionDiff {
+        Some(GpuMotionDiff {
             change_percentage: pct(changed_pixels, total_pixels),
             luma_change_percentage: pct(luma_changed_pixels, total_pixels),
-        });
+        })
     }
 
     #[cfg(not(all(feature = "sck", target_os = "macos")))]

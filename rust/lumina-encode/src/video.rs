@@ -1,4 +1,4 @@
-use lumina_capture::CapturedFrame;
+use lumina_capture::{CapturedFrame, DirtyRect};
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::error::{LuminaError, Result};
 use rav1e::config::EncoderConfig;
@@ -9,7 +9,7 @@ use rav1e::prelude::{
 
 use crate::fast_av1::{tune_from_metrics, FastAv1Tuning};
 use crate::motion::MotionMetrics;
-use crate::yuv::{rgba_to_yuv420_with_matrix, ColorMatrix, Yuv420Frame};
+use crate::yuv::{rgba_to_yuv420_into, ColorMatrix, Yuv420Frame};
 
 #[derive(Debug, Clone)]
 pub struct VideoEncoderConfig {
@@ -76,6 +76,10 @@ pub struct VideoEncoder {
     bucket_streak: u32,
     /// Previous chroma planes for the `reuse_chroma` cheat (luma is never stored).
     previous_chroma: Option<ChromaPlanes>,
+    /// Reusable YUV 4:2:0 scratch: `rgba_to_yuv420_into` resizes (never
+    /// reallocates) its three planes here every frame, eliminating the per-frame
+    /// heap allocations on the rav1e hot path.
+    yuv_scratch: Yuv420Frame,
     thread_count: usize,
 }
 
@@ -94,6 +98,7 @@ impl VideoEncoder {
             pending_bucket: 0,
             bucket_streak: 0,
             previous_chroma: None,
+            yuv_scratch: Yuv420Frame::default(),
             thread_count,
         }
     }
@@ -111,14 +116,31 @@ impl VideoEncoder {
         Ok(packets)
     }
 
-    pub fn encode(
+    /// Encode one frame, appending the resulting packets to `out` (cleared
+    /// first). This is the **hot path**: it converts RGBA→YUV420 into the reusable
+    /// [`yuv_scratch`] (zero heap allocation once warm) and appends packets to a
+    /// caller-owned buffer so the capture loop can pool it.
+    ///
+    /// `dirty` carries the tile-diff dirty regions from the capture loop. No
+    /// rav1e path consumes them *yet* — they are plumbed here so a future
+    /// tile-level optimization (skip/reuse static tiles) has the data ready
+    /// without re-threading the encode signature. Emitted at `trace` so the
+    /// plumbing is observable.
+    pub fn encode_into(
         &mut self,
         frame: &CapturedFrame,
         force_keyframe: bool,
         motion: &MotionMetrics,
-    ) -> Result<Vec<EncodedVideoFrame>> {
+        dirty: &[DirtyRect],
+        out: &mut Vec<EncodedVideoFrame>,
+    ) -> Result<()> {
         if self.config.codec != VideoCodec::Av1 {
             return Err(LuminaError::Codec("only AV1 encoder is implemented".into()));
+        }
+        if dirty.is_empty() {
+            tracing::trace!("rav1e encode: full frame (no dirty-region hint)");
+        } else {
+            tracing::trace!("rav1e encode: {} dirty region(s)", dirty.len());
         }
 
         let encode_width = even_dimension(frame.width);
@@ -157,45 +179,56 @@ impl VideoEncoder {
         }
         self.active_tuning = Some(tuning);
 
-        // --- RGBA → YUV420 ----------------------------------------------------
-        let mut yuv = rgba_to_yuv420_with_matrix(frame, self.config.color_matrix)?;
-        // Chroma-reuse cheat: freeze U/V at the previous static frame. We copy
-        // the *frozen* chroma into the source frame (one chroma memcpy, buffer
-        // reused — no allocation); the expensive luma plane is never cloned.
+        // --- RGBA → YUV420 into the reusable scratch -------------------------
+        // `rgba_to_yuv420_into` resizes the scratch's three planes in place, so
+        // the steady-state frame pays zero allocation (luma is ~3 MiB at 1080p).
+        rgba_to_yuv420_into(frame, self.config.color_matrix, &mut self.yuv_scratch)?;
+
+        // Chroma-reuse cheat: freeze U/V at the previous static frame. We paint
+        // the frozen chroma into the scratch (one chroma memcpy, buffer reused)
+        // and establish a new frozen baseline only on the first frame or a
+        // resolution change — the hot static path never moves chroma out of the
+        // scratch, so even the chroma planes keep their capacity. When chroma
+        // reuse is off (motion) we drop the stale baseline so interactive
+        // frames pay nothing.
         if tuning.reuse_chroma {
-            if let Some(ref previous) = self.previous_chroma {
-                if previous.width == yuv.width && previous.height == yuv.height {
-                    yuv.u_plane.clone_from(&previous.u_plane);
-                    yuv.v_plane.clone_from(&previous.v_plane);
+            let needs_baseline = match &self.previous_chroma {
+                Some(prev) => {
+                    prev.width != self.yuv_scratch.width
+                        || prev.height != self.yuv_scratch.height
                 }
+                None => true,
+            };
+            if needs_baseline {
+                self.previous_chroma = Some(ChromaPlanes {
+                    u_plane: std::mem::take(&mut self.yuv_scratch.u_plane),
+                    v_plane: std::mem::take(&mut self.yuv_scratch.v_plane),
+                    width: self.yuv_scratch.width,
+                    height: self.yuv_scratch.height,
+                });
+            } else {
+                let prev = self
+                    .previous_chroma
+                    .as_ref()
+                    .expect("baseline present when needs_baseline is false");
+                self.yuv_scratch.u_plane.clone_from(&prev.u_plane);
+                self.yuv_scratch.v_plane.clone_from(&prev.v_plane);
             }
+        } else {
+            self.previous_chroma = None;
         }
 
-        // Copy into the rav1e frame inside a block so the immutable context
-        // borrow ends before we mutate `previous_chroma` below.
+        // Copy the scratch into the rav1e frame inside a block so the immutable
+        // context borrow ends before we mutably borrow it to send the frame.
         let rav1e_frame = {
             let context = self
                 .context
                 .as_ref()
                 .ok_or_else(|| LuminaError::Codec("encoder not initialized".into()))?;
             let mut rav1e_frame = context.new_frame();
-            copy_yuv_to_frame(&yuv, &mut rav1e_frame)?;
+            copy_yuv_to_frame(&self.yuv_scratch, &mut rav1e_frame)?;
             rav1e_frame
         };
-
-        // Stash chroma for the next reuse frame by *moving* it out — zero copy,
-        // zero allocation. When chroma reuse is off (motion) we drop the stale
-        // buffer so interactive frames pay nothing.
-        if tuning.reuse_chroma {
-            self.previous_chroma = Some(ChromaPlanes {
-                u_plane: yuv.u_plane,
-                v_plane: yuv.v_plane,
-                width: yuv.width,
-                height: yuv.height,
-            });
-        } else {
-            self.previous_chroma = None;
-        }
 
         let context = self
             .context
@@ -216,16 +249,30 @@ impl VideoEncoder {
                 .map_err(|error| LuminaError::Codec(error.to_string()))?;
         }
 
-        let mut packets = Vec::new();
+        out.clear();
         while let Some(packet) = receive_packet(context)? {
-            packets.push(packet_to_frame(
+            out.push(packet_to_frame(
                 packet,
                 frame.width,
                 frame.height,
                 self.config.codec,
             ));
         }
-        Ok(packets)
+        Ok(())
+    }
+
+    /// Convenience wrapper around [`encode_into`](Self::encode_into) for callers
+    /// that do not pool an output buffer or supply dirty-region hints. Returns a
+    /// fresh `Vec`; the hot path in the capture loop uses `encode_into` instead.
+    pub fn encode(
+        &mut self,
+        frame: &CapturedFrame,
+        force_keyframe: bool,
+        motion: &MotionMetrics,
+    ) -> Result<Vec<EncodedVideoFrame>> {
+        let mut out = Vec::new();
+        self.encode_into(frame, force_keyframe, motion, &[], &mut out)?;
+        Ok(out)
     }
 
     fn init_context(&mut self, width: u32, height: u32, tuning: &FastAv1Tuning) -> Result<()> {
@@ -529,14 +576,22 @@ impl VideoEncoderBackend {
         }
     }
 
-    pub fn encode(
+    /// Hot-path encode: appends the resulting packets to `out` (cleared first)
+    /// so the caller can reuse the buffer across frames. `dirty` carries the
+    /// tile-diff regions from the capture loop; only the rav1e path threads them
+    /// through (for future tile-level work) — the hardware/SVT backends ignore
+    /// it and encode the full frame.
+    pub fn encode_into(
         &mut self,
         frame: &CapturedFrame,
         force_keyframe: bool,
         motion: &MotionMetrics,
-    ) -> Result<Vec<EncodedVideoFrame>> {
+        dirty: &[DirtyRect],
+        out: &mut Vec<EncodedVideoFrame>,
+    ) -> Result<()> {
+        out.clear();
         match self {
-            Self::Av1Rav1e(encoder) => encoder.encode(frame, force_keyframe, motion),
+            Self::Av1Rav1e(encoder) => encoder.encode_into(frame, force_keyframe, motion, dirty, out),
             #[cfg(feature = "svt-av1-encode")]
             Self::Av1Svt(encoder) => {
                 // SVT-AV1 encode path: convert RGBA→YUV420, feed to encoder.
@@ -544,22 +599,46 @@ impl VideoEncoderBackend {
                 // for now this uses the SCC-enabled SVT-AV1 directly.
                 let yuv = crate::yuv::rgba_to_yuv420_with_matrix(frame, crate::yuv::ColorMatrix::Bt709)?;
                 let packets = encoder.encode(&yuv)?;
-                Ok(packets.into_iter().map(|data| EncodedVideoFrame {
+                out.extend(packets.into_iter().map(|data| EncodedVideoFrame {
                     data,
                     is_keyframe: false,
                     timestamp_us: 0,
                     width: frame.width,
                     height: frame.height,
                     codec: VideoCodec::Av1,
-                }).collect())
+                }));
+                Ok(())
             }
             #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
-            Self::VideoToolbox(encoder) => encoder.encode(frame, force_keyframe, motion),
+            Self::VideoToolbox(encoder) => {
+                out.extend(encoder.encode(frame, force_keyframe, motion)?);
+                Ok(())
+            }
             #[cfg(feature = "vpx")]
-            Self::Vpx(encoder) => encoder.encode(frame, force_keyframe, motion),
+            Self::Vpx(encoder) => {
+                out.extend(encoder.encode(frame, force_keyframe, motion)?);
+                Ok(())
+            }
             #[cfg(all(feature = "windows-mf", target_os = "windows"))]
-            Self::MfH264(encoder) => encoder.encode(frame, force_keyframe, motion),
+            Self::MfH264(encoder) => {
+                out.extend(encoder.encode(frame, force_keyframe, motion)?);
+                Ok(())
+            }
         }
+    }
+
+    /// Convenience wrapper around [`encode_into`](Self::encode_into) that returns
+    /// a fresh `Vec` and supplies no dirty-region hints. The capture loop's hot
+    /// path calls `encode_into` directly to pool its output buffer.
+    pub fn encode(
+        &mut self,
+        frame: &CapturedFrame,
+        force_keyframe: bool,
+        motion: &MotionMetrics,
+    ) -> Result<Vec<EncodedVideoFrame>> {
+        let mut out = Vec::new();
+        self.encode_into(frame, force_keyframe, motion, &[], &mut out)?;
+        Ok(out)
     }
 
     pub fn drain_packets(&mut self) -> Result<Vec<EncodedVideoFrame>> {

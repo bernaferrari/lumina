@@ -13,20 +13,20 @@ use crate::state::{AppState, ONLINE_TIMEOUT_SEC, RATE_WINDOW, WEBRTC_SIGNAL_TTL_
 
 /// Path of the legacy JSON device file — now only consulted once on startup to
 /// migrate its contents into the SQLite store (see [`RelayStore::migrate_from_json`]).
-pub(crate) fn devices_file_path() -> PathBuf {
+pub fn devices_file_path() -> PathBuf {
     std::env::var("RELAY_DEVICES_FILE")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("relay/devices.json"))
 }
 
 /// Path of the SQLite registry (`RELAY_DB_FILE`, default `relay/relay.db`).
-pub(crate) fn relay_db_path() -> PathBuf {
+pub fn relay_db_path() -> PathBuf {
     std::env::var("RELAY_DB_FILE")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from("relay/relay.db"))
 }
 
-pub(crate) fn relay_endpoint(headers: &HeaderMap, addr: Option<SocketAddr>, scheme: &str) -> String {
+pub fn relay_endpoint(headers: &HeaderMap, addr: Option<SocketAddr>, scheme: &str) -> String {
     let host = headers
         .get("host")
         .and_then(|value| value.to_str().ok())
@@ -39,14 +39,14 @@ pub(crate) fn relay_endpoint(headers: &HeaderMap, addr: Option<SocketAddr>, sche
     format!("{scheme}://{host}")
 }
 
-pub(crate) fn now_epoch() -> f64 {
+pub fn now_epoch() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs_f64()
 }
 
-pub(crate) fn device_online(last_seen: f64) -> bool {
+pub fn device_online(last_seen: f64) -> bool {
     now_epoch() - last_seen < ONLINE_TIMEOUT_SEC
 }
 
@@ -56,7 +56,7 @@ pub(crate) fn device_online(last_seen: f64) -> bool {
 /// trusted proxy (`RELAY_TRUSTED_PROXIES`). Otherwise the on-the-wire peer address
 /// is authoritative, so a client cannot spoof a forged `X-Forwarded-For` to dodge
 /// per-IP rate limits.
-pub(crate) fn client_ip(headers: &HeaderMap, addr: Option<SocketAddr>) -> String {
+pub fn client_ip(headers: &HeaderMap, addr: Option<SocketAddr>) -> String {
     let peer_ip = addr.map(|socket| socket.ip());
     if peer_ip.is_some_and(peer_trusted) {
         if let Some(forwarded) = headers
@@ -76,13 +76,13 @@ pub(crate) fn client_ip(headers: &HeaderMap, addr: Option<SocketAddr>) -> String
 
 /// SHA-256 of the viewer IP, base64url-encoded. Used for session-history
 /// attribution without storing a raw (re-identifiable) client address.
-pub(crate) fn hash_viewer_ip(ip: &str) -> String {
+pub fn hash_viewer_ip(ip: &str) -> String {
     let digest = ring::digest::digest(&ring::digest::SHA256, ip.as_bytes());
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest.as_ref())
 }
 
 /// A trusted-proxy allowlist entry parsed from `RELAY_TRUSTED_PROXIES`.
-pub(crate) enum TrustedProxy {
+pub enum TrustedProxy {
     /// Exact IP match (spec had no `/`).
     Exact(IpAddr),
     /// CIDR match — network bytes already masked to the prefix.
@@ -92,7 +92,7 @@ pub(crate) enum TrustedProxy {
 
 /// Parse a comma-separated list of IPs / CIDRs. Pure (no global state) so it can
 /// be unit-tested deterministically. Invalid entries are silently skipped.
-pub(crate) fn parse_trusted_proxies(raw: &str) -> Vec<TrustedProxy> {
+pub fn parse_trusted_proxies(raw: &str) -> Vec<TrustedProxy> {
     raw.split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -136,7 +136,7 @@ fn mask_v6(bytes: &mut [u8; 16], prefix: u8) {
 }
 
 /// Does `ip` fall within any parsed `entries`? Pure -> testable.
-pub(crate) fn ip_trusted_by(ip: IpAddr, entries: &[TrustedProxy]) -> bool {
+pub fn ip_trusted_by(ip: IpAddr, entries: &[TrustedProxy]) -> bool {
     entries.iter().any(|entry| trusted_match(entry, ip))
 }
 
@@ -170,7 +170,7 @@ fn peer_trusted(ip: IpAddr) -> bool {
 }
 
 /// Constant-time byte comparison so token material is not leaked via timing.
-pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     let len_eq = a.len() == b.len();
     let n = a.len().min(b.len());
     let mut diff: u8 = if len_eq { 0 } else { 1 };
@@ -180,10 +180,10 @@ pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-pub(crate) fn rate_limited(state: &AppState, ip: &str, max_requests: usize) -> bool {
+pub fn rate_limited(state: &AppState, ip: &str, max_requests: usize) -> bool {
     let now = Instant::now();
-    let mut hits = state.rate_hits.lock();
-    let entry = hits.entry(ip.to_string()).or_default();
+    let mut e = state.ephemeral.write();
+    let entry = e.rate_hits.entry(ip.to_string()).or_default();
     entry.retain(|stamp| now.duration_since(*stamp) < RATE_WINDOW);
     if entry.len() >= max_requests {
         return true;
@@ -192,26 +192,30 @@ pub(crate) fn rate_limited(state: &AppState, ip: &str, max_requests: usize) -> b
     false
 }
 
-pub(crate) fn touch_session(state: &AppState, session_id: &str) {
+pub fn touch_session(state: &AppState, session_id: &str) {
     state
+        .ephemeral
+        .write()
         .session_activity
-        .lock()
         .insert(session_id.to_string(), now_epoch());
 }
 
-pub(crate) fn validate_session_token(state: &AppState, session_id: &str, token: &str) -> bool {
-    let ok = state
+pub fn validate_session_token(state: &AppState, session_id: &str, token: &str) -> bool {
+    // One write lock: verify the token and, on success, refresh activity so a
+    // polling viewer keeps its own session from being swept by eviction.
+    let mut e = state.ephemeral.write();
+    let ok = e
         .session_tokens
-        .lock()
         .get(session_id)
         .is_some_and(|expected| constant_time_eq(expected.as_bytes(), token.as_bytes()));
     if ok {
-        touch_session(state, session_id);
+        e.session_activity
+            .insert(session_id.to_string(), now_epoch());
     }
     ok
 }
 
-pub(crate) fn ice_servers() -> Vec<Value> {
+pub fn ice_servers() -> Vec<Value> {
     let mut servers = Vec::new();
 
     let stun_urls = std::env::var("STUN_URLS")
@@ -253,7 +257,7 @@ pub(crate) fn ice_servers() -> Vec<Value> {
     servers
 }
 
-pub(crate) fn split_ice_urls(raw: &str) -> Vec<String> {
+pub fn split_ice_urls(raw: &str) -> Vec<String> {
     raw.split(',')
         .map(str::trim)
         .filter(|url| !url.is_empty())
@@ -263,7 +267,7 @@ pub(crate) fn split_ice_urls(raw: &str) -> Vec<String> {
 
 /// Resolve the caller's device id from a device token OR a session token.
 /// Returns `Some(device_id)` on success, `None` when unauthenticated.
-pub(crate) fn resolve_authed_device(
+pub fn resolve_authed_device(
     state: &AppState,
     device_id: Option<&str>,
     session_id: Option<&str>,
@@ -274,8 +278,9 @@ pub(crate) fn resolve_authed_device(
         if validate_session_token(state, sid, token) {
             return Some(
                 state
+                    .ephemeral
+                    .read()
                     .sessions
-                    .lock()
                     .get(sid)
                     .cloned()
                     .unwrap_or_else(|| sid.to_string()),
@@ -296,36 +301,50 @@ pub(crate) fn resolve_authed_device(
 
 /// Drop expired support codes, stale sessions/tokens/transports/activity, idle
 /// WebRTC rooms, and stale rate-limit buckets. Called periodically by the relay.
-pub(crate) fn evict_state(state: &AppState) {
+pub fn evict_state(state: &AppState) {
     let now = now_epoch();
 
     // Support codes carry an absolute expiry timestamp.
     state.store.prune_expired_support_codes(now);
 
-    // A session is stale when neither the session nor its owning device has seen
-    // activity within the online-timeout window. The session/activity maps are
-    // cloned out first so no in-memory lock is held while the store is queried.
-    let stale_ids: Vec<String> = {
-        let sessions = state.sessions.lock().clone();
-        let activity = state.session_activity.lock().clone();
-        sessions
+    // A session is stale when neither the session nor its owning device has
+    // seen activity within the online-timeout window. Collect the candidates
+    // under a brief read lock, then query the durable store with NO in-memory
+    // lock held (SQLite calls must never stall the relay's readers/writers).
+    let candidates: Vec<(String, String, f64)> = {
+        let e = state.ephemeral.read();
+        e.sessions
             .iter()
-            .filter_map(|(id, device_id)| {
-                let dev_last = state.store.device_last_seen(device_id).unwrap_or(0.0);
-                let act = activity.get(id).copied().unwrap_or(0.0);
-                if now - dev_last.max(act) > ONLINE_TIMEOUT_SEC {
-                    Some(id.clone())
-                } else {
-                    None
-                }
+            .map(|(id, device_id)| {
+                let act = e.session_activity.get(id).copied().unwrap_or(0.0);
+                (id.clone(), device_id.clone(), act)
             })
             .collect()
     };
+    let stale_ids: Vec<String> = candidates
+        .into_iter()
+        .filter_map(|(id, device_id, act)| {
+            let dev_last = state.store.device_last_seen(&device_id).unwrap_or(0.0);
+            if now - dev_last.max(act) > ONLINE_TIMEOUT_SEC {
+                Some(id)
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    // Drop every stale session from all four maps under one transactional write
+    // lock, then finalize the durable store outside any in-memory lock.
+    {
+        let mut e = state.ephemeral.write();
+        for id in &stale_ids {
+            e.sessions.remove(id);
+            e.session_tokens.remove(id);
+            e.session_transports.remove(id);
+            e.session_activity.remove(id);
+        }
+    }
     for id in &stale_ids {
-        state.sessions.lock().remove(id);
-        state.session_tokens.lock().remove(id);
-        state.session_transports.lock().remove(id);
-        state.session_activity.lock().remove(id);
         state.store.end_session(id, now);
     }
 
@@ -334,22 +353,21 @@ pub(crate) fn evict_state(state: &AppState) {
         state.store.finalize_session_logs(&stale_ids, now);
     }
 
-    // Idle WebRTC signaling rooms.
-    state
-        .webrtc_signals
-        .lock()
-        .retain(|_, room| now - room.last_activity < WEBRTC_SIGNAL_TTL_SEC);
-
-    // Stale rate-limit buckets (prune expired hits, drop now-empty buckets).
+    // Idle WebRTC signaling rooms + stale rate-limit buckets (one write lock).
     let nowi = Instant::now();
-    state.rate_hits.lock().retain(|_, hits| {
-        hits.retain(|stamp| nowi.duration_since(*stamp) < RATE_WINDOW);
-        !hits.is_empty()
-    });
+    {
+        let mut e = state.ephemeral.write();
+        e.webrtc_signals
+            .retain(|_, room| now - room.last_activity < WEBRTC_SIGNAL_TTL_SEC);
+        e.rate_hits.retain(|_, hits| {
+            hits.retain(|stamp| nowi.duration_since(*stamp) < RATE_WINDOW);
+            !hits.is_empty()
+        });
+    }
 }
 
 /// Background loop: periodically evict unbounded state.
-pub(crate) async fn run_eviction_loop(state: AppState) {
+pub async fn run_eviction_loop(state: AppState) {
     let mut interval = tokio::time::interval(Duration::from_secs(30));
     loop {
         interval.tick().await;

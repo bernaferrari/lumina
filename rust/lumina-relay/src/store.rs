@@ -18,7 +18,7 @@ use crate::state::{DeviceRecord, SessionLogEntry, MAX_SESSION_HISTORY};
 use crate::util::constant_time_eq;
 
 /// Durable relay registry backed by a single SQLite connection.
-pub(crate) struct RelayStore {
+pub struct RelayStore {
     conn: Mutex<Connection>,
 }
 
@@ -26,7 +26,7 @@ pub(crate) struct RelayStore {
 /// update run under a single connection hold, preserving the TOCTOU guarantee
 /// the old HashMap lock gave (check-then-mutuate as one step).
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum ReregisterResult {
+pub enum ReregisterResult {
     /// Existing device updated; owner token matched.
     Ok,
     /// No device with that id — caller should create a fresh one instead.
@@ -36,16 +36,16 @@ pub(crate) enum ReregisterResult {
 }
 
 /// Live metadata for a session row (used for status reporting).
-pub(crate) struct SessionRecord {
-    pub(crate) device_id: String,
-    pub(crate) transport: String,
-    pub(crate) started_at: f64,
-    pub(crate) ended_at: Option<f64>,
+pub struct SessionRecord {
+    pub device_id: String,
+    pub transport: String,
+    pub started_at: f64,
+    pub ended_at: Option<f64>,
 }
 
 impl RelayStore {
     /// Open (or create) the registry file and ensure the schema.
-    pub(crate) fn open(path: &Path) -> Result<Self> {
+    pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -57,9 +57,9 @@ impl RelayStore {
         })
     }
 
-    /// Isolated in-memory store for tests.
-    #[cfg(test)]
-    pub(crate) fn in_memory() -> Result<Self> {
+    /// Isolated in-memory store for tests (also used by the integration tests in
+    /// `tests/relay_unit.rs`, so it is not gated to `cfg(test)`).
+    pub fn in_memory() -> Result<Self> {
         let conn = Connection::open_in_memory()?;
         Self::init(&conn)?;
         Ok(Self {
@@ -118,7 +118,7 @@ impl RelayStore {
     /// One-shot import of a legacy `devices.json` into the SQLite registry,
     /// then rename the file aside so it is never re-imported. No-op when the
     /// legacy file is absent.
-    pub(crate) fn migrate_from_json(&self, json_path: &Path) -> Result<()> {
+    pub fn migrate_from_json(&self, json_path: &Path) -> Result<()> {
         if !json_path.exists() {
             return Ok(());
         }
@@ -145,7 +145,7 @@ impl RelayStore {
     // --- devices ------------------------------------------------------------
 
     /// Insert or fully replace a device record. Returns `true` on success.
-    pub(crate) fn upsert_device(&self, device: &DeviceRecord) -> bool {
+    pub fn upsert_device(&self, device: &DeviceRecord) -> bool {
         let conn = self.conn.lock();
         conn.execute(
             "INSERT OR REPLACE INTO devices
@@ -169,7 +169,7 @@ impl RelayStore {
         .is_ok()
     }
 
-    pub(crate) fn get_device(&self, id: &str) -> Option<DeviceRecord> {
+    pub fn get_device(&self, id: &str) -> Option<DeviceRecord> {
         let conn = self.conn.lock();
         conn.query_row(
             "SELECT id, name, platform, public_key, password_hash, token,
@@ -183,14 +183,14 @@ impl RelayStore {
         .flatten()
     }
 
-    pub(crate) fn device_exists(&self, id: &str) -> bool {
+    pub fn device_exists(&self, id: &str) -> bool {
         let conn = self.conn.lock();
         conn.query_row("SELECT 1 FROM devices WHERE id = ?1", params![id], |_| Ok(()))
             .optional()
             .is_ok_and(|o| o.is_some())
     }
 
-    pub(crate) fn list_devices(&self) -> Vec<DeviceRecord> {
+    pub fn list_devices(&self) -> Vec<DeviceRecord> {
         let conn = self.conn.lock();
         let Ok(mut stmt) = conn.prepare(
             "SELECT id, name, platform, public_key, password_hash, token,
@@ -204,7 +204,7 @@ impl RelayStore {
             .unwrap_or_default()
     }
 
-    pub(crate) fn device_last_seen(&self, id: &str) -> Option<f64> {
+    pub fn device_last_seen(&self, id: &str) -> Option<f64> {
         let conn = self.conn.lock();
         conn.query_row(
             "SELECT last_seen FROM devices WHERE id = ?1",
@@ -217,7 +217,7 @@ impl RelayStore {
     }
 
     /// Returns `true` if a row was updated.
-    pub(crate) fn set_device_last_seen(&self, id: &str, last_seen: f64) -> bool {
+    pub fn set_device_last_seen(&self, id: &str, last_seen: f64) -> bool {
         let conn = self.conn.lock();
         conn.execute(
             "UPDATE devices SET last_seen = ?2 WHERE id = ?1",
@@ -226,7 +226,7 @@ impl RelayStore {
         .is_ok_and(|n| n == 1)
     }
 
-    pub(crate) fn set_device_pinned(&self, id: &str, pinned: bool) -> bool {
+    pub fn set_device_pinned(&self, id: &str, pinned: bool) -> bool {
         let conn = self.conn.lock();
         conn.execute(
             "UPDATE devices SET pinned = ?2 WHERE id = ?1",
@@ -236,7 +236,7 @@ impl RelayStore {
     }
 
     /// `secret = None` clears 2FA. Returns `true` if a row was updated.
-    pub(crate) fn set_device_totp(&self, id: &str, secret: Option<&str>) -> bool {
+    pub fn set_device_totp(&self, id: &str, secret: Option<&str>) -> bool {
         let conn = self.conn.lock();
         conn.execute(
             "UPDATE devices SET totp_secret = ?2 WHERE id = ?1",
@@ -249,7 +249,7 @@ impl RelayStore {
     /// time, and update the mutable profile fields — all under one connection
     /// hold so a concurrent request cannot race the check against the update.
     /// `host_cert_b64 = None` keeps the existing certificate (no overwrite).
-    pub(crate) fn reregister_device(
+    pub fn reregister_device(
         &self,
         id: &str,
         name: &str,
@@ -289,7 +289,7 @@ impl RelayStore {
 
     /// Insert (or refresh) a session row. On conflict the token is updated and
     /// any prior `ended_at` is cleared, but `started_at`/`device_id` are kept.
-    pub(crate) fn insert_session(
+    pub fn insert_session(
         &self,
         session_id: &str,
         device_id: &str,
@@ -308,7 +308,7 @@ impl RelayStore {
         );
     }
 
-    pub(crate) fn get_session(&self, session_id: &str) -> Option<SessionRecord> {
+    pub fn get_session(&self, session_id: &str) -> Option<SessionRecord> {
         let conn = self.conn.lock();
         conn.query_row(
             "SELECT device_id, transport, started_at, ended_at
@@ -329,7 +329,7 @@ impl RelayStore {
     }
 
     /// Stamp `ended_at` on a still-open session row (idempotent).
-    pub(crate) fn end_session(&self, session_id: &str, ended_at: f64) {
+    pub fn end_session(&self, session_id: &str, ended_at: f64) {
         let conn = self.conn.lock();
         let _ = conn.execute(
             "UPDATE sessions SET ended_at = ?2
@@ -340,7 +340,7 @@ impl RelayStore {
 
     // --- support codes -----------------------------------------------------
 
-    pub(crate) fn insert_support_code(
+    pub fn insert_support_code(
         &self,
         code: &str,
         device_id: &str,
@@ -355,7 +355,7 @@ impl RelayStore {
         );
     }
 
-    pub(crate) fn support_code_exists(&self, code: &str) -> bool {
+    pub fn support_code_exists(&self, code: &str) -> bool {
         let conn = self.conn.lock();
         conn.query_row(
             "SELECT 1 FROM support_codes WHERE code = ?1",
@@ -367,7 +367,7 @@ impl RelayStore {
     }
 
     /// Atomically consume a support code: return its payload and delete it.
-    pub(crate) fn take_support_code(&self, code: &str) -> Option<(String, String, f64)> {
+    pub fn take_support_code(&self, code: &str) -> Option<(String, String, f64)> {
         let conn = self.conn.lock();
         let row = conn
             .query_row(
@@ -384,14 +384,14 @@ impl RelayStore {
         row
     }
 
-    pub(crate) fn prune_expired_support_codes(&self, now: f64) {
+    pub fn prune_expired_support_codes(&self, now: f64) {
         let conn = self.conn.lock();
         let _ = conn.execute("DELETE FROM support_codes WHERE expires <= ?1", params![now]);
     }
 
     // --- session history ---------------------------------------------------
 
-    pub(crate) fn insert_session_log(&self, entry: &SessionLogEntry) {
+    pub fn insert_session_log(&self, entry: &SessionLogEntry) {
         let conn = self.conn.lock();
         let inserted = conn
             .execute(
@@ -422,7 +422,7 @@ impl RelayStore {
     }
 
     /// Newest-first history rows (capped at `limit`).
-    pub(crate) fn recent_session_logs(&self, limit: usize) -> Vec<SessionLogEntry> {
+    pub fn recent_session_logs(&self, limit: usize) -> Vec<SessionLogEntry> {
         let conn = self.conn.lock();
         let Ok(mut stmt) = conn.prepare(
             "SELECT timestamp, device_id, viewer_ip_hash, session_id, transport, started_at, ended_at
@@ -436,7 +436,7 @@ impl RelayStore {
     }
 
     /// Newest matching row for a session id.
-    pub(crate) fn find_session_log(&self, session_id: &str) -> Option<SessionLogEntry> {
+    pub fn find_session_log(&self, session_id: &str) -> Option<SessionLogEntry> {
         let conn = self.conn.lock();
         conn.query_row(
             "SELECT timestamp, device_id, viewer_ip_hash, session_id, transport, started_at, ended_at
@@ -450,7 +450,7 @@ impl RelayStore {
     }
 
     /// Finalize `ended_at` for every still-open row whose session was pruned.
-    pub(crate) fn finalize_session_logs(&self, session_ids: &[String], ended_at: f64) {
+    pub fn finalize_session_logs(&self, session_ids: &[String], ended_at: f64) {
         if session_ids.is_empty() {
             return;
         }
