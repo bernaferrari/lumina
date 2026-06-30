@@ -26,6 +26,8 @@ pub struct AppState {
     pub ephemeral: Arc<RwLock<RelayEphemeralState>>,
     pub web_root: String,
     pub public_scheme: String,
+    /// Cap on the per-device connection queue (0 disables queueing).
+    pub max_queue_size: usize,
 }
 
 /// All of the relay's in-memory maps, grouped behind one [`RwLock`] on
@@ -44,6 +46,10 @@ pub struct RelayEphemeralState {
     pub rate_hits: HashMap<String, Vec<Instant>>,
     /// session_id -> agreed transport (MOQ, WEBRTC, QUIC) — ephemeral.
     pub session_transports: HashMap<String, String>,
+    /// device_id -> FIFO queue of viewers waiting for the active session to end.
+    pub viewer_queues: HashMap<String, Vec<QueuedViewer>>,
+    /// viewer_id -> session credentials minted on promotion; consumed on pickup.
+    pub promoted_viewers: HashMap<String, PromotedSession>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -109,6 +115,10 @@ pub struct ConnectDeviceRequest {
     /// Required when the device has a TOTP secret (2FA enabled).
     #[serde(default, rename = "totpCode", alias = "totp_code")]
     pub totp_code: Option<String>,
+    /// When `true` and the device already has an active session, the viewer is
+    /// placed in the connection queue instead of opening a second session.
+    #[serde(default)]
+    pub queue: bool,
 }
 
 /// Body for the auth-gated 2FA endpoints (`token` = device owner proof, same
@@ -244,6 +254,63 @@ pub struct SessionLogEntry {
     /// When the session ended, finalized by the eviction loop. `None` while live.
     #[serde(rename = "endedAt", skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<f64>,
+    /// Free-form operator note attached to a (typically completed) session.
+    #[serde(rename = "notes", default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+    /// Operator-assigned tags (persisted in SQLite as a JSON array string).
+    #[serde(rename = "tags", default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+}
+
+/// One viewer held in a device's connection queue, waiting for the active
+/// session to end. Secret fields (token, transport, IP hash) are never
+/// serialized into queue-status responses.
+#[derive(Clone, Serialize)]
+pub struct QueuedViewer {
+    #[serde(rename = "viewerId")]
+    pub viewer_id: String,
+    #[serde(rename = "queuedAt")]
+    pub queued_at: f64,
+    #[serde(skip)]
+    pub token: String,
+    #[serde(skip)]
+    pub transport: String,
+    #[serde(skip)]
+    pub viewer_ip_hash: String,
+}
+
+/// A queued viewer that has been promoted to a live session; the viewer
+/// collects these credentials on its next queue poll, then the entry is dropped.
+#[derive(Clone)]
+pub struct PromotedSession {
+    pub session_id: String,
+    /// Bearer token authorizing the promoted session's signal/heartbeat traffic.
+    pub token: String,
+    /// The viewer's queue token, retained so the promotion is authenticated on
+    /// pickup by the rightful viewer.
+    pub viewer_token: String,
+}
+
+/// Body for `PUT /v1/sessions/{id}/notes` — update notes/tags on the most
+/// recent history row for a session (device-owner auth via `token`).
+#[derive(Deserialize)]
+pub struct NotesUpdateRequest {
+    pub token: String,
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// When omitted the tags are left untouched; supply an empty array to clear.
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
+}
+
+/// Query params for `GET /v1/devices/{id}/queue`. A device token yields the
+/// full queue (host view); a viewer token + `viewerId` yields that viewer's
+/// position or promoted-session credentials.
+#[derive(Deserialize)]
+pub struct QueueQuery {
+    pub token: String,
+    #[serde(default, alias = "viewerId")]
+    pub viewer_id: String,
 }
 
 /// REST automation API: create a session for an owned device (bearer-token auth).
@@ -282,3 +349,7 @@ pub const WEBRTC_SIGNAL_TTL_SEC: f64 = 600.0;
 pub const MAX_SESSION_HISTORY: usize = 1000;
 /// Default + hard cap on rows returned by `GET /v1/sessions/history`.
 pub const SESSION_HISTORY_DEFAULT_LIMIT: usize = 50;
+/// Default per-device connection-queue capacity.
+pub const MAX_QUEUE_SIZE_DEFAULT: usize = 5;
+/// Coarse per-viewer wait estimate used for `estimatedWaitSeconds`.
+pub const ESTIMATED_WAIT_PER_VIEWER_SEC: u64 = 60;

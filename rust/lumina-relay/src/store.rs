@@ -99,19 +99,24 @@ impl RelayStore {
                  password_hash TEXT NOT NULL,
                  expires       REAL NOT NULL
              );
-             CREATE TABLE IF NOT EXISTS session_history (
-                 id             INTEGER PRIMARY KEY AUTOINCREMENT,
-                 timestamp      REAL NOT NULL,
-                 device_id      TEXT NOT NULL,
-                 viewer_ip_hash TEXT NOT NULL,
-                 session_id     TEXT NOT NULL,
-                 transport      TEXT NOT NULL,
-                 started_at     REAL NOT NULL,
-                 ended_at       REAL
-             );
+            CREATE TABLE IF NOT EXISTS session_history (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp      REAL NOT NULL,
+                device_id      TEXT NOT NULL,
+                viewer_ip_hash TEXT NOT NULL,
+                session_id     TEXT NOT NULL,
+                transport      TEXT NOT NULL,
+                started_at     REAL NOT NULL,
+                ended_at       REAL,
+                notes          TEXT NOT NULL DEFAULT '',
+                tags           TEXT NOT NULL DEFAULT ''
+            );
              CREATE INDEX IF NOT EXISTS idx_session_history_session_id
                  ON session_history(session_id);",
         )?;
+        // Idempotent column migration for pre-existing databases.
+        ensure_column(conn, "session_history", "notes", "TEXT NOT NULL DEFAULT ''")?;
+        ensure_column(conn, "session_history", "tags", "TEXT NOT NULL DEFAULT ''")?;
         Ok(())
     }
 
@@ -241,6 +246,18 @@ impl RelayStore {
         conn.execute(
             "UPDATE devices SET totp_secret = ?2 WHERE id = ?1",
             params![id, secret],
+        )
+        .is_ok_and(|n| n == 1)
+    }
+
+    /// Atomically replace a device's password hash (per-session password
+    /// rotation). The previous password is invalidated immediately. Returns
+    /// `true` if a row was updated.
+    pub fn set_device_password_hash(&self, id: &str, password_hash: &str) -> bool {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE devices SET password_hash = ?2 WHERE id = ?1",
+            params![id, password_hash],
         )
         .is_ok_and(|n| n == 1)
     }
@@ -396,8 +413,8 @@ impl RelayStore {
         let inserted = conn
             .execute(
                 "INSERT INTO session_history
-                    (timestamp, device_id, viewer_ip_hash, session_id, transport, started_at, ended_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    (timestamp, device_id, viewer_ip_hash, session_id, transport, started_at, ended_at, notes, tags)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     entry.timestamp,
                     entry.device_id,
@@ -406,6 +423,8 @@ impl RelayStore {
                     entry.transport,
                     entry.started_at,
                     entry.ended_at,
+                    entry.notes,
+                    serde_json::to_string(&entry.tags).unwrap_or_else(|_| "[]".into()),
                 ],
             )
             .is_ok();
@@ -425,7 +444,7 @@ impl RelayStore {
     pub fn recent_session_logs(&self, limit: usize) -> Vec<SessionLogEntry> {
         let conn = self.conn.lock();
         let Ok(mut stmt) = conn.prepare(
-            "SELECT timestamp, device_id, viewer_ip_hash, session_id, transport, started_at, ended_at
+            "SELECT timestamp, device_id, viewer_ip_hash, session_id, transport, started_at, ended_at, notes, tags
              FROM session_history ORDER BY id DESC LIMIT ?1",
         ) else {
             return Vec::new();
@@ -439,7 +458,7 @@ impl RelayStore {
     pub fn find_session_log(&self, session_id: &str) -> Option<SessionLogEntry> {
         let conn = self.conn.lock();
         conn.query_row(
-            "SELECT timestamp, device_id, viewer_ip_hash, session_id, transport, started_at, ended_at
+            "SELECT timestamp, device_id, viewer_ip_hash, session_id, transport, started_at, ended_at, notes, tags
              FROM session_history WHERE session_id = ?1 ORDER BY id DESC LIMIT 1",
             params![session_id],
             row_to_log,
@@ -463,6 +482,42 @@ impl RelayStore {
             );
         }
     }
+    /// Update notes and/or tags on the newest history row for a session. Only
+    /// the supplied fields are written; the other is left untouched. Returns
+    /// `true` when a row was updated.
+    pub fn update_session_notes(
+        &self,
+        session_id: &str,
+        notes: Option<&str>,
+        tags: Option<&[String]>,
+    ) -> bool {
+        let conn = self.conn.lock();
+        let tags_json =
+            tags.map(|list| serde_json::to_string(list).unwrap_or_else(|_| "[]".into()));
+        let newest = "id = (SELECT id FROM session_history
+                       WHERE session_id = ?1 ORDER BY id DESC LIMIT 1)";
+        match (notes, tags_json) {
+            (Some(n), Some(t)) => conn
+                .execute(
+                    &format!("UPDATE session_history SET notes = ?2, tags = ?3 WHERE {newest}"),
+                    params![session_id, n, t],
+                )
+                .is_ok_and(|n| n == 1),
+            (Some(n), None) => conn
+                .execute(
+                    &format!("UPDATE session_history SET notes = ?2 WHERE {newest}"),
+                    params![session_id, n],
+                )
+                .is_ok_and(|n| n == 1),
+            (None, Some(t)) => conn
+                .execute(
+                    &format!("UPDATE session_history SET tags = ?2 WHERE {newest}"),
+                    params![session_id, t],
+                )
+                .is_ok_and(|n| n == 1),
+            (None, None) => false,
+        }
+    }
 }
 
 fn row_to_device(row: &Row<'_>) -> rusqlite::Result<DeviceRecord> {
@@ -482,6 +537,8 @@ fn row_to_device(row: &Row<'_>) -> rusqlite::Result<DeviceRecord> {
 }
 
 fn row_to_log(row: &Row<'_>) -> rusqlite::Result<SessionLogEntry> {
+    let tags_json: String = row.get(8)?;
+    let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
     Ok(SessionLogEntry {
         timestamp: row.get(0)?,
         device_id: row.get(1)?,
@@ -490,7 +547,23 @@ fn row_to_log(row: &Row<'_>) -> rusqlite::Result<SessionLogEntry> {
         transport: row.get(4)?,
         started_at: row.get(5)?,
         ended_at: row.get(6)?,
+        notes: row.get(7)?,
+        tags,
     })
+}
+
+/// Add a column to an existing table if it is absent (idempotent migration so a
+/// pre-existing database gains the new `session_history` columns in place).
+fn ensure_column(conn: &Connection, table: &str, column: &str, definition: &str) -> Result<()> {
+    let present = conn
+        .prepare(&format!("PRAGMA table_info({table})"))?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .filter_map(Result::ok)
+        .any(|name| name == column);
+    if !present {
+        conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition};"))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -538,6 +611,26 @@ mod tests {
         assert_eq!(got.last_seen, 99.0);
         // Non-existent target -> no row touched.
         assert!(!store.set_device_pinned("zzz", true));
+    }
+
+    #[test]
+    fn password_rotation_overwrites_hash() {
+        let store = RelayStore::in_memory().unwrap();
+        store.upsert_device(&rec("333333333", "host", false, None));
+        let original = store.get_device("333333333").unwrap();
+        assert_eq!(original.password_hash, "hash");
+
+        // Rotate to a real scrypt hash; the previous value is gone immediately.
+        let new_hash = crate::auth::hash_password("new-secret");
+        assert!(store.set_device_password_hash("333333333", &new_hash));
+        let rotated = store.get_device("333333333").unwrap();
+        assert_eq!(rotated.password_hash, new_hash);
+        assert_ne!(rotated.password_hash, original.password_hash);
+        assert!(crate::auth::verify_password("new-secret", &rotated.password_hash));
+        assert!(!crate::auth::verify_password("stale-secret", &rotated.password_hash));
+
+        // Unknown device -> no row touched.
+        assert!(!store.set_device_password_hash("missing", &new_hash));
     }
 
     #[test]
@@ -597,6 +690,8 @@ mod tests {
                 transport: "WEBRTC".into(),
                 started_at: i as f64,
                 ended_at: None,
+                notes: String::new(),
+                tags: Vec::new(),
             });
         }
         let recent = store.recent_session_logs(5);

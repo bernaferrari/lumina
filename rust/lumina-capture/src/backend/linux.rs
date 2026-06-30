@@ -15,6 +15,28 @@ use crate::pipeline::CaptureConfig;
 
 use super::CaptureBackend;
 
+/// Pick the best Linux capture backend: XDamage (X11 dirty-region tracking,
+/// when the `xdamage` feature is enabled and an X11 session is active), then
+/// the xcap recorder (PipeWire portal on Wayland, X11 video recorder on Xorg).
+///
+/// XDamage is preferred on X11 because the X server tracks changed regions for
+/// free; Wayland portals do not expose damage, so the xcap path is used there.
+pub fn create(config: &CaptureConfig) -> Result<Box<dyn CaptureBackend>> {
+    #[cfg(feature = "xdamage")]
+    {
+        match super::linux_xdamage::XDamageBackend::new(config) {
+            Ok(backend) => {
+                info!("Linux capture via XDamage (X11 dirty-region tracking)");
+                return Ok(Box::new(backend));
+            }
+            Err(error) => {
+                tracing::debug!("XDamage backend unavailable ({error}); trying xcap");
+            }
+        }
+    }
+    LinuxBackend::new(config).map(|backend| Box::new(backend) as Box<dyn CaptureBackend>)
+}
+
 pub struct LinuxBackend {
     _recorder: VideoRecorder,
     receiver: Receiver<Frame>,

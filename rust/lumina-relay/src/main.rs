@@ -11,7 +11,7 @@ use parking_lot::RwLock;
 use tracing::info;
 
 use lumina_relay::routes::build_router;
-use lumina_relay::state::{AppState, RelayEphemeralState};
+use lumina_relay::state::{AppState, MAX_QUEUE_SIZE_DEFAULT, RelayEphemeralState};
 use lumina_relay::store::RelayStore;
 use lumina_relay::util::{devices_file_path, relay_db_path, run_eviction_loop};
 
@@ -39,12 +39,18 @@ async fn main() -> anyhow::Result<()> {
             "http".into()
         }
     });
+    let max_queue_size = std::env::var("RELAY_MAX_QUEUE_SIZE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(MAX_QUEUE_SIZE_DEFAULT);
+
 
     let state = AppState {
         store,
         ephemeral: Arc::new(RwLock::new(RelayEphemeralState::default())),
         web_root,
         public_scheme,
+        max_queue_size,
     };
 
     let app = build_router(state.clone(), true);

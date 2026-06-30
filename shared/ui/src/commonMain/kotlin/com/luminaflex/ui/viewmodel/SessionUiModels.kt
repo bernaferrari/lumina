@@ -86,6 +86,11 @@ data class SessionUiState(
     val tunnels: List<String> = emptyList(),
     /** While true, a screenshot capture is in flight (disables the button). */
     val screenshotBusy: Boolean = false,
+    /** When non-null, the viewer is waiting in the relay's connection queue at
+     * this 1-based position; null once promoted to an active session. */
+    val queuePosition: Int? = null,
+    /** A pending interactive permission request awaiting the host's decision. */
+    val pendingPermissionRequest: PendingPermissionRequest? = null,
 )
 
 data class PendingCertTrust(
@@ -106,6 +111,17 @@ data class PendingRdpAuth(
     val displayName: String,
     val username: String? = null,
     val domain: String? = null,
+)
+
+/**
+ * A viewer's request to elevate a denied action, surfaced to the host for an
+ * interactive Allow Once / Always / Deny decision.
+ */
+data class PendingPermissionRequest(
+    val action: String,
+    val reason: String,
+    /** Stable id so the host can correlate its response with the request. */
+    val requestId: String = "",
 )
 
 sealed interface SessionSideEffect {

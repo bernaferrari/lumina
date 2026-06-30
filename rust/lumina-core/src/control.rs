@@ -35,6 +35,21 @@ pub const MSG_SWITCH_SIDES: u8 = 22;
 /// negates vertical scroll delta before injecting. Used for "natural scroll"
 /// parity on the remote display regardless of the viewer's local setting.
 pub const MSG_SET_SCROLL_DIR: u8 = 23;
+/// A viewer is waiting in the connection queue for a busy device (relay → host).
+/// Payload: JSON of [`ViewerWaitingPayload`] carrying the device id, queue
+/// position, and a coarse wait estimate. Delivered via the host's polling
+/// channel today; reserved as a control kind for a future push path.
+pub const MSG_VIEWER_WAITING: u8 = 24;
+/// A viewer requests an action the current permission profile denies
+/// (viewer → host). Payload: JSON of [`PermissionRequestPayload`].
+pub const MSG_PERMISSION_REQUEST: u8 = 25;
+/// Host grants or denies a viewer's permission request (host → viewer). Payload:
+/// JSON of [`PermissionResponsePayload`] with the decision and scope.
+pub const MSG_PERMISSION_RESPONSE: u8 = 26;
+/// Remote power action requested by the viewer (reboot / shutdown / lock /
+/// logoff). The payload is the JSON [`PowerActionPayload`]; the host executes
+/// the matching system command when power actions are enabled.
+pub const MSG_POWER_ACTION: u8 = 100;
 pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
 
 /// Upper bound for a single control payload before allocation (OOM hardening).
@@ -154,6 +169,13 @@ pub struct ScrollDirectionPayload {
     pub reversed: bool,
 }
 
+/// Remote power action requested by the viewer. `action` is one of
+/// `"reboot"`, `"shutdown"`, `"lock"`, or `"logoff"`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PowerActionPayload {
+    pub action: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StreamConfigPayload {
     pub max_width: u32,
@@ -190,6 +212,44 @@ pub struct WhiteboardPath {
     pub color: u32,
     pub width: f32,
     pub clear: bool,
+}
+
+/// Relay → host: a viewer entered the connection queue for a busy device.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ViewerWaitingPayload {
+    pub device_id: String,
+    /// 1-based position in the queue.
+    pub position: usize,
+    /// Coarse estimate of remaining wait time, in seconds.
+    pub estimated_wait_seconds: u64,
+}
+
+/// Machine-readable key for an action a viewer wants elevated permission for.
+/// Known values: `file_transfer`, `input`, `clipboard`, `tunnel`.
+pub type PermissionAction = String;
+
+/// Viewer → host: request an action the current permission profile denies.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PermissionRequestPayload {
+    pub action: PermissionAction,
+    pub reason: String,
+}
+
+/// Scope of a granted permission: a single use, or the rest of the session.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PermissionScope {
+    #[serde(rename = "once")]
+    Once,
+    #[serde(rename = "always")]
+    Always,
+}
+
+/// Host → viewer: the decision on a permission request.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PermissionResponsePayload {
+    pub action: PermissionAction,
+    pub granted: bool,
+    pub scope: PermissionScope,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,6 +400,16 @@ impl ControlMessage {
             serde_json::to_vec(&ScrollDirectionPayload { reversed }).unwrap_or_default();
         Self {
             kind: MSG_SET_SCROLL_DIR,
+            payload,
+        }
+    }
+    /// Build a remote power-action request. `action` is `"reboot"`, `"shutdown"`,
+    /// `"lock"`, or `"logoff"`.
+    pub fn power_action(action: &str) -> Self {
+        let payload = serde_json::to_vec(&PowerActionPayload { action: action.to_owned() })
+            .unwrap_or_default();
+        Self {
+            kind: MSG_POWER_ACTION,
             payload,
         }
     }
@@ -495,6 +565,10 @@ impl ControlMessage {
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
         Ok(payload.reversed)
     }
+    pub fn parse_power_action(&self) -> Result<PowerActionPayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
 
     pub fn parse_chat(&self) -> Result<ChatMessagePayload> {
         serde_json::from_slice(&self.payload)
@@ -544,6 +618,41 @@ impl ControlMessage {
         let eof = self.payload[offset_start + 8] != 0;
         let data = self.payload[offset_start + 9..].to_vec();
         Ok((transfer_id, offset, eof, data))
+    }
+    pub fn viewer_waiting(payload: &ViewerWaitingPayload) -> Self {
+        Self {
+            kind: MSG_VIEWER_WAITING,
+            payload: serde_json::to_vec(payload).unwrap_or_default(),
+        }
+    }
+
+    pub fn permission_request(payload: &PermissionRequestPayload) -> Self {
+        Self {
+            kind: MSG_PERMISSION_REQUEST,
+            payload: serde_json::to_vec(payload).unwrap_or_default(),
+        }
+    }
+
+    pub fn permission_response(payload: &PermissionResponsePayload) -> Self {
+        Self {
+            kind: MSG_PERMISSION_RESPONSE,
+            payload: serde_json::to_vec(payload).unwrap_or_default(),
+        }
+    }
+
+    pub fn parse_viewer_waiting(&self) -> Result<ViewerWaitingPayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    pub fn parse_permission_request(&self) -> Result<PermissionRequestPayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    pub fn parse_permission_response(&self) -> Result<PermissionResponsePayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
     }
 }
 
@@ -655,5 +764,46 @@ mod tests {
             assert_eq!(decoded.kind, MSG_SET_SCROLL_DIR);
             assert_eq!(decoded.parse_scroll_dir().expect("scroll dir"), reversed);
         }
+    }
+    #[test]
+    fn round_trips_permission_request_and_response() {
+        let request = ControlMessage::permission_request(&PermissionRequestPayload {
+            action: "file_transfer".into(),
+            reason: "I need to upload a file".into(),
+        });
+        let decoded = ControlMessage::decode(&request.encode()).expect("decode");
+        assert_eq!(decoded.kind, MSG_PERMISSION_REQUEST);
+        let parsed = decoded.parse_permission_request().expect("request");
+        assert_eq!(parsed.action, "file_transfer");
+        assert_eq!(parsed.reason, "I need to upload a file");
+
+        let response = ControlMessage::permission_response(&PermissionResponsePayload {
+            action: "file_transfer".into(),
+            granted: true,
+            scope: PermissionScope::Once,
+        });
+        let decoded = ControlMessage::decode(&response.encode()).expect("decode");
+        assert_eq!(decoded.kind, MSG_PERMISSION_RESPONSE);
+        let parsed = decoded.parse_permission_response().expect("response");
+        assert!(parsed.granted);
+        assert_eq!(parsed.scope, PermissionScope::Once);
+        // serde renders the scope via the renamed variants.
+        let raw = serde_json::to_string(&PermissionScope::Always).unwrap();
+        assert_eq!(raw, "\"always\"");
+    }
+
+    #[test]
+    fn round_trips_viewer_waiting() {
+        let original = ControlMessage::viewer_waiting(&ViewerWaitingPayload {
+            device_id: "dev-1".into(),
+            position: 3,
+            estimated_wait_seconds: 180,
+        });
+        let decoded = ControlMessage::decode(&original.encode()).expect("decode");
+        assert_eq!(decoded.kind, MSG_VIEWER_WAITING);
+        let parsed = decoded.parse_viewer_waiting().expect("waiting");
+        assert_eq!(parsed.device_id, "dev-1");
+        assert_eq!(parsed.position, 3);
+        assert_eq!(parsed.estimated_wait_seconds, 180);
     }
 }

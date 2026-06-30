@@ -1,6 +1,7 @@
 //! Shared helpers: time, rate limiting, ICE, endpoint URLs.
 
 use std::net::{IpAddr, SocketAddr};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -9,7 +10,7 @@ use axum::http::HeaderMap;
 use base64::Engine;
 use serde_json::{json, Value};
 
-use crate::state::{AppState, ONLINE_TIMEOUT_SEC, RATE_WINDOW, WEBRTC_SIGNAL_TTL_SEC};
+use crate::state::{AppState, ONLINE_TIMEOUT_SEC, PromotedSession, RATE_WINDOW, SessionLogEntry, WEBRTC_SIGNAL_TTL_SEC};
 
 /// Path of the legacy JSON device file — now only consulted once on startup to
 /// migrate its contents into the SQLite store (see [`RelayStore::migrate_from_json`]).
@@ -321,17 +322,18 @@ pub fn evict_state(state: &AppState) {
             })
             .collect()
     };
-    let stale_ids: Vec<String> = candidates
+    let stale: Vec<(String, String)> = candidates
         .into_iter()
         .filter_map(|(id, device_id, act)| {
             let dev_last = state.store.device_last_seen(&device_id).unwrap_or(0.0);
             if now - dev_last.max(act) > ONLINE_TIMEOUT_SEC {
-                Some(id)
+                Some((id, device_id))
             } else {
                 None
             }
         })
         .collect();
+    let stale_ids: Vec<String> = stale.iter().map(|(id, _)| id.clone()).collect();
 
     // Drop every stale session from all four maps under one transactional write
     // lock, then finalize the durable store outside any in-memory lock.
@@ -353,6 +355,16 @@ pub fn evict_state(state: &AppState) {
         state.store.finalize_session_logs(&stale_ids, now);
     }
 
+    // Promote queued viewers for devices whose last active session just ended:
+    // once a device has no live sessions, hand its oldest waiter a real session.
+    let stale_devices: HashSet<String> = stale.iter().map(|(_, dev)| dev.clone()).collect();
+    for device_id in &stale_devices {
+        let still_active = state.ephemeral.read().sessions.values().any(|d| d == device_id);
+        if !still_active {
+            promote_queued_viewer(state, device_id);
+        }
+    }
+
     // Idle WebRTC signaling rooms + stale rate-limit buckets (one write lock).
     let nowi = Instant::now();
     {
@@ -364,6 +376,63 @@ pub fn evict_state(state: &AppState) {
             !hits.is_empty()
         });
     }
+}
+
+/// When a device has no active session, promote the head of its connection
+/// queue into a live session. The promoted viewer retrieves its credentials on
+/// the next `GET /v1/devices/{id}/queue` poll (then the entry is consumed).
+pub fn promote_queued_viewer(state: &AppState, device_id: &str) {
+    let now = now_epoch();
+    let viewer = {
+        let mut e = state.ephemeral.write();
+        let Some(queue) = e.viewer_queues.get_mut(device_id) else {
+            return;
+        };
+        if queue.is_empty() {
+            return;
+        }
+        queue.remove(0)
+    };
+    let viewer_id = viewer.viewer_id.clone();
+    let viewer_token = viewer.token.clone();
+    let transport = if viewer.transport.is_empty() {
+        "WEBRTC".to_string()
+    } else {
+        viewer.transport.clone()
+    };
+    let viewer_ip_hash = viewer.viewer_ip_hash.clone();
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let token = uuid::Uuid::new_v4().to_string();
+    {
+        let mut e = state.ephemeral.write();
+        e.session_transports.insert(session_id.clone(), transport.clone());
+        e.sessions.insert(session_id.clone(), device_id.to_string());
+        e.session_tokens.insert(session_id.clone(), token.clone());
+        e.session_activity.insert(session_id.clone(), now);
+        e.promoted_viewers.insert(
+            viewer_id.clone(),
+            PromotedSession {
+                session_id: session_id.clone(),
+                token: token.clone(),
+                viewer_token,
+            },
+        );
+    }
+    state
+        .store
+        .insert_session(&session_id, device_id, &token, &transport, now);
+    state.store.insert_session_log(&SessionLogEntry {
+        timestamp: now,
+        device_id: device_id.to_string(),
+        viewer_ip_hash,
+        session_id,
+        transport,
+        started_at: now,
+        ended_at: None,
+        notes: String::new(),
+        tags: Vec::new(),
+    });
+    tracing::info!("promoted queued viewer {viewer_id} for device {device_id}");
 }
 
 /// Background loop: periodically evict unbounded state.

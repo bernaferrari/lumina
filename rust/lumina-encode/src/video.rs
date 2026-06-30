@@ -427,6 +427,10 @@ pub enum BackendChoice {
     VideoToolbox,
     /// Windows Media Foundation H.264 hardware (feature `windows-mf`).
     MediaFoundationH264,
+    /// Linux VA-API hardware H.264 (Intel/AMD; feature `vaapi-encode`).
+    H264Vaapi,
+    /// Linux VA-API hardware HEVC (Intel/AMD; feature `vaapi-encode`).
+    H265Vaapi,
 }
 
 /// Selects the best available encoder for the host platform and negotiated codec.
@@ -440,6 +444,8 @@ pub enum VideoEncoderBackend {
     VideoToolbox(Box<crate::videotoolbox::VideoToolboxEncoder>),
     #[cfg(all(feature = "windows-mf", target_os = "windows"))]
     MfH264(crate::mf_h264::MfH264Encoder),
+    #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
+    Vaapi(Box<crate::vaapi::VaapiEncoder>),
 }
 
 /// Pure backend-selection logic: given the negotiated codec and the compiled-in
@@ -449,8 +455,8 @@ pub enum VideoEncoderBackend {
 /// it and then performs the actual instantiation (with runtime HW fallback).
 /// Preference follows [`lumina_core::capabilities::codec_rank`]:
 /// H265 > H264 > AV1 > VP9 > VP8 — H.264/HEVC win because hardware encode
-/// support is near-universal across VideoToolbox, Media Foundation, and
-/// MediaCodec, while AV1 hardware is still uneven.
+/// support is near-universal across VideoToolbox, Media Foundation, MediaCodec,
+/// and VA-API on Linux (Intel/AMD), while AV1 hardware is still uneven.
 ///
 /// When a codec has no HW backend compiled in for the host platform,
 /// `Av1Rav1e` is returned as a sentinel: `open` then errors for any non-AV1
@@ -463,6 +469,8 @@ pub fn select_backend(codec: VideoCodec) -> BackendChoice {
         VideoCodec::H265 => {
             #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
             return BackendChoice::VideoToolbox;
+            #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
+            return BackendChoice::H265Vaapi;
             BackendChoice::Av1Rav1e
         }
         VideoCodec::H264 => {
@@ -470,6 +478,8 @@ pub fn select_backend(codec: VideoCodec) -> BackendChoice {
             return BackendChoice::VideoToolbox;
             #[cfg(all(feature = "windows-mf", target_os = "windows"))]
             return BackendChoice::MediaFoundationH264;
+            #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
+            return BackendChoice::H264Vaapi;
             BackendChoice::Av1Rav1e
         }
         VideoCodec::Av1 => {
@@ -519,6 +529,36 @@ impl VideoEncoderBackend {
                 {
                     Err(LuminaError::Codec(
                         "H264 encoding requires the windows-mf feature on Windows".into(),
+                    ))
+                }
+            }
+            BackendChoice::H264Vaapi | BackendChoice::H265Vaapi => {
+                #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
+                {
+                    match crate::vaapi::VaapiEncoder::new(
+                        config.encode_width,
+                        config.encode_height,
+                        config.codec,
+                        config.target_bitrate_kbps,
+                        config.max_fps,
+                    ) {
+                        Ok(encoder) => {
+                            tracing::info!("host encoder: VA-API {:?} hardware", config.codec);
+                            Ok(Self::Vaapi(Box::new(encoder)))
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                "VA-API {:?} unavailable: {error}; falling back to software",
+                                config.codec
+                            );
+                            open_software_fallback(config)
+                        }
+                    }
+                }
+                #[cfg(not(all(feature = "vaapi-encode", target_os = "linux")))]
+                {
+                    Err(LuminaError::Codec(
+                        "VA-API encode requires Linux with the vaapi-encode feature".into(),
                     ))
                 }
             }
@@ -576,6 +616,50 @@ impl VideoEncoderBackend {
         }
     }
 
+    /// Software fallback after a hardware encoder fails at runtime. Mirrors
+    /// [`select_backend`] minus the hardware arms: SVT-AV1 (preferred) or rav1e
+    /// for AV1, libvpx for VP8/VP9, and an error for H.264/HEVC (no acceptable
+    /// software encoder exists for interactive remote desktop).
+    #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
+    #[allow(unreachable_code)]
+    fn open_software_fallback(config: VideoEncoderConfig) -> Result<Self> {
+        match config.codec {
+            VideoCodec::Av1 => {
+                #[cfg(feature = "svt-av1-encode")]
+                {
+                    tracing::info!("fallback host encoder: SVT-AV1 (screen-content coding)");
+                    let encoder = crate::svt_av1::SvtAv1Encoder::new(
+                        config.encode_width,
+                        config.encode_height,
+                        config.target_bitrate_kbps,
+                        config.max_fps,
+                    )?;
+                    return Ok(Self::Av1Svt(Box::new(encoder)));
+                }
+                tracing::info!("fallback host encoder: rav1e AV1 (motion-adaptive)");
+                Ok(Self::Av1Rav1e(Box::new(VideoEncoder::new(config))))
+            }
+            VideoCodec::Vp8 | VideoCodec::Vp9 => {
+                #[cfg(feature = "vpx")]
+                {
+                    tracing::info!("fallback host encoder: libvpx {:?}", config.codec);
+                    Ok(Self::Vpx(crate::vpx::VpxEncoder::new(config)?))
+                }
+                #[cfg(not(feature = "vpx"))]
+                {
+                    Err(LuminaError::Codec(format!(
+                        "{:?} host encoding has no software fallback after hardware failure",
+                        config.codec
+                    )))
+                }
+            }
+            VideoCodec::H264 | VideoCodec::H265 => Err(LuminaError::Codec(format!(
+                "{:?} host encoding unavailable: VA-API failed and no software encoder exists",
+                config.codec
+            ))),
+        }
+    }
+
     /// Hot-path encode: appends the resulting packets to `out` (cleared first)
     /// so the caller can reuse the buffer across frames. `dirty` carries the
     /// tile-diff regions from the capture loop; only the rav1e path threads them
@@ -624,6 +708,25 @@ impl VideoEncoderBackend {
                 out.extend(encoder.encode(frame, force_keyframe, motion)?);
                 Ok(())
             }
+            #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
+            Self::Vaapi(encoder) => {
+                let yuv = crate::yuv::rgba_to_yuv420_with_matrix(
+                    frame,
+                    crate::yuv::ColorMatrix::Bt709,
+                )?;
+                let codec = encoder.codec();
+                for data in encoder.encode(&yuv)? {
+                    out.push(EncodedVideoFrame {
+                        data,
+                        is_keyframe: false,
+                        timestamp_us: frame.timestamp_us,
+                        width: frame.width,
+                        height: frame.height,
+                        codec,
+                    });
+                }
+                Ok(())
+            }
         }
     }
 
@@ -659,6 +762,23 @@ impl VideoEncoderBackend {
             Self::Vpx(encoder) => encoder.drain_packets(),
             #[cfg(all(feature = "windows-mf", target_os = "windows"))]
             Self::MfH264(encoder) => encoder.drain_packets(),
+            #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
+            Self::Vaapi(encoder) => {
+                let codec = encoder.codec();
+                let (width, height) = encoder.dimensions();
+                let mut frames = Vec::new();
+                for data in encoder.drain()? {
+                    frames.push(EncodedVideoFrame {
+                        data,
+                        is_keyframe: false,
+                        timestamp_us: 0,
+                        width,
+                        height,
+                        codec,
+                    });
+                }
+                Ok(frames)
+            }
         }
     }
 }
@@ -723,11 +843,28 @@ mod tests {
         assert_eq!(select_backend(VideoCodec::H265), BackendChoice::VideoToolbox);
     }
 
+    /// On Linux with `vaapi-encode`, H.264 must PREFER the VA-API hardware path
+    /// (Intel/AMD GPU encode) over the rav1e sentinel.
+    #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
+    #[test]
+    fn h264_prefers_vaapi_hardware() {
+        assert_eq!(select_backend(VideoCodec::H264), BackendChoice::H264Vaapi);
+    }
+
+    /// On Linux with `vaapi-encode`, H.265 must PREFER the VA-API HEVC hardware
+    /// path over the rav1e sentinel.
+    #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
+    #[test]
+    fn h265_prefers_vaapi_hardware() {
+        assert_eq!(select_backend(VideoCodec::H265), BackendChoice::H265Vaapi);
+    }
+
     /// Without any H.264 HW backend, select_backend must return the rav1e
     /// sentinel; `VideoEncoderBackend::open` then turns that into a hard error
     /// for H.264 (no software fallback) rather than emitting AV1.
     #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
     #[cfg(not(all(feature = "windows-mf", target_os = "windows")))]
+    #[cfg(not(all(feature = "vaapi-encode", target_os = "linux")))]
     #[test]
     fn h264_without_hardware_selects_sentinel_and_open_errors() {
         assert_eq!(select_backend(VideoCodec::H264), BackendChoice::Av1Rav1e);
@@ -741,6 +878,7 @@ mod tests {
     /// H.265 off-macOS has no HW backend: select returns the sentinel and open
     /// errors (HEVC software encode is far too slow for interactive use).
     #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+    #[cfg(not(all(feature = "vaapi-encode", target_os = "linux")))]
     #[test]
     fn h265_without_hardware_selects_sentinel_and_open_errors() {
         assert_eq!(select_backend(VideoCodec::H265), BackendChoice::Av1Rav1e);

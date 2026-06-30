@@ -34,6 +34,7 @@ import com.luminaflex.engine.rust.FfiException
 import com.luminaflex.engine.protocol.ClipboardPayload
 import com.luminaflex.engine.protocol.RemoteFileEntry
 import com.luminaflex.engine.protocol.InputEvent
+import com.luminaflex.engine.protocol.PowerAction
 import com.luminaflex.engine.protocol.ProtocolEngine
 import com.luminaflex.engine.protocol.ProtocolEngineFactory
 import com.luminaflex.engine.protocol.VideoFrame
@@ -465,6 +466,63 @@ class SessionViewModel(
         postSideEffect(SessionSideEffect.ShowToast("Connection cancelled."))
     }
 
+    // ── Permission requests ────────────────────────────────────────────────────
+
+    /**
+     * Host: respond to an interactive permission request from a viewer. An
+     * "always" grant is recorded on the live permission profile for the rest of
+     * the session; the dialog is dismissed either way and the decision is sent
+     * back over the control channel.
+     */
+    fun respondToPermissionRequest(granted: Boolean, always: Boolean) = intent {
+        val pending = state.pendingPermissionRequest
+        reduce {
+            val perms = if (pending != null && granted && always) {
+                state.permissions.withGrant(pending.action, always = true)
+            } else {
+                state.permissions
+            }
+            state.copy(permissions = perms, pendingPermissionRequest = null)
+        }
+        if (pending != null) {
+            val action = pending.action
+            scope.launch {
+                runCatching {
+                    engine?.sendPermissionResponse(
+                        action = action,
+                        granted = granted,
+                        scope = if (always) {
+                            com.luminaflex.engine.protocol.PermissionScope.ALWAYS
+                        } else {
+                            com.luminaflex.engine.protocol.PermissionScope.ONCE
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    /** Surface a viewer's permission request to the host UI for a decision. */
+    fun showPermissionRequest(action: String, reason: String, requestId: String = "") = intent {
+        reduce {
+            state.copy(pendingPermissionRequest = PendingPermissionRequest(action, reason, requestId))
+        }
+    }
+
+    /** Viewer: request an action the current profile denies. */
+    fun requestPermission(action: String, reason: String) {
+        scope.launch {
+            runCatching { engine?.sendPermissionRequest(action, reason) }
+        }
+    }
+
+    // ── Connection queue ───────────────────────────────────────────────────────
+
+    /** Reflect the viewer's position in the relay connection queue (null once promoted). */
+    fun setQueuePosition(position: Int?) = intent {
+        reduce { state.copy(queuePosition = position) }
+    }
+
     fun submitRdpPassword(password: String, username: String, domain: String?) = intent {
         val pending = state.pendingRdpAuth ?: return@intent
         val profile = lastProfile ?: sessionConnect.resolveProfile(pending.hostId)
@@ -869,6 +927,8 @@ class SessionViewModel(
     }
 
     fun toggleCurtainMode() = featureController.toggleCurtainMode()
+
+    fun performPowerAction(action: PowerAction) = featureController.performPowerAction(action)
 
     fun toggleCollaboration() = featureController.toggleCollaboration()
 

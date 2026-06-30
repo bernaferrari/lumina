@@ -5,15 +5,17 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::{generate_device_id, generate_password, hash_password, verify_password, verify_totp};
 use crate::state::{
-    AppState, AuthQuery, ConnectDeviceRequest, DeviceListItem, DeviceRecord, HeartbeatRequest,
-    PendingQuery, RegisterDeviceRequest, RegisterHostRequest, RATE_MAX_CONNECT, RATE_MAX_DEFAULT,
+    AppState, AuthQuery, ConnectDeviceRequest, DeviceListItem, DeviceRecord, ESTIMATED_WAIT_PER_VIEWER_SEC,
+    HeartbeatRequest, PendingQuery, QueuedViewer, QueueQuery, RegisterDeviceRequest,
+    RegisterHostRequest, RATE_MAX_CONNECT, RATE_MAX_DEFAULT,
 };
 use crate::store::ReregisterResult;
-use crate::util::{client_ip, device_online, ice_servers, now_epoch, rate_limited, relay_endpoint, resolve_authed_device, touch_session};
+use crate::util::{client_ip, device_online, hash_viewer_ip, ice_servers, now_epoch, rate_limited, relay_endpoint, resolve_authed_device, touch_session};
 
 use super::{record_session_log, PeerAddr};
 
@@ -110,12 +112,22 @@ pub(in crate::routes) async fn register_device(
         .into_response()
 }
 
+/// Optional query params for `POST /v1/devices/connect`.
+#[derive(Deserialize)]
+pub(in crate::routes) struct ConnectQuery {
+    /// When `true`, generate a fresh per-session password, invalidate the old
+    /// one immediately, and return the new plaintext in the response.
+    #[serde(default)]
+    pub rotate_password: Option<bool>,
+}
+
 /// `POST /v1/devices/connect` — authenticate against a device and open a relay
 /// session. Requires 2FA when the device has a stored TOTP secret.
 pub(in crate::routes) async fn connect_device(
     State(state): State<AppState>,
     headers: HeaderMap,
     peer: PeerAddr,
+    Query(query): Query<ConnectQuery>,
     Json(body): Json<ConnectDeviceRequest>,
 ) -> impl IntoResponse {
     if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_CONNECT) {
@@ -141,6 +153,79 @@ pub(in crate::routes) async fn connect_device(
     if !device_online(device.last_seen) {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "device offline" }))).into_response();
     }
+    // Connection queue (opt-in via body.queue): when the device already has an
+    // active session and the viewer asked to queue, hold it in the FIFO queue
+    // instead of opening a second session. The host reads the queue through
+    // GET /v1/devices/{id}/queue; the head is promoted when a session ends.
+    if body.queue && state.max_queue_size > 0 {
+        let has_active = state
+            .ephemeral
+            .read()
+            .sessions
+            .values()
+            .any(|dev| dev == &device.id);
+        if has_active {
+            let cap = state.max_queue_size;
+            let mut e = state.ephemeral.write();
+            let queue = e.viewer_queues.entry(device.id.clone()).or_default();
+            if queue.len() >= cap {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(json!({ "status": "full", "error": "connection queue is full" })),
+                )
+                    .into_response();
+            }
+            let viewer_id = uuid::Uuid::new_v4().to_string();
+            let vtoken = uuid::Uuid::new_v4().to_string();
+            let position = queue.len() + 1;
+            let estimated = position as u64 * ESTIMATED_WAIT_PER_VIEWER_SEC;
+            let agreed = body
+                .transport
+                .clone()
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| "WEBRTC".into());
+            queue.push(QueuedViewer {
+                viewer_id: viewer_id.clone(),
+                token: vtoken.clone(),
+                queued_at: now_epoch(),
+                transport: agreed,
+                viewer_ip_hash: hash_viewer_ip(&client_ip(&headers, peer.0)),
+            });
+            drop(e);
+            tracing::info!(
+                "viewer queued for device {} at position {position} (queue {}/{cap})",
+                device.id,
+                position
+            );
+            return (
+                StatusCode::OK,
+                Json(json!({
+                    "status": "queued",
+                    "viewerId": viewer_id,
+                    "token": vtoken,
+                    "position": position,
+                    "estimatedWaitSeconds": estimated,
+                })),
+            )
+                .into_response();
+        }
+    }
+    // Optional per-session password rotation (?rotate_password=true): mint a
+    // fresh random password, invalidate the old hash immediately, and surface
+    // the new plaintext once. Run after every auth gate so only a holder of the
+    // current credential can rotate it.
+    let rotated_password = if query.rotate_password.unwrap_or(false) {
+        let fresh = generate_password();
+        let fresh_hash = hash_password(&fresh);
+        if state.store.set_device_password_hash(&device.id, &fresh_hash) {
+            tracing::info!("rotated password for device {}", device.id);
+            Some(fresh)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let session_id = uuid::Uuid::new_v4().to_string();
     let token = uuid::Uuid::new_v4().to_string();
     let agreed = body
@@ -166,18 +251,18 @@ pub(in crate::routes) async fn connect_device(
         &client_ip(&headers, peer.0),
     );
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
-    (
-        StatusCode::OK,
-        Json(json!({
-            "sessionId": session_id,
-            "token": token,
-            "relayEndpoint": relay_endpoint,
-            "hostCertB64": device.host_cert_b64,
-            "iceServers": ice_servers(),
-            "agreedTransport": agreed,
-        })),
-    )
-        .into_response()
+    let mut body = json!({
+        "sessionId": session_id,
+        "token": token,
+        "relayEndpoint": relay_endpoint,
+        "hostCertB64": device.host_cert_b64,
+        "iceServers": ice_servers(),
+        "agreedTransport": agreed,
+    });
+    if let Some(new_password) = rotated_password {
+        body["newPassword"] = json!(new_password);
+    }
+    (StatusCode::OK, Json(body)).into_response()
 }
 
 /// `POST /v1/devices/heartbeat` — refresh a device's online timestamp.
@@ -356,4 +441,105 @@ fn pending_session_payload(
         "iceServers": ice_servers(),
         "agreedTransport": agreed,
     })
+}
+
+/// `GET /v1/devices/{id}/queue` — inspect a device's connection queue.
+///
+/// A device bearer `token` yields the full queue (host view). A viewer's
+/// `token` paired with `viewerId` reports that viewer's position, or — once the
+/// relay has promoted it — hands over the live session credentials (consumed on
+/// pickup so they are returned exactly once).
+pub(in crate::routes) async fn device_queue(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<QueueQuery>,
+) -> impl IntoResponse {
+    // Host view: device owner reads the whole queue.
+    if let Some(device) = state.store.get_device(&id) {
+        if device.token == query.token {
+            let (count, entries): (usize, Vec<Value>) = {
+                let e = state.ephemeral.read();
+                let queue = e.viewer_queues.get(&id).cloned().unwrap_or_default();
+                let total = queue.len();
+                let entries = queue
+                    .iter()
+                    .enumerate()
+                    .map(|(i, viewer)| {
+                        json!({
+                            "viewerId": viewer.viewer_id,
+                            "position": i + 1,
+                            "queuedAt": viewer.queued_at,
+                            "estimatedWaitSeconds": (i + 1) as u64 * ESTIMATED_WAIT_PER_VIEWER_SEC,
+                        })
+                    })
+                    .collect();
+                (total, entries)
+            };
+            return (
+                StatusCode::OK,
+                Json(json!({ "deviceId": id, "status": "ok", "count": count, "queue": entries })),
+            )
+                .into_response();
+        }
+    }
+    if query.viewer_id.is_empty() {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "authentication required" })))
+            .into_response();
+    }
+    // Promoted? Authenticate by the viewer's queue token, then hand over + drop.
+    // Bind out of the read lock before taking the write lock — parking_lot's
+    // RwLock is not reentrant, so holding the read guard across the write would
+    // deadlock.
+    let promo = state
+        .ephemeral
+        .read()
+        .promoted_viewers
+        .get(&query.viewer_id)
+        .cloned();
+    if let Some(promo) = promo {
+        if promo.viewer_token != query.token {
+            return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid token" })))
+                .into_response();
+        }
+        state.ephemeral.write().promoted_viewers.remove(&query.viewer_id);
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "status": "promoted",
+                "sessionId": promo.session_id,
+                "token": promo.token,
+            })),
+        )
+            .into_response();
+    }
+    // Still waiting: report the viewer's 1-based position.
+    let position = state
+        .ephemeral
+        .read()
+        .viewer_queues
+        .get(&id)
+        .and_then(|queue| {
+            queue
+                .iter()
+                .position(|v| v.viewer_id == query.viewer_id && v.token == query.token)
+        });
+    match position {
+        Some(idx) => {
+            let pos = idx + 1;
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "status": "queued",
+                    "position": pos,
+                    "estimatedWaitSeconds": pos as u64 * ESTIMATED_WAIT_PER_VIEWER_SEC,
+                })),
+            )
+                .into_response()
+        }
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "status": "not_queued", "error": "viewer not in queue" })),
+        )
+            .into_response(),
+    }
 }

@@ -14,6 +14,10 @@ windows-mf = ["dep:windows"]
 sck = ["lumina-capture/sck"]
 vpx = ["dep:env-libvpx-sys"]
 audio = ["dep:opus"]
+vaapi-encode = []
+# Forward lumina-capture's XDamage dirty-region backend so the desktop host
+# can enable it from one place (lumina-ffi).
+xdamage = ["lumina-capture/xdamage"]
 
 [build-dependencies]
 cc = "1.2"

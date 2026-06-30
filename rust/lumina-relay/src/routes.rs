@@ -19,13 +19,13 @@ use std::sync::Arc;
 use axum::extract::{ConnectInfo, FromRequestParts};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderValue, Method};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::Router;
 use parking_lot::RwLock;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::services::ServeDir;
 
-use crate::state::{AppState, RelayEphemeralState, SessionLogEntry};
+use crate::state::{AppState, MAX_QUEUE_SIZE_DEFAULT, RelayEphemeralState, SessionLogEntry};
 use crate::store::RelayStore;
 use crate::util::{hash_viewer_ip, now_epoch};
 
@@ -46,9 +46,11 @@ pub fn build_router(state: AppState, serve_web: bool) -> Router {
         .route("/v1/devices/heartbeat", post(device_routes::device_heartbeat))
         .route("/v1/devices", get(device_routes::list_devices))
         .route("/v1/devices/pending", get(device_routes::pending_session))
+        .route("/v1/devices/{id}/queue", get(device_routes::device_queue))
         .route("/v1/sessions", post(session_routes::create_session))
         .route("/v1/sessions/history", get(session_routes::session_history))
         .route("/v1/sessions/{id}", get(session_routes::get_session))
+        .route("/v1/sessions/{id}/notes", put(session_routes::update_session_notes))
         .route(
             "/v1/webrtc/signal",
             get(webrtc_routes::webrtc_signal_get).post(webrtc_routes::webrtc_signal_post),
@@ -137,6 +139,8 @@ pub(in crate::routes) fn record_session_log(
         transport: transport.to_string(),
         started_at,
         ended_at: None,
+        notes: String::new(),
+        tags: Vec::new(),
     });
 }
 
@@ -149,5 +153,6 @@ pub fn test_state() -> AppState {
         ephemeral: Arc::new(RwLock::new(RelayEphemeralState::default())),
         web_root: ".".into(),
         public_scheme: "http".into(),
+        max_queue_size: MAX_QUEUE_SIZE_DEFAULT,
     }
 }

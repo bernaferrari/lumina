@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -27,9 +28,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -37,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.ConnectionStatus
+import com.luminaflex.engine.protocol.PowerAction
 import com.luminaflex.ui.components.ConnectionFailedIllustration
 import com.luminaflex.ui.components.LuminaFileTransferProgress
 import com.luminaflex.ui.components.LuminaPathChip
@@ -181,6 +187,8 @@ internal fun SessionFloatingToolbar(
 ) {
     val spatialSpec = LuminaExpressiveMotion.defaultSpatialSpec<IntOffset>()
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
+    var powerMenuVisible by remember { mutableStateOf(false) }
+    var pendingPowerAction by remember { mutableStateOf<PowerAction?>(null) }
     AnimatedVisibility(
         visible = state.toolbarVisible,
         enter = slideInVertically(spatialSpec) { it / 2 } + fadeIn(effectsSpec),
@@ -237,6 +245,29 @@ internal fun SessionFloatingToolbar(
             onToggleReverseScroll = { viewModel.toggleReverseScroll() },
             reverseScroll = state.reverseScroll,
             onTunnels = { viewModel.toggleTunnelSheet() },
+            powerActionsSupported = !state.isVncSession && !state.isRdpSession &&
+                state.permissions.allowPowerActions,
+            onPower = { powerMenuVisible = true },
+        )
+    }
+
+    if (powerMenuVisible) {
+        SessionPowerActionPicker(
+            onDismiss = { powerMenuVisible = false },
+            onPick = { action ->
+                powerMenuVisible = false
+                pendingPowerAction = action
+            },
+        )
+    }
+    pendingPowerAction?.let { action ->
+        SessionPowerActionConfirm(
+            action = action,
+            onDismiss = { pendingPowerAction = null },
+            onConfirm = {
+                pendingPowerAction = null
+                viewModel.performPowerAction(action)
+            },
         )
     }
 }
@@ -292,4 +323,71 @@ internal fun SessionBottomBar(
 
         SessionFloatingToolbar(state = state, viewModel = viewModel, pickFile = pickFile)
     }
+}
+
+/** Human-readable label for a [PowerAction], shown in menus and dialogs. */
+private fun powerActionLabel(action: PowerAction): String = when (action) {
+    PowerAction.REBOOT -> "Reboot"
+    PowerAction.SHUTDOWN -> "Shut down"
+    PowerAction.LOCK -> "Lock screen"
+    PowerAction.LOGOFF -> "Log off"
+}
+
+/** First step of the remote-power flow: pick which action to perform. */
+@Composable
+private fun SessionPowerActionPicker(
+    onDismiss: () -> Unit,
+    onPick: (PowerAction) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Remote power") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "The host only runs these if it allowed remote power actions.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                PowerAction.entries.forEach { action ->
+                    TextButton(
+                        onClick = { onPick(action) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(powerActionLabel(action))
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** Second step: confirm the chosen power action before dispatching it to the host. */
+@Composable
+private fun SessionPowerActionConfirm(
+    action: PowerAction,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${powerActionLabel(action)} the remote host?") },
+        text = {
+            Text(
+                when (action) {
+                    PowerAction.REBOOT -> "The remote host will restart and this session will end."
+                    PowerAction.SHUTDOWN -> "The remote host will power off and this session will end."
+                    PowerAction.LOCK -> "The remote screen will be locked."
+                    PowerAction.LOGOFF -> "The remote user will be logged off and this session will end."
+                },
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(powerActionLabel(action))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

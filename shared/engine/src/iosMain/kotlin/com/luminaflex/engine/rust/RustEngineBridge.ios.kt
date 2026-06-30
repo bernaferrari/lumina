@@ -257,6 +257,12 @@ actual class RustEngineBridge actual constructor() {
         }
     }
 
+    actual fun sendPowerAction(action: String) {
+        IosFfiInterop.runBool("sendPowerAction") { errorPtr ->
+            bridge.sendPowerActionWithAction(action, errorPtr)
+        }
+    }
+
     actual fun sendStreamConfig(
         maxWidth: Int,
         maxHeight: Int,

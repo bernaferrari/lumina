@@ -39,6 +39,9 @@ pub mod event {
     pub const FILE_TRANSFER: &str = "file.transfer";
     pub const CLIPBOARD_SYNC: &str = "clipboard.sync";
     pub const INPUT_INJECTION: &str = "input.injection";
+    pub const CONNECTION_REJECTED: &str = "connection.rejected";
+    pub const SESSION_TIMEOUT: &str = "session.timeout";
+    pub const POWER_ACTION: &str = "power.action";
 }
 
 /// One persisted audit record. `details` carries the event-specific fields as a
@@ -138,6 +141,41 @@ pub fn record_input_injection(session_id: &str, input_type: &str) {
     record(
         event::INPUT_INJECTION,
         json!({ "session_id": session_id, "input_type": input_type }),
+    );
+}
+
+/// Record a remote power action (reboot / shutdown / lock / logoff) executed at
+/// the viewer's request. `action` is the canonical action name, `success`
+/// whether the host command spawned and exited cleanly, and `message` a short
+/// human-readable outcome.
+pub fn record_power_action(session_id: &str, action: &str, success: bool, message: &str) {
+    record(
+        event::POWER_ACTION,
+        json!({
+            "session_id": session_id,
+            "action": action,
+            "success": success,
+            "message": message,
+        }),
+    );
+}
+
+/// Record a viewer connection rejected before a session opened (e.g. the
+/// viewer's IP was not on the `--allow-cidr` allow-list).
+pub fn record_connection_rejected(viewer_addr: &str, reason: &str) {
+    let ip_hash = hash_addr(viewer_addr);
+    record(
+        event::CONNECTION_REJECTED,
+        json!({ "viewer_ip_hash": ip_hash, "reason": reason }),
+    );
+}
+
+/// Record a session being ended by a timeout policy (`max-session` or
+/// `idle-timeout`), with a machine-readable reason.
+pub fn record_session_timeout(session_id: &str, reason: &str) {
+    record(
+        event::SESSION_TIMEOUT,
+        json!({ "session_id": session_id, "reason": reason }),
     );
 }
 

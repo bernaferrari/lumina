@@ -1,7 +1,10 @@
 package com.luminaflex.ui.viewmodel.session
 
 import com.luminaflex.domain.model.ConnectionStatus
+import com.luminaflex.engine.protocol.PowerAction
 import com.luminaflex.engine.protocol.ProtocolEngine
+import com.luminaflex.domain.security.PermissionDecision
+import com.luminaflex.domain.security.SessionPermissionPolicy
 import com.luminaflex.domain.security.SessionPermissions
 import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.eventlog.InteractionLogger
@@ -190,5 +193,33 @@ class SessionFeatureController(
         if (watchOnly) {
             postSideEffect(SessionSideEffect.ShowToast("Watch only — your touches won't move the remote mouse"))
         }
+    }
+    /**
+     * Dispatch a remote power action (reboot / shutdown / lock / logoff) to the
+     * host. Gated by the viewer-side [SessionPermissions.allowPowerActions]
+     * profile; the host additionally gates execution behind its `--allow-power-actions` flag.
+     */
+    fun performPowerAction(action: PowerAction) = host.intent {
+        val decision = SessionPermissionPolicy.checkPowerAction(state.permissions)
+        if (decision is PermissionDecision.Deny) {
+            postSideEffect(SessionSideEffect.ShowToast(decision.reason))
+            return@intent
+        }
+        interactionLogger.action("screen.session", "power.action", mapOf("action" to action.wireName))
+        sessionMedia.sendPowerAction(engineProvider(), action)
+            ?.onSuccess {
+                val message = when (action) {
+                    PowerAction.REBOOT -> "Rebooting remote host…"
+                    PowerAction.SHUTDOWN -> "Shutting down remote host…"
+                    PowerAction.LOCK -> "Locking remote screen…"
+                    PowerAction.LOGOFF -> "Logging off remote session…"
+                }
+                postSideEffect(SessionSideEffect.ShowToast(message))
+            }
+            ?.onFailure { error ->
+                postSideEffect(
+                    SessionSideEffect.ShowToast(error.message ?: "Power action failed"),
+                )
+            }
     }
 }

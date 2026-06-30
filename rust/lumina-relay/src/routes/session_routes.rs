@@ -6,7 +6,7 @@ use axum::response::IntoResponse;
 use axum::Json;
 use serde_json::{json, Value};
 
-use crate::state::{AppState, CreateSessionRequest, HistoryQuery, RATE_MAX_DEFAULT, SESSION_HISTORY_DEFAULT_LIMIT};
+use crate::state::{AppState, CreateSessionRequest, HistoryQuery, NotesUpdateRequest, RATE_MAX_DEFAULT, SESSION_HISTORY_DEFAULT_LIMIT};
 use crate::util::{client_ip, now_epoch, rate_limited, resolve_authed_device};
 
 use super::PeerAddr;
@@ -89,8 +89,45 @@ pub(in crate::routes) async fn session_history(
                 "endedAt": entry.ended_at,
                 "durationSec": (ended - entry.started_at).max(0.0),
                 "active": entry.ended_at.is_none(),
+                "notes": entry.notes,
+                "tags": entry.tags,
             })
         })
         .collect();
     Json(json!({ "sessions": sessions, "count": sessions.len() })).into_response()
+}
+
+/// `PUT /v1/sessions/{id}/notes` — attach notes/tags to the newest history row
+/// for a session. Authenticated by the owning device's bearer `token`.
+pub(in crate::routes) async fn update_session_notes(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<NotesUpdateRequest>,
+) -> impl IntoResponse {
+    let Some(entry) = state.store.find_session_log(&id) else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "session not found" }))).into_response();
+    };
+    let Some(device) = state.store.get_device(&entry.device_id) else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "device not found" }))).into_response();
+    };
+    if device.token != body.token {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid token" }))).into_response();
+    }
+    let updated =
+        state
+            .store
+            .update_session_notes(&id, body.notes.as_deref(), body.tags.as_deref());
+    if !updated {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "session not found" }))).into_response();
+    }
+    let fresh = state.store.find_session_log(&id);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "sessionId": id,
+            "notes": fresh.as_ref().map(|e| e.notes.clone()).unwrap_or_default(),
+            "tags": fresh.as_ref().map(|e| e.tags.clone()).unwrap_or_default(),
+        })),
+    )
+        .into_response()
 }

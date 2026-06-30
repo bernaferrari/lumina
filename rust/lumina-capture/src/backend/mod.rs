@@ -6,6 +6,8 @@ mod dxgi;
 
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod linux;
+#[cfg(all(target_os = "linux", feature = "xdamage"))]
+mod linux_xdamage;
 
 #[cfg(not(target_os = "android"))]
 mod scrap;
@@ -50,10 +52,10 @@ pub fn create(config: &CaptureConfig) -> Result<Box<dyn CaptureBackend>> {
 
     #[cfg(all(target_os = "linux", not(target_os = "android")))]
     {
-        match linux::LinuxBackend::new(config) {
-            Ok(backend) => return Ok(Box::new(backend)),
+        match linux::create(config) {
+            Ok(backend) => return Ok(backend),
             Err(error) => {
-                tracing::warn!("xcap linux capture failed ({error}); falling back to X11 scrap");
+                tracing::warn!("linux capture failed ({error}); falling back to X11 scrap");
             }
         }
     }

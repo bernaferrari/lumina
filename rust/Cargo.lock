@@ -3973,6 +3973,7 @@ dependencies = [
  "dirs",
  "enigo",
  "image",
+ "ipnet",
  "lumina-capture",
  "lumina-core",
  "lumina-crypto",

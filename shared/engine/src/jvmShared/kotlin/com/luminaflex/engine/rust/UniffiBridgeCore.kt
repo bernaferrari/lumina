@@ -124,6 +124,8 @@ internal object UniffiBridgeCore {
 
     fun sendCurtain(enabled: Boolean) = ffiJvmCall { uniffi.lumina_ffi.sendCurtain(enabled) }
 
+    fun sendPowerAction(action: String) = ffiJvmCall { uniffi.lumina_ffi.sendPowerAction(action) }
+
     fun sendStreamConfig(
         maxWidth: Int,
         maxHeight: Int,

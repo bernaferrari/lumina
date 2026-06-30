@@ -1,6 +1,6 @@
 //! QUIC control-only session while video is published over MoQT.
 
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::Arc;
 
 use tracing::info;
@@ -17,6 +17,7 @@ pub async fn stream_moq_control_only(
     on_disconnect: DisconnectPowerAction,
     session_id: String,
     audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
+    allow_power_actions: bool,
 ) -> lumina_core::error::Result<()> {
     let control_stream = connection.accept_control_stream().await?;
     info!(
@@ -30,6 +31,10 @@ pub async fn stream_moq_control_only(
         on_disconnect,
         session_id,
         audio_rx,
+        // MOQ control-only sessions don't enforce an idle timeout; the shared
+        // clock is still required by run_control_loop and stays unused here.
+        Arc::new(AtomicU64::new(0)),
+        allow_power_actions,
     )
     .await
 }

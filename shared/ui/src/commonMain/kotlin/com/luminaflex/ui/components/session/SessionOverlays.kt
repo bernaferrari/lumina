@@ -14,6 +14,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -37,6 +38,7 @@ import com.luminaflex.ui.screens.sessionStatusLabel
 import com.luminaflex.ui.res.*
 import com.luminaflex.ui.viewmodel.SessionUiState
 import com.luminaflex.ui.viewmodel.SessionViewModel
+import com.luminaflex.ui.viewmodel.PendingPermissionRequest
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
@@ -272,5 +274,109 @@ internal fun SessionTopOverlay(
         if (config.features.developerMode) {
             SessionDevMetrics(state)
         }
+    }
+}
+
+/** Friendly label for a permission action key (mirrors Rust action strings). */
+internal fun permissionActionLabel(action: String): String = when (action) {
+    com.luminaflex.domain.security.PermissionActions.INPUT -> "Input control"
+    com.luminaflex.domain.security.PermissionActions.FILE_TRANSFER -> "File transfer"
+    com.luminaflex.domain.security.PermissionActions.CLIPBOARD -> "Clipboard sync"
+    com.luminaflex.domain.security.PermissionActions.TUNNEL -> "Tunneling"
+    com.luminaflex.domain.security.PermissionActions.CHAT -> "Chat"
+    else -> action
+}
+
+/**
+ * Host-side dialog for an interactive permission request from a viewer. Offers
+ * Allow once / Always / Deny, mirroring the `MSG_PERMISSION_RESPONSE` scope.
+ */
+@Composable
+internal fun SessionPermissionDialog(
+    pending: PendingPermissionRequest?,
+    onAllowOnce: () -> Unit,
+    onAllowAlways: () -> Unit,
+    onDeny: () -> Unit,
+) {
+    val request = pending ?: return
+    AlertDialog(
+        onDismissRequest = onDeny,
+        title = { Text("Permission request") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Viewer requests: ${permissionActionLabel(request.action)}")
+                if (request.reason.isNotBlank()) {
+                    Text(
+                        text = "Reason: ${request.reason}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onAllowAlways) { Text("Always") }
+                Button(onClick = onAllowOnce) { Text("Allow once") }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDeny) { Text("Deny") }
+        },
+    )
+}
+
+/**
+ * Viewer-side banner shown while waiting in the relay connection queue for a
+ * busy device. Displays the 1-based queue position.
+ */
+@Composable
+internal fun SessionQueueIndicator(
+    position: Int?,
+    modifier: Modifier = Modifier,
+) {
+    val pos = position ?: return
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Text(
+            "Queued — position $pos",
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+}
+
+/**
+ * Editor for the notes/tags attached to a session-history entry. Used in the
+ * session-history detail view to annotate a session after it ends — the relay
+ * persists both via `PUT /v1/sessions/{id}/notes`.
+ */
+@Composable
+internal fun SessionHistoryNotesEditor(
+    notes: String,
+    tags: List<String>,
+    onNotesChange: (String) -> Unit,
+    onTagsChange: (List<String>) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedTextField(
+            value = notes,
+            onValueChange = onNotesChange,
+            label = { Text("Notes") },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = tags.joinToString(", "),
+            onValueChange = { raw ->
+                onTagsChange(raw.split(",").map { it.trim() }.filter { it.isNotEmpty() })
+            },
+            label = { Text("Tags (comma separated)") },
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
