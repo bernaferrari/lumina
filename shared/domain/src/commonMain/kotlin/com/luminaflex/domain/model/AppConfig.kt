@@ -165,6 +165,12 @@ data class SecuritySettings(
     val trustedCertFingerprints: Map<String, String> = emptyMap(),
     val auditLogging: Boolean = false,
     val onDisconnectAction: HostPowerAction = HostPowerAction.LOCK,
+    /** CIDR allowlist enforced at the QUIC accept boundary (e.g. "192.168.1.0/24"). Empty = allow all. */
+    val allowCidrList: List<String> = emptyList(),
+    /** Hard cap on a single session's duration in minutes; 0 = unlimited. */
+    val maxSessionMinutes: Int = 0,
+    /** Auto-disconnect after this many idle minutes; 0 = unlimited. */
+    val idleTimeoutMinutes: Int = 0,
 )
 
 @Serializable

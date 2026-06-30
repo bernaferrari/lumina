@@ -105,6 +105,12 @@ data class HomeSettingsState(
     val codecPreference: CodecPreference = CodecPreference.AUTO,
     val resolutionCap: ResolutionCap = ResolutionCap.NATIVE,
     val frameRateCap: FrameRateCap = FrameRateCap.FPS_60,
+    /** Comma-separated CIDR ranges for the IP-allowlist text field (e.g. "192.168.1.0/24, 10.0.0.0/8"). */
+    val allowCidrList: String = "",
+    /** Hard cap on a single session's duration in minutes; 0 = unlimited. */
+    val maxSessionMinutes: Int = 0,
+    /** Auto-disconnect after this many idle minutes; 0 = unlimited. */
+    val idleTimeoutMinutes: Int = 0,
     /** First-run wizard dismissed; suppresses the onboarding overlay. */
     val onboardingCompleted: Boolean = false,
 )
@@ -461,6 +467,35 @@ class HomeViewModel(
     }
 
     suspend fun createHostSupportCode(): String? = homeConnect.createHostSupportCode()
+
+    /**
+     * Rotates this device's relay password via `?rotate_password=true`, persists
+     * the new credential, and surfaces it once. Returns the new plaintext
+     * password, or null on failure (an error side effect is posted in that case).
+     */
+    suspend fun rotateHostPassword(): String? {
+        val config = configRepository.getConfig()
+        val relayUrl = config.connectivity.relayUrl?.takeIf { it.isNotBlank() }
+        val deviceId = config.connectivity.relayDeviceId?.takeIf { it.isNotBlank() }
+        val password = config.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }
+        if (relayUrl == null || deviceId == null || password == null) {
+            intent { postSideEffect(HomeSideEffect.ShowMessage("Register this device with a relay first.")) }
+            return null
+        }
+        return try {
+            val newPassword = relayDeviceRegistry.rotatePassword(relayUrl, deviceId, password)
+            configRepository.updateConfig { current ->
+                current.copy(
+                    connectivity = current.connectivity.copy(relayDevicePassword = newPassword),
+                )
+            }
+            intent { reduce { state.copy(relayDevicePassword = newPassword) } }
+            newPassword
+        } catch (e: Exception) {
+            intent { postSideEffect(HomeSideEffect.ShowMessage(e.message ?: "Couldn't rotate password.")) }
+            null
+        }
+    }
 
     /** Opens the share-invitation dialog and generates a fresh deep link from this device's relay registration. */
     fun openInvitationDialog() = intent {
@@ -1004,6 +1039,22 @@ class HomeViewModel(
         reduce { state.copy(settings = state.settings.copy(frameRateCap = cap)) }
     }
 
+    fun setAllowCidrList(value: String) = intent {
+        val ranges = value.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        updateConfig { it.copy(security = it.security.copy(allowCidrList = ranges)) }
+        reduce { state.copy(settings = state.settings.copy(allowCidrList = value)) }
+    }
+
+    fun setMaxSessionMinutes(minutes: Int) = intent {
+        updateConfig { it.copy(security = it.security.copy(maxSessionMinutes = minutes)) }
+        reduce { state.copy(settings = state.settings.copy(maxSessionMinutes = minutes)) }
+    }
+
+    fun setIdleTimeoutMinutes(minutes: Int) = intent {
+        updateConfig { it.copy(security = it.security.copy(idleTimeoutMinutes = minutes)) }
+        reduce { state.copy(settings = state.settings.copy(idleTimeoutMinutes = minutes)) }
+    }
+
     fun setHighQualityColor(enabled: Boolean) = intent {
         interactionLogger.state("sheet.settings", "high_quality_color", mapOf("enabled" to enabled.toString()))
         val config = configRepository.getConfig()
@@ -1218,6 +1269,9 @@ private fun LuminaConfig.toHomeSettings(): HomeSettingsState {
         codecPreference = streaming.codecPreference,
         resolutionCap = streaming.resolutionCap,
         frameRateCap = streaming.frameRateCap,
+        allowCidrList = security.allowCidrList.joinToString(", "),
+        maxSessionMinutes = security.maxSessionMinutes,
+        idleTimeoutMinutes = security.idleTimeoutMinutes,
         onboardingCompleted = app.onboardingCompleted,
     )
 }

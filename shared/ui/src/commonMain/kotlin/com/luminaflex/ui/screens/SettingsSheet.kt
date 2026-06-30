@@ -111,6 +111,9 @@ fun SettingsSheet(
     onCodecPreferenceChanged: (CodecPreference) -> Unit = {},
     onResolutionCapChanged: (ResolutionCap) -> Unit = {},
     onFrameRateCapChanged: (FrameRateCap) -> Unit = {},
+    onAllowCidrListChanged: (String) -> Unit = {},
+    onMaxSessionMinutesChanged: (Int) -> Unit = {},
+    onIdleTimeoutMinutesChanged: (Int) -> Unit = {},
 ) {
 
     TrackInteractionSurface(surface = "sheet.settings")
@@ -158,6 +161,9 @@ fun SettingsSheet(
                     onCodecPreferenceChanged = onCodecPreferenceChanged,
                     onResolutionCapChanged = onResolutionCapChanged,
                     onFrameRateCapChanged = onFrameRateCapChanged,
+                    onAllowCidrListChanged = onAllowCidrListChanged,
+                    onMaxSessionMinutesChanged = onMaxSessionMinutesChanged,
+                    onIdleTimeoutMinutesChanged = onIdleTimeoutMinutesChanged,
                     modifier = Modifier
                         .widthIn(max = 480.dp)
                         .heightIn(max = 560.dp),
@@ -215,6 +221,9 @@ fun SettingsSheet(
                 onCodecPreferenceChanged = onCodecPreferenceChanged,
                 onResolutionCapChanged = onResolutionCapChanged,
                 onFrameRateCapChanged = onFrameRateCapChanged,
+                onAllowCidrListChanged = onAllowCidrListChanged,
+                onMaxSessionMinutesChanged = onMaxSessionMinutesChanged,
+                onIdleTimeoutMinutesChanged = onIdleTimeoutMinutesChanged,
             )
         }
     }
@@ -259,6 +268,9 @@ private fun SettingsBody(
     onCodecPreferenceChanged: (CodecPreference) -> Unit = {},
     onResolutionCapChanged: (ResolutionCap) -> Unit = {},
     onFrameRateCapChanged: (FrameRateCap) -> Unit = {},
+    onAllowCidrListChanged: (String) -> Unit = {},
+    onMaxSessionMinutesChanged: (Int) -> Unit = {},
+    onIdleTimeoutMinutesChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -388,6 +400,37 @@ private fun SettingsBody(
             selected = settings.frameRateCap,
             options = FrameRateCap.entries.map { it to it.label },
             onSelected = onFrameRateCapChanged,
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "Security",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        SettingsTextField(
+            value = settings.allowCidrList,
+            label = "Allowed IP ranges (CIDR)",
+            placeholder = "192.168.1.0/24, 10.0.0.0/8",
+            onValueChange = onAllowCidrListChanged,
+        )
+        Text(
+            text = "Leave empty to allow all connections",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.outline,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
+        SettingsDropdown(
+            label = "Maximum session duration",
+            selected = settings.maxSessionMinutes,
+            options = sessionDurationOptions(),
+            onSelected = onMaxSessionMinutesChanged,
+        )
+        SettingsDropdown(
+            label = "Auto-disconnect when idle",
+            selected = settings.idleTimeoutMinutes,
+            options = idleTimeoutOptions(),
+            onSelected = onIdleTimeoutMinutesChanged,
         )
 
         Spacer(modifier = Modifier.height(12.dp))
@@ -830,6 +873,23 @@ private fun codecPreferenceOptions(): List<Pair<CodecPreference, String>> = list
     CodecPreference.H264 to "H264",
     CodecPreference.AV1 to "AV1",
     CodecPreference.VP9 to "VP9",
+)
+
+private fun sessionDurationOptions(): List<Pair<Int, String>> = listOf(
+    0 to "Unlimited",
+    30 to "30 min",
+    60 to "1 hour",
+    120 to "2 hours",
+    240 to "4 hours",
+    480 to "8 hours",
+)
+
+private fun idleTimeoutOptions(): List<Pair<Int, String>> = listOf(
+    0 to "Unlimited",
+    5 to "5 min",
+    10 to "10 min",
+    15 to "15 min",
+    30 to "30 min",
 )
 
 @Composable
