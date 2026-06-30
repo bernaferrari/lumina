@@ -3,7 +3,7 @@
 use base64::Engine;
 use rand::RngExt;
 
-pub(crate) fn hash_password(plain: &str) -> String {
+pub fn hash_password(plain: &str) -> String {
     let salt: [u8; 16] = rand::rng().random();
     let params = scrypt::Params::new(14, 8, 1, 32)
         .unwrap_or_else(|_| scrypt::Params::recommended());
@@ -17,7 +17,7 @@ pub(crate) fn hash_password(plain: &str) -> String {
     format!("scrypt${salt_b64}${digest_b64}")
 }
 
-pub(crate) fn verify_password(plain: &str, stored: &str) -> bool {
+pub fn verify_password(plain: &str, stored: &str) -> bool {
     if let Some(rest) = stored.strip_prefix("scrypt$") {
         let mut parts = rest.splitn(2, '$');
         let (Some(salt_b64), Some(digest_b64)) = (parts.next(), parts.next()) else {
@@ -47,7 +47,7 @@ pub(crate) fn verify_password(plain: &str, stored: &str) -> bool {
 /// Generate a fresh 9-digit device id that does not already exist. Uniqueness
 /// is decided by the caller-supplied `exists` predicate, typically backed by
 /// the registry store so ids are unique across persistence, not just in memory.
-pub(crate) fn generate_device_id(exists: impl Fn(&str) -> bool) -> String {
+pub fn generate_device_id(exists: impl Fn(&str) -> bool) -> String {
     let mut rng = rand::rng();
     loop {
         let id: String = (0..9)
@@ -59,7 +59,7 @@ pub(crate) fn generate_device_id(exists: impl Fn(&str) -> bool) -> String {
     }
 }
 
-pub(crate) fn generate_password() -> String {
+pub fn generate_password() -> String {
     const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     let mut rng = rand::rng();
     (0..12)
@@ -67,7 +67,7 @@ pub(crate) fn generate_password() -> String {
         .collect()
 }
 
-pub(crate) fn generate_support_code(exists: impl Fn(&str) -> bool) -> String {
+pub fn generate_support_code(exists: impl Fn(&str) -> bool) -> String {
     let mut rng = rand::rng();
     loop {
         let code: String = (0..6)
@@ -96,7 +96,7 @@ const TOTP_DIGITS: u32 = 6;
 const TOTP_SECRET_BYTES: usize = 20;
 
 /// Encode bytes as unpadded RFC 4648 base32.
-pub(crate) fn base32_encode(input: &[u8]) -> String {
+pub fn base32_encode(input: &[u8]) -> String {
     let mut out = String::with_capacity(input.len() * 8 / 5 + 1);
     let mut buffer: u64 = 0;
     let mut bits: u32 = 0;
@@ -116,7 +116,7 @@ pub(crate) fn base32_encode(input: &[u8]) -> String {
 
 /// Decode an RFC 4648 base32 string (padded or unpadded, case-insensitive).
 /// Returns `None` on any character outside the alphabet.
-pub(crate) fn base32_decode(input: &str) -> Option<Vec<u8>> {
+pub fn base32_decode(input: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(input.len() * 5 / 8 + 1);
     let mut buffer: u64 = 0;
     let mut bits: u32 = 0;
@@ -165,10 +165,11 @@ fn totp_raw(secret_base32: &str, counter: u64) -> Option<u32> {
 }
 
 /// Compute the 6-digit TOTP string for `secret` at `time_sec` (epoch seconds).
-/// Test-only: the relay verifies codes, it never generates them for users
-/// (that is the authenticator app's job).
-#[cfg(test)]
-pub(crate) fn totp_code(secret_base32: &str, time_sec: u64) -> Option<String> {
+/// The relay only *verifies* codes (it never generates them for users — that is
+/// the authenticator app's job). This helper exists for tests and is not gated
+/// to `cfg(test)` because the integration tests in `tests/` build the lib
+/// without it.
+pub fn totp_code(secret_base32: &str, time_sec: u64) -> Option<String> {
     let value = totp_raw(secret_base32, time_sec / TOTP_STEP_SEC)?;
     Some(format!("{value:0width$}", width = TOTP_DIGITS as usize))
 }
@@ -176,7 +177,7 @@ pub(crate) fn totp_code(secret_base32: &str, time_sec: u64) -> Option<String> {
 /// Verify a user-supplied 6-digit code against the stored base32 secret.
 /// Accepts ±1 step (±30s) of clock skew. Digit comparison is constant-time so a
 /// wrong code leaks nothing about how close it was.
-pub(crate) fn verify_totp(secret_base32: &str, code: &str, time_sec: u64) -> bool {
+pub fn verify_totp(secret_base32: &str, code: &str, time_sec: u64) -> bool {
     use crate::util::constant_time_eq;
     let counter = time_sec / TOTP_STEP_SEC;
     let supplied = code.trim();
@@ -194,7 +195,7 @@ pub(crate) fn verify_totp(secret_base32: &str, code: &str, time_sec: u64) -> boo
 }
 
 /// Generate a fresh TOTP shared secret: 20 random bytes, base32-encoded.
-pub(crate) fn generate_totp_secret() -> String {
+pub fn generate_totp_secret() -> String {
     let mut rng = rand::rng();
     let mut bytes = [0u8; TOTP_SECRET_BYTES];
     for slot in &mut bytes {
@@ -222,7 +223,7 @@ fn percent_encode(input: &str) -> String {
 
 /// Build a QR-compatible `otpauth://totp/...` provisioning URL (the format Google
 /// Authenticator, 1Password, Aegis, etc. scan from a QR code).
-pub(crate) fn totp_provisioning_url(secret_base32: &str, issuer: &str, account: &str) -> String {
+pub fn totp_provisioning_url(secret_base32: &str, issuer: &str, account: &str) -> String {
     // Label is "Issuer:account" per the otpauth Key URI spec.
     let label = format!("{issuer}:{account}");
     format!(

@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use clap::{Parser, ValueEnum};
 use lumina_capture::pipeline::{CaptureConfig, CapturePipeline};
 use lumina_core::capabilities::VideoCodec;
-use lumina_capture::{CameraBackend, CameraConfig, black_frame, downscale_for_encode, CapturedFrame};
+use lumina_capture::{CameraBackend, CameraConfig, DirtyRect, FrameDiffer, black_frame, downscale_for_encode, CapturedFrame};
 use lumina_crypto::{Encryptor, LABEL_VIDEO_S2C, encrypt_video_payload, password_video_key};
 use lumina_core::file_transfer::set_incoming_directory;
 use lumina_core::protocol::VideoPacket;
@@ -34,9 +34,10 @@ use lumina_encode::{compute_motion_diff, MotionMetrics};
 use lumina_encode::video::{EncodedVideoFrame, VideoEncoderBackend, VideoEncoderConfig};
 use stream_runtime::StreamRuntimeConfig;
 use lumina_transport::quic::{QuicConfig, QuicServer};
+use parking_lot::Mutex;
 use lumina_transport::relay::{RelayConfig, RelayConnector};
 use lumina_transport::tls;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use tracing_subscriber::EnvFilter;
 
 /// Skip encode when fewer than this percent of pixels changed (static IDE/desktop UIs).
@@ -489,6 +490,14 @@ fn run_capture_encode_loop(
     let mut previous: Option<CapturedFrame> = None;
     let mut force_keyframe = true;
     let mut next_frame = Instant::now();
+    // Tile-based frame differ: detects a static desktop (zero dirty regions)
+    // so we can skip encoding entirely, and reports the changed regions for
+    // future tile-level encoder optimization.
+    let mut differ = FrameDiffer::new();
+    // Reusable encode-output buffer: cleared (not reallocated) each frame. The
+    // capture loop is single-threaded, but a `parking_lot::Mutex` keeps the
+    // pool borrow discipline explicit and costs only ~ns uncontended.
+    let packet_pool = Mutex::new(Vec::<EncodedVideoFrame>::new());
 
     loop {
         let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
@@ -517,6 +526,7 @@ fn run_capture_encode_loop(
                 speed_preset,
             );
             previous = None;
+            differ.reset();
             force_keyframe = true;
             info!(
                 "stream config updated — display={active_display} {active_max_width}x{active_max_height} {}kbps {}fps {:?}",
@@ -542,6 +552,40 @@ fn run_capture_encode_loop(
             frame = black_frame(&frame);
         }
 
+        // --- Tile-based frame differencing (static-desktop skip) -------------
+        // The FrameDiffer hashes the frame into 32×32 tiles and reports only
+        // the tiles that changed since the last capture. A fully static desktop
+        // yields zero dirty regions → we skip the encode entirely (no YUV
+        // conversion, no encoder work, no packet allocation). On a differ error
+        // we fall back to "everything dirty" so the frame is still encoded.
+        let dirty = differ.diff(&frame).unwrap_or_else(|_| {
+            vec![DirtyRect {
+                x: 0,
+                y: 0,
+                width: frame.width,
+                height: frame.height,
+            }]
+        });
+        if dirty.is_empty() {
+            debug!("Skipping encode: frame identical (0 dirty regions)");
+            next_frame += frame_interval;
+            thread::sleep(next_frame.saturating_duration_since(Instant::now()));
+            continue;
+        }
+        let full_frame = dirty.len() == 1
+            && dirty[0].x == 0
+            && dirty[0].y == 0
+            && dirty[0].width == frame.width
+            && dirty[0].height == frame.height;
+        if !full_frame {
+            debug!(
+                "Encoding {} dirty region(s) of {}×{} (partial update)",
+                dirty.len(),
+                frame.width,
+                frame.height
+            );
+        }
+
         let motion = previous
             .as_ref()
             .map(|prev| MotionMetrics::from_diff(&compute_motion_diff(prev, &frame)))
@@ -551,22 +595,38 @@ fn run_capture_encode_loop(
             thread::sleep(next_frame.saturating_duration_since(Instant::now()));
             continue;
         }
-        let Ok(mut encoded_packets) = encoder.encode(&frame, force_keyframe, &motion) else {
+
+        // --- Encode into a pooled output buffer ------------------------------
+        // The buffer is borrowed from `packet_pool`, filled, drained onto the
+        // broadcast channel, then returned — its capacity is reused across
+        // frames instead of allocating a fresh Vec every time.
+        let mut packet_buf = std::mem::take(&mut *packet_pool.lock());
+        if encoder
+            .encode_into(&frame, force_keyframe, &motion, &dirty, &mut packet_buf)
+            .is_err()
+        {
+            packet_buf.clear();
+            *packet_pool.lock() = packet_buf;
+            next_frame += frame_interval;
+            thread::sleep(next_frame.saturating_duration_since(Instant::now()));
             continue;
-        };
+        }
         if let Ok(extra) = encoder.drain_packets() {
-            encoded_packets.extend(extra);
+            packet_buf.extend(extra);
         }
         force_keyframe = false;
         let frame_timestamp_us = frame.timestamp_us;
         previous = Some(frame);
 
-        for mut encoded in encoded_packets {
+        for encoded in &mut packet_buf {
             encoded.timestamp_us = frame_timestamp_us;
+        }
+        for encoded in packet_buf.drain(..) {
             if packet_tx.send(encoded).is_err() {
                 return;
             }
         }
+        *packet_pool.lock() = packet_buf;
 
         next_frame += frame_interval;
         thread::sleep(next_frame.saturating_duration_since(Instant::now()));

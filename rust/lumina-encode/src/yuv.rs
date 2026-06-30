@@ -18,7 +18,7 @@ impl ColorMatrix {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Nv12Frame {
     pub y_plane: Vec<u8>,
     pub uv_plane: Vec<u8>,
@@ -28,7 +28,7 @@ pub struct Nv12Frame {
     pub height: u32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Yuv420Frame {
     pub y_plane: Vec<u8>,
     pub u_plane: Vec<u8>,
@@ -51,17 +51,45 @@ pub fn rgba_to_nv12_with_matrix(
     frame: &CapturedFrame,
     matrix: ColorMatrix,
 ) -> Result<Nv12Frame> {
+    let mut out = Nv12Frame::default();
+    rgba_to_nv12_with_matrix_into(frame, matrix, &mut out)?;
+    Ok(out)
+}
+
+/// Reusable-buffer variant of [`rgba_to_nv12_with_matrix`]: writes the NV12
+/// planes into `out`, resizing (not reallocating) its buffers once warm.
+///
+/// Hardware-captured NV12 is a direct copy; the RGBA path goes through a
+/// transient YUV420 scratch (callers chasing zero-alloc on that path should
+/// hold their own scratch and call [`rgba_to_yuv420_into`] +
+/// [`yuv420_to_nv12_into`] directly).
+pub fn rgba_to_nv12_with_matrix_into(
+    frame: &CapturedFrame,
+    matrix: ColorMatrix,
+    out: &mut Nv12Frame,
+) -> Result<()> {
     if matches!(frame.format, PixelFormat::Nv12) {
-        return captured_nv12_to_frame(frame);
+        return captured_nv12_to_frame_into(frame, out);
     }
-    let yuv = rgba_to_yuv420_with_matrix(frame, matrix)?;
-    Ok(yuv420_to_nv12(&yuv))
+    let mut yuv = Yuv420Frame::default();
+    rgba_to_yuv420_into(frame, matrix, &mut yuv)?;
+    yuv420_to_nv12_into(&yuv, out);
+    Ok(())
 }
 
 pub fn pack_nv12(nv12: &Nv12Frame) -> Vec<u8> {
+    let mut buf = Vec::new();
+    pack_nv12_into(nv12, &mut buf);
+    buf
+}
+
+/// Append the contiguous NV12 byte stream (luma rows then interleaved chroma
+/// rows) into `buf`, reusing its allocation across frames. Clears `buf` first.
+pub fn pack_nv12_into(nv12: &Nv12Frame, buf: &mut Vec<u8>) {
     let y_rows = usize::try_from(nv12.height).unwrap_or(0);
     let uv_rows = y_rows / 2;
-    let mut buf = Vec::with_capacity(nv12.y_stride * y_rows + nv12.uv_stride * uv_rows);
+    buf.clear();
+    buf.reserve(nv12.y_stride * y_rows + nv12.uv_stride * uv_rows);
     for row in 0..y_rows {
         let start = row * nv12.y_stride;
         buf.extend_from_slice(&nv12.y_plane[start..start + nv12.y_stride]);
@@ -70,16 +98,32 @@ pub fn pack_nv12(nv12: &Nv12Frame) -> Vec<u8> {
         let start = row * nv12.uv_stride;
         buf.extend_from_slice(&nv12.uv_plane[start..start + nv12.uv_stride]);
     }
-    buf
 }
 
 pub fn rgba_to_yuv420_with_matrix(
     frame: &CapturedFrame,
     matrix: ColorMatrix,
 ) -> Result<Yuv420Frame> {
+    let mut out = Yuv420Frame::default();
+    rgba_to_yuv420_into(frame, matrix, &mut out)?;
+    Ok(out)
+}
+
+/// RGBA/BGRA (or hardware NV12) → YUV 4:2:0 writing into the pre-allocated
+/// planes of `out`.
+///
+/// `out`'s three `Vec`s are [`resize`]d in place, so once warmed to the capture
+/// resolution this path performs **zero heap allocation** per frame — the
+/// fresh-`Vec` [`rgba_to_yuv420_with_matrix`] delegates here and is kept only
+/// as a convenience for one-off callers.
+pub fn rgba_to_yuv420_into(
+    frame: &CapturedFrame,
+    matrix: ColorMatrix,
+    out: &mut Yuv420Frame,
+) -> Result<()> {
     // Fast path for hardware-captured NV12 (no CPU color conversion needed).
     if matches!(frame.format, PixelFormat::Nv12) {
-        return nv12_to_yuv420(frame);
+        return nv12_to_yuv420_into(frame, out);
     }
 
     let width = usize::try_from(frame.width)
@@ -97,14 +141,26 @@ pub fn rgba_to_yuv420_with_matrix(
         .checked_mul(uv_height)
         .ok_or_else(|| LuminaError::Codec("uv plane overflow".into()))?;
 
-    let mut y_plane = vec![0u8; y_len];
-    let mut u_plane = vec![0u8; uv_len];
-    let mut v_plane = vec![0u8; uv_len];
+    // Resize in place — reuses existing capacity, allocates only on growth
+    // (e.g. resolution change) and never on the steady-state hot path.
+    out.y_plane.resize(y_len, 0);
+    out.u_plane.resize(uv_len, 0);
+    out.v_plane.resize(uv_len, 0);
+    out.y_stride = width;
+    out.uv_stride = uv_width;
+    out.width = frame.width;
+    out.height = frame.height;
 
     let is_bgra = matches!(frame.format, PixelFormat::Bgra);
     let data = frame.data.as_slice();
     // Bytes of packed RGBA/BGRA per pixel row (no padding).
     let row_bytes = width.checked_mul(4).unwrap_or(0);
+
+    // Split the three planes into local mut borrows so the borrow checker can
+    // see they are disjoint fields (the chroma loop zips U and V in parallel).
+    let y_plane = &mut out.y_plane;
+    let u_plane = &mut out.u_plane;
+    let v_plane = &mut out.v_plane;
 
     // --- Luma --------------------------------------------------------------
     // One bounds check per row, then a tight 4-byte/pixel scan. The old code
@@ -156,15 +212,7 @@ pub fn rgba_to_yuv420_with_matrix(
             }
         });
 
-    Ok(Yuv420Frame {
-        y_plane,
-        u_plane,
-        v_plane,
-        y_stride: width,
-        uv_stride: uv_width,
-        width: frame.width,
-        height: frame.height,
-    })
+    Ok(())
 }
 
 #[inline]
@@ -209,7 +257,13 @@ fn matrix_coefficients(matrix: ColorMatrix) -> (u32, u32, u32) {
     }
 }
 
-fn captured_nv12_to_frame(frame: &CapturedFrame) -> Result<Nv12Frame> {
+/// Split a hardware NV12 capture into its luma/interleaved-chroma planes,
+/// writing into the reusable buffers of `out` (no `.to_vec()`). Used by the
+/// NV12 fast path of [`rgba_to_nv12_with_matrix_into`].
+fn captured_nv12_to_frame_into(
+    frame: &CapturedFrame,
+    out: &mut Nv12Frame,
+) -> Result<()> {
     let width = frame.width;
     let height = frame.height;
     let y_stride = usize::try_from(frame.stride).unwrap_or(width as usize);
@@ -226,44 +280,51 @@ fn captured_nv12_to_frame(frame: &CapturedFrame) -> Result<Nv12Frame> {
         return Err(LuminaError::Codec("NV12 chroma plane truncated".into()));
     }
 
-    Ok(Nv12Frame {
-        y_plane: frame.data[..y_size].to_vec(),
-        uv_plane: frame.data[y_size..y_size + uv_size].to_vec(),
-        y_stride,
-        uv_stride,
-        width,
-        height,
-    })
+    out.y_plane.resize(y_size, 0);
+    out.y_plane[..y_size].copy_from_slice(&frame.data[..y_size]);
+    out.uv_plane.resize(uv_size, 0);
+    out.uv_plane[..uv_size].copy_from_slice(&frame.data[y_size..y_size + uv_size]);
+    out.y_stride = y_stride;
+    out.uv_stride = uv_stride;
+    out.width = width;
+    out.height = height;
+    Ok(())
 }
 
-fn yuv420_to_nv12(yuv: &Yuv420Frame) -> Nv12Frame {
+/// Interleave YUV 4:2:0 planes into a packed NV12 frame, writing into the
+/// reusable buffers of `out`. The expensive luma plane is copied via a single
+/// `resize` + `copy_from_slice` (reusing capacity) instead of `.clone()`.
+fn yuv420_to_nv12_into(yuv: &Yuv420Frame, out: &mut Nv12Frame) {
     let width = usize::try_from(yuv.width).unwrap_or(0);
     let height = usize::try_from(yuv.height).unwrap_or(0);
     let y_stride = yuv.y_stride;
     let uv_stride = y_stride;
     let uv_rows = height / 2;
-    let mut uv_plane = vec![128u8; uv_stride * uv_rows];
+
+    out.y_plane.resize(yuv.y_plane.len(), 0);
+    out.y_plane.copy_from_slice(&yuv.y_plane);
+    out.uv_plane.resize(uv_stride * uv_rows, 128);
 
     for row in 0..uv_rows {
         for col in 0..width / 2 {
             let uv_idx = row * uv_stride + col * 2;
             let src_idx = row * yuv.uv_stride + col;
-            uv_plane[uv_idx] = yuv.u_plane[src_idx];
-            uv_plane[uv_idx + 1] = yuv.v_plane[src_idx];
+            out.uv_plane[uv_idx] = yuv.u_plane[src_idx];
+            out.uv_plane[uv_idx + 1] = yuv.v_plane[src_idx];
         }
     }
 
-    Nv12Frame {
-        y_plane: yuv.y_plane.clone(),
-        uv_plane,
-        y_stride,
-        uv_stride,
-        width: yuv.width,
-        height: yuv.height,
-    }
+    out.y_stride = y_stride;
+    out.uv_stride = uv_stride;
+    out.width = yuv.width;
+    out.height = yuv.height;
 }
 
-fn nv12_to_yuv420(frame: &CapturedFrame) -> Result<Yuv420Frame> {
+/// Deplane a hardware NV12 capture into YUV 4:2:0 planes, writing into the
+/// reusable buffers of `out` (no fresh `Vec`s). This is the NV12 fast path of
+/// [`rgba_to_yuv420_into`] and runs on the rav1e hot path when the capture
+/// backend delivers NV12 directly.
+fn nv12_to_yuv420_into(frame: &CapturedFrame, out: &mut Yuv420Frame) -> Result<()> {
     let width = frame.width;
     let height = frame.height;
     let y_stride = usize::try_from(frame.stride).unwrap_or(width as usize);
@@ -282,37 +343,32 @@ fn nv12_to_yuv420(frame: &CapturedFrame) -> Result<Yuv420Frame> {
         return Err(LuminaError::Codec("NV12 chroma plane truncated".into()));
     }
 
-    let mut y_plane = vec![0u8; y_size];
+    out.y_plane.resize(y_size, 0);
     for row in 0..y_rows {
-        let src = row * y_stride;
-        let dst = row * y_stride;
-        y_plane[dst..dst + y_stride]
-            .copy_from_slice(&frame.data[src..src + y_stride]);
+        let line = row * y_stride;
+        out.y_plane[line..line + y_stride]
+            .copy_from_slice(&frame.data[line..line + y_stride]);
     }
 
     let uv_len = usize::try_from(u64::from(uv_width) * u64::from(uv_height))
         .map_err(|_| LuminaError::Codec("uv plane overflow".into()))?;
-    let mut u_plane = vec![128u8; uv_len];
-    let mut v_plane = vec![128u8; uv_len];
+    out.u_plane.resize(uv_len, 128);
+    out.v_plane.resize(uv_len, 128);
 
     for row in 0..uv_rows {
         for col in 0..uv_width as usize {
             let uv_idx = uv_offset + row * uv_stride + col * 2;
             let out_idx = row * uv_width as usize + col;
-            u_plane[out_idx] = frame.data.get(uv_idx).copied().unwrap_or(128);
-            v_plane[out_idx] = frame.data.get(uv_idx + 1).copied().unwrap_or(128);
+            out.u_plane[out_idx] = frame.data.get(uv_idx).copied().unwrap_or(128);
+            out.v_plane[out_idx] = frame.data.get(uv_idx + 1).copied().unwrap_or(128);
         }
     }
 
-    Ok(Yuv420Frame {
-        y_plane,
-        u_plane,
-        v_plane,
-        y_stride,
-        uv_stride: uv_width as usize,
-        width,
-        height,
-    })
+    out.y_stride = y_stride;
+    out.uv_stride = uv_width as usize;
+    out.width = width;
+    out.height = height;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -404,6 +460,70 @@ mod tests {
         assert_eq!(yuv.u_plane.len(), 3 * 2); // uv_width=3, uv_height=2
         // Luma of the last pixel.
         assert_eq!(yuv.y_plane[5 * 3 - 1], rgb_to_y(palette[1].0, palette[1].1, palette[1].2, ColorMatrix::Bt709));
+    }
+
+    /// The reusable-buffer `_into` variant must produce byte-identical YUV to
+    /// the allocating path, and must not grow its buffers on a repeat call —
+    /// that capacity reuse is the whole point of the hot-path scratch.
+    #[test]
+    fn rgba_to_yuv420_into_matches_and_reuses_buffer() {
+        let palette = [(10, 20, 30), (200, 100, 50), (60, 160, 220), (128, 128, 128)];
+        let frame = paint_frame(8, 4, &palette, false);
+        let reference = rgba_to_yuv420_with_matrix(&frame, ColorMatrix::Bt709).unwrap();
+
+        let mut scratch = Yuv420Frame::default();
+        rgba_to_yuv420_into(&frame, ColorMatrix::Bt709, &mut scratch).unwrap();
+        assert_eq!(scratch.y_plane, reference.y_plane);
+        assert_eq!(scratch.u_plane, reference.u_plane);
+        assert_eq!(scratch.v_plane, reference.v_plane);
+        assert_eq!((scratch.y_stride, scratch.uv_stride), (reference.y_stride, reference.uv_stride));
+
+        // Second call: capacity retained (no growth) and content stable.
+        let (cap_y, cap_u, cap_v) = (
+            scratch.y_plane.capacity(),
+            scratch.u_plane.capacity(),
+            scratch.v_plane.capacity(),
+        );
+        rgba_to_yuv420_into(&frame, ColorMatrix::Bt709, &mut scratch).unwrap();
+        assert_eq!(scratch.y_plane.capacity(), cap_y);
+        assert_eq!(scratch.u_plane.capacity(), cap_u);
+        assert_eq!(scratch.v_plane.capacity(), cap_v);
+        assert_eq!(scratch.y_plane, reference.y_plane);
+    }
+
+    /// NV12 input must deplane into YUV420 via the `_into` hot path (this runs
+    /// on the rav1e path for hardware NV12 capture), with explicit expected
+    /// values rather than self-referential delegation.
+    #[test]
+    fn nv12_to_yuv420_into_deplanes_correctly() {
+        // 4×2 NV12: luma plane 4×2, interleaved chroma 2×1.
+        let (w, h) = (4u32, 2u32);
+        let y_stride = w as usize;
+        let y_size = y_stride * h as usize;
+        let uv_stride = y_stride;
+        let uv_size = uv_stride * (h / 2) as usize;
+        let mut data = vec![0u8; y_size + uv_size];
+        data[..y_size].copy_from_slice(&[10, 20, 30, 40, 50, 60, 70, 80]);
+        // Interleaved UV pairs: [U0,V0, U1,V1].
+        data[y_size..].copy_from_slice(&[110, 120, 130, 140]);
+
+        let frame = CapturedFrame {
+            width: w,
+            height: h,
+            stride: y_stride as u32,
+            timestamp_us: 0,
+            data,
+            format: PixelFormat::Nv12,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
+        };
+
+        let mut scratch = Yuv420Frame::default();
+        rgba_to_yuv420_into(&frame, ColorMatrix::Bt709, &mut scratch).unwrap();
+        assert_eq!(scratch.y_plane, vec![10, 20, 30, 40, 50, 60, 70, 80]);
+        assert_eq!(scratch.u_plane, vec![110, 130]);
+        assert_eq!(scratch.v_plane, vec![120, 140]);
+        assert_eq!((scratch.y_stride, scratch.uv_stride), (4, 2));
     }
 
     /// Throughput probe (not a correctness gate). Run with:

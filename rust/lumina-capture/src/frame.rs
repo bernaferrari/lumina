@@ -47,10 +47,10 @@ impl CapturedFrame {
     pub fn prefers_zero_copy_encode(&self, max_width: u32, max_height: u32) -> bool {
         #[cfg(all(feature = "sck", target_os = "macos"))]
         {
-            return self.pixel_buffer.is_some()
+            self.pixel_buffer.is_some()
                 && self.data.is_empty()
                 && self.width <= max_width
-                && self.height <= max_height;
+                && self.height <= max_height
         }
         #[cfg(not(all(feature = "sck", target_os = "macos")))]
         {
