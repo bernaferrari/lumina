@@ -12,6 +12,7 @@ sck = ["dep:screencapturekit", "dep:parking_lot"]
 sck-audio = ["dep:screencapturekit", "dep:anyhow"]
 dxgi = []
 camera = []
+xdamage = []
 [dependencies]
 lumina-core = { path = "../lumina-core" }
 serde = { workspace = true }

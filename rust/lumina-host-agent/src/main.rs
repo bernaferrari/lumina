@@ -14,15 +14,16 @@ mod moq_control;
 
 mod webrtc_control;
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use clap::{Parser, ValueEnum};
+use ipnet::IpNet;
 use lumina_capture::pipeline::{CaptureConfig, CapturePipeline};
 use lumina_core::capabilities::VideoCodec;
 use lumina_capture::{CameraBackend, CameraConfig, DirtyRect, FrameDiffer, black_frame, downscale_for_encode, CapturedFrame};
@@ -50,6 +51,45 @@ static SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
 fn next_session_id() -> String {
     format!("sess-{}", SESSION_ID.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Monotonic-ish wall-clock milliseconds since UNIX epoch. Used for session
+/// timeout bookkeeping (minute-granularity policies); falls back to 0 if the
+/// clock is before the epoch (only possible on misconfigured systems).
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Whether a viewer address is allowed to open a direct session. An empty
+/// allow-list permits any source (the default, backward-compatible behavior).
+fn ip_allowed(addr: IpAddr, allow: &[IpNet]) -> bool {
+    allow.is_empty() || allow.iter().any(|net| net.contains(&addr))
+}
+
+/// Reason string for the first satisfied timeout policy, or `None` when the
+/// session is still within both limits. Durations are expressed in milliseconds;
+/// `None` means the policy is disabled (unlimited).
+fn check_session_timeouts(
+    session_start_millis: u64,
+    last_input_millis: u64,
+    max_session_millis: Option<u64>,
+    idle_timeout_millis: Option<u64>,
+) -> Option<&'static str> {
+    let now = now_millis();
+    if let Some(max) = max_session_millis {
+        if now.saturating_sub(session_start_millis) >= max {
+            return Some("max_session_exceeded");
+        }
+    }
+    if let Some(idle) = idle_timeout_millis {
+        if now.saturating_sub(last_input_millis) >= idle {
+            return Some("idle_timeout");
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -164,6 +204,27 @@ struct Args {
     /// Omit to disable persistence (events are still emitted via tracing).
     #[arg(long)]
     audit_log: Option<PathBuf>,
+
+    /// Restrict direct (QUIC) viewer connections to these CIDR ranges.
+    /// Repeatable, e.g. `--allow-cidr 192.168.1.0/24 --allow-cidr 10.0.0.0/8`.
+    /// Empty (default) allows any source address (backward compatible).
+    #[arg(long = "allow-cidr", value_name = "CIDR")]
+    allow_cidr: Vec<String>,
+
+    /// Hard cap on a single viewer session, in minutes. 0 (default) = unlimited.
+    #[arg(long, default_value_t = 0)]
+    max_session_minutes: u64,
+
+    /// Disconnect a viewer after this many minutes with no remote input.
+    /// 0 (default) = unlimited.
+    #[arg(long, default_value_t = 0)]
+    idle_timeout_minutes: u64,
+
+    /// Allow viewers to trigger remote power actions (reboot / shutdown / lock /
+    /// logoff) over the control channel. Off by default for safety — the host
+    /// operator opts in to expose this privileged surface.
+    #[arg(long, default_value_t = false)]
+    allow_power_actions: bool,
 }
 
 #[tokio::main]
@@ -172,6 +233,33 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(EnvFilter::from_default_env().add_directive("lumina=info".parse()?))
         .init();
     let args = Args::parse();
+    // IP allow-list: parse each `--allow-cidr` into an `IpNet` up front so the
+    // accept loop never admits a connection it would reject, and bad input
+    // fails fast instead of at first connection.
+    let allowed_cidrs: Vec<IpNet> = args
+        .allow_cidr
+        .iter()
+        .map(|raw| {
+            raw.parse::<IpNet>()
+                .map_err(|error| anyhow::anyhow!("invalid --allow-cidr '{raw}': {error}"))
+        })
+        .collect::<anyhow::Result<_>>()?;
+    if allowed_cidrs.is_empty() {
+        info!("IP allow-list empty — direct viewers accepted from any address");
+    } else {
+        info!("IP allow-list active: {}", args.allow_cidr.join(", "));
+    }
+    // Session timeout policies (0 = unlimited), converted to milliseconds once.
+    let max_session_millis = (args.max_session_minutes > 0)
+        .then(|| args.max_session_minutes.saturating_mul(60_000));
+    let idle_timeout_millis = (args.idle_timeout_minutes > 0)
+        .then(|| args.idle_timeout_minutes.saturating_mul(60_000));
+    if max_session_millis.is_some() {
+        info!("max session duration: {} min", args.max_session_minutes);
+    }
+    if idle_timeout_millis.is_some() {
+        info!("idle timeout: {} min", args.idle_timeout_minutes);
+    }
     let e2ee_credential = args
         .device_password
         .clone()
@@ -286,6 +374,14 @@ async fn main() -> anyhow::Result<()> {
     loop {
         let connection = quic_server.accept().await?;
         let remote = connection.remote_address();
+        // Enforce the --allow-cidr list at the acceptance boundary. An empty
+        // list admits everyone (backward compatible); a non-empty list drops
+        // out-of-policy viewers before any stream or audit "connected" record.
+        if !ip_allowed(remote.ip(), &allowed_cidrs) {
+            warn!("rejected direct viewer from {remote}: IP not allowed");
+            audit::record_connection_rejected(&remote.to_string(), "ip_not_allowed");
+            continue;
+        }
         let session_id = next_session_id();
         let started = Instant::now();
         let session_start = chrono::Utc::now();
@@ -302,6 +398,7 @@ async fn main() -> anyhow::Result<()> {
                 on_disconnect,
                 session_id.clone(),
                 audio_tx.subscribe(),
+                args.allow_power_actions,
             )
             .await
         } else {
@@ -314,6 +411,9 @@ async fn main() -> anyhow::Result<()> {
                 on_disconnect,
                 packet_tx.subscribe(),
                 audio_tx.subscribe(),
+                max_session_millis,
+                idle_timeout_millis,
+                args.allow_power_actions,
             )
             .await
         };
@@ -342,7 +442,14 @@ async fn stream_to_client(
     on_disconnect: power_action::DisconnectPowerAction,
     mut packet_rx: tokio::sync::broadcast::Receiver<EncodedVideoFrame>,
     audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
+    max_session_millis: Option<u64>,
+    idle_timeout_millis: Option<u64>,
+    allow_power_actions: bool,
 ) -> lumina_core::error::Result<()> {
+    let session_start_millis = now_millis();
+    // Shared with the control loop: every injected input refreshes this so the
+    // idle-timeout policy measures real viewer activity, not wall-clock alone.
+    let last_input = Arc::new(AtomicU64::new(session_start_millis));
     let control_display = display_index.clone();
     let control_stream_config = stream_config.clone();
     let mut stream = connection.open_video_stream().await?;
@@ -366,14 +473,18 @@ async fn stream_to_client(
             return Err(error);
         }
     };
+    let control_session_id = session_id.clone();
+    let control_last_input = last_input.clone();
     tokio::spawn(async move {
         if let Err(error) = control::run_control_loop(
             control_stream,
             control_display,
             control_stream_config,
             on_disconnect,
-            session_id,
+            control_session_id,
             audio_rx,
+            control_last_input,
+            allow_power_actions,
         )
         .await
         {
@@ -392,16 +503,43 @@ async fn stream_to_client(
     let mut frames_sent = 0u64;
     let mut encryptor = Encryptor::new(&video_key);
 
+    // When either timeout policy is active, poll the clocks once per second
+    // alongside the video pump. Both policies are minute-granularity, so a 1s
+    // cadence trips within a second of the threshold at negligible cost and
+    // also wakes the loop if the capture pipeline ever stalls (no frames).
+    let enforce_timeouts = max_session_millis.is_some() || idle_timeout_millis.is_some();
+    let mut timeout_ticker = tokio::time::interval(Duration::from_secs(1));
+    timeout_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The first tick fires immediately; consume it so a fresh session is not
+    // evaluated against the clocks before it has streamed a single frame.
+    timeout_ticker.tick().await;
+
     loop {
-        let mut encoded = match packet_rx.recv().await {
-            Ok(frame) => frame,
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+        if enforce_timeouts {
+            if let Some(reason) = check_session_timeouts(
+                session_start_millis,
+                last_input.load(Ordering::Relaxed),
+                max_session_millis,
+                idle_timeout_millis,
+            ) {
+                warn!("disconnecting {session_id}: {reason}");
+                audit::record_session_timeout(&session_id, reason);
+                break;
+            }
+        }
+
+        let mut encoded = tokio::select! {
+            recv = packet_rx.recv() => match recv {
+                Ok(frame) => frame,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            },
+            _ = timeout_ticker.tick(), if enforce_timeouts => continue,
         };
         encoded = lumina_transport::latest::coalesce_latest_broadcast(&mut packet_rx, encoded);
 
-    let payload = encrypt_video_payload(&mut encryptor, &encoded.data)?;
-    let encrypted = true;
+        let payload = encrypt_video_payload(&mut encryptor, &encoded.data)?;
+        let encrypted = true;
         let packet = VideoPacket {
             timestamp_us: encoded.timestamp_us,
             width: encoded.width,

@@ -28,6 +28,16 @@ pub fn send_curtain(enabled: bool) -> Result<(), LuminaFfiError> {
     dispatch_control_message(ControlMessage::curtain(enabled))
 }
 
+/// Request a remote power action on the host. `action` is `"reboot"`,
+/// `"shutdown"`, `"lock"`, or `"logoff"`. The host runs the matching system
+/// command only when it was started with `--allow-power-actions`; otherwise the
+/// request is denied, audited, and a denial is sent back over chat. Unknown
+/// actions are dropped by the host.
+#[uniffi::export]
+pub fn send_power_action(action: String) -> Result<(), LuminaFfiError> {
+    dispatch_control_message(ControlMessage::power_action(&action))
+}
+
 /// Toggle reverse (natural) scroll direction on the remote host.
 ///
 /// When enabled, the host negates vertical scroll delta before injecting, so a

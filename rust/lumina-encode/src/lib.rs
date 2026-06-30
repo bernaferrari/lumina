@@ -16,6 +16,8 @@ pub mod videotoolbox;
 
 #[cfg(all(feature = "windows-mf", target_os = "windows"))]
 pub mod mf_h264;
+#[cfg(all(target_os = "linux", feature = "vaapi-encode"))]
+pub mod vaapi;
 
 #[cfg(feature = "audio")]
 pub use audio::{pcm_i16_to_le_bytes, AudioDecoder, AudioEncoder, EncodedAudioFrame};
@@ -25,3 +27,5 @@ pub use motion::{compute_motion_diff, MotionMetrics};
 pub use video::{EncodedVideoFrame, VideoEncoder, VideoEncoderBackend, VideoEncoderConfig};
 #[cfg(feature = "svt-av1-encode")]
 pub use svt_av1::SvtAv1Encoder;
+#[cfg(all(target_os = "linux", feature = "vaapi-encode"))]
+pub use vaapi::VaapiEncoder;

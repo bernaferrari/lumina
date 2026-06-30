@@ -45,6 +45,12 @@ interface ProtocolEngine {
 
     /** Chat messages received from the remote host (text, fromHost, epoch millis). */
     fun observeChat(): Flow<ChatMessage> = emptyFlow()
+    /** Permission requests received from the peer (viewer asks host to elevate a
+     * denied action, or the host pushes an elevation prompt). */
+    fun observePermissionRequests(): Flow<PermissionRequest> = emptyFlow()
+
+    /** Permission responses received from the peer (host grants/denies). */
+    fun observePermissionResponses(): Flow<PermissionResponse> = emptyFlow()
 
     suspend fun selectDisplay(index: Int): Result<Unit> = Result.success(Unit)
 
@@ -61,12 +67,24 @@ interface ProtocolEngine {
 
     suspend fun sendPasteText(text: String): Result<Unit> = sendInputEvent(InputEvent.PasteText(text))
     suspend fun sendCurtain(enabled: Boolean): Result<Unit> = Result.success(Unit)
+    suspend fun sendPowerAction(action: PowerAction): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Power actions are not available for this transport"))
     suspend fun sendStreamConfig(
         maxWidth: Int,
         maxHeight: Int,
         bitrateKbps: Int,
         maxFps: Int,
         colorSpace: String,
+    ): Result<Unit> = Result.success(Unit)
+    /** Ask the peer to grant an action the local profile currently denies. */
+    suspend fun sendPermissionRequest(action: String, reason: String): Result<Unit> =
+        Result.success(Unit)
+
+    /** Reply to a permission request: grant (once/always) or deny. */
+    suspend fun sendPermissionResponse(
+        action: String,
+        granted: Boolean,
+        scope: PermissionScope,
     ): Result<Unit> = Result.success(Unit)
     suspend fun sendClipboard(data: ClipboardPayload): Result<Unit>
     suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle>
@@ -124,6 +142,33 @@ data class ChatMessage(
     /** Wall-clock epoch milliseconds. */
     val timestampMs: Long,
 )
+
+/** A request to elevate a denied action, exchanged over the control channel. */
+data class PermissionRequest(
+    /** Action key — one of [com.luminaflex.domain.security.PermissionActions]. */
+    val action: String,
+    /** Free-form viewer-supplied justification. */
+    val reason: String,
+)
+
+/** Scope of a granted permission: a single use, or the rest of the session. */
+enum class PermissionScope { ONCE, ALWAYS }
+
+/** The host's decision on a viewer's permission request. */
+data class PermissionResponse(
+    val action: String,
+    val granted: Boolean,
+    val scope: PermissionScope,
+)
+
+/** A remote power action the viewer can request the host perform (reboot,
+ * shutdown, lock, logoff). [wireName] is the value sent over the control channel. */
+enum class PowerAction(val wireName: String) {
+    REBOOT("reboot"),
+    SHUTDOWN("shutdown"),
+    LOCK("lock"),
+    LOGOFF("logoff"),
+}
 
 sealed interface InputEvent {
     data class MouseMove(val x: Int, val y: Int) : InputEvent

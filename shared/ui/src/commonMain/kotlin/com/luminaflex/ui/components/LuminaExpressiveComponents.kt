@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.FiberManualRecord
@@ -128,6 +129,8 @@ fun LuminaSessionFloatingToolbar(
     onToggleReverseScroll: () -> Unit = {},
     reverseScroll: Boolean = false,
     onTunnels: () -> Unit = {},
+    powerActionsSupported: Boolean = false,
+    onPower: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var overflowOpen by remember { mutableStateOf(false) }
@@ -248,6 +251,15 @@ fun LuminaSessionFloatingToolbar(
                 onClick = onToggleAnnotation,
             ),
         )
+        if (powerActionsSupported) {
+            add(
+                SessionOverflowAction(
+                    label = "Power",
+                    icon = Icons.Rounded.Bolt,
+                    onClick = onPower,
+                ),
+            )
+        }
     }
 
     HorizontalFloatingToolbar(

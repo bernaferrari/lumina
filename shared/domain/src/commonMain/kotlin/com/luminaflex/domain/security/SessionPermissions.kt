@@ -18,6 +18,10 @@ import kotlinx.serialization.Serializable
  * @property canChat send in-session chat messages.
  * @property watchOnly convenience flag marking a view-only stream. The watch-only
  *           preset also disables input, file transfer, and clipboard.
+ * @property allowPowerActions trigger remote power actions (reboot / shutdown /
+ *           lock / logoff) on the host. Off by default (fail-closed); granted by
+ *           the [FullControl] preset. The host still gates execution behind its
+ *           `--allow-power-actions` flag, so this is a viewer-side UI gate.
  */
 @Serializable
 data class SessionPermissions(
@@ -27,10 +31,23 @@ data class SessionPermissions(
     val canTunnel: Boolean = false,
     val canChat: Boolean = true,
     val watchOnly: Boolean = false,
+    val allowPowerActions: Boolean = false,
+    /** Actions the host granted "always" for this session through the interactive
+     * permission flow (e.g. [PermissionActions.FILE_TRANSFER]). Supersedes a
+     * denying profile flag for the remainder of the session. */
+    val dynamicGrants: Set<String> = emptySet(),
 ) {
+    /** True when [action] was granted for the rest of this session. */
+    fun isDynamicallyGranted(action: String): Boolean = action in dynamicGrants
+
+    /** Return a copy reflecting a just-granted permission. A one-time grant does
+     * not persist (the caller retries next time); an "always" grant is recorded. */
+    fun withGrant(action: String, always: Boolean): SessionPermissions =
+        if (always) copy(dynamicGrants = dynamicGrants + action) else this
+
     companion object {
         /** Full-control profile (the default). */
-        val FullControl = SessionPermissions()
+        val FullControl = SessionPermissions(allowPowerActions = true)
 
         /**
          * Watch-only preset: view the stream with no input, file transfer, or
@@ -44,4 +61,14 @@ data class SessionPermissions(
             watchOnly = true,
         )
     }
+}
+
+/** Machine-readable keys for actions the interactive permission flow can elevate.
+ * These mirror the Rust `MSG_PERMISSION_REQUEST` action strings. */
+object PermissionActions {
+    const val INPUT = "input"
+    const val FILE_TRANSFER = "file_transfer"
+    const val CLIPBOARD = "clipboard"
+    const val TUNNEL = "tunnel"
+    const val CHAT = "chat"
 }

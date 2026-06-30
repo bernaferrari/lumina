@@ -130,6 +130,10 @@ actual class RustEngineBridge actual constructor() {
         UniffiBridgeCore.sendCurtain(enabled)
     }
 
+    actual fun sendPowerAction(action: String) {
+        UniffiBridgeCore.sendPowerAction(action)
+    }
+
     actual fun sendStreamConfig(
         maxWidth: Int,
         maxHeight: Int,

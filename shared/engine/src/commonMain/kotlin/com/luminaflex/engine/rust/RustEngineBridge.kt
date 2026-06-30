@@ -47,6 +47,7 @@ expect class RustEngineBridge() {
     fun hostSendAudio(samples: ByteArray)
     fun sendInput(serialized: String)
     fun sendCurtain(enabled: Boolean)
+    fun sendPowerAction(action: String)
     fun sendStreamConfig(
         maxWidth: Int,
         maxHeight: Int,

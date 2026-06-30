@@ -15,6 +15,8 @@ class SessionPermissionPolicyTest {
         assertTrue(SessionPermissionPolicy.checkChat(permissions) is PermissionDecision.Allow)
         // Tunneling is opt-in even for full control.
         assertTrue(SessionPermissionPolicy.checkTunnel(permissions) is PermissionDecision.Deny)
+        // Power actions are granted by the FullControl preset.
+        assertTrue(permissions.allowsPowerActions())
     }
 
     @Test
@@ -26,6 +28,8 @@ class SessionPermissionPolicyTest {
         assertTrue(permissions.watchOnly)
         // Chat is unaffected by the watch-only preset.
         assertTrue(SessionPermissionPolicy.checkChat(permissions) is PermissionDecision.Allow)
+        // Watch-only viewers cannot trigger power actions.
+        assertFalse(permissions.allowsPowerActions())
     }
 
     @Test
@@ -50,5 +54,17 @@ class SessionPermissionPolicyTest {
         val permissions = SessionPermissions(canTunnel = true)
         assertTrue(SessionPermissionPolicy.checkTunnel(permissions) is PermissionDecision.Allow)
         assertEquals(false, permissions.watchOnly)
+    }
+
+    @Test
+    fun powerActionsAreOptInForCustomProfiles() {
+        // A fresh custom profile does not grant power actions (fail-closed).
+        val restricted = SessionPermissions()
+        assertFalse(restricted.allowsPowerActions())
+        // Explicitly enabling it allows the action.
+        val granted = SessionPermissions(allowPowerActions = true)
+        assertTrue(granted.allowsPowerActions())
+        val denied = SessionPermissionPolicy.checkPowerAction(restricted)
+        assertTrue(denied is PermissionDecision.Deny)
     }
 }

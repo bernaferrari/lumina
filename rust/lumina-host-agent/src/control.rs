@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -9,6 +9,7 @@ use lumina_core::control::{
     MSG_CLIPBOARD, MSG_CURTAIN, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
     MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS,
     MSG_SELECT_DISPLAY, MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO, MSG_WHITEBOARD,
+    MSG_POWER_ACTION,
 };
 use lumina_core::file_browser::{list_directory, resolve_upload_directory};
 use lumina_core::file_transfer::{
@@ -26,7 +27,7 @@ use crate::audit;
 
 static VIEWER_AUDIO_TX: LazyLock<SyncSender<(u32, u8, Vec<u8>)>> =
     LazyLock::new(audio_playback::spawn_viewer_audio_playback);
-use crate::power_action::{self, DisconnectPowerAction};
+use crate::power_action::{self, DisconnectPowerAction, RemotePowerAction};
 use crate::stream_runtime::StreamRuntimeConfig;
 use lumina_core::error::Result;
 use lumina_encode::EncodedAudioFrame;
@@ -35,6 +36,15 @@ use tokio::sync::broadcast;
 use tokio::time;
 use tracing::{info, warn};
 
+/// UNIX-epoch milliseconds, used for idle-timeout bookkeeping.
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn run_control_loop(
     mut stream: ControlStream,
     display_index: Arc<AtomicUsize>,
@@ -42,6 +52,13 @@ pub async fn run_control_loop(
     on_disconnect: DisconnectPowerAction,
     session_id: String,
     mut audio_rx: broadcast::Receiver<EncodedAudioFrame>,
+    // Refreshed on every injected input message so the caller can enforce an
+    // idle-timeout policy. Stored as UNIX-epoch milliseconds.
+    last_input: Arc<AtomicU64>,
+    // When false, viewer-requested power actions (reboot/shutdown/lock/logoff)
+    // are denied and audited rather than executed. Sourced from the host
+    // `--allow-power-actions` flag.
+    allow_power_actions: bool,
 ) -> Result<()> {
     if let Ok(displays) = list_displays() {
         stream
@@ -90,6 +107,11 @@ pub async fn run_control_loop(
                         break;
                     }
                 };
+                // Any injected input refreshes the idle-timeout clock. Checked
+                // before `message` is moved into the handler.
+                if message.kind == MSG_INPUT {
+                    last_input.store(now_millis(), Ordering::Relaxed);
+                }
                 if let Err(error) = handle_control_message(
                     &mut stream,
                     message,
@@ -97,6 +119,7 @@ pub async fn run_control_loop(
                     &stream_config,
                     &mut clipboard,
                     &session_id,
+                    allow_power_actions,
                 )
                 .await
                 {
@@ -156,6 +179,7 @@ async fn handle_control_message(
     stream_config: &Arc<StreamRuntimeConfig>,
     clipboard: &mut ClipboardSyncState,
     session_id: &str,
+    allow_power_actions: bool,
 ) -> Result<()> {
     match message.kind {
             MSG_LIST_DISPLAYS => {
@@ -392,6 +416,83 @@ async fn handle_control_message(
                     }
                 }
                 Err(error) => warn!("invalid whiteboard payload: {error}"),
+            },
+            MSG_POWER_ACTION => match message.parse_power_action() {
+                Ok(payload) => match RemotePowerAction::parse(&payload.action) {
+                    Some(action) => {
+                        if !allow_power_actions {
+                            warn!(
+                                "power action {} requested but power actions are disabled",
+                                action.as_str()
+                            );
+                            audit::record_power_action(
+                                session_id,
+                                action.as_str(),
+                                false,
+                                "denied: power actions disabled",
+                            );
+                            let _ = stream
+                                .send_message(&ControlMessage::chat(
+                                    format!(
+                                        "Power action '{}' denied — remote power actions are disabled on the host.",
+                                        action.as_str()
+                                    ),
+                                    true,
+                                ))
+                                .await;
+                        } else {
+                            info!("viewer requested power action: {}", action.as_str());
+                            // Send the confirmation before executing reboot/shutdown,
+                            // which terminate the process before a later send could land.
+                            let _ = stream
+                                .send_message(&ControlMessage::chat(
+                                    format!("Executing remote {}…", action.as_str()),
+                                    true,
+                                ))
+                                .await;
+                            let outcome = match tokio::task::spawn_blocking(move || {
+                                power_action::execute_remote(action)
+                            })
+                            .await
+                            {
+                                Ok(inner) => inner,
+                                Err(join_error) => {
+                                    Err(format!("power action task failed: {join_error}"))
+                                }
+                            };
+                            match outcome {
+                                Ok(()) => {
+                                    audit::record_power_action(
+                                        session_id,
+                                        action.as_str(),
+                                        true,
+                                        "executed",
+                                    );
+                                }
+                                Err(error) => {
+                                    warn!("power action {} failed: {error}", action.as_str());
+                                    audit::record_power_action(
+                                        session_id,
+                                        action.as_str(),
+                                        false,
+                                        &error,
+                                    );
+                                    let _ = stream
+                                        .send_message(&ControlMessage::chat(
+                                            format!(
+                                                "Power action '{}' failed: {error}",
+                                                action.as_str()
+                                            ),
+                                            true,
+                                        ))
+                                        .await;
+                                }
+                            }
+                        }
+                    }
+                    None => warn!("unknown power action requested: {}", payload.action),
+                },
+                Err(error) => warn!("invalid power action payload: {error}"),
             },
             other => warn!("unexpected control message type: {other}"),
         }

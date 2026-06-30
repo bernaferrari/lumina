@@ -185,6 +185,10 @@ class LuminaProtocolEngine(
         bridge.sendCurtain(enabled)
     }
 
+    override suspend fun sendPowerAction(action: PowerAction): Result<Unit> = runCatching {
+        bridge.sendPowerAction(action.wireName)
+    }
+
     override suspend fun sendStreamConfig(
         maxWidth: Int,
         maxHeight: Int,

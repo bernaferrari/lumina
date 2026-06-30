@@ -88,6 +88,98 @@ async fn register_and_connect_device() {
 }
 
 #[tokio::test]
+async fn connect_with_rotate_password_returns_new_and_invalidates_old() {
+    use lumina_relay::auth::verify_password;
+
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+
+    // Register + heartbeat so the device reads as online.
+    let register = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/register")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"name":"rot-host","platform":"macos"}"#))
+        .expect("request");
+    let register_response = app.clone().oneshot(register).await.expect("oneshot");
+    assert_eq!(register_response.status(), StatusCode::OK);
+    let register_body = register_response.into_body().collect().await.expect("body").to_bytes();
+    let register_json: Value = serde_json::from_slice(&register_body).expect("json");
+    let device_id = register_json["deviceId"].as_str().expect("deviceId").to_string();
+    let old_password = register_json["password"].as_str().expect("password").to_string();
+    let token = register_json["token"].as_str().expect("token").to_string();
+
+    let heartbeat = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/heartbeat")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"deviceId":"{device_id}","token":"{token}"}}"#
+        )))
+        .expect("request");
+    assert_eq!(
+        app.clone().oneshot(heartbeat).await.expect("oneshot").status(),
+        StatusCode::OK
+    );
+
+    // Connect with rotation: a fresh plaintext password comes back in the body.
+    let connect = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/connect?rotate_password=true")
+        .header("content-type", "application/json")
+        .header("host", "relay.test:8080")
+        .body(Body::from(format!(
+            r#"{{"deviceId":"{device_id}","password":"{old_password}"}}"#
+        )))
+        .expect("request");
+    let connect_response = app.clone().oneshot(connect).await.expect("oneshot");
+    assert_eq!(connect_response.status(), StatusCode::OK);
+    let connect_body = connect_response.into_body().collect().await.expect("body").to_bytes();
+    let connect_json: Value = serde_json::from_slice(&connect_body).expect("json");
+    let new_password = connect_json["newPassword"]
+        .as_str()
+        .expect("newPassword returned")
+        .to_string();
+    assert!(!new_password.is_empty());
+    assert_ne!(new_password, old_password);
+
+    // The store now verifies the new password and rejects the old one.
+    let device = state.store.get_device(&device_id).expect("device present");
+    assert!(verify_password(&new_password, &device.password_hash));
+    assert!(!verify_password(&old_password, &device.password_hash));
+
+    // The old password can no longer open a session (password gate fails first).
+    let stale = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/connect")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"deviceId":"{device_id}","password":"{old_password}"}}"#
+        )))
+        .expect("request");
+    assert_eq!(
+        app.clone().oneshot(stale).await.expect("oneshot").status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    // The new password opens a session and, without ?rotate_password, the body
+    // omits newPassword entirely.
+    let refreshed = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/connect")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"deviceId":"{device_id}","password":"{new_password}"}}"#
+        )))
+        .expect("request");
+    let refreshed_response = app.clone().oneshot(refreshed).await.expect("oneshot");
+    assert_eq!(refreshed_response.status(), StatusCode::OK);
+    let refreshed_body = refreshed_response.into_body().collect().await.expect("body").to_bytes();
+    let refreshed_json: Value = serde_json::from_slice(&refreshed_body).expect("json");
+    assert!(refreshed_json.get("newPassword").is_none());
+}
+
+#[tokio::test]
 async fn connect_device_with_transport_moq_pending_returns_agreed() {
     let state = test_state();
     let app = build_router(state.clone(), false);
@@ -685,6 +777,8 @@ async fn eviction_finalizes_session_history() {
         transport: "WEBRTC".into(),
         started_at: now_epoch(),
         ended_at: None,
+        notes: String::new(),
+        tags: Vec::new(),
     });
     // Same id in the live registry but stale activity -> evicted.
     state.ephemeral.write().sessions.insert("stale".into(), "dev".into());
@@ -957,4 +1051,268 @@ async fn two_fa_endpoints_require_owner_token() {
         app.oneshot(req).await.expect("oneshot").status(),
         StatusCode::UNAUTHORIZED
     );
+}
+
+#[tokio::test]
+async fn session_notes_endpoint_persists_notes_and_tags() {
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+
+    let register = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/register")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"name":"notes-host","platform":"macos"}"#))
+        .unwrap();
+    let resp = app.clone().oneshot(register).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    let device_id = json["deviceId"].as_str().unwrap().to_string();
+    let token = json["token"].as_str().unwrap().to_string();
+    let password = json["password"].as_str().unwrap().to_string();
+
+    // Open a session so there is a history row to annotate.
+    let connect = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/connect")
+        .header("content-type", "application/json")
+        .header("host", "relay.test:8080")
+        .body(Body::from(format!(
+            r#"{{"deviceId":"{device_id}","password":"{password}"}}"#
+        )))
+        .unwrap();
+    let resp = app.clone().oneshot(connect).await.unwrap();
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    let session_id = json["sessionId"].as_str().unwrap().to_string();
+
+    // PUT notes + tags.
+    let put = Request::builder()
+        .method("PUT")
+        .uri(format!("/v1/sessions/{session_id}/notes"))
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"token":"{token}","notes":"important session","tags":["prod","urgent"]}}"#
+        )))
+        .unwrap();
+    let resp = app.clone().oneshot(put).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["notes"].as_str(), Some("important session"));
+    assert_eq!(json["tags"].as_array().unwrap().len(), 2);
+
+    // History reflects notes + tags on the row.
+    let hist = Request::builder()
+        .method("GET")
+        .uri(format!("/v1/sessions/history?deviceId={device_id}&token={token}"))
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(hist).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    let entry = &json["sessions"][0];
+    assert_eq!(entry["notes"].as_str(), Some("important session"));
+    assert_eq!(entry["tags"].as_array().unwrap().len(), 2);
+
+    // PUT notes only leaves tags intact.
+    let put = Request::builder()
+        .method("PUT")
+        .uri(format!("/v1/sessions/{session_id}/notes"))
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"token":"{token}","notes":"updated note"}}"#
+        )))
+        .unwrap();
+    let resp = app.clone().oneshot(put).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["notes"].as_str(), Some("updated note"));
+    assert_eq!(json["tags"].as_array().unwrap().len(), 2);
+
+    // Wrong owner token -> 401.
+    let put = Request::builder()
+        .method("PUT")
+        .uri(format!("/v1/sessions/{session_id}/notes"))
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"token":"wrong","notes":"x"}"#))
+        .unwrap();
+    assert_eq!(
+        app.oneshot(put).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn connection_queue_queues_and_promotes() {
+    use lumina_relay::util::promote_queued_viewer;
+
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+
+    let register = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/register")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"name":"queue-host","platform":"macos"}"#))
+        .unwrap();
+    let resp = app.clone().oneshot(register).await.unwrap();
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    let device_id = json["deviceId"].as_str().unwrap().to_string();
+    let token = json["token"].as_str().unwrap().to_string();
+    let password = json["password"].as_str().unwrap().to_string();
+
+    // First viewer opens the active session.
+    let connect = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/connect")
+        .header("content-type", "application/json")
+        .header("host", "relay.test:8080")
+        .body(Body::from(format!(
+            r#"{{"deviceId":"{device_id}","password":"{password}"}}"#
+        )))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(connect).await.unwrap().status(), StatusCode::OK);
+
+    // Second viewer asks to queue -> queued at position 1.
+    let connect = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/connect")
+        .header("content-type", "application/json")
+        .header("host", "relay.test:8080")
+        .body(Body::from(format!(
+            r#"{{"deviceId":"{device_id}","password":"{password}","queue":true}}"#
+        )))
+        .unwrap();
+    let resp = app.clone().oneshot(connect).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["status"].as_str(), Some("queued"));
+    assert_eq!(json["position"].as_i64(), Some(1));
+    let viewer_id = json["viewerId"].as_str().unwrap().to_string();
+    let viewer_token = json["token"].as_str().unwrap().to_string();
+
+    // Host view of the queue.
+    let q = Request::builder()
+        .method("GET")
+        .uri(format!("/v1/devices/{device_id}/queue?token={token}"))
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(q).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["count"].as_i64(), Some(1));
+    assert_eq!(json["queue"][0]["viewerId"].as_str(), Some(viewer_id.as_str()));
+    assert_eq!(json["queue"][0]["position"].as_i64(), Some(1));
+
+    // Viewer view: still queued.
+    let q = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/v1/devices/{device_id}/queue?token={viewer_token}&viewerId={viewer_id}"
+        ))
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(q).await.unwrap();
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["status"].as_str(), Some("queued"));
+    assert_eq!(json["position"].as_i64(), Some(1));
+
+    // Promote (as the eviction loop would when the active session ends).
+    promote_queued_viewer(&state, &device_id);
+
+    // Viewer polls again -> promoted, with session credentials.
+    let q = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/v1/devices/{device_id}/queue?token={viewer_token}&viewerId={viewer_id}"
+        ))
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.clone().oneshot(q).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["status"].as_str(), Some("promoted"));
+    assert!(json["sessionId"].as_str().is_some());
+    assert!(json["token"].as_str().is_some());
+
+    // Credentials are consumed: a second pickup is gone.
+    let q = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/v1/devices/{device_id}/queue?token={viewer_token}&viewerId={viewer_id}"
+        ))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        app.oneshot(q).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn connection_queue_rejects_when_full() {
+    let mut state = test_state();
+    state.max_queue_size = 1;
+    let app = build_router(state.clone(), false);
+
+    let register = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/register")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"name":"full-host","platform":"macos"}"#))
+        .unwrap();
+    let resp = app.clone().oneshot(register).await.unwrap();
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    let device_id = json["deviceId"].as_str().unwrap().to_string();
+    let password = json["password"].as_str().unwrap().to_string();
+
+    // First viewer opens the active session.
+    let connect = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/connect")
+        .header("content-type", "application/json")
+        .header("host", "relay.test:8080")
+        .body(Body::from(format!(
+            r#"{{"deviceId":"{device_id}","password":"{password}"}}"#
+        )))
+        .unwrap();
+    assert_eq!(app.clone().oneshot(connect).await.unwrap().status(), StatusCode::OK);
+
+    // One queued viewer fits (cap = 1).
+    let connect = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/connect")
+        .header("content-type", "application/json")
+        .header("host", "relay.test:8080")
+        .body(Body::from(format!(
+            r#"{{"deviceId":"{device_id}","password":"{password}","queue":true}}"#
+        )))
+        .unwrap();
+    let resp = app.clone().oneshot(connect).await.unwrap();
+    let body = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["status"].as_str(), Some("queued"));
+
+    // A third viewer is rejected with 503 (queue full).
+    let connect = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/connect")
+        .header("content-type", "application/json")
+        .header("host", "relay.test:8080")
+        .body(Body::from(format!(
+            r#"{{"deviceId":"{device_id}","password":"{password}","queue":true}}"#
+        )))
+        .unwrap();
+    let resp = app.oneshot(connect).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
 }

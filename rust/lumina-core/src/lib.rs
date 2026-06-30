@@ -10,9 +10,9 @@ pub mod tunnel;
 pub use capabilities::{CapabilitySet, NegotiatedCapabilities, TransportKind, VideoCodec};
 pub use control::{
     ClipboardPayload, ControlMessage, DisplayInfo, FileAckPayload, FileStartPayload,
-    SelectDisplayPayload, FILE_CHUNK_SIZE, MSG_CLIPBOARD, MSG_DIR_LIST, MSG_DISPLAY_LIST,
-    MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START, MSG_LIST_DIR,
-    MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY,
+    PowerActionPayload, SelectDisplayPayload, FILE_CHUNK_SIZE, MSG_CLIPBOARD, MSG_DIR_LIST,
+    MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START,
+    MSG_LIST_DIR, MSG_LIST_DISPLAYS, MSG_POWER_ACTION, MSG_SELECT_DISPLAY,
 };
 pub use file_browser::{
     list_directory, resolve_download_file, resolve_shortcuts, resolve_upload_directory, DirEntry,

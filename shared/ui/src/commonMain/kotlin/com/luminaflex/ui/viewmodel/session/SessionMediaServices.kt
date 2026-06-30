@@ -3,6 +3,7 @@ package com.luminaflex.ui.viewmodel.session
 import com.luminaflex.engine.audio.LocalAudioCapture
 import com.luminaflex.engine.audio.RemoteAudioPlayer
 import com.luminaflex.engine.protocol.AudioFrame
+import com.luminaflex.engine.protocol.PowerAction
 import com.luminaflex.engine.protocol.ProtocolEngine
 import com.luminaflex.engine.protocol.VideoFrame
 import com.luminaflex.ui.platform.SessionRecorder
@@ -93,6 +94,9 @@ class SessionMediaServices(
 
     suspend fun sendCurtain(engine: ProtocolEngine?, enabled: Boolean): Result<Unit>? =
         engine?.sendCurtain(enabled)
+
+    suspend fun sendPowerAction(engine: ProtocolEngine?, action: PowerAction): Result<Unit>? =
+        engine?.sendPowerAction(action)
 
     suspend fun sendCollabCursor(
         engine: ProtocolEngine?,

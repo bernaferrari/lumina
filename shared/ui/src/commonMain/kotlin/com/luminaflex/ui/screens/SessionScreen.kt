@@ -42,6 +42,8 @@ import com.luminaflex.ui.components.session.SessionErrorOverlay
 import com.luminaflex.ui.components.session.SessionTopOverlay
 import com.luminaflex.ui.components.session.SessionTunnelSheet
 import com.luminaflex.ui.components.session.SessionVideoRegion
+import com.luminaflex.ui.components.session.SessionPermissionDialog
+import com.luminaflex.ui.components.session.SessionQueueIndicator
 import com.luminaflex.ui.platform.FILE_PICKER_UNAVAILABLE
 import com.luminaflex.ui.platform.FILE_STAGING_FAILED
 import com.luminaflex.ui.platform.ObserveSessionPictureInPicture
@@ -150,6 +152,12 @@ fun SessionScreen(
     )
 
     SessionAuthDialogs(state = state, viewModel = viewModel)
+    SessionPermissionDialog(
+        pending = state.pendingPermissionRequest,
+        onAllowOnce = { viewModel.respondToPermissionRequest(granted = true, always = false) },
+        onAllowAlways = { viewModel.respondToPermissionRequest(granted = true, always = true) },
+        onDeny = { viewModel.respondToPermissionRequest(granted = false, always = false) },
+    )
 
     LuminaRemoteFinderSheet(
         visible = state.finderVisible,
@@ -252,6 +260,14 @@ fun SessionScreen(
                             .fillMaxWidth()
                             .luminaSafeDrawingPadding()
                             .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+
+                    SessionQueueIndicator(
+                        position = state.queuePosition,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .luminaSafeDrawingPadding()
+                            .padding(top = 56.dp),
                     )
 
                     SessionBottomBar(
