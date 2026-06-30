@@ -137,6 +137,7 @@ actual fun HostModeButton(modifier: Modifier) {
         hasPinSet = appConfig.security.pinHash != null,
         onSetPinRequested = { showHostPinDialog = true },
         onCreateSupportCode = { homeViewModel.createHostSupportCode() },
+        onRotatePassword = { homeViewModel.rotateHostPassword() },
         remoteControlHint = if (remoteControlEnabled) {
             "Accessibility control is enabled — viewers can tap and scroll on this device."
         } else {

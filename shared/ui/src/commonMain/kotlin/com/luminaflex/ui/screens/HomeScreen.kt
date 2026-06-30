@@ -189,6 +189,9 @@ fun HomeScreen(
         onCodecPreferenceChanged = viewModel::setCodecPreference,
         onResolutionCapChanged = viewModel::setResolutionCap,
         onFrameRateCapChanged = viewModel::setFrameRateCap,
+        onAllowCidrListChanged = viewModel::setAllowCidrList,
+        onMaxSessionMinutesChanged = viewModel::setMaxSessionMinutes,
+        onIdleTimeoutMinutesChanged = viewModel::setIdleTimeoutMinutes,
     )
 
     SetPinDialog(

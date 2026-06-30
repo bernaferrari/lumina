@@ -47,5 +47,6 @@ fun DesktopHostSharingOverlay() {
         onRelayUrlDraftChange = { relayUrlDraft = it },
         onApplyRelayUrl = { homeViewModel.configureRelayUrl(relayUrlDraft) },
         onCreateSupportCode = { homeViewModel.createHostSupportCode() },
+        onRotatePassword = { homeViewModel.rotateHostPassword() },
     )
 }

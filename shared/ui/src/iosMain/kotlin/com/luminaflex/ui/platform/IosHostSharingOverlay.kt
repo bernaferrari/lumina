@@ -43,6 +43,7 @@ fun IosHostSharingOverlay() {
         relayDevicePassword = appConfig.connectivity.relayDevicePassword,
         isRegisteringRelay = homeState.isRegisteringRelayDevice,
         onCopied = { message -> homeViewModel.showCopiedMessage(message) },
+        onRotatePassword = { homeViewModel.rotateHostPassword() },
         remoteControlHint = "iOS can share your screen. Controlling this iPhone from another device is limited by platform policy.",
     )
 }

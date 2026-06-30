@@ -3883,6 +3883,19 @@ public func sendInput(serialized: String)throws   {try rustCallWithError(FfiConv
     )
 }
 }
+/**
+ * Request a remote power action on the host. `action` is `"reboot"`,
+ * `"shutdown"`, `"lock"`, or `"logoff"`. The host runs the matching system
+ * command only when it was started with `--allow-power-actions`; otherwise the
+ * request is denied, audited, and a denial is sent back over chat. Unknown
+ * actions are dropped by the host.
+ */
+public func sendPowerAction(action: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_send_power_action(
+        FfiConverterString.lower(action),$0
+    )
+}
+}
 public func sendStreamConfig(maxWidth: UInt32, maxHeight: UInt32, bitrateKbps: UInt32, maxFps: UInt32, colorSpace: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_send_stream_config(
         FfiConverterUInt32.lower(maxWidth),
@@ -4695,20 +4708,6 @@ public func vncSshExec(command: String)throws  -> LuminaSshExecResult  {
     )
 })
 }
-public func decodeVpxFrame(codec: String, payload: Data, timestampUs: UInt64) -> LuminaVideoFrame?  {
-    return try!  FfiConverterOptionTypeLuminaVideoFrame.lift(try! rustCall() {
-    uniffi_lumina_ffi_fn_func_decode_vpx_frame(
-        FfiConverterString.lower(codec),
-        FfiConverterData.lower(payload),
-        FfiConverterUInt64.lower(timestampUs),$0
-    )
-})
-}
-public func releaseVpxDecoder()  {try! rustCall() {
-    uniffi_lumina_ffi_fn_func_release_vpx_decoder($0
-    )
-}
-}
 public func webrtcConnectHost(signalingUrl: String, sessionId: String, sessionToken: String?, stunUrl: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_webrtc_connect_host(
         FfiConverterString.lower(signalingUrl),
@@ -4813,6 +4812,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_send_input() != 18165) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_send_power_action() != 35266) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_send_stream_config() != 36961) {
@@ -5146,12 +5148,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_ssh_exec() != 55748) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_decode_vpx_frame() != 60268) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_release_vpx_decoder() != 18853) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_webrtc_connect_host() != 27493) {

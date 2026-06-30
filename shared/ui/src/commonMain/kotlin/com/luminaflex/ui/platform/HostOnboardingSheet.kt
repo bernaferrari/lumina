@@ -58,6 +58,7 @@ fun HostOnboardingSheet(
     hasPinSet: Boolean = false,
     onSetPinRequested: (() -> Unit)? = null,
     onCreateSupportCode: (suspend () -> String?)? = null,
+    onRotatePassword: (suspend () -> String?)? = null,
 ) {
     if (!visible) return
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
@@ -83,6 +84,7 @@ fun HostOnboardingSheet(
     val scope = rememberCoroutineScope()
     var supportCode by remember { mutableStateOf<String?>(null) }
     var supportCodeBusy by remember { mutableStateOf(false) }
+    var rotateBusy by remember { mutableStateOf(false) }
 
     LaunchedEffect(visible) {
         if (visible) {
@@ -174,6 +176,22 @@ fun HostOnboardingSheet(
                     } else {
                         null
                     },
+                    onRotatePassword = if (onRotatePassword != null) {
+                        {
+                            rotateBusy = true
+                            scope.launch {
+                                val newPassword = onRotatePassword.invoke()
+                                rotateBusy = false
+                                newPassword?.let {
+                                    writeClipboardText(it)
+                                    onCopied("Password rotated — new password copied: $it")
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    rotateBusy = rotateBusy,
                 )
                 HostOnboardingStep.Trust -> TrustStepContent(fingerprint = fingerprint)
                 HostOnboardingStep.Permissions -> permissionStep?.let {
@@ -261,6 +279,8 @@ private fun RelayStepContent(
     supportCode: String? = null,
     supportCodeBusy: Boolean = false,
     onCreateSupportCode: (() -> Unit)? = null,
+    onRotatePassword: (() -> Unit)? = null,
+    rotateBusy: Boolean = false,
 ) {
     Text(stringResource(Res.string.settings_anywhere), style = MaterialTheme.typography.headlineSmall)
     Text(
@@ -311,6 +331,19 @@ private fun RelayStepContent(
                         LuminaLoadingIndicator(size = 20.dp)
                     } else {
                         Text(stringResource(Res.string.onb_create_help_code))
+                    }
+                }
+            }
+            if (onRotatePassword != null) {
+                FilledTonalButton(
+                    onClick = onRotatePassword,
+                    enabled = !rotateBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (rotateBusy) {
+                        LuminaLoadingIndicator(size = 20.dp)
+                    } else {
+                        Text("Rotate password")
                     }
                 }
             }

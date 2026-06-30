@@ -4,6 +4,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
+import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.request.url
@@ -31,6 +32,17 @@ interface RelayDeviceRegistry {
         password: String,
         transport: String? = null,
     ): RelayDeviceConnection
+
+    /**
+     * Rotates this device's relay password via `?rotate_password=true` on the
+     * connect endpoint. Returns the freshly minted plaintext password (surfaced
+     * once by the relay); the old credential is invalidated immediately.
+     */
+    suspend fun rotatePassword(
+        relayUrl: String,
+        deviceId: String,
+        password: String,
+    ): String
 
     suspend fun connectWithSupportCode(relayUrl: String, code: String): RelaySupportConnection
 
@@ -77,6 +89,8 @@ data class RelayDeviceConnection(
     val hostCertB64: String? = null,
     val iceServers: List<IceServerConfig> = emptyList(),
     val agreedTransport: String? = null,
+    /** Set only when the connect request passed `?rotate_password=true`. */
+    val newPassword: String? = null,
 )
 
 @Serializable
@@ -170,6 +184,25 @@ class KtorRelayDeviceRegistry(
                 },
             )
         }.body()
+
+    override suspend fun rotatePassword(
+        relayUrl: String,
+        deviceId: String,
+        password: String,
+    ): String {
+        val connection: RelayDeviceConnection = client.post("$relayUrl/v1/devices/connect") {
+            parameter("rotate_password", "true")
+            contentType(ContentType.Application.Json)
+            setBody(
+                buildMap {
+                    put("deviceId", deviceId)
+                    put("password", password)
+                },
+            )
+        }.body()
+        return connection.newPassword
+            ?: error("Relay did not return a rotated password")
+    }
 
 
     override suspend fun connectWithSupportCode(relayUrl: String, code: String): RelaySupportConnection =
