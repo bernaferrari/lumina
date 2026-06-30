@@ -20,7 +20,7 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 image = { workspace = true }
 anyhow = { workspace = true, optional = true }
-screencapturekit = { version = "7.0.1", optional = true }
+screencapturekit = { version = "8.0.0", optional = true }
 parking_lot = { version = "0.12", optional = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]

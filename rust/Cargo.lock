@@ -6444,9 +6444,9 @@ dependencies = [
 
 [[package]]
 name = "screencapturekit"
-version = "7.0.1"
+version = "8.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7fe7bf65216382fdf28fc515df5b864aac0a2abe2475d7da44e7d6ad5804b2ce"
+checksum = "c549b1b0bc1ae3a536a88e3097d394234657402191e6867a3215bd897d43b9fd"
 dependencies = [
  "apple-cf",
  "apple-metal",
