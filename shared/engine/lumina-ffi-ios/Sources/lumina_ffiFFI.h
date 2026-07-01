@@ -535,6 +535,11 @@ void uniffi_lumina_ffi_fn_func_send_input(RustBuffer serialized, RustCallStatus 
 void uniffi_lumina_ffi_fn_func_send_power_action(RustBuffer action, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_SESSION_TRANSFER
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_SESSION_TRANSFER
+void uniffi_lumina_ffi_fn_func_send_session_transfer(RustBuffer transfer_id, RustBuffer from_device, RustBuffer to_device, RustBuffer message, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_STREAM_CONFIG
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_STREAM_CONFIG
 void uniffi_lumina_ffi_fn_func_send_stream_config(uint32_t max_width, uint32_t max_height, uint32_t bitrate_kbps, uint32_t max_fps, RustBuffer color_space, RustCallStatus *_Nonnull out_status
@@ -1128,6 +1133,17 @@ uint64_t uniffi_lumina_ffi_fn_func_vnc_sftp_upload_bytes(RustBuffer data, RustBu
 RustBuffer uniffi_lumina_ffi_fn_func_vnc_ssh_exec(RustBuffer command, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_VPN_TUNNEL
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_VPN_TUNNEL
+void uniffi_lumina_ffi_fn_func_start_vpn_tunnel(RustBuffer config_json, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_STOP_VPN_TUNNEL
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_STOP_VPN_TUNNEL
+void uniffi_lumina_ffi_fn_func_stop_vpn_tunnel(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_CONNECT_HOST
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_CONNECT_HOST
 void uniffi_lumina_ffi_fn_func_webrtc_connect_host(RustBuffer signaling_url, RustBuffer session_id, RustBuffer session_token, RustBuffer stun_url, RustCallStatus *_Nonnull out_status
@@ -1493,6 +1509,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_send_input(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_POWER_ACTION
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_POWER_ACTION
 uint16_t uniffi_lumina_ffi_checksum_func_send_power_action(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_SESSION_TRANSFER
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SEND_SESSION_TRANSFER
+uint16_t uniffi_lumina_ffi_checksum_func_send_session_transfer(void
     
 );
 #endif
@@ -2159,6 +2181,18 @@ uint16_t uniffi_lumina_ffi_checksum_func_vnc_sftp_upload_bytes(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SSH_EXEC
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_SSH_EXEC
 uint16_t uniffi_lumina_ffi_checksum_func_vnc_ssh_exec(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_START_VPN_TUNNEL
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_START_VPN_TUNNEL
+uint16_t uniffi_lumina_ffi_checksum_func_start_vpn_tunnel(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_STOP_VPN_TUNNEL
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_STOP_VPN_TUNNEL
+uint16_t uniffi_lumina_ffi_checksum_func_stop_vpn_tunnel(void
     
 );
 #endif

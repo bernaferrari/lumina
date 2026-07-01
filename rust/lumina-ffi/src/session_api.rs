@@ -189,6 +189,7 @@ pub fn disconnect() -> Result<(), LuminaFfiError> {
     state.control_stream = None;
     state.quic_connection = None;
     crate::tunnel::clear_all_tunnels();
+    crate::vpn::clear_vpn();
     state.runtime = None;
     state.displays.clear();
     state.decryptor = None;

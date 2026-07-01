@@ -6,8 +6,12 @@ use axum::response::IntoResponse;
 use axum::Json;
 use serde_json::{json, Value};
 
-use crate::state::{AppState, CreateSessionRequest, HistoryQuery, NotesUpdateRequest, RATE_MAX_DEFAULT, SESSION_HISTORY_DEFAULT_LIMIT};
-use crate::util::{client_ip, now_epoch, rate_limited, resolve_authed_device};
+use crate::state::{
+    AppState, CreateSessionRequest, HistoryQuery, NotesUpdateRequest, RATE_MAX_DEFAULT,
+    SESSION_HISTORY_DEFAULT_LIMIT, TransferActionRequest, TransferIncomingQuery,
+    TransferRequest, TransferSessionRequest,
+};
+use crate::util::{client_ip, now_epoch, rate_limited, resolve_authed_device, validate_session_token};
 
 use super::PeerAddr;
 
@@ -128,6 +132,292 @@ pub(in crate::routes) async fn update_session_notes(
             "notes": fresh.as_ref().map(|e| e.notes.clone()).unwrap_or_default(),
             "tags": fresh.as_ref().map(|e| e.tags.clone()).unwrap_or_default(),
         })),
+    )
+        .into_response()
+}
+
+// ── Session transfer (handoff to another operator) ──────────────────────────
+
+/// `POST /v1/sessions/{id}/transfer` — hand the active session `{id}` off to
+/// another viewer device. Authenticated by the current viewer's session
+/// `token`. The current session stays alive; a fresh relay session is minted
+/// for the host so the host's pending-session poll surfaces the incoming
+/// handoff (`MSG_VIEWER_WAITING`). The target discovers the transfer via
+/// [`transfer_incoming`] and accepts/declines it.
+pub(in crate::routes) async fn transfer_session(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
+    Path(id): Path<String>,
+    Json(body): Json<TransferSessionRequest>,
+) -> impl IntoResponse {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" })))
+            .into_response();
+    }
+    // Auth: the caller must hold the bearer token for the session being transferred.
+    if body.token.trim().is_empty() || !validate_session_token(&state, &id, &body.token) {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid session token" })))
+            .into_response();
+    }
+    // Resolve the host device the session is bound to (the controlled machine).
+    let host_device_id = state
+        .ephemeral
+        .read()
+        .sessions
+        .get(&id)
+        .cloned();
+    let Some(host_device_id) = host_device_id else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "session not found" })))
+            .into_response();
+    };
+    // The target must be a registered device (another operator/viewer).
+    if body.target_device_id.trim().is_empty() || !state.store.device_exists(&body.target_device_id) {
+        return (StatusCode::NOT_FOUND, Json(json!({ "error": "target device not found" })))
+            .into_response();
+    }
+    if body.target_device_id == host_device_id {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "cannot transfer a session to its own host" })),
+        )
+            .into_response();
+    }
+    // Mint a fresh session for the host so the pending-session mechanism surfaces
+    // the handoff. The target connects to this new session once it accepts.
+    let now = now_epoch();
+    let transfer_id = uuid::Uuid::new_v4().to_string();
+    let new_session_id = uuid::Uuid::new_v4().to_string();
+    let new_token = uuid::Uuid::new_v4().to_string();
+    let agreed = state
+        .ephemeral
+        .read()
+        .session_transports
+        .get(&id)
+        .cloned()
+        .unwrap_or_else(|| "WEBRTC".into());
+    {
+        let mut e = state.ephemeral.write();
+        e.session_transports.insert(new_session_id.clone(), agreed.clone());
+        e.sessions.insert(new_session_id.clone(), host_device_id.clone());
+        e.session_tokens.insert(new_session_id.clone(), new_token.clone());
+        e.session_activity.insert(new_session_id.clone(), now);
+        e.pending_transfers.insert(
+            transfer_id.clone(),
+            TransferRequest {
+                transfer_id: transfer_id.clone(),
+                session_id: id.clone(),
+                from_device_id: host_device_id.clone(),
+                to_device_id: body.target_device_id.clone(),
+                message: body.message.clone(),
+                created_at: now,
+                new_session_id: new_session_id.clone(),
+                new_session_token: Some(new_token.clone()),
+            },
+        );
+    }
+    state
+        .store
+        .insert_session(&new_session_id, &host_device_id, &new_token, &agreed, now);
+    super::record_session_log(&state, &host_device_id, &new_session_id, &agreed, &client_ip(&headers, peer.0));
+    state.store.record_transfer(
+        &transfer_id,
+        &id,
+        &host_device_id,
+        &body.target_device_id,
+        body.message.as_deref().unwrap_or(""),
+        now,
+    );
+    tracing::info!(
+        "session {} transferred by host {} to device {} (transfer {} → new session {})",
+        id,
+        host_device_id,
+        body.target_device_id,
+        transfer_id,
+        new_session_id
+    );
+    (
+        StatusCode::OK,
+        Json(json!({
+            "transferId": transfer_id,
+            "status": "pending",
+            "sessionId": id,
+            "newSessionId": new_session_id,
+            "newSessionToken": new_token,
+            "targetDeviceId": body.target_device_id,
+        })),
+    )
+        .into_response()
+}
+
+/// `GET /v1/sessions/transfer/incoming` — a device polls for session transfers
+/// addressed to it. Authenticated by the device bearer `token`. Returns the
+/// pending transfers newest-first.
+pub(in crate::routes) async fn transfer_incoming(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
+    Query(query): Query<TransferIncomingQuery>,
+) -> impl IntoResponse {
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" })))
+            .into_response();
+    }
+    let Some(device) = state.store.get_device(&query.device_id) else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device token" })))
+            .into_response();
+    };
+    if device.token != query.token {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device token" })))
+            .into_response();
+    }
+    // Surface the ephemeral (still-resolvable) transfers; fall back to the
+    // durable ledger for any pending rows not held in memory.
+    let incoming: Vec<Value> = state
+        .ephemeral
+        .read()
+        .pending_transfers
+        .values()
+        .filter(|req| req.to_device_id == query.device_id)
+        .map(|req| serde_json::to_value(req).unwrap_or(Value::Null))
+        .collect();
+    Json(json!({ "transfers": incoming, "count": incoming.len() })).into_response()
+}
+
+/// Resolve a pending transfer by id, verifying the caller is the target device.
+/// Returns the transfer (cloned) on success, or an error response.
+fn load_transfer_for_target(
+    state: &AppState,
+    transfer_id: &str,
+    token: &str,
+) -> Result<TransferRequest, (StatusCode, Value)> {
+    let req = state
+        .ephemeral
+        .read()
+        .pending_transfers
+        .get(transfer_id)
+        .cloned()
+        .or_else(|| {
+            // Rehydrate from the durable ledger if the ephemeral copy was evicted.
+            state.store.get_transfer(transfer_id).map(|row| TransferRequest {
+                transfer_id: row.transfer_id,
+                session_id: row.session_id,
+                from_device_id: row.from_device,
+                to_device_id: row.to_device,
+                message: if row.message.is_empty() { None } else { Some(row.message) },
+                created_at: row.created_at,
+                new_session_id: String::new(),
+                new_session_token: None,
+            })
+        });
+    let Some(req) = req else {
+        return Err((StatusCode::NOT_FOUND, json!({ "error": "transfer not found" })));
+    };
+    if req.to_device_id.is_empty() {
+        return Err((StatusCode::NOT_FOUND, json!({ "error": "transfer not found" })));
+    }
+    let Some(device) = state.store.get_device(&req.to_device_id) else {
+        return Err((StatusCode::NOT_FOUND, json!({ "error": "target device not found" })));
+    };
+    if device.token != token {
+        return Err((StatusCode::UNAUTHORIZED, json!({ "error": "invalid device token" })));
+    }
+    Ok(req)
+}
+
+/// `POST /v1/sessions/transfer/{transfer_id}/accept` — the target viewer
+/// accepts an incoming handoff. The transfer is marked accepted (once — a
+/// double-accept is rejected) and the new session credentials are returned so
+/// the target can connect.
+pub(in crate::routes) async fn accept_transfer(
+    State(state): State<AppState>,
+    Path(transfer_id): Path<String>,
+    Json(body): Json<TransferActionRequest>,
+) -> impl IntoResponse {
+    let req = match load_transfer_for_target(&state, &transfer_id, &body.token) {
+        Ok(req) => req,
+        Err((status, body)) => return (status, Json(body)).into_response(),
+    };
+    if !state.store.update_transfer_status(&transfer_id, "accepted") {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "transfer is no longer pending" })),
+        )
+            .into_response();
+    }
+    state.ephemeral.write().pending_transfers.remove(&transfer_id);
+    let session_id = if req.new_session_id.is_empty() {
+        state
+            .store
+            .get_transfer(&transfer_id)
+            .map(|row| row.session_id)
+            .unwrap_or_default()
+    } else {
+        req.new_session_id.clone()
+    };
+    let token = req.new_session_token.clone().unwrap_or_else(|| {
+        state
+            .ephemeral
+            .read()
+            .session_tokens
+            .get(&session_id)
+            .cloned()
+            .unwrap_or_default()
+    });
+    tracing::info!(
+        "transfer {} accepted by device {} (session {})",
+        transfer_id,
+        req.to_device_id,
+        session_id
+    );
+    (
+        StatusCode::OK,
+        Json(json!({
+            "transferId": transfer_id,
+            "status": "accepted",
+            "sessionId": session_id,
+            "token": token,
+        })),
+    )
+        .into_response()
+}
+
+/// `POST /v1/sessions/transfer/{transfer_id}/decline` — the target viewer
+/// declines an incoming handoff. The transfer is marked declined (once) and the
+/// minted session is torn down so it never lingers as a phantom pending connection.
+pub(in crate::routes) async fn decline_transfer(
+    State(state): State<AppState>,
+    Path(transfer_id): Path<String>,
+    Json(body): Json<TransferActionRequest>,
+) -> impl IntoResponse {
+    let req = match load_transfer_for_target(&state, &transfer_id, &body.token) {
+        Ok(req) => req,
+        Err((status, body)) => return (status, Json(body)).into_response(),
+    };
+    if !state.store.update_transfer_status(&transfer_id, "declined") {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": "transfer is no longer pending" })),
+        )
+            .into_response();
+    }
+    // Tear down the phantom session minted for this handoff.
+    if !req.new_session_id.is_empty() {
+        let mut e = state.ephemeral.write();
+        e.sessions.remove(&req.new_session_id);
+        e.session_tokens.remove(&req.new_session_id);
+        e.session_activity.remove(&req.new_session_id);
+        e.session_transports.remove(&req.new_session_id);
+    }
+    state.ephemeral.write().pending_transfers.remove(&transfer_id);
+    tracing::info!(
+        "transfer {} declined by device {}",
+        transfer_id,
+        req.to_device_id
+    );
+    (
+        StatusCode::OK,
+        Json(json!({ "transferId": transfer_id, "status": "declined" })),
     )
         .into_response()
 }

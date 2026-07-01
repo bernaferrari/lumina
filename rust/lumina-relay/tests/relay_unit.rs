@@ -1316,3 +1316,181 @@ async fn connection_queue_rejects_when_full() {
     let resp = app.oneshot(connect).await.unwrap();
     assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
+
+/// End-to-end session-transfer (handoff) flow: a viewer transfers an active
+/// session to another device, the target polls for the incoming handoff, then
+/// accepts (or declines) it. Verifies auth gating, the pending ledger, and the
+/// once-only accept/decline semantics.
+async fn post_json(app: axum::Router, uri: &str, body: String) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .header("host", "relay.test:8080")
+        .body(Body::from(body))
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, json)
+}
+
+async fn get_json(app: axum::Router, uri: &str) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method("GET")
+        .uri(uri)
+        .header("host", "relay.test:8080")
+        .body(Body::empty())
+        .unwrap();
+    let resp = app.oneshot(req).await.unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, json)
+}
+
+/// Register a device + heartbeat it online through `app`. Returns (id, password, token).
+async fn register_online(app: axum::Router, name: &str) -> (String, String, String) {
+    let (status, json) = post_json(
+        app.clone(),
+        "/v1/devices/register",
+        format!(r#"{{"name":"{name}","platform":"macos"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "register failed: {json}");
+    let id = json["deviceId"].as_str().unwrap().to_string();
+    let password = json["password"].as_str().unwrap().to_string();
+    let token = json["token"].as_str().unwrap().to_string();
+    let (status, _) = post_json(
+        app,
+        "/v1/devices/heartbeat",
+        format!(r#"{{"deviceId":"{id}","token":"{token}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    (id, password, token)
+}
+
+#[tokio::test]
+async fn session_transfer_handoff_accept_and_decline() {
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+
+    // Host device A (the controlled machine).
+    let (host_id, host_password, _host_token) = register_online(app.clone(), "host-a").await;
+
+    // Connect: open a viewer session to host A.
+    let (status, json) = post_json(
+        app.clone(),
+        "/v1/devices/connect",
+        format!(r#"{{"deviceId":"{host_id}","password":"{host_password}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "connect failed: {json}");
+    let session_id = json["sessionId"].as_str().unwrap().to_string();
+    let session_token = json["token"].as_str().unwrap().to_string();
+
+    // Target viewer device B.
+    let (target_id, _target_pw, target_token) = register_online(app.clone(), "viewer-b").await;
+
+    // 1. Transfer requires a valid session token — wrong token is rejected.
+    let (status, _j) = post_json(
+        app.clone(),
+        &format!("/v1/sessions/{session_id}/transfer"),
+        format!(r#"{{"token":"wrong","targetDeviceId":"{target_id}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // 2. Valid transfer with a message.
+    let (status, json) = post_json(
+        app.clone(),
+        &format!("/v1/sessions/{session_id}/transfer"),
+        format!(
+            r#"{{"token":"{session_token}","targetDeviceId":"{target_id}","message":"Escalating"}}"#
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "transfer failed: {json}");
+    assert_eq!(json["status"].as_str(), Some("pending"));
+    let transfer_id = json["transferId"].as_str().unwrap().to_string();
+    let new_session_id = json["newSessionId"].as_str().unwrap().to_string();
+    assert!(json["newSessionToken"].as_str().is_some());
+
+    // The original session is still alive; the new session is registered.
+    assert!(state.ephemeral.read().sessions.contains_key(&session_id));
+    assert!(state.ephemeral.read().sessions.contains_key(&new_session_id));
+
+    // 3. Target polls for incoming transfers.
+    let (status, json) = get_json(
+        app.clone(),
+        &format!("/v1/sessions/transfer/incoming?deviceId={target_id}&token={target_token}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["count"].as_u64(), Some(1));
+    assert_eq!(json["transfers"][0]["transferId"].as_str(), Some(transfer_id.as_str()));
+    assert_eq!(json["transfers"][0]["message"].as_str(), Some("Escalating"));
+
+    // 4. Wrong device token cannot accept.
+    let (status, _j) = post_json(
+        app.clone(),
+        &format!("/v1/sessions/transfer/{transfer_id}/accept"),
+        r#"{"token":"wrong"}"#.to_string(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // 5. Accept with the correct token → session credentials returned.
+    let (status, json) = post_json(
+        app.clone(),
+        &format!("/v1/sessions/transfer/{transfer_id}/accept"),
+        format!(r#"{{"token":"{target_token}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "accept failed: {json}");
+    assert_eq!(json["status"].as_str(), Some("accepted"));
+    assert_eq!(json["sessionId"].as_str(), Some(new_session_id.as_str()));
+
+    // 6. Double-accept is rejected (transfer no longer pending).
+    let (status, _j) = post_json(
+        app.clone(),
+        &format!("/v1/sessions/transfer/{transfer_id}/accept"),
+        format!(r#"{{"token":"{target_token}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // 7. Decline flow on a fresh transfer — declined transfers tear down the
+    //    phantom session minted for the handoff.
+    let (status, json) = post_json(
+        app.clone(),
+        &format!("/v1/sessions/{session_id}/transfer"),
+        format!(r#"{{"token":"{session_token}","targetDeviceId":"{target_id}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let decline_id = json["transferId"].as_str().unwrap().to_string();
+    let decline_session = json["newSessionId"].as_str().unwrap().to_string();
+
+    let (status, json) = post_json(
+        app.clone(),
+        &format!("/v1/sessions/transfer/{decline_id}/decline"),
+        format!(r#"{{"token":"{target_token}"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "decline failed: {json}");
+    assert_eq!(json["status"].as_str(), Some("declined"));
+    // The phantom session for the declined transfer was torn down.
+    assert!(!state.ephemeral.read().sessions.contains_key(&decline_session));
+
+    // 8. Transfer to a non-existent device is 404.
+    let (status, _j) = post_json(
+        app.clone(),
+        &format!("/v1/sessions/{session_id}/transfer"),
+        format!(r#"{{"token":"{session_token}","targetDeviceId":"ghost"}}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

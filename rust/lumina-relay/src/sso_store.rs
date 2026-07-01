@@ -1,0 +1,215 @@
+//! SSO state persistence — durable mapping between relay devices and the
+//! verified OIDC identities that own them.
+//!
+//! Backed by the same SQLite file as the device registry ([`crate::store`]),
+//! but via its own connection so SSO ownership is decoupled from the core
+//! registry (SQLite WAL handles the concurrency). The single table is:
+//!
+//! ```sql
+//! CREATE TABLE sso_subjects (
+//!     device_id  TEXT PRIMARY KEY,
+//!     subject    TEXT NOT NULL,
+//!     email      TEXT,
+//!     groups     TEXT NOT NULL,   -- comma-separated
+//!     created_at REAL NOT NULL
+//! );
+//! ```
+//!
+//! A device with a row here is "enterprise-managed": its connections are gated
+//! by the relay's group-based ACL ([`crate::sso`]).
+
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use parking_lot::Mutex;
+use rusqlite::{params, Connection, OptionalExtension, Row};
+
+use crate::sso::OidcClaims;
+use crate::util::now_epoch;
+
+/// One bound device↔identity row.
+#[derive(Clone, Debug)]
+pub struct SsoSubject {
+    pub device_id: String,
+    pub subject: String,
+    pub email: Option<String>,
+    pub groups: Vec<String>,
+    pub created_at: f64,
+}
+
+/// SQLite-backed SSO ownership store.
+pub struct SsoStore {
+    conn: Mutex<Connection>,
+}
+
+impl SsoStore {
+    /// Open (or create) the store file and ensure the schema.
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let conn = Connection::open(path)
+            .with_context(|| format!("opening SSO store at {}", path.display()))?;
+        Self::init(&conn)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    /// Isolated in-memory store for tests.
+    pub fn in_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        Self::init(&conn)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    fn init(conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA busy_timeout = 5000;
+             CREATE TABLE IF NOT EXISTS sso_subjects (
+                 device_id  TEXT PRIMARY KEY,
+                 subject    TEXT NOT NULL,
+                 email      TEXT,
+                 groups     TEXT NOT NULL,
+                 created_at REAL NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_sso_subjects_subject
+                 ON sso_subjects(subject);",
+        )?;
+        Ok(())
+    }
+
+    /// Bind (or rebind) a device to a verified identity. Idempotent upsert.
+    pub fn link_device(&self, device_id: &str, claims: &OidcClaims) -> bool {
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT OR REPLACE INTO sso_subjects
+                (device_id, subject, email, groups, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                device_id,
+                claims.subject,
+                claims.email,
+                claims.groups.join(","),
+                now_epoch(),
+            ],
+        )
+        .is_ok()
+    }
+
+    /// The identity that owns `device_id`, if it is enterprise-managed.
+    pub fn get_device_mapping(&self, device_id: &str) -> Option<SsoSubject> {
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT device_id, subject, email, groups, created_at
+             FROM sso_subjects WHERE device_id = ?1",
+            params![device_id],
+            row_to_subject,
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    /// Does `subject` own `device_id`?
+    pub fn subject_owns_device(&self, subject: &str, device_id: &str) -> bool {
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT 1 FROM sso_subjects WHERE subject = ?1 AND device_id = ?2",
+            params![subject, device_id],
+            |_| Ok(()),
+        )
+        .optional()
+        .is_ok_and(|o| o.is_some())
+    }
+
+    /// Every device bound to `subject` (for listing "my devices" by identity).
+    pub fn devices_for_subject(&self, subject: &str) -> Vec<SsoSubject> {
+        let conn = self.conn.lock();
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT device_id, subject, email, groups, created_at
+             FROM sso_subjects WHERE subject = ?1",
+        ) else {
+            return Vec::new();
+        };
+        stmt.query_map(params![subject], row_to_subject)
+            .map(|rows| rows.filter_map(|r| r.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Remove the ownership binding for `device_id` (called when a device is
+    /// re-registered without an OIDC token, returning it to legacy mode).
+    pub fn unlink_device(&self, device_id: &str) -> bool {
+        let conn = self.conn.lock();
+        conn.execute(
+            "DELETE FROM sso_subjects WHERE device_id = ?1",
+            params![device_id],
+        )
+        .is_ok()
+    }
+}
+
+fn row_to_subject(row: &Row<'_>) -> rusqlite::Result<SsoSubject> {
+    let groups_raw: String = row.get(3)?;
+    let groups = groups_raw
+        .split(',')
+        .map(|g| g.trim().to_string())
+        .filter(|g| !g.is_empty())
+        .collect();
+    Ok(SsoSubject {
+        device_id: row.get(0)?,
+        subject: row.get(1)?,
+        email: row.get(2)?,
+        groups,
+        created_at: row.get(4)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn claims(sub: &str, groups: &[&str]) -> OidcClaims {
+        OidcClaims {
+            subject: sub.into(),
+            email: Some("u@x.com".into()),
+            groups: groups.iter().map(|g| g.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn link_and_lookup() {
+        let store = SsoStore::in_memory().unwrap();
+        let c = claims("sub1", &["devs", "admins"]);
+        assert!(store.link_device("123456789", &c));
+        let m = store.get_device_mapping("123456789").unwrap();
+        assert_eq!(m.subject, "sub1");
+        assert_eq!(m.groups, vec!["devs", "admins"]);
+        assert!(store.subject_owns_device("sub1", "123456789"));
+        assert!(!store.subject_owns_device("sub2", "123456789"));
+        assert!(store.get_device_mapping("missing").is_none());
+    }
+
+    #[test]
+    fn unlink_returns_to_legacy() {
+        let store = SsoStore::in_memory().unwrap();
+        store.link_device("999", &claims("s", &[]));
+        assert!(store.get_device_mapping("999").is_some());
+        assert!(store.unlink_device("999"));
+        assert!(store.get_device_mapping("999").is_none());
+    }
+
+    #[test]
+    fn devices_for_subject_lists_all() {
+        let store = SsoStore::in_memory().unwrap();
+        store.link_device("1", &claims("s", &[]));
+        store.link_device("2", &claims("s", &[]));
+        store.link_device("3", &claims("other", &[]));
+        let devs = store.devices_for_subject("s");
+        assert_eq!(devs.len(), 2);
+    }
+}

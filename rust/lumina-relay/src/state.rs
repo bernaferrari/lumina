@@ -8,6 +8,8 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::sso::OidcProvider;
+use crate::sso_store::SsoStore;
 use crate::store::RelayStore;
 
 /// Shared application state handed to every route handler.
@@ -28,6 +30,15 @@ pub struct AppState {
     pub public_scheme: String,
     /// Cap on the per-device connection queue (0 disables queueing).
     pub max_queue_size: usize,
+    /// OIDC Relying Party. `None` when the `RELAY_OIDC_*` env vars are unset
+    /// (SSO disabled — fully backward compatible).
+    #[allow(clippy::redundant_allocation)]
+    pub oidc: Option<Arc<OidcProvider>>,
+    /// Durable device↔identity ownership bindings (the `sso_subjects` table).
+    pub sso_store: Arc<SsoStore>,
+    /// `RELAY_SSO_REQUIRED_GROUPS` allowlist. When non-empty, only viewers in
+    /// one of these groups may connect to an enterprise-managed host.
+    pub sso_required_groups: Vec<String>,
 }
 
 /// All of the relay's in-memory maps, grouped behind one [`RwLock`] on
@@ -50,6 +61,38 @@ pub struct RelayEphemeralState {
     pub viewer_queues: HashMap<String, Vec<QueuedViewer>>,
     /// viewer_id -> session credentials minted on promotion; consumed on pickup.
     pub promoted_viewers: HashMap<String, PromotedSession>,
+    /// transfer_id -> an in-flight session handoff awaiting the target's
+    /// accept/decline. Drives the relay-side coordination of session transfers
+    /// without disconnecting the host; also persisted in the durable ledger.
+    pub pending_transfers: HashMap<String, TransferRequest>,
+}
+
+/// An in-flight session transfer (handoff) coordinated by the relay. Mirrored
+/// to the durable `session_transfers` ledger; the ephemeral copy lets the
+/// accept/decline endpoints resolve a transfer under one lock without a store
+/// round-trip.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct TransferRequest {
+    #[serde(rename = "transferId")]
+    pub transfer_id: String,
+    #[serde(rename = "sessionId")]
+    pub session_id: String,
+    #[serde(rename = "fromDeviceId")]
+    pub from_device_id: String,
+    #[serde(rename = "toDeviceId")]
+    pub to_device_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "createdAt")]
+    pub created_at: f64,
+    /// The fresh relay session minted for the target viewer. The current
+    /// session stays alive; this new session is what the target connects to
+    /// once it accepts, and what the host discovers via its pending-session poll.
+    #[serde(rename = "newSessionId")]
+    pub new_session_id: String,
+    /// Bearer token authorizing the target's new session traffic.
+    #[serde(rename = "newSessionToken", skip_serializing_if = "Option::is_none")]
+    pub new_session_token: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -103,6 +146,10 @@ pub struct RegisterDeviceRequest {
     pub token: Option<String>,
     #[serde(default, alias = "hostCertB64")]
     pub host_cert_b64: Option<String>,
+    /// Optional OIDC ID token. When present (and SSO is enabled), the device is
+    /// bound to the verified identity and becomes "enterprise-managed".
+    #[serde(default, alias = "oidcToken", rename = "oidc_token")]
+    pub oidc_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -119,6 +166,11 @@ pub struct ConnectDeviceRequest {
     /// placed in the connection queue instead of opening a second session.
     #[serde(default)]
     pub queue: bool,
+    /// Optional SSO credential: a relay token (from `/v1/auth/sso/callback` or
+    /// `/verify`) or a raw OIDC ID token. Required when connecting to an
+    /// enterprise-managed host (group-based ACL).
+    #[serde(default, alias = "oidcToken", rename = "oidc_token")]
+    pub oidc_token: Option<String>,
 }
 
 /// Body for the auth-gated 2FA endpoints (`token` = device owner proof, same
@@ -303,6 +355,27 @@ pub struct NotesUpdateRequest {
     pub tags: Option<Vec<String>>,
 }
 
+/// Body for `POST /v1/sessions/{id}/transfer` — hand the active session off to
+/// another viewer. Authenticated by the current viewer's session `token`.
+#[derive(Deserialize)]
+pub struct TransferSessionRequest {
+    /// Session bearer token proving the caller owns the active session.
+    pub token: String,
+    #[serde(alias = "targetDeviceId")]
+    pub target_device_id: String,
+    /// Optional human note shown to the target (e.g. "Escalating to senior support").
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+/// Body for `POST /v1/sessions/transfer/{transfer_id}/accept` and `/decline` —
+/// the target viewer's decision on an incoming handoff. Authenticated by the
+/// target device's bearer `token`.
+#[derive(Deserialize)]
+pub struct TransferActionRequest {
+    pub token: String,
+}
+
 /// Query params for `GET /v1/devices/{id}/queue`. A device token yields the
 /// full queue (host view); a viewer token + `viewerId` yields that viewer's
 /// position or promoted-session credentials.
@@ -335,6 +408,15 @@ pub struct HistoryQuery {
     pub session_id: Option<String>,
     #[serde(default)]
     pub token: Option<String>,
+}
+
+/// Query params for `GET /v1/sessions/transfer/incoming` — a device polls for
+/// session transfers addressed to it. Authenticated by the device bearer `token`.
+#[derive(Deserialize)]
+pub struct TransferIncomingQuery {
+    #[serde(alias = "deviceId")]
+    pub device_id: String,
+    pub token: String,
 }
 
 pub const ONLINE_TIMEOUT_SEC: f64 = 90.0;

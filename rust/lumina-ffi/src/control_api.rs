@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use lumina_core::control::{
-    AudioFramePayload, CollabCursorPayload, ControlMessage, StreamConfigPayload,
-    ViewerVideoPayload,
+    AudioFramePayload, CollabCursorPayload, ControlMessage, SessionTransferPayload,
+    StreamConfigPayload, ViewerVideoPayload,
 };
 
 use crate::engine::{dispatch_control_message, send_control_message, ENGINE};
@@ -36,6 +36,26 @@ pub fn send_curtain(enabled: bool) -> Result<(), LuminaFfiError> {
 #[uniffi::export]
 pub fn send_power_action(action: String) -> Result<(), LuminaFfiError> {
     dispatch_control_message(ControlMessage::power_action(&action))
+}
+
+/// Notify the host that the active session is being transferred (handed off)
+/// to another operator. The host surfaces a dialog to the current operator and
+/// logs the handoff in its audit trail. The relay coordinates the actual
+/// connection handoff via its pending-session mechanism; this message is the
+/// in-band notification so the host/operator is aware in real time.
+#[uniffi::export]
+pub fn send_session_transfer(
+    transfer_id: String,
+    from_device: String,
+    to_device: String,
+    message: Option<String>,
+) -> Result<(), LuminaFfiError> {
+    dispatch_control_message(ControlMessage::session_transfer(&SessionTransferPayload {
+        transfer_id,
+        from_device,
+        to_device,
+        message,
+    }))
 }
 
 /// Toggle reverse (natural) scroll direction on the remote host.

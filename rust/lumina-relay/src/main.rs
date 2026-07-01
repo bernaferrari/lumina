@@ -11,6 +11,8 @@ use parking_lot::RwLock;
 use tracing::info;
 
 use lumina_relay::routes::build_router;
+use lumina_relay::sso::{required_groups_from_env, OidcConfig, OidcProvider};
+use lumina_relay::sso_store::SsoStore;
 use lumina_relay::state::{AppState, MAX_QUEUE_SIZE_DEFAULT, RelayEphemeralState};
 use lumina_relay::store::RelayStore;
 use lumina_relay::util::{devices_file_path, relay_db_path, run_eviction_loop};
@@ -43,7 +45,17 @@ async fn main() -> anyhow::Result<()> {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(MAX_QUEUE_SIZE_DEFAULT);
-
+    // SSO / OpenID Connect: enabled only when all four RELAY_OIDC_* env vars
+    // are set. When unset, `oidc` is `None` and the relay behaves exactly as
+    // before. The SSO ownership store shares the registry DB file (WAL-safe).
+    let oidc_config = OidcConfig::from_env();
+    if oidc_config.is_some() {
+        info!("SSO/OIDC enabled (issuer from RELAY_OIDC_ISSUER)");
+    } else {
+        info!("SSO/OIDC disabled (RELAY_OIDC_* env vars not set)");
+    }
+    let sso_store = Arc::new(SsoStore::open(&db_path)?);
+    let sso_required_groups = required_groups_from_env();
 
     let state = AppState {
         store,
@@ -51,6 +63,9 @@ async fn main() -> anyhow::Result<()> {
         web_root,
         public_scheme,
         max_queue_size,
+        oidc: oidc_config.map(|c| Arc::new(OidcProvider::new(c))),
+        sso_store,
+        sso_required_groups,
     };
 
     let app = build_router(state.clone(), true);

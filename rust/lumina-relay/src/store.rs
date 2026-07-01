@@ -43,6 +43,18 @@ pub struct SessionRecord {
     pub ended_at: Option<f64>,
 }
 
+/// A persisted session-transfer (handoff) request. `status` is one of
+/// `"pending"`, `"accepted"`, `"declined"`, or `"superseded"`.
+pub struct TransferRecord {
+    pub transfer_id: String,
+    pub session_id: String,
+    pub from_device: String,
+    pub to_device: String,
+    pub message: String,
+    pub status: String,
+    pub created_at: f64,
+}
+
 impl RelayStore {
     /// Open (or create) the registry file and ensure the schema.
     pub fn open(path: &Path) -> Result<Self> {
@@ -112,7 +124,18 @@ impl RelayStore {
                 tags           TEXT NOT NULL DEFAULT ''
             );
              CREATE INDEX IF NOT EXISTS idx_session_history_session_id
-                 ON session_history(session_id);",
+                 ON session_history(session_id);
+             CREATE TABLE IF NOT EXISTS session_transfers (
+                 transfer_id TEXT PRIMARY KEY,
+                 session_id  TEXT NOT NULL,
+                 from_device TEXT NOT NULL,
+                 to_device   TEXT NOT NULL,
+                 message     TEXT NOT NULL DEFAULT '',
+                 status      TEXT NOT NULL,
+                 created_at  REAL NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_session_transfers_session_id
+                 ON session_transfers(session_id);",
         )?;
         // Idempotent column migration for pre-existing databases.
         ensure_column(conn, "session_history", "notes", "TEXT NOT NULL DEFAULT ''")?;
@@ -518,6 +541,99 @@ impl RelayStore {
             (None, None) => false,
         }
     }
+
+    // --- session transfers (handoff ledger) -------------------------------
+
+    /// Record a new session transfer as `pending`. Idempotent per `transfer_id`
+    /// (a re-insert replaces the row). Returns the persisted record's id.
+    pub fn record_transfer(
+        &self,
+        transfer_id: &str,
+        session_id: &str,
+        from_device: &str,
+        to_device: &str,
+        message: &str,
+        created_at: f64,
+    ) {
+        let conn = self.conn.lock();
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO session_transfers
+                (transfer_id, session_id, from_device, to_device, message, status, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6)",
+            params![transfer_id, session_id, from_device, to_device, message, created_at],
+        );
+    }
+
+    /// Fetch a transfer by id.
+    pub fn get_transfer(&self, transfer_id: &str) -> Option<TransferRecord> {
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT transfer_id, session_id, from_device, to_device, message, status, created_at
+             FROM session_transfers WHERE transfer_id = ?1",
+            params![transfer_id],
+            row_to_transfer,
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    /// Every pending transfer targeting `to_device` (newest-first), so a viewer
+    /// can poll for incoming handoffs.
+    pub fn pending_transfers_for(&self, to_device: &str) -> Vec<TransferRecord> {
+        let conn = self.conn.lock();
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT transfer_id, session_id, from_device, to_device, message, status, created_at
+             FROM session_transfers WHERE to_device = ?1 AND status = 'pending'
+             ORDER BY created_at DESC",
+        ) else {
+            return Vec::new();
+        };
+        stmt.query_map(params![to_device], row_to_transfer)
+            .map(|rows| rows.filter_map(|item| item.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Advance a transfer's status. Only the first caller wins (the row must
+    /// still be `pending`), preventing a double-accept/double-decline. Returns
+    /// `true` when a row was updated.
+    pub fn update_transfer_status(&self, transfer_id: &str, status: &str) -> bool {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE session_transfers SET status = ?2
+             WHERE transfer_id = ?1 AND status = 'pending'",
+            params![transfer_id, status],
+        )
+        .is_ok_and(|n| n == 1)
+    }
+
+    /// Mark every still-pending transfer for a session as superseded (e.g. when
+    /// the session ends). Returns the count of rows updated.
+    pub fn supersede_transfers_for_session(&self, session_id: &str) -> usize {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE session_transfers SET status = 'superseded'
+             WHERE session_id = ?1 AND status = 'pending'",
+            params![session_id],
+        )
+        .unwrap_or(0)
+    }
+
+    /// Recent transfers for a session (newest-first), used to surface handoffs
+    /// alongside the session-history log.
+    pub fn transfers_for_session(&self, session_id: &str) -> Vec<TransferRecord> {
+        let conn = self.conn.lock();
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT transfer_id, session_id, from_device, to_device, message, status, created_at
+             FROM session_transfers WHERE session_id = ?1
+             ORDER BY created_at DESC",
+        ) else {
+            return Vec::new();
+        };
+        stmt.query_map(params![session_id], row_to_transfer)
+            .map(|rows| rows.filter_map(|item| item.ok()).collect())
+            .unwrap_or_default()
+    }
 }
 
 fn row_to_device(row: &Row<'_>) -> rusqlite::Result<DeviceRecord> {
@@ -549,6 +665,18 @@ fn row_to_log(row: &Row<'_>) -> rusqlite::Result<SessionLogEntry> {
         ended_at: row.get(6)?,
         notes: row.get(7)?,
         tags,
+    })
+}
+
+fn row_to_transfer(row: &Row<'_>) -> rusqlite::Result<TransferRecord> {
+    Ok(TransferRecord {
+        transfer_id: row.get(0)?,
+        session_id: row.get(1)?,
+        from_device: row.get(2)?,
+        to_device: row.get(3)?,
+        message: row.get(4)?,
+        status: row.get(5)?,
+        created_at: row.get(6)?,
     })
 }
 

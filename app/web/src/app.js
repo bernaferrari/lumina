@@ -25,6 +25,14 @@ import {
   getRecentRelayDevices,
 } from "./connect.js";
 import { connectToRelayDevice, listRelayDevices, relayBaseUrl } from "./relay.js";
+import {
+  consumeSsoFragment,
+  fetchSsoConfig,
+  getRelayToken,
+  getSsoIdentity,
+  isSsoAuthenticated,
+  startSsoLogin,
+} from "./sso.js";
 import { LuminaWebRtcViewer } from "./webrtc.js";
 import { RemoteAudioPlayer } from "./audio.js";
 import {
@@ -596,7 +604,9 @@ async function connectRelay(deviceId, password) {
     // FIX: the previous code built the WebRTC viewer from an undefined
     // `session`. Actually obtain one from the relay connect endpoint first,
     // then sign in through the shared path used by both flows below.
-    const session = await connectToRelayDevice(deviceId, password);
+    const session = await connectToRelayDevice(deviceId, password, relayBaseUrl(), {
+      oidcToken: getRelayToken(),
+    });
     await connectRelaySession(session);
   } catch (error) {
     console.warn("relay connect failed", error);
@@ -1577,6 +1587,39 @@ function registerServiceWorker() {
   });
 }
 
+async function initSso() {
+  // Handle the SSO callback redirect: a relay token in the URL fragment (set by
+  // /v1/auth/sso/callback) or a ?sso_error flag.
+  const { error } = consumeSsoFragment();
+  if (error) setStatus(error, "error");
+  updateSsoChip();
+
+  // Reveal the "Sign in with SSO" button when the relay has SSO enabled.
+  try {
+    const cfg = await fetchSsoConfig();
+    const btn = document.getElementById("btn-sso");
+    if (btn && cfg.enabled) {
+      btn.hidden = false;
+      btn.addEventListener("click", () => startSsoLogin());
+    }
+  } catch {
+    /* SSO unavailable — keep the button hidden. */
+  }
+}
+
+function updateSsoChip() {
+  const chip = document.getElementById("sso-user-chip");
+  if (!chip) return;
+  if (isSsoAuthenticated()) {
+    const id = getSsoIdentity();
+    const who = (id && (id.email || id.subject)) || "SSO user";
+    chip.hidden = false;
+    chip.textContent = `Signed in as ${who}`;
+  } else {
+    chip.hidden = true;
+  }
+}
+
 function bootstrap() {
   const params = new URLSearchParams(location.search);
   const host = params.get("device") || defaultHost();
@@ -1595,8 +1638,8 @@ function bootstrap() {
   bindInput();
   bindChrome();
   bindShortcuts();
-  startHealthLoop();
   registerServiceWorker();
+  initSso();
 
   if (wormholeCode) {
     // The code is one-time — strip it from the URL so a refresh doesn't replay

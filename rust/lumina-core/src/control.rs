@@ -46,6 +46,30 @@ pub const MSG_PERMISSION_REQUEST: u8 = 25;
 /// Host grants or denies a viewer's permission request (host → viewer). Payload:
 /// JSON of [`PermissionResponsePayload`] with the decision and scope.
 pub const MSG_PERMISSION_RESPONSE: u8 = 26;
+/// Start a VPN tunnel over a dedicated QUIC bi-stream (viewer → host). The
+/// payload is the JSON [`VpnConfig`] (interface name, MTU, subnet). On receipt
+/// the host creates a TUN device and runs a bidirectional packet-forwarding
+/// loop bridging the TUN to a new host-initiated QUIC stream. Requires the
+/// `vpn` feature and root/admin privileges; the host refuses if `--enable-vpn`
+/// was not passed.
+pub const MSG_VPN_START: u8 = 30;
+/// Stop an active VPN tunnel (viewer → host). No payload. The host tears down
+/// its TUN device and closes the forwarding stream.
+pub const MSG_VPN_STOP: u8 = 31;
+/// A session transfer has been initiated (relay → host). Notifies the host —
+/// and through it the current operator — that ownership of the active session
+/// is being handed to another viewer. Payload: JSON of
+/// [`SessionTransferPayload`] carrying the transfer id and the source/target
+/// devices. The host surfaces a dialog so the operator can ack the handoff.
+pub const MSG_SESSION_TRANSFER: u8 = 40;
+/// The target viewer accepted an incoming session transfer (viewer → relay).
+/// Carries the [`SessionTransferPayload`] so the relay can correlate it with
+/// the pending request and complete the handoff.
+pub const MSG_TRANSFER_ACCEPT: u8 = 41;
+/// The target viewer declined an incoming session transfer (viewer → relay).
+/// Carries the [`SessionTransferPayload`] so the relay can mark the pending
+/// request as declined and notify the original viewer.
+pub const MSG_TRANSFER_DECLINE: u8 = 42;
 /// Remote power action requested by the viewer (reboot / shutdown / lock /
 /// logoff). The payload is the JSON [`PowerActionPayload`]; the host executes
 /// the matching system command when power actions are enabled.
@@ -250,6 +274,46 @@ pub struct PermissionResponsePayload {
     pub action: PermissionAction,
     pub granted: bool,
     pub scope: PermissionScope,
+}
+
+/// Metadata for a session transfer (handoff to another operator). Carried by
+/// [`MSG_SESSION_TRANSFER`] / [`MSG_TRANSFER_ACCEPT`] / [`MSG_TRANSFER_DECLINE`].
+/// `from_device` is the current viewer relinquishing the session; `to_device`
+/// is the operator taking it over; `message` is an optional human note such as
+/// "Escalating to senior support".
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SessionTransferPayload {
+    pub transfer_id: String,
+    pub from_device: String,
+    pub to_device: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Configuration for a VPN tunnel, carried by [`MSG_VPN_START`]. Both peers
+/// create a TUN device on this subnet: the host takes the first usable address
+/// (`.1`) and the viewer the second (`.2`). Creating a TUN device requires
+/// root/admin privileges (`CAP_NET_ADMIN` on Linux, `sudo` on macOS); the host
+/// additionally requires the `--enable-vpn` flag.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VpnConfig {
+    /// TUN interface name, e.g. `luminavpn0`. On macOS the kernel assigns a
+    /// `utunN` name and this field is informational.
+    pub tunnel_name: String,
+    /// MTU for the virtual interface (1400 is a safe default under QUIC).
+    pub mtu: u32,
+    /// Subnet shared by both peers, e.g. `10.8.0.0/24`.
+    pub subnet: String,
+}
+
+impl Default for VpnConfig {
+    fn default() -> Self {
+        Self {
+            tunnel_name: "luminavpn0".to_owned(),
+            mtu: 1400,
+            subnet: "10.8.0.0/24".to_owned(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -654,6 +718,54 @@ impl ControlMessage {
         serde_json::from_slice(&self.payload)
             .map_err(|error| LuminaError::Transport(error.to_string()))
     }
+
+    pub fn session_transfer(payload: &SessionTransferPayload) -> Self {
+        Self {
+            kind: MSG_SESSION_TRANSFER,
+            payload: serde_json::to_vec(payload).unwrap_or_default(),
+        }
+    }
+
+    pub fn transfer_accept(payload: &SessionTransferPayload) -> Self {
+        Self {
+            kind: MSG_TRANSFER_ACCEPT,
+            payload: serde_json::to_vec(payload).unwrap_or_default(),
+        }
+    }
+
+    pub fn transfer_decline(payload: &SessionTransferPayload) -> Self {
+        Self {
+            kind: MSG_TRANSFER_DECLINE,
+            payload: serde_json::to_vec(payload).unwrap_or_default(),
+        }
+    }
+
+    pub fn parse_session_transfer(&self) -> Result<SessionTransferPayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    /// Build a [`MSG_VPN_START`] request carrying the tunnel configuration.
+    pub fn vpn_start(config: &VpnConfig) -> Self {
+        Self {
+            kind: MSG_VPN_START,
+            payload: serde_json::to_vec(config).unwrap_or_default(),
+        }
+    }
+
+    /// Build a [`MSG_VPN_STOP`] signal — empty payload.
+    pub fn vpn_stop() -> Self {
+        Self {
+            kind: MSG_VPN_STOP,
+            payload: Vec::new(),
+        }
+    }
+
+    /// Parse the [`VpnConfig`] carried by a [`MSG_VPN_START`] message.
+    pub fn parse_vpn_config(&self) -> Result<VpnConfig> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -805,5 +917,54 @@ mod tests {
         assert_eq!(parsed.device_id, "dev-1");
         assert_eq!(parsed.position, 3);
         assert_eq!(parsed.estimated_wait_seconds, 180);
+    }
+
+    #[test]
+    fn round_trips_session_transfer() {
+        let payload = SessionTransferPayload {
+            transfer_id: "xfer_99".into(),
+            from_device: "viewer-a".into(),
+            to_device: "viewer-b".into(),
+            message: Some("Escalating to senior support".into()),
+        };
+        for original in [
+            ControlMessage::session_transfer(&payload),
+            ControlMessage::transfer_accept(&payload),
+            ControlMessage::transfer_decline(&payload),
+        ] {
+            let decoded = ControlMessage::decode(&original.encode()).expect("decode");
+            let parsed = decoded.parse_session_transfer().expect("transfer");
+            assert_eq!(parsed, payload);
+        }
+        assert_eq!(ControlMessage::session_transfer(&payload).kind, MSG_SESSION_TRANSFER);
+        assert_eq!(ControlMessage::transfer_accept(&payload).kind, MSG_TRANSFER_ACCEPT);
+        assert_eq!(ControlMessage::transfer_decline(&payload).kind, MSG_TRANSFER_DECLINE);
+
+        // An omitted message round-trips as None.
+        let no_msg = SessionTransferPayload {
+            transfer_id: "xfer_1".into(),
+            from_device: "a".into(),
+            to_device: "b".into(),
+            message: None,
+        };
+        let decoded = ControlMessage::decode(&ControlMessage::session_transfer(&no_msg).encode()).expect("decode");
+        assert_eq!(decoded.parse_session_transfer().expect("transfer").message, None);
+    }
+
+    #[test]
+    fn round_trips_vpn_config() {
+        let config = VpnConfig {
+            tunnel_name: "luminavpn0".into(),
+            mtu: 1400,
+            subnet: "10.8.0.0/24".into(),
+        };
+        let start = ControlMessage::vpn_start(&config);
+        assert_eq!(start.kind, MSG_VPN_START);
+        let decoded = ControlMessage::decode(&start.encode()).expect("decode");
+        assert_eq!(decoded.parse_vpn_config().expect("config"), config);
+
+        let stop = ControlMessage::vpn_stop();
+        assert_eq!(stop.kind, MSG_VPN_STOP);
+        assert!(stop.payload.is_empty());
     }
 }

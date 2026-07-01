@@ -1870,6 +1870,12 @@ public enum LuminaFfiError: Swift.Error, Equatable, Hashable, Foundation.Localiz
      * or authentication-tag mismatch (tampering / wrong key).
      */
     case Crypto
+    /**
+     * Caller-supplied input was invalid (e.g. malformed VPN config JSON, or a
+     * privileged operation failed because the process lacks permissions).
+     */
+    case InvalidInput(String
+    )
 
     
 
@@ -1906,6 +1912,9 @@ public struct FfiConverterTypeLuminaFfiError: FfiConverterRustBuffer {
         case 5: return .FileTransfer
         case 6: return .AuthFailed
         case 7: return .Crypto
+        case 8: return .InvalidInput(
+            try FfiConverterString.read(from: &buf)
+            )
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -1945,6 +1954,11 @@ public struct FfiConverterTypeLuminaFfiError: FfiConverterRustBuffer {
         case .Crypto:
             writeInt(&buf, Int32(7))
         
+        
+        case let .InvalidInput(v1):
+            writeInt(&buf, Int32(8))
+            FfiConverterString.write(v1, into: &buf)
+            
         }
     }
 }
@@ -3896,6 +3910,22 @@ public func sendPowerAction(action: String)throws   {try rustCallWithError(FfiCo
     )
 }
 }
+/**
+ * Notify the host that the active session is being transferred (handed off)
+ * to another operator. The host surfaces a dialog to the current operator and
+ * logs the handoff in its audit trail. The relay coordinates the actual
+ * connection handoff via its pending-session mechanism; this message is the
+ * in-band notification so the host/operator is aware in real time.
+ */
+public func sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_send_session_transfer(
+        FfiConverterString.lower(transferId),
+        FfiConverterString.lower(fromDevice),
+        FfiConverterString.lower(toDevice),
+        FfiConverterOptionString.lower(message),$0
+    )
+}
+}
 public func sendStreamConfig(maxWidth: UInt32, maxHeight: UInt32, bitrateKbps: UInt32, maxFps: UInt32, colorSpace: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_send_stream_config(
         FfiConverterUInt32.lower(maxWidth),
@@ -4708,6 +4738,24 @@ public func vncSshExec(command: String)throws  -> LuminaSshExecResult  {
     )
 })
 }
+/**
+ * Start a VPN tunnel with the given JSON [`VpnConfig`] (tunnel_name, mtu,
+ * subnet). Requires an active session and root/admin privileges.
+ */
+public func startVpnTunnel(configJson: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_start_vpn_tunnel(
+        FfiConverterString.lower(configJson),$0
+    )
+}
+}
+/**
+ * Stop an active VPN tunnel and notify the host to tear down its end.
+ */
+public func stopVpnTunnel()  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_stop_vpn_tunnel($0
+    )
+}
+}
 public func webrtcConnectHost(signalingUrl: String, sessionId: String, sessionToken: String?, stunUrl: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_webrtc_connect_host(
         FfiConverterString.lower(signalingUrl),
@@ -4815,6 +4863,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_send_power_action() != 35266) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_send_session_transfer() != 62368) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_send_stream_config() != 36961) {
@@ -5148,6 +5199,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_ssh_exec() != 55748) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_start_vpn_tunnel() != 53361) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_stop_vpn_tunnel() != 43864) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_webrtc_connect_host() != 27493) {

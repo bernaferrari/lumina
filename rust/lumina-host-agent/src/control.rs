@@ -8,8 +8,8 @@ use lumina_core::control::{
     ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
     MSG_CLIPBOARD, MSG_CURTAIN, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
     MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS,
-    MSG_SELECT_DISPLAY, MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO, MSG_WHITEBOARD,
-    MSG_POWER_ACTION,
+    MSG_POWER_ACTION, MSG_SELECT_DISPLAY, MSG_SESSION_TRANSFER, MSG_SET_SCROLL_DIR,
+    MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO, MSG_VPN_START, MSG_VPN_STOP, MSG_WHITEBOARD,
 };
 use lumina_core::file_browser::{list_directory, resolve_upload_directory};
 use lumina_core::file_transfer::{
@@ -47,6 +47,7 @@ fn now_millis() -> u64 {
 #[allow(clippy::too_many_arguments)]
 pub async fn run_control_loop(
     mut stream: ControlStream,
+    connection: lumina_transport::quic::QuicConnection,
     display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
     on_disconnect: DisconnectPowerAction,
@@ -59,6 +60,9 @@ pub async fn run_control_loop(
     // are denied and audited rather than executed. Sourced from the host
     // `--allow-power-actions` flag.
     allow_power_actions: bool,
+    // Whether viewers may start a VPN tunnel (TUN/TAP over QUIC). Sourced from
+    // the host `--enable-vpn` flag.
+    enable_vpn: bool,
 ) -> Result<()> {
     if let Ok(displays) = list_displays() {
         stream
@@ -75,6 +79,10 @@ pub async fn run_control_loop(
     };
     let mut clipboard_poll = time::interval(Duration::from_secs(1));
     clipboard_poll.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
+
+    // Active VPN tunnel handle, if the viewer has started one. Teared down on
+    // MSG_VPN_STOP or when the control loop exits (handle dropped).
+    let mut vpn: Option<crate::vpn_tunnel::VpnHandle> = None;
 
     loop {
         tokio::select! {
@@ -120,6 +128,9 @@ pub async fn run_control_loop(
                     &mut clipboard,
                     &session_id,
                     allow_power_actions,
+                    &connection,
+                    enable_vpn,
+                    &mut vpn,
                 )
                 .await
                 {
@@ -171,7 +182,8 @@ pub async fn run_control_loop(
 
     Ok(())
 }
-
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(feature = "vpn"), allow(unused_variables))]
 async fn handle_control_message(
     stream: &mut ControlStream,
     message: ControlMessage,
@@ -180,6 +192,9 @@ async fn handle_control_message(
     clipboard: &mut ClipboardSyncState,
     session_id: &str,
     allow_power_actions: bool,
+    connection: &lumina_transport::quic::QuicConnection,
+    enable_vpn: bool,
+    #[allow(unused_variables)] vpn: &mut Option<crate::vpn_tunnel::VpnHandle>,
 ) -> Result<()> {
     match message.kind {
             MSG_LIST_DISPLAYS => {
@@ -494,6 +509,101 @@ async fn handle_control_message(
                 },
                 Err(error) => warn!("invalid power action payload: {error}"),
             },
+            MSG_SESSION_TRANSFER => match message.parse_session_transfer() {
+                Ok(payload) => {
+                    info!(
+                        "session transfer initiated: {} → {} (transfer {}){}",
+                        payload.from_device,
+                        payload.to_device,
+                        payload.transfer_id,
+                        payload
+                            .message
+                            .as_deref()
+                            .map(|m| format!(" — {m}"))
+                            .unwrap_or_default()
+                    );
+                    audit::record_session_transfer(
+                        session_id,
+                        &payload.transfer_id,
+                        &payload.from_device,
+                        &payload.to_device,
+                        "initiated",
+                        payload.message.as_deref(),
+                    );
+                }
+                Err(error) => warn!("invalid session-transfer payload: {error}"),
+            },
+            MSG_VPN_START => match message.parse_vpn_config() {
+                Ok(config) => {
+                    if !enable_vpn {
+                        warn!(
+                            "VPN start requested for {session_id} but --enable-vpn is not set"
+                        );
+                        audit::record_connection_rejected(session_id, "vpn_disabled");
+                        let _ = stream
+                            .send_message(&ControlMessage::chat(
+                                "VPN tunneling is disabled on this host (requires --enable-vpn).",
+                                true,
+                            ))
+                            .await;
+                    } else {
+                        #[cfg(feature = "vpn")]
+                        {
+                            match crate::vpn_tunnel::start_vpn(
+                                connection.clone(),
+                                config.clone(),
+                                session_id,
+                            )
+                            .await
+                            {
+                                Some(handle) => {
+                                    *vpn = Some(handle);
+                                    info!(
+                                        "VPN tunnel started for {session_id} on {}",
+                                        config.subnet
+                                    );
+                                    let _ = stream
+                                        .send_message(&ControlMessage::chat(
+                                            format!(
+                                                "VPN tunnel up on {} (mtu {}).",
+                                                config.subnet, config.mtu
+                                            ),
+                                            true,
+                                        ))
+                                        .await;
+                                }
+                                None => {
+                                    let _ = stream
+                                        .send_message(&ControlMessage::chat(
+                                            "VPN tunnel could not be created — the host needs root/admin privileges and the vpn feature.",
+                                            true,
+                                        ))
+                                        .await;
+                                }
+                            }
+                        }
+                        #[cfg(not(feature = "vpn"))]
+                        {
+                            warn!(
+                                "VPN start requested for {session_id} but the vpn feature is not compiled in"
+                            );
+                            let _ = stream
+                                .send_message(&ControlMessage::chat(
+                                    "VPN tunneling is not available in this host build.",
+                                    true,
+                                ))
+                                .await;
+                        }
+                    }
+                }
+                Err(error) => warn!("invalid VPN config payload: {error}"),
+            },
+            MSG_VPN_STOP => {
+                if let Some(handle) = vpn.take() {
+                    handle.stop();
+                    info!("VPN tunnel torn down for {session_id}");
+                }
+            }
             other => warn!("unexpected control message type: {other}"),
         }
     Ok(())

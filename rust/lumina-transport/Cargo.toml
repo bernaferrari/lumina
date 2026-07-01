@@ -9,6 +9,9 @@ license.workspace = true
 default = ["webrtc"]
 webrtc = ["dep:webrtc", "dep:bytes"]
 str0m-webrtc = ["dep:str0m"]
+## VPN tunneling over QUIC via TUN/TAP devices. Requires the `tun` crate and
+## root/admin privileges at runtime. Off by default.
+vpn = ["dep:tun", "dep:ipnet"]
 
 [dependencies]
 bytes = { version = "1.12", optional = true }
@@ -28,3 +31,7 @@ rcgen = { workspace = true }
 rustls-pemfile = { workspace = true }
 webrtc = { version = "0.17.1", optional = true }
 str0m = { version = "0.20", default-features = false, features = ["rust-crypto"], optional = true }
+ipnet = { version = "2.11", optional = true }
+## Cross-platform TUN/TAP device access (Linux, macOS, Windows). The `async`
+## feature gates the tokio-backed `AsyncDevice` used for non-blocking packet I/O.
+tun = { version = "0.7", default-features = false, features = ["async"], optional = true }

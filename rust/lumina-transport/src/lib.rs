@@ -8,6 +8,8 @@ pub mod tls;
 pub mod webrtc;
 #[cfg(feature = "str0m-webrtc")]
 pub mod str0m_webrtc;
+#[cfg(feature = "vpn")]
+pub mod vpn;
 
 pub use latest::{coalesce_latest, LatestSlot};
 pub use handshake::{client_handshake, server_handshake};
