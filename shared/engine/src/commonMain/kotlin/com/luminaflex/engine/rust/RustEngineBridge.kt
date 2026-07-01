@@ -104,6 +104,9 @@ expect class RustEngineBridge() {
     fun sendChat(text: String)
     fun captureScreenshot(): RustVideoFrame
     fun requestSwitchSides()
+    fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?)
+    fun startVpnTunnel(configJson: String)
+    fun stopVpnTunnel()
     fun setReverseScroll(enabled: Boolean)
     fun tcpTunnelOpen(localPort: Int): String
     fun tcpTunnelClose(tunnelId: String)

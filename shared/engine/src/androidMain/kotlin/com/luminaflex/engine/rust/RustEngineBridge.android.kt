@@ -164,6 +164,15 @@ actual class RustEngineBridge actual constructor() {
     actual fun requestSwitchSides() {
         UniffiBridgeCore.requestSwitchSides()
     }
+    actual fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?) {
+        UniffiBridgeCore.sendSessionTransfer(transferId, fromDevice, toDevice, message)
+    }
+    actual fun startVpnTunnel(configJson: String) {
+        UniffiBridgeCore.startVpnTunnel(configJson)
+    }
+    actual fun stopVpnTunnel() {
+        UniffiBridgeCore.stopVpnTunnel()
+    }
 
     actual fun setReverseScroll(enabled: Boolean) {
         UniffiBridgeCore.setReverseScroll(enabled)

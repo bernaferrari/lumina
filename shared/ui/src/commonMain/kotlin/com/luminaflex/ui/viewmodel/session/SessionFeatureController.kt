@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlin.random.Random
 import org.orbitmvi.orbit.ContainerHost
 
 /**
@@ -169,6 +170,49 @@ class SessionFeatureController(
     fun switchSides() = host.intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         runCatching { rustBridge.requestSwitchSides() }
+    }
+
+    /**
+     * Request that the live session be handed off to another device. Generates a
+     * unique transfer id, asks the host to relay it via [RustEngineBridge.sendSessionTransfer],
+     * and surfaces the outcome as a toast.
+     */
+    fun transferSession(targetDeviceId: String, message: String?) = host.intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        val transferId = "xfer-" + Random.nextLong(0, Long.MAX_VALUE).toString(16)
+        interactionLogger.action("screen.session", "session.transfer", mapOf("target" to targetDeviceId))
+        runCatching {
+            rustBridge.sendSessionTransfer(transferId, state.hostId, targetDeviceId, message)
+        }.onSuccess {
+            postSideEffect(SessionSideEffect.ShowToast("Session transfer requested"))
+        }.onFailure { error ->
+            postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Transfer failed"))
+        }
+    }
+
+    /**
+     * Start or stop the host-side VPN tunnel. Tunnels require admin/root on the
+     * remote host; failures (e.g. insufficient privileges) surface as a toast.
+     */
+    fun toggleVpn() = host.intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        val activating = !state.vpnTunnelActive
+        interactionLogger.action("screen.session", "vpn.toggle", mapOf("active" to activating.toString()))
+        runCatching {
+            if (activating) {
+                val config = """{"tunnelName":"luminavpn0","mtu":1400,"subnet":"10.8.0.0/24"}"""
+                rustBridge.startVpnTunnel(config)
+            } else {
+                rustBridge.stopVpnTunnel()
+            }
+        }.onSuccess {
+            reduce { state.copy(vpnTunnelActive = activating) }
+            postSideEffect(
+                SessionSideEffect.ShowToast(if (activating) "VPN tunnel started" else "VPN tunnel stopped"),
+            )
+        }.onFailure { error ->
+            postSideEffect(SessionSideEffect.ShowToast(error.message ?: "VPN failed — needs admin/root privileges"))
+        }
     }
 
     fun toggleReverseScroll() = host.intent {

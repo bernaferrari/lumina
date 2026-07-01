@@ -222,6 +222,21 @@ actual class RustEngineBridge actual constructor() {
             bridge.requestSwitchSidesAndReturnError(errorPtr)
         }
     }
+    actual fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?) {
+        IosFfiInterop.runBool("sendSessionTransfer") { errorPtr ->
+            bridge.sendSessionTransferWithTransferId(transferId, fromDevice, toDevice, message, errorPtr)
+        }
+    }
+    actual fun startVpnTunnel(configJson: String) {
+        IosFfiInterop.runBool("startVpnTunnel") { errorPtr ->
+            bridge.startVpnTunnelWithConfigJson(configJson, errorPtr)
+        }
+    }
+    actual fun stopVpnTunnel() {
+        IosFfiInterop.runBool("stopVpnTunnel") { errorPtr ->
+            bridge.stopVpnTunnelAndReturnError(errorPtr)
+        }
+    }
 
     actual fun setReverseScroll(enabled: Boolean) {
         IosFfiInterop.runBool("setReverseScroll") { errorPtr ->

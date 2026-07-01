@@ -188,6 +188,7 @@ internal fun SessionFloatingToolbar(
     val spatialSpec = LuminaExpressiveMotion.defaultSpatialSpec<IntOffset>()
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
     var powerMenuVisible by remember { mutableStateOf(false) }
+    var transferDialogVisible by remember { mutableStateOf(false) }
     var pendingPowerAction by remember { mutableStateOf<PowerAction?>(null) }
     AnimatedVisibility(
         visible = state.toolbarVisible,
@@ -248,6 +249,9 @@ internal fun SessionFloatingToolbar(
             powerActionsSupported = !state.isVncSession && !state.isRdpSession &&
                 state.permissions.allowPowerActions,
             onPower = { powerMenuVisible = true },
+            onTransferSession = { transferDialogVisible = true },
+            onToggleVpn = { viewModel.toggleVpn() },
+            vpnActive = state.vpnTunnelActive,
         )
     }
 
@@ -267,6 +271,15 @@ internal fun SessionFloatingToolbar(
             onConfirm = {
                 pendingPowerAction = null
                 viewModel.performPowerAction(action)
+            },
+        )
+    }
+    if (transferDialogVisible) {
+        SessionTransferDialog(
+            onDismiss = { transferDialogVisible = false },
+            onTransfer = { targetDeviceId, message ->
+                transferDialogVisible = false
+                viewModel.transferSession(targetDeviceId, message)
             },
         )
     }

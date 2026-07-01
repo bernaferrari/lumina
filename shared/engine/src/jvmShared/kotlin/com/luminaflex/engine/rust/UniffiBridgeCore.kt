@@ -181,6 +181,15 @@ internal object UniffiBridgeCore {
     fun requestSwitchSides() = ffiJvmCall {
         uniffi.lumina_ffi.requestSwitchSides()
     }
+    fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?) = ffiJvmCall {
+        uniffi.lumina_ffi.sendSessionTransfer(transferId, fromDevice, toDevice, message)
+    }
+    fun startVpnTunnel(configJson: String) = ffiJvmCall {
+        uniffi.lumina_ffi.startVpnTunnel(configJson)
+    }
+    fun stopVpnTunnel() = ffiJvmCall {
+        uniffi.lumina_ffi.stopVpnTunnel()
+    }
 
     fun setReverseScroll(enabled: Boolean) = ffiJvmCall {
         uniffi.lumina_ffi.setReverseScroll(enabled)

@@ -84,6 +84,8 @@ data class SessionUiState(
     val tunnelSheetVisible: Boolean = false,
     /** Ids of currently active SOCKS5 tunnels. */
     val tunnels: List<String> = emptyList(),
+    /** When true, a host-side VPN tunnel is active for this session. */
+    val vpnTunnelActive: Boolean = false,
     /** While true, a screenshot capture is in flight (disables the button). */
     val screenshotBusy: Boolean = false,
     /** When non-null, the viewer is waiting in the relay's connection queue at
