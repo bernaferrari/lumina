@@ -979,6 +979,13 @@ class SessionViewModel(
     // ── Switch sides ────────────────────────────────────────────────────────────
     fun switchSides() = featureController.switchSides()
 
+    // ── Session transfer ───────────────────────────────────────────────────────
+    fun transferSession(targetDeviceId: String, message: String?) =
+        featureController.transferSession(targetDeviceId, message)
+
+    // ── VPN tunnel ──────────────────────────────────────────────────────────────
+    fun toggleVpn() = featureController.toggleVpn()
+
     // ── Reverse scroll ──────────────────────────────────────────────────────────
     fun toggleReverseScroll() = featureController.toggleReverseScroll()
 

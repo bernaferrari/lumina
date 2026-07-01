@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DesktopWindows
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.VpnKey
+import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -131,6 +133,9 @@ fun LuminaSessionFloatingToolbar(
     onTunnels: () -> Unit = {},
     powerActionsSupported: Boolean = false,
     onPower: () -> Unit = {},
+    onTransferSession: (() -> Unit)? = null,
+    onToggleVpn: () -> Unit = {},
+    vpnActive: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var overflowOpen by remember { mutableStateOf(false) }
@@ -235,6 +240,23 @@ fun LuminaSessionFloatingToolbar(
         }
         add(SessionOverflowAction("Switch sides", Icons.Rounded.SwapHoriz, onClick = onSwitchSides))
         add(SessionOverflowAction("Tunnels", Icons.Rounded.VpnKey, onClick = onTunnels))
+        if (onTransferSession != null) {
+            add(
+                SessionOverflowAction(
+                    label = "Transfer session",
+                    icon = Icons.AutoMirrored.Rounded.Send,
+                    onClick = onTransferSession,
+                ),
+            )
+        }
+        add(
+            SessionOverflowAction(
+                label = if (vpnActive) "VPN tunnel on" else "VPN tunnel",
+                icon = Icons.Rounded.VpnLock,
+                selected = vpnActive,
+                onClick = onToggleVpn,
+            ),
+        )
         add(
             SessionOverflowAction(
                 label = if (reverseScroll) "Natural scroll on" else "Natural scroll",
