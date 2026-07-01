@@ -10,6 +10,7 @@ mod device_routes;
 mod health_routes;
 mod security_routes;
 mod session_routes;
+mod sso_routes;
 mod webrtc_routes;
 
 use std::convert::Infallible;
@@ -26,6 +27,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::services::ServeDir;
 
 use crate::state::{AppState, MAX_QUEUE_SIZE_DEFAULT, RelayEphemeralState, SessionLogEntry};
+use crate::sso_store::SsoStore;
 use crate::store::RelayStore;
 use crate::util::{hash_viewer_ip, now_epoch};
 
@@ -51,11 +53,22 @@ pub fn build_router(state: AppState, serve_web: bool) -> Router {
         .route("/v1/sessions/history", get(session_routes::session_history))
         .route("/v1/sessions/{id}", get(session_routes::get_session))
         .route("/v1/sessions/{id}/notes", put(session_routes::update_session_notes))
+        .route("/v1/sessions/{id}/transfer", post(session_routes::transfer_session))
+        // Session handoff: the target polls for incoming transfers, then
+        // accepts/declines. Static paths are registered before the {id} route.
+        .route("/v1/sessions/transfer/incoming", get(session_routes::transfer_incoming))
+        .route("/v1/sessions/transfer/{transfer_id}/accept", post(session_routes::accept_transfer))
+        .route("/v1/sessions/transfer/{transfer_id}/decline", post(session_routes::decline_transfer))
         .route(
             "/v1/webrtc/signal",
             get(webrtc_routes::webrtc_signal_get).post(webrtc_routes::webrtc_signal_post),
         )
         .route("/v1/auth/magic-link/request", post(security_routes::magic_link_request))
+        // SSO / OpenID Connect (env-gated; handlers no-op when SSO disabled).
+        .route("/v1/auth/sso/authorize", get(sso_routes::sso_authorize))
+        .route("/v1/auth/sso/callback", get(sso_routes::sso_callback))
+        .route("/v1/auth/sso/config", get(sso_routes::sso_config))
+        .route("/v1/auth/sso/verify", post(sso_routes::sso_verify))
         // Automation REST API (AnyDesk parity) — all auth-gated.
         .route("/v1/api/devices", get(api_routes::api_list_devices))
         .route("/v1/api/sessions/create", post(api_routes::api_create_session))
@@ -154,5 +167,9 @@ pub fn test_state() -> AppState {
         web_root: ".".into(),
         public_scheme: "http".into(),
         max_queue_size: MAX_QUEUE_SIZE_DEFAULT,
+        // SSO disabled in tests (no RELAY_OIDC_* env); in-memory ownership store.
+        oidc: None,
+        sso_store: Arc::new(SsoStore::in_memory().expect("in-memory SSO store")),
+        sso_required_groups: Vec::new(),
     }
 }

@@ -65,7 +65,7 @@ export async function listRelayDevices(baseUrl = relayBaseUrl()) {
  * @throws {AuthenticationError} If the relay rejects the credentials (HTTP 401/403).
  * @throws {ConnectionError} If the request fails transport or returns another non-OK status.
  */
-export async function connectToRelayDevice(deviceId, password, baseUrl = relayBaseUrl()) {
+export async function connectToRelayDevice(deviceId, password, baseUrl = relayBaseUrl(), opts = {}) {
   const id = (deviceId || "").trim();
   if (!isRelayDeviceId(id)) {
     throw new Error(
@@ -76,13 +76,20 @@ export async function connectToRelayDevice(deviceId, password, baseUrl = relayBa
     throw new Error("Password is required to connect to a relay device");
   }
 
+  // SSO: when the viewer is SSO-authenticated, attach the relay token so the
+  // relay's group-based ACL can authorize the connection to an
+  // enterprise-managed host.
+  const oidcToken = opts.oidcToken ?? null;
   const url = `${baseUrl}/v1/devices/connect`;
   let response;
   try {
     response = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceId: id, password }),
+      headers: {
+        "Content-Type": "application/json",
+        ...(oidcToken ? { Authorization: `Bearer ${oidcToken}` } : {}),
+      },
+      body: JSON.stringify(oidcToken ? { deviceId: id, password, oidcToken } : { deviceId: id, password }),
     });
   } catch (e) {
     throw new ConnectionError(`Relay connect failed: cannot reach ${url}`, { url, cause: e });

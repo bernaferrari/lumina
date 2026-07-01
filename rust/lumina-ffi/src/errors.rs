@@ -11,6 +11,9 @@ pub enum LuminaFfiError {
     /// At-rest credential AEAD failed: bad key length, malformed ciphertext,
     /// or authentication-tag mismatch (tampering / wrong key).
     Crypto,
+    /// Caller-supplied input was invalid (e.g. malformed VPN config JSON, or a
+    /// privileged operation failed because the process lacks permissions).
+    InvalidInput(String),
 }
 
 impl std::fmt::Display for LuminaFfiError {
@@ -23,6 +26,7 @@ impl std::fmt::Display for LuminaFfiError {
             Self::FileTransfer => write!(f, "file transfer failed"),
             Self::AuthFailed => write!(f, "end-to-end authentication failed"),
             Self::Crypto => write!(f, "credential cryptography failed"),
+            Self::InvalidInput(msg) => write!(f, "invalid input: {msg}"),
         }
     }
 }

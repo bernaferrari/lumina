@@ -19,7 +19,8 @@ audio-encode = ["lumina-encode/audio"]
 webrtc = ["lumina-transport/webrtc"]
 str0m-webrtc = ["lumina-transport/str0m-webrtc"]
 vaapi-encode = ["lumina-encode/vaapi-encode"]
-xdamage = ["lumina-encode/xdamage"]
+## VPN tunneling (TUN/TAP over QUIC). Requires root/admin at runtime.
+vpn = ["lumina-transport/vpn"]
 
 [dependencies]
 lumina-core = { path = "../lumina-core" }

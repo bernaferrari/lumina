@@ -11,6 +11,7 @@ mod relay_host;
 mod stream_runtime;
 mod moq_publish;
 mod moq_control;
+mod vpn_tunnel;
 
 mod webrtc_control;
 
@@ -225,6 +226,14 @@ struct Args {
     /// operator opts in to expose this privileged surface.
     #[arg(long, default_value_t = false)]
     allow_power_actions: bool,
+
+    /// Allow viewers to start a VPN tunnel (TUN/TAP over QUIC). Off by default.
+    /// VPN requires the `vpn` cargo feature at build time and root/admin
+    /// privileges (CAP_NET_ADMIN on Linux, sudo on macOS) at runtime; when those
+    /// are absent the host refuses a VPN request with an audit record instead of
+    /// crashing.
+    #[arg(long, default_value_t = false)]
+    enable_vpn: bool,
 }
 
 #[tokio::main]
@@ -331,6 +340,11 @@ async fn main() -> anyhow::Result<()> {
     } else {
         info!("host audio capture disabled (pass --audio to enable)");
     }
+    if args.enable_vpn {
+        info!("VPN tunneling enabled (viewers may request a TUN tunnel; needs root/admin)");
+    } else {
+        info!("VPN tunneling disabled (pass --enable-vpn to allow)");
+    }
     let capture_packet_tx = packet_tx.clone();
     let capture_stream_config = stream_config.clone();
     let capture_display = display_index.clone();
@@ -414,6 +428,7 @@ async fn main() -> anyhow::Result<()> {
                 max_session_millis,
                 idle_timeout_millis,
                 args.allow_power_actions,
+                args.enable_vpn,
             )
             .await
         };
@@ -445,6 +460,7 @@ async fn stream_to_client(
     max_session_millis: Option<u64>,
     idle_timeout_millis: Option<u64>,
     allow_power_actions: bool,
+    enable_vpn: bool,
 ) -> lumina_core::error::Result<()> {
     let session_start_millis = now_millis();
     // Shared with the control loop: every injected input refreshes this so the
@@ -475,9 +491,11 @@ async fn stream_to_client(
     };
     let control_session_id = session_id.clone();
     let control_last_input = last_input.clone();
+    let control_connection = connection.clone();
     tokio::spawn(async move {
         if let Err(error) = control::run_control_loop(
             control_stream,
+            control_connection,
             control_display,
             control_stream_config,
             on_disconnect,
@@ -485,6 +503,7 @@ async fn stream_to_client(
             audio_rx,
             control_last_input,
             allow_power_actions,
+            enable_vpn,
         )
         .await
         {

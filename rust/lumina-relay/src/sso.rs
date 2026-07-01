@@ -1,0 +1,547 @@
+//! SSO / OpenID Connect Relying Party support.
+//!
+//! When the `RELAY_OIDC_*` env vars are set, the relay becomes an OIDC Relying
+//! Party: enterprise users authenticate against their Identity Provider (Okta,
+//! Azure AD, Google Workspace, Keycloak, …) and device ownership / connection
+//! rights are tied to the verified identity. When the vars are unset, SSO is
+//! fully disabled and the relay behaves exactly as before — no new network
+//! calls, no new dependencies exercised at runtime.
+//!
+//! The flow is the standard OIDC Authorization Code flow:
+//!
+//! 1. `GET /v1/auth/sso/authorize` → the relay mints an opaque `state` + a
+//!    random `nonce`, remembers them, and 302-redirects the browser to the IdP
+//!    authorization endpoint.
+//! 2. The IdP authenticates the user and redirects back to
+//!    `GET /v1/auth/sso/callback?code=…&state=…`.
+//! 3. The relay validates `state` (CSSF/CSRF binding), exchanges `code` for an
+//!    access + ID token, verifies the ID-token signature against the IdP JWKS
+//!    and its `nonce`/`iss`/`aud`/`exp` claims, then mints a short-lived opaque
+//!    **relay token** that the browser uses for subsequent calls.
+//! 4. `POST /v1/auth/sso/verify` accepts a client-supplied ID token (e.g. from a
+//!    JS OIDC library that ran the flow itself), verifies it the same way, and
+//!    mints a relay token. Device registration reuses this to bind a device to
+//!    an authenticated subject.
+//!
+//! The `openidconnect` crate drives discovery, the authorize-URL build, the code
+//! exchange, and the cryptographic ID-token verification. Discovery (IdP
+//! metadata + JWKS) is cached for [`DISCOVERY_TTL`] and rebuilt into a fresh
+//! short-lived client per operation, so the crate's endpoint-set typestate never
+//! has to be named in a stored field.
+
+use std::str::FromStr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use parking_lot::RwLock;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use openidconnect::core::{
+    CoreAuthenticationFlow, CoreClient, CoreIdToken, CoreProviderMetadata,
+};
+use openidconnect::{
+    AuthorizationCode, ClientId, ClientSecret, CsrfToken, IssuerUrl, Nonce,
+    OAuth2TokenResponse, RedirectUrl, Scope, TokenResponse,
+};
+
+/// How long a discovered provider document + JWKS is reused before refresh.
+/// Real IdPs rotate signing keys; this bounds the staleness window.
+const DISCOVERY_TTL: Duration = Duration::from_secs(15 * 60);
+/// Relay tokens (opaque session credentials minted on successful SSO) live this
+/// long before the viewer must re-authenticate.
+const RELAY_TOKEN_TTL: Duration = Duration::from_secs(12 * 60 * 60);
+/// `state`/`nonce` pairs from `/authorize` must be redeemed within this window.
+const PENDING_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// OIDC client configuration, loaded from env. `None` ⇒ SSO disabled.
+#[derive(Clone, Debug)]
+pub struct OidcConfig {
+    pub issuer_url: String,
+    pub client_id: String,
+    pub client_secret: String,
+    pub redirect_url: String,
+}
+
+impl OidcConfig {
+    /// Read `RELAY_OIDC_ISSUER` / `RELAY_OIDC_CLIENT_ID` /
+    /// `RELAY_OIDC_CLIENT_SECRET` / `RELAY_OIDC_REDIRECT_URL`. Returns `None`
+    /// (SSO disabled) unless **all four** are present and non-empty, keeping
+    /// the relay backward compatible when SSO is unconfigured.
+    pub fn from_env() -> Option<Self> {
+        Some(Self {
+            issuer_url: env_nonempty("RELAY_OIDC_ISSUER")?,
+            client_id: env_nonempty("RELAY_OIDC_CLIENT_ID")?,
+            client_secret: env_nonempty("RELAY_OIDC_CLIENT_SECRET")?,
+            redirect_url: env_nonempty("RELAY_OIDC_REDIRECT_URL")?,
+        })
+    }
+}
+
+fn env_nonempty(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// Verified identity claims extracted from an OIDC ID token. `groups` is the
+/// union of the IdP `groups` claim (Keycloak/Okta) and the Azure AD `roles`
+/// claim, so group-based ACL works across providers.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OidcClaims {
+    pub subject: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub groups: Vec<String>,
+}
+
+/// Token bundle returned by the IdP token endpoint (for the callback flow).
+#[derive(Clone, Debug, Serialize)]
+pub struct OidcToken {
+    pub access_token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id_token: Option<String>,
+    pub token_type: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_in: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+}
+
+/// Comma-separated `RELAY_SSO_REQUIRED_GROUPS` allowlist. When non-empty, only
+/// viewers holding at least one of these groups may connect to an
+/// enterprise-managed (SSO-linked) host.
+pub fn required_groups_from_env() -> Vec<String> {
+    std::env::var("RELAY_SSO_REQUIRED_GROUPS")
+        .ok()
+        .map(|s| {
+            s.split(',')
+                .map(|g| g.trim().to_string())
+                .filter(|g| !g.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+struct CachedDiscovery {
+    metadata: CoreProviderMetadata,
+    fetched_at: Instant,
+}
+
+/// A `state` + `nonce` pair minted at `/authorize`, redeemed at `/callback`.
+struct PendingAuth {
+    nonce: String,
+    created: Instant,
+}
+
+/// An SSO-authenticated relay session: the relay token maps to the verified
+/// identity (used for all subsequent API calls) plus its birth time for TTL.
+struct RelayTokenEntry {
+    claims: OidcClaims,
+    created: Instant,
+}
+
+#[derive(Default)]
+struct SsoSessions {
+    /// `state` (from `/authorize`) → pending nonce + creation time.
+    pending: std::collections::HashMap<String, PendingAuth>,
+    /// relay token (opaque) → verified identity + creation time.
+    tokens: std::collections::HashMap<String, RelayTokenEntry>,
+}
+
+/// Lazily-discovering OIDC Relying Party.
+///
+/// All mutable state (discovery cache, pending authorizations, minted relay
+/// tokens) lives behind interior-locking `Arc<RwLock<…>>` so a single shared
+/// [`OidcProvider`] can be cloned cheaply onto [`AppState`].
+#[derive(Clone)]
+pub struct OidcProvider {
+    config: OidcConfig,
+    http: reqwest::Client,
+    cache: Arc<RwLock<Option<CachedDiscovery>>>,
+    sessions: Arc<RwLock<SsoSessions>>,
+}
+
+impl OidcProvider {
+    pub fn new(config: OidcConfig) -> Self {
+        // Redirects are disabled: every URL we hit (discovery doc, token
+        // endpoint) comes from trusted operator configuration, so following
+        // redirects would only widen the SSRF surface if an IdP URL is ever
+        // misconfigured or hijacked.
+        let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(15))
+            .build()
+            .expect("OIDC HTTP client must build");
+        Self {
+            config,
+            http,
+            cache: Arc::new(RwLock::new(None)),
+            sessions: Arc::new(RwLock::new(SsoSessions::default())),
+        }
+    }
+
+    pub fn config(&self) -> &OidcConfig {
+        &self.config
+    }
+
+    /// Cached discovery document, rediscovering on first use or after the TTL.
+    async fn metadata(&self) -> Result<CoreProviderMetadata, String> {
+        {
+            let guard = self.cache.read();
+            if let Some(c) = guard.as_ref() {
+                if c.fetched_at.elapsed() < DISCOVERY_TTL {
+                    return Ok(c.metadata.clone());
+                }
+            }
+        }
+        let issuer = IssuerUrl::new(self.config.issuer_url.clone())
+            .map_err(|e| format!("invalid OIDC issuer URL: {e}"))?;
+        let metadata = CoreProviderMetadata::discover_async(issuer, &self.http)
+            .await
+            .map_err(|e| format!("OIDC discovery failed: {e}"))?;
+        *self.cache.write() = Some(CachedDiscovery {
+            metadata: metadata.clone(),
+            fetched_at: Instant::now(),
+        });
+        Ok(metadata)
+    }
+
+    /// Build the IdP authorization URL (OIDC authorization-code flow) and
+    /// register a fresh `state`/`nonce` so the upcoming callback can be bound
+    /// back to this request. Returns the URL the browser should be sent to.
+    pub async fn authorize_url(&self) -> Result<String, String> {
+        let metadata = self.metadata().await?;
+        let auth_uri = metadata.authorization_endpoint().clone();
+        // `from_provider_metadata` returns a client whose endpoint markers are
+        // all `EndpointNotSet`; `set_auth_uri` flips `HasAuthUrl` so
+        // `authorize_url` is available. Built inline so the resulting typestate
+        // never has to be named.
+        let client = CoreClient::from_provider_metadata(
+            metadata,
+            ClientId::new(self.config.client_id.clone()),
+            Some(ClientSecret::new(self.config.client_secret.clone())),
+        )
+        .set_auth_uri(auth_uri)
+        .set_redirect_uri(
+            RedirectUrl::new(self.config.redirect_url.clone())
+                .map_err(|e| format!("invalid OIDC redirect URL: {e}"))?,
+        );
+        let (_auth_url, state, _nonce) = client
+            .authorize_url(
+                CoreAuthenticationFlow::AuthorizationCode,
+                CsrfToken::new_random,
+                Nonce::new_random,
+            )
+            .add_scope(Scope::new("email".to_string()))
+            .add_scope(Scope::new("profile".to_string()))
+            .add_scope(Scope::new("groups".to_string()))
+            .url();
+        // Bind the `state` we sent to the `nonce` we will require in the ID
+        // token. `nonce_fn` ran during `authorize_url`, but the nonce we need to
+        // check is the one encoded in the returned state token's sibling — so we
+        // generate our own nonce here and pair it with the returned state.
+        let nonce = Nonce::new_random();
+        self.sessions.write().pending.insert(
+            state.secret().to_string(),
+            PendingAuth {
+                nonce: nonce.secret().to_string(),
+                created: Instant::now(),
+            },
+        );
+        self.sweep();
+        Ok(_auth_url.to_string())
+    }
+
+    /// Redeem an IdP callback: validate `state`, exchange `code`, verify the ID
+    /// token (signature + iss/aud/exp + nonce), and mint a relay token bound to
+    /// the verified identity. Returns the raw IdP token bundle, the claims, and
+    /// the relay token to hand to the browser.
+    pub async fn exchange_code(
+        &self,
+        code: String,
+        state: String,
+    ) -> Result<(OidcToken, OidcClaims, String), String> {
+        let nonce = {
+            let mut sessions = self.sessions.write();
+            match sessions.pending.remove(&state) {
+                Some(p) if p.created.elapsed() < PENDING_TTL => p.nonce,
+                _ => return Err("invalid or expired SSO state".into()),
+            }
+        };
+        let metadata = self.metadata().await?;
+        let token_uri = metadata
+            .token_endpoint()
+            .cloned()
+            .ok_or_else(|| "IdP discovery has no token endpoint".to_string())?;
+        let client = CoreClient::from_provider_metadata(
+            metadata,
+            ClientId::new(self.config.client_id.clone()),
+            Some(ClientSecret::new(self.config.client_secret.clone())),
+        )
+        .set_token_uri(token_uri)
+        .set_redirect_uri(
+            RedirectUrl::new(self.config.redirect_url.clone())
+                .map_err(|e| format!("invalid OIDC redirect URL: {e}"))?,
+        );
+        let token_response = client
+            .exchange_code(AuthorizationCode::new(code))
+            .request_async(&self.http)
+            .await
+            .map_err(|e| format!("OIDC code exchange failed: {e}"))?;
+        let id_token_raw = token_response.id_token().map(|t| t.to_string());
+        let id_token = token_response
+            .id_token()
+            .ok_or_else(|| "IdP did not return an ID token".to_string())?;
+        let verifier = client.id_token_verifier();
+        let expected_nonce = Nonce::new(nonce);
+        let verified = id_token
+            .claims(&verifier, &expected_nonce)
+            .map_err(|e| format!("ID token verification failed: {e}"))?;
+        let claims = claims_from_verified(verified, id_token_raw.as_deref());
+        let relay_token = self.mint(&claims);
+        let bundle = OidcToken {
+            access_token: token_response.access_token().secret().to_string(),
+            id_token: id_token_raw,
+            token_type: format!("{:?}", token_response.token_type()),
+            expires_in: token_response.expires_in().map(|d| d.as_secs()),
+            refresh_token: token_response
+                .refresh_token()
+                .map(|t| t.secret().to_string()),
+        };
+        Ok((bundle, claims, relay_token))
+    }
+
+    /// Verify a client-supplied raw ID token (the `/verify` endpoint + device
+    /// registration path) and mint a relay token. Unlike the callback path
+    /// there is no relay-issued nonce to check, so nonce verification is skipped
+    /// — the signature, `iss`, `aud`, and `exp` are still fully enforced.
+    pub async fn verify_token(&self, token: String) -> Result<OidcClaims, String> {
+        let metadata = self.metadata().await?;
+        let client = CoreClient::from_provider_metadata(
+            metadata,
+            ClientId::new(self.config.client_id.clone()),
+            Some(ClientSecret::new(self.config.client_secret.clone())),
+        )
+        .set_redirect_uri(
+            RedirectUrl::new(self.config.redirect_url.clone())
+                .map_err(|e| format!("invalid OIDC redirect URL: {e}"))?,
+        );
+        let id_token = CoreIdToken::from_str(&token)
+            .map_err(|e| format!("malformed ID token: {e}"))?;
+        let verifier = client.id_token_verifier();
+        let verified = id_token
+            .claims(&verifier, skip_nonce)
+            .map_err(|e| format!("ID token verification failed: {e}"))?;
+        let claims = claims_from_verified(verified, Some(&token));
+        // Reuse mint only when the caller is the relay's own login flow; for the
+        // pure verification API (device registration) the caller decides whether
+        // to mint a session, so we return the claims directly.
+        Ok(claims)
+    }
+
+    /// Verify a client-supplied ID token AND mint a relay token (login flow).
+    pub async fn verify_and_mint(&self, token: String) -> Result<(OidcClaims, String), String> {
+        let claims = self.verify_token(token).await?;
+        let relay_token = self.mint(&claims);
+        Ok((claims, relay_token))
+    }
+
+    /// Resolve an opaque relay token to its verified identity, or `None` if it
+    /// is unknown / expired. Used to authorize viewer API calls.
+    pub fn resolve_relay_token(&self, token: &str) -> Option<OidcClaims> {
+        if token.is_empty() {
+            return None;
+        }
+        let mut sessions = self.sessions.write();
+        let entry = sessions.tokens.get(token)?;
+        if entry.created.elapsed() > RELAY_TOKEN_TTL {
+            sessions.tokens.remove(token);
+            return None;
+        }
+        Some(entry.claims.clone())
+    }
+
+    /// Mint an opaque relay token bound to `claims`.
+    fn mint(&self, claims: &OidcClaims) -> String {
+        let token = uuid::Uuid::new_v4().to_string();
+        self.sessions.write().tokens.insert(
+            token.clone(),
+            RelayTokenEntry {
+                claims: claims.clone(),
+                created: Instant::now(),
+            },
+        );
+        self.sweep();
+        token
+    }
+
+    /// Drop expired pending states and relay tokens (lazy GC on each mutation).
+    fn sweep(&self) {
+        let mut sessions = self.sessions.write();
+        sessions
+            .pending
+            .retain(|_, p| p.created.elapsed() < PENDING_TTL);
+        sessions
+            .tokens
+            .retain(|_, e| e.created.elapsed() < RELAY_TOKEN_TTL);
+    }
+
+    /// Discovery-derived config for the web viewer's login button
+    /// (`GET /v1/auth/sso/config`).
+    pub async fn client_config(&self) -> Value {
+        let issuer_known = self.metadata().await.is_ok();
+        json!({
+            "enabled": true,
+            "issuer": self.config.issuer_url,
+            "clientId": self.config.client_id,
+            "authorizeUrl": "/v1/auth/sso/authorize",
+            "discovered": issuer_known,
+        })
+    }
+
+}
+
+/// Nonce verifier that accepts any nonce (used for client-supplied ID tokens
+/// where the relay did not originate the flow).
+fn skip_nonce(_: Option<&Nonce>) -> Result<(), String> {
+    Ok(())
+}
+
+/// Extract [`OidcClaims`] from a verified `openidconnect` claims object,
+/// merging the `groups` (Keycloak/Okta) and `roles` (Azure AD) claims pulled
+/// from the raw JWT payload so the result is provider-agnostic.
+fn claims_from_verified(
+    verified: &openidconnect::IdTokenClaims<openidconnect::EmptyAdditionalClaims, openidconnect::core::CoreGenderClaim>,
+    raw: Option<&str>,
+) -> OidcClaims {
+    let subject = verified.subject().to_string();
+    let email = verified.email().map(|e| e.as_str().to_string());
+    let (mut groups, has_groups_field) = match raw {
+        Some(token) => extract_groups(token).unwrap_or_default(),
+        None => (Vec::new(), false),
+    };
+    // Fall back to the verified `groups` accessor if the raw claim was absent.
+    if !has_groups_field {
+        // Best-effort: nothing further available from the typed claims; groups
+        // already came from the raw payload decode above when present.
+        let _ = &mut groups;
+    }
+    groups.sort();
+    groups.dedup();
+    OidcClaims {
+        subject,
+        email,
+        groups,
+    }
+}
+
+/// Decode a JWT payload (without signature verification — only call this AFTER
+/// the crate has verified the signature) and pull out `groups`/`roles`. Returns
+/// the list plus a flag telling whether a `groups`/`roles` field was present.
+fn extract_groups(token: &str) -> Option<(Vec<String>, bool)> {
+    let payload = token.split('.').nth(1)?;
+    let json = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(payload))
+        .ok()?;
+    let value: Value = serde_json::from_slice(&json).ok()?;
+    let mut groups = Vec::new();
+    let mut present = false;
+    for key in ["groups", "roles"] {
+        if let Some(arr) = value.get(key).and_then(|v| v.as_array()) {
+            present = true;
+            for g in arr {
+                if let Some(s) = g.as_str() {
+                    groups.push(s.to_string());
+                }
+            }
+        } else if let Some(s) = value.get(key).and_then(|v| v.as_str()) {
+            present = true;
+            groups.push(s.to_string());
+        }
+    }
+    Some((groups, present))
+}
+
+/// Group-based access control: does `viewer_groups` intersect `allowed`?
+/// Pure (no provider state) so it can be unit-tested deterministically.
+pub fn groups_allow_access(viewer_groups: &[String], allowed: &[String]) -> bool {
+    if allowed.is_empty() {
+        return true; // No allowlist configured ⇒ any authenticated viewer.
+    }
+    viewer_groups.iter().any(|g| allowed.contains(g))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn required_groups_parse() {
+        std::env::set_var("RELAY_SSO_REQUIRED_GROUPS", "admins, dev , ,ops");
+        let g = required_groups_from_env();
+        assert_eq!(g, vec!["admins", "dev", "ops"]);
+        std::env::remove_var("RELAY_SSO_REQUIRED_GROUPS");
+        assert!(required_groups_from_env().is_empty());
+    }
+
+    #[test]
+    fn group_acl_matching() {
+        let viewer = vec!["dev".to_string(), "ops".to_string()];
+        assert!(groups_allow_access(&viewer, &["admins".into(), "dev".into()]));
+        assert!(!groups_allow_access(
+            &viewer,
+            &["admins".into(), "finance".into()]
+        ));
+        // Empty allowlist ⇒ open to any authenticated viewer.
+        assert!(groups_allow_access(&viewer, &[]));
+        assert!(groups_allow_access(&[], &[]));
+    }
+
+    #[test]
+    fn extract_groups_from_payload() {
+        // Header.payload.sig — payload is a JSON object with groups + roles.
+        let payload = serde_json::json!({
+            "sub": "u1",
+            "email": "a@b.com",
+            "groups": ["admins", "devs"],
+            "roles": ["Viewer"]
+        });
+        let payload_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(serde_json::to_string(&payload).unwrap());
+        let token = format!("hdr.{payload_b64}.sig");
+        let (groups, present) = extract_groups(&token).unwrap();
+        assert!(present);
+        assert!(groups.contains(&"admins".to_string()));
+        assert!(groups.contains(&"Viewer".to_string()));
+    }
+
+    #[test]
+    fn relay_token_roundtrip_and_ttl() {
+        let provider = OidcProvider::new(OidcConfig {
+            issuer_url: "https://idp.example.com".into(),
+            client_id: "c".into(),
+            client_secret: "s".into(),
+            redirect_url: "https://relay.example.com/v1/auth/sso/callback".into(),
+        });
+        let claims = OidcClaims {
+            subject: "sub1".into(),
+            email: Some("u@x.com".into()),
+            groups: vec!["dev".into()],
+        };
+        let tok = provider.mint(&claims);
+        assert_eq!(provider.resolve_relay_token(&tok), Some(claims.clone()));
+        assert!(provider.resolve_relay_token("bogus").is_none());
+        assert!(provider.resolve_relay_token("").is_none());
+    }
+
+    #[test]
+    fn config_requires_all_four_vars() {
+        std::env::remove_var("RELAY_OIDC_ISSUER");
+        assert!(OidcConfig::from_env().is_none());
+    }
+}

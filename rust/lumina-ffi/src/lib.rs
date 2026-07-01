@@ -21,6 +21,7 @@ mod rdp_sftp;
 mod session_api;
 mod types;
 mod tunnel;
+mod vpn;
 mod viewer_pump;
 mod vnc;
 #[cfg(feature = "vnc-sftp")]
@@ -44,6 +45,7 @@ pub use secret::*;
 pub use pumps::*;
 pub use session_api::*;
 pub use types::*;
+pub use vpn::*;
 
 #[cfg(feature = "mobile-vpx-decode")]
 pub use vpx_decode::*;

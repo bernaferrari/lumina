@@ -14,6 +14,7 @@ use crate::state::{
     HeartbeatRequest, PendingQuery, QueuedViewer, QueueQuery, RegisterDeviceRequest,
     RegisterHostRequest, RATE_MAX_CONNECT, RATE_MAX_DEFAULT,
 };
+use crate::sso::{groups_allow_access, OidcClaims};
 use crate::store::ReregisterResult;
 use crate::util::{client_ip, device_online, hash_viewer_ip, ice_servers, now_epoch, rate_limited, relay_endpoint, resolve_authed_device, touch_session};
 
@@ -100,6 +101,36 @@ pub(in crate::routes) async fn register_device(
     let Some(device) = state.store.get_device(&device_id) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "device missing after register" }))).into_response();
     };
+    // SSO: when an OIDC ID token accompanies registration, bind the device to
+    // the verified identity (it becomes "enterprise-managed"). When no token is
+    // supplied any existing binding is left intact, so an enterprise device is
+    // never silently downgraded to legacy mode by a bare re-register.
+    match (&body.oidc_token, &state.oidc) {
+        (Some(tok), Some(provider)) => match provider.verify_token(tok.clone()).await {
+            Ok(claims) => {
+                state.sso_store.link_device(&device_id, &claims);
+                tracing::info!(
+                    "linked device {device_id} to SSO subject {}",
+                    claims.subject
+                );
+            }
+            Err(e) => {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({ "error": "OIDC token verification failed", "detail": e })),
+                )
+                    .into_response();
+            }
+        },
+        (Some(_), None) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "SSO is not enabled on this relay" })),
+            )
+                .into_response();
+        }
+        (None, _) => {}
+    }
     (
         StatusCode::OK,
         Json(json!({
@@ -152,6 +183,43 @@ pub(in crate::routes) async fn connect_device(
     }
     if !device_online(device.last_seen) {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "device offline" }))).into_response();
+    }
+    // SSO / group-based ACL: if the host device is enterprise-managed (has an
+    // SSO ownership binding in the `sso_subjects` table), the viewer must
+    // present a valid SSO credential and belong to an allowed group. Run after
+    // every existing auth gate so a plain password never leaks whether SSO is
+    // even configured.
+    if let Some(host_sso) = state.sso_store.get_device_mapping(&device.id) {
+        match sso_viewer_identity(&state, body.oidc_token.as_deref()).await {
+            Some(claims) => {
+                // Global allowlist (RELAY_SSO_REQUIRED_GROUPS).
+                if !groups_allow_access(&claims.groups, &state.sso_required_groups) {
+                    return (
+                        StatusCode::FORBIDDEN,
+                        Json(json!({ "error": "viewer is not in a required SSO group" })),
+                    )
+                        .into_response();
+                }
+                // Host-scoped intersection: when the host's owner declared
+                // groups, the viewer must share at least one of them.
+                if !host_sso.groups.is_empty()
+                    && !groups_allow_access(&claims.groups, &host_sso.groups)
+                {
+                    return (
+                        StatusCode::FORBIDDEN,
+                        Json(json!({ "error": "viewer is not in the host's allowed SSO groups" })),
+                    )
+                        .into_response();
+                }
+            }
+            None => {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(json!({ "error": "SSO authentication is required to connect to this device" })),
+                )
+                    .into_response();
+            }
+        }
     }
     // Connection queue (opt-in via body.queue): when the device already has an
     // active session and the viewer asked to queue, hold it in the FIFO queue
@@ -413,6 +481,28 @@ fn create_new_device(state: &AppState, body: &RegisterDeviceRequest) -> (String,
         totp_secret: None,
     });
     (id, Some(password))
+}
+
+/// Resolve a viewer's SSO identity from the credential on the connect request.
+/// Accepts either an opaque relay token (issued by `/v1/auth/sso/callback` or
+/// `/verify`) or, as a fallback, a raw OIDC ID token. Returns `None` when SSO is
+/// disabled, the credential is absent/invalid, or the raw token fails
+/// verification.
+pub(in crate::routes) async fn sso_viewer_identity(
+    state: &AppState,
+    credential: Option<&str>,
+) -> Option<OidcClaims> {
+    let provider = state.oidc.as_ref()?;
+    let token = credential?.trim();
+    if token.is_empty() {
+        return None;
+    }
+    // Fast path: it's a relay token minted by this relay.
+    if let Some(claims) = provider.resolve_relay_token(token) {
+        return Some(claims);
+    }
+    // Fallback: a raw ID token (verify signature + iss/aud/exp).
+    provider.verify_token(token.to_string()).await.ok()
 }
 
 /// Build a single pending-session JSON payload. Shared by the

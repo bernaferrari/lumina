@@ -26,6 +26,7 @@ pub async fn stream_moq_control_only(
     );
     control::run_control_loop(
         control_stream,
+        connection,
         display_index,
         stream_config,
         on_disconnect,
@@ -35,6 +36,8 @@ pub async fn stream_moq_control_only(
         // clock is still required by run_control_loop and stays unused here.
         Arc::new(AtomicU64::new(0)),
         allow_power_actions,
+        // VPN is not offered on MOQ control-only sessions.
+        false,
     )
     .await
 }

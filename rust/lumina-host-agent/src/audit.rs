@@ -42,6 +42,7 @@ pub mod event {
     pub const CONNECTION_REJECTED: &str = "connection.rejected";
     pub const SESSION_TIMEOUT: &str = "session.timeout";
     pub const POWER_ACTION: &str = "power.action";
+    pub const SESSION_TRANSFER: &str = "session.transfer";
 }
 
 /// One persisted audit record. `details` carries the event-specific fields as a
@@ -155,6 +156,30 @@ pub fn record_power_action(session_id: &str, action: &str, success: bool, messag
             "session_id": session_id,
             "action": action,
             "success": success,
+            "message": message,
+        }),
+    );
+}
+
+/// Record a session transfer (handoff to another operator). `outcome` is
+/// `"initiated"`, `"accepted"`, or `"declined"`. `from_device`/`to_device` are
+/// the device ids of the relinquishing and receiving operators.
+pub fn record_session_transfer(
+    session_id: &str,
+    transfer_id: &str,
+    from_device: &str,
+    to_device: &str,
+    outcome: &str,
+    message: Option<&str>,
+) {
+    record(
+        event::SESSION_TRANSFER,
+        json!({
+            "session_id": session_id,
+            "transfer_id": transfer_id,
+            "from_device": from_device,
+            "to_device": to_device,
+            "outcome": outcome,
             "message": message,
         }),
     );

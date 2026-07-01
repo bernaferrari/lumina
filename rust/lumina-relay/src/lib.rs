@@ -17,6 +17,8 @@
 
 pub mod auth;
 pub mod routes;
+pub mod sso;
+pub mod sso_store;
 pub mod state;
 pub mod store;
 pub mod util;

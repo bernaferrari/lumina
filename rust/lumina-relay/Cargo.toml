@@ -28,7 +28,12 @@ axum-server = { version = "0.8", features = ["tls-rustls"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 rusqlite = { version = "0.32", features = ["bundled"] }
+# SSO / OpenID Connect: relay acts as an OIDC Relying Party (env-gated, off by
+# default). openidconnect drives discovery/authorize/exchange/verify; reqwest is
+# the async HTTP client passed to it (redirects disabled for SSRF safety).
+openidconnect = { version = "4.0", default-features = false, features = ["reqwest", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 
 [dev-dependencies]
 # HTTP client for the e2e integration test (plain HTTP to localhost only).
-reqwest = { version = "0.13", default-features = false, features = ["json"] }
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
