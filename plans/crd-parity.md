@@ -31,7 +31,7 @@ Epic bead: `remote-88f` (Get everything working) · Track CRD UX under this chec
 
 | # | CRD expectation | Status | Work |
 |---|-----------------|--------|------|
-| 1.1 | Sign in once | **todo** | Magic link or OAuth on relay |
+| 1.1 | Sign in once | **partial** | SSO/OIDC on relay (`/v1/auth/sso/*`) + web `sso.js`; magic-link still stub; account-centric device list incomplete |
 | 1.2 | Device list tied to account | **partial** | Relay device list + pinned hosts in SQL; home saved/nearby |
 | 1.3 | Unattended PIN | **partial** | `SecuritySettings.pinHash`; wizard UX |
 | 1.4 | One-time support code | **partial** | Relay support-code API + `LuminaSupportCodeConnectCard` |

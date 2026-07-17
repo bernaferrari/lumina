@@ -12,7 +12,7 @@ use crate::state::{
     AppState, MagicLinkRequestBody, SupportCodeConnectRequest, SupportCodeCreateRequest,
     SUPPORT_CODE_TTL_SEC, TwoFaActionRequest, TwoFaSetupResponse, RATE_MAX_CONNECT,
 };
-use crate::util::{client_ip, constant_time_eq, device_online, ice_servers, now_epoch, rate_limited, relay_endpoint};
+use crate::util::{device_token_matches, client_ip, constant_time_eq, device_online, ice_servers, now_epoch, rate_limited, relay_endpoint};
 
 use super::{record_session_log, PeerAddr};
 
@@ -26,7 +26,7 @@ pub(in crate::routes) async fn create_support_code(
     let Some(device) = state.store.get_device(&body.device_id) else {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device" }))).into_response();
     };
-    if device.token != body.token {
+    if !device_token_matches(&device.token, &body.token) {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device" }))).into_response();
     }
     let code = generate_support_code(|c| state.store.support_code_exists(c));

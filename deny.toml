@@ -10,9 +10,8 @@ all-features = true
 # --- Advisories ---------------------------------------------------------------
 # cargo-deny >=0.19 dropped per-category "warn" severities: vulnerability/unsound/
 # unmaintained either error (within scope) or are skipped. We scope unmaintained/
-# unsound to *direct* workspace deps (transitive noise degrades to a note) and make
-# the CI step best-effort (continue-on-error) so new advisories surface without
-# red-flagging the pipeline before triage. Accepted advisories go in `ignore`.
+# unsound to *direct* workspace deps (transitive noise degrades to a note) and keep CI
+# blocking once the ignore list covers accepted transitive risk. Accepted advisories go in `ignore`.
 [advisories]
 db-urls = ["https://github.com/RustSec/advisory-db"]
 yanked = "warn"
@@ -21,12 +20,13 @@ unsound = "workspace"
 ignore = [
     { id = "RUSTSEC-2023-0071", reason = "rsa Marvin timing side-channel; transitive via ironrdp/picky (third-party RDP client); no fixed release upstream; not observable in our synchronous client connect path" },
     { id = "RUSTSEC-2025-0134", reason = "rustls-pemfile unmaintained; transitive via rustls-native-certs/quinn/moq-native-ietf; not used directly by workspace code; functionality absorbed into rustls-pki-types upstream" },
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml quadratic attribute parse; transitive via xcap→xcb / wayland-scanner; not used to parse untrusted XML in LuminaFlex paths; cannot bump past caret lock without replacing xcap" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml NsReader allocation; same xcap/wayland transitive graph as RUSTSEC-2026-0194; no untrusted XML entrypoint in our code" },
 ]
 
 # --- Licenses: allow-list common OSS licenses (everything else is denied) -----
 # cargo-deny >=0.19 removed the `default`/`unlicensed`/`copyleft` catch-alls, so
-# every license must be explicitly allowed. CI runs this best-effort
-# (continue-on-error); append a license here when a new dependency needs one.
+# every license must be explicitly allowed. Append a license here when a new dependency needs one.
 [licenses]
 allow = [
     "MIT",
@@ -43,6 +43,7 @@ allow = [
     "Unlicense",
     "NCSA",                # University of Illinois/NCSA — OSI approved (libfuzzer-sys)
     "CDLA-Permissive-2.0", # webpki-root-certs
+    "WTFPL",              # tun crate (optional VPN feature); public domain equivalent
 ]
 # 0.8 lets webpki's LICENSE resolve to ISC (detected at confidence 0.85).
 confidence-threshold = 0.8

@@ -74,10 +74,19 @@ Crates are split by concern (`lumina-capture`, `encode`, `transport`, `vnc`, `rd
 | Module | Responsibility |
 |--------|----------------|
 | `main.rs` | Process entry + TLS bind |
-| `state.rs` | `AppState` + request DTOs |
-| `auth.rs` | Password hashing / ID generation |
-| `util.rs` | ICE, rate limit, device persistence |
-| `routes.rs` | HTTP handlers |
+| `state.rs` | `AppState`, ephemeral maps, request DTOs |
+| `auth.rs` | scrypt password hashing, device IDs, TOTP |
+| `util.rs` | ICE, rate limit, trusted proxies, token compare, eviction |
+| `store.rs` | SQLite device/session/support-code/history ledger |
+| `sso.rs` / `sso_store.rs` | OIDC RP + group ACL bindings |
+| `routes.rs` | Router wiring + CORS + shared helpers |
+| `routes/device_routes.rs` | Register/connect/heartbeat/queue/pin |
+| `routes/session_routes.rs` | History, notes, transfer handoff |
+| `routes/security_routes.rs` | Support codes, 2FA, magic-link stub |
+| `routes/webrtc_routes.rs` | SDP/ICE signaling |
+| `routes/sso_routes.rs` | authorize/callback/verify |
+| `routes/api_routes.rs` | Bearer automation API |
+| `routes/health_routes.rs` | health + bootstrap |
 
 Python relay is archived under `scripts/archive/relay/` — do not extend it.
 

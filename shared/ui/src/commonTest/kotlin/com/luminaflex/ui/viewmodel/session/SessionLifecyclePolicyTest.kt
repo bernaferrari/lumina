@@ -92,4 +92,36 @@ class SessionLifecyclePolicyTest {
         // zero delta should not produce a move
         assertEquals(null, drag)
     }
+
+    @Test
+    fun relayPassword_required_when_blank() {
+        assertTrue(SessionLifecyclePolicy.requiresRelayPassword(null))
+        assertTrue(SessionLifecyclePolicy.requiresRelayPassword(""))
+        assertTrue(SessionLifecyclePolicy.requiresRelayPassword("   "))
+        assertFalse(SessionLifecyclePolicy.requiresRelayPassword("s3cret"))
+    }
+
+    @Test
+    fun certTrustDecision_covers_prompt_match_and_mismatch() {
+        assertEquals(
+            CertTrustDecision.NEEDS_PROMPT,
+            SessionLifecyclePolicy.certTrustDecision("host", "abc", emptyMap()),
+        )
+        assertEquals(
+            CertTrustDecision.TRUSTED,
+            SessionLifecyclePolicy.certTrustDecision(
+                "host",
+                "AA:BB",
+                mapOf("host" to "aa:bb"),
+            ),
+        )
+        assertEquals(
+            CertTrustDecision.MISMATCH,
+            SessionLifecyclePolicy.certTrustDecision(
+                "host",
+                "deadbeef",
+                mapOf("host" to "cafebabe"),
+            ),
+        )
+    }
 }

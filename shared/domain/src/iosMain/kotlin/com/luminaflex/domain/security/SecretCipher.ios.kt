@@ -2,38 +2,59 @@ package com.luminaflex.domain.security
 
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UByteVar
-import kotlinx.cinterop.ULongVar
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.value
 import kotlinx.cinterop.usePinned
 import platform.CoreCrypto.CCCrypt
 import platform.CoreCrypto.CCHmac
 import platform.CoreCrypto.CCKeyDerivationPBKDF
 import platform.CoreCrypto.kCCAlgorithmAES128
 import platform.CoreCrypto.kCCBlockSizeAES128
-import platform.CoreCrypto.kCCEncrypt
 import platform.CoreCrypto.kCCDecrypt
+import platform.CoreCrypto.kCCEncrypt
 import platform.CoreCrypto.kCCHmacAlgSHA256
 import platform.CoreCrypto.kCCKeySizeAES256
 import platform.CoreCrypto.kCCOptionPKCS7Padding
 import platform.CoreCrypto.kCCPBKDF2
 import platform.CoreCrypto.kCCPRFHmacAlgSHA256
+import platform.CoreFoundation.CFTypeRefVar
+import platform.Foundation.NSData
 import platform.Foundation.NSProcessInfo
+import platform.Foundation.create
+import platform.Security.SecItemAdd
+import platform.Security.SecItemCopyMatching
 import platform.Security.SecRandomCopyBytes
+import platform.Security.errSecSuccess
+import platform.Security.kSecAttrAccessible
+import platform.Security.kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+import platform.Security.kSecAttrAccount
+import platform.Security.kSecAttrService
+import platform.Security.kSecClass
+import platform.Security.kSecClassGenericPassword
+import platform.Security.kSecMatchLimit
+import platform.Security.kSecMatchLimitOne
 import platform.Security.kSecRandomDefault
+import platform.Security.kSecReturnData
+import platform.Security.kSecValueData
+import platform.posix.memcpy
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
  * iOS actual for [SecretCipher].
  *
- * Authenticated encryption via AES-256-CBC (PKCS#7) + HMAC-SHA256 (encrypt-then-MAC),
- * both backed by CommonCrypto. The key is derived once via PBKDF2-HMAC-SHA256 from a
- * device fingerprint (OS version + host name + process name) combined with a fixed app
- * salt — the same primitive [PinHasherPlatform] already uses on this target.
+ * Authenticated encryption via AES-256-CBC (PKCS#7) + HMAC-SHA256 (encrypt-then-MAC).
+ * The primary key is a **random 32-byte** value stored in the iOS Keychain
+ * (`kSecClassGenericPassword`, this-device-only). Copying the SQLDelight DB alone
+ * is insufficient without the Keychain item.
+ *
+ * Legacy blobs sealed with the older PBKDF2-from-process-fingerprint key still
+ * decrypt so vault/config migrations can re-seal under the Keychain key.
  */
 @OptIn(ExperimentalForeignApi::class, ExperimentalEncodingApi::class)
 internal actual object SecretCipher {
@@ -41,50 +62,94 @@ internal actual object SecretCipher {
     private const val IV_BYTES = 16
     private const val MAC_BYTES = 32
     private const val PBKDF2_ROUNDS = 210_000
+    private const val KEYCHAIN_SERVICE = "com.luminaflex.secretcipher"
+    private const val KEYCHAIN_ACCOUNT = "credential-key-v1"
+
+    private val key: ByteArray by lazy { loadOrCreateKeychainKey() }
+    private val legacyKey: ByteArray by lazy { deriveLegacyPbkdf2Key() }
 
     actual fun encrypt(plaintext: String): String {
-        // Prefer the Rust AEAD when the engine has registered it; fall back to the
-        // built-in AES-CBC + HMAC (the default that keeps the domain self-contained
-        // and tested when the engine is absent).
         val backend = SecretCipherBackend.seal
         if (backend != null) {
             val sealed = runCatching { backend(plaintext.encodeToByteArray()) }.getOrNull()
             if (sealed != null) return SECRET_CIPHER_PREFIX + Base64.encode(sealed)
         }
-        val key = deriveKey()
-        val iv = randomBytes(IV_BYTES)
-        val ciphertext = aesCbc(key, iv, plaintext.encodeToByteArray(), encrypt = true)
-        val mac = hmacSha256(key, iv + ciphertext)
-        return SECRET_CIPHER_PREFIX + Base64.encode(iv + mac + ciphertext)
+        return sealWithKey(key, plaintext)
     }
 
     actual fun decrypt(ciphertext: String): String? {
         if (!isSealed(ciphertext)) return null
         val blob = runCatching { Base64.decode(ciphertext.removePrefix(SECRET_CIPHER_PREFIX)) }
             .getOrNull() ?: return null
-        // Prefer the Rust AEAD; if it declines (null) or faults, fall back to the
-        // built-in AES-CBC + HMAC so values sealed before the engine was up still open.
         val backend = SecretCipherBackend.open
         if (backend != null) {
             runCatching { backend(blob) }.getOrNull()?.let { return it.decodeToString() }
         }
-        return platformDecrypt(blob)
+        platformDecrypt(blob, key)?.let { return it }
+        return platformDecrypt(blob, legacyKey)
     }
 
-    private fun platformDecrypt(blob: ByteArray): String? = runCatching {
+    actual fun isSealed(value: String): Boolean = value.startsWith(SECRET_CIPHER_PREFIX)
+
+    private fun sealWithKey(secret: ByteArray, plaintext: String): String {
+        val iv = randomBytes(IV_BYTES)
+        val ciphertext = aesCbc(secret, iv, plaintext.encodeToByteArray(), encrypt = true)
+        val mac = hmacSha256(secret, iv + ciphertext)
+        return SECRET_CIPHER_PREFIX + Base64.encode(iv + mac + ciphertext)
+    }
+
+    private fun platformDecrypt(blob: ByteArray, secret: ByteArray): String? = runCatching {
         if (blob.size <= IV_BYTES + MAC_BYTES) return null
         val iv = blob.copyOfRange(0, IV_BYTES)
         val mac = blob.copyOfRange(IV_BYTES, IV_BYTES + MAC_BYTES)
         val ct = blob.copyOfRange(IV_BYTES + MAC_BYTES, blob.size)
-        val key = deriveKey()
-        // Verify before decrypting (encrypt-then-MAC).
-        if (!constantTimeEquals(mac, hmacSha256(key, iv + ct))) return null
-        aesCbc(key, iv, ct, encrypt = false).decodeToString()
+        if (!constantTimeEquals(mac, hmacSha256(secret, iv + ct))) return null
+        aesCbc(secret, iv, ct, encrypt = false).decodeToString()
     }.getOrNull()
 
-    actual fun isSealed(value: String): Boolean = value.startsWith(SECRET_CIPHER_PREFIX)
+    private fun loadOrCreateKeychainKey(): ByteArray {
+        readKeychainKey()?.takeIf { it.size == KEY_BYTES }?.let { return it }
+        val fresh = randomBytes(KEY_BYTES)
+        return if (writeKeychainKey(fresh)) fresh else deriveLegacyPbkdf2Key()
+    }
 
-    private fun deriveKey(): ByteArray = memScoped {
+    private fun readKeychainKey(): ByteArray? = memScoped {
+        val query = mapOf<Any?, Any?>(
+            kSecClass to kSecClassGenericPassword,
+            kSecAttrService to KEYCHAIN_SERVICE,
+            kSecAttrAccount to KEYCHAIN_ACCOUNT,
+            kSecReturnData to true,
+            kSecMatchLimit to kSecMatchLimitOne,
+        )
+        val result = alloc<CFTypeRefVar>()
+        val status = SecItemCopyMatching(query as platform.CoreFoundation.CFDictionaryRef, result.ptr)
+        if (status != errSecSuccess) return null
+        val data = result.value as? NSData ?: return null
+        val length = data.length.toInt()
+        if (length <= 0) return null
+        val out = ByteArray(length)
+        out.usePinned { pinned ->
+            memcpy(pinned.addressOf(0), data.bytes, data.length)
+        }
+        out
+    }
+
+    private fun writeKeychainKey(bytes: ByteArray): Boolean {
+        val nsData = bytes.usePinned { pinned ->
+            NSData.create(bytes = pinned.addressOf(0), length = bytes.size.convert())
+        }
+        val query = mapOf<Any?, Any?>(
+            kSecClass to kSecClassGenericPassword,
+            kSecAttrService to KEYCHAIN_SERVICE,
+            kSecAttrAccount to KEYCHAIN_ACCOUNT,
+            kSecAttrAccessible to kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecValueData to nsData,
+        )
+        val status = SecItemAdd(query as platform.CoreFoundation.CFDictionaryRef, null)
+        return status == errSecSuccess
+    }
+
+    private fun deriveLegacyPbkdf2Key(): ByteArray = memScoped {
         val info = NSProcessInfo.processInfo
         val fingerprint = buildString {
             append("luminaflex-credential-key/v1")
@@ -116,14 +181,12 @@ internal actual object SecretCipher {
     private fun randomBytes(count: Int): ByteArray = ByteArray(count).also { bytes ->
         bytes.usePinned { pinned ->
             val status = SecRandomCopyBytes(kSecRandomDefault, count.convert(), pinned.addressOf(0))
-            check(status == 0) { "Failed to generate IV (status=$status)" }
+            check(status == 0) { "Failed to generate random bytes (status=$status)" }
         }
     }
 
     private fun aesCbc(key: ByteArray, iv: ByteArray, input: ByteArray, encrypt: Boolean): ByteArray = memScoped {
         val operation = if (encrypt) kCCEncrypt else kCCDecrypt
-        // Apply PKCS#7 padding only on encrypt; on decrypt we strip it manually
-        // so we don't depend on CCCrypt's out-length pointer.
         val options = if (encrypt) kCCOptionPKCS7Padding else 0u
         val outBuffer = ByteArray(input.size + kCCBlockSizeAES128.toInt())
         val status = key.usePinned { keyPinned ->

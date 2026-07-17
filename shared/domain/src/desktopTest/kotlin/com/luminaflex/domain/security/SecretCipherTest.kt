@@ -54,4 +54,16 @@ class SecretCipherTest {
         val tampered = SECRET_CIPHER_PREFIX + Base64.encode(bytes)
         assertNull(SecretCipher.decrypt(tampered))
     }
+
+    @Test
+    fun sealedBlobsRoundTripAcrossCallsUsingLocalKey() {
+        // After the random-key upgrade, encrypt/decrypt must still be stable for
+        // the process lifetime (key loaded once from ~/.luminaflex/credential.key).
+        val a = SecretCipher.encrypt("stable-secret")
+        val b = SecretCipher.encrypt("another-secret")
+        assertEquals("stable-secret", SecretCipher.decrypt(a))
+        assertEquals("another-secret", SecretCipher.decrypt(b))
+        assertTrue(a.startsWith(SECRET_CIPHER_PREFIX))
+        assertTrue(b.startsWith(SECRET_CIPHER_PREFIX))
+    }
 }

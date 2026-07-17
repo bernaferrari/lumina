@@ -471,10 +471,13 @@ async function attemptGatewayEcdhe(socket) {
     state.controlCryptoKey = keys.controlKey;
     state.ecdheActive = true;
     state.e2eeReady = true;
-    console.info("E2EE: ECDHE handshake complete — forward-secret session keys active");
-    setStatus("Connected · ECDHE", "ok");
+    // Experimental browser P-256 path only — not native X25519 parity.
+    console.info("E2EE: experimental browser ECDHE keys active (not native handshake parity)");
+    setStatus("Connected · E2EE (experimental ECDHE)", "ok");
   } else {
-    console.info("E2EE: ECDHE unavailable — falling back to password-derived keys");
+    console.info(
+      "E2EE: using password-derived keys (supported path; browser ECDHE unavailable or host has no P-256 bridge)",
+    );
   }
 }
 

@@ -1,14 +1,22 @@
 /**
- * End-to-end encryption for the web viewer, aligned with rust/lumina-crypto.
+ * End-to-end encryption for the web viewer.
  *
- * Key model: the video channel key is derived from the shared device password
- * via HKDF-SHA256 (salt "lumina-flex-pw-v1", info "lumina-flex-v1/video/s2c").
- * This matches `lumina_crypto::password_video_key` on the Rust relay-host path,
- * so the relay (which only ever stores the password's scrypt hash) cannot
- * derive the key — real end-to-end confidentiality for the browser viewer.
+ * **Primary model (always available):** the video channel key is derived from the
+ * shared device password via HKDF-SHA256 (salt "lumina-flex-pw-v1", info
+ * "lumina-flex-v1/video/s2c"). This matches `lumina_crypto::password_video_key`
+ * on the Rust host path, so the relay (which only stores a scrypt hash) cannot
+ * derive the key. This path has **no forward secrecy** — compromise of the
+ * device password recovers past web-session video keys.
  *
- * Record format: 12-byte nonce || ChaCha20-Poly1305 ciphertext+tag (the nonce
- * is a monotonic per-channel counter produced by the host Encryptor).
+ * **Optional experimental upgrade:** {@link performEcdheHandshake} attempts a
+ * browser P-256 ECDHE over a JSON control channel. It is **not** the same
+ * protocol as native X25519 `lumina-crypto::handshake` (different curve, no
+ * mutual AuthProof, no transcript binding). Hosts that only speak the native
+ * handshake will not complete it; the viewer then stays on the password key.
+ * Do not treat a successful browser ECDHE as equivalent to native E2EE until a
+ * shared cross-platform handshake is implemented end-to-end.
+ *
+ * Record format: 12-byte nonce || ChaCha20-Poly1305 ciphertext+tag.
  */
 
 import { decodeServerHello, encodeClientHello } from "./protocol.js";
@@ -82,19 +90,14 @@ export function supportsChaCha20Poly1305() {
 
 // Re-export the robust async probe so callers can import it from crypto.js.
 export { probeChaCha20Poly1305 } from "./crypto-probe.js";
-// --- ECDHE key agreement -----------------------------------------------------
+// --- Experimental browser ECDHE (NOT native parity) -------------------------
 //
-// Upgrade path for the browser viewer: instead of deriving the video key from
-// the shared password alone (no forward secrecy), run an ephemeral ECDHE key
-// agreement so the session keys are forward-secret — the same security model
-// the native viewers get from rust/lumina-crypto::handshake.
-//
-// P-256 is used rather than X25519 because the Web Crypto API does not expose
-// raw X25519 in every browser engine. A matching host endpoint that speaks this
-// JSON exchange over the control channel replies with a ServerHello; the two
-// sides then derive identical per-channel keys. If the host cannot answer (a
-// relay/gateway that does not yet bridge the handshake, or a 3 s timeout) the
-// caller transparently falls back to the password-derived key above.
+// Optional upgrade: ephemeral P-256 ECDHE over JSON control messages so a
+// future host bridge can offer forward-secret web sessions. This is **not**
+// wire-compatible with rust/lumina-crypto::handshake (X25519 + AuthProof +
+// transcript). Until hosts implement the matching P-256 JSON responder (or the
+// browser speaks X25519 frames), performEcdheHandshake times out and callers
+// keep the password-derived key — which is the supported production path.
 
 // HKDF-SHA256 info labels — identical to rust/lumina-crypto::keys
 // (LABEL_VIDEO_S2C / LABEL_AUDIO_S2C / LABEL_CTRL_S2C). Each AEAD channel gets

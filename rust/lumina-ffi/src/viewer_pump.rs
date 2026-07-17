@@ -96,14 +96,15 @@ pub(crate) fn process_video_packet(
         data: decoded.rgba,
         stride,
     };
-    // Cache at most ~2 Hz for screenshots — not every frame.
+    // Cache at most ~2 Hz for screenshots. Store Arc so capture_screenshot can
+    // clone the handle without a second full RGBA memcpy of the cached frame.
     if frame
         .timestamp_us
         .saturating_sub(state.last_screenshot_store_us)
         >= SCREENSHOT_CACHE_MIN_INTERVAL_US
         || state.last_screenshot_store_us == 0
     {
-        crate::ENGINE.lock().last_frame = Some(frame.clone());
+        crate::ENGINE.lock().last_frame = Some(std::sync::Arc::new(frame.clone()));
         state.last_screenshot_store_us = frame.timestamp_us;
     }
     frame_callback.on_frame(frame);

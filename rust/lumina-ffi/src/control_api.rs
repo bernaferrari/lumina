@@ -283,7 +283,8 @@ pub fn capture_screenshot() -> Result<LuminaVideoFrame, LuminaFfiError> {
     let frame = ENGINE
         .lock()
         .last_frame
-        .clone()
+        .as_ref()
+        .map(|arc| (**arc).clone())
         .ok_or(LuminaFfiError::NotInitialized)?;
     Ok(encode_screenshot_png(frame))
 }

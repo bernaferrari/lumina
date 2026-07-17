@@ -33,7 +33,9 @@ pub(crate) struct EngineState {
     pub(crate) displays: Vec<LuminaDisplay>,
     pub(crate) latency_ms: f64,
     pub(crate) frame_callback: Option<Arc<dyn FrameCallback>>,
-    pub(crate) last_frame: Option<LuminaVideoFrame>,
+    /// Latest decoded frame for screenshots (`Arc` so capture can clone the
+    /// handle without copying the RGBA plane again).
+    pub(crate) last_frame: Option<Arc<LuminaVideoFrame>>,
     pub(crate) metrics_callback: Option<Arc<dyn MetricsCallback>>,
     pub(crate) clipboard_callback: Option<Arc<dyn ClipboardCallback>>,
     pub(crate) file_callback: Option<Arc<dyn FileTransferCallback>>,

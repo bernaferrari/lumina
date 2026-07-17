@@ -12,7 +12,7 @@ use crate::state::{
     RATE_MAX_DEFAULT, SESSION_HISTORY_DEFAULT_LIMIT, TransferActionRequest, TransferIncomingQuery,
     TransferRequest, TransferSessionRequest,
 };
-use crate::util::{
+use crate::util::{device_token_matches, 
     client_ip, device_online, ice_servers, now_epoch, rate_limited, relay_endpoint,
     resolve_authed_device, validate_session_token,
 };
@@ -225,7 +225,7 @@ pub(in crate::routes) async fn update_session_notes(
     let Some(device) = state.store.get_device(&entry.device_id) else {
         return (StatusCode::NOT_FOUND, Json(json!({ "error": "device not found" }))).into_response();
     };
-    if device.token != body.token {
+    if !device_token_matches(&device.token, &body.token) {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid token" }))).into_response();
     }
     let updated =
@@ -378,7 +378,7 @@ pub(in crate::routes) async fn transfer_incoming(
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device token" })))
             .into_response();
     };
-    if device.token != query.token {
+    if !device_token_matches(&device.token, &query.token) {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device token" })))
             .into_response();
     }
@@ -430,7 +430,7 @@ fn load_transfer_for_target(
     let Some(device) = state.store.get_device(&req.to_device_id) else {
         return Err((StatusCode::NOT_FOUND, json!({ "error": "target device not found" })));
     };
-    if device.token != token {
+    if !device_token_matches(&device.token, token) {
         return Err((StatusCode::UNAUTHORIZED, json!({ "error": "invalid device token" })));
     }
     Ok(req)
