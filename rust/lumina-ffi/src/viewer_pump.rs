@@ -30,13 +30,22 @@ pub(crate) fn maybe_decrypt_packet(packet: &mut VideoPacket, decryptor: &Mutex<D
 #[cfg(feature = "software-decode")]
 pub(crate) struct DecodePumpState {
     pub sampler: StreamMetricsSampler,
+    /// Timestamp (µs) of the last frame stored for `capture_screenshot`.
+    /// Throttled so we do not memcpy a full RGBA plane on every decoded frame.
+    last_screenshot_store_us: u64,
 }
+
+/// Minimum interval between screenshot-cache updates (~2 Hz). Screenshots may
+/// be up to this stale; decode no longer pays ~8 MiB clone × 60 fps.
+#[cfg(feature = "software-decode")]
+const SCREENSHOT_CACHE_MIN_INTERVAL_US: u64 = 500_000;
 
 #[cfg(feature = "software-decode")]
 impl DecodePumpState {
     pub fn new() -> Self {
         Self {
             sampler: StreamMetricsSampler::new(0.0),
+            last_screenshot_store_us: 0,
         }
     }
 }
@@ -87,8 +96,16 @@ pub(crate) fn process_video_packet(
         data: decoded.rgba,
         stride,
     };
-    // Keep the most recent decoded frame for `capture_screenshot`.
-    crate::ENGINE.lock().last_frame = Some(frame.clone());
+    // Cache at most ~2 Hz for screenshots — not every frame.
+    if frame
+        .timestamp_us
+        .saturating_sub(state.last_screenshot_store_us)
+        >= SCREENSHOT_CACHE_MIN_INTERVAL_US
+        || state.last_screenshot_store_us == 0
+    {
+        crate::ENGINE.lock().last_frame = Some(frame.clone());
+        state.last_screenshot_store_us = frame.timestamp_us;
+    }
     frame_callback.on_frame(frame);
 
     let Some(metrics_callback) = metrics_callback else {

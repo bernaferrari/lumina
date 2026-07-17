@@ -6,48 +6,159 @@ use axum::response::IntoResponse;
 use axum::Json;
 use serde_json::{json, Value};
 
+use crate::auth::verify_password;
 use crate::state::{
-    AppState, CreateSessionRequest, HistoryQuery, NotesUpdateRequest, RATE_MAX_DEFAULT,
-    SESSION_HISTORY_DEFAULT_LIMIT, TransferActionRequest, TransferIncomingQuery,
+    AppState, CreateSessionRequest, HistoryQuery, NotesUpdateRequest, RATE_MAX_CONNECT,
+    RATE_MAX_DEFAULT, SESSION_HISTORY_DEFAULT_LIMIT, TransferActionRequest, TransferIncomingQuery,
     TransferRequest, TransferSessionRequest,
 };
-use crate::util::{client_ip, now_epoch, rate_limited, resolve_authed_device, validate_session_token};
+use crate::util::{
+    client_ip, device_online, ice_servers, now_epoch, rate_limited, relay_endpoint,
+    resolve_authed_device, validate_session_token,
+};
 
 use super::PeerAddr;
 
-/// `POST /v1/sessions` — open (or refresh) a host session.
+/// `POST /v1/sessions` — **deprecated** alias for opening a viewer session.
+///
+/// Requires the device password (same gate as `POST /v1/devices/connect`). The
+/// unauthenticated mint that previously lived here has been removed.
 pub(in crate::routes) async fn create_session(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
     Json(body): Json<CreateSessionRequest>,
 ) -> impl IntoResponse {
-    let token = {
-        let e = state.ephemeral.read();
-        e.sessions
-            .get(&body.host_id)
-            .and_then(|_| e.session_tokens.get(&body.host_id).cloned())
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_CONNECT) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "rate limit exceeded" })),
+        )
+            .into_response();
     }
-    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let session_id = body.host_id.clone();
+    // Password is required. Accept either `password` (preferred) or a legacy
+    // body that only had hostId — the latter is always unauthorized now.
+    let password = body.password.as_deref().unwrap_or("").trim();
+    if password.is_empty() {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "authentication required" })),
+        )
+            .into_response();
+    }
+    let Some(device) = state.store.get_device(&body.host_id) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "invalid device credentials" })),
+        )
+            .into_response();
+    };
+    if device.password_hash.is_empty() || !verify_password(password, &device.password_hash) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "invalid device credentials" })),
+        )
+            .into_response();
+    }
+    if !device_online(device.last_seen) {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "device offline" })),
+        )
+            .into_response();
+    }
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let token = uuid::Uuid::new_v4().to_string();
     {
         let mut e = state.ephemeral.write();
+        e.session_transports
+            .insert(session_id.clone(), "WEBRTC".into());
+        e.sessions.insert(session_id.clone(), device.id.clone());
         e.session_tokens.insert(session_id.clone(), token.clone());
         e.session_activity.insert(session_id.clone(), now_epoch());
     }
     state
         .store
-        .insert_session(&session_id, &body.host_id, &token, "", now_epoch());
-    Json(json!({ "sessionId": session_id, "token": token }))
+        .insert_session(&session_id, &device.id, &token, "WEBRTC", now_epoch());
+    super::record_session_log(
+        &state,
+        &device.id,
+        &session_id,
+        "WEBRTC",
+        &client_ip(&headers, peer.0),
+    );
+    let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "sessionId": session_id,
+            "token": token,
+            "relayEndpoint": relay_endpoint,
+            "hostCertB64": device.host_cert_b64,
+            "iceServers": ice_servers(),
+            "agreedTransport": "WEBRTC",
+        })),
+    )
+        .into_response()
 }
 
-/// `GET /v1/sessions/{id}` — fetch a session's bearer token by id.
+/// `GET /v1/sessions/{id}` — session **metadata** only (never the bearer token).
+///
+/// Requires a valid session token as `?token=` (proof of possession) or a device
+/// owner token via `?deviceId=&token=`. Unauthenticated callers get 401 and
+/// never see the session secret.
 pub(in crate::routes) async fn get_session(
     State(state): State<AppState>,
+    headers: HeaderMap,
+    peer: PeerAddr,
     Path(id): Path<String>,
+    Query(query): Query<crate::state::AuthQuery>,
 ) -> impl IntoResponse {
-    match state.ephemeral.read().session_tokens.get(&id).cloned() {
-        Some(token) => (StatusCode::OK, Json(json!({ "sessionId": id, "token": token }))).into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
+    if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "rate limit exceeded" })),
+        )
+            .into_response();
     }
+    let authed_via_session = query
+        .token
+        .as_deref()
+        .is_some_and(|tok| validate_session_token(&state, &id, tok));
+    let authed_via_device = resolve_authed_device(
+        &state,
+        query.device_id.as_deref(),
+        query.session_id.as_deref(),
+        query.token.as_deref(),
+    )
+    .is_some();
+    if !authed_via_session && !authed_via_device {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "authentication required" })),
+        )
+            .into_response();
+    }
+    let e = state.ephemeral.read();
+    let Some(device_id) = e.sessions.get(&id).cloned() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let transport = e
+        .session_transports
+        .get(&id)
+        .cloned()
+        .unwrap_or_default();
+    // Deliberately omit the bearer token — possession is proven by the query.
+    (
+        StatusCode::OK,
+        Json(json!({
+            "sessionId": id,
+            "deviceId": device_id,
+            "transport": transport,
+            "active": true,
+        })),
+    )
+        .into_response()
 }
 
 /// `GET /v1/sessions/history` — recent session-connect log entries (auth-gated,

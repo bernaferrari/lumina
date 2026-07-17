@@ -133,6 +133,9 @@ pub struct RegisterHostRequest {
     pub host_id: String,
     #[serde(default)]
     pub public_key: Option<String>,
+    /// Owner bearer token — required when refreshing an existing device id.
+    #[serde(default)]
+    pub token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -283,6 +286,9 @@ pub struct MagicLinkRequestBody {
 pub struct CreateSessionRequest {
     #[serde(alias = "hostId")]
     pub host_id: String,
+    /// Required device password (same credential as `/v1/devices/connect`).
+    #[serde(default)]
+    pub password: Option<String>,
 }
 
 /// One row in the append-only session-history log, written on every successful

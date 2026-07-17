@@ -20,40 +20,88 @@ use crate::util::{client_ip, device_online, hash_viewer_ip, ice_servers, now_epo
 
 use super::{record_session_log, PeerAddr};
 
-/// `POST /v1/hosts/register` — register (or refresh) a host session.
+/// `POST /v1/hosts/register` — **deprecated** host registration alias.
+///
+/// Never overwrites an existing device with an empty password hash. New hosts
+/// are created via the same path as `/v1/devices/register` (random id + scrypt
+/// password). Re-registration of an existing id requires the owner bearer token.
 pub(in crate::routes) async fn register_host(
     State(state): State<AppState>,
     headers: HeaderMap,
     peer: PeerAddr,
     Json(body): Json<RegisterHostRequest>,
 ) -> impl IntoResponse {
+    use crate::util::constant_time_eq;
+
     if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
-        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "rate limit exceeded" })),
+        )
+            .into_response();
     }
+
+    // Existing device: owner-token gated refresh only (no password wipe).
+    if let Some(existing) = state.store.get_device(&body.host_id) {
+        let supplied = body.token.as_deref().unwrap_or("").trim();
+        if supplied.is_empty()
+            || existing.token.is_empty()
+            || !constant_time_eq(existing.token.as_bytes(), supplied.as_bytes())
+        {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "device token required to update an existing device" })),
+            )
+                .into_response();
+        }
+        // Refresh last_seen / optional public key without touching password_hash.
+        let mut updated = existing.clone();
+        updated.last_seen = now_epoch();
+        if let Some(pk) = body.public_key.as_ref().filter(|s| !s.is_empty()) {
+            updated.public_key = pk.clone();
+        }
+        // Preserve password_hash, token, totp, etc. via full upsert of the refreshed row.
+        // store.upsert is INSERT OR REPLACE — we must pass the full existing record.
+        state.store.upsert_device(&updated);
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "sessionId": updated.id,
+                "deviceId": updated.id,
+                "token": updated.token,
+            })),
+        )
+            .into_response();
+    }
+
+    // New registration: ignore client-chosen id collision surface — mint a fresh
+    // device the same way /v1/devices/register does.
+    let password = generate_password();
     let token = uuid::Uuid::new_v4().to_string();
-    {
-        let mut e = state.ephemeral.write();
-        e.session_tokens.insert(body.host_id.clone(), token.clone());
-        e.sessions.insert(body.host_id.clone(), body.host_id.clone());
-        e.session_activity.insert(body.host_id.clone(), now_epoch());
-    }
+    let id = generate_device_id(|candidate| state.store.device_exists(candidate));
     state.store.upsert_device(&DeviceRecord {
-        id: body.host_id.clone(),
+        id: id.clone(),
         name: body.host_id.clone(),
         platform: "host".into(),
         public_key: body.public_key.unwrap_or_default(),
-        password_hash: String::new(),
-        token: uuid::Uuid::new_v4().to_string(),
+        password_hash: hash_password(&password),
+        token: token.clone(),
         agreed_transport: String::new(),
         host_cert_b64: None,
         last_seen: now_epoch(),
         pinned: false,
         totp_secret: None,
     });
-    state
-        .store
-        .insert_session(&body.host_id, &body.host_id, &token, "", now_epoch());
-    (StatusCode::OK, Json(json!({ "sessionId": body.host_id, "token": token }))).into_response()
+    (
+        StatusCode::OK,
+        Json(json!({
+            "sessionId": id,
+            "deviceId": id,
+            "token": token,
+            "password": password,
+        })),
+    )
+        .into_response()
 }
 
 /// `POST /v1/devices/register` — register a brand-new device or re-register an

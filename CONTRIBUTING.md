@@ -51,14 +51,14 @@ docker compose up --build                  # relay (HTTP :8080 · QUIC :4433)
 # Rust (unit + integration)
 cd rust && cargo test --workspace
 
-# Kotlin (desktopTest suites)
+# Kotlin (desktopTest suites — same set as CI / `make test`)
 ./gradlew :shared:domain:desktopTest :shared:connectivity:desktopTest \
   :shared:engine:desktopTest :shared:ui:desktopTest :shared:plugins:desktopTest
 
 # Web viewer (plain Node — no framework)
 for f in app/web/test/*.test.mjs; do node "$f"; done
 
-make test     # full local gate (Rust + Kotlin desktop)
+make test     # full local gate (Rust workspace + Kotlin desktopTest modules above)
 ```
 
 ## Code style
@@ -73,7 +73,7 @@ make test     # full local gate (Rust + Kotlin desktop)
 
 1. Branch from `develop` (or `nmb` for active work); keep PRs focused — one concern each.
 2. Imperative title; link the issue in the body.
-3. CI must pass: Rust build/clippy/test, Kotlin desktop tests + Android assemble, web tests, relay smoke, cargo-deny.
+3. CI must pass: Rust build/clippy/test, Kotlin desktop tests + Android assemble, web tests, relay smoke. `cargo-deny` runs in CI but is currently **advisory** (`continue-on-error`) until advisories/license allowlist are fully green — still fix new deny failures when you touch deps.
 4. Local pre-flight: `./scripts/ship.sh` (web + clippy + tests). **Don't run `ship.sh --publish` in a PR** — CI is the gate.
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) for design context and [docs/SECURITY.md](docs/SECURITY.md) before touching crypto or relay code.

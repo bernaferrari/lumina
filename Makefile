@@ -27,7 +27,12 @@ smoke:
 	chmod +x scripts/crd-smoke-automated.sh && ./scripts/crd-smoke-automated.sh
 test:
 	cd rust && cargo test --workspace
-	./gradlew :shared:domain:build :shared:engine:build :app:desktop:build --no-daemon
+	./gradlew :shared:domain:desktopTest \
+	  :shared:connectivity:desktopTest \
+	  :shared:engine:desktopTest \
+	  :shared:ui:desktopTest \
+	  :shared:plugins:desktopTest \
+	  --no-daemon
 
 demo-m2:
 	./scripts/demo-m2.sh

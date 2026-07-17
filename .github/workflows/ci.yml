@@ -229,7 +229,7 @@ jobs:
           workspaces: rust
 
       - name: cargo-deny (advisories, bans, licenses)
+        # Advisory until deny.toml ignores / dep upgrades clear current
+        # advisories+license failures (see CONTRIBUTING). Still runs and surfaces.
         continue-on-error: true
         uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          arguments: --manifest-path rust/Cargo.toml check advisories bans licenses

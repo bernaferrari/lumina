@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use lumina_core::error::{LuminaError, Result};
@@ -8,8 +8,9 @@ use quinn::congestion::BbrConfig;
 use quinn::rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rcgen::{CertificateParams, DnType, KeyPair, SanType};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::crypto::WebPkiSupportedAlgorithms;
 use rustls::pki_types::{ServerName, UnixTime};
-use rustls::ClientConfig;
+use rustls::{ClientConfig, DigitallySignedStruct, SignatureScheme};
 
 #[derive(Clone)]
 pub struct SelfSigned {
@@ -124,6 +125,14 @@ struct TrustedCertVerifier {
     trusted: Vec<u8>,
 }
 
+/// Signature-verification algorithms from the `ring` crypto provider (enabled on
+/// rustls via the `ring` feature). Built once and reused for every handshake.
+/// Mirrors `lumina-rdp` / `lumina-vnc` TOFU verifiers — never accept signatures
+/// unconditionally.
+static SIGNATURE_ALGS: LazyLock<WebPkiSupportedAlgorithms> = LazyLock::new(|| {
+    rustls::crypto::ring::default_provider().signature_verification_algorithms
+});
+
 impl ServerCertVerifier for TrustedCertVerifier {
     fn verify_server_cert(
         &self,
@@ -142,27 +151,33 @@ impl ServerCertVerifier for TrustedCertVerifier {
 
     fn verify_tls12_signature(
         &self,
-        _message: &[u8],
-        _cert: &CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
     ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        Ok(HandshakeSignatureValid::assertion())
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &SIGNATURE_ALGS)
     }
 
     fn verify_tls13_signature(
         &self,
-        _message: &[u8],
-        _cert: &CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
     ) -> std::result::Result<HandshakeSignatureValid, rustls::Error> {
-        Ok(HandshakeSignatureValid::assertion())
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &SIGNATURE_ALGS)
     }
 
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         vec![
-            rustls::SignatureScheme::ECDSA_NISTP256_SHA256,
-            rustls::SignatureScheme::ED25519,
-            rustls::SignatureScheme::RSA_PSS_SHA256,
+            SignatureScheme::RSA_PKCS1_SHA256,
+            SignatureScheme::RSA_PKCS1_SHA384,
+            SignatureScheme::RSA_PKCS1_SHA512,
+            SignatureScheme::ECDSA_NISTP256_SHA256,
+            SignatureScheme::ECDSA_NISTP384_SHA384,
+            SignatureScheme::ED25519,
+            SignatureScheme::RSA_PSS_SHA256,
+            SignatureScheme::RSA_PSS_SHA384,
+            SignatureScheme::RSA_PSS_SHA512,
         ]
     }
 }

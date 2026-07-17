@@ -241,7 +241,7 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env().add_directive("lumina=info".parse()?))
         .init();
-    let args = Args::parse();
+    let mut args = Args::parse();
     // IP allow-list: parse each `--allow-cidr` into an `IpNet` up front so the
     // accept loop never admits a connection it would reject, and bad input
     // fails fast instead of at first connection.
@@ -269,11 +269,8 @@ async fn main() -> anyhow::Result<()> {
     if idle_timeout_millis.is_some() {
         info!("idle timeout: {} min", args.idle_timeout_minutes);
     }
-    let e2ee_credential = args
-        .device_password
-        .clone()
-        .map(String::into_bytes)
-        .unwrap_or_default();
+    // device_password may be filled by relay registration below; e2ee_credential
+    // is captured after that block.
     if let Some(path) = &args.audit_log {
         audit::init(path)?;
         info!("audit log enabled: {}", path.display());
@@ -303,14 +300,42 @@ async fn main() -> anyhow::Result<()> {
     info!("host public key: {}", keypair.public_key_base64());
 
     if let Some(relay_url) = &args.relay {
-        let connector = RelayConnector::new(RelayConfig {
-            url: relay_url.clone(),
-            host_id: args.host_id.clone(),
-            token: None,
-        });
-        let token = connector.register_host(&keypair.public_key_base64()).await?;
-        info!("registered with relay, token={token}");
+        // Prefer explicit device credentials from CLI; otherwise register a new
+        // device via the authenticated devices API (never legacy /v1/hosts/register).
+        if args.relay_device_id.is_none() || args.relay_device_token.is_none() {
+            let connector = RelayConnector::new(RelayConfig {
+                url: relay_url.clone(),
+                host_id: args.host_id.clone(),
+                token: args.relay_device_token.clone(),
+                password: args.device_password.clone(),
+            });
+            let reg = connector
+                .register_host(&keypair.public_key_base64())
+                .await?;
+            info!(
+                "registered with relay device_id={} (password issued once; pass --relay-device-id/--relay-device-token to reuse)",
+                reg.device_id
+            );
+            // Stash into args so the poller below can start if the operator only
+            // passed --relay. Password is not logged.
+            args.relay_device_id = Some(reg.device_id);
+            args.relay_device_token = Some(reg.token);
+            if args.device_password.is_none() {
+                args.device_password = Some(reg.password);
+            }
+        } else {
+            info!(
+                "using existing relay device credentials for {}",
+                args.relay_device_id.as_deref().unwrap_or("?")
+            );
+        }
     }
+
+    let e2ee_credential = args
+        .device_password
+        .clone()
+        .map(String::into_bytes)
+        .unwrap_or_default();
 
     let quic_server = QuicServer::new(QuicConfig {
         bind_addr: args.bind,
