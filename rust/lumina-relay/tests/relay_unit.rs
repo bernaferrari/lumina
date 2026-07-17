@@ -372,8 +372,160 @@ async fn webrtc_signal_requires_session_token() {
 fn password_hash_roundtrip() {
     let plain = "test-password-123";
     let stored = hash_password(plain);
+    assert!(stored.starts_with("scrypt$"), "hash must use scrypt prefix: {stored}");
+    assert!(!stored.contains(plain), "hash must not embed plaintext password");
     assert!(verify_password(plain, &stored));
     assert!(!verify_password("wrong", &stored));
+}
+
+#[test]
+fn verify_rejects_plain_prefix_and_bare_plaintext() {
+    assert!(!verify_password("secret", "plain$secret"));
+    assert!(!verify_password("secret", "secret"));
+    assert!(!verify_password("secret", ""));
+}
+
+#[tokio::test]
+async fn unauthenticated_create_session_is_rejected() {
+    let state = test_state();
+    let app = build_router(state, false);
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/sessions")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"hostId":"anything"}"#))
+        .expect("request");
+    let resp = app.oneshot(req).await.expect("oneshot");
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    let body = resp.into_body().collect().await.expect("body").to_bytes();
+    let json: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    assert!(json.get("token").is_none(), "must not mint token: {json}");
+}
+
+#[tokio::test]
+async fn unauthenticated_get_session_does_not_leak_token() {
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+
+    let register = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/register")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"name":"leak-host","platform":"linux"}"#))
+        .expect("request");
+    let register_response = app.clone().oneshot(register).await.expect("oneshot");
+    assert_eq!(register_response.status(), StatusCode::OK);
+    let register_body = register_response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let register_json: Value = serde_json::from_slice(&register_body).expect("json");
+    let device_id = register_json["deviceId"].as_str().unwrap().to_string();
+    let password = register_json["password"].as_str().unwrap().to_string();
+    let device_token = register_json["token"].as_str().unwrap().to_string();
+
+    let heartbeat = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/heartbeat")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"deviceId":"{device_id}","token":"{device_token}"}}"#
+        )))
+        .expect("request");
+    assert_eq!(
+        app.clone().oneshot(heartbeat).await.expect("oneshot").status(),
+        StatusCode::OK
+    );
+
+    let connect = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/connect")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"deviceId":"{device_id}","password":"{password}"}}"#
+        )))
+        .expect("request");
+    let connect_response = app.clone().oneshot(connect).await.expect("oneshot");
+    assert_eq!(connect_response.status(), StatusCode::OK);
+    let connect_body = connect_response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let connect_json: Value = serde_json::from_slice(&connect_body).expect("json");
+    let session_id = connect_json["sessionId"].as_str().unwrap().to_string();
+    let session_token = connect_json["token"].as_str().unwrap().to_string();
+
+    let leak = Request::builder()
+        .method("GET")
+        .uri(format!("/v1/sessions/{session_id}"))
+        .body(Body::empty())
+        .expect("request");
+    let leak_resp = app.clone().oneshot(leak).await.expect("oneshot");
+    assert_eq!(leak_resp.status(), StatusCode::UNAUTHORIZED);
+    let leak_body = leak_resp.into_body().collect().await.expect("body").to_bytes();
+    let leak_text = String::from_utf8_lossy(&leak_body);
+    assert!(
+        !leak_text.contains(&session_token),
+        "unauth GET must not leak session token: {leak_text}"
+    );
+
+    // Authenticated metadata fetch still works and still omits the token.
+    let ok = Request::builder()
+        .method("GET")
+        .uri(format!("/v1/sessions/{session_id}?token={session_token}"))
+        .body(Body::empty())
+        .expect("request");
+    let ok_resp = app.oneshot(ok).await.expect("oneshot");
+    assert_eq!(ok_resp.status(), StatusCode::OK);
+    let ok_body = ok_resp.into_body().collect().await.expect("body").to_bytes();
+    let ok_json: Value = serde_json::from_slice(&ok_body).expect("json");
+    assert!(ok_json.get("token").is_none(), "metadata must omit token: {ok_json}");
+    assert_eq!(ok_json["active"], true);
+}
+
+#[tokio::test]
+async fn unauthenticated_hosts_register_does_not_clobber_device() {
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+
+    let register = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/register")
+        .header("content-type", "application/json")
+        .body(Body::from(r#"{"name":"clobber-host","platform":"linux"}"#))
+        .expect("request");
+    let register_response = app.clone().oneshot(register).await.expect("oneshot");
+    assert_eq!(register_response.status(), StatusCode::OK);
+    let register_body = register_response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let register_json: Value = serde_json::from_slice(&register_body).expect("json");
+    let device_id = register_json["deviceId"].as_str().unwrap().to_string();
+    let password = register_json["password"].as_str().unwrap().to_string();
+
+    let clobber = Request::builder()
+        .method("POST")
+        .uri("/v1/hosts/register")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(r#"{{"hostId":"{device_id}"}}"#)))
+        .expect("request");
+    let clobber_resp = app.clone().oneshot(clobber).await.expect("oneshot");
+    // Without owner token, must not wipe the device password.
+    assert_eq!(clobber_resp.status(), StatusCode::UNAUTHORIZED);
+
+    let device = state.store.get_device(&device_id).expect("device present");
+    assert!(
+        verify_password(&password, &device.password_hash),
+        "password hash must survive unauthenticated hosts/register"
+    );
+    assert!(!device.password_hash.is_empty());
 }
 
 async fn register_json(app: axum::Router, body: &str, uri: &str) -> Value {

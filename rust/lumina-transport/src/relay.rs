@@ -5,8 +5,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone)]
 pub struct RelayConfig {
     pub url: String,
+    /// Device id once registered (9-digit). May be empty before first register.
     pub host_id: String,
+    /// Owner bearer token from registration (heartbeat / re-register).
     pub token: Option<String>,
+    /// Device password for connect (viewer) and optional host E2EE.
+    pub password: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -16,11 +20,32 @@ pub struct RelaySessionResponse {
     pub token: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelayRegisterResponse {
+    pub device_id: String,
+    pub token: String,
+    pub password: String,
+}
+
 #[derive(Serialize)]
-struct RelayConnectRequest<'a> {
-    host_id: &'a str,
+#[serde(rename_all = "camelCase")]
+struct DevicesRegisterRequest<'a> {
+    name: &'a str,
+    platform: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    client_public_key: Option<&'a str>,
+    device_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    token: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    host_cert_b64: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DevicesConnectRequest<'a> {
+    device_id: &'a str,
+    password: &'a str,
 }
 
 pub struct RelayConnector {
@@ -36,19 +61,28 @@ impl RelayConnector {
         }
     }
 
+    /// Open a viewer session via `POST /v1/devices/connect` (password required).
     pub async fn connect(&self) -> Result<RelaySessionResponse> {
+        let password = self.config.password.as_deref().filter(|p| !p.is_empty()).ok_or_else(|| {
+            LuminaError::Transport(
+                "relay connect requires a device password (set RelayConfig.password)".into(),
+            )
+        })?;
         tracing::info!(
             "connecting via relay {} for host {}",
             self.config.url,
             self.config.host_id
         );
-        let endpoint = format!("{}/v1/sessions", self.config.url.trim_end_matches('/'));
+        let endpoint = format!(
+            "{}/v1/devices/connect",
+            self.config.url.trim_end_matches('/')
+        );
         let response = self
             .client
             .post(endpoint)
-            .json(&RelayConnectRequest {
-                host_id: &self.config.host_id,
-                client_public_key: None,
+            .json(&DevicesConnectRequest {
+                device_id: &self.config.host_id,
+                password,
             })
             .send()
             .await
@@ -65,16 +99,36 @@ impl RelayConnector {
             .map_err(|error| LuminaError::Transport(error.to_string()))
     }
 
-    pub async fn register_host(&self, public_key: &str) -> Result<String> {
+    /// Register (or re-register) this host via `POST /v1/devices/register`.
+    ///
+    /// Returns device id, owner token, and one-time password. Does **not** use
+    /// the legacy unauthenticated `/v1/hosts/register` path.
+    pub async fn register_host(&self, public_key: &str) -> Result<RelayRegisterResponse> {
+        let _ = public_key; // reserved for future hostCert/publicKey plumbing
         tracing::info!("registering host {} with relay", self.config.host_id);
-        let endpoint = format!("{}/v1/hosts/register", self.config.url.trim_end_matches('/'));
+        let endpoint = format!(
+            "{}/v1/devices/register",
+            self.config.url.trim_end_matches('/')
+        );
+        let name = if self.config.host_id.is_empty() {
+            "lumina-host"
+        } else {
+            self.config.host_id.as_str()
+        };
         let response = self
             .client
             .post(endpoint)
-            .json(&serde_json::json!({
-                "hostId": self.config.host_id,
-                "publicKey": public_key,
-            }))
+            .json(&DevicesRegisterRequest {
+                name,
+                platform: std::env::consts::OS,
+                device_id: if self.config.token.is_some() && !self.config.host_id.is_empty() {
+                    Some(self.config.host_id.as_str())
+                } else {
+                    None
+                },
+                token: self.config.token.as_deref(),
+                host_cert_b64: None,
+            })
             .send()
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
@@ -84,10 +138,9 @@ impl RelayConnector {
                 response.status()
             )));
         }
-        let body: RelaySessionResponse = response
-            .json()
+        response
+            .json::<RelayRegisterResponse>()
             .await
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        Ok(body.token)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
     }
 }

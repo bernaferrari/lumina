@@ -20,17 +20,39 @@ Both sides derive a `SessionSecret` via **HKDF-SHA256** over the ECDHE shared se
 
 ## Credential storage
 
-- `CredentialVault` persists per-host VNC/RDP/relay passwords in a SQLDelight `host_credential` table, sealed with `SecretCipher`.
-- `SecretCipher` is **encrypt-then-MAC AEAD**: prefers a Rust ChaCha20-Poly1305 backend the engine registers at startup, falling back to JVM AES-GCM / iOS Keychain-derived keys so a faulty backend never locks a user out.
-- Config credential fields are sealed at the storage boundary; config files are `chmod 0600` on POSIX. Legacy Base64 plaintext values are migrated one-shot on next read.
+- `CredentialVault` persists per-host VNC/RDP/relay passwords in a SQLDelight
+  `host_credential` table, sealed with `SecretCipher`.
+- `SecretCipher` is **authenticated encryption** (AES-GCM on JVM, AES-CBC+HMAC on
+  iOS). Prefer a Rust ChaCha20-Poly1305 backend the engine may register at
+  startup; platform AEAD is the always-on fallback so a faulty backend never
+  locks a user out.
+- **JVM/desktop key custody:** a random 32-byte key is stored at
+  `~/.luminaflex/credential.key` (POSIX mode `0600` when supported). Offline
+  theft of the DB alone is not enough; the key file is also required. Blobs
+  sealed under the older PBKDF2-from-machine-fingerprint scheme still decrypt
+  and are re-sealed on the next vault/config rewrite.
+- **iOS:** still derives a device-local key via PBKDF2 over process/host
+  attributes (Keychain-backed random key is a follow-up). Treat iOS at-rest as
+  weaker than desktop until that lands.
+- Config credential fields are sealed at the storage boundary; config files are
+  `chmod 0600` on POSIX. Legacy Base64 plaintext values are migrated one-shot on
+  next read.
 
 ## Relay security
 
-- HTTP signaling over **axum + rustls TLS** (`:8080`); device registry backed by **rusqlite**.
-- On register, issues a **9-digit device ID** + one-time password; stores only a **scrypt hash** — never plaintext.
+- HTTP signaling over **axum + rustls TLS** (`:8080`); device registry backed by
+  **rusqlite**.
+- On register, issues a **9-digit device ID** + one-time password; stores only a
+  **scrypt hash** — never plaintext. Plaintext / `plain$` password rows are
+  rejected at verify time.
+- Session minting requires device credentials: `POST /v1/devices/connect` (or the
+  password-gated deprecated `POST /v1/sessions`). `GET /v1/sessions/{id}` returns
+  **metadata only** and requires proof of possession — it never returns the
+  bearer token to anonymous callers.
 - Brokers WebRTC SDP/ICE, serves STUN/TURN bootstrap, and rate-limits requests.
 - **Cannot decrypt media** — it never holds the session credential.
-- Tokens are scoped: a device bearer token vs. a session token; all automation endpoints are auth-gated.
+- Tokens are scoped: a device bearer token vs. a session token; automation
+  endpoints are auth-gated.
 
 ## Responsible disclosure
 
