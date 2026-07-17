@@ -181,6 +181,15 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+/// Validate a device owner bearer token (constant-time). Empty stored or
+/// supplied tokens never match.
+pub fn device_token_matches(stored: &str, supplied: &str) -> bool {
+    let supplied = supplied.trim();
+    !stored.is_empty()
+        && !supplied.is_empty()
+        && constant_time_eq(stored.as_bytes(), supplied.as_bytes())
+}
+
 pub fn rate_limited(state: &AppState, ip: &str, max_requests: usize) -> bool {
     let now = Instant::now();
     let mut e = state.ephemeral.write();

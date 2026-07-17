@@ -23,6 +23,8 @@ import com.luminaflex.ui.viewmodel.session.SessionFeatureController
 import com.luminaflex.ui.viewmodel.session.SessionFinderController
 import com.luminaflex.ui.viewmodel.session.SessionTunnelController
 import com.luminaflex.ui.viewmodel.session.SessionViewportController
+import com.luminaflex.ui.viewmodel.session.CertTrustDecision
+import com.luminaflex.ui.viewmodel.session.SessionLifecyclePolicy
 import com.luminaflex.connectivity.rdp.isRdpSession
 import com.luminaflex.connectivity.vnc.isMacOsVncTarget
 import com.luminaflex.connectivity.vnc.isVncSession
@@ -41,8 +43,6 @@ import com.luminaflex.engine.protocol.VideoFrame
 import com.luminaflex.domain.model.NegotiatedSession
 import com.luminaflex.domain.model.StreamQualityProfile
 import com.luminaflex.domain.model.StreamingSettings
-import com.luminaflex.domain.security.CertTrustException
-import com.luminaflex.domain.security.CertTrustPolicy
 import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.engine.platform.stageRelayHostCert
 import com.luminaflex.engine.quality.AdaptiveQualityController
@@ -372,33 +372,36 @@ class SessionViewModel(
                 postSideEffect(SessionSideEffect.ShowToast(message))
                 return@intent
             }
-            try {
-                CertTrustPolicy.verifyOrThrow(
+            when (
+                SessionLifecyclePolicy.certTrustDecision(
                     hostId = hostId,
                     observedFingerprint = fingerprint,
-                    trustedFingerprints = config.security.trustedCertFingerprints,
+                    pinnedFingerprints = config.security.trustedCertFingerprints,
                 )
-            } catch (error: CertTrustException) {
-                val message = error.message ?: "Host certificate fingerprint mismatch."
-                reduce {
-                    state.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = message)
+            ) {
+                CertTrustDecision.MISMATCH -> {
+                    val message = "Host certificate fingerprint mismatch."
+                    reduce {
+                        state.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = message)
+                    }
+                    postSideEffect(SessionSideEffect.ShowToast(message))
+                    return@intent
                 }
-                postSideEffect(SessionSideEffect.ShowToast(message))
-                return@intent
-            }
-            if (CertTrustPolicy.needsTrustPrompt(hostId, config.security.trustedCertFingerprints)) {
-                pendingNegotiated = negotiated
-                reduce {
-                    state.copy(
-                        connectionStatus = ConnectionStatus.NEGOTIATING,
-                        pendingCertTrust = PendingCertTrust(
-                            hostId = hostId,
-                            displayName = state.hostDisplayName,
-                            fingerprint = fingerprint,
-                        ),
-                    )
+                CertTrustDecision.NEEDS_PROMPT -> {
+                    pendingNegotiated = negotiated
+                    reduce {
+                        state.copy(
+                            connectionStatus = ConnectionStatus.NEGOTIATING,
+                            pendingCertTrust = PendingCertTrust(
+                                hostId = hostId,
+                                displayName = state.hostDisplayName,
+                                fingerprint = fingerprint,
+                            ),
+                        )
+                    }
+                    return@intent
                 }
-                return@intent
+                CertTrustDecision.TRUSTED -> Unit
             }
         }
 

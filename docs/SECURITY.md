@@ -18,6 +18,16 @@ Both sides derive a `SessionSecret` via **HKDF-SHA256** over the ECDHE shared se
 
 **Properties:** forward secrecy (ephemeral keys), relay-resistant (the relay never learns the plaintext credential). The relay/WebRTC path uses a credential-derived `password_video_key` (no forward secrecy) only when no data-channel ECDHE is run.
 
+### Web viewer
+
+- **Supported path:** password-derived video key (`password_video_key` /
+  HKDF-SHA256). Relay-resistant (relay stores only scrypt hashes) but **no
+  forward secrecy**.
+- **Experimental:** browser P-256 ECDHE over JSON control messages. **Not**
+  wire-compatible with native X25519 `lumina-crypto::handshake` (no AuthProof /
+  transcript). Hosts without a matching P-256 bridge leave the viewer on the
+  password key. UI/status copy labels this path experimental.
+
 ## Credential storage
 
 - `CredentialVault` persists per-host VNC/RDP/relay passwords in a SQLDelight
@@ -31,9 +41,10 @@ Both sides derive a `SessionSecret` via **HKDF-SHA256** over the ECDHE shared se
   theft of the DB alone is not enough; the key file is also required. Blobs
   sealed under the older PBKDF2-from-machine-fingerprint scheme still decrypt
   and are re-sealed on the next vault/config rewrite.
-- **iOS:** still derives a device-local key via PBKDF2 over process/host
-  attributes (Keychain-backed random key is a follow-up). Treat iOS at-rest as
-  weaker than desktop until that lands.
+- **iOS key custody:** a random 32-byte key is stored in the iOS Keychain
+  (`kSecClassGenericPassword`, this-device-only). Legacy PBKDF2-sealed blobs still
+  open and re-seal on rewrite. If Keychain is unavailable (restricted test
+  environments), the implementation falls back to the legacy PBKDF2 key.
 - Config credential fields are sealed at the storage boundary; config files are
   `chmod 0600` on POSIX. Legacy Base64 plaintext values are migrated one-shot on
   next read.

@@ -109,7 +109,8 @@ then derived with distinct labels (`ctrl-c2s/s2c`, `video-s2c`, `audio-c2s/s2c`,
 so each AEAD channel has an independent monotonic nonce counter. Properties: **forward
 secrecy**, **relay-resistant** (the relay never learns the plaintext credential). The
 relay/WebRTC path uses `password_video_key` (credential-derived, no forward secrecy) when
-no data-channel ECDHE is run.
+no data-channel ECDHE is run. The **browser viewer** uses that password-derived path by
+default; its optional P-256 JSON ECDHE is experimental and not native-handshake parity.
 
 ### Relay role (`lumina-relay`)
 

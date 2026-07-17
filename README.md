@@ -11,17 +11,17 @@ High-performance, cross-platform remote desktop built with **Kotlin Multiplatfor
 ## Features
 
 - **AV1-first pipeline** — VideoToolbox / MediaCodec / rav1e encode, dav1d + WebCodecs decode, Opus audio, adaptive bitrate/fps
-- **End-to-end encryption** — X25519 ECDHE handshake, HKDF-SHA256, per-stream ChaCha20-Poly1305; forward secrecy; the relay can't decrypt media
+- **End-to-end encryption** — Native: X25519 ECDHE + HKDF-SHA256 + per-stream ChaCha20-Poly1305 (forward secrecy). Web viewer: password-derived video key (relay-resistant, no FS); optional experimental browser P-256 ECDHE when a matching host bridge is present
 - **Multi-transport sessions** — QUIC P2P (quinn), relay WebRTC (str0m), VNC, RDP, Media-over-QUIC behind one capability-negotiated connection
 - **Discovery & connectivity** — mDNS (`_lumina._tcp`), Tailscale, WireGuard, pinned hosts, relay fallback
 - **Remote control** — clipboard sync, file transfer, multi-display, bidirectional audio, collaboration cursors
-- **Plugin system** — sandboxed session plugins (metrics overlay, collaboration)
+- **Enterprise (self-host)** — SSO/OIDC group ACL, session transfer/handoff, optional VPN tunnel (feature-gated), TOTP 2FA, support codes
+- **Plugin system** — sandboxed session plugins (metrics overlay, collaboration; AI/printing stubs gated)
 - **Self-hostable relay** — 9-digit device IDs, WebRTC signaling, TURN bootstrap, device registry, automation API
 - **Web viewer** — WebCodecs AV1 in the browser, installable PWA + one-click Chrome extension
 - **Tuned defaults** — 60 fps, 12 Mbps, 1080p cap, frame-diff skip on static UIs
 
 ## Platform Support
-
 | Platform | Host | Viewer | Encode | Decode | Client |
 |----------|:----:|:------:|--------|--------|--------|
 | **macOS** | ✅ | ✅ | VideoToolbox AV1 | VideoToolbox / dav1d | Compose Desktop |
@@ -70,7 +70,8 @@ For the module map, codec pipeline, full security model, and platform matrix, se
 
 - ✅ **M1–M4** — scaffold, AV1 speed core, parity (clipboard/files/display), Android host + collab/plugins
 - ✅ **M5 web + relay** — browser WebCodecs viewer, PWA, Chrome extension, relay E2EE
-- 🔜 **Release polish** — AI assist, printing plugins, full Compose Web parity
+- ✅ **Enterprise foundations** — SSO/OIDC, session transfer, VPN tunnel plumbing, TOTP, support codes
+- 🔜 **Release polish** — one-click host onboarding, hosted default relay, store distribution, full Compose Web parity, AI/printing plugins beyond stubs
 
 ## Contributing & Security
 
