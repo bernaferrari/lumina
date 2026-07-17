@@ -20,13 +20,14 @@ streaming:
   forwardErrorCorrection: false
 
 connectivity:
-  # Dev: no default relay — set in Settings or via packager/env below.
-  relayUrl: null
+  # Default for local docker-compose / demo-relay (HTTP :8080). Override in Settings
+  # or with LUMINA_DEFAULT_RELAY_URL for packaged/staging builds.
+  relayUrl: "http://127.0.0.1:8080"
   #
-  # Packagers / staging (uncomment or inject at build):
+  # Packagers / staging:
   #   relayUrl: https://relay.example.com
-  # Env: LUMINA_DEFAULT_RELAY_URL (e.g. https://relay.example.com) for packaged builds.
-  # Users: Settings → Relay URL. Discover uses GET /v1/bootstrap — docs/DISTRIBUTION.md, docs/CRD_SMOKE.md.
+  # Env: LUMINA_DEFAULT_RELAY_URL (e.g. https://relay.example.com)
+  # Users: Settings → Relay URL. Discover uses GET /v1/bootstrap — docs/DISTRIBUTION.md.
   # STUN/TURN for relay WebRTC (WAN NAT traversal). Matches infra/coturn when using docker-compose.
   stunUrls:
     - "stun:127.0.0.1:3478"

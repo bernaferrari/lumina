@@ -80,4 +80,16 @@ class HomeConnectValidationTest {
         assertEquals("123456789", status.deviceId)
         assertNotNull(status.relayUrl)
     }
+
+    @Test
+    fun hasDefaultRelayConfigured_detects_url() {
+        assertFalse(HomeConnectValidation.hasDefaultRelayConfigured(LuminaConfig()))
+        assertTrue(
+            HomeConnectValidation.hasDefaultRelayConfigured(
+                LuminaConfig().copy(
+                    connectivity = LuminaConfig().connectivity.copy(relayUrl = "http://127.0.0.1:8080"),
+                ),
+            ),
+        )
+    }
 }

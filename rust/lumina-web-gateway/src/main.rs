@@ -11,10 +11,13 @@ use lumina_core::control::{
     ClipboardPayload, ControlMessage, MSG_AUDIO_FRAME, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
     MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START,
 };
+use lumina_crypto::{decrypt_video_payload, Decryptor, LABEL_VIDEO_S2C};
 use lumina_encode::{pcm_i16_to_le_bytes, AudioDecoder};
 use lumina_transport::latest::LatestSlot;
 use lumina_transport::quic::{QuicClient, QuicConfig};
 use lumina_transport::tls;
+use lumina_transport::client_handshake;
+use parking_lot::Mutex as ParkingMutex;
 use serde::Serialize;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
@@ -34,6 +37,13 @@ struct Args {
 
     #[arg(long, default_value = "0.0.0.0:8090")]
     ws_bind: SocketAddr,
+
+    /// Shared device password / access code for the native X25519 E2EE handshake
+    /// with the host. When set, the gateway completes `client_handshake` so the
+    /// host uses forward-secret video keys; the gateway decrypts frames before
+    /// shipping them to the browser (gateway is a trusted local bridge).
+    #[arg(long, env = "LUMINA_DEVICE_PASSWORD")]
+    device_password: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -75,9 +85,12 @@ async fn main() -> anyhow::Result<()> {
         let client = Arc::clone(&client);
         let host = args.host;
         let cert_b64 = host_cert_b64.clone();
+        let device_password = args.device_password.clone();
         tokio::spawn(async move {
             let _permit = permit;
-            if let Err(error) = handle_client(stream, peer, client, host, cert_b64).await {
+            if let Err(error) =
+                handle_client(stream, peer, client, host, cert_b64, device_password).await
+            {
                 warn!("web client {peer} ended: {error}");
             }
         });
@@ -90,10 +103,18 @@ async fn handle_client(
     client: Arc<QuicClient>,
     host: SocketAddr,
     host_cert_b64: String,
+    device_password: Option<String>,
 ) -> anyhow::Result<()> {
     let ws = accept_async(stream).await?;
     let (sink, mut source) = ws.split();
     let sink = Arc::new(Mutex::new(sink));
+
+    let credential = device_password.unwrap_or_default();
+    let e2ee_mode = if credential.is_empty() {
+        "password-browser"
+    } else {
+        "gateway-native-fs"
+    };
 
     send_json(
         &sink,
@@ -102,6 +123,7 @@ async fn handle_client(
             data: serde_json::json!({
                 "host": host.to_string(),
                 "e2ee": true,
+                "e2ee_mode": e2ee_mode,
                 "host_cert_b64": host_cert_b64,
             }),
         },
@@ -112,13 +134,29 @@ async fn handle_client(
     let connection = client.connect(host).await?;
     let rtt_ms = connection.rtt_ms();
     let mut video = connection.accept_video_stream().await?;
-    let control = Arc::new(Mutex::new(connection.accept_control_stream().await?));
+    let mut control_stream = connection.accept_control_stream().await?;
+
+    // Native X25519 handshake with the host when a credential is configured.
+    // Host then encrypts video with FS session keys; we decrypt for the browser.
+    let mut video_decryptor = if !credential.is_empty() {
+        info!("running native client_handshake with host (forward-secret video path)");
+        let secret = client_handshake(&mut control_stream, credential.as_bytes()).await?;
+        Some(ParkingMutex::new(Decryptor::new(&secret.key(LABEL_VIDEO_S2C))))
+    } else {
+        info!("no --device-password: host will use password-derived video E2EE; browser decrypts");
+        None
+    };
+
+    let control = Arc::new(Mutex::new(control_stream));
 
     send_json(
         &sink,
         GatewayEvent {
             event_type: "connected",
-            data: serde_json::json!({ "rtt_ms": rtt_ms }),
+            data: serde_json::json!({
+                "rtt_ms": rtt_ms,
+                "e2ee_mode": e2ee_mode,
+            }),
         },
     )
     .await?;
@@ -133,13 +171,27 @@ async fn handle_client(
     let bytes_counter = Arc::clone(&byte_count);
     let video_recv_task = tokio::spawn(async move {
         loop {
-            let packet = match video.recv_packet().await {
+            let mut packet = match video.recv_packet().await {
                 Ok(packet) => packet,
                 Err(error) => {
                     warn!("video stream closed: {error}");
                     break;
                 }
             };
+            if let Some(dec) = video_decryptor.as_mut() {
+                if packet.encrypted {
+                    match decrypt_video_payload(&mut dec.lock(), &packet.payload) {
+                        Ok(plain) => {
+                            packet.payload = plain;
+                            packet.encrypted = false;
+                        }
+                        Err(error) => {
+                            warn!("video decrypt failed: {error}");
+                            continue;
+                        }
+                    }
+                }
+            }
             frames_counter.fetch_add(1, Ordering::Relaxed);
             bytes_counter.fetch_add(
                 u64::try_from(packet.payload.len()).unwrap_or(u64::MAX),

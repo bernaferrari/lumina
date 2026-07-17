@@ -109,8 +109,11 @@ then derived with distinct labels (`ctrl-c2s/s2c`, `video-s2c`, `audio-c2s/s2c`,
 so each AEAD channel has an independent monotonic nonce counter. Properties: **forward
 secrecy**, **relay-resistant** (the relay never learns the plaintext credential). The
 relay/WebRTC path uses `password_video_key` (credential-derived, no forward secrecy) when
-no data-channel ECDHE is run. The **browser viewer** uses that password-derived path by
-default; its optional P-256 JSON ECDHE is experimental and not native-handshake parity.
+no data-channel ECDHE is run. The **browser viewer** defaults to that password-derived path
+when decrypting in-browser. Prefer **local `lumina-web-gateway --device-password`**: the
+gateway runs native `client_handshake` (X25519 FS with the host) and decrypts video before
+WebSocket delivery (`e2ee_mode: gateway-native-fs`). Optional browser P-256 JSON ECDHE is
+experimental and not native-handshake parity.
 
 ### Relay role (`lumina-relay`)
 
