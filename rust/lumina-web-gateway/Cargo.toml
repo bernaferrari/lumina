@@ -7,11 +7,11 @@ description = "WebSocket bridge from browsers to LuminaFlex QUIC hosts"
 
 [dependencies]
 anyhow.workspace = true
-clap = { version = "4.6", features = ["derive"] }
+clap = { version = "4.6", features = ["derive", "env"] }
 futures-util = "0.3"
 base64 = "0.22"
 lumina-core = { path = "../lumina-core" }
-lumina-encode = { path = "../lumina-encode", default-features = false }
+lumina-encode = { path = "../lumina-encode", default-features = false, features = ["audio"] }
 lumina-crypto = { path = "../lumina-crypto" }
 lumina-transport = { path = "../lumina-transport" }
 serde = { workspace = true }

@@ -431,26 +431,26 @@ private fun ReadyStep(choice: OnboardingChoice?) {
         if (connect) {
             NextStepRow(
                 icon = Icons.Rounded.Computer,
-                title = "Enter an address",
-                description = "Type a host address or pick a discovered device from the Home screen.",
+                title = "Connect with a 9-digit code",
+                description = "On Home, open “Connect with a code”, enter the ID and password from the host, or paste a share link.",
             )
             Spacer(modifier = Modifier.height(12.dp))
             NextStepRow(
                 icon = Icons.Rounded.Cast,
-                title = "Or start hosting",
-                description = "Share this computer instead so someone else can connect to you.",
+                title = "Or share this computer",
+                description = "Start hosting so someone else gets a 9-digit ID — no terminal required.",
             )
         } else {
             NextStepRow(
                 icon = Icons.Rounded.DesktopWindows,
-                title = "Start hosting",
-                description = "Turn on sharing from the Home screen so others can reach this computer.",
+                title = "Share this computer",
+                description = "From Home, tap Share this computer → allow screen capture → copy the 9-digit ID and password for your viewer.",
             )
             Spacer(modifier = Modifier.height(12.dp))
             NextStepRow(
                 icon = Icons.Rounded.Computer,
-                title = "Or connect to a computer",
-                description = "Enter an address to control another machine remotely.",
+                title = "Viewers connect in one step",
+                description = "They open LuminaFlex, enter the code (or open your #code= share link) — no scripts.",
             )
         }
     }

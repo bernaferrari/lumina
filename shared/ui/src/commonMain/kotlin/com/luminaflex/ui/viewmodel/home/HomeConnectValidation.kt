@@ -48,20 +48,24 @@ object HomeConnectValidation {
             )
             deviceId.isEmpty() -> RelayOnboardingStatus(
                 ready = false,
-                message = "Start sharing this device to get a 9-digit ID and password for remote viewers.",
+                message = "Start “Share this computer” once to get a 9-digit ID and password — no terminal required.",
             )
             else -> RelayOnboardingStatus(
                 ready = true,
                 message = if (hasPassword) {
-                    "Relay ready — share your 9-digit ID and password, or generate a one-time support code."
+                    "Ready: share ID $deviceId and password, or a one-time support code / QR link."
                 } else {
-                    "Relay registered as $deviceId — share your device ID and password from host mode."
+                    "Relay registered as $deviceId — open host mode to reveal the password for viewers."
                 },
                 deviceId = deviceId,
                 relayUrl = relayUrl,
             )
         }
     }
+
+    /** True when a packaged/default relay URL is already present (one less setup step). */
+    fun hasDefaultRelayConfigured(config: LuminaConfig): Boolean =
+        !config.connectivity.relayUrl.isNullOrBlank()
 
     data class RelayOnboardingStatus(
         val ready: Boolean,

@@ -35,13 +35,12 @@ import {
 } from "./sso.js";
 import { LuminaWebRtcViewer } from "./webrtc.js";
 import { RemoteAudioPlayer } from "./audio.js";
+import { decryptVideoPayload } from "./crypto.js";
 import {
-  decryptVideoPayload,
-  importSessionKey,
-  performEcdheHandshake,
-  probeChaCha20Poly1305,
-  sessionKeyFromPassword,
-} from "./crypto.js";
+  applyGatewayE2eeEvent,
+  attemptExperimentalBrowserEcdhe,
+  preparePasswordE2ee,
+} from "./gateway-e2ee.js";
 import { createSessionAudio } from "./session-audio.js";
 import {
   createDefaultSessionUi,
@@ -214,6 +213,7 @@ const {
   updateDisplayButton,
   renderDisplayPicker,
   applyDisplaysEvent,
+  selectDisplay,
 } = sessionDisplays;
 
 // sendControlFrame is available above; bind via thunk for audio module.
@@ -356,26 +356,22 @@ function handleJsonMessage(data) {
   switch (data.type) {
     case "gateway_ready":
       setStatus(`Gateway ready · ${data.host ?? "host"}`);
-      if (data.e2ee && !state.ecdheActive) {
-        // Password-derived E2EE fallback (matches rust password_video_key).
-        // Skipped when an ECDHE handshake already installed forward-secret
-        // keys — those win over the no-forward-secrecy password key.
-        const password = els.relayPassword.value.trim();
-        if (password) {
-          prepareE2ee(password).catch((error) => {
-            console.warn("e2ee init failed", error);
-            setStatus("Encrypted stream setup failed", "error");
-          });
-        } else {
-          console.warn("gateway E2EE requires the device password");
-        }
-      }
+      applyGatewayE2eeEvent(data, state, {
+        getPassword: () => els.relayPassword?.value ?? "",
+        setStatus,
+      }).catch((error) => console.warn("gateway e2ee event failed", error));
       break;
     case "connected":
       state.connected = true;
       stopAutoReconnect();
       enableAudioSupport();
-      setStatus("Connected", "ok");
+      applyGatewayE2eeEvent(data, state, {
+        getPassword: () => els.relayPassword?.value ?? "",
+        setStatus,
+      }).catch(() => {});
+      if (state.e2eeMode !== "gateway-native-fs") {
+        setStatus("Connected", "ok");
+      }
       showOverlay("Waiting for video…", true);
       els.canvas.focus();
       break;
@@ -414,71 +410,14 @@ function handleJsonMessage(data) {
 }
 
 async function prepareE2ee(password) {
-  if (!(await probeChaCha20Poly1305())) {
-    throw new Error("Browser lacks ChaCha20-Poly1305 support");
-  }
-  const sessionKey = await sessionKeyFromPassword(password);
-  state.sessionCryptoKey = await importSessionKey(sessionKey);
-  state.e2eeReady = true;
+  await preparePasswordE2ee(password, state);
 }
 
-/**
- * Try a forward-secret ECDHE handshake on a freshly-opened gateway WebSocket.
- *
- * Sends a ClientHello as the first message and races a 3 s ServerHello wait.
- * On success the derived video/audio/control keys replace the password-derived
- * key and `state.ecdheActive` suppresses the gateway_ready password fallback.
- * On any failure or timeout the existing password path keeps working.
- */
 async function attemptGatewayEcdhe(socket) {
-  const password = els.relayPassword.value.trim();
-  if (!password) {
-    console.info("E2EE: no device password — skipping ECDHE (password fallback only)");
-    return;
-  }
-  if (!(await probeChaCha20Poly1305())) {
-    console.info("E2EE: browser lacks ChaCha20-Poly1305 — using password-derived keys");
-    return;
-  }
-
-  const controlChannel = {
-    send: (text) => {
-      if (socket.readyState === WebSocket.OPEN) socket.send(text);
-    },
-    waitForMessage: (timeoutMs) =>
-      new Promise((resolve) => {
-        const claim = (text) => {
-          clearTimeout(timer);
-          resolve(text);
-        };
-        const timer = setTimeout(() => {
-          // Only clear the slot if it still belongs to this wait; a reconnect
-          // may have already replaced it.
-          if (state.handshakeResolve === claim) state.handshakeResolve = null;
-          resolve(null);
-        }, timeoutMs);
-        state.handshakeResolve = claim;
-      }),
-  };
-
-  const keys = await performEcdheHandshake(controlChannel, password);
-  // The socket may have been torn down (teardownTransports) during the wait.
-  if (socket.readyState === WebSocket.CLOSED || state.socket !== socket) return;
-
-  if (keys) {
-    state.sessionCryptoKey = keys.videoKey;
-    state.audioCryptoKey = keys.audioKey;
-    state.controlCryptoKey = keys.controlKey;
-    state.ecdheActive = true;
-    state.e2eeReady = true;
-    // Experimental browser P-256 path only — not native X25519 parity.
-    console.info("E2EE: experimental browser ECDHE keys active (not native handshake parity)");
-    setStatus("Connected · E2EE (experimental ECDHE)", "ok");
-  } else {
-    console.info(
-      "E2EE: using password-derived keys (supported path; browser ECDHE unavailable or host has no P-256 bridge)",
-    );
-  }
+  await attemptExperimentalBrowserEcdhe(socket, state, {
+    getPassword: () => els.relayPassword?.value ?? state.lastRelayPassword ?? "",
+    setStatus,
+  });
 }
 
 async function decodePacket(packet) {

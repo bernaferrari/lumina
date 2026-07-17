@@ -22,7 +22,12 @@ export function createDefaultTransportState() {
     lastHostLabel: null,
     lastRelayPassword: null,
     sessionCryptoKey: null,
+    audioCryptoKey: null,
+    controlCryptoKey: null,
     e2eeReady: false,
+    ecdheActive: false,
+    e2eeMode: null,
+    handshakeResolve: null,
   };
 }
 

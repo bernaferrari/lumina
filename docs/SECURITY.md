@@ -20,13 +20,17 @@ Both sides derive a `SessionSecret` via **HKDF-SHA256** over the ECDHE shared se
 
 ### Web viewer
 
-- **Supported path:** password-derived video key (`password_video_key` /
+- **Supported browser path:** password-derived video key (`password_video_key` /
   HKDF-SHA256). Relay-resistant (relay stores only scrypt hashes) but **no
-  forward secrecy**.
-- **Experimental:** browser P-256 ECDHE over JSON control messages. **Not**
-  wire-compatible with native X25519 `lumina-crypto::handshake` (no AuthProof /
-  transcript). Hosts without a matching P-256 bridge leave the viewer on the
-  password key. UI/status copy labels this path experimental.
+  forward secrecy** when the browser decrypts itself.
+- **Native FS via local gateway (recommended LAN web):** run
+  `lumina-web-gateway --device-password <secret>` (or `LUMINA_DEVICE_PASSWORD`).
+  The gateway completes the **same X25519 `client_handshake`** as native viewers,
+  then decrypts video before WebSocket delivery (`e2ee_mode: gateway-native-fs`).
+  Host↔gateway is forward-secret; the browser receives plaintext frames over the
+  local WS hop (gateway is a trusted local bridge, not a public relay).
+- **Experimental:** browser P-256 ECDHE over JSON control messages — **not**
+  wire-compatible with native X25519 handshake. UI labels this experimental.
 
 ## Credential storage
 
