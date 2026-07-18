@@ -56,6 +56,7 @@ struct GatewayEvent<'a> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env().add_directive("lumina=info".parse()?))
         .init();
@@ -133,11 +134,12 @@ async fn handle_client(
     info!("browser connected from {peer}, opening QUIC session to {host}");
     let connection = client.connect(host).await?;
     let rtt_ms = connection.rtt_ms();
+
+    // Host opens video bi-stream first, then control — accept in the same order.
     let mut video = connection.accept_video_stream().await?;
     let mut control_stream = connection.accept_control_stream().await?;
 
-    // Native X25519 handshake with the host when a credential is configured.
-    // Host then encrypts video with FS session keys; we decrypt for the browser.
+    // Immediate native X25519 handshake (host waits ≤3s for ClientHello).
     let mut video_decryptor = if !credential.is_empty() {
         info!("running native client_handshake with host (forward-secret video path)");
         let secret = client_handshake(&mut control_stream, credential.as_bytes()).await?;

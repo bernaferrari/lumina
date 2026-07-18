@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # One-click Lumina host — share this screen on your LAN.
+# Optional native FS web path:
+#   DEVICE_PASSWORD=s3cret ./scripts/start-host.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -12,6 +14,7 @@ HOST_ID="${HOST_ID:-$(hostname -s 2>/dev/null || hostname)}"
 FPS="${FPS:-60}"
 BITRATE="${BITRATE:-12000}"
 WITH_GATEWAY="${WITH_GATEWAY:-1}"
+DEVICE_PASSWORD="${DEVICE_PASSWORD:-${LUMINA_DEVICE_PASSWORD:-}}"
 
 echo "==> Building Rust host agent"
 cargo build --release -p lumina-host-agent --manifest-path rust/Cargo.toml
@@ -23,6 +26,7 @@ cleanup() {
   echo ""
   echo "==> Stopping Lumina host"
   if jobs -p >/dev/null 2>&1; then
+    # shellcheck disable=SC2046
     kill $(jobs -p) 2>/dev/null || true
   fi
 }
@@ -34,20 +38,35 @@ if [[ -n "${MOQ_RELAY_URL:-}" ]]; then
   echo "==> MOQ publisher enabled (${MOQ_RELAY_URL})"
 fi
 
+HOST_EXTRA=()
+if [[ -n "$DEVICE_PASSWORD" ]]; then
+  HOST_EXTRA+=(--device-password "$DEVICE_PASSWORD")
+  echo "==> Host E2EE credential set (native FS for gateway viewers)"
+fi
+
 echo "==> Starting host agent on ${HOST_BIND} (id: ${HOST_ID})"
 "$HOST_BIN" \
   --bind "$HOST_BIND" \
   --host-id "$HOST_ID" \
   --fps "$FPS" \
   --bitrate-kbps "$BITRATE" \
+  "${HOST_EXTRA[@]}" \
   "${MOQ_EXTRA[@]}" &
 sleep 1
 
 if [[ "$WITH_GATEWAY" == "1" ]]; then
   echo "==> Building web gateway"
   cargo build --release -p lumina-web-gateway --manifest-path rust/Cargo.toml
+  GW_EXTRA=()
+  if [[ -n "$DEVICE_PASSWORD" ]]; then
+    GW_EXTRA+=(--device-password "$DEVICE_PASSWORD")
+  fi
   echo "==> Starting web gateway (WS ${WS_BIND} -> QUIC ${HOST_BIND})"
-  "$GATEWAY_BIN" --host "127.0.0.1:${HOST_BIND##*:}" --cert "$CERT_PATH" --ws-bind "$WS_BIND" &
+  "$GATEWAY_BIN" \
+    --host "127.0.0.1:${HOST_BIND##*:}" \
+    --cert "$CERT_PATH" \
+    --ws-bind "$WS_BIND" \
+    "${GW_EXTRA[@]}" &
   sleep 1
 fi
 
@@ -56,7 +75,12 @@ echo ""
 echo "Lumina host is running."
 echo "  Native app: connect to ${LAN_IP}:${HOST_BIND##*:}"
 if [[ "$WITH_GATEWAY" == "1" ]]; then
-  echo "  Web browser: ws://${LAN_IP}:${WS_BIND##*:} (or run ./scripts/demo-web.sh for full UI)"
+  echo "  Web browser: ws://${LAN_IP}:${WS_BIND##*:} (or ./scripts/demo-web.sh for full UI)"
+  if [[ -n "$DEVICE_PASSWORD" ]]; then
+    echo "  E2EE: gateway-native-fs (pass same DEVICE_PASSWORD to gateway — already set)"
+  else
+    echo "  Tip: DEVICE_PASSWORD=… $0 for forward-secret host↔gateway web path"
+  fi
 fi
 echo ""
 echo "Press Ctrl+C to stop."
