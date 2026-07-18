@@ -211,18 +211,40 @@ pub fn touch_session(state: &AppState, session_id: &str) {
 }
 
 pub fn validate_session_token(state: &AppState, session_id: &str, token: &str) -> bool {
-    // One write lock: verify the token and, on success, refresh activity so a
-    // polling viewer keeps its own session from being swept by eviction.
-    let mut e = state.ephemeral.write();
-    let ok = e
-        .session_tokens
-        .get(session_id)
-        .is_some_and(|expected| constant_time_eq(expected.as_bytes(), token.as_bytes()));
-    if ok {
-        e.session_activity
-            .insert(session_id.to_string(), now_epoch());
+    // Fast path: in-memory auth cache (normal steady state).
+    {
+        let mut e = state.ephemeral.write();
+        let ok = e
+            .session_tokens
+            .get(session_id)
+            .is_some_and(|expected| constant_time_eq(expected.as_bytes(), token.as_bytes()));
+        if ok {
+            e.session_activity
+                .insert(session_id.to_string(), now_epoch());
+            return true;
+        }
     }
-    ok
+    // Slow path: durable ledger (process restart / cache miss). On success,
+    // re-populate the ephemeral maps so subsequent signal polls stay hot.
+    let Some(row) = state.store.get_session(session_id) else {
+        return false;
+    };
+    if row.ended_at.is_some() {
+        return false;
+    }
+    if !constant_time_eq(row.token.as_bytes(), token.as_bytes()) {
+        return false;
+    }
+    let now = now_epoch();
+    let mut e = state.ephemeral.write();
+    e.sessions
+        .insert(session_id.to_string(), row.device_id.clone());
+    e.session_tokens
+        .insert(session_id.to_string(), row.token.clone());
+    e.session_transports
+        .insert(session_id.to_string(), row.transport.clone());
+    e.session_activity.insert(session_id.to_string(), now);
+    true
 }
 
 /// Shared secret for coturn TURN REST (HMAC-SHA1). Prefer `TURN_SECRET`, fall
@@ -370,6 +392,36 @@ pub fn resolve_authed_device(
         return None;
     }
     None
+}
+
+/// Rebuild the in-memory session auth cache from durable open session rows.
+///
+/// After a process restart the SQLite `sessions` table still holds live tokens,
+/// but `RelayEphemeralState` starts empty — without this, every in-flight
+/// viewer loses signal/heartbeat auth until they reconnect. Signaling rooms and
+/// rate buckets intentionally stay empty (they are not durable).
+pub fn hydrate_open_sessions(state: &AppState) -> usize {
+    let open = state.store.list_open_sessions();
+    if open.is_empty() {
+        return 0;
+    }
+    let now = now_epoch();
+    let mut e = state.ephemeral.write();
+    let mut n = 0usize;
+    for row in open {
+        e.sessions
+            .insert(row.session_id.clone(), row.device_id.clone());
+        e.session_tokens
+            .insert(row.session_id.clone(), row.token.clone());
+        e.session_transports
+            .insert(row.session_id.clone(), row.transport.clone());
+        // Prefer started_at so eviction still eventually prunes ancient rows
+        // if neither side heartbeats after restart.
+        e.session_activity
+            .insert(row.session_id, row.started_at.max(0.0).min(now));
+        n += 1;
+    }
+    n
 }
 
 /// Drop expired support codes, stale sessions/tokens/transports/activity, idle
