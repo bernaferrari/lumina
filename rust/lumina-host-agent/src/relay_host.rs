@@ -182,8 +182,31 @@ async fn run_viewer_session(
     info!("relay WebRTC host connected for session {session_id}");
     let connection = Arc::new(connection);
 
-    // Control/data-channel loop: input, display list, audio, file transfer —
-    // one per viewer, each with its own broadcast subscription.
+    // Prefer native X25519 FS over the control data channel (browser WAN E2EE).
+    // Timeout / no ClientHello → password-derived video key (no FS).
+    // Auth failure → drop the viewer.
+    let video_key = match lumina_transport::server_handshake_webrtc(
+        connection.as_ref(),
+        &e2ee_credential,
+    )
+    .await
+    {
+        Ok(Some(secret)) => {
+            info!("relay session {session_id}: browser/native FS ECDHE video key");
+            secret.key(lumina_crypto::LABEL_VIDEO_S2C)
+        }
+        Ok(None) => {
+            info!("relay session {session_id}: password-derived video E2EE (no FS handshake)");
+            lumina_crypto::password_video_key(&e2ee_credential)
+        }
+        Err(error) => {
+            warn!("relay session {session_id}: E2EE handshake rejected viewer: {error}");
+            return;
+        }
+    };
+
+    // Control/data-channel loop starts AFTER handshake so MSG_HANDSHAKE frames
+    // are not consumed by the input/display handler.
     let control_task = tokio::spawn({
         let connection = connection.clone();
         let display_index = display_index.clone();
@@ -200,9 +223,9 @@ async fn run_viewer_session(
         }
     });
 
-    // Video forwarding: subscribe independently to the shared encoder output.
+    // Video forwarding: subscribe independently to the shared broadcast encoder.
     let mut video_rx = packet_tx.subscribe();
-    let mut encryptor = Encryptor::new(&lumina_crypto::password_video_key(&e2ee_credential));
+    let mut encryptor = Encryptor::new(&video_key);
     loop {
         match video_rx.recv().await {
             Ok(mut encoded) => {

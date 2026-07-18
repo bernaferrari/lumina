@@ -12,7 +12,7 @@ pub mod str0m_webrtc;
 pub mod vpn;
 
 pub use latest::{coalesce_latest, LatestSlot};
-pub use handshake::{client_handshake, server_handshake};
+pub use handshake::{client_handshake, server_handshake, server_handshake_webrtc, WebRtcHandshakeIo};
 pub use metrics::{StreamMetricsSampler, StreamMetricsSnapshot};
 pub use quic::{FrameReceiver, QuicClient, QuicConfig, QuicConnection, QuicServer, VideoStream};
 pub use lumina_core::protocol::VideoPacket;

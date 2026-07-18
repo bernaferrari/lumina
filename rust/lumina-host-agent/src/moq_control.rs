@@ -1,13 +1,16 @@
 //! QUIC control-only session while video is published over MoQT.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
-use tracing::info;
+use tracing::{info, warn};
 
+use crate::audit;
 use crate::control;
 use crate::power_action::DisconnectPowerAction;
 use crate::stream_runtime::StreamRuntimeConfig;
+use crate::{check_session_timeouts, now_millis};
 
 /// Viewer opened only the Lumina control bidi stream (MOQ video on relay).
 pub async fn stream_moq_control_only(
@@ -17,6 +20,8 @@ pub async fn stream_moq_control_only(
     on_disconnect: DisconnectPowerAction,
     session_id: String,
     audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
+    max_session_millis: Option<u64>,
+    idle_timeout_millis: Option<u64>,
     allow_power_actions: bool,
 ) -> lumina_core::error::Result<()> {
     let control_stream = connection.accept_control_stream().await?;
@@ -24,20 +29,57 @@ pub async fn stream_moq_control_only(
         "MOQ control channel from {} (video on MoQT relay)",
         connection.remote_address()
     );
-    control::run_control_loop(
+
+    let session_start_millis = now_millis();
+    // Shared with the control loop: every injected input refreshes this so the
+    // idle-timeout policy measures real viewer activity, not wall-clock alone.
+    let last_input = Arc::new(AtomicU64::new(session_start_millis));
+    let control_last_input = last_input.clone();
+    let control_session_id = session_id.clone();
+
+    let control_fut = control::run_control_loop(
         control_stream,
         connection,
         display_index,
         stream_config,
         on_disconnect,
-        session_id,
+        control_session_id,
         audio_rx,
-        // MOQ control-only sessions don't enforce an idle timeout; the shared
-        // clock is still required by run_control_loop and stays unused here.
-        Arc::new(AtomicU64::new(0)),
+        control_last_input,
         allow_power_actions,
         // VPN is not offered on MOQ control-only sessions.
         false,
-    )
-    .await
+    );
+    tokio::pin!(control_fut);
+
+    // Same 1s timeout ticker as stream_to_client: poll max-session / idle clocks
+    // so MOQ control-only sessions cannot outlive the host policy.
+    let enforce_timeouts = max_session_millis.is_some() || idle_timeout_millis.is_some();
+    let mut timeout_ticker = tokio::time::interval(Duration::from_secs(1));
+    timeout_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The first tick fires immediately; consume it so a fresh session is not
+    // evaluated against the clocks before control has started.
+    timeout_ticker.tick().await;
+
+    loop {
+        if enforce_timeouts {
+            if let Some(reason) = check_session_timeouts(
+                session_start_millis,
+                last_input.load(Ordering::Relaxed),
+                max_session_millis,
+                idle_timeout_millis,
+            ) {
+                warn!("disconnecting {session_id}: {reason}");
+                audit::record_session_timeout(&session_id, reason);
+                break;
+            }
+        }
+
+        tokio::select! {
+            result = &mut control_fut => return result,
+            _ = timeout_ticker.tick(), if enforce_timeouts => continue,
+        }
+    }
+
+    Ok(())
 }

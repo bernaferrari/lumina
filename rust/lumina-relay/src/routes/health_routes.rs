@@ -47,6 +47,7 @@ pub(in crate::routes) async fn relay_bootstrap(
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_default();
+    let turn_url_list = split_ice_urls(&turn_urls);
     let turn_user = std::env::var("TURN_USERNAME").unwrap_or_default();
     // TURN_CREDENTIAL is read ONLY from the environment (no baked-in default).
     let turn_cred = std::env::var("TURN_CREDENTIAL").unwrap_or_default();
@@ -55,10 +56,13 @@ pub(in crate::routes) async fn relay_bootstrap(
         Json(json!({
             "relayUrl": relay_url,
             "stunUrls": split_ice_urls(&stun_urls),
-            "turnUrl": turn_urls.split(',').next().unwrap_or("").trim(),
+            // Full TURN URL list (udp/tcp/tls). Legacy `turnUrl` keeps first entry.
+            "turnUrls": turn_url_list,
+            "turnUrl": turn_url_list.first().cloned().unwrap_or_default(),
             "turnUsername": turn_user,
             "turnCredential": turn_cred,
             "iceServers": ice_servers(),
+            "turnConfigured": !turn_url_list.is_empty() && !turn_cred.is_empty(),
         })),
     )
         .into_response()

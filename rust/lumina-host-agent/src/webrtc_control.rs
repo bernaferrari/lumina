@@ -114,8 +114,15 @@ async fn handle_message(
         }
         MSG_SELECT_DISPLAY => {
             if let Ok(index) = message.parse_select_display_index() {
-                display_index.store(index, Ordering::SeqCst);
-                info!("viewer selected display {index}");
+                let display_count = list_displays().map(|d| d.len()).unwrap_or(0);
+                if index < display_count {
+                    display_index.store(index, Ordering::SeqCst);
+                    info!("viewer selected display {index}");
+                } else {
+                    warn!(
+                        "rejecting out-of-range display selection {index} (have {display_count})"
+                    );
+                }
             }
         }
         MSG_STREAM_CONFIG => {

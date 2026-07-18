@@ -57,7 +57,7 @@ fn next_session_id() -> String {
 /// Monotonic-ish wall-clock milliseconds since UNIX epoch. Used for session
 /// timeout bookkeeping (minute-granularity policies); falls back to 0 if the
 /// clock is before the epoch (only possible on misconfigured systems).
-fn now_millis() -> u64 {
+pub(crate) fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
@@ -73,7 +73,7 @@ fn ip_allowed(addr: IpAddr, allow: &[IpNet]) -> bool {
 /// Reason string for the first satisfied timeout policy, or `None` when the
 /// session is still within both limits. Durations are expressed in milliseconds;
 /// `None` means the policy is disabled (unlimited).
-fn check_session_timeouts(
+pub(crate) fn check_session_timeouts(
     session_start_millis: u64,
     last_input_millis: u64,
     max_session_millis: Option<u64>,
@@ -440,6 +440,8 @@ async fn main() -> anyhow::Result<()> {
                 on_disconnect,
                 session_id.clone(),
                 audio_tx.subscribe(),
+                max_session_millis,
+                idle_timeout_millis,
                 args.allow_power_actions,
             )
             .await
@@ -611,34 +613,56 @@ async fn stream_to_client(
     Ok(())
 }
 
-fn open_capture_pipeline(
+fn try_open_capture_pipeline(
     display_index: usize,
     fps: u32,
     source: Source,
     camera_index: usize,
-) -> CapturePipeline {
+) -> Result<CapturePipeline, String> {
+    let pipeline = match source {
+        Source::Screen => CapturePipeline::new(CaptureConfig {
+            display_index,
+            target_fps: fps,
+            ..Default::default()
+        }),
+        Source::Camera => CameraBackend::new(&CameraConfig {
+            device_index: camera_index,
+            target_fps: fps,
+            ..Default::default()
+        })
+        .map(|backend| CapturePipeline::with_backend(Box::new(backend))),
+    };
+    pipeline.map_err(|error| error.to_string())
+}
+
+/// Open a capture pipeline, falling back to display 0 after repeated failures
+/// so a dead multi-monitor index cannot stall the shared capture thread forever.
+fn open_capture_pipeline(
+    display_index: &Arc<AtomicUsize>,
+    mut active_display: usize,
+    fps: u32,
+    source: Source,
+    camera_index: usize,
+) -> (CapturePipeline, usize) {
+    let mut failures = 0u32;
     loop {
-        let pipeline = match source {
-            Source::Screen => CapturePipeline::new(CaptureConfig {
-                display_index,
-                target_fps: fps,
-                ..Default::default()
-            }),
-            Source::Camera => CameraBackend::new(&CameraConfig {
-                device_index: camera_index,
-                target_fps: fps,
-                ..Default::default()
-            })
-            .map(|backend| CapturePipeline::with_backend(Box::new(backend))),
-        };
-        match pipeline {
-            Ok(pipeline) => return pipeline,
+        match try_open_capture_pipeline(active_display, fps, source, camera_index) {
+            Ok(pipeline) => return (pipeline, active_display),
             Err(error) => {
                 let label = match source {
                     Source::Screen => "screen",
                     Source::Camera => "camera",
                 };
-                warn!("{label} capture unavailable ({error}); retrying in 1s");
+                failures = failures.saturating_add(1);
+                warn!("{label} capture unavailable on display {active_display} ({error}); retrying in 1s");
+                if source == Source::Screen && active_display != 0 && failures >= 5 {
+                    warn!(
+                        "display {active_display} failed to open {failures} times; falling back to display 0"
+                    );
+                    display_index.store(0, Ordering::SeqCst);
+                    active_display = 0;
+                    failures = 0;
+                }
                 thread::sleep(CAPTURE_RETRY_INTERVAL);
             }
         }
@@ -662,7 +686,14 @@ fn run_capture_encode_loop(
     let mut active_bitrate = bitrate_kbps;
     let mut active_fps = fps;
     let mut active_matrix = color_matrix;
-    let mut capture = open_capture_pipeline(active_display, active_fps, source, camera_index);
+    let (mut capture, opened_display) = open_capture_pipeline(
+        &display_index,
+        active_display,
+        active_fps,
+        source,
+        camera_index,
+    );
+    active_display = opened_display;
     let mut encoder = open_encoder(
         video_codec,
         active_fps,
@@ -683,6 +714,9 @@ fn run_capture_encode_loop(
     // capture loop is single-threaded, but a `parking_lot::Mutex` keeps the
     // pool borrow discipline explicit and costs only ~ns uncontended.
     let packet_pool = Mutex::new(Vec::<EncodedVideoFrame>::new());
+    // Consecutive open_capture failures for the currently requested display.
+    // After ~5, fall back to display 0 so a dead index cannot DoS capture.
+    let mut open_failures = 0u32;
 
     loop {
         let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
@@ -694,29 +728,56 @@ fn run_capture_encode_loop(
             || fps != active_fps
             || color_matrix != active_matrix
         {
-            active_display = requested_display;
-            active_max_width = max_width;
-            active_max_height = max_height;
-            active_bitrate = bitrate_kbps;
-            active_fps = fps;
-            active_matrix = color_matrix;
-            capture = open_capture_pipeline(active_display, active_fps, source, camera_index);
-            encoder = open_encoder(
-                video_codec,
-                active_fps,
-                active_bitrate,
-                active_max_width,
-                active_max_height,
-                active_matrix,
-                speed_preset,
-            );
-            previous = None;
-            differ.reset();
-            force_keyframe = true;
-            info!(
-                "stream config updated — display={active_display} {active_max_width}x{active_max_height} {}kbps {}fps {:?}",
-                active_bitrate, active_fps, active_matrix
-            );
+            let target_display = requested_display;
+            match try_open_capture_pipeline(target_display, fps, source, camera_index) {
+                Ok(pipeline) => {
+                    capture = pipeline;
+                    active_display = target_display;
+                    active_max_width = max_width;
+                    active_max_height = max_height;
+                    active_bitrate = bitrate_kbps;
+                    active_fps = fps;
+                    active_matrix = color_matrix;
+                    open_failures = 0;
+                    encoder = open_encoder(
+                        video_codec,
+                        active_fps,
+                        active_bitrate,
+                        active_max_width,
+                        active_max_height,
+                        active_matrix,
+                        speed_preset,
+                    );
+                    previous = None;
+                    differ.reset();
+                    force_keyframe = true;
+                    info!(
+                        "stream config updated — display={active_display} {active_max_width}x{active_max_height} {}kbps {}fps {:?}",
+                        active_bitrate, active_fps, active_matrix
+                    );
+                }
+                Err(error) => {
+                    let label = match source {
+                        Source::Screen => "screen",
+                        Source::Camera => "camera",
+                    };
+                    open_failures = open_failures.saturating_add(1);
+                    warn!(
+                        "{label} capture reopen failed on display {target_display} ({error}); attempt {open_failures}"
+                    );
+                    if source == Source::Screen && target_display != 0 && open_failures >= 5 {
+                        warn!(
+                            "display {target_display} failed to open {open_failures} times; falling back to display 0"
+                        );
+                        display_index.store(0, Ordering::SeqCst);
+                        open_failures = 0;
+                        force_keyframe = true;
+                    }
+                    // Keep serving the previous pipeline until a reopen succeeds.
+                    thread::sleep(CAPTURE_RETRY_INTERVAL);
+                    continue;
+                }
+            }
         }
 
         let Ok(mut raw_frame) = capture.capture_frame() else {

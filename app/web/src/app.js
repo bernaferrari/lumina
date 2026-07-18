@@ -456,11 +456,22 @@ async function ensureCodecs() {
 // ({ sessionId, token, relayEndpoint, iceServers }) that the viewer signs in
 // with; the difference is only how that session was obtained.
 async function connectRelaySession(session) {
+  const password = state.lastRelayPassword || els.relayPassword?.value?.trim() || "";
+  // Password key is the fallback when native FS handshake is unavailable.
+  if (password) {
+    try {
+      await prepareE2ee(password);
+    } catch (error) {
+      console.warn("password e2ee prepare failed", error);
+    }
+  }
+
   const viewer = new LuminaWebRtcViewer({
     relayEndpoint: session.relayEndpoint,
     sessionId: session.sessionId,
     token: session.token,
     iceServers: session.iceServers,
+    password,
     onVideoPacket: (buffer) => {
       const packet = parseVideoPacket(buffer);
       if (!packet) return;
@@ -481,12 +492,28 @@ async function connectRelaySession(session) {
     onFileEvent: (event) => {
       handleSessionEvent(event);
     },
+    onE2ee: ({ mode, videoKey }) => {
+      state.e2eeMode = mode;
+      if (mode === "webrtc-native-fs" && videoKey) {
+        state.sessionCryptoKey = videoKey;
+        state.e2eeReady = true;
+        state.ecdheActive = true;
+        setStatus("Connected via relay · native FS E2EE", "ok");
+        setPathChip("Relay · FS");
+      } else if (mode === "password-browser") {
+        state.e2eeReady = Boolean(state.sessionCryptoKey);
+        setPathChip("Relay");
+      }
+    },
     onConnectionState: (connectionState) => {
       if (connectionState === "connected") {
         state.connected = true;
         stopAutoReconnect();
         enableAudioSupport();
-        setStatus("Connected via relay", "ok");
+        if (state.e2eeMode !== "webrtc-native-fs") {
+          setStatus("Connected via relay", "ok");
+        }
+        showOverlay("Waiting for video…", true);
         sendControlFrame(encodeControlListDisplays());
         els.canvas.focus();
       }
@@ -500,11 +527,19 @@ async function connectRelaySession(session) {
   });
 
   state.webrtc = viewer;
-  state.connected = true;
-  stopAutoReconnect();
-  enableAudioSupport();
-  setStatus("Connected via relay", "ok");
-  els.canvas.focus();
+  setStatus("Negotiating WebRTC…", "connecting");
+  setPathChip("Relay");
+  try {
+    await viewer.connect();
+  } catch (error) {
+    console.warn("webrtc connect failed", error);
+    state.connected = false;
+    setStatus(error.message || "WebRTC connect failed", "error");
+    showOverlay(error.message || "Could not establish WebRTC session", true, {
+      showReconnect: true,
+    });
+    throw error;
+  }
 }
 
 // Common relay-session preamble: probe codecs, tear down any prior transport,
@@ -1316,9 +1351,9 @@ function startHealthLoop() {
 
 // ===========================================================================
 // Feature: auto-reconnection with exponential backoff.
-// Backoff schedule: 1s, 2s, 4s, 8s, 16s, 30s (capped at 30s).
+// Backoff schedule: 2s, 4s, 8s, 16s, 30s — five tries then stop (manual Retry OK).
 // ===========================================================================
-const RECONNECT_DELAYS = [1, 2, 4, 8, 16, 30];
+const RECONNECT_DELAYS = [2, 4, 8, 16, 30]; // seconds; 5 tries then stop
 let suppressAutoReconnect = false;
 const reconnectState = { active: false, attempt: 0, countdownTimer: null };
 
@@ -1359,8 +1394,13 @@ function scheduleAutoReconnect(reason) {
 }
 
 function armNextReconnect(reason) {
-  const idx = Math.min(reconnectState.attempt, RECONNECT_DELAYS.length - 1);
-  const wait = RECONNECT_DELAYS[idx];
+  if (reconnectState.attempt >= RECONNECT_DELAYS.length) {
+    stopAutoReconnect();
+    setStatus("Reconnect exhausted — tap Retry", "error");
+    showOverlay("Could not reconnect after several tries", true, { showReconnect: true });
+    return;
+  }
+  const wait = RECONNECT_DELAYS[reconnectState.attempt];
   reconnectState.attempt += 1;
   const attempt = reconnectState.attempt;
   let remaining = wait;

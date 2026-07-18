@@ -153,9 +153,13 @@ class SessionViewModel(
         onDisplays = { displays ->
             intent {
                 reduce {
+                    val keepSelection = displays.any { it.index == state.selectedDisplayIndex }
                     state.copy(
                         displays = displays,
-                        selectedDisplayIndex = displays.firstOrNull()?.index ?: 0,
+                        selectedDisplayIndex = when {
+                            keepSelection -> state.selectedDisplayIndex
+                            else -> displays.firstOrNull()?.index ?: 0
+                        },
                     )
                 }
             }

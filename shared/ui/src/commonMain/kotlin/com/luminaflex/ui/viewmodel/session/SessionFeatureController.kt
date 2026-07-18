@@ -35,6 +35,9 @@ class SessionFeatureController(
     private val rustBridge: RustEngineBridge,
     private val engineProvider: () -> ProtocolEngine?,
 ) {
+    /** Permissions captured just before entering watch-only so leaving restores them. */
+    private var permissionsBeforeWatchOnly: SessionPermissions? = null
+
     /** The feature-toggle slice of [SessionUiState]. */
     data class Slice(
         val curtainMode: Boolean,
@@ -227,12 +230,22 @@ class SessionFeatureController(
         val watchOnly = !state.watchOnlyMode
         interactionLogger.action("screen.session", "watch_only.toggle", mapOf("enabled" to watchOnly.toString()))
         reduce {
-            state.copy(
-                watchOnlyMode = watchOnly,
-                permissions = if (watchOnly) SessionPermissions.WatchOnly else SessionPermissions.FullControl,
-                keyboardSheetVisible = if (watchOnly) false else state.keyboardSheetVisible,
-                touchBarSheetVisible = if (watchOnly) false else state.touchBarSheetVisible,
-            )
+            if (watchOnly) {
+                permissionsBeforeWatchOnly = state.permissions
+                state.copy(
+                    watchOnlyMode = true,
+                    permissions = SessionPermissions.WatchOnly,
+                    keyboardSheetVisible = false,
+                    touchBarSheetVisible = false,
+                )
+            } else {
+                val restored = permissionsBeforeWatchOnly ?: SessionPermissions.FullControl
+                permissionsBeforeWatchOnly = null
+                state.copy(
+                    watchOnlyMode = false,
+                    permissions = restored,
+                )
+            }
         }
         if (watchOnly) {
             postSideEffect(SessionSideEffect.ShowToast("Watch only — your touches won't move the remote mouse"))

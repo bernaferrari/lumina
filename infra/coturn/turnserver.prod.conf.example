@@ -7,11 +7,26 @@ lt-cred-mech
 realm=lumina.example.com
 user=lumina:REPLACE_WITH_STRONG_SECRET
 external-ip=REPLACE_WITH_PUBLIC_IPV4
+# Wider allocation window: ~200 concurrent TURN allocations (was 40).
 min-port=49160
-max-port=49200
+max-port=49360
 no-multicast-peers
+no-loopback-peers
 no-cli
 no-tlsv1
 no-tlsv1_1
+# Block RFC1918 / link-local as peer destinations (SSRF / hairpin abuse).
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.0.0.0-192.0.0.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=::1
 cert=/etc/coturn/certs/relay.crt
 pkey=/etc/coturn/certs/relay.key
+# Drop privileges after bind when running as root in the container.
+# proc-user=turnserver
+# proc-group=turnserver
