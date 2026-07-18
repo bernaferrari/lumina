@@ -67,3 +67,4 @@ relay/devices.json
 .dolt/
 *.db
 .beads-credential-key
+dist/
