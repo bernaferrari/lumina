@@ -1,19 +1,26 @@
 import { decodeControlMessage } from "./control.js";
+import { performNativeClientHandshake } from "./native-handshake.js";
 
 const DEFAULT_ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
 const SIGNAL_POLL_MS = 200;
+const CONTROL_OPEN_TIMEOUT_MS = 15_000;
 
 function normalizeIceServers(iceServers) {
   if (!Array.isArray(iceServers) || iceServers.length === 0) {
     return DEFAULT_ICE_SERVERS;
   }
-  return iceServers.map((entry) => {
-    const urls = Array.isArray(entry.urls) ? entry.urls : [entry.urls].filter(Boolean);
-    const server = { urls };
-    if (entry.username) server.username = entry.username;
-    if (entry.credential) server.credential = entry.credential;
-    return server;
-  });
+  return iceServers
+    .map((entry) => {
+      if (typeof entry === "string") return { urls: entry };
+      const urls = entry.urls ?? entry.url;
+      const normalized = {
+        urls: Array.isArray(urls) ? urls : [urls].filter(Boolean),
+      };
+      if (entry.username) normalized.username = entry.username;
+      if (entry.credential) normalized.credential = entry.credential;
+      return normalized;
+    })
+    .filter((entry) => entry.urls && entry.urls.length > 0);
 }
 
 function signalingRoot(relayEndpoint) {
@@ -23,7 +30,7 @@ function signalingRoot(relayEndpoint) {
 async function postSignal(signalingUrl, envelope) {
   const response = await fetch(`${signalingUrl}/v1/webrtc/signal`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify(envelope),
   });
   if (!response.ok) {
@@ -48,6 +55,8 @@ export class LuminaWebRtcViewer {
    * @param {string} options.relayEndpoint
    * @param {string} options.sessionId
    * @param {string} options.token
+   * @param {unknown[]} [options.iceServers]
+   * @param {string} [options.password] Device password for native FS handshake
    * @param {(packet: ArrayBuffer) => void} options.onVideoPacket
    * @param {(text: string) => void} [options.onClipboard]
    * @param {(event: { pcm: Int16Array, sample_rate: number, channels: number }) => void} [options.onAudioPcm]
@@ -55,12 +64,14 @@ export class LuminaWebRtcViewer {
    * @param {(cursor: object) => void} [options.onCollabCursor]
    * @param {(event: object) => void} [options.onFileEvent]
    * @param {(state: string) => void} [options.onConnectionState]
+   * @param {(result: { mode: string, videoKey?: CryptoKey }) => void} [options.onE2ee]
    */
   constructor({
     relayEndpoint,
     sessionId,
     token,
     iceServers,
+    password,
     onVideoPacket,
     onClipboard,
     onAudioPcm,
@@ -68,10 +79,12 @@ export class LuminaWebRtcViewer {
     onCollabCursor,
     onFileEvent,
     onConnectionState,
+    onE2ee,
   }) {
     this.signalingUrl = signalingRoot(relayEndpoint);
     this.sessionId = sessionId;
     this.token = token;
+    this.password = password ?? "";
     this.iceServers = normalizeIceServers(iceServers);
     this.onVideoPacket = onVideoPacket;
     this.onClipboard = onClipboard;
@@ -80,12 +93,21 @@ export class LuminaWebRtcViewer {
     this.onCollabCursor = onCollabCursor;
     this.onFileEvent = onFileEvent;
     this.onConnectionState = onConnectionState;
+    this.onE2ee = onE2ee;
     this.pc = null;
     this.videoChannel = null;
     this.controlChannel = null;
     this.pollTimer = null;
     this.closed = false;
     this.connected = false;
+    /** @type {((buf: ArrayBuffer) => void) | null} */
+    this._handshakeWaiter = null;
+    /** @type {ArrayBuffer[]} */
+    this._earlyControl = [];
+    /** @type {((ch: RTCDataChannel) => void) | null} */
+    this._controlOpenResolve = null;
+    /** True while native handshake owns the control channel. */
+    this._handshakeActive = false;
   }
 
   async connect() {
@@ -101,6 +123,9 @@ export class LuminaWebRtcViewer {
       const state = this.pc?.connectionState ?? "closed";
       this.onConnectionState?.(state);
       if (state === "connected") this.connected = true;
+      if (state === "failed" || state === "disconnected") {
+        this.connected = false;
+      }
     };
 
     this.pc.ondatachannel = (event) => {
@@ -118,8 +143,17 @@ export class LuminaWebRtcViewer {
         this.controlChannel = channel;
         channel.binaryType = "arraybuffer";
         channel.onmessage = (message) => {
-          this.handleControlMessage(message.data);
+          this.handleControlBinary(message.data);
         };
+        const notifyOpen = () => {
+          this._controlOpenResolve?.(channel);
+          this._controlOpenResolve = null;
+        };
+        if (channel.readyState === "open") {
+          notifyOpen();
+        } else {
+          channel.onopen = notifyOpen;
+        }
       }
     };
 
@@ -145,6 +179,105 @@ export class LuminaWebRtcViewer {
     });
 
     this.startPolling();
+    await this.runNativeHandshakeIfPossible();
+  }
+
+  /**
+   * Wait for control channel, then attempt native X25519 FS handshake.
+   * Falls back to password mode via onE2ee when handshake is unavailable.
+   */
+  async runNativeHandshakeIfPossible() {
+    const control = await this.waitForControlOpen(CONTROL_OPEN_TIMEOUT_MS);
+    if (!control || this.closed) {
+      this.onE2ee?.({ mode: "password-browser" });
+      return;
+    }
+
+    this._handshakeActive = true;
+    try {
+      const handshake = await performNativeClientHandshake(
+        {
+          send: (buffer) => this.sendControl(buffer),
+          waitForBinary: (timeoutMs) => this.waitForHandshakeBinary(timeoutMs),
+        },
+        this.password,
+      );
+
+      if (handshake?.videoKey) {
+        this.onE2ee?.({ mode: "webrtc-native-fs", videoKey: handshake.videoKey });
+      } else {
+        this.onE2ee?.({ mode: "password-browser" });
+      }
+    } finally {
+      this._handshakeActive = false;
+    }
+
+    // Drain any non-handshake control frames buffered during the handshake.
+    while (this._earlyControl.length > 0) {
+      const buf = this._earlyControl.shift();
+      if (buf) this.handleControlMessage(buf);
+    }
+  }
+
+  /**
+   * @param {number} timeoutMs
+   * @returns {Promise<RTCDataChannel | null>}
+   */
+  waitForControlOpen(timeoutMs) {
+    if (this.controlChannel?.readyState === "open") {
+      return Promise.resolve(this.controlChannel);
+    }
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        this._controlOpenResolve = null;
+        resolve(null);
+      }, timeoutMs);
+      this._controlOpenResolve = (ch) => {
+        window.clearTimeout(timer);
+        resolve(ch);
+      };
+    });
+  }
+
+  /**
+   * @param {number} timeoutMs
+   * @returns {Promise<ArrayBuffer | null>}
+   */
+  waitForHandshakeBinary(timeoutMs) {
+    if (this._earlyControl.length > 0) {
+      return Promise.resolve(this._earlyControl.shift() ?? null);
+    }
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        if (this._handshakeWaiter) {
+          this._handshakeWaiter = null;
+          resolve(null);
+        }
+      }, timeoutMs);
+      this._handshakeWaiter = (buf) => {
+        window.clearTimeout(timer);
+        this._handshakeWaiter = null;
+        resolve(buf);
+      };
+    });
+  }
+
+  /**
+   * @param {ArrayBuffer} buffer
+   */
+  handleControlBinary(buffer) {
+    if (!(buffer instanceof ArrayBuffer)) return;
+    // During handshake, deliver frames to the waiter first.
+    if (this._handshakeWaiter) {
+      this._handshakeWaiter(buffer);
+      return;
+    }
+    // Handshake in progress but no waiter yet (or between steps): buffer.
+    if (this._handshakeActive) {
+      this._earlyControl.push(buffer);
+      return;
+    }
+    this.handleControlMessage(buffer);
   }
 
   startPolling() {
@@ -225,6 +358,9 @@ export class LuminaWebRtcViewer {
 
   disconnect() {
     this.closed = true;
+    this._handshakeActive = false;
+    this._handshakeWaiter = null;
+    this._controlOpenResolve = null;
     if (this.pollTimer != null) {
       window.clearInterval(this.pollTimer);
       this.pollTimer = null;

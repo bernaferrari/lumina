@@ -27,4 +27,6 @@ Steps from [`plans/crd-parity.md`](../plans/crd-parity.md#manual-acceptance-smok
 
 **Environment template:** relay URL, TURN on/off, host OS, viewer OS, network path.
 
+| WAN TURN | `./scripts/wan-turn-smoke.sh` or `./scripts/verify-turn.sh` | bootstrap iceServers must include STUN+TURN |
+
 **Related:** `plans/crd-parity.md` · `./scripts/verify-turn.sh` (operators)

@@ -32,6 +32,10 @@ object DesktopHostLauncher : KoinComponent {
             onDisconnect = appConfig.security.onDisconnectAction,
             certOut = resolveHostCertPath("host-cert.der"),
             audio = appConfig.features.sessionAudio,
+            idleTimeoutMinutes = appConfig.security.idleTimeoutMinutes,
+            maxSessionMinutes = appConfig.security.maxSessionMinutes,
+            // Host power actions stay off by default; operators opt in via CLI /
+            // HostAgentLauncher.Config.allowPowerActions when packaging.
         )
         val process = HostAgentLauncher.start(config).start()
         hostProcess = process

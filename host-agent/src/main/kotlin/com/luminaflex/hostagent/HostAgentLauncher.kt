@@ -30,6 +30,12 @@ object HostAgentLauncher {
         val onDisconnect: HostPowerAction = HostPowerAction.LOCK,
         val certOut: String? = null,
         val audio: Boolean = false,
+        /** Auto-disconnect after this many idle minutes; 0 = unlimited (omit flag). */
+        val idleTimeoutMinutes: Int = 0,
+        /** Hard cap on a single session's duration in minutes; 0 = unlimited (omit flag). */
+        val maxSessionMinutes: Int = 0,
+        /** When true, host may execute reboot/shutdown/lock/logoff requested by the viewer. */
+        val allowPowerActions: Boolean = false,
     ) {
         companion object {
             fun fromStreaming(settings: StreamingSettings): Config {
@@ -102,6 +108,17 @@ object HostAgentLauncher {
         }
         if (config.audio) {
             add("--audio")
+        }
+        if (config.idleTimeoutMinutes > 0) {
+            add("--idle-timeout-minutes")
+            add(config.idleTimeoutMinutes.toString())
+        }
+        if (config.maxSessionMinutes > 0) {
+            add("--max-session-minutes")
+            add(config.maxSessionMinutes.toString())
+        }
+        if (config.allowPowerActions) {
+            add("--allow-power-actions")
         }
     }
 

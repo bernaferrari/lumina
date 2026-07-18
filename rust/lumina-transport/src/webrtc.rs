@@ -393,7 +393,8 @@ fn wire_incoming_channels(
 }
 
 async fn wait_until_connected(peer: &Arc<RTCPeerConnection>) -> Result<()> {
-    for _ in 0..200 {
+    // 30s: TURNS-over-WAN (DTLS/TCP/TLS) routinely exceeds the old 10s budget.
+    for _ in 0..600 {
         if peer.connection_state() == RTCPeerConnectionState::Connected {
             return Ok(());
         }
@@ -510,17 +511,21 @@ async fn collect_remote_ice(
 fn transport_err(error: webrtc::Error) -> LuminaError {
     LuminaError::Transport(error.to_string())
 }
-/// Reject non-`https://` signaling URLs so session tokens never travel in cleartext.
+/// Reject non-HTTPS signaling URLs except loopback HTTP (local demo relay).
 fn require_https_signaling(config: &WebRtcConfig) -> Result<()> {
-    if !config
-        .signaling_url
-        .to_ascii_lowercase()
-        .starts_with("https://")
-    {
-        return Err(LuminaError::Transport(format!(
-            "insecure WebRTC signaling URL: must be https:// (got {})",
-            config.signaling_url
-        )));
+    let url = config.signaling_url.to_ascii_lowercase();
+    if url.starts_with("https://") {
+        return Ok(());
     }
-    Ok(())
+    // Local demo / docker-compose path: tokens stay on loopback only.
+    if url.starts_with("http://127.0.0.1")
+        || url.starts_with("http://localhost")
+        || url.starts_with("http://[::1]")
+    {
+        return Ok(());
+    }
+    Err(LuminaError::Transport(format!(
+        "insecure WebRTC signaling URL: must be https:// (got {})",
+        config.signaling_url
+    )))
 }
