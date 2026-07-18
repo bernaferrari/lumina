@@ -33,7 +33,7 @@ import {
   isSsoAuthenticated,
   startSsoLogin,
 } from "./sso.js";
-import { LuminaWebRtcViewer } from "./webrtc.js";
+import { LuminaWebRtcViewer, earliestTurnExpiry as earliestTurnExpiryFromSession } from "./webrtc.js";
 import { RemoteAudioPlayer } from "./audio.js";
 import { decryptVideoPayload } from "./crypto.js";
 import {
@@ -531,6 +531,19 @@ async function connectRelaySession(session) {
   setPathChip("Relay");
   try {
     await viewer.connect();
+    // Refresh TURN REST credentials before expiry on long sessions.
+    const expiry = session.turnCredentialExpiry
+      ?? earliestTurnExpiryFromSession(session.iceServers);
+    if (expiry && state.lastHostLabel && password) {
+      const deviceId = state.lastHostLabel;
+      const relayPassword = password;
+      viewer.scheduleIceRefresh(expiry, async () => {
+        const next = await connectToRelayDevice(deviceId, relayPassword, relayBaseUrl(), {
+          oidcToken: getRelayToken(),
+        });
+        return next?.iceServers ?? null;
+      });
+    }
   } catch (error) {
     console.warn("webrtc connect failed", error);
     state.connected = false;

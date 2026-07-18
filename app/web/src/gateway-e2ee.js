@@ -14,16 +14,15 @@
 
 import {
   importSessionKey,
-  probeChaCha20Poly1305,
   sessionKeyFromPassword,
   performEcdheHandshake,
 } from "./crypto.js";
 
 /**
  * @typedef {Object} GatewayE2eeState
- * @property {CryptoKey|null} sessionCryptoKey
- * @property {CryptoKey|null} audioCryptoKey
- * @property {CryptoKey|null} controlCryptoKey
+ * @property {unknown} sessionCryptoKey SessionKeyHandle or null
+ * @property {unknown} audioCryptoKey
+ * @property {unknown} controlCryptoKey
  * @property {boolean} e2eeReady
  * @property {boolean} ecdheActive
  * @property {string|null} e2eeMode
@@ -72,9 +71,7 @@ export async function applyGatewayE2eeEvent(data, state, ui) {
  * @param {GatewayE2eeState} state
  */
 export async function preparePasswordE2ee(password, state) {
-  if (!(await probeChaCha20Poly1305())) {
-    throw new Error("Browser lacks ChaCha20-Poly1305 support");
-  }
+  // importSessionKey selects WebCrypto or pure-JS ChaCha20-Poly1305 automatically.
   const sessionKey = await sessionKeyFromPassword(password);
   state.sessionCryptoKey = await importSessionKey(sessionKey);
   state.e2eeReady = true;
@@ -98,10 +95,7 @@ export async function attemptExperimentalBrowserEcdhe(socket, state, ui) {
     console.info("E2EE: no device password — skipping experimental browser ECDHE");
     return;
   }
-  if (!(await probeChaCha20Poly1305())) {
-    console.info("E2EE: browser lacks ChaCha20-Poly1305 — using password-derived keys");
-    return;
-  }
+  // ChaCha is handled by importSessionKey (WebCrypto or pure-JS fallback).
 
   const controlChannel = {
     send: (text) => {

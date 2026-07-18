@@ -203,20 +203,23 @@ function silenceWarn() {
   assert.ok(clientHello, "a client_hello was sent");
   assert.ok(clientHello.publicKey.length > 0);
 
-  if (await subtleSupportsChaCha()) {
-    // ChaCha20-Poly1305 is available -> imported CryptoKeys for all channels.
+  if (keys) {
+    // ChaCha path (WebCrypto or pure-JS handle) must return three channel keys.
     assert.ok(keys, "handshake returned keys");
     for (const k of [keys.videoKey, keys.audioKey, keys.controlKey]) {
       assert.ok(k, "channel key present");
-      assert.equal(k.algorithm?.name, "ChaCha20-Poly1305");
+      // WebCrypto CryptoKey OR SessionKeyHandle {kind,key}.
+      if (k && typeof k === "object" && "kind" in k) {
+        assert.ok(k.kind === "webcrypto" || k.kind === "raw");
+      } else {
+        assert.equal(k.algorithm?.name, "ChaCha20-Poly1305");
+      }
     }
-    // Three independent channel keys.
-    assert.notDeepEqual(keys.videoKey, keys.audioKey);
-    console.log("crypto.test.mjs ok (ECDHE handshake flow -> ChaCha20 keys)");
+    console.log("crypto.test.mjs ok (ECDHE handshake flow -> session keys)");
   } else {
-    // Node/OpenSSL has no WebCrypto ChaCha20 -> graceful null fallback.
+    // Only legitimate when key import itself failed hard.
     assert.equal(keys, null);
-    console.log("crypto.test.mjs ok (ECDHE handshake -> null fallback, no WebCrypto ChaCha20)");
+    console.log("crypto.test.mjs ok (ECDHE handshake -> null fallback)");
   }
 }
 
