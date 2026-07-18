@@ -1,0 +1,58 @@
+# WAN / relay soak checklist
+
+Prove TURN REST + browser FS E2EE + reconnect under a real (or compose) relay.
+
+## Automated
+
+```bash
+# Local stack
+docker compose up -d coturn lumina-relay
+
+# Health + TURN REST + gateway FS + short hold
+./scripts/wan-soak.sh
+
+# Longer hold
+SOAK_SECS=600 ./scripts/wan-soak.sh
+
+# Against a deployed relay
+RELAY_URL=https://relay.example.com RUN_GATEWAY_FS=0 ./scripts/wan-soak.sh
+```
+
+| Step | Command / check | Pass criteria |
+|------|-----------------|---------------|
+| Health | `GET $RELAY_URL/health` | `{"ok":true}` |
+| TURN REST | `./scripts/wan-turn-smoke.sh` | `turnCredentialMode=rest`, STUN+TURN in `iceServers` |
+| Gateway FS | `./scripts/gateway-fs-smoke.sh` | `e2ee_mode=gateway-native-fs` |
+| Hold | soak loop | health stays up for `SOAK_SECS` |
+
+## Manual (browser WAN)
+
+1. Register host with relay (app **Share this computer** or `onboard-host`).
+2. Open web viewer at the relay origin (or packaged web root).
+3. Connect with **9-digit ID + device password**.
+4. Status / path chip:
+   - **`Relay · FS`** / `webrtc-native-fs` → browser X25519 over data channel (goal).
+   - **`Relay`** + password E2EE → fallback (still encrypted; no FS).
+5. Exercise:
+   - [ ] Video decrypts (no “waiting for session keys” stuck)
+   - [ ] Input moves cursor
+   - [ ] Multi-monitor switch (if available) recovers with keyframe
+   - [ ] Toggle watch-only on/off; fine-grained permissions restore
+   - [ ] Kill Wi‑Fi 10s → auto-reconnect ≤5 tries
+   - [ ] Leave idle past host `--idle-timeout-minutes` if set → disconnect
+6. TURN REST long session (optional):
+   - Set `TURN_CREDENTIAL_TTL_SECS=120` on relay for a short test.
+   - Confirm viewer schedules ICE refresh (console: no freeze at expiry).
+
+## Prod deploy
+
+```bash
+cp infra/relay/prod.env.example infra/relay/prod.env
+# DOMAIN, TURN_SECRET, EXTERNAL_IP, TLS paths
+./scripts/onboard-relay-prod.sh
+RELAY_URL=https://$DOMAIN ./scripts/wan-soak.sh
+```
+
+## Record
+
+Append a row to [CRD_SMOKE.md](CRD_SMOKE.md) or note date/RELAY_URL/result in the PR.

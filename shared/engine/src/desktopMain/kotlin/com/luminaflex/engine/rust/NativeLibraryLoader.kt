@@ -6,18 +6,40 @@ import java.nio.file.Paths
 
 object NativeLibraryLoader {
     fun ensureLoaded(projectRoot: Path? = null) {
+        val dir = resolveNativeLibDir(projectRoot) ?: return
+        System.setProperty("jna.library.path", dir)
+        System.setProperty("uniffi.component.lumina_ffi.libraryOverride", "lumina_ffi")
+    }
+
+    private fun resolveNativeLibDir(projectRoot: Path?): String? {
+        val libNames = listOf(
+            "liblumina_ffi.dylib",
+            "liblumina_ffi.so",
+            "lumina_ffi.dll",
+        )
+
+        // 1) Compose packaged resources (jpackage sets this).
+        System.getProperty("compose.application.resources.dir")?.let { res ->
+            val base = File(res)
+            for (name in libNames) {
+                val direct = File(base, name)
+                if (direct.isFile) return base.absolutePath
+                val nested = File(base, "bin/$name")
+                if (nested.isFile) return nested.parentFile.absolutePath
+            }
+        }
+
+        // 2) Dev tree: rust/target/{release,debug}
         val root = projectRoot ?: findProjectRoot()
-        val libPath = root.resolve("rust/target/release/liblumina_ffi.dylib")
-        val debugPath = root.resolve("rust/target/debug/liblumina_ffi.dylib")
-        val resolved = when {
-            libPath.toFile().exists() -> libPath.parent.toAbsolutePath().toString()
-            debugPath.toFile().exists() -> debugPath.parent.toAbsolutePath().toString()
-            else -> null
+        for (profile in listOf("release", "debug")) {
+            for (name in libNames) {
+                val path = root.resolve("rust/target/$profile/$name")
+                if (path.toFile().isFile) {
+                    return path.parent.toAbsolutePath().toString()
+                }
+            }
         }
-        resolved?.let { path ->
-            System.setProperty("jna.library.path", path)
-            System.setProperty("uniffi.component.lumina_ffi.libraryOverride", "lumina_ffi")
-        }
+        return null
     }
 
     private fun findProjectRoot(): Path {

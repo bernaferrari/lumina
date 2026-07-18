@@ -13,11 +13,14 @@ actual fun resolveHostCertPath(configPath: String): String {
     val direct = File(configPath)
     if (direct.isAbsolute && direct.exists()) return direct.absolutePath
 
-    val resolved = findProjectRoot().resolve(configPath)
-    if (resolved.toFile().exists()) return resolved.toAbsolutePath().toString()
+    // Packaged app: never depend on a source checkout; use ~/.luminaflex.
+    val packaged = System.getProperty("compose.application.resources.dir") != null
+    if (!packaged) {
+        val resolved = findProjectRoot().resolve(configPath)
+        if (resolved.toFile().exists()) return resolved.toAbsolutePath().toString()
+    }
 
     val userCert = defaultHostCertPath()
-    if (userCert.exists()) return userCert.absolutePath
     return userCert.absolutePath
 }
 

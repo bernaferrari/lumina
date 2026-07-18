@@ -35,3 +35,7 @@ ipnet = { version = "2.11", optional = true }
 ## Cross-platform TUN/TAP device access (Linux, macOS, Windows). The `async`
 ## feature gates the tokio-backed `AsyncDevice` used for non-blocking packet I/O.
 tun = { version = "0.7", default-features = false, features = ["async"], optional = true }
+
+[[example]]
+name = "rtt_probe"
+path = "examples/rtt_probe.rs"
