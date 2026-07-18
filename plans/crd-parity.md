@@ -70,7 +70,7 @@ Epic bead: `remote-88f` (Get everything working) · Track CRD UX under this chec
 | # | CRD expectation | Status | Work |
 |---|-----------------|--------|------|
 | 4.1 | Works on cellular → home NAT | **partial** | `GET /v1/bootstrap` + `syncRelayBootstrap` |
-| 4.2 | Auto reconnect | **partial** | Setting + one retry; bootstrap on launch |
+| 4.2 | Auto reconnect | **done** | Exponential backoff 5 tries (2s→30s) via `SessionLifecyclePolicy`; web already multi-delay |
 | 4.3 | Codec fallback (web) | **partial** | `decoder.js` AV1→VP9→VP8; test matrix |
 | 4.4 | FEC or remove flag | **partial** | Default off; wire not implemented |
 

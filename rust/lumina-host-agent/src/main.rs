@@ -238,6 +238,9 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // rustls 0.23 requires an explicit process-level CryptoProvider when both
+    // ring and aws-lc-rs may be pulled transitively (reqwest/quinn/webrtc).
+    let _ = rustls::crypto::ring::default_provider().install_default();
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env().add_directive("lumina=info".parse()?))
         .init();

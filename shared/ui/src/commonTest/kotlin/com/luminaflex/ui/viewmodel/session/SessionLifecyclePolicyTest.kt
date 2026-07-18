@@ -28,6 +28,24 @@ class SessionLifecyclePolicyTest {
     }
 
     @Test
+    fun reconnectDelay_backs_off_then_exhausts() {
+        assertEquals(2_000L, SessionLifecyclePolicy.nextReconnectDelayMs(0))
+        assertEquals(4_000L, SessionLifecyclePolicy.nextReconnectDelayMs(1))
+        assertEquals(8_000L, SessionLifecyclePolicy.nextReconnectDelayMs(2))
+        assertEquals(16_000L, SessionLifecyclePolicy.nextReconnectDelayMs(3))
+        assertEquals(30_000L, SessionLifecyclePolicy.nextReconnectDelayMs(4))
+        assertEquals(null, SessionLifecyclePolicy.nextReconnectDelayMs(5))
+        assertEquals(null, SessionLifecyclePolicy.nextReconnectDelayMs(-1))
+    }
+
+    @Test
+    fun reconnectingStatusMessage_includes_attempt_budget() {
+        val msg = SessionLifecyclePolicy.reconnectingStatusMessage(0, 2_000L)
+        assertTrue(msg.contains("1 of ${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS}"))
+        assertTrue(msg.contains("2s"))
+    }
+
+    @Test
     fun humanizeEngineError_surfaces_actionable_copy() {
         assertEquals(
             "Host certificate is not trusted",

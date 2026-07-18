@@ -110,7 +110,8 @@ class SessionViewModel(
 
     private var engine: ProtocolEngine? = null
     private var lastProfile: ConnectionProfile? = null
-    private var autoReconnectAttempted = false
+    /** 0-based count of auto-reconnect attempts used this session. */
+    private var autoReconnectAttempts = 0
     private var adaptiveQuality: AdaptiveQualityController? = null
     private var adaptiveQualityLevelJob: Job? = null
     private val _adaptiveQualityLevel = MutableStateFlow(AdaptiveQualityLevel.EXCELLENT)
@@ -248,7 +249,11 @@ class SessionViewModel(
     )
 
     fun connect(hostId: String, profile: ConnectionProfile? = null) = intent {
-        autoReconnectAttempted = false
+        // Manual connect / first connect resets the auto-reconnect budget.
+        // Reconnect attempts pass through here too — only clear when not already reconnecting.
+        if (state.connectionStatus != ConnectionStatus.RECONNECTING) {
+            autoReconnectAttempts = 0
+        }
         if (state.connectionStatus == ConnectionStatus.CONNECTING ||
             state.connectionStatus == ConnectionStatus.NEGOTIATING ||
             state.connectionStatus == ConnectionStatus.CONNECTED
@@ -687,6 +692,7 @@ class SessionViewModel(
                 }
             }
             val bridgeRecording = protocolBridgeSession && isSessionRecordingExportSupported()
+            autoReconnectAttempts = 0
             reduce {
                 state.copy(
                     connectionStatus = ConnectionStatus.CONNECTED,
@@ -822,14 +828,27 @@ class SessionViewModel(
 
 
     private fun scheduleAutoReconnect(message: String) {
-        if (autoReconnectAttempted) return
         scope.launch {
             val config = configRepository.getConfig()
             if (!sessionConnect.shouldAutoReconnect(config, message)) return@launch
-            autoReconnectAttempted = true
-            kotlinx.coroutines.delay(2_000)
-            val hostId = container.stateFlow.value.hostId
-            val profile = lastProfile ?: return@launch
+            val attempt = autoReconnectAttempts
+            val delayMs = SessionLifecyclePolicy.nextReconnectDelayMs(attempt) ?: run {
+                intent {
+                    reduce {
+                        state.copy(
+                            connectionStatus = ConnectionStatus.ERROR,
+                            errorMessage = "Couldn't reconnect after ${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries. Tap Retry.",
+                        )
+                    }
+                    postSideEffect(
+                        SessionSideEffect.ShowToast(
+                            "Couldn't reconnect after ${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries",
+                        ),
+                    )
+                }
+                return@launch
+            }
+            autoReconnectAttempts = attempt + 1
             intent {
                 frameSink.value = null
                 lastFramePresets = null
@@ -837,16 +856,20 @@ class SessionViewModel(
                 reduce {
                     state.copy(
                         connectionStatus = ConnectionStatus.RECONNECTING,
-                        errorMessage = null,
+                        errorMessage = SessionLifecyclePolicy.reconnectingStatusMessage(attempt, delayMs),
                     )
                 }
             }
+            kotlinx.coroutines.delay(delayMs)
+            val hostId = container.stateFlow.value.hostId
+            val profile = lastProfile ?: return@launch
+            // Bail if the user disconnected while we were waiting.
+            if (container.stateFlow.value.connectionStatus != ConnectionStatus.RECONNECTING) return@launch
             engine?.disconnect()
             engine = null
             connect(hostId, profile)
         }
     }
-
 
     private fun isVncAuthFailure(error: Throwable): Boolean {
         if (error is FfiException && error.code == "ConnectionFailed") return true
@@ -857,7 +880,7 @@ class SessionViewModel(
     }
 
     fun retryConnect() = intent {
-        autoReconnectAttempted = true
+        autoReconnectAttempts = 0
         val hostId = state.hostId
         val profile = lastProfile ?: return@intent
         engine?.disconnect()

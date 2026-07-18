@@ -11,9 +11,35 @@ import com.luminaflex.engine.rust.RustBridgeErrorMapping
  * Coordinators / ViewModels delegate here; do not duplicate this logic elsewhere.
  */
 object SessionLifecyclePolicy {
+    /** Max automatic reconnect attempts after a transient disconnect. */
+    const val MAX_AUTO_RECONNECT_ATTEMPTS: Int = 5
+
     /** Auto-reconnect only when the user opted in AND the failure looks transient. */
     fun shouldAutoReconnect(config: LuminaConfig, message: String): Boolean =
         config.app.autoReconnectSessions && RustBridgeErrorMapping.isReconnectableFailure(message)
+
+    /**
+     * Delay before attempt [attemptIndex] (0-based), or null when the budget is exhausted.
+     * Sequence: 2s, 4s, 8s, 16s, 30s — then stop (user can still tap Retry).
+     */
+    fun nextReconnectDelayMs(attemptIndex: Int): Long? {
+        if (attemptIndex < 0 || attemptIndex >= MAX_AUTO_RECONNECT_ATTEMPTS) return null
+        val seconds = when (attemptIndex) {
+            0 -> 2L
+            1 -> 4L
+            2 -> 8L
+            3 -> 16L
+            else -> 30L
+        }
+        return seconds * 1_000L
+    }
+
+    /** User-facing status while waiting to reconnect. */
+    fun reconnectingStatusMessage(attemptIndex: Int, delayMs: Long): String {
+        val attempt = attemptIndex + 1
+        val secs = (delayMs / 1000L).coerceAtLeast(1L)
+        return "Reconnecting (try $attempt of $MAX_AUTO_RECONNECT_ATTEMPTS) in ${secs}s…"
+    }
 
     /**
      * Recording toast copy. [exportedPath] (final render) takes precedence over
