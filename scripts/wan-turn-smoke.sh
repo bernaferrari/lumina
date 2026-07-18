@@ -39,7 +39,11 @@ if turn_urls and len(turn_urls) < 1:
     raise SystemExit("FAIL: turnUrls empty")
 if payload.get("turnConfigured") is False:
     raise SystemExit("FAIL: turnConfigured=false")
-print(f"PASS: bootstrap iceServers STUN+TURN (turnUrls={len(turn_urls) or 'n/a'}, turnConfigured={payload.get('turnConfigured')})")
+mode = payload.get("turnCredentialMode") or "unknown"
+user = payload.get("turnUsername") or ""
+if mode == "rest" and ":" not in user:
+    raise SystemExit(f"FAIL: REST mode username should be expiry:id, got {user!r}")
+print(f"PASS: bootstrap iceServers STUN+TURN (turnUrls={len(turn_urls) or 'n/a'}, mode={mode}, turnConfigured={payload.get('turnConfigured')})")
 PY
 
 echo "==> verify-turn.sh path (connect response)"

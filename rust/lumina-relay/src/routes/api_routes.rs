@@ -12,7 +12,7 @@ use crate::state::{
     RATE_MAX_DEFAULT,
 };
 use crate::util::{
-    client_ip, constant_time_eq, device_online, ice_servers, now_epoch, rate_limited,
+    client_ip, constant_time_eq, device_online, ice_servers_for_user, now_epoch, rate_limited,
     relay_endpoint, resolve_authed_device,
 };
 
@@ -104,7 +104,7 @@ pub(in crate::routes) async fn api_create_session(
             "token": token,
             "deviceId": device.id,
             "relayEndpoint": relay_endpoint,
-            "iceServers": ice_servers(),
+            "iceServers": ice_servers_for_user(&session_id),
             "agreedTransport": agreed,
         })),
     )

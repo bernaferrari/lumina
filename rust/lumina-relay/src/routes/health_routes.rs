@@ -7,7 +7,10 @@ use axum::Json;
 use serde_json::{json, Value};
 
 use crate::state::{AppState, AuthQuery, RATE_MAX_DEFAULT};
-use crate::util::{client_ip, ice_servers, rate_limited, relay_endpoint, resolve_authed_device, split_ice_urls};
+use crate::util::{
+    client_ip, ice_servers_for_user, issue_turn_rest_credentials, rate_limited, relay_endpoint,
+    resolve_authed_device, split_ice_urls, turn_shared_secret,
+};
 
 use super::PeerAddr;
 
@@ -28,16 +31,14 @@ pub(in crate::routes) async fn relay_bootstrap(
         return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
     }
     // Never hand TURN credentials (or any bootstrap config) to anonymous callers.
-    if resolve_authed_device(
+    let Some(authed_device) = resolve_authed_device(
         &state,
         query.device_id.as_deref(),
         query.session_id.as_deref(),
         query.token.as_deref(),
-    )
-    .is_none()
-    {
+    ) else {
         return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "authentication required" }))).into_response();
-    }
+    };
     let relay_url = relay_endpoint(&headers, peer.0, &state.public_scheme);
     let stun_urls = std::env::var("STUN_URLS")
         .ok()
@@ -48,9 +49,17 @@ pub(in crate::routes) async fn relay_bootstrap(
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_default();
     let turn_url_list = split_ice_urls(&turn_urls);
-    let turn_user = std::env::var("TURN_USERNAME").unwrap_or_default();
-    // TURN_CREDENTIAL is read ONLY from the environment (no baked-in default).
-    let turn_cred = std::env::var("TURN_CREDENTIAL").unwrap_or_default();
+    let rest = issue_turn_rest_credentials(&authed_device);
+    let (turn_user, turn_cred, turn_expiry, turn_mode) = if let Some((u, c, exp)) = rest {
+        (u, c, Some(exp), "rest")
+    } else {
+        // Legacy static long-term credentials only when no shared secret is set.
+        let user = std::env::var("TURN_USERNAME").unwrap_or_default();
+        let cred = std::env::var("TURN_CREDENTIAL").unwrap_or_default();
+        (user, cred, None, "static")
+    };
+    let turn_configured = !turn_url_list.is_empty()
+        && (turn_shared_secret().is_some() || !turn_cred.is_empty());
     (
         StatusCode::OK,
         Json(json!({
@@ -61,8 +70,10 @@ pub(in crate::routes) async fn relay_bootstrap(
             "turnUrl": turn_url_list.first().cloned().unwrap_or_default(),
             "turnUsername": turn_user,
             "turnCredential": turn_cred,
-            "iceServers": ice_servers(),
-            "turnConfigured": !turn_url_list.is_empty() && !turn_cred.is_empty(),
+            "turnCredentialExpiry": turn_expiry,
+            "turnCredentialMode": turn_mode,
+            "iceServers": ice_servers_for_user(&authed_device),
+            "turnConfigured": turn_configured,
         })),
     )
         .into_response()

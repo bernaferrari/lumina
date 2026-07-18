@@ -225,7 +225,61 @@ pub fn validate_session_token(state: &AppState, session_id: &str, token: &str) -
     ok
 }
 
+/// Shared secret for coturn TURN REST (HMAC-SHA1). Prefer `TURN_SECRET`, fall
+/// back to `TURN_CREDENTIAL` so existing compose env keeps working.
+pub fn turn_shared_secret() -> Option<String> {
+    std::env::var("TURN_SECRET")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| {
+            std::env::var("TURN_CREDENTIAL")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+        })
+        .map(|v| v.trim().to_string())
+}
+
+/// TTL for time-limited TURN REST credentials (seconds). Default 1h.
+pub fn turn_credential_ttl_secs() -> u64 {
+    std::env::var("TURN_CREDENTIAL_TTL_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|v| *v >= 60)
+        .unwrap_or(3_600)
+}
+
+/// Issue coturn REST credentials: username = `{expiry}:{id}`, password =
+/// base64(HMAC-SHA1(secret, username)). Coturn must run with `use-auth-secret`
+/// + `static-auth-secret=<same secret>`.
+pub fn issue_turn_rest_credentials(user_id: &str) -> Option<(String, String, u64)> {
+    let secret = turn_shared_secret()?;
+    let ttl = turn_credential_ttl_secs();
+    let expiry = now_epoch() as u64 + ttl;
+    let safe_id = if user_id.trim().is_empty() {
+        "anon"
+    } else {
+        user_id.trim()
+    };
+    // Coturn REST username: expiry timestamp + opaque id (no colons in id).
+    let id = safe_id.replace(':', "_");
+    let username = format!("{expiry}:{id}");
+    let key = ring::hmac::Key::new(
+        ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY,
+        secret.as_bytes(),
+    );
+    let tag = ring::hmac::sign(&key, username.as_bytes());
+    let credential = base64::engine::general_purpose::STANDARD.encode(tag.as_ref());
+    Some((username, credential, expiry))
+}
+
 pub fn ice_servers() -> Vec<Value> {
+    ice_servers_for_user("lumina")
+}
+
+/// ICE server list for a specific authenticated principal (device / session).
+/// When a TURN shared secret is configured, credentials are time-limited REST
+/// tokens — the long-lived secret never leaves the relay process.
+pub fn ice_servers_for_user(user_id: &str) -> Vec<Value> {
     let mut servers = Vec::new();
 
     let stun_urls = std::env::var("STUN_URLS")
@@ -250,8 +304,17 @@ pub fn ice_servers() -> Vec<Value> {
                 .filter(|value| !value.trim().is_empty())
         })
         .unwrap_or_default();
-    if !turn_urls.trim().is_empty() {
-        let mut entry = json!({ "urls": split_ice_urls(&turn_urls) });
+    if turn_urls.trim().is_empty() {
+        return servers;
+    }
+
+    let mut entry = json!({ "urls": split_ice_urls(&turn_urls) });
+    if let Some((username, credential, _expiry)) = issue_turn_rest_credentials(user_id) {
+        entry["username"] = json!(username);
+        entry["credential"] = json!(credential);
+        entry["credentialType"] = json!("password");
+    } else {
+        // Legacy static long-term credentials (no REST secret configured).
         if let Ok(user) = std::env::var("TURN_USERNAME") {
             if !user.trim().is_empty() {
                 entry["username"] = json!(user.trim());
@@ -262,8 +325,8 @@ pub fn ice_servers() -> Vec<Value> {
                 entry["credential"] = json!(cred.trim());
             }
         }
-        servers.push(entry);
     }
+    servers.push(entry);
     servers
 }
 
@@ -450,5 +513,69 @@ pub async fn run_eviction_loop(state: AppState) {
     loop {
         interval.tick().await;
         evict_state(&state);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turn_rest_credentials_are_time_limited_and_hmac() {
+        // SAFETY: tests run single-threaded here; set env for REST path.
+        std::env::set_var("TURN_SECRET", "unit-test-secret");
+        std::env::remove_var("TURN_CREDENTIAL");
+        let (user, cred, expiry) =
+            issue_turn_rest_credentials("device-abc").expect("rest creds");
+        assert!(user.contains(':'), "username must be expiry:id, got {user}");
+        let (exp_str, id) = user.split_once(':').unwrap();
+        assert_eq!(id, "device-abc");
+        let exp: u64 = exp_str.parse().unwrap();
+        assert_eq!(exp, expiry);
+        assert!(expiry > now_epoch() as u64);
+        // Credential is standard base64 of 20-byte SHA1 HMAC.
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(&cred)
+            .expect("base64");
+        assert_eq!(raw.len(), 20);
+        // Recompute and match.
+        let key = ring::hmac::Key::new(
+            ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY,
+            b"unit-test-secret",
+        );
+        let tag = ring::hmac::sign(&key, user.as_bytes());
+        assert_eq!(tag.as_ref(), raw.as_slice());
+        std::env::remove_var("TURN_SECRET");
+    }
+
+    #[test]
+    fn ice_servers_for_user_embeds_rest_creds_when_secret_set() {
+        std::env::set_var("TURN_SECRET", "unit-test-secret");
+        std::env::set_var(
+            "TURN_URLS",
+            "turn:127.0.0.1:3478?transport=udp,turn:127.0.0.1:3478?transport=tcp",
+        );
+        std::env::set_var("STUN_URLS", "stun:127.0.0.1:3478");
+        let servers = ice_servers_for_user("sess-1");
+        assert!(servers.len() >= 2, "stun + turn");
+        let turn = servers
+            .iter()
+            .find(|s| {
+                s.get("urls")
+                    .and_then(|u| u.as_array())
+                    .is_some_and(|a| {
+                        a.iter().any(|v| {
+                            v.as_str().is_some_and(|s| s.starts_with("turn:"))
+                        })
+                    })
+            })
+            .expect("turn entry");
+        let username = turn.get("username").and_then(|v| v.as_str()).unwrap();
+        assert!(username.starts_with(|c: char| c.is_ascii_digit()));
+        assert!(username.contains("sess-1"));
+        assert!(turn.get("credential").and_then(|v| v.as_str()).is_some());
+        std::env::remove_var("TURN_SECRET");
+        std::env::remove_var("TURN_URLS");
+        std::env::remove_var("STUN_URLS");
     }
 }

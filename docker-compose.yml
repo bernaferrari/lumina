@@ -25,6 +25,8 @@ services:
       STUN_URLS: "stun:127.0.0.1:3478,stun:stun.l.google.com:19302"
       TURN_URLS: "turn:127.0.0.1:3478?transport=udp,turn:127.0.0.1:3478?transport=tcp"
       TURN_USERNAME: lumina
+      # Shared with coturn static-auth-secret (TURN REST).
+      TURN_SECRET: devturnsecret
       TURN_CREDENTIAL: devturnsecret
     restart: unless-stopped
     healthcheck:

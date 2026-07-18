@@ -1,13 +1,18 @@
 # Production coturn template — rendered to turnserver.prod.conf by scripts/onboard-relay-prod.sh.
 # STUN on 3478; TURN on 3478 (udp/tcp); TURNS on tls-listening-port 5349 (tcp).
+# TURN REST: relay issues time-limited credentials via HMAC-SHA1(static-auth-secret).
+# Set TURN_SECRET in the relay env to the SAME value as static-auth-secret.
 listening-port=3478
 tls-listening-port=5349
 fingerprint
 lt-cred-mech
+use-auth-secret
+static-auth-secret=REPLACE_WITH_STRONG_SECRET
 realm=lumina.example.com
-user=lumina:REPLACE_WITH_STRONG_SECRET
+# Optional legacy static user for ops tooling (not handed to clients when REST is on).
+# user=lumina:REPLACE_WITH_STRONG_SECRET
 external-ip=REPLACE_WITH_PUBLIC_IPV4
-# Wider allocation window: ~200 concurrent TURN allocations (was 40).
+# Wider allocation window: ~200 concurrent TURN allocations.
 min-port=49160
 max-port=49360
 no-multicast-peers
@@ -27,6 +32,3 @@ denied-peer-ip=192.168.0.0-192.168.255.255
 denied-peer-ip=::1
 cert=/etc/coturn/certs/relay.crt
 pkey=/etc/coturn/certs/relay.key
-# Drop privileges after bind when running as root in the container.
-# proc-user=turnserver
-# proc-group=turnserver
