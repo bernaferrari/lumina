@@ -1,5 +1,7 @@
 # Workspace-local cargo settings.
-# Artifact size: see [profile.dev] in Cargo.toml and scripts/prune-rust-target.sh.
+# Artifact size: [profile.*] in ../Cargo.toml + scripts/prune-rust-target.sh
+#   light prune:  ../scripts/prune-rust-target.sh light
+#   full debug:   ../scripts/prune-rust-target.sh debug
 
 [target.aarch64-apple-ios]
 rustflags = ["-C", "link-arg=-miphoneos-version-min=14.0"]
