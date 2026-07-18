@@ -54,29 +54,27 @@ export function certDerFromBase64(certB64) {
   return bytes;
 }
 
+/**
+ * Import a 32-byte session key. Returns a SessionKeyHandle (WebCrypto or raw JS).
+ * Kept name `importSessionKey` for call-site compatibility; value is opaque.
+ * @param {Uint8Array | ArrayBuffer} rawKey
+ * @returns {Promise<import("./session-key.js").SessionKeyHandle>}
+ */
 export async function importSessionKey(rawKey) {
-  return crypto.subtle.importKey("raw", rawKey, { name: "ChaCha20-Poly1305" }, false, ["decrypt"]);
+  const { importSessionKeyHandle } = await import("./session-key.js");
+  return importSessionKeyHandle(rawKey);
 }
 
 /**
  * Decrypt a host-produced video record (12-byte nonce prefix || ciphertext).
+ * Uses WebCrypto ChaCha20-Poly1305 when available; otherwise pure-JS fallback.
+ * @param {import("./session-key.js").SessionKeyHandle | CryptoKey} cryptoKey
+ * @param {ArrayBuffer | Uint8Array} blob
  * @returns {Promise<Uint8Array>} plaintext (empty for empty/trivial input)
  */
 export async function decryptVideoPayload(cryptoKey, blob) {
-  if (!blob || blob.byteLength < 13) {
-    return new Uint8Array(0);
-  }
-  const view = blob instanceof ArrayBuffer ? blob : blob.buffer;
-  const offset = blob.byteOffset ?? 0;
-  const length = blob.byteLength ?? blob.length;
-  const nonce = new Uint8Array(view, offset, 12);
-  const ciphertext = new Uint8Array(view, offset + 12, length - 12);
-  const plain = await crypto.subtle.decrypt(
-    { name: "ChaCha20-Poly1305", iv: nonce },
-    cryptoKey,
-    ciphertext,
-  );
-  return new Uint8Array(plain);
+  const { decryptWithSessionKey } = await import("./session-key.js");
+  return decryptWithSessionKey(cryptoKey, blob);
 }
 
 /**

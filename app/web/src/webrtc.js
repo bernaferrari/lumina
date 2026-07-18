@@ -108,6 +108,8 @@ export class LuminaWebRtcViewer {
     this._controlOpenResolve = null;
     /** True while native handshake owns the control channel. */
     this._handshakeActive = false;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    this._iceRefreshTimer = null;
   }
 
   async connect() {
@@ -356,11 +358,71 @@ export class LuminaWebRtcViewer {
     return true;
   }
 
+  /**
+   * Replace ICE servers on the live peer connection (TURN REST credential refresh).
+   * Does not restart ICE by itself — new allocations use the updated credentials.
+   * @param {unknown[]} iceServers
+   * @returns {boolean}
+   */
+  updateIceServers(iceServers) {
+    const next = normalizeIceServers(iceServers);
+    this.iceServers = next;
+    if (!this.pc || typeof this.pc.setConfiguration !== "function") return false;
+    try {
+      const current = typeof this.pc.getConfiguration === "function"
+        ? this.pc.getConfiguration()
+        : {};
+      this.pc.setConfiguration({
+        ...current,
+        iceServers: next,
+      });
+      return true;
+    } catch (error) {
+      console.warn("updateIceServers failed", error);
+      return false;
+    }
+  }
+
+  /**
+   * Schedule a one-shot ICE credential refresh before TURN REST expiry.
+   * @param {number | null | undefined} expiryEpochSec
+   * @param {() => Promise<unknown[] | null | undefined>} refreshFn
+   */
+  scheduleIceRefresh(expiryEpochSec, refreshFn) {
+    if (this._iceRefreshTimer != null) {
+      clearTimeout(this._iceRefreshTimer);
+      this._iceRefreshTimer = null;
+    }
+    if (!expiryEpochSec || typeof refreshFn !== "function") return;
+    const now = Math.floor(Date.now() / 1000);
+    // Refresh 5 minutes before expiry, but at least 30s from now.
+    const refreshAt = expiryEpochSec - 300;
+    const delayMs = Math.max(30_000, (refreshAt - now) * 1000);
+    // Cap at 24h so a bad expiry cannot pin a huge timer.
+    if (delayMs > 86_400_000) return;
+    this._iceRefreshTimer = setTimeout(() => {
+      this._iceRefreshTimer = null;
+      Promise.resolve()
+        .then(() => refreshFn())
+        .then((servers) => {
+          if (!servers || this.closed) return;
+          this.updateIceServers(servers);
+          const nextExp = earliestTurnExpiry(servers);
+          if (nextExp) this.scheduleIceRefresh(nextExp, refreshFn);
+        })
+        .catch((error) => console.warn("ICE credential refresh failed", error));
+    }, delayMs);
+  }
+
   disconnect() {
     this.closed = true;
     this._handshakeActive = false;
     this._handshakeWaiter = null;
     this._controlOpenResolve = null;
+    if (this._iceRefreshTimer != null) {
+      clearTimeout(this._iceRefreshTimer);
+      this._iceRefreshTimer = null;
+    }
     if (this.pollTimer != null) {
       window.clearInterval(this.pollTimer);
       this.pollTimer = null;
@@ -371,4 +433,23 @@ export class LuminaWebRtcViewer {
     this.pc = null;
     this.connected = false;
   }
+}
+
+/**
+ * Parse earliest TURN REST expiry from iceServers usernames (`{expiry}:{id}`).
+ * @param {unknown[]} iceServers
+ * @returns {number | null}
+ */
+export function earliestTurnExpiry(iceServers) {
+  if (!Array.isArray(iceServers)) return null;
+  let best = null;
+  for (const entry of iceServers) {
+    if (!entry || typeof entry !== "object") continue;
+    const user = entry.username ?? entry.userName;
+    if (typeof user !== "string" || !user.includes(":")) continue;
+    const exp = Number.parseInt(user.split(":")[0], 10);
+    if (!Number.isFinite(exp) || exp <= 0) continue;
+    if (best == null || exp < best) best = exp;
+  }
+  return best;
 }

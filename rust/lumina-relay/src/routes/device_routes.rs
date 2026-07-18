@@ -362,13 +362,22 @@ pub(in crate::routes) async fn connect_device(
         &client_ip(&headers, peer.0),
     );
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
+    let ice = ice_servers_for_user(&session_id);
+    let turn_expiry = ice.iter().find_map(|entry| {
+        entry
+            .get("username")
+            .and_then(|v| v.as_str())
+            .and_then(|u| u.split_once(':'))
+            .and_then(|(exp, _)| exp.parse::<u64>().ok())
+    });
     let mut body = json!({
         "sessionId": session_id,
         "token": token,
         "relayEndpoint": relay_endpoint,
         "hostCertB64": device.host_cert_b64,
-        "iceServers": ice_servers_for_user(&session_id),
+        "iceServers": ice,
         "agreedTransport": agreed,
+        "turnCredentialExpiry": turn_expiry,
     });
     if let Some(new_password) = rotated_password {
         body["newPassword"] = json!(new_password);
