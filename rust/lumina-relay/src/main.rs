@@ -15,7 +15,7 @@ use lumina_relay::sso::{required_groups_from_env, OidcConfig, OidcProvider};
 use lumina_relay::sso_store::SsoStore;
 use lumina_relay::state::{AppState, MAX_QUEUE_SIZE_DEFAULT, RelayEphemeralState};
 use lumina_relay::store::RelayStore;
-use lumina_relay::util::{devices_file_path, relay_db_path, run_eviction_loop};
+use lumina_relay::util::{devices_file_path, hydrate_open_sessions, relay_db_path, run_eviction_loop};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -67,6 +67,10 @@ async fn main() -> anyhow::Result<()> {
         sso_store,
         sso_required_groups,
     };
+    let hydrated = hydrate_open_sessions(&state);
+    if hydrated > 0 {
+        info!("rehydrated {hydrated} open session(s) from SQLite into auth cache");
+    }
 
     let app = build_router(state.clone(), true);
     // Background maintenance: evict unbounded ephemeral state.

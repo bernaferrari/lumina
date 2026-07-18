@@ -35,9 +35,11 @@ pub enum ReregisterResult {
     InvalidToken,
 }
 
-/// Live metadata for a session row (used for status reporting).
+/// Live metadata for a session row (status reporting + post-restart hydrate).
 pub struct SessionRecord {
+    pub session_id: String,
     pub device_id: String,
+    pub token: String,
     pub transport: String,
     pub started_at: f64,
     pub ended_at: Option<f64>,
@@ -351,21 +353,49 @@ impl RelayStore {
     pub fn get_session(&self, session_id: &str) -> Option<SessionRecord> {
         let conn = self.conn.lock();
         conn.query_row(
-            "SELECT device_id, transport, started_at, ended_at
+            "SELECT session_id, device_id, token, transport, started_at, ended_at
              FROM sessions WHERE session_id = ?1",
             params![session_id],
             |row| {
                 Ok(SessionRecord {
-                    device_id: row.get(0)?,
-                    transport: row.get(1)?,
-                    started_at: row.get(2)?,
-                    ended_at: row.get(3)?,
+                    session_id: row.get(0)?,
+                    device_id: row.get(1)?,
+                    token: row.get(2)?,
+                    transport: row.get(3)?,
+                    started_at: row.get(4)?,
+                    ended_at: row.get(5)?,
                 })
             },
         )
         .optional()
         .ok()
         .flatten()
+    }
+
+    /// All sessions that have not been stamped `ended_at` — used to rehydrate
+    /// the in-memory auth cache after a relay process restart.
+    pub fn list_open_sessions(&self) -> Vec<SessionRecord> {
+        let conn = self.conn.lock();
+        let mut stmt = match conn.prepare(
+            "SELECT session_id, device_id, token, transport, started_at, ended_at
+             FROM sessions WHERE ended_at IS NULL",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map([], |row| {
+            Ok(SessionRecord {
+                session_id: row.get(0)?,
+                device_id: row.get(1)?,
+                token: row.get(2)?,
+                transport: row.get(3)?,
+                started_at: row.get(4)?,
+                ended_at: row.get(5)?,
+            })
+        })
+        .ok()
+        .map(|rows| rows.filter_map(|r| r.ok()).collect())
+        .unwrap_or_default()
     }
 
     /// Stamp `ended_at` on a still-open session row (idempotent).
@@ -851,6 +881,20 @@ mod tests {
         // Re-insert clears ended_at (session revived).
         store.insert_session("sess", "dev", "tok2", "MOQ", 10.0);
         assert!(store.get_session("sess").unwrap().ended_at.is_none());
+    }
+
+    #[test]
+    fn list_open_sessions_skips_ended_and_returns_token() {
+        let store = RelayStore::in_memory().unwrap();
+        store.insert_session("live", "dev", "tok-live", "WEBRTC", 1.0);
+        store.insert_session("done", "dev", "tok-done", "WEBRTC", 2.0);
+        store.end_session("done", 3.0);
+        let open = store.list_open_sessions();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].session_id, "live");
+        assert_eq!(open[0].token, "tok-live");
+        assert_eq!(open[0].device_id, "dev");
+        assert_eq!(open[0].transport, "WEBRTC");
     }
 
     #[test]
