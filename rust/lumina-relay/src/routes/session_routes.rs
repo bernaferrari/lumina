@@ -13,7 +13,7 @@ use crate::state::{
     TransferRequest, TransferSessionRequest,
 };
 use crate::util::{device_token_matches, 
-    client_ip, device_online, ice_servers, now_epoch, rate_limited, relay_endpoint,
+    client_ip, device_online, ice_servers_for_user, now_epoch, rate_limited, relay_endpoint,
     resolve_authed_device, validate_session_token,
 };
 
@@ -95,7 +95,7 @@ pub(in crate::routes) async fn create_session(
             "token": token,
             "relayEndpoint": relay_endpoint,
             "hostCertB64": device.host_cert_b64,
-            "iceServers": ice_servers(),
+            "iceServers": ice_servers_for_user(&session_id),
             "agreedTransport": "WEBRTC",
         })),
     )

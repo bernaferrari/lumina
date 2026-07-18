@@ -151,6 +151,12 @@ data class ConnectivitySettings(
     val turnUrl: String? = null,
     val turnUsername: String? = null,
     val turnCredential: String? = null,
+    /**
+     * Full ICE server list from the last successful relay bootstrap (STUN + all
+     * TURN transports). Preferred by [iceServersFromConfig] over the single
+     * [turnUrl] fields so TCP/TLS fallbacks survive app restart.
+     */
+    val iceServers: List<IceServerConfig> = emptyList(),
 )
 
 @Serializable

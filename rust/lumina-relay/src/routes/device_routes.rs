@@ -16,7 +16,7 @@ use crate::state::{
 };
 use crate::sso::{groups_allow_access, OidcClaims};
 use crate::store::ReregisterResult;
-use crate::util::{device_token_matches, client_ip, device_online, hash_viewer_ip, ice_servers, now_epoch, rate_limited, relay_endpoint, resolve_authed_device, touch_session};
+use crate::util::{device_token_matches, client_ip, device_online, hash_viewer_ip, ice_servers_for_user, now_epoch, rate_limited, relay_endpoint, resolve_authed_device, touch_session};
 
 use super::{record_session_log, PeerAddr};
 
@@ -367,7 +367,7 @@ pub(in crate::routes) async fn connect_device(
         "token": token,
         "relayEndpoint": relay_endpoint,
         "hostCertB64": device.host_cert_b64,
-        "iceServers": ice_servers(),
+        "iceServers": ice_servers_for_user(&session_id),
         "agreedTransport": agreed,
     });
     if let Some(new_password) = rotated_password {
@@ -571,7 +571,7 @@ fn pending_session_payload(
         "sessionToken": session_token,
         "relayEndpoint": relay_endpoint,
         "hostCertB64": device.host_cert_b64.clone(),
-        "iceServers": ice_servers(),
+        "iceServers": ice_servers_for_user(session_id),
         "agreedTransport": agreed,
     })
 }

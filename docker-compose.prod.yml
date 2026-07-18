@@ -47,6 +47,7 @@ services:
       STUN_URLS: "stun:${DOMAIN}:3478"
       TURN_URLS: "turn:${DOMAIN}:3478?transport=udp,turn:${DOMAIN}:3478?transport=tcp,turns:${DOMAIN}:5349?transport=tcp"
       TURN_USERNAME: ${TURN_USERNAME:-lumina}
+      TURN_SECRET: ${TURN_SECRET}
       TURN_CREDENTIAL: ${TURN_SECRET}
     # Relay serves HTTPS internally once RELAY_TLS_* is set, so the liveness
     # probe uses https (-k ignores the cert being issued for ${DOMAIN}).
