@@ -63,7 +63,23 @@ object HostAgentLauncher {
             os.contains("win") -> "windows-$arch"
             else -> "linux-$arch"
         }
-        return File("bin/lumina-host-agent-$platform$suffix")
+        val name = "lumina-host-agent-$platform$suffix"
+        val plain = "lumina-host-agent$suffix"
+        val candidates = mutableListOf<File>()
+        // Packaged Compose desktop app resources (jpackage).
+        System.getProperty("compose.application.resources.dir")?.let { dir ->
+            candidates += File(dir, "bin/$name")
+            candidates += File(dir, "bin/$plain")
+            candidates += File(dir, name)
+            candidates += File(dir, plain)
+        }
+        // Dev / host-bundle layouts.
+        candidates += File("bin/$name")
+        candidates += File("bin/$plain")
+        candidates += File(name)
+        candidates += File(plain)
+        return candidates.firstOrNull { it.isFile && it.canExecute() }
+            ?: candidates.first()
     }
 
     fun buildCommand(config: Config): List<String> = buildList {

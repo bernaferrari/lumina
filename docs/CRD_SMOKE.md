@@ -29,4 +29,8 @@ Steps from [`plans/crd-parity.md`](../plans/crd-parity.md#manual-acceptance-smok
 
 | WAN TURN | `./scripts/wan-turn-smoke.sh` or `./scripts/verify-turn.sh` | bootstrap iceServers must include STUN+TURN |
 
+| WAN soak | `./scripts/wan-soak.sh` | health + TURN REST + gateway FS + hold |
+
 **Related:** `plans/crd-parity.md` · `./scripts/verify-turn.sh` (operators)
+
+| Latency bakeoff | `./scripts/latency-bakeoff.sh` → [LATENCY_BAKEOFF.md](LATENCY_BAKEOFF.md) | loopback handshake + QUIC RTT |

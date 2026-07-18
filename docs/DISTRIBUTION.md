@@ -49,11 +49,28 @@ Script `scripts/onboard-host.sh` remains for CI and power users only.
 
 ## Unsigned desktop builds (P6 engineering)
 
-For local QA before signing/notarization:
+**One-click packaging (host bundle + Compose installer):**
+
+```bash
+./scripts/package-desktop.sh
+# artifacts under ./dist/  (DMG/MSI/DEB when Gradle supports the OS,
+# plus dist/lumina-host-bundle/share-screen.sh for LAN host without the full UI)
+```
+
+CLI-only host bundle (no Gradle):
+
+```bash
+SKIP_GRADLE=1 ./scripts/package-desktop.sh
+./dist/lumina-host-bundle/share-screen.sh
+# optional FS web path:
+DEVICE_PASSWORD=secret ./dist/lumina-host-bundle/share-screen.sh
+```
+
+For local QA before signing/notarization (Gradle only):
 
 ```bash
 ./scripts/build-rust.sh
 ./gradlew :app:desktop:packageDmg :app:desktop:packageMsi :app:desktop:packageDeb --no-daemon
 ```
 
-Artifacts land under `app/desktop/build/compose/binaries/main/` (`dmg`, `msi`, `deb`). macOS Gatekeeper will block unsigned builds until you sign and notarize.
+Artifacts land under `app/desktop/build/compose/binaries/main/` (`dmg`, `msi`, `deb`) and are copied to `./dist/` by `package-desktop.sh`. macOS Gatekeeper will block unsigned builds until you sign and notarize.
