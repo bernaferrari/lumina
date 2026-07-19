@@ -35,6 +35,13 @@ Both sides derive a `SessionSecret` via **HKDF-SHA256** over the ECDHE shared se
   the device password). Password-derived video remains the fallback when FS
   handshake is unavailable.
 
+
+**Empty device password is not E2EE.** `password_video_key(&[])` is publicly
+derivable. The web gateway only advertises `"e2ee": true` when
+`--device-password` / `LUMINA_DEVICE_PASSWORD` is non-empty (native FS path).
+Operators must set a device password for confidential sessions.
+
+
 ## Credential storage
 
 - `CredentialVault` persists per-host VNC/RDP/relay passwords in a SQLDelight
