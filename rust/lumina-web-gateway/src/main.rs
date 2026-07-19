@@ -111,10 +111,13 @@ async fn handle_client(
     let sink = Arc::new(Mutex::new(sink));
 
     let credential = device_password.unwrap_or_default();
-    let e2ee_mode = if credential.is_empty() {
-        "password-browser"
-    } else {
+    let has_device_password = !credential.is_empty();
+    let e2ee_mode = if has_device_password {
         "gateway-native-fs"
+    } else {
+        // Browser must derive password_video_key; only confidential if the user
+        // supplies a non-empty device password. Empty IKM is NOT e2ee.
+        "password-browser"
     };
 
     send_json(
@@ -123,7 +126,10 @@ async fn handle_client(
             event_type: "gateway_ready",
             data: serde_json::json!({
                 "host": host.to_string(),
-                "e2ee": true,
+                // Only claim E2EE when the gateway holds a real device password
+                // for native FS, or when the browser will derive a non-empty key.
+                // Empty-password password_video_key is publicly derivable — not e2ee.
+                "e2ee": has_device_password,
                 "e2ee_mode": e2ee_mode,
                 "host_cert_b64": host_cert_b64,
             }),

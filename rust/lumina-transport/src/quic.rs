@@ -16,10 +16,6 @@ pub struct QuicConfig {
     pub bind_addr: SocketAddr,
     pub max_idle_timeout_ms: u64,
     pub enable_bbr: bool,
-    /// Reserved / no-op: real forward-error-correction is not implemented yet.
-    /// Keyframe duplication on a reliable QUIC stream was removed (it only
-    /// doubled bandwidth with no reliability benefit).
-    pub enable_fec: bool,
     pub alpn: String,
 }
 
@@ -29,7 +25,6 @@ impl Default for QuicConfig {
             bind_addr: "0.0.0.0:4433".parse().expect("valid addr"),
             max_idle_timeout_ms: 30_000,
             enable_bbr: true,
-            enable_fec: false,
             alpn: "lumina/1".to_string(),
         }
     }

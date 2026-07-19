@@ -702,7 +702,12 @@ fn run_capture_encode_loop(
         active_max_height,
         active_matrix,
         speed_preset,
-    );
+    )
+    .unwrap_or_else(|error| {
+        // Startup only: no previous encoder to keep. Prefer a clear process exit
+        // over a silent dead capture thread.
+        panic!("{video_codec:?} encoder failed at startup ({error}); pick a supported codec via --codec");
+    });
     let mut previous: Option<CapturedFrame> = None;
     let mut force_keyframe = true;
     let mut next_frame = Instant::now();
@@ -739,7 +744,7 @@ fn run_capture_encode_loop(
                     active_fps = fps;
                     active_matrix = color_matrix;
                     open_failures = 0;
-                    encoder = open_encoder(
+                    match open_encoder(
                         video_codec,
                         active_fps,
                         active_bitrate,
@@ -747,14 +752,27 @@ fn run_capture_encode_loop(
                         active_max_height,
                         active_matrix,
                         speed_preset,
-                    );
-                    previous = None;
-                    differ.reset();
-                    force_keyframe = true;
-                    info!(
-                        "stream config updated — display={active_display} {active_max_width}x{active_max_height} {}kbps {}fps {:?}",
-                        active_bitrate, active_fps, active_matrix
-                    );
+                    ) {
+                        Ok(new_encoder) => {
+                            encoder = new_encoder;
+                            previous = None;
+                            differ.reset();
+                            force_keyframe = true;
+                            info!(
+                                "stream config updated — display={active_display} {active_max_width}x{active_max_height} {}kbps {}fps {:?}",
+                                active_bitrate, active_fps, active_matrix
+                            );
+                        }
+                        Err(error) => {
+                            // Do not kill the capture thread on viewer-driven reconfig.
+                            // Keep streaming with the previous encoder until a reopen succeeds.
+                            warn!(
+                                "encoder reopen failed ({error}); keeping previous encoder \
+                                 (display={active_display} {active_max_width}x{active_max_height})"
+                            );
+                            force_keyframe = true;
+                        }
+                    }
                 }
                 Err(error) => {
                     let label = match source {
@@ -895,7 +913,7 @@ fn open_encoder(
     encode_height: u32,
     color_matrix: lumina_encode::yuv::ColorMatrix,
     speed_preset: u8,
-) -> VideoEncoderBackend {
+) -> lumina_core::error::Result<VideoEncoderBackend> {
     let config = VideoEncoderConfig {
         codec,
         max_fps,
@@ -905,7 +923,5 @@ fn open_encoder(
         color_matrix,
         speed_preset,
     };
-    VideoEncoderBackend::open(config).unwrap_or_else(|error| {
-        panic!("{codec:?} encoder failed ({error}); pick a supported codec via --codec");
-    })
+    VideoEncoderBackend::open(config)
 }

@@ -81,7 +81,12 @@ pub fn spawn_relay_poll(
     max_viewers: usize,
 ) {
     tokio::spawn(async move {
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .connect_timeout(Duration::from_secs(5))
+            .pool_idle_timeout(Duration::from_secs(30))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         // session_id -> live viewer forwarding task.
         let mut active: HashMap<String, JoinHandle<()>> = HashMap::new();
         // session_id -> when it was last dropped (cooldown denylist).
