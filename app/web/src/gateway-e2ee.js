@@ -1,21 +1,19 @@
 /**
  * Gateway WebSocket E2EE helpers for the browser viewer.
  *
- * Supported production path: password-derived video key (no forward secrecy).
- * When the local web-gateway is started with `--device-password` /
- * `LUMINA_DEVICE_PASSWORD`, it completes the **native X25519** handshake with
- * the host and decrypts video before shipping frames to the browser
- * (`e2ee_mode: "gateway-native-fs"`). The browser then receives plaintext
- * packets and does not need a browser-side decryptor.
+ * Supported production paths:
+ * - **gateway-native-fs**: local web-gateway completes native X25519 with the
+ *   host and decrypts video before WebSocket delivery.
+ * - **password-browser**: browser derives ChaCha20-Poly1305 video key from the
+ *   device password (or wormhole session secret) via HKDF.
  *
- * Experimental: optional browser P-256 ECDHE (not native parity) remains in
- * crypto.js for future host bridges.
+ * Relay WAN FS uses the WebRTC control-channel X25519 handshake in webrtc.js /
+ * native-handshake.js (not this module).
  */
 
 import {
   importSessionKey,
   sessionKeyFromPassword,
-  performEcdheHandshake,
 } from "./crypto.js";
 
 /**
@@ -76,60 +74,4 @@ export async function preparePasswordE2ee(password, state) {
   state.sessionCryptoKey = await importSessionKey(sessionKey);
   state.e2eeReady = true;
   state.e2eeMode = state.e2eeMode || "password-browser";
-}
-
-/**
- * Optional experimental browser P-256 ECDHE (not native X25519 parity).
- * Prefer gateway-native-fs when available.
- *
- * @param {WebSocket} socket
- * @param {GatewayE2eeState} state
- * @param {{ getPassword: () => string, setStatus: (t: string, tone?: string) => void }} ui
- */
-export async function attemptExperimentalBrowserEcdhe(socket, state, ui) {
-  if (state.e2eeMode === "gateway-native-fs") {
-    return;
-  }
-  const password = ui.getPassword().trim();
-  if (!password) {
-    console.info("E2EE: no device password — skipping experimental browser ECDHE");
-    return;
-  }
-  // ChaCha is handled by importSessionKey (WebCrypto or pure-JS fallback).
-
-  const controlChannel = {
-    send: (text) => {
-      if (socket.readyState === WebSocket.OPEN) socket.send(text);
-    },
-    waitForMessage: (timeoutMs) =>
-      new Promise((resolve) => {
-        const claim = (text) => {
-          clearTimeout(timer);
-          resolve(text);
-        };
-        const timer = setTimeout(() => {
-          if (state.handshakeResolve === claim) state.handshakeResolve = null;
-          resolve(null);
-        }, timeoutMs);
-        state.handshakeResolve = claim;
-      }),
-  };
-
-  const keys = await performEcdheHandshake(controlChannel, password);
-  if (socket.readyState === WebSocket.CLOSED) return;
-
-  if (keys) {
-    state.sessionCryptoKey = keys.videoKey;
-    state.audioCryptoKey = keys.audioKey;
-    state.controlCryptoKey = keys.controlKey;
-    state.ecdheActive = true;
-    state.e2eeReady = true;
-    state.e2eeMode = "experimental-browser-p256";
-    console.info("E2EE: experimental browser ECDHE keys active (not native handshake parity)");
-    ui.setStatus("Connected · E2EE (experimental ECDHE)", "ok");
-  } else {
-    console.info(
-      "E2EE: using password-derived keys (supported path; browser ECDHE unavailable)",
-    );
-  }
 }

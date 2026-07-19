@@ -47,6 +47,11 @@ pub(in crate::routes) async fn create_support_code(
 
 /// `POST /v1/devices/support-connect` — consume a support code and open a
 /// WEBRTC session (rate-limited; code is single-use).
+///
+/// Mints a **per-session E2EE secret** returned to the viewer and surfaced to
+/// the host via the pending-session poll. Wormhole helpers never learn the
+/// device password; both ends encrypt video under this short-lived secret
+/// (plus optional FS ECDHE on the data channel).
 pub(in crate::routes) async fn connect_support_code(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -71,6 +76,12 @@ pub(in crate::routes) async fn connect_support_code(
     }
     let session_id = uuid::Uuid::new_v4().to_string();
     let token = uuid::Uuid::new_v4().to_string();
+    // 32 random bytes, standard base64 — matches password_video_key IKM shape.
+    let e2ee_secret = {
+        use rand::RngExt;
+        let bytes: [u8; 32] = rand::rng().random();
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
+    };
     {
         // Open the session across every ephemeral map in one transactional write.
         let mut e = state.ephemeral.write();
@@ -78,6 +89,8 @@ pub(in crate::routes) async fn connect_support_code(
         e.session_tokens.insert(session_id.clone(), token.clone());
         e.session_transports.insert(session_id.clone(), "WEBRTC".into());
         e.session_activity.insert(session_id.clone(), now_epoch());
+        e.session_e2ee_secrets
+            .insert(session_id.clone(), e2ee_secret.clone());
     }
     state
         .store
@@ -94,6 +107,7 @@ pub(in crate::routes) async fn connect_support_code(
             "hostCertB64": device.host_cert_b64,
             "iceServers": ice_servers_for_user(&session_id),
             "agreedTransport": "WEBRTC",
+            "e2eeSecret": e2ee_secret,
         })),
     )
         .into_response()

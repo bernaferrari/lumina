@@ -517,13 +517,13 @@ async fn unauthenticated_hosts_register_does_not_clobber_device() {
         .body(Body::from(format!(r#"{{"hostId":"{device_id}"}}"#)))
         .expect("request");
     let clobber_resp = app.clone().oneshot(clobber).await.expect("oneshot");
-    // Without owner token, must not wipe the device password.
-    assert_eq!(clobber_resp.status(), StatusCode::UNAUTHORIZED);
+    // Production: hosts/register is gone — no unauthenticated mint/clobber path.
+    assert_eq!(clobber_resp.status(), StatusCode::GONE);
 
     let device = state.store.get_device(&device_id).expect("device present");
     assert!(
         verify_password(&password, &device.password_hash),
-        "password hash must survive unauthenticated hosts/register"
+        "password hash must survive retired hosts/register route"
     );
     assert!(!device.password_hash.is_empty());
 }

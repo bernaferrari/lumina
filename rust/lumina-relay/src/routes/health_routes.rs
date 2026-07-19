@@ -53,13 +53,10 @@ pub(in crate::routes) async fn relay_bootstrap(
     let (turn_user, turn_cred, turn_expiry, turn_mode) = if let Some((u, c, exp)) = rest {
         (u, c, Some(exp), "rest")
     } else {
-        // Legacy static long-term credentials only when no shared secret is set.
-        let user = std::env::var("TURN_USERNAME").unwrap_or_default();
-        let cred = std::env::var("TURN_CREDENTIAL").unwrap_or_default();
-        (user, cred, None, "static")
+        // Do not fall back to echoing TURN_CREDENTIAL (coturn master secret).
+        (String::new(), String::new(), None, "none")
     };
-    let turn_configured = !turn_url_list.is_empty()
-        && (turn_shared_secret().is_some() || !turn_cred.is_empty());
+    let turn_configured = !turn_url_list.is_empty() && turn_shared_secret().is_some();
     (
         StatusCode::OK,
         Json(json!({

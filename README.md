@@ -11,8 +11,8 @@ High-performance, cross-platform remote desktop built with **Kotlin Multiplatfor
 ## Features
 
 - **AV1-first pipeline** — VideoToolbox / MediaCodec / rav1e encode, dav1d + WebCodecs decode, Opus audio, adaptive bitrate/fps
-- **End-to-end encryption** — Native: X25519 ECDHE + HKDF + ChaCha20-Poly1305 (forward secrecy). Web via local gateway + `--device-password`: same native handshake host↔gateway (FS), gateway decrypts for the browser. Browser-only path: password-derived key (no FS); experimental P-256 ECDHE labeled non-parity
-- **Multi-transport sessions** — QUIC P2P (quinn), relay WebRTC (str0m), VNC, RDP, Media-over-QUIC behind one capability-negotiated connection
+- **End-to-end encryption** — Native: X25519 ECDHE + HKDF + ChaCha20-Poly1305 (forward secrecy). Web LAN: gateway + `--device-password` runs the same native handshake. Web WAN/relay: X25519 over the WebRTC control data channel when supported; otherwise password-derived video key (no FS) with JS ChaCha fallback
+- **Multi-transport sessions** — QUIC P2P (quinn), relay WebRTC (**webrtc-rs** default; optional incomplete `str0m-webrtc`), VNC, RDP, Media-over-QUIC behind one capability-negotiated connection
 - **Discovery & connectivity** — mDNS (`_lumina._tcp`), Tailscale, WireGuard, pinned hosts, relay fallback
 - **Remote control** — clipboard sync, file transfer, multi-display, bidirectional audio, collaboration cursors
 - **Enterprise (self-host)** — SSO/OIDC group ACL, session transfer/handoff, optional VPN tunnel (feature-gated), TOTP 2FA, support codes

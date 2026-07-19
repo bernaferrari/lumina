@@ -20,16 +20,16 @@ use crate::util::{device_token_matches, client_ip, device_online, hash_viewer_ip
 
 use super::{record_session_log, PeerAddr};
 
-/// `POST /v1/hosts/register` — **deprecated** host registration alias.
+/// `POST /v1/hosts/register` — **removed** for production.
 ///
-/// Never overwrites an existing device with an empty password hash. New hosts
-/// are created via the same path as `/v1/devices/register` (random id + scrypt
-/// password). Re-registration of an existing id requires the owner bearer token.
+/// Unauthenticated device minting is no longer allowed. Use
+/// `POST /v1/devices/register`. Existing-device owner-token refresh is also
+/// retired here; clients must use the devices API.
 pub(in crate::routes) async fn register_host(
     State(state): State<AppState>,
     headers: HeaderMap,
     peer: PeerAddr,
-    Json(body): Json<RegisterHostRequest>,
+    Json(_body): Json<RegisterHostRequest>,
 ) -> impl IntoResponse {
     if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
         return (
@@ -38,62 +38,11 @@ pub(in crate::routes) async fn register_host(
         )
             .into_response();
     }
-
-    // Existing device: owner-token gated refresh only (no password wipe).
-    if let Some(existing) = state.store.get_device(&body.host_id) {
-        let supplied = body.token.as_deref().unwrap_or("");
-        if !device_token_matches(&existing.token, supplied) {
-            return (
-                StatusCode::UNAUTHORIZED,
-                Json(json!({ "error": "device token required to update an existing device" })),
-            )
-                .into_response();
-        }
-        // Refresh last_seen / optional public key without touching password_hash.
-        let mut updated = existing.clone();
-        updated.last_seen = now_epoch();
-        if let Some(pk) = body.public_key.as_ref().filter(|s| !s.is_empty()) {
-            updated.public_key = pk.clone();
-        }
-        // Preserve password_hash, token, totp, etc. via full upsert of the refreshed row.
-        // store.upsert is INSERT OR REPLACE — we must pass the full existing record.
-        state.store.upsert_device(&updated);
-        return (
-            StatusCode::OK,
-            Json(json!({
-                "sessionId": updated.id,
-                "deviceId": updated.id,
-                "token": updated.token,
-            })),
-        )
-            .into_response();
-    }
-
-    // New registration: ignore client-chosen id collision surface — mint a fresh
-    // device the same way /v1/devices/register does.
-    let password = generate_password();
-    let token = uuid::Uuid::new_v4().to_string();
-    let id = generate_device_id(|candidate| state.store.device_exists(candidate));
-    state.store.upsert_device(&DeviceRecord {
-        id: id.clone(),
-        name: body.host_id.clone(),
-        platform: "host".into(),
-        public_key: body.public_key.unwrap_or_default(),
-        password_hash: hash_password(&password),
-        token: token.clone(),
-        agreed_transport: String::new(),
-        host_cert_b64: None,
-        last_seen: now_epoch(),
-        pinned: false,
-        totp_secret: None,
-    });
     (
-        StatusCode::OK,
+        StatusCode::GONE,
         Json(json!({
-            "sessionId": id,
-            "deviceId": id,
-            "token": token,
-            "password": password,
+            "error": "POST /v1/hosts/register has been removed; use POST /v1/devices/register",
+            "code": "hosts_register_gone",
         })),
     )
         .into_response()
@@ -567,22 +516,29 @@ fn pending_session_payload(
     session_token: &str,
     device: &DeviceRecord,
 ) -> Value {
-    let agreed = state
-        .ephemeral
-        .read()
-        .session_transports
-        .get(session_id)
-        .cloned()
-        .unwrap_or_else(|| "WEBRTC".into());
+    let (agreed, e2ee_secret) = {
+        let e = state.ephemeral.read();
+        let agreed = e
+            .session_transports
+            .get(session_id)
+            .cloned()
+            .unwrap_or_else(|| "WEBRTC".into());
+        let secret = e.session_e2ee_secrets.get(session_id).cloned();
+        (agreed, secret)
+    };
     let relay_endpoint = relay_endpoint(headers, None, &state.public_scheme);
-    json!({
+    let mut body = json!({
         "sessionId": session_id,
         "sessionToken": session_token,
         "relayEndpoint": relay_endpoint,
         "hostCertB64": device.host_cert_b64.clone(),
         "iceServers": ice_servers_for_user(session_id),
         "agreedTransport": agreed,
-    })
+    });
+    if let Some(secret) = e2ee_secret {
+        body["e2eeSecret"] = json!(secret);
+    }
+    body
 }
 
 /// `GET /v1/devices/{id}/queue` — inspect a device's connection queue.
