@@ -6,7 +6,22 @@ import java.nio.file.Paths
 
 object NativeLibraryLoader {
     fun ensureLoaded(projectRoot: Path? = null) {
-        val dir = resolveNativeLibDir(projectRoot) ?: return
+        val dir = resolveNativeLibDir(projectRoot)
+        if (dir == null) {
+            val packaged = System.getProperty("compose.application.resources.dir") != null
+            if (packaged) {
+                throw IllegalStateException(
+                    "liblumina_ffi not found in packaged app resources. " +
+                        "Rebuild with ./scripts/package-desktop.sh so the native library is staged.",
+                )
+            }
+            // Dev runs may load via java.library.path / DYLD later; warn only.
+            System.err.println(
+                "warning: liblumina_ffi not found under rust/target — UniFFI calls will fail until " +
+                    "./scripts/build-rust.sh is run",
+            )
+            return
+        }
         System.setProperty("jna.library.path", dir)
         System.setProperty("uniffi.component.lumina_ffi.libraryOverride", "lumina_ffi")
     }

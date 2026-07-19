@@ -29,8 +29,11 @@ Both sides derive a `SessionSecret` via **HKDF-SHA256** over the ECDHE shared se
   then decrypts video before WebSocket delivery (`e2ee_mode: gateway-native-fs`).
   Host↔gateway is forward-secret; the browser receives plaintext frames over the
   local WS hop (gateway is a trusted local bridge, not a public relay).
-- **Experimental:** browser P-256 ECDHE over JSON control messages — **not**
-  wire-compatible with native X25519 handshake. UI labels this experimental.
+- **Web WAN/relay FS:** browser X25519 over the WebRTC control data channel
+  (`webrtc-native-fs`) when the host completes `server_handshake_webrtc`.
+  Wormhole/support sessions use a relay-minted per-session `e2eeSecret` (not
+  the device password). Password-derived video remains the fallback when FS
+  handshake is unavailable.
 
 ## Credential storage
 

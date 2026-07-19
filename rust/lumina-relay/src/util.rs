@@ -336,17 +336,13 @@ pub fn ice_servers_for_user(user_id: &str) -> Vec<Value> {
         entry["credential"] = json!(credential);
         entry["credentialType"] = json!("password");
     } else {
-        // Legacy static long-term credentials (no REST secret configured).
-        if let Ok(user) = std::env::var("TURN_USERNAME") {
-            if !user.trim().is_empty() {
-                entry["username"] = json!(user.trim());
-            }
-        }
-        if let Ok(cred) = std::env::var("TURN_CREDENTIAL") {
-            if !cred.trim().is_empty() {
-                entry["credential"] = json!(cred.trim());
-            }
-        }
+        // Production rule: never echo TURN_CREDENTIAL / static-auth-secret to
+        // clients. Without TURN_SECRET (or TURN_CREDENTIAL used as REST secret),
+        // advertise TURN URLs only — clients will fail over to STUN/host paths.
+        tracing::warn!(
+            "TURN_URLS set but no TURN_SECRET/TURN_CREDENTIAL for REST credentials; \
+             advertising bare TURN URLs (no client credentials)"
+        );
     }
     servers.push(entry);
     servers
@@ -459,7 +455,7 @@ pub fn evict_state(state: &AppState) {
         .collect();
     let stale_ids: Vec<String> = stale.iter().map(|(id, _)| id.clone()).collect();
 
-    // Drop every stale session from all four maps under one transactional write
+    // Drop every stale session from all maps under one transactional write
     // lock, then finalize the durable store outside any in-memory lock.
     {
         let mut e = state.ephemeral.write();
@@ -468,6 +464,7 @@ pub fn evict_state(state: &AppState) {
             e.session_tokens.remove(id);
             e.session_transports.remove(id);
             e.session_activity.remove(id);
+            e.session_e2ee_secrets.remove(id);
         }
     }
     for id in &stale_ids {

@@ -12,15 +12,16 @@ These plans live under `advisor-plans/` (not `plans/`) because `plans/` already 
 | 002  | Verify QUIC TLS handshake signatures like RDP/VNC | P0 | M | — | **DONE** |
 | 003  | Fail closed on password hashing; constant-time verify | P0 | S | — | **DONE** |
 | 004  | Stop cloning full RGBA frames for screenshots | P1 | M | — | **DONE** (2 Hz throttle) |
-| 005  | Align `make test` and cargo-deny with CI claims | P1 | S | — | **DONE** (make test aligned; deny stays advisory — local deny still fails advisories/licenses) |
-| 006  | Platform-backed SecretCipher key material (design + first slice) | P1 | L | — | **DONE** (desktop random key file + legacy PBKDF2 fallback; iOS still PBKDF2 — documented) |
+| 005  | Align `make test` and cargo-deny with CI claims | P1 | S | — | **DONE** (make test aligned; cargo-deny blocking in CI with justified ignores) |
+| 006  | Platform-backed SecretCipher key material (design + first slice) | P1 | L | — | **DONE** (desktop random key file; iOS Keychain primary + PBKDF2 migration fallback) |
 
-## Notes from implementation (2026-07-16)
+## Notes from implementation (2026-07-16 / refreshed 2026-07-18)
 
 - Relay unauth create/get session and hosts/register clobber fixed; clients migrated to `/v1/devices/*`.
 - New relay unit tests: `unauthenticated_*`, password plain$ rejection.
-- cargo-deny left `continue-on-error` because current tree fails advisories + licenses; CONTRIBUTING updated honestly.
-- Follow-up: iOS Keychain key for SecretCipher; triage cargo-deny failures to make it blocking.
+- cargo-deny is **blocking** in CI (`supply-chain` job) with justified `deny.toml` ignores.
+- iOS SecretCipher uses **Keychain** as the primary key; PBKDF2 remains migration-only.
+- Web experimental P-256 ECDHE removed (dead path); production FS is native X25519 (gateway or WebRTC control).
 
 ## Findings considered and rejected
 

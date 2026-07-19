@@ -38,7 +38,6 @@ import { RemoteAudioPlayer } from "./audio.js";
 import { decryptVideoPayload } from "./crypto.js";
 import {
   applyGatewayE2eeEvent,
-  attemptExperimentalBrowserEcdhe,
   preparePasswordE2ee,
 } from "./gateway-e2ee.js";
 import { createSessionAudio } from "./session-audio.js";
@@ -413,12 +412,6 @@ async function prepareE2ee(password) {
   await preparePasswordE2ee(password, state);
 }
 
-async function attemptGatewayEcdhe(socket) {
-  await attemptExperimentalBrowserEcdhe(socket, state, {
-    getPassword: () => els.relayPassword?.value ?? state.lastRelayPassword ?? "",
-    setStatus,
-  });
-}
 
 async function decodePacket(packet) {
   if (!packet.encrypted) {
@@ -607,8 +600,8 @@ async function connectRelay(deviceId, password) {
 
 // Zero-install wormhole: a host shares `<relay>#code=XXXXXX`, and opening that
 // URL auto-connects via the relay's one-time support-code flow — no device ID
-// or password required. The code authorises the session directly, so unlike the
-// regular relay flow there is no password to derive an E2EE key from.
+// or long-lived password required. The relay mints a **per-session e2eeSecret**
+// so the helper can decrypt video without learning the device password.
 async function connectWormhole(code) {
   if (!(await ensureCodecs())) return;
 
@@ -620,6 +613,19 @@ async function connectWormhole(code) {
 
   try {
     const session = await connectSupportCode(relayBaseUrl(), code);
+    // Session-scoped secret from the relay (not the device password).
+    if (session?.e2eeSecret) {
+      state.lastRelayPassword = session.e2eeSecret;
+      try {
+        await prepareE2ee(session.e2eeSecret);
+      } catch (error) {
+        console.warn("wormhole e2ee prepare failed", error);
+      }
+    } else {
+      setStatus("Relay did not provide session E2EE secret", "error");
+      showOverlay("This relay is too old for encrypted wormhole sessions", true);
+      return;
+    }
     await connectRelaySession(session);
   } catch (error) {
     console.warn("wormhole connect failed", error);
@@ -730,30 +736,12 @@ async function connect(wsUrl, hostLabel) {
   socket.addEventListener("open", () => {
     localStorage.setItem("lumina.wsUrl", wsUrl);
     els.wsUrl.value = wsUrl;
-    // Attempt a forward-secret ECDHE handshake as the very first message. If
-    // the host cannot answer within 3 s, performEcdheHandshake returns null
-    // and the password-derived fallback (gateway_ready handler) takes over.
-    attemptGatewayEcdhe(socket);
+    // Password E2EE (or gateway-native-fs) is established from gateway_ready /
+    // connected events — no experimental P-256 hello on the wire.
   });
 
   socket.addEventListener("message", async (event) => {
     if (typeof event.data === "string") {
-      // A pending ECDHE handshake claims its ServerHello before normal
-      // dispatch; everything else flows through handleJsonMessage as usual.
-      if (state.handshakeResolve) {
-        let parsed;
-        try {
-          parsed = JSON.parse(event.data);
-        } catch {
-          parsed = null;
-        }
-        if (parsed?.type === "server_hello") {
-          const resolve = state.handshakeResolve;
-          state.handshakeResolve = null;
-          resolve(event.data);
-          return;
-        }
-      }
       try {
         handleJsonMessage(JSON.parse(event.data));
       } catch (error) {

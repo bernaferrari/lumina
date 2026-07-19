@@ -57,6 +57,10 @@ pub struct RelayEphemeralState {
     pub rate_hits: HashMap<String, Vec<Instant>>,
     /// session_id -> agreed transport (MOQ, WEBRTC, QUIC) — ephemeral.
     pub session_transports: HashMap<String, String>,
+    /// session_id -> base64url/random E2EE credential for wormhole/support
+    /// sessions (viewer and host both need the same secret; device password
+    /// is never sent to the helper).
+    pub session_e2ee_secrets: HashMap<String, String>,
     /// device_id -> FIFO queue of viewers waiting for the active session to end.
     pub viewer_queues: HashMap<String, Vec<QueuedViewer>>,
     /// viewer_id -> session credentials minted on promotion; consumed on pickup.

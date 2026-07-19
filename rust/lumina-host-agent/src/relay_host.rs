@@ -27,6 +27,10 @@ struct PendingSession {
     ice_servers: Vec<Value>,
     #[serde(default)]
     agreed_transport: String,
+    /// Optional per-session E2EE secret (wormhole/support). When set, overrides
+    /// the host's long-lived device password for this viewer only.
+    #[serde(default)]
+    e2ee_secret: Option<String>,
 }
 
 /// `GET /v1/devices/pending?all=true` envelope: `{"sessions": [...]}`.
@@ -182,12 +186,21 @@ async fn run_viewer_session(
     info!("relay WebRTC host connected for session {session_id}");
     let connection = Arc::new(connection);
 
+    // Prefer per-session wormhole secret when the relay minted one; otherwise
+    // the long-lived device password (normal 9-digit connect).
+    let session_credential: Vec<u8> = pending
+        .e2ee_secret
+        .as_deref()
+        .map(|s| s.as_bytes().to_vec())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| e2ee_credential.clone());
+
     // Prefer native X25519 FS over the control data channel (browser WAN E2EE).
     // Timeout / no ClientHello → password-derived video key (no FS).
     // Auth failure → drop the viewer.
     let video_key = match lumina_transport::server_handshake_webrtc(
         connection.as_ref(),
-        &e2ee_credential,
+        &session_credential,
     )
     .await
     {
@@ -197,7 +210,7 @@ async fn run_viewer_session(
         }
         Ok(None) => {
             info!("relay session {session_id}: password-derived video E2EE (no FS handshake)");
-            lumina_crypto::password_video_key(&e2ee_credential)
+            lumina_crypto::password_video_key(&session_credential)
         }
         Err(error) => {
             warn!("relay session {session_id}: E2EE handshake rejected viewer: {error}");

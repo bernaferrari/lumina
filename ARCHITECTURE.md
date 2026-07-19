@@ -76,7 +76,7 @@ flowchart TD
 | `lumina-capture` | Cross-platform screen capture (SCK/DXGI/scrap/MediaProjection) |
 | `lumina-encode` | Video/audio encoding: AV1 (rav1e/SVT/VideoToolbox/MediaCodec), VP8/9, Opus |
 | `lumina-decode` | AV1/VP8/VP9 decode: dav1d (sw), VideoToolbox (hw) |
-| `lumina-transport` | QUIC (quinn), WebRTC (str0m/wrtc), latest-frame-wins queues, metrics |
+| `lumina-transport` | QUIC (quinn), WebRTC (webrtc-rs default; optional str0m), latest-frame-wins queues, metrics |
 | `lumina-moq` | Media-over-QUIC subscriber/publisher transport |
 | `lumina-discovery` | Cross-platform mDNS/Bonjour (`_lumina._tcp`) host discovery |
 | `lumina-vnc` | RFB 3.8 VNC viewer client (TCP + clipboard) |
@@ -145,7 +145,7 @@ Capture ──► Encode ──► Transport ──► Decode ──► Render
 |-------|----------------|
 | **Capture** | ScreenCaptureKit (macOS) · DXGI (Windows) · scrap/X11 BGRA (Linux) · MediaProjection (Android). Frame-diff skip on static UIs; 1080p downscale cap. |
 | **Encode** | VideoToolbox AV1 (macOS) · MediaCodec AV1 (Android) · rav1e / SVT-AV1 (software) · Media Foundation H264 (Windows) · VP8/VP9 (`vpx`) · Opus audio. Defaults: 12 Mbps, 60 fps. |
-| **Transport** | QUIC (quinn) with latest-frame-wins queues on `:4433`; per-stream AEAD. Relay path: WebRTC (str0m/wrtc). Optional MoQ via relay (`:4443`). Web: WebSocket ↔ QUIC gateway. |
+| **Transport** | QUIC (quinn) with latest-frame-wins queues on `:4433`; per-stream AEAD. Relay path: WebRTC (**webrtc-rs** default; optional str0m). Optional MoQ via relay (`:4443`). Web: WebSocket ↔ QUIC gateway. |
 | **Decode** | dav1d (desktop, software) · VideoToolbox (macOS hw) · MediaCodec (Android) · WebCodecs AV1 (browser) · vpx. |
 | **Render** | Compose RGBA canvas (Kotlin) · WebCodecs canvas (web). `AdaptiveQualityController` drives bitrate/fps from `RustStreamMetrics` (latency, fps, bitrateKbps, packetLoss, jitterMs). |
 

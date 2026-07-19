@@ -37,7 +37,12 @@ object DesktopHostLauncher : KoinComponent {
             // Host power actions stay off by default; operators opt in via CLI /
             // HostAgentLauncher.Config.allowPowerActions when packaging.
         )
-        val process = HostAgentLauncher.start(config).start()
+        val process = try {
+            HostAgentLauncher.start(config).start()
+        } catch (error: Exception) {
+            _isRunning.value = false
+            throw error
+        }
         hostProcess = process
         _isRunning.value = true
         CoroutineScope(Dispatchers.IO).launch {
@@ -50,9 +55,13 @@ object DesktopHostLauncher : KoinComponent {
                     println("[lumina-host] $line")
                 }
             }
+            val code = process.waitFor()
             if (hostProcess === process) {
                 hostProcess = null
                 _isRunning.value = false
+            }
+            if (code != 0 && verbose) {
+                println("[lumina-host] exited with code $code")
             }
         }
     }

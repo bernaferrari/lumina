@@ -78,8 +78,15 @@ object HostAgentLauncher {
         candidates += File("bin/$plain")
         candidates += File(name)
         candidates += File(plain)
+        // Also check rust release output during development.
+        candidates += File("rust/target/release/$plain")
+        candidates += File("../rust/target/release/$plain")
         return candidates.firstOrNull { it.isFile && it.canExecute() }
-            ?: candidates.first()
+            ?: throw IllegalStateException(
+                "lumina-host-agent binary not found (looked for $name / $plain under " +
+                    "compose resources, bin/, and rust/target/release). " +
+                    "Run ./scripts/build-rust.sh release or package-desktop.sh first.",
+            )
     }
 
     fun buildCommand(config: Config): List<String> = buildList {
