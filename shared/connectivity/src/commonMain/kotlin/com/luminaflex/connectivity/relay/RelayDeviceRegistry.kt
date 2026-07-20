@@ -1,8 +1,6 @@
 package com.luminaflex.connectivity.relay
 
-import io.ktor.client.HttpClient
 import io.ktor.client.call.body
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
@@ -10,11 +8,9 @@ import io.ktor.client.request.setBody
 import io.ktor.client.request.url
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
-import io.ktor.serialization.kotlinx.json.json
 import com.luminaflex.domain.model.IceServerConfig
 import com.luminaflex.domain.repository.ConfigRepository
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import org.koin.core.annotation.Singleton
 
 interface RelayDeviceRegistry {
@@ -143,11 +139,7 @@ private data class RelayHeartbeatResponse(
 class KtorRelayDeviceRegistry(
     private val configRepository: ConfigRepository,
 ) : RelayDeviceRegistry {
-    private val client = HttpClient {
-        install(ContentNegotiation) {
-            json(Json { ignoreUnknownKeys = true })
-        }
-    }
+    private val client = relayHttpClient()
 
     override suspend fun registerDevice(
         relayUrl: String,

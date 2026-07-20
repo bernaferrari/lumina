@@ -509,6 +509,16 @@ async fn stream_to_client(
             secret.key(LABEL_VIDEO_S2C)
         }
         Ok(None) => {
+            if e2ee_credential.is_empty() {
+                warn!(
+                    "viewer did not complete ECDHE and host has no --device-password; \
+                     refusing empty password_video_key (publicly derivable)"
+                );
+                audit::record_auth_attempt(&session_id, false);
+                return Err(lumina_core::error::LuminaError::Auth(
+                    "device password required when ECDHE is unavailable".into(),
+                ));
+            }
             tracing::info!("browser/gateway viewer: password-derived video E2EE");
             audit::record_auth_attempt(&session_id, true);
             password_video_key(&e2ee_credential)

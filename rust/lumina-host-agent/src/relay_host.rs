@@ -202,7 +202,7 @@ async fn run_viewer_session(
 
     // Prefer native X25519 FS over the control data channel (browser WAN E2EE).
     // Timeout / no ClientHello → password-derived video key (no FS).
-    // Auth failure → drop the viewer.
+    // Auth failure or empty credential → drop the viewer.
     let video_key = match lumina_transport::server_handshake_webrtc(
         connection.as_ref(),
         &session_credential,
@@ -214,6 +214,12 @@ async fn run_viewer_session(
             secret.key(lumina_crypto::LABEL_VIDEO_S2C)
         }
         Ok(None) => {
+            if session_credential.is_empty() {
+                warn!(
+                    "relay session {session_id}: no ECDHE and empty E2EE credential; refusing"
+                );
+                return;
+            }
             info!("relay session {session_id}: password-derived video E2EE (no FS handshake)");
             lumina_crypto::password_video_key(&session_credential)
         }
