@@ -42,6 +42,19 @@ derivable. The web gateway only advertises `"e2ee": true` when
 Operators must set a device password for confidential sessions.
 
 
+
+## Support codes (wormhole) and 2FA
+
+One-time support codes (`POST /v1/devices/support-code` / `support-connect`) are
+**owner-token gated at mint** and **single-use**. They intentionally do **not**
+require a second TOTP factor on redeem: the code itself is the short-lived second
+factor (and expires). Device-password connect (`/v1/devices/connect`) still
+enforces TOTP when enabled.
+
+Wormhole sessions receive a relay-minted `e2eeSecret` so helpers never learn the
+device password. Hosts without a device password refuse empty `password_video_key`
+when ECDHE is unavailable.
+
 ## Credential storage
 
 - `CredentialVault` persists per-host VNC/RDP/relay passwords in a SQLDelight
