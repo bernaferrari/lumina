@@ -2,8 +2,7 @@ package com.luminaflex.domain.security
 
 /**
  * Marker prepended to every value sealed by [SecretCipher]. The colon is outside
- * the Base64 alphabet, so a sealed blob can never be confused with a legacy
- * Base64-encoded credential (which never contains a colon).
+ * the Base64 alphabet, so malformed or unsealed values are rejected immediately.
  */
 internal const val SECRET_CIPHER_PREFIX = "lfc1:"
 
@@ -14,21 +13,19 @@ internal const val SECRET_CIPHER_PREFIX = "lfc1:"
  * running on this device, with access to the platform-backed key, can unseal them.
  *
  * Platform actuals back the key with a platform secret store; the on-disk value is
- * always ciphertext carrying [SECRET_CIPHER_PREFIX], which lets callers detect and
- * one-shot migrate legacy Base64 rows/config fields on first read.
+ * always ciphertext carrying [SECRET_CIPHER_PREFIX].
  *
  * Sealed values are per-device and never synced across platforms, so each actual
- * is free to use its preferred AEAD construction (AES-GCM on JVM, AES-CBC+HMAC on
- * iOS); the [SECRET_CIPHER_PREFIX] contract is the only thing shared.
+ * uses authenticated encryption; the [SECRET_CIPHER_PREFIX] contract is the only
+ * thing shared.
  */
 internal expect object SecretCipher {
     /** Seals [plaintext], producing a [SECRET_CIPHER_PREFIX]-prefixed ciphertext. */
     fun encrypt(plaintext: String): String
 
     /**
-     * Unseals a value previously produced by [encrypt]. Returns `null` for legacy
-     * (un-prefixed) values, tampered ciphertext, or any other failure so callers can
-     * fall back to a migration / plaintext path without throwing.
+     * Unseals a value previously produced by [encrypt]. Returns `null` for
+     * unprefixed values, tampered ciphertext, or any other failure.
      */
     fun decrypt(ciphertext: String): String?
 

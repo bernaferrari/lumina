@@ -12,8 +12,12 @@ private object ConfigSecretFields {
     fun seal(value: String?): String? =
         value?.takeIf { it.isNotBlank() && !SecretCipher.isSealed(it) }?.let { SecretCipher.encrypt(it) } ?: value
 
-    /** Unseal a sealed field; legacy plaintext fields are returned unchanged. */
-    fun unseal(value: String?): String? = value?.let { SecretCipher.decrypt(it) ?: it }
+    /** Unseal a current ciphertext; reject nonblank unsealed values. */
+    fun unseal(value: String?): String? = when {
+        value == null || value.isBlank() -> value
+        !SecretCipher.isSealed(value) -> null
+        else -> SecretCipher.decrypt(value)
+    }
 }
 
 /**
@@ -39,9 +43,8 @@ internal fun LuminaConfig.sealedForStorage(): LuminaConfig = copy(
 )
 
 /**
- * Returns a copy with every credential field unsealed for in-memory use. Sealed
- * fields are decrypted; legacy plaintext fields (pre-sealing) pass through unchanged,
- * which is the one-shot config migration — they get sealed on the next write.
+ * Returns a copy with every credential field unsealed for in-memory use. Invalid,
+ * tampered, or unsealed credential fields are discarded and must be entered again.
  */
 internal fun LuminaConfig.unsealedForRuntime(): LuminaConfig = copy(
     connectivity =

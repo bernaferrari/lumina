@@ -19,10 +19,18 @@ subprojects {
             exclude("**/generated/**")
             exclude("**/build/generated/**")
             exclude("build/generated/**")
+            exclude("**/lumina_ffi.kt")
             exclude { treeElement ->
                 val path = treeElement.file.invariantSeparatorsPath
                 "/generated/" in path || "/build/" in path
             }
+        }
+    }
+    tasks.withType<org.jlleitschuh.gradle.ktlint.tasks.BaseKtLintCheckTask>().configureEach {
+        exclude("**/lumina_ffi.kt")
+        exclude { treeElement ->
+            val path = treeElement.file.invariantSeparatorsPath
+            "/generated/" in path || "/build/" in path
         }
     }
 }

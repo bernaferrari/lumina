@@ -59,29 +59,24 @@ class CredentialVaultTest {
     }
 
     @Test
-    fun migratesLegacyBase64RowOnFirstRead() = runBlocking {
+    fun rejectsUnsealedBase64Row() = runBlocking {
         val db = newDatabase()
-        // Seed a row in the pre-sealing shape: plain Base64 of the UTF-8 password.
-        val legacyPassword = "legacy-vnc-creds"
-        val legacyBlob = Base64.encode(legacyPassword.encodeToByteArray())
+        val unsealedBlob = Base64.encode("unsealed-vnc-creds".encodeToByteArray())
         db.credentialsQueries.upsert(
-            host_id = "legacy-host",
-            display_name = "Legacy",
+            host_id = "unsealed-host",
+            display_name = "Unsealed",
             protocol = "VNC",
-            password_encrypted = legacyBlob,
-            vnc_password = legacyBlob,
+            password_encrypted = unsealedBlob,
+            vnc_password = unsealedBlob,
             updated_at = "2024-01-01T00:00:00Z",
         )
 
         val vault = CredentialVault(db)
-        // Reading must transparently return the plaintext…
-        assertEquals(legacyPassword, vault.password("legacy-host"))
-        // …and re-seal it in place (one-shot migration): the row is now sealed, not Base64.
-        val after = db.credentialsQueries.selectByHostId("legacy-host").executeAsOne()
-        assertTrue(SecretCipher.isSealed(after.password_encrypted!!))
-        assertTrue(SecretCipher.isSealed(after.vnc_password!!))
-        assertNotEquals(legacyBlob, after.password_encrypted)
-        assertEquals(legacyPassword, SecretCipher.decrypt(after.password_encrypted))
+        assertNull(vault.password("unsealed-host"))
+        assertNull(vault.vncPassword("unsealed-host"))
+        val after = db.credentialsQueries.selectByHostId("unsealed-host").executeAsOne()
+        assertEquals(unsealedBlob, after.password_encrypted)
+        assertEquals(unsealedBlob, after.vnc_password)
     }
 
     @Test
