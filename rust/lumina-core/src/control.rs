@@ -119,9 +119,10 @@ impl ClipboardPayload {
         Some(Self {
             text: String::new(),
             mime_type: Some(mime_type.into()),
-            image_base64: Some(
-                base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes),
-            ),
+            image_base64: Some(base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                bytes,
+            )),
         })
     }
 
@@ -358,10 +359,9 @@ impl ControlMessage {
     }
 
     pub fn list_dir(path: impl Into<String>) -> Self {
-        let payload = serde_json::to_vec(&crate::file_browser::ListDirPayload {
-            path: path.into(),
-        })
-        .unwrap_or_default();
+        let payload =
+            serde_json::to_vec(&crate::file_browser::ListDirPayload { path: path.into() })
+                .unwrap_or_default();
         Self {
             kind: MSG_LIST_DIR,
             payload,
@@ -460,8 +460,7 @@ impl ControlMessage {
     }
 
     pub fn set_scroll_dir(reversed: bool) -> Self {
-        let payload =
-            serde_json::to_vec(&ScrollDirectionPayload { reversed }).unwrap_or_default();
+        let payload = serde_json::to_vec(&ScrollDirectionPayload { reversed }).unwrap_or_default();
         Self {
             kind: MSG_SET_SCROLL_DIR,
             payload,
@@ -470,8 +469,10 @@ impl ControlMessage {
     /// Build a remote power-action request. `action` is `"reboot"`, `"shutdown"`,
     /// `"lock"`, or `"logoff"`.
     pub fn power_action(action: &str) -> Self {
-        let payload = serde_json::to_vec(&PowerActionPayload { action: action.to_owned() })
-            .unwrap_or_default();
+        let payload = serde_json::to_vec(&PowerActionPayload {
+            action: action.to_owned(),
+        })
+        .unwrap_or_default();
         Self {
             kind: MSG_POWER_ACTION,
             payload,
@@ -546,7 +547,9 @@ impl ControlMessage {
         }
         let kind = bytes[4];
         let payload_len = usize::try_from(u32::from_le_bytes(
-            bytes[5..9].try_into().map_err(|_| LuminaError::Transport("control length".into()))?,
+            bytes[5..9]
+                .try_into()
+                .map_err(|_| LuminaError::Transport("control length".into()))?,
         ))
         .map_err(|_| LuminaError::Transport("control payload overflow".into()))?;
         if bytes.len() < 9 + payload_len {
@@ -653,7 +656,9 @@ impl ControlMessage {
             .map_err(|error| LuminaError::Transport(error.to_string()))
     }
 
-    pub fn parse_file_download_request(&self) -> Result<crate::file_browser::FileDownloadRequestPayload> {
+    pub fn parse_file_download_request(
+        &self,
+    ) -> Result<crate::file_browser::FileDownloadRequestPayload> {
         serde_json::from_slice(&self.payload)
             .map_err(|error| LuminaError::Transport(error.to_string()))
     }
@@ -936,9 +941,18 @@ mod tests {
             let parsed = decoded.parse_session_transfer().expect("transfer");
             assert_eq!(parsed, payload);
         }
-        assert_eq!(ControlMessage::session_transfer(&payload).kind, MSG_SESSION_TRANSFER);
-        assert_eq!(ControlMessage::transfer_accept(&payload).kind, MSG_TRANSFER_ACCEPT);
-        assert_eq!(ControlMessage::transfer_decline(&payload).kind, MSG_TRANSFER_DECLINE);
+        assert_eq!(
+            ControlMessage::session_transfer(&payload).kind,
+            MSG_SESSION_TRANSFER
+        );
+        assert_eq!(
+            ControlMessage::transfer_accept(&payload).kind,
+            MSG_TRANSFER_ACCEPT
+        );
+        assert_eq!(
+            ControlMessage::transfer_decline(&payload).kind,
+            MSG_TRANSFER_DECLINE
+        );
 
         // An omitted message round-trips as None.
         let no_msg = SessionTransferPayload {
@@ -947,8 +961,12 @@ mod tests {
             to_device: "b".into(),
             message: None,
         };
-        let decoded = ControlMessage::decode(&ControlMessage::session_transfer(&no_msg).encode()).expect("decode");
-        assert_eq!(decoded.parse_session_transfer().expect("transfer").message, None);
+        let decoded = ControlMessage::decode(&ControlMessage::session_transfer(&no_msg).encode())
+            .expect("decode");
+        assert_eq!(
+            decoded.parse_session_transfer().expect("transfer").message,
+            None
+        );
     }
 
     #[test]

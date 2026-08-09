@@ -8,16 +8,16 @@ use crate::auth::encrypt_challenge;
 use crate::auth_ard::{authenticate_ard, SECURITY_ARD};
 use crate::encodings::{
     decode_hextile, decode_rre, decode_tight_basic, decode_zrle, Framebuffer, CLIENT_ENCODINGS,
-    ENCODING_COPY_RECT, ENCODING_HEXTILE, ENCODING_RAW, ENCODING_RRE, ENCODING_TIGHT, ENCODING_ZRLE,
-    PSEUDO_CURSOR, PSEUDO_DESKTOP_SIZE, PSEUDO_EXTENDED_DESKTOP_SIZE,
+    ENCODING_COPY_RECT, ENCODING_HEXTILE, ENCODING_RAW, ENCODING_RRE, ENCODING_TIGHT,
+    ENCODING_ZRLE, PSEUDO_CURSOR, PSEUDO_DESKTOP_SIZE, PSEUDO_EXTENDED_DESKTOP_SIZE,
 };
 use crate::extended_clipboard::{
     self, encode_image_provide, encode_text_provide, ExtendedClipboardData,
 };
 use crate::protocol::{
-    decode_cut_text, encode_client_cut_text, parse_server_init, parse_vnc_endpoint,
-    write_u16_be, write_u32_be, PixelFormat, RFB_VERSION, SECURITY_NONE, SECURITY_VNC_AUTH,
-    ServerInfo, VncAuthMode, VncConnectOptions, VncEndpoint,
+    decode_cut_text, encode_client_cut_text, parse_server_init, parse_vnc_endpoint, write_u16_be,
+    write_u32_be, PixelFormat, ServerInfo, VncAuthMode, VncConnectOptions, VncEndpoint,
+    RFB_VERSION, SECURITY_NONE, SECURITY_VNC_AUTH,
 };
 use crate::tls_stream::TlsVncStream;
 use crate::vencrypt::{negotiate_vencrypt, SECURITY_VENCRYPT};
@@ -138,10 +138,7 @@ impl VncClient {
             cursor: None,
             extended_clipboard_enabled: false,
         };
-        let password = options
-            .password
-            .as_deref()
-            .or(endpoint.password.as_deref());
+        let password = options.password.as_deref().or(endpoint.password.as_deref());
         client.handshake(
             password,
             options.username.as_deref(),
@@ -209,7 +206,10 @@ impl VncClient {
         let mut msg = [0u8; 6];
         msg[0] = 5;
         msg[1] = button_mask;
-        write_u16_be(&mut msg[2..4], x.saturating_add(self.viewport_x).min(self.server.width));
+        write_u16_be(
+            &mut msg[2..4],
+            x.saturating_add(self.viewport_x).min(self.server.width),
+        );
         write_u16_be(
             &mut msg[4..6],
             y.saturating_add(self.viewport_y).min(self.server.height),
@@ -343,7 +343,9 @@ impl VncClient {
         self.read_fully(&mut server_version)?;
         let version = String::from_utf8_lossy(&server_version);
         if !version.starts_with("RFB ") {
-            return Err(LuminaError::Other(format!("invalid RFB version: {version}")));
+            return Err(LuminaError::Other(format!(
+                "invalid RFB version: {version}"
+            )));
         }
         self.stream
             .write_all(RFB_VERSION.as_bytes())
@@ -362,7 +364,9 @@ impl VncClient {
         self.read_fully(&mut count_buf)?;
         let count = count_buf[0] as usize;
         if count == 0 {
-            return Err(LuminaError::Other("server rejected all security types".into()));
+            return Err(LuminaError::Other(
+                "server rejected all security types".into(),
+            ));
         }
         let mut types = vec![0u8; count];
         self.read_fully(&mut types)?;
@@ -398,7 +402,9 @@ impl VncClient {
                 )?;
                 Ok(false)
             }
-            other => Err(LuminaError::Other(format!("unsupported security type {other}"))),
+            other => Err(LuminaError::Other(format!(
+                "unsupported security type {other}"
+            ))),
         }
     }
 
@@ -409,13 +415,9 @@ impl VncClient {
             VncTransport::Tcp(placeholder_tcp_stream()?),
         );
         self.stream = match transport {
-            VncTransport::Tcp(stream) => {
-                VncTransport::Tls(TlsVncStream::connect(&host, stream)?)
-            }
+            VncTransport::Tcp(stream) => VncTransport::Tls(TlsVncStream::connect(&host, stream)?),
             #[cfg(feature = "ssh-tunnel")]
-            VncTransport::Ssh(tunnel) => {
-                VncTransport::Tls(TlsVncStream::connect(&host, tunnel)?)
-            }
+            VncTransport::Ssh(tunnel) => VncTransport::Tls(TlsVncStream::connect(&host, tunnel)?),
             VncTransport::Tls(tls) => {
                 self.stream = VncTransport::Tls(tls);
                 return Ok(());
@@ -472,7 +474,10 @@ impl VncClient {
             .map_err(|error| LuminaError::Transport(error.to_string()))
     }
 
-    fn handle_framebuffer_update(&mut self, on_frame: &mut dyn FnMut(&[u8], u16, u16)) -> Result<()> {
+    fn handle_framebuffer_update(
+        &mut self,
+        on_frame: &mut dyn FnMut(&[u8], u16, u16),
+    ) -> Result<()> {
         let mut header = [0u8; 3];
         self.read_fully(&mut header)?;
         let rect_count = crate::protocol::read_u16_be(&header, 1);
@@ -485,11 +490,7 @@ impl VncClient {
             let h = crate::protocol::read_u16_be(&rect, 6);
             let encoding = crate::protocol::read_u32_be(&rect, 8) as i32;
             self.decode_rectangle(x, y, w, h, encoding)?;
-            on_frame(
-                &self.framebuffer.data,
-                self.viewport_w,
-                self.viewport_h,
-            );
+            on_frame(&self.framebuffer.data, self.viewport_w, self.viewport_h);
         }
         Ok(())
     }
@@ -821,7 +822,10 @@ fn open_transport(
                 username: ssh.username.clone(),
                 password: ssh.password.clone(),
                 private_key_path: ssh.private_key_path.clone(),
-                remote_host: ssh.remote_host.clone().unwrap_or_else(|| endpoint.host.clone()),
+                remote_host: ssh
+                    .remote_host
+                    .clone()
+                    .unwrap_or_else(|| endpoint.host.clone()),
                 remote_port: ssh.remote_port.unwrap_or(endpoint.port),
             };
             let tunnel = SshTunnel::connect(&config)?;
@@ -900,7 +904,10 @@ fn read_pixel(data: &[u8], offset: usize, format: &PixelFormat) -> [u8; 3] {
         8 => data[offset] as u32,
         _ => 0,
     };
-    let r = scale_channel((value >> format.red_shift) & format.red_max as u32, format.red_max);
+    let r = scale_channel(
+        (value >> format.red_shift) & format.red_max as u32,
+        format.red_max,
+    );
     let g = scale_channel(
         (value >> format.green_shift) & format.green_max as u32,
         format.green_max,

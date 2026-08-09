@@ -4,11 +4,7 @@ import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.domain.model.VncAuthMode
 
-fun connectionProfileForHost(
-    hostId: String,
-    displayName: String = hostId,
-    saved: ConnectionProfile? = null,
-): ConnectionProfile {
+fun connectionProfileForHost(hostId: String, displayName: String = hostId, saved: ConnectionProfile? = null): ConnectionProfile {
     if (saved != null && saved.hostId == hostId) {
         return saved.copy(name = displayName.ifBlank { saved.name })
     }
@@ -18,7 +14,8 @@ fun connectionProfileForHost(
         name = displayName,
         hostId = hostId,
         preferredTransport = if (vnc) TransportType.VNC else TransportType.QUIC,
-        vncPort = resolveVncPort(
+        vncPort =
+        resolveVncPort(
             ConnectionProfile(
                 id = "tmp",
                 name = displayName,

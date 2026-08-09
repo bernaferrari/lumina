@@ -48,7 +48,8 @@ pub fn upgrade_with_fingerprint(
         .with_no_client_auth();
     config.resumption = rustls::client::Resumption::disabled();
     let config = Arc::new(config);
-    let name = ServerName::try_from(server_name).map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    let name =
+        ServerName::try_from(server_name).map_err(|error| anyhow::anyhow!(error.to_string()))?;
     let client = ClientConnection::new(config, name)?;
     let mut tls_stream = StreamOwned::new(client, stream);
     tls_stream.flush()?;
@@ -125,9 +126,8 @@ impl TofuCertVerifier {
 
 /// Signature-verification algorithms from the `ring` crypto provider (enabled on
 /// rustls via the `ring` feature). Built once and reused for every handshake.
-static SIGNATURE_ALGS: LazyLock<WebPkiSupportedAlgorithms> = LazyLock::new(|| {
-    rustls::crypto::ring::default_provider().signature_verification_algorithms
-});
+static SIGNATURE_ALGS: LazyLock<WebPkiSupportedAlgorithms> =
+    LazyLock::new(|| rustls::crypto::ring::default_provider().signature_verification_algorithms);
 
 impl ServerCertVerifier for TofuCertVerifier {
     fn verify_server_cert(
@@ -214,6 +214,8 @@ mod tests {
         let b = cert_fingerprint_hex(b"abc");
         assert_eq!(a, b);
         assert_eq!(a.len(), 64);
-        assert!(a.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(a
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
     }
 }

@@ -3,11 +3,7 @@ package com.luminaflex.ui.platform
 sealed interface ClipboardContent {
     data class Text(val value: String) : ClipboardContent
 
-    data class Image(
-        val bytes: ByteArray,
-        val fileName: String,
-        val mimeType: String,
-    ) : ClipboardContent {
+    data class Image(val bytes: ByteArray, val fileName: String, val mimeType: String) : ClipboardContent {
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
             if (other !is Image) return false

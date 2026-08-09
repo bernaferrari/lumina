@@ -44,7 +44,11 @@ class CredentialVaultTest {
         val vault = CredentialVault(db)
         vault.saveVncPassword("host-3", "Box", "plaintext-pw")
 
-        val raw = db.credentialsQueries.selectByHostId("host-3").executeAsOne().password_encrypted!!
+        val raw =
+            db.credentialsQueries
+                .selectByHostId("host-3")
+                .executeAsOne()
+                .password_encrypted!!
         assertTrue(SecretCipher.isSealed(raw))
         // The on-disk value must not contain the plaintext…
         assertFalse(raw.contains("plaintext-pw"))

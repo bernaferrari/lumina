@@ -6,7 +6,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class VncRfbParsingTest {
-
     @Test
     fun parseVncEndpoint_stripsSchemeAndUsesDefaultPort() {
         val endpoint = parseVncEndpoint("vnc://192.168.0.10")

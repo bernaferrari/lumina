@@ -18,18 +18,14 @@ import org.koin.core.annotation.Named
  * so the VM only orchestrates Orbit intents/state.
  */
 @Factory
-class SessionMediaServices(
-    @Named("main") private val scope: CoroutineScope,
-) {
+class SessionMediaServices(@Named("main") private val scope: CoroutineScope) {
     private val remoteAudioPlayer = RemoteAudioPlayer()
     private val localAudioCapture = LocalAudioCapture()
     private val sessionRecorder = SessionRecorder()
 
-    @Volatile
     var audioPlaybackEnabled: Boolean = false
         private set
 
-    @Volatile
     var sessionRecordingActive: Boolean = false
         private set
 
@@ -92,18 +88,11 @@ class SessionMediaServices(
             exportedPath = stop?.exportedPath,
         )
 
-    suspend fun sendCurtain(engine: ProtocolEngine?, enabled: Boolean): Result<Unit>? =
-        engine?.sendCurtain(enabled)
+    suspend fun sendCurtain(engine: ProtocolEngine?, enabled: Boolean): Result<Unit>? = engine?.sendCurtain(enabled)
 
-    suspend fun sendPowerAction(engine: ProtocolEngine?, action: PowerAction): Result<Unit>? =
-        engine?.sendPowerAction(action)
+    suspend fun sendPowerAction(engine: ProtocolEngine?, action: PowerAction): Result<Unit>? = engine?.sendPowerAction(action)
 
-    suspend fun sendCollabCursor(
-        engine: ProtocolEngine?,
-        x: Float,
-        y: Float,
-        active: Boolean,
-    ) {
+    suspend fun sendCollabCursor(engine: ProtocolEngine?, x: Float, y: Float, active: Boolean) {
         engine?.sendCollaboratorCursor(
             participantId = "local",
             name = "You",

@@ -13,12 +13,13 @@ actual fun exportSessionRecording(recordingDir: String): String? {
     val first = frames.first()
     val output = File(recordingDir, "session.mp4")
     val muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-    val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, first.width, first.height).apply {
-        setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
-        setInteger(MediaFormat.KEY_BIT_RATE, 4_000_000)
-        setInteger(MediaFormat.KEY_FRAME_RATE, 30)
-        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-    }
+    val format =
+        MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, first.width, first.height).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+            setInteger(MediaFormat.KEY_BIT_RATE, 4_000_000)
+            setInteger(MediaFormat.KEY_FRAME_RATE, 30)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+        }
     val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
     codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
     codec.start()

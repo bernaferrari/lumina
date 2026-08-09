@@ -42,15 +42,8 @@ pub fn compute_gpu_motion_diff(
             while x < current.width {
                 let w = block_size.min(current.width - x);
                 let h = block_size.min(current.height - y);
-                let (rgb_changed, luma_changed) = block_motion_gpu(
-                    &prev_guard,
-                    &curr_guard,
-                    nv12,
-                    x,
-                    y,
-                    w,
-                    h,
-                );
+                let (rgb_changed, luma_changed) =
+                    block_motion_gpu(&prev_guard, &curr_guard, nv12, x, y, w, h);
                 if rgb_changed {
                     changed_pixels = changed_pixels.saturating_add(u64::from(w) * u64::from(h));
                 }

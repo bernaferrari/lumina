@@ -45,7 +45,8 @@ fun LuminaErrorCard(
         modifier = modifier,
     ) {
         LuminaExpressiveSurface(
-            modifier = Modifier.semantics {
+            modifier =
+            Modifier.semantics {
                 contentDescription = "$title. $message"
                 liveRegion = LiveRegionMode.Assertive
             },

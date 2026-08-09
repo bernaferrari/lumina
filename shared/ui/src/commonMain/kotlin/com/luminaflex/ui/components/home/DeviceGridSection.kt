@@ -4,8 +4,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,9 +18,9 @@ import com.luminaflex.domain.model.TransportPreference
 import com.luminaflex.domain.model.VncMachine
 import com.luminaflex.ui.components.LuminaHostPreviewCard
 import com.luminaflex.ui.preview.HostPreviewStore
+import com.luminaflex.ui.res.*
 import com.luminaflex.ui.viewmodel.connectivityPathLabel
 import com.luminaflex.ui.viewmodel.friendlyPlatformLabel
-import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -89,7 +89,10 @@ internal fun friendlyHostStatus(host: RemoteHost): String {
 internal fun formatLastSeenLabel(lastSeen: String?): String? {
     if (lastSeen.isNullOrBlank()) return null
     val instant = runCatching { kotlin.time.Instant.parse(lastSeen) }.getOrNull() ?: return null
-    val elapsedMs = kotlin.time.Clock.System.now().toEpochMilliseconds() - instant.toEpochMilliseconds()
+    val elapsedMs =
+        kotlin.time.Clock.System
+            .now()
+            .toEpochMilliseconds() - instant.toEpochMilliseconds()
     return when {
         elapsedMs < 60_000 -> "just now"
         elapsedMs < 3_600_000 -> "${elapsedMs / 60_000}m ago"
@@ -156,11 +159,12 @@ private fun VncMachinePreviewItem(
     onConnect: () -> Unit,
     onWake: (() -> Unit)? = null,
 ) {
-    val status = buildString {
-        append("VNC · ${machine.host}:${machine.port}")
-        if (machine.useTls) append(" · TLS")
-        if (machine.sshTunnel != null) append(" · SSH")
-    }
+    val status =
+        buildString {
+            append("VNC · ${machine.host}:${machine.port}")
+            if (machine.useTls) append(" · TLS")
+            if (machine.sshTunnel != null) append(" · SSH")
+        }
     LuminaHostPreviewCard(
         hostId = machine.hostEndpointId(),
         displayName = machine.name,
@@ -230,10 +234,11 @@ private fun RdpMachinePreviewItem(
     onConnect: () -> Unit,
     onWake: (() -> Unit)? = null,
 ) {
-    val status = buildString {
-        append("RDP · ${machine.host}:${machine.port}")
-        if (!machine.domain.isNullOrBlank()) append(" · ${machine.domain}")
-    }
+    val status =
+        buildString {
+            append("RDP · ${machine.host}:${machine.port}")
+            if (!machine.domain.isNullOrBlank()) append(" · ${machine.domain}")
+        }
     LuminaHostPreviewCard(
         hostId = machine.hostEndpointId(),
         displayName = machine.name,

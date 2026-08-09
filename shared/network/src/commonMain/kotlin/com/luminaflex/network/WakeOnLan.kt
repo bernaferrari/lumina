@@ -4,11 +4,7 @@ package com.luminaflex.network
  * Sends a Wake-on-LAN magic packet to wake a sleeping machine on the LAN.
  */
 object WakeOnLan {
-    suspend fun send(
-        macAddress: String,
-        broadcastAddress: String = "255.255.255.255",
-        port: Int = 9,
-    ): Result<Unit> = runCatching {
+    suspend fun send(macAddress: String, broadcastAddress: String = "255.255.255.255", port: Int = 9): Result<Unit> = runCatching {
         val packet = buildMagicPacket(macAddress)
         sendUdp(packet, broadcastAddress, port)
     }
@@ -24,10 +20,12 @@ object WakeOnLan {
     }
 
     internal fun parseMacAddress(macAddress: String): ByteArray {
-        val normalized = macAddress.trim()
-            .replace('-', ':')
-            .replace('.', ':')
-            .lowercase()
+        val normalized =
+            macAddress
+                .trim()
+                .replace('-', ':')
+                .replace('.', ':')
+                .lowercase()
         val parts = normalized.split(':').filter { it.isNotEmpty() }
         require(parts.size == 6) { "MAC address must contain 6 octets" }
         return ByteArray(6) { index ->

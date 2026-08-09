@@ -30,8 +30,7 @@ pub fn tune_for_motion(
 
     // Fewer tiles when static — tile parallelism has fixed overhead per frame.
     let tile_scale = 0.45 + 0.55 * motion;
-    let tile_count = ((threads as f64 * tile_scale).round() as usize)
-        .clamp(1, threads.min(16));
+    let tile_count = ((threads as f64 * tile_scale).round() as usize).clamp(1, threads.min(16));
 
     let speed_preset = if motion > 0.55 {
         base_speed.saturating_sub(1).max(8)

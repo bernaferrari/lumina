@@ -6,9 +6,9 @@ import com.luminaflex.plugins.PluginEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlin.time.Clock
 import org.koin.core.annotation.Named
 import org.koin.core.annotation.Singleton
+import kotlin.time.Clock
 
 @Singleton
 class InteractionLogger(
@@ -88,12 +88,7 @@ class InteractionLogger(
         )
     }
 
-    private fun record(
-        kind: InteractionKind,
-        surface: String,
-        action: String? = null,
-        attrs: Map<String, String> = emptyMap(),
-    ) {
+    private fun record(kind: InteractionKind, surface: String, action: String? = null, attrs: Map<String, String> = emptyMap()) {
         scope.launch {
             val config = configRepository.getConfig()
             if (!config.features.developerMode || !config.security.auditLogging) return@launch
@@ -112,5 +107,8 @@ class InteractionLogger(
         }
     }
 
-    private fun nowIso(): String = Clock.System.now().toString().replace(" ", "T")
+    private fun nowIso(): String = Clock.System
+        .now()
+        .toString()
+        .replace(" ", "T")
 }

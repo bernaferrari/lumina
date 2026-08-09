@@ -19,10 +19,7 @@ import androidx.compose.ui.composed
  * Mobile platforms have no AWT drag-and-drop surface; this modifier is desktop
  * only (desktopMain) and the host defaults to a no-op elsewhere.
  */
-fun Modifier.onFileDrop(
-    enabled: Boolean,
-    onFilesDropped: (List<String>) -> Unit,
-): Modifier = composed {
+fun Modifier.onFileDrop(enabled: Boolean, onFilesDropped: (List<String>) -> Unit): Modifier = composed {
     val windowHost = LocalSessionWindowHost.current
     // Keep the latest handler without re-running the effect (which would
     // reinstall the DropTarget) on every recomposition.

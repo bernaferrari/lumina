@@ -28,29 +28,28 @@ import androidx.compose.ui.unit.dp
 import com.luminaflex.ui.theme.LuminaExpressiveMotion
 
 @Composable
-fun SessionControlsHint(
-    hotCornersEnabled: Boolean,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val tip = if (hotCornersEnabled) {
-        "Tap ≡ for controls. Corners: menu · privacy screen · watch only · leave."
-    } else {
-        "Tap ≡ at the top for disconnect, privacy screen, files, and more."
-    }
+fun SessionControlsHint(hotCornersEnabled: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    val tip =
+        if (hotCornersEnabled) {
+            "Tap ≡ for controls. Corners: menu · privacy screen · watch only · leave."
+        } else {
+            "Tap ≡ at the top for disconnect, privacy screen, files, and more."
+        }
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
     val spatialSpec = LuminaExpressiveMotion.defaultSpatialSpec<Float>()
 
     AnimatedVisibility(
         visible = true,
-        enter = fadeIn(effectsSpec) +
+        enter =
+        fadeIn(effectsSpec) +
             scaleIn(initialScale = 0.96f, animationSpec = spatialSpec) +
             slideInVertically(initialOffsetY = { -it / 3 }),
         exit = fadeOut(effectsSpec),
         modifier = modifier,
     ) {
         Surface(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .semantics {
                     contentDescription = tip

@@ -81,7 +81,8 @@ internal fun SessionHeaderBar(
         shadowElevation = 4.dp,
     ) {
         Row(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -117,7 +118,14 @@ internal fun SessionHeaderBar(
             IconButton(onClick = onToggleToolbar) {
                 Icon(
                     imageVector = if (toolbarVisible) Icons.Rounded.Close else Icons.Rounded.Menu,
-                    contentDescription = if (toolbarVisible) stringResource(Res.string.session_hide_controls_cd) else stringResource(Res.string.session_show_controls_cd),
+                    contentDescription =
+                    if (toolbarVisible) {
+                        stringResource(
+                            Res.string.session_hide_controls_cd,
+                        )
+                    } else {
+                        stringResource(Res.string.session_show_controls_cd)
+                    },
                 )
             }
         }
@@ -125,14 +133,10 @@ internal fun SessionHeaderBar(
 }
 
 @Composable
-internal fun SessionErrorOverlay(
-    message: String,
-    onRetry: () -> Unit,
-    onLeave: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+internal fun SessionErrorOverlay(message: String, onRetry: () -> Unit, onLeave: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
-        modifier = modifier
+        modifier =
+        modifier
             .padding(24.dp)
             .fillMaxWidth(0.9f),
         shape = MaterialTheme.shapes.extraLarge,
@@ -199,7 +203,8 @@ internal fun SessionFloatingToolbar(
         LuminaSessionFloatingToolbar(
             onDisconnect = { viewModel.disconnect() },
             onToggleCurtain = { viewModel.toggleCurtainMode() },
-            curtainSupported = (!state.isVncSession && !state.isRdpSession) ||
+            curtainSupported =
+            (!state.isVncSession && !state.isRdpSession) ||
                 (state.isVncSession && state.vncSftpAvailable),
             onCycleDisplay = { viewModel.cycleDisplay() },
             onToggleViewport = { viewModel.toggleViewportPresetBar() },
@@ -207,8 +212,22 @@ internal fun SessionFloatingToolbar(
             onClipboard = { viewModel.sendFromClipboard() },
             onRemoteFinder = { viewModel.openRemoteFinder() },
             onFileTransfer = pickFile,
-            fileTransferLabel = if (prefersOnScreenKeyboard) stringResource(Res.string.session_send_photo) else stringResource(Res.string.session_send_file),
-            clipboardLabel = if (prefersOnScreenKeyboard) stringResource(Res.string.session_paste_photo) else stringResource(Res.string.session_paste_now),
+            fileTransferLabel =
+            if (prefersOnScreenKeyboard) {
+                stringResource(
+                    Res.string.session_send_photo,
+                )
+            } else {
+                stringResource(Res.string.session_send_file)
+            },
+            clipboardLabel =
+            if (prefersOnScreenKeyboard) {
+                stringResource(
+                    Res.string.session_paste_photo,
+                )
+            } else {
+                stringResource(Res.string.session_paste_now)
+            },
             onToggleCollab = { viewModel.toggleCollaboration() },
             audioSupported = state.audioSupported,
             onToggleAudio = { viewModel.toggleAudio() },
@@ -225,14 +244,16 @@ internal fun SessionFloatingToolbar(
             watchOnlyMode = state.watchOnlyMode,
             viewportBarVisible = state.viewportPresetBarVisible,
             keyboardVisible = state.keyboardSheetVisible,
-            onToggleKeyboard = if (prefersOnScreenKeyboard && !state.watchOnlyMode) {
+            onToggleKeyboard =
+            if (prefersOnScreenKeyboard && !state.watchOnlyMode) {
                 { viewModel.toggleKeyboardSheet() }
             } else {
                 null
             },
             touchBarSupported = state.macVncTarget && !state.watchOnlyMode,
             touchBarVisible = state.touchBarSheetVisible,
-            onToggleTouchBar = if (state.macVncTarget && !state.watchOnlyMode) {
+            onToggleTouchBar =
+            if (state.macVncTarget && !state.watchOnlyMode) {
                 { viewModel.toggleTouchBarSheet() }
             } else {
                 null
@@ -246,7 +267,9 @@ internal fun SessionFloatingToolbar(
             onToggleReverseScroll = { viewModel.toggleReverseScroll() },
             reverseScroll = state.reverseScroll,
             onTunnels = { viewModel.toggleTunnelSheet() },
-            powerActionsSupported = !state.isVncSession && !state.isRdpSession &&
+            powerActionsSupported =
+            !state.isVncSession &&
+                !state.isRdpSession &&
                 state.permissions.allowPowerActions,
             onPower = { powerMenuVisible = true },
             onTransferSession = { transferDialogVisible = true },
@@ -291,12 +314,7 @@ internal fun SessionFloatingToolbar(
  * + safe-drawing padding from the session screen.
  */
 @Composable
-internal fun SessionBottomBar(
-    state: SessionUiState,
-    viewModel: SessionViewModel,
-    pickFile: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+internal fun SessionBottomBar(state: SessionUiState, viewModel: SessionViewModel, pickFile: () -> Unit, modifier: Modifier = Modifier) {
     val qualityPreset by viewModel.qualityPreset.collectAsState()
     val adaptiveLevel by viewModel.adaptiveQualityLevel.collectAsState()
     val qualityBarVisible =
@@ -322,11 +340,12 @@ internal fun SessionBottomBar(
         )
 
         state.fileTransferProgress?.let { transfer ->
-            val fraction = if (transfer.totalBytes > 0) {
-                transfer.bytesTransferred.toFloat() / transfer.totalBytes.toFloat()
-            } else {
-                0f
-            }
+            val fraction =
+                if (transfer.totalBytes > 0) {
+                    transfer.bytesTransferred.toFloat() / transfer.totalBytes.toFloat()
+                } else {
+                    0f
+                }
             LuminaFileTransferProgress(
                 label = state.fileTransferStatus ?: stringResource(Res.string.session_sending_file),
                 progress = { fraction.coerceIn(0f, 1f) },
@@ -348,10 +367,7 @@ private fun powerActionLabel(action: PowerAction): String = when (action) {
 
 /** First step of the remote-power flow: pick which action to perform. */
 @Composable
-private fun SessionPowerActionPicker(
-    onDismiss: () -> Unit,
-    onPick: (PowerAction) -> Unit,
-) {
+private fun SessionPowerActionPicker(onDismiss: () -> Unit, onPick: (PowerAction) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Remote power") },
@@ -378,11 +394,7 @@ private fun SessionPowerActionPicker(
 
 /** Second step: confirm the chosen power action before dispatching it to the host. */
 @Composable
-private fun SessionPowerActionConfirm(
-    action: PowerAction,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit,
-) {
+private fun SessionPowerActionConfirm(action: PowerAction, onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("${powerActionLabel(action)} the remote host?") },

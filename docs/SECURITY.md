@@ -59,19 +59,20 @@ when ECDHE is unavailable.
 
 - `CredentialVault` persists per-host VNC/RDP/relay passwords in a SQLDelight
   `host_credential` table, sealed with `SecretCipher`.
-- `SecretCipher` is **authenticated encryption** (AES-GCM on JVM, AES-CBC+HMAC on
-  iOS). Prefer a Rust ChaCha20-Poly1305 backend the engine may register at
-  startup; platform AEAD is the always-on fallback so a faulty backend never
-  locks a user out.
-- **JVM/desktop key custody:** a random 32-byte key is stored at
+- `SecretCipher` prefers a Rust ChaCha20-Poly1305 backend registered by the
+  engine. Platform AES-GCM (JVM) and AES-CBC+HMAC (iOS) remain compatibility
+  readers for records created before the engine starts.
+- **Desktop key custody:** a random 32-byte key is stored at
   `~/.luminaflex/credential.key` (POSIX mode `0600` when supported). Offline
   theft of the DB alone is not enough; the key file is also required. Blobs
   sealed under the older PBKDF2-from-machine-fingerprint scheme still decrypt
   and are re-sealed on the next vault/config rewrite.
+- **Android key custody:** a random 32-byte data key is encrypted by a
+  non-exportable AES-GCM key in Android Keystore; only the wrapped blob is stored
+  in app-private files.
 - **iOS key custody:** a random 32-byte key is stored in the iOS Keychain
   (`kSecClassGenericPassword`, this-device-only). Legacy PBKDF2-sealed blobs still
-  open and re-seal on rewrite. If Keychain is unavailable (restricted test
-  environments), the implementation falls back to the legacy PBKDF2 key.
+  open and re-seal on rewrite.
 - Config credential fields are sealed at the storage boundary; config files are
   `chmod 0600` on POSIX. Legacy Base64 plaintext values are migrated one-shot on
   next read.

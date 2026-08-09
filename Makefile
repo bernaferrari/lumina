@@ -26,12 +26,24 @@ moq-smoke:
 smoke:
 	chmod +x scripts/crd-smoke-automated.sh && ./scripts/crd-smoke-automated.sh
 test:
-	cd rust && cargo test --workspace
+	for test_file in app/web/test/*.test.mjs; do node "$$test_file"; done
+	cargo fmt --all --manifest-path rust/Cargo.toml -- --check
+	cargo clippy --workspace --manifest-path rust/Cargo.toml -- -D warnings
+	cargo deny --manifest-path rust/Cargo.toml check
+	cargo test --workspace --manifest-path rust/Cargo.toml
+	./gradlew ktlintCheck --no-daemon
 	./gradlew :shared:domain:desktopTest \
 	  :shared:connectivity:desktopTest \
 	  :shared:engine:desktopTest \
+	  :shared:network:desktopTest \
 	  :shared:ui:desktopTest \
 	  :shared:plugins:desktopTest \
+	  :shared:domain:testAndroidHostTest \
+	  :shared:connectivity:testAndroidHostTest \
+	  :shared:engine:testAndroidHostTest \
+	  :shared:network:testAndroidHostTest \
+	  :shared:ui:testAndroidHostTest \
+	  :shared:plugins:testAndroidHostTest \
 	  --no-daemon
 
 demo-m2:

@@ -17,6 +17,7 @@
 //! Without the `vpn` cargo feature every type here is a no-op stub so the host
 //! agent still compiles and merely refuses VPN requests with a clear message.
 
+#[cfg(any(feature = "vpn", not(test)))]
 use lumina_core::control::VpnConfig;
 #[cfg(feature = "vpn")]
 use lumina_transport::quic::QuicConnection;
@@ -72,9 +73,7 @@ pub async fn start_vpn(
     let tunnel = match VpnTunnel::create(&config, true) {
         Ok(tunnel) => tunnel,
         Err(error) => {
-            warn!(
-                "VPN tunnel for {session_id} could not be created (needs root/admin): {error}"
-            );
+            warn!("VPN tunnel for {session_id} could not be created (needs root/admin): {error}");
             return None;
         }
     };
@@ -108,6 +107,10 @@ pub async fn start_vpn(
 /// Stub when the `vpn` feature is disabled — always refuses.
 #[cfg(all(not(feature = "vpn"), not(test)))]
 #[allow(dead_code)]
-pub async fn start_vpn(_connection: lumina_transport::quic::QuicConnection, _config: VpnConfig, _session_id: &str) -> Option<VpnHandle> {
+pub async fn start_vpn(
+    _connection: lumina_transport::quic::QuicConnection,
+    _config: VpnConfig,
+    _session_id: &str,
+) -> Option<VpnHandle> {
     None
 }

@@ -190,7 +190,9 @@ impl VideoDecoder {
                 decode_dav1d(decoder, &mut self.rgba_buffer, payload, timestamp_us)
             }
             #[cfg(feature = "vpx")]
-            DecoderBackend::Vpx(decoder) => decoder.decode(payload, timestamp_us, &mut self.rgba_buffer),
+            DecoderBackend::Vpx(decoder) => {
+                decoder.decode(payload, timestamp_us, &mut self.rgba_buffer)
+            }
         }
     }
 
@@ -223,7 +225,11 @@ impl VideoDecoder {
     }
 
     /// Backward-compatible decode without explicit dimensions (software paths only).
-    pub fn decode_packet(&mut self, payload: &[u8], timestamp_us: u64) -> Result<Option<DecodedFrame>> {
+    pub fn decode_packet(
+        &mut self,
+        payload: &[u8],
+        timestamp_us: u64,
+    ) -> Result<Option<DecodedFrame>> {
         self.decode(payload, timestamp_us, 0, 0, true)
     }
 

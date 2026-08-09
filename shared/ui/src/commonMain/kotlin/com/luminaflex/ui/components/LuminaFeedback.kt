@@ -32,8 +32,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.ConnectionStatus
-import com.luminaflex.ui.theme.LuminaExpressiveMotion
 import com.luminaflex.ui.res.*
+import com.luminaflex.ui.theme.LuminaExpressiveMotion
 import org.jetbrains.compose.resources.stringResource
 
 /** Semantic tone for transient feedback surfaces. */
@@ -50,21 +50,18 @@ enum class LuminaFeedbackTone {
  * announces via live region for screen readers.
  */
 @Composable
-fun LuminaToast(
-    message: String,
-    visible: Boolean,
-    tone: LuminaFeedbackTone = LuminaFeedbackTone.Neutral,
-    modifier: Modifier = Modifier,
-) {
+fun LuminaToast(message: String, visible: Boolean, tone: LuminaFeedbackTone = LuminaFeedbackTone.Neutral, modifier: Modifier = Modifier) {
     val effectsSpec = LuminaExpressiveMotion.fastEffectsSpec<Float>()
     val spatialSpec = LuminaExpressiveMotion.fastSpatialSpec<Float>()
 
     AnimatedVisibility(
         visible = visible && message.isNotBlank(),
-        enter = fadeIn(effectsSpec) +
+        enter =
+        fadeIn(effectsSpec) +
             scaleIn(initialScale = 0.96f, animationSpec = spatialSpec) +
             slideInVertically(initialOffsetY = { it / 4 }),
-        exit = fadeOut(effectsSpec) +
+        exit =
+        fadeOut(effectsSpec) +
             scaleOut(targetScale = 0.98f, animationSpec = spatialSpec) +
             slideOutVertically(targetOffsetY = { it / 6 }),
         modifier = modifier,
@@ -75,7 +72,8 @@ fun LuminaToast(
             color = container,
             tonalElevation = 4.dp,
             shadowElevation = 8.dp,
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .semantics {
                     contentDescription = message
@@ -106,27 +104,26 @@ fun LuminaToast(
 
 /** Live connection status pill with a status dot when active/connecting. */
 @Composable
-fun LuminaConnectionStatusPill(
-    status: ConnectionStatus,
-    modifier: Modifier = Modifier,
-    detail: String? = null,
-) {
-    val tone = when (status) {
-        ConnectionStatus.CONNECTED -> LuminaFeedbackTone.Success
-        ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> LuminaFeedbackTone.Connecting
-        ConnectionStatus.RECONNECTING -> LuminaFeedbackTone.Warning
-        ConnectionStatus.ERROR -> LuminaFeedbackTone.Error
-        ConnectionStatus.DISCONNECTED -> LuminaFeedbackTone.Neutral
-    }
+fun LuminaConnectionStatusPill(status: ConnectionStatus, modifier: Modifier = Modifier, detail: String? = null) {
+    val tone =
+        when (status) {
+            ConnectionStatus.CONNECTED -> LuminaFeedbackTone.Success
+            ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> LuminaFeedbackTone.Connecting
+            ConnectionStatus.RECONNECTING -> LuminaFeedbackTone.Warning
+            ConnectionStatus.ERROR -> LuminaFeedbackTone.Error
+            ConnectionStatus.DISCONNECTED -> LuminaFeedbackTone.Neutral
+        }
     val label = detail ?: sessionStatusCopy(status)
     val (container, onContainer, _) = feedbackColors(tone)
-    val pulse = status == ConnectionStatus.CONNECTING ||
-        status == ConnectionStatus.NEGOTIATING ||
-        status == ConnectionStatus.RECONNECTING ||
-        status == ConnectionStatus.CONNECTED
+    val pulse =
+        status == ConnectionStatus.CONNECTING ||
+            status == ConnectionStatus.NEGOTIATING ||
+            status == ConnectionStatus.RECONNECTING ||
+            status == ConnectionStatus.CONNECTED
 
     Surface(
-        modifier = modifier.semantics {
+        modifier =
+        modifier.semantics {
             contentDescription = "Connection: $label"
             liveRegion = LiveRegionMode.Polite
         },
@@ -161,11 +158,12 @@ fun sessionStatusCopy(status: ConnectionStatus): String = when (status) {
 
 /** Secondary hint under the status line — actionable, not technical. */
 fun sessionStatusHint(status: ConnectionStatus, hotCornersEnabled: Boolean = false): String = when (status) {
-    ConnectionStatus.CONNECTED -> if (hotCornersEnabled) {
-        "Tap ≡ for controls · corners for quick actions"
-    } else {
-        "Tap ≡ for controls, files, and display options"
-    }
+    ConnectionStatus.CONNECTED ->
+        if (hotCornersEnabled) {
+            "Tap ≡ for controls · corners for quick actions"
+        } else {
+            "Tap ≡ for controls, files, and display options"
+        }
     ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> "Setting up a secure connection…"
     ConnectionStatus.RECONNECTING -> "Hang tight — restoring your session"
     ConnectionStatus.ERROR -> "Check the host is awake and reachable"
@@ -176,30 +174,35 @@ fun sessionStatusHint(status: ConnectionStatus, hotCornersEnabled: Boolean = fal
 private fun feedbackColors(tone: LuminaFeedbackTone): Triple<Color, Color, ImageVector> {
     val scheme = MaterialTheme.colorScheme
     return when (tone) {
-        LuminaFeedbackTone.Success -> Triple(
-            scheme.tertiaryContainer,
-            scheme.onTertiaryContainer,
-            Icons.Rounded.CheckCircle,
-        )
-        LuminaFeedbackTone.Warning -> Triple(
-            scheme.secondaryContainer,
-            scheme.onSecondaryContainer,
-            Icons.Rounded.WifiOff,
-        )
-        LuminaFeedbackTone.Error -> Triple(
-            scheme.errorContainer,
-            scheme.onErrorContainer,
-            Icons.Rounded.ErrorOutline,
-        )
-        LuminaFeedbackTone.Connecting -> Triple(
-            scheme.primaryContainer,
-            scheme.onPrimaryContainer,
-            Icons.Rounded.Info,
-        )
-        LuminaFeedbackTone.Neutral -> Triple(
-            scheme.inverseSurface,
-            scheme.inverseOnSurface,
-            Icons.Rounded.Info,
-        )
+        LuminaFeedbackTone.Success ->
+            Triple(
+                scheme.tertiaryContainer,
+                scheme.onTertiaryContainer,
+                Icons.Rounded.CheckCircle,
+            )
+        LuminaFeedbackTone.Warning ->
+            Triple(
+                scheme.secondaryContainer,
+                scheme.onSecondaryContainer,
+                Icons.Rounded.WifiOff,
+            )
+        LuminaFeedbackTone.Error ->
+            Triple(
+                scheme.errorContainer,
+                scheme.onErrorContainer,
+                Icons.Rounded.ErrorOutline,
+            )
+        LuminaFeedbackTone.Connecting ->
+            Triple(
+                scheme.primaryContainer,
+                scheme.onPrimaryContainer,
+                Icons.Rounded.Info,
+            )
+        LuminaFeedbackTone.Neutral ->
+            Triple(
+                scheme.inverseSurface,
+                scheme.inverseOnSurface,
+                Icons.Rounded.Info,
+            )
     }
 }

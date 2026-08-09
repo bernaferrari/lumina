@@ -7,8 +7,8 @@ pub fn hash_password(plain: &str) -> String {
     let salt: [u8; 16] = rand::rng().random();
     // Params are fixed constants known to be valid for the scrypt crate; panic
     // rather than fall back to storing plaintext if construction ever fails.
-    let params = scrypt::Params::new(14, 8, 1, 32)
-        .unwrap_or_else(|_| scrypt::Params::recommended());
+    let params =
+        scrypt::Params::new(14, 8, 1, 32).unwrap_or_else(|_| scrypt::Params::recommended());
     let mut derived = [0u8; 32];
     scrypt::scrypt(plain.as_bytes(), &salt, &params, &mut derived)
         .expect("scrypt with recommended params must succeed");

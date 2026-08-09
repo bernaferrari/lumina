@@ -26,8 +26,8 @@ use parking_lot::RwLock;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::services::ServeDir;
 
-use crate::state::{AppState, MAX_QUEUE_SIZE_DEFAULT, RelayEphemeralState, SessionLogEntry};
 use crate::sso_store::SsoStore;
+use crate::state::{AppState, RelayEphemeralState, SessionLogEntry, MAX_QUEUE_SIZE_DEFAULT};
 use crate::store::RelayStore;
 use crate::util::{hash_viewer_ip, now_epoch};
 
@@ -76,9 +76,8 @@ pub fn build_router(state: AppState, serve_web: bool) -> Router {
         .layer(cors_layer())
         .with_state(state.clone());
     if serve_web {
-        router.fallback_service(
-            ServeDir::new(state.web_root).append_index_html_on_directories(true),
-        )
+        router
+            .fallback_service(ServeDir::new(state.web_root).append_index_html_on_directories(true))
     } else {
         router
     }

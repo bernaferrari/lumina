@@ -8,5 +8,4 @@ import org.koin.core.annotation.Single
 
 @Single
 @Named("main")
-fun provideMainCoroutineScope(): CoroutineScope =
-    CoroutineScope(SupervisorJob() + Dispatchers.Main)
+fun provideMainCoroutineScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)

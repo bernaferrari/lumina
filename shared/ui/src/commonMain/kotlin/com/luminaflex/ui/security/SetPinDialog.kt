@@ -22,11 +22,7 @@ import com.luminaflex.ui.components.LuminaExpressiveDialog
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SetPinDialog(
-    visible: Boolean,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
-) {
+fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
     var pin by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }

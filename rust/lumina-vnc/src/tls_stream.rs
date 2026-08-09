@@ -6,9 +6,7 @@ use ring::digest::{digest, SHA256};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::WebPkiSupportedAlgorithms;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{
-    ClientConfig, ClientConnection, DigitallySignedStruct, StreamOwned,
-};
+use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, StreamOwned};
 
 pub struct TlsVncStream {
     inner: StreamOwned<ClientConnection, Box<dyn ReadWriteStream>>,
@@ -93,7 +91,10 @@ pub struct TofuMismatch {
 ///   fingerprint so the caller can record it.
 /// * `pinned = Some`  — require the computed fingerprint to equal `pinned`
 ///   exactly; otherwise return a [`TofuMismatch`].
-pub fn tofu_verify(cert_der: &[u8], pinned: Option<&str>) -> std::result::Result<String, TofuMismatch> {
+pub fn tofu_verify(
+    cert_der: &[u8],
+    pinned: Option<&str>,
+) -> std::result::Result<String, TofuMismatch> {
     let actual = cert_fingerprint_hex(cert_der);
     match pinned {
         None => Ok(actual),
@@ -120,9 +121,8 @@ impl TofuCertVerifier {
 
 /// Signature-verification algorithms from the `ring` crypto provider (enabled on
 /// rustls via the `ring` feature). Built once and reused for every handshake.
-static SIGNATURE_ALGS: LazyLock<WebPkiSupportedAlgorithms> = LazyLock::new(|| {
-    rustls::crypto::ring::default_provider().signature_verification_algorithms
-});
+static SIGNATURE_ALGS: LazyLock<WebPkiSupportedAlgorithms> =
+    LazyLock::new(|| rustls::crypto::ring::default_provider().signature_verification_algorithms);
 
 impl ServerCertVerifier for TofuCertVerifier {
     fn verify_server_cert(

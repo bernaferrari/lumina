@@ -7,7 +7,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class CapabilityPluginApiTest {
-
     @Test
     fun pluginWithNoPermissions_cannotUseFileNetworkOrInput() {
         runBlocking {
@@ -25,11 +24,12 @@ class CapabilityPluginApiTest {
         runBlocking {
             // NETWORK declared in the manifest, but the user never granted it.
             val grant = InMemoryPluginPermissionGrant()
-            val api = CapabilityPluginApi(
-                RecordingPluginApi(),
-                meta("p", permissions = listOf(PluginPermission.NETWORK)),
-                grant,
-            )
+            val api =
+                CapabilityPluginApi(
+                    RecordingPluginApi(),
+                    meta("p", permissions = listOf(PluginPermission.NETWORK)),
+                    grant,
+                )
             assertFailsWith<PluginCapabilityException> { api.fetchUri("https://x") }
         }
     }
@@ -39,11 +39,12 @@ class CapabilityPluginApiTest {
         runBlocking {
             // User grants NETWORK, but the manifest never declared it.
             val grant = InMemoryPluginPermissionGrant().apply { approve("p", setOf(PluginPermission.NETWORK)) }
-            val api = CapabilityPluginApi(
-                RecordingPluginApi(),
-                meta("p", permissions = emptyList()),
-                grant,
-            )
+            val api =
+                CapabilityPluginApi(
+                    RecordingPluginApi(),
+                    meta("p", permissions = emptyList()),
+                    grant,
+                )
             assertFailsWith<PluginCapabilityException> { api.fetchUri("https://x") }
         }
     }
@@ -51,14 +52,16 @@ class CapabilityPluginApiTest {
     @Test
     fun declaredAndGrantedSensitiveCapability_isAllowed() {
         runBlocking {
-            val grant = InMemoryPluginPermissionGrant()
-                .apply { approve("p", setOf(PluginPermission.NETWORK, PluginPermission.FILE_ACCESS)) }
+            val grant =
+                InMemoryPluginPermissionGrant()
+                    .apply { approve("p", setOf(PluginPermission.NETWORK, PluginPermission.FILE_ACCESS)) }
             val recorder = RecordingPluginApi()
-            val api = CapabilityPluginApi(
-                recorder,
-                meta("p", permissions = listOf(PluginPermission.NETWORK, PluginPermission.FILE_ACCESS)),
-                grant,
-            )
+            val api =
+                CapabilityPluginApi(
+                    recorder,
+                    meta("p", permissions = listOf(PluginPermission.NETWORK, PluginPermission.FILE_ACCESS)),
+                    grant,
+                )
 
             assertEquals("ok", api.fetchUri("https://x"))
             assertTrue(api.readFile("/etc/hosts").isNotEmpty())

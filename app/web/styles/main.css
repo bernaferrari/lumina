@@ -8,6 +8,7 @@
   --muted: #5b6b7e;
   --accent: #2f7dff;
   --accent-strong: #1f6bea;
+  --link: #1759bd;
   --success: #1a9f6a;
   --danger: #d23b3b;
   --bar-bg: rgba(255, 255, 255, 0.72);
@@ -106,6 +107,7 @@
   --muted: #9aa8bc;
   --accent: #6ea8ff;
   --accent-strong: #4d8fff;
+  --link: #8bb8ff;
   --success: #5fd49a;
   --danger: #ff7b7b;
   --bar-bg: rgba(15, 20, 25, 0.72);
@@ -119,6 +121,10 @@
 
 * {
   box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
 }
 
 html,
@@ -136,6 +142,13 @@ button,
 input,
 textarea {
   font: inherit;
+}
+
+button,
+input,
+textarea,
+select {
+  min-height: 44px;
 }
 
 .app {
@@ -202,6 +215,8 @@ textarea {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+  margin-left: auto;
 }
 
 .toggle {
@@ -212,6 +227,7 @@ textarea {
   font-size: 0.9rem;
   cursor: pointer;
   user-select: none;
+  min-height: 48px;
 }
 
 .toggle input {
@@ -226,7 +242,9 @@ textarea {
 }
 
 .connect-card {
-  width: min(520px, 100%);
+  width: 100%;
+  max-width: 520px;
+  min-width: 0;
   padding: 32px;
   border-radius: calc(var(--radius) + 4px);
   background: var(--card-bg);
@@ -256,6 +274,7 @@ textarea {
 .connect-form {
   display: grid;
   gap: 16px;
+  min-width: 0;
 }
 
 .connect-form label {
@@ -266,6 +285,8 @@ textarea {
 }
 
 .connect-form input {
+  width: 100%;
+  min-width: 0;
   padding: 14px 16px;
   border-radius: 12px;
   border: 1px solid var(--border);
@@ -298,12 +319,36 @@ textarea {
 }
 
 .hint a {
-  color: var(--accent);
+  color: var(--link);
   text-decoration: none;
 }
 
 .hint a:hover {
   text-decoration: underline;
+}
+
+.connect-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.connect-links a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--link);
+  font-size: 0.85rem;
+  text-decoration: none;
+}
+
+.connect-links a:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 .btn-large {
@@ -342,24 +387,54 @@ textarea {
 }
 
 .advanced {
-  margin-top: 18px;
+  margin-top: 4px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface-high);
   color: var(--muted);
   font-size: 0.9rem;
+  overflow: hidden;
 }
 
 .advanced summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 0 14px;
   cursor: pointer;
   user-select: none;
+  color: var(--text);
+  font-weight: 600;
+  list-style: none;
+}
+
+.advanced summary::-webkit-details-marker {
+  display: none;
+}
+
+.advanced summary::after {
+  content: "›";
   color: var(--muted);
+  font-size: 1.35rem;
+  font-weight: 400;
+  line-height: 1;
+  transform: rotate(90deg);
+  transition: transform 160ms var(--ease-out);
 }
 
 .advanced[open] summary {
-  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.advanced[open] summary::after {
+  transform: rotate(-90deg);
 }
 
 .advanced label {
   display: grid;
   gap: 8px;
+  padding: 14px;
 }
 
 .advanced input {
@@ -563,6 +638,7 @@ textarea {
   padding: 10px 16px;
   cursor: pointer;
   font-weight: 500;
+  min-height: 48px;
 }
 
 .tool-btn[aria-pressed="true"] {
@@ -752,8 +828,17 @@ textarea {
 }
 
 @media (max-width: 720px) {
+  html,
+  body,
+  .app {
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
   .top-bar {
     flex-wrap: wrap;
+    padding: 12px 16px;
+    gap: 8px 12px;
   }
 
   .metrics {
@@ -763,12 +848,41 @@ textarea {
   }
 
   .connect-card {
+    max-width: 100%;
     padding: 24px 20px;
+    border-radius: 24px;
+  }
+
+  .stage {
+    place-items: start center;
+    padding: 16px;
   }
 
   .canvas-wrap {
     max-height: calc(100dvh - 200px);
     border-radius: var(--radius);
+  }
+
+  .bottom-bar {
+    max-width: 100vw;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding-inline: 12px;
+    scrollbar-width: none;
+  }
+
+  .bottom-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .bottom-bar .tool-btn {
+    flex: 0 0 auto;
+    min-height: 48px;
+  }
+
+  .bottom-bar .spacer,
+  .bottom-bar .path-chip {
+    display: none;
   }
 }
 
@@ -786,7 +900,9 @@ textarea {
 
 /* Web host — screen sharing from the browser */
 .host-card {
-  width: min(520px, 100%);
+  width: 100%;
+  max-width: 520px;
+  min-width: 0;
   padding: 32px;
   border-radius: calc(var(--radius) + 4px);
   background: var(--surface);
@@ -945,15 +1061,15 @@ textarea {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  margin-left: 4px;
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--surface);
   color: var(--text);
   cursor: pointer;
-  font-size: 1rem;
+  font-size: 1.35rem;
   line-height: 1;
   transition: transform 120ms var(--ease-out), background 120ms ease, border-color 120ms ease;
 }
@@ -987,6 +1103,7 @@ textarea {
   color: var(--text);
   cursor: pointer;
   font: inherit;
+  min-height: 48px;
   transition: border-color 120ms ease, background 120ms ease;
 }
 
@@ -1180,6 +1297,22 @@ textarea {
 
 /* The health dashboard & selectors wrap gracefully on small screens. */
 @media (max-width: 720px) {
+  .brand {
+    flex: 1 1 auto;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .top-actions {
+    gap: 8px;
+  }
+
+  .toggle {
+    display: none;
+  }
+
   .health-summary {
     gap: 10px;
     padding: 5px 10px;

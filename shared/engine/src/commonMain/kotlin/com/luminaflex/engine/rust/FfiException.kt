@@ -5,8 +5,4 @@ package com.luminaflex.engine.rust
  * JVM/Android: wraps UniFFI [LuminaFfiException].
  * iOS: wraps NSError descriptions from [LuminaFfiBridge].
  */
-class FfiException(
-    message: String,
-    val code: String? = null,
-    cause: Throwable? = null,
-) : Exception(message, cause)
+class FfiException(message: String, val code: String? = null, cause: Throwable? = null) : Exception(message, cause)

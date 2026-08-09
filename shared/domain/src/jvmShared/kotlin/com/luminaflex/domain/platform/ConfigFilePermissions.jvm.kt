@@ -1,9 +1,9 @@
 package com.luminaflex.domain.platform
 
 import java.nio.file.Files
+import java.nio.file.Paths
 import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.Paths
 
 /**
  * JVM/desktop/android actual: chmod the config file to `rw-------` (0600) on POSIX

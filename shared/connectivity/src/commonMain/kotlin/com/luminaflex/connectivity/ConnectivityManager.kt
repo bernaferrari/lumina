@@ -5,10 +5,15 @@ import kotlinx.coroutines.flow.Flow
 
 interface ConnectivityManager {
     fun observeConnectionState(): Flow<ConnectionState>
+
     suspend fun discoverHosts(): List<RemoteHost>
+
     suspend fun connectP2P(hostId: String): P2PSession
+
     suspend fun connectViaRelay(hostId: String, relayUrl: String): RelaySession
+
     suspend fun enableTailscale(): Result<Unit>
+
     suspend fun enableWireGuard(config: String): Result<Unit>
 }
 
@@ -28,15 +33,6 @@ enum class ConnectionMode {
     WIREGUARD,
 }
 
-data class P2PSession(
-    val sessionId: String,
-    val localEndpoint: String,
-    val remoteEndpoint: String,
-    val quicPort: Int = 4433,
-)
+data class P2PSession(val sessionId: String, val localEndpoint: String, val remoteEndpoint: String, val quicPort: Int = 4433)
 
-data class RelaySession(
-    val sessionId: String,
-    val relayUrl: String,
-    val token: String,
-)
+data class RelaySession(val sessionId: String, val relayUrl: String, val token: String)

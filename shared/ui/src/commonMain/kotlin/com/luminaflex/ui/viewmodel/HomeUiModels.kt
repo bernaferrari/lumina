@@ -1,0 +1,185 @@
+package com.luminaflex.ui.viewmodel
+
+import com.luminaflex.connectivity.ConnectionMode
+import com.luminaflex.domain.model.CodecPreference
+import com.luminaflex.domain.model.ConnectionStatus
+import com.luminaflex.domain.model.ConnectivityPath
+import com.luminaflex.domain.model.FrameRateCap
+import com.luminaflex.domain.model.HostPowerAction
+import com.luminaflex.domain.model.LuminaConfig
+import com.luminaflex.domain.model.Platform
+import com.luminaflex.domain.model.RdpMachine
+import com.luminaflex.domain.model.RemoteHost
+import com.luminaflex.domain.model.ResolutionCap
+import com.luminaflex.domain.model.SavedHost
+import com.luminaflex.domain.model.SessionInvitation
+import com.luminaflex.domain.model.StreamQualityPreset
+import com.luminaflex.domain.model.StreamQualityProfiles
+import com.luminaflex.domain.model.TransportPreference
+import com.luminaflex.domain.model.ViewportPreset
+import com.luminaflex.domain.model.VncMachine
+
+/** Immutable settings projected into the home surface. */
+data class HomeSettingsState(
+    val autoFindDevices: Boolean = true,
+    val autoConnectEnabled: Boolean = false,
+    val lastConnectedHostName: String? = null,
+    val tailscaleEnabled: Boolean = false,
+    val phoneViewportDefault: Boolean = false,
+    val hostLiveNotification: Boolean = true,
+    val theme: String = "system",
+    val streamQualityPreset: StreamQualityPreset = StreamQualityPreset.AUTO,
+    val highQualityColor: Boolean = false,
+    val smoothScaling: Boolean = true,
+    val streamQualitySummary: String = "Smart · 1080p",
+    val frameRateLock: Boolean = true,
+    val targetFps: Int = 60,
+    val requirePin: Boolean = false,
+    val hasPinSet: Boolean = false,
+    val biometricUnlock: Boolean = true,
+    val auditLogging: Boolean = false,
+    val developerMode: Boolean = false,
+    val hotCorners: Boolean = true,
+    val onDisconnectAction: HostPowerAction = HostPowerAction.LOCK,
+    val trustedHosts: List<String> = emptyList(),
+    val lastConnectedHostId: String? = null,
+    val menuBarIconEnabled: Boolean = true,
+    val hideDockWhenBackgrounded: Boolean = false,
+    val turnUrl: String = "",
+    val turnUsername: String = "",
+    val turnCredential: String = "",
+    val collaboration: Boolean = false,
+    val aiAssist: Boolean = false,
+    val printing: Boolean = false,
+    val relayUrl: String = "",
+    val relayOnboardingHint: String = "",
+    val autoReconnectSessions: Boolean = true,
+    val transportPreference: TransportPreference = TransportPreference.AUTO,
+    val codecPreference: CodecPreference = CodecPreference.AUTO,
+    val resolutionCap: ResolutionCap = ResolutionCap.NATIVE,
+    val frameRateCap: FrameRateCap = FrameRateCap.FPS_60,
+    val allowCidrList: String = "",
+    val maxSessionMinutes: Int = 0,
+    val idleTimeoutMinutes: Int = 0,
+    val onboardingCompleted: Boolean = false,
+)
+
+/** Complete state rendered by the home and settings surfaces. */
+data class HomeState(
+    val hosts: List<RemoteHost> = emptyList(),
+    val savedHosts: List<RemoteHost> = emptyList(),
+    val nearbyHosts: List<RemoteHost> = emptyList(),
+    val addressBook: List<SavedHost> = emptyList(),
+    val isDiscovering: Boolean = false,
+    val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
+    val connectionMode: ConnectionMode = ConnectionMode.IDLE,
+    val tailscaleActive: Boolean = false,
+    val error: String? = null,
+    val settingsVisible: Boolean = false,
+    val settings: HomeSettingsState = HomeSettingsState(),
+    val statusMessage: String = "Find your computers and phones on this network.",
+    val isAutoConnecting: Boolean = false,
+    val relayUrl: String? = null,
+    val relayDeviceId: String? = null,
+    val relayDevicePassword: String? = null,
+    val relayDeviceName: String? = null,
+    val isRegisteringRelayDevice: Boolean = false,
+    val pendingInvitation: SessionInvitation? = null,
+    val invitationDialogVisible: Boolean = false,
+    val invitationUrl: String? = null,
+    val invitationWebUrl: String? = null,
+    val isGeneratingInvitation: Boolean = false,
+    val vncMachines: List<VncMachine> = emptyList(),
+    val addVncMachineSheetVisible: Boolean = false,
+    val rdpMachines: List<RdpMachine> = emptyList(),
+    val addRdpMachineSheetVisible: Boolean = false,
+    val configHydrated: Boolean = false,
+)
+
+sealed interface HomeSideEffect {
+    data class NavigateToSession(val hostId: String) : HomeSideEffect
+
+    data class ShowMessage(val message: String) : HomeSideEffect
+
+    data class CopyConfigYaml(val yaml: String) : HomeSideEffect
+}
+
+internal fun LuminaConfig.toHomeSettings(): HomeSettingsState {
+    val profile = StreamQualityProfiles.resolve(streaming)
+    return HomeSettingsState(
+        autoFindDevices = connectivity.mdnsDiscovery,
+        autoConnectEnabled = app.autoConnectEnabled,
+        lastConnectedHostName = viewer.lastConnectedHostName,
+        tailscaleEnabled = connectivity.tailscaleEnabled,
+        phoneViewportDefault = viewer.lastViewportPresetId != ViewportPreset.Full.id,
+        hostLiveNotification = app.hostLiveNotification,
+        theme = app.theme,
+        streamQualityPreset = streaming.qualityPreset,
+        highQualityColor = streaming.wideColorEnabled,
+        smoothScaling = viewer.smoothScaling,
+        streamQualitySummary = "${profile.label} · ${profile.detailLine}",
+        frameRateLock = streaming.frameRateLock,
+        targetFps = streaming.targetFps,
+        requirePin = security.requirePin,
+        hasPinSet = !security.pinHash.isNullOrBlank(),
+        biometricUnlock = security.biometricUnlock,
+        auditLogging = security.auditLogging,
+        developerMode = features.developerMode,
+        hotCorners = features.hotCorners,
+        onDisconnectAction = security.onDisconnectAction,
+        trustedHosts = security.trustedHosts,
+        lastConnectedHostId = viewer.lastConnectedHostId,
+        menuBarIconEnabled = app.menuBarIconEnabled,
+        hideDockWhenBackgrounded = app.hideDockWhenBackgrounded,
+        turnUrl = connectivity.turnUrl.orEmpty(),
+        turnUsername = connectivity.turnUsername.orEmpty(),
+        turnCredential = connectivity.turnCredential.orEmpty(),
+        collaboration = features.collaboration,
+        aiAssist = features.aiAssist,
+        printing = features.printing,
+        relayUrl = connectivity.relayUrl.orEmpty(),
+        relayOnboardingHint = relayOnboardingHintLine(this),
+        autoReconnectSessions = app.autoReconnectSessions,
+        transportPreference = app.transportPreference,
+        codecPreference = streaming.codecPreference,
+        resolutionCap = streaming.resolutionCap,
+        frameRateCap = streaming.frameRateCap,
+        allowCidrList = security.allowCidrList.joinToString(", "),
+        maxSessionMinutes = security.maxSessionMinutes,
+        idleTimeoutMinutes = security.idleTimeoutMinutes,
+        onboardingCompleted = app.onboardingCompleted,
+    )
+}
+
+private fun relayOnboardingHintLine(config: LuminaConfig): String {
+    val relayUrl = config.connectivity.relayUrl?.trim().orEmpty()
+    val deviceId = config.connectivity.relayDeviceId?.trim().orEmpty()
+    val hasPassword =
+        !config.connectivity.relayDevicePassword.isNullOrBlank() ||
+            !config.viewer.relayConnectPassword.isNullOrBlank()
+    return when {
+        relayUrl.isEmpty() -> "Set a relay URL (or LUMINA_DEFAULT_RELAY_URL) to connect over the internet."
+        deviceId.isEmpty() -> "Start sharing this device to get a 9-digit ID and password for remote viewers."
+        hasPassword -> "Relay ready — share ID $deviceId and password, or generate a one-time support code."
+        else -> "Relay registered as $deviceId — share your device ID and password from host mode."
+    }
+}
+
+fun connectivityPathLabel(path: ConnectivityPath): String = when (path) {
+    ConnectivityPath.TAILSCALE -> "Private network"
+    ConnectivityPath.MDNS -> "Nearby"
+    ConnectivityPath.RELAY -> "Internet"
+    ConnectivityPath.WIREGUARD -> "Private network"
+    ConnectivityPath.PRECONNECT -> "Saved"
+    ConnectivityPath.MANUAL -> "Saved"
+    ConnectivityPath.DIRECT_P2P -> "Direct"
+}
+
+fun friendlyPlatformLabel(platform: Platform): String = when (platform) {
+    Platform.MACOS -> "Mac"
+    Platform.WINDOWS -> "Windows PC"
+    Platform.LINUX -> "Linux PC"
+    Platform.ANDROID -> "Android phone"
+    Platform.IOS -> "iPhone"
+    Platform.WEB -> "Web"
+}

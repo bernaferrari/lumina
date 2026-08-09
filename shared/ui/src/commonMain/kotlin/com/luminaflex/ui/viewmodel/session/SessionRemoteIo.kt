@@ -21,11 +21,7 @@ import org.koin.core.annotation.Factory
  */
 @Factory
 class SessionRemoteIo {
-    suspend fun listDirectory(
-        engine: ProtocolEngine?,
-        path: String,
-        permissions: SessionPermissions,
-    ): Result<RemoteDirectoryListing> {
+    suspend fun listDirectory(engine: ProtocolEngine?, path: String, permissions: SessionPermissions): Result<RemoteDirectoryListing> {
         if (!permissions.allowsFileTransfer()) {
             return Result.success(
                 RemoteDirectoryListing(
@@ -34,13 +30,14 @@ class SessionRemoteIo {
                 ),
             )
         }
-        val protocolEngine = engine
-            ?: return Result.success(
-                RemoteDirectoryListing(
-                    currentPath = path,
-                    error = "Connect to a computer first",
-                ),
-            )
+        val protocolEngine =
+            engine
+                ?: return Result.success(
+                    RemoteDirectoryListing(
+                        currentPath = path,
+                        error = "Connect to a computer first",
+                    ),
+                )
         return protocolEngine.listRemoteDirectory(path)
     }
 
@@ -69,24 +66,16 @@ class SessionRemoteIo {
         }
     }
 
-    suspend fun uploadFile(
-        engine: ProtocolEngine?,
-        path: String,
-        permissions: SessionPermissions,
-    ): Result<FileTransferHandle>? {
+    suspend fun uploadFile(engine: ProtocolEngine?, path: String, permissions: SessionPermissions): Result<FileTransferHandle>? {
         if (path.isBlank() || !permissions.allowsFileTransfer()) return null
         return engine?.requestFileTransfer(
             FileTransferRequest(path = path, direction = TransferDirection.UPLOAD),
         )
     }
 
-    fun fileNameOf(path: String): String =
-        path.substringAfterLast('/').substringAfterLast('\\')
+    fun fileNameOf(path: String): String = path.substringAfterLast('/').substringAfterLast('\\')
 
-    suspend fun sendClipboardToHost(
-        engine: ProtocolEngine?,
-        permissions: SessionPermissions,
-    ): ClipboardSendOutcome {
+    suspend fun sendClipboardToHost(engine: ProtocolEngine?, permissions: SessionPermissions): ClipboardSendOutcome {
         if (!permissions.allowsClipboard()) return ClipboardSendOutcome.Empty
         return when (val content = readClipboardContent()) {
             is ClipboardContent.Text -> {
@@ -103,9 +92,10 @@ class SessionRemoteIo {
                 staged.fold(
                     onSuccess = { path ->
                         val fileName = fileNameOf(path)
-                        val transfer = engine?.requestFileTransfer(
-                            FileTransferRequest(path = path, direction = TransferDirection.UPLOAD),
-                        )
+                        val transfer =
+                            engine?.requestFileTransfer(
+                                FileTransferRequest(path = path, direction = TransferDirection.UPLOAD),
+                            )
                         ClipboardSendOutcome.ImageTransfer(fileName, transfer)
                     },
                     onFailure = { ClipboardSendOutcome.ImageStageFailed },
@@ -117,11 +107,11 @@ class SessionRemoteIo {
 
     sealed class ClipboardSendOutcome {
         data object Empty : ClipboardSendOutcome()
+
         data class TextPaste(val result: Result<Unit>?) : ClipboardSendOutcome()
-        data class ImageTransfer(
-            val fileName: String,
-            val result: Result<FileTransferHandle>?,
-        ) : ClipboardSendOutcome()
+
+        data class ImageTransfer(val fileName: String, val result: Result<FileTransferHandle>?) : ClipboardSendOutcome()
+
         data object ImageStageFailed : ClipboardSendOutcome()
     }
 }

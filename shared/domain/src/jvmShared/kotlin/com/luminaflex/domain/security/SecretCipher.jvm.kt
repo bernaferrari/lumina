@@ -51,8 +51,9 @@ internal actual object SecretCipher {
 
     actual fun decrypt(ciphertext: String): String? {
         if (!isSealed(ciphertext)) return null
-        val blob = runCatching { Base64.decode(ciphertext.removePrefix(SECRET_CIPHER_PREFIX)) }
-            .getOrNull() ?: return null
+        val blob =
+            runCatching { Base64.decode(ciphertext.removePrefix(SECRET_CIPHER_PREFIX)) }
+                .getOrNull() ?: return null
         val backend = SecretCipherBackend.open
         if (backend != null) {
             runCatching { backend(blob) }.getOrNull()?.let { return it.decodeToString() }
@@ -109,10 +110,11 @@ internal actual object SecretCipher {
 
     private fun restrictOwnerOnly(path: Path) {
         runCatching {
-            val perms = setOf(
-                PosixFilePermission.OWNER_READ,
-                PosixFilePermission.OWNER_WRITE,
-            )
+            val perms =
+                setOf(
+                    PosixFilePermission.OWNER_READ,
+                    PosixFilePermission.OWNER_WRITE,
+                )
             Files.setPosixFilePermissions(path, perms)
         }
     }
@@ -122,13 +124,14 @@ internal actual object SecretCipher {
      * solely so existing sealed blobs still open after the random-key upgrade.
      */
     private fun deriveLegacyPbkdf2Key(): SecretKeySpec {
-        val fingerprint = buildString {
-            append("luminaflex-credential-key/v1")
-            append('|').append(System.getProperty("os.name").orEmpty())
-            append('|').append(System.getProperty("os.arch").orEmpty())
-            append('|').append(System.getProperty("user.name").orEmpty())
-            append('|').append(System.getProperty("user.home").orEmpty())
-        }
+        val fingerprint =
+            buildString {
+                append("luminaflex-credential-key/v1")
+                append('|').append(System.getProperty("os.name").orEmpty())
+                append('|').append(System.getProperty("os.arch").orEmpty())
+                append('|').append(System.getProperty("user.name").orEmpty())
+                append('|').append(System.getProperty("user.home").orEmpty())
+            }
         val salt = "luminaflex.secret.salt.v1".encodeToByteArray()
         val spec = PBEKeySpec(fingerprint.toCharArray(), salt, 210_000, KEY_BITS)
         val derived = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded

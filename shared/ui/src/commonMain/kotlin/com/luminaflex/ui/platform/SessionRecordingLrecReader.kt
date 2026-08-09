@@ -4,29 +4,15 @@ import okio.Buffer
 import okio.FileSystem
 import okio.Path.Companion.toPath
 
-internal data class LrecVideoFrame(
-    val width: Int,
-    val height: Int,
-    val stride: Int,
-    val rgba: ByteArray,
-)
+internal data class LrecVideoFrame(val width: Int, val height: Int, val stride: Int, val rgba: ByteArray)
 
 /**
  * A decoded LREC video frame with its original capture timestamp (microseconds).
  * Used by [SessionRecordingPlayer] to drive the timeline and playback cadence.
  */
-internal data class LrecTimedVideoFrame(
-    val timestampUs: Long,
-    val width: Int,
-    val height: Int,
-    val rgba: ByteArray,
-)
+internal data class LrecTimedVideoFrame(val timestampUs: Long, val width: Int, val height: Int, val rgba: ByteArray)
 
-internal data class LrecAudio(
-    val pcm: ByteArray,
-    val sampleRate: Int,
-    val channels: Int,
-)
+internal data class LrecAudio(val pcm: ByteArray, val sampleRate: Int, val channels: Int)
 
 internal object SessionRecordingLrecReader {
     fun readVideoFrames(recordingDir: String): List<LrecVideoFrame>? {
@@ -43,11 +29,12 @@ internal object SessionRecordingLrecReader {
             val stride = buffer.readInt()
             val size = buffer.readInt()
             val data = buffer.readByteArray(size.toLong())
-            val rgba = if (stride == width * 4) {
-                data
-            } else {
-                flattenStride(data, width, height, stride)
-            }
+            val rgba =
+                if (stride == width * 4) {
+                    data
+                } else {
+                    flattenStride(data, width, height, stride)
+                }
             frames += LrecVideoFrame(width, height, stride, rgba)
         }
         return frames.takeIf { it.isNotEmpty() }

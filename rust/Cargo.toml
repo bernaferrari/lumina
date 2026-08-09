@@ -22,6 +22,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/luminaflex/lumina-flex"
 authors = ["LuminaFlex Contributors"]
@@ -53,7 +54,7 @@ thiserror = "2.0"
 anyhow = "1.0"
 
 # UniFFI
-uniffi = { version = "0.31", features = ["cli"] }
+uniffi = "0.31"
 
 # Screen capture (platform-specific stubs)
 scrap = "0.5"

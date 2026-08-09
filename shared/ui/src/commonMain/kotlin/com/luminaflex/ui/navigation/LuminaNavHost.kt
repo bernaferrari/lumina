@@ -23,9 +23,9 @@ import androidx.navigation3.ui.NavDisplay
 import com.luminaflex.connectivity.vnc.parseVncDeepLinkHost
 import com.luminaflex.ui.platform.LuminaBackHandler
 import com.luminaflex.ui.platform.luminaPlatformBackShortcuts
+import com.luminaflex.ui.screens.AddressBookScreen
 import com.luminaflex.ui.screens.HomeScreen
 import com.luminaflex.ui.screens.SessionScreen
-import com.luminaflex.ui.screens.AddressBookScreen
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -53,7 +53,8 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null) {
     }
 
     Box(
-        modifier = Modifier
+        modifier =
+        Modifier
             .fillMaxSize()
             .luminaPlatformBackShortcuts(enabled = backStack.size > 1, onBack = navigateBack),
     ) {
@@ -72,7 +73,8 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null) {
                 slideInHorizontally(spatialSpec) { -it / 3 } + fadeIn(effectsSpec) togetherWith
                     slideOutHorizontally(spatialSpec) { it / 4 } + fadeOut(effectsSpec)
             },
-            entryProvider = entryProvider {
+            entryProvider =
+            entryProvider {
                 entry<LuminaHomeRoute> {
                     HomeScreen(
                         onHostSelected = { hostId ->

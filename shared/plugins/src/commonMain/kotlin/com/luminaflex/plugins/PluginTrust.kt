@@ -35,10 +35,7 @@ sealed interface PluginSignatureResult {
  *           plugin is trusted if any certificate in its signer chain is byte
  *           identical to one of these.
  */
-data class PluginTrustAnchors(
-    val pinnedFingerprints: Set<String> = emptySet(),
-    val trustedCertificates: List<ByteArray> = emptyList(),
-) {
+data class PluginTrustAnchors(val pinnedFingerprints: Set<String> = emptySet(), val trustedCertificates: List<ByteArray> = emptyList()) {
     /** True when at least one anchor is configured (i.e. dynamic loads are permitted at all). */
     val requiresSignature: Boolean get() = pinnedFingerprints.isNotEmpty() || trustedCertificates.isNotEmpty()
 }
@@ -135,18 +132,18 @@ class InMemoryPluginPermissionGrant : PluginPermissionGrant {
  * the manifest AND — for sensitive capabilities ([SENSITIVE_PLUGIN_PERMISSIONS])
  * — explicitly user-granted via [PluginPermissionGrant].
  */
-class PluginCapabilityException(
-    pluginId: String,
-    permission: PluginPermission,
-    reason: String,
-) : SecurityException("Plugin '$pluginId' is not permitted to use $permission ($reason)")
+open class PluginSecurityException(message: String) : Exception(message)
+
+class PluginCapabilityException(pluginId: String, permission: PluginPermission, reason: String) :
+    PluginSecurityException("Plugin '$pluginId' is not permitted to use $permission ($reason)")
 
 /** Capabilities that require an explicit user grant in addition to manifest declaration. */
-val SENSITIVE_PLUGIN_PERMISSIONS: Set<PluginPermission> = setOf(
-    PluginPermission.FILE_ACCESS,
-    PluginPermission.NETWORK,
-    PluginPermission.INPUT_INJECT,
-)
+val SENSITIVE_PLUGIN_PERMISSIONS: Set<PluginPermission> =
+    setOf(
+        PluginPermission.FILE_ACCESS,
+        PluginPermission.NETWORK,
+        PluginPermission.INPUT_INJECT,
+    )
 
 /**
  * Capability-checking facade around a [PluginApi].
@@ -169,7 +166,6 @@ class CapabilityPluginApi(
     private val metadata: PluginMetadata,
     private val grant: PluginPermissionGrant,
 ) : PluginApi {
-
     override suspend fun showOverlay(content: String) {
         ensure(PluginPermission.UI_OVERLAY, sensitive = false)
         delegate.showOverlay(content)

@@ -23,17 +23,14 @@ class SessionDisplayController(
     private val engineProvider: () -> ProtocolEngine?,
 ) {
     /** The display-picker slice of [SessionUiState]. */
-    data class Slice(
-        val displayPickerVisible: Boolean,
-        val selectedDisplayIndex: Int,
-        val displays: List<RemoteDisplay>,
-    )
+    data class Slice(val displayPickerVisible: Boolean, val selectedDisplayIndex: Int, val displays: List<RemoteDisplay>)
 
     private val uiState: StateFlow<SessionUiState> = host.container.stateFlow
 
-    val state: StateFlow<Slice> = uiState
-        .map { it.toSlice() }
-        .stateIn(scope, SharingStarted.Eagerly, uiState.value.toSlice())
+    val state: StateFlow<Slice> =
+        uiState
+            .map { it.toSlice() }
+            .stateIn(scope, SharingStarted.Eagerly, uiState.value.toSlice())
 
     private fun SessionUiState.toSlice() = Slice(
         displayPickerVisible = displayPickerVisible,

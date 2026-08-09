@@ -6,19 +6,19 @@ mod control;
 mod curtain;
 mod file_ops;
 mod input_injection;
+mod moq_control;
+mod moq_publish;
 mod power_action;
 mod relay_host;
 mod stream_runtime;
-mod moq_publish;
-mod moq_control;
 mod vpn_tunnel;
 
 mod webrtc_control;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -26,19 +26,22 @@ use std::time::{Duration, Instant, SystemTime};
 use clap::{Parser, ValueEnum};
 use ipnet::IpNet;
 use lumina_capture::pipeline::{CaptureConfig, CapturePipeline};
+use lumina_capture::{
+    black_frame, downscale_for_encode, CameraBackend, CameraConfig, CapturedFrame, DirtyRect,
+    FrameDiffer,
+};
 use lumina_core::capabilities::VideoCodec;
-use lumina_capture::{CameraBackend, CameraConfig, DirtyRect, FrameDiffer, black_frame, downscale_for_encode, CapturedFrame};
-use lumina_crypto::{Encryptor, LABEL_VIDEO_S2C, encrypt_video_payload, password_video_key};
 use lumina_core::file_transfer::set_incoming_directory;
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::keys::KeyPair;
-use lumina_encode::{compute_motion_diff, MotionMetrics};
+use lumina_crypto::{encrypt_video_payload, Encryptor, LABEL_VIDEO_S2C};
 use lumina_encode::video::{EncodedVideoFrame, VideoEncoderBackend, VideoEncoderConfig};
-use stream_runtime::StreamRuntimeConfig;
+use lumina_encode::{compute_motion_diff, MotionMetrics};
 use lumina_transport::quic::{QuicConfig, QuicServer};
-use parking_lot::Mutex;
 use lumina_transport::relay::{RelayConfig, RelayConnector};
 use lumina_transport::tls;
+use parking_lot::Mutex;
+use stream_runtime::StreamRuntimeConfig;
 use tracing::{debug, info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -227,6 +230,23 @@ struct Args {
     #[arg(long, default_value_t = false)]
     allow_power_actions: bool,
 
+    /// Disable all remote keyboard, pointer, curtain, and scroll-control input.
+    #[arg(long, default_value_t = false)]
+    watch_only: bool,
+
+    /// Disable bidirectional clipboard synchronization at the host boundary.
+    #[arg(long, default_value_t = false)]
+    disable_clipboard: bool,
+
+    /// Disable remote directory browsing and file upload/download.
+    #[arg(long, default_value_t = false)]
+    disable_file_transfer: bool,
+
+    /// Allow arbitrary TCP tunnel streams. Off by default because this exposes
+    /// the host's network reachability to the viewer.
+    #[arg(long, default_value_t = false)]
+    allow_tunnels: bool,
+
     /// Allow viewers to start a VPN tunnel (TUN/TAP over QUIC). Off by default.
     /// VPN requires the `vpn` cargo feature at build time and root/admin
     /// privileges (CAP_NET_ADMIN on Linux, sudo on macOS) at runtime; when those
@@ -245,6 +265,11 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(EnvFilter::from_default_env().add_directive("lumina=info".parse()?))
         .init();
     let mut args = Args::parse();
+    let host_permissions = control::HostPermissions {
+        input: !args.watch_only,
+        clipboard: !args.disable_clipboard,
+        files: !args.disable_file_transfer,
+    };
     // IP allow-list: parse each `--allow-cidr` into an `IpNet` up front so the
     // accept loop never admits a connection it would reject, and bad input
     // fails fast instead of at first connection.
@@ -262,10 +287,10 @@ async fn main() -> anyhow::Result<()> {
         info!("IP allow-list active: {}", args.allow_cidr.join(", "));
     }
     // Session timeout policies (0 = unlimited), converted to milliseconds once.
-    let max_session_millis = (args.max_session_minutes > 0)
-        .then(|| args.max_session_minutes.saturating_mul(60_000));
-    let idle_timeout_millis = (args.idle_timeout_minutes > 0)
-        .then(|| args.idle_timeout_minutes.saturating_mul(60_000));
+    let max_session_millis =
+        (args.max_session_minutes > 0).then(|| args.max_session_minutes.saturating_mul(60_000));
+    let idle_timeout_millis =
+        (args.idle_timeout_minutes > 0).then(|| args.idle_timeout_minutes.saturating_mul(60_000));
     if max_session_millis.is_some() {
         info!("max session duration: {} min", args.max_session_minutes);
     }
@@ -380,7 +405,12 @@ async fn main() -> anyhow::Result<()> {
     let capture_codec = VideoCodec::from(args.codec);
     let capture_source = args.source;
     let capture_camera_index = args.camera_index;
-    moq_publish::spawn_if_enabled(args.moq_relay.as_deref(), &args.cert_out, &packet_tx, &e2ee_credential);
+    moq_publish::spawn_if_enabled(
+        args.moq_relay.as_deref(),
+        &args.cert_out,
+        &packet_tx,
+        &e2ee_credential,
+    );
     std::thread::spawn(move || {
         run_capture_encode_loop(
             capture_display,
@@ -409,8 +439,12 @@ async fn main() -> anyhow::Result<()> {
             stream_config.clone(),
             display_index.clone(),
             args.max_viewers,
+            host_permissions,
         );
-        info!("relay WebRTC poll enabled for device {device_id} (max_viewers={})", args.max_viewers);
+        info!(
+            "relay WebRTC poll enabled for device {device_id} (max_viewers={})",
+            args.max_viewers
+        );
     }
 
     loop {
@@ -429,20 +463,22 @@ async fn main() -> anyhow::Result<()> {
         let session_start = chrono::Utc::now();
         info!("viewer connected from {remote}");
         audit::record_viewer_connected(&session_id, &remote.to_string());
-        let on_disconnect =
-            power_action::DisconnectPowerAction::from_cli(&args.on_disconnect);
+        let on_disconnect = power_action::DisconnectPowerAction::from_cli(&args.on_disconnect);
         let moq_enabled = args.moq_relay.is_some();
         let result = if moq_enabled {
             moq_control::stream_moq_control_only(
                 connection,
-                display_index.clone(),
-                stream_config.clone(),
-                on_disconnect,
-                session_id.clone(),
-                audio_tx.subscribe(),
-                max_session_millis,
-                idle_timeout_millis,
-                args.allow_power_actions,
+                moq_control::MoqControlSession {
+                    display_index: display_index.clone(),
+                    stream_config: stream_config.clone(),
+                    on_disconnect,
+                    session_id: session_id.clone(),
+                    audio_rx: audio_tx.subscribe(),
+                    max_session_millis,
+                    idle_timeout_millis,
+                    allow_power_actions: args.allow_power_actions,
+                    permissions: host_permissions,
+                },
             )
             .await
         } else {
@@ -459,6 +495,8 @@ async fn main() -> anyhow::Result<()> {
                 idle_timeout_millis,
                 args.allow_power_actions,
                 args.enable_vpn,
+                args.allow_tunnels,
+                host_permissions,
             )
             .await
         };
@@ -491,6 +529,8 @@ async fn stream_to_client(
     idle_timeout_millis: Option<u64>,
     allow_power_actions: bool,
     enable_vpn: bool,
+    allow_tunnels: bool,
+    permissions: control::HostPermissions,
 ) -> lumina_core::error::Result<()> {
     let session_start_millis = now_millis();
     // Shared with the control loop: every injected input refreshes this so the
@@ -500,35 +540,20 @@ async fn stream_to_client(
     let control_stream_config = stream_config.clone();
     let mut stream = connection.open_video_stream().await?;
     let mut control_stream = connection.open_control_stream().await?;
-    // E2EE handshake (host side): native viewers complete ECDHE; browsers over
-    // the gateway (which translates the control protocol) fall back to
-    // password-derived video E2EE with a plaintext control stream.
-    let video_key = match lumina_transport::server_handshake(&mut control_stream, &e2ee_credential).await {
-        Ok(Some(secret)) => {
-            audit::record_auth_attempt(&session_id, true);
-            secret.key(LABEL_VIDEO_S2C)
-        }
-        Ok(None) => {
-            if e2ee_credential.is_empty() {
-                warn!(
-                    "viewer did not complete ECDHE and host has no --device-password; \
-                     refusing empty password_video_key (publicly derivable)"
-                );
-                audit::record_auth_attempt(&session_id, false);
-                return Err(lumina_core::error::LuminaError::Auth(
-                    "device password required when ECDHE is unavailable".into(),
-                ));
+    // E2EE handshake (host side). Control and tunnel traffic remain unavailable
+    // until the viewer proves the session credential and control crypto is on.
+    let video_key =
+        match lumina_transport::server_handshake(&mut control_stream, &e2ee_credential).await {
+            Ok(secret) => {
+                audit::record_auth_attempt(&session_id, true);
+                secret.key(LABEL_VIDEO_S2C)
             }
-            tracing::info!("browser/gateway viewer: password-derived video E2EE");
-            audit::record_auth_attempt(&session_id, true);
-            password_video_key(&e2ee_credential)
-        }
-        Err(error) => {
-            warn!("viewer E2EE handshake failed: {error}");
-            audit::record_auth_attempt(&session_id, false);
-            return Err(error);
-        }
-    };
+            Err(error) => {
+                warn!("viewer E2EE handshake failed: {error}");
+                audit::record_auth_attempt(&session_id, false);
+                return Err(error);
+            }
+        };
     let control_session_id = session_id.clone();
     let control_last_input = last_input.clone();
     let control_connection = connection.clone();
@@ -544,6 +569,7 @@ async fn stream_to_client(
             control_last_input,
             allow_power_actions,
             enable_vpn,
+            permissions,
         )
         .await
         {
@@ -553,8 +579,10 @@ async fn stream_to_client(
     info!("video stream opened to {}", connection.remote_address());
     // Accept TCP tunnel bi-streams opened by the viewer and dial their targets
     // on this host. Runs until the QUIC connection stops accepting streams.
-    let tunnel_conn = connection.clone();
-    tokio::spawn(lumina_transport::quic::run_tunnel_acceptor(tunnel_conn));
+    if allow_tunnels {
+        let tunnel_conn = connection.clone();
+        tokio::spawn(lumina_transport::quic::run_tunnel_acceptor(tunnel_conn));
+    }
 
     let (_, _, _, initial_fps, _) = stream_config.snapshot();
     let frame_interval = Duration::from_micros(1_000_000 / u64::from(initial_fps.max(1)));
@@ -818,7 +846,8 @@ fn run_capture_encode_loop(
                 prev.ensure_cpu_pixels();
             }
         }
-        let Ok(mut frame) = downscale_for_encode(raw_frame, active_max_width, active_max_height) else {
+        let Ok(mut frame) = downscale_for_encode(raw_frame, active_max_width, active_max_height)
+        else {
             continue;
         };
 

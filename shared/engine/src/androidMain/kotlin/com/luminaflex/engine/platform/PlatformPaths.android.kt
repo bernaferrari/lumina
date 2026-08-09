@@ -9,6 +9,10 @@ fun initPlatformContext(context: Context) {
     appContext = context.applicationContext
 }
 
+internal fun requirePlatformContext(): Context = checkNotNull(appContext) {
+    "initPlatformContext must run before credential storage is used"
+}
+
 actual fun resolveHostCertPath(configPath: String): String {
     val context = appContext ?: return configPath
     val fileName = configPath.substringAfterLast('/')

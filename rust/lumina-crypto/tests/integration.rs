@@ -9,9 +9,9 @@
 //! *public* API (no `pub(crate)` shortcuts).
 
 use lumina_crypto::{
-    ClientHello, Decryptor, Encryptor, KeyPair, ServerHello, SessionSecret, LABEL_AUDIO_C2S,
-    LABEL_AUDIO_S2C, LABEL_CTRL_C2S, LABEL_CTRL_S2C, LABEL_VIDEO_S2C, client_session_secret,
-    server_session_secret,
+    client_session_secret, server_session_secret, ClientHello, Decryptor, Encryptor, KeyPair,
+    ServerHello, SessionSecret, LABEL_AUDIO_C2S, LABEL_AUDIO_S2C, LABEL_CTRL_C2S, LABEL_CTRL_S2C,
+    LABEL_VIDEO_S2C,
 };
 
 const CREDENTIAL: &[u8] = b"integration-test-password";
@@ -25,12 +25,10 @@ fn handshake_secrets(credential: &[u8]) -> (SessionSecret, SessionSecret) {
     let server_kp = KeyPair::generate().expect("server keypair");
     let client_hello = ClientHello::new(&client_kp).expect("client hello");
     let server_hello = ServerHello::new(&server_kp).expect("server hello");
-    let client_secret =
-        client_session_secret(&client_kp, &client_hello, &server_hello, credential)
-            .expect("client secret");
-    let server_secret =
-        server_session_secret(&server_kp, &client_hello, &server_hello, credential)
-            .expect("server secret");
+    let client_secret = client_session_secret(&client_kp, &client_hello, &server_hello, credential)
+        .expect("client secret");
+    let server_secret = server_session_secret(&server_kp, &client_hello, &server_hello, credential)
+        .expect("server secret");
     (client_secret, server_secret)
 }
 
@@ -151,10 +149,7 @@ fn replayed_record_is_rejected() {
     // A legitimately later record still decrypts — anti-replay did not brick
     // the channel.
     let next = enc.encrypt(b"twice").expect("encrypt next");
-    assert_eq!(
-        dec.decrypt_packet(&next).expect("decrypt next"),
-        b"twice"
-    );
+    assert_eq!(dec.decrypt_packet(&next).expect("decrypt next"), b"twice");
 
     // An older-looking nonce (older seq) is rejected even though that exact
     // record was never delivered: the gate tracks the highest seq seen.

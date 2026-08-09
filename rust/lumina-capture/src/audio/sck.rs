@@ -151,18 +151,19 @@ fn audio_buffer_list_to_i16(
 
     if list.num_buffers() == 1 {
         let data = list.get(0).map(AudioBuffer::data).unwrap_or(&[]);
-        return bytes_to_i16_interleaved(data, channel_count, is_float, is_big_endian, bits_per_channel);
+        return bytes_to_i16_interleaved(
+            data,
+            channel_count,
+            is_float,
+            is_big_endian,
+            bits_per_channel,
+        );
     }
 
     let mut planar: Vec<Vec<i16>> = Vec::with_capacity(list.num_buffers());
     let mut max_frames = 0usize;
     for buffer in list.iter() {
-        let samples = bytes_to_i16_mono(
-            buffer.data(),
-            is_float,
-            is_big_endian,
-            bits_per_channel,
-        );
+        let samples = bytes_to_i16_mono(buffer.data(), is_float, is_big_endian, bits_per_channel);
         max_frames = max_frames.max(samples.len());
         planar.push(samples);
     }
@@ -233,7 +234,12 @@ fn bytes_to_i16_interleaved(
     Vec::new()
 }
 
-fn bytes_to_i16_mono(data: &[u8], is_float: bool, is_big_endian: bool, bits_per_channel: u32) -> Vec<i16> {
+fn bytes_to_i16_mono(
+    data: &[u8],
+    is_float: bool,
+    is_big_endian: bool,
+    bits_per_channel: u32,
+) -> Vec<i16> {
     bytes_to_i16_interleaved(data, 1, is_float, is_big_endian, bits_per_channel)
 }
 

@@ -94,7 +94,8 @@ fun LuminaRelayConnectCard(
                     singleLine = true,
                     label = { Text("Device ID") },
                     placeholder = { Text("123456789") },
-                    keyboardOptions = KeyboardOptions(
+                    keyboardOptions =
+                    KeyboardOptions(
                         keyboardType = KeyboardType.Number,
                         imeAction = ImeAction.Next,
                     ),
@@ -106,11 +107,13 @@ fun LuminaRelayConnectCard(
                     singleLine = true,
                     label = { Text("Password") },
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(
+                    keyboardOptions =
+                    KeyboardOptions(
                         keyboardType = KeyboardType.Password,
                         imeAction = ImeAction.Go,
                     ),
-                    keyboardActions = KeyboardActions(
+                    keyboardActions =
+                    KeyboardActions(
                         onGo = {
                             val id = deviceId.trim()
                             val pass = password.trim()

@@ -1,17 +1,8 @@
 package com.luminaflex.engine.protocol
 
-data class RemoteDirShortcut(
-    val id: String,
-    val label: String,
-    val path: String,
-)
+data class RemoteDirShortcut(val id: String, val label: String, val path: String)
 
-data class RemoteFileEntry(
-    val name: String,
-    val path: String,
-    val isDirectory: Boolean,
-    val sizeBytes: Long,
-)
+data class RemoteFileEntry(val name: String, val path: String, val isDirectory: Boolean, val sizeBytes: Long)
 
 data class RemoteDirectoryListing(
     val currentPath: String,

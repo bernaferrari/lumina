@@ -24,6 +24,7 @@ internal class RustStreamChannels(
             ),
         )
     }
+
     fun emitFrame(frame: RustVideoFrame) {
         videoFrames.tryEmit(
             VideoFrame(
@@ -37,12 +38,13 @@ internal class RustStreamChannels(
     }
 
     fun emitMetrics(rustMetrics: RustStreamMetrics) {
-        metrics.value = StreamMetrics(
-            latencyMs = rustMetrics.latencyMs,
-            fps = rustMetrics.fps,
-            bitrateKbps = rustMetrics.bitrateKbps,
-            packetLoss = rustMetrics.packetLoss,
-            jitterMs = rustMetrics.jitterMs,
-        )
+        metrics.value =
+            StreamMetrics(
+                latencyMs = rustMetrics.latencyMs,
+                fps = rustMetrics.fps,
+                bitrateKbps = rustMetrics.bitrateKbps,
+                packetLoss = rustMetrics.packetLoss,
+                jitterMs = rustMetrics.jitterMs,
+            )
     }
 }

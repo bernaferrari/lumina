@@ -5,16 +5,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -98,37 +95,40 @@ internal fun RemoteDesktopCanvas(
     // SessionScreen, which observe SessionUiState (no longer carries the frame).
     val frame = frameFlow.collectAsState().value
     val renderer = remember { VideoFrameRenderer() }
-    val imageBitmap = remember(frame?.timestampUs) {
-        frame?.takeUnless { usesGpuVideoSurface && it.data.isEmpty() }?.let { renderer.render(it) }
-    }
+    val imageBitmap =
+        remember(frame?.timestampUs) {
+            frame?.takeUnless { usesGpuVideoSurface && it.data.isEmpty() }?.let { renderer.render(it) }
+        }
     val gpuSurfaceFrame = frame != null && usesGpuVideoSurface && frame.data.isEmpty()
     val phoneFrame = !viewportPreset.isFull
     val tokens = LocalLuminaExpressiveTokens.current
-    val transformModifier = if (supportsTabletViewportGestures && viewportZoom > 1f) {
-        Modifier.graphicsLayer {
-            scaleX = viewportZoom
-            scaleY = viewportZoom
-            translationX = viewportPanX
-            translationY = viewportPanY
+    val transformModifier =
+        if (supportsTabletViewportGestures && viewportZoom > 1f) {
+            Modifier.graphicsLayer {
+                scaleX = viewportZoom
+                scaleY = viewportZoom
+                translationX = viewportPanX
+                translationY = viewportPanY
+            }
+        } else {
+            Modifier
         }
-    } else {
-        Modifier
-    }
 
     Box(
         modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerLowest),
         contentAlignment = Alignment.Center,
     ) {
         if ((imageBitmap != null || gpuSurfaceFrame) && frame != null) {
-            val streamModifier = if (phoneFrame) {
-                Modifier
-                    .width(viewportPreset.widthDp.dp)
-                    .height(viewportPreset.heightDp.dp)
-            } else {
-                Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(frame.width.toFloat() / frame.height.toFloat().coerceAtLeast(1f))
-            }
+            val streamModifier =
+                if (phoneFrame) {
+                    Modifier
+                        .width(viewportPreset.widthDp.dp)
+                        .height(viewportPreset.heightDp.dp)
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(frame.width.toFloat() / frame.height.toFloat().coerceAtLeast(1f))
+                }
 
             if (phoneFrame) {
                 Surface(
@@ -364,7 +364,8 @@ private fun VideoFrameCanvas(
     val haptics = rememberLuminaHaptics()
 
     Canvas(
-        modifier = modifier
+        modifier =
+        modifier
             .luminaSpringViewportGestures(
                 enabled = supportsTabletViewportGestures && remoteInputEnabled,
                 initialZoom = viewportZoom,
@@ -372,123 +373,125 @@ private fun VideoFrameCanvas(
                 initialPanY = viewportPanY,
                 haptics = haptics,
                 onViewportTransform = onViewportTransform,
-            )
-            .pointerInput(
-            frameWidth,
-            frameHeight,
-            remoteInputEnabled,
-            collaborationPointerEnabled,
-            pointerMode,
-        ) {
-            if (!remoteInputEnabled && !collaborationPointerEnabled) return@pointerInput
+            ).pointerInput(
+                frameWidth,
+                frameHeight,
+                remoteInputEnabled,
+                collaborationPointerEnabled,
+                pointerMode,
+            ) {
+                if (!remoteInputEnabled && !collaborationPointerEnabled) return@pointerInput
 
-            val canvasSize = { Size(size.width.toFloat(), size.height.toFloat()) }
-            val canvasWidth = size.width.toFloat()
-            val canvasHeight = size.height.toFloat()
+                val canvasSize = { Size(size.width.toFloat(), size.height.toFloat()) }
+                val canvasWidth = size.width.toFloat()
+                val canvasHeight = size.height.toFloat()
 
-            when {
-                remoteInputEnabled && pointerMode == RemotePointerMode.ABSOLUTE -> {
-                    detectTapGestures(
-                        onLongPress = { offset ->
+                when {
+                    remoteInputEnabled && pointerMode == RemotePointerMode.ABSOLUTE -> {
+                        detectTapGestures(
+                            onLongPress = { offset ->
+                                val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
+                                haptics.perform(LuminaHapticType.LongPress)
+                                onRightClick(x, y)
+                            },
+                        ) { offset ->
                             val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
-                            haptics.perform(LuminaHapticType.LongPress)
-                            onRightClick(x, y)
-                        },
-                    ) { offset ->
-                        val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
-                        haptics.perform(LuminaHapticType.Tap)
-                        onAbsoluteTap(x, y)
-                    }
-                    detectDragGestures(
-                        onDragStart = { offset ->
-                            val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
-                            if (collaborationPointerEnabled) onPointerMove(x, y, true)
-                            onAbsoluteDragStart(x, y)
-                        },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            val (x, y) = mapToFrame(
-                                change.position.x,
-                                change.position.y,
-                                canvasSize(),
-                                frameWidth,
-                                frameHeight,
-                            )
-                            if (collaborationPointerEnabled) onPointerMove(x, y, true)
-                            onAbsoluteMove(x, y)
-                        },
-                        onDragEnd = {
-                            onAbsoluteDragEnd()
-                            if (collaborationPointerEnabled) onPointerMove(0f, 0f, false)
-                        },
-                    )
-                }
-                remoteInputEnabled && pointerMode == RemotePointerMode.TRACKPAD -> {
-                    detectTapGestures(
-                        onLongPress = { offset ->
-                            val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
-                            haptics.perform(LuminaHapticType.LongPress)
-                            onRightClick(x, y)
-                        },
-                        onTap = {
                             haptics.perform(LuminaHapticType.Tap)
-                            onTrackpadTap()
-                        },
-                    )
-                    detectDragGestures(
-                        onDragStart = { offset ->
-                            val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
-                            if (supportsTabletViewportGestures) haptics.perform(LuminaHapticType.EdgePan)
-                            if (collaborationPointerEnabled) onPointerMove(x, y, true)
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            if (supportsTabletViewportGestures) {
-                                val (scrollX, scrollY) = computeTrackpadScroll(dragAmount.x, dragAmount.y)
-                                if (scrollX != 0 || scrollY != 0) {
-                                    onMouseScroll(scrollX, scrollY)
+                            onAbsoluteTap(x, y)
+                        }
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
+                                if (collaborationPointerEnabled) onPointerMove(x, y, true)
+                                onAbsoluteDragStart(x, y)
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                val (x, y) =
+                                    mapToFrame(
+                                        change.position.x,
+                                        change.position.y,
+                                        canvasSize(),
+                                        frameWidth,
+                                        frameHeight,
+                                    )
+                                if (collaborationPointerEnabled) onPointerMove(x, y, true)
+                                onAbsoluteMove(x, y)
+                            },
+                            onDragEnd = {
+                                onAbsoluteDragEnd()
+                                if (collaborationPointerEnabled) onPointerMove(0f, 0f, false)
+                            },
+                        )
+                    }
+                    remoteInputEnabled && pointerMode == RemotePointerMode.TRACKPAD -> {
+                        detectTapGestures(
+                            onLongPress = { offset ->
+                                val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
+                                haptics.perform(LuminaHapticType.LongPress)
+                                onRightClick(x, y)
+                            },
+                            onTap = {
+                                haptics.perform(LuminaHapticType.Tap)
+                                onTrackpadTap()
+                            },
+                        )
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
+                                if (supportsTabletViewportGestures) haptics.perform(LuminaHapticType.EdgePan)
+                                if (collaborationPointerEnabled) onPointerMove(x, y, true)
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                if (supportsTabletViewportGestures) {
+                                    val (scrollX, scrollY) = computeTrackpadScroll(dragAmount.x, dragAmount.y)
+                                    if (scrollX != 0 || scrollY != 0) {
+                                        onMouseScroll(scrollX, scrollY)
+                                    }
+                                } else {
+                                    onTrackpadDrag(dragAmount.x, dragAmount.y, canvasWidth, canvasHeight)
                                 }
-                            } else {
-                                onTrackpadDrag(dragAmount.x, dragAmount.y, canvasWidth, canvasHeight)
-                            }
-                            if (collaborationPointerEnabled) {
-                                val (x, y) = mapToFrame(
-                                    change.position.x,
-                                    change.position.y,
-                                    canvasSize(),
-                                    frameWidth,
-                                    frameHeight,
-                                )
+                                if (collaborationPointerEnabled) {
+                                    val (x, y) =
+                                        mapToFrame(
+                                            change.position.x,
+                                            change.position.y,
+                                            canvasSize(),
+                                            frameWidth,
+                                            frameHeight,
+                                        )
+                                    onPointerMove(x, y, true)
+                                }
+                            },
+                            onDragEnd = {
+                                if (collaborationPointerEnabled) onPointerMove(0f, 0f, false)
+                            },
+                        )
+                    }
+                    collaborationPointerEnabled -> {
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
                                 onPointerMove(x, y, true)
-                            }
-                        },
-                        onDragEnd = {
-                            if (collaborationPointerEnabled) onPointerMove(0f, 0f, false)
-                        },
-                    )
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                val (x, y) =
+                                    mapToFrame(
+                                        change.position.x,
+                                        change.position.y,
+                                        canvasSize(),
+                                        frameWidth,
+                                        frameHeight,
+                                    )
+                                onPointerMove(x, y, true)
+                            },
+                            onDragEnd = { onPointerMove(0f, 0f, false) },
+                        )
+                    }
                 }
-                collaborationPointerEnabled -> {
-                    detectDragGestures(
-                        onDragStart = { offset ->
-                            val (x, y) = mapToFrame(offset.x, offset.y, canvasSize(), frameWidth, frameHeight)
-                            onPointerMove(x, y, true)
-                        },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            val (x, y) = mapToFrame(
-                                change.position.x,
-                                change.position.y,
-                                canvasSize(),
-                                frameWidth,
-                                frameHeight,
-                            )
-                            onPointerMove(x, y, true)
-                        },
-                        onDragEnd = { onPointerMove(0f, 0f, false) },
-                    )
-                }
-            }
-        },
+            },
     ) {
         val scale = minOf(size.width / frameWidth, size.height / frameHeight)
         val drawWidth = frameWidth * scale
@@ -544,13 +547,10 @@ private fun VideoFrameCanvas(
  * from [state] and forwards every pointer/viewport callback to [viewModel].
  */
 @Composable
-internal fun SessionVideoRegion(
-    state: SessionUiState,
-    viewModel: SessionViewModel,
-    modifier: Modifier = Modifier,
-) {
-    val remoteInputEnabled = state.connectionStatus == ConnectionStatus.CONNECTED &&
-        !state.watchOnlyMode
+internal fun SessionVideoRegion(state: SessionUiState, viewModel: SessionViewModel, modifier: Modifier = Modifier) {
+    val remoteInputEnabled =
+        state.connectionStatus == ConnectionStatus.CONNECTED &&
+            !state.watchOnlyMode
     RemoteDesktopCanvas(
         frameFlow = viewModel.frameFlow,
         viewportPreset = state.viewportPreset,
@@ -564,7 +564,8 @@ internal fun SessionVideoRegion(
         pointerMode = state.pointerMode,
         trackpadCursorX = state.trackpadCursorX,
         trackpadCursorY = state.trackpadCursorY,
-        collaborationPointerEnabled = state.collaborationEnabled &&
+        collaborationPointerEnabled =
+        state.collaborationEnabled &&
             state.connectionStatus == ConnectionStatus.CONNECTED,
         onPointerMove = { x, y, active -> viewModel.reportCursor(x, y, active) },
         onAbsoluteTap = { x, y -> viewModel.sendAbsoluteTap(x, y) },

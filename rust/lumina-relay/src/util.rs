@@ -1,7 +1,7 @@
 //! Shared helpers: time, rate limiting, ICE, endpoint URLs.
 
-use std::net::{IpAddr, SocketAddr};
 use std::collections::HashSet;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -10,7 +10,10 @@ use axum::http::HeaderMap;
 use base64::Engine;
 use serde_json::{json, Value};
 
-use crate::state::{AppState, ONLINE_TIMEOUT_SEC, PromotedSession, RATE_WINDOW, SessionLogEntry, WEBRTC_SIGNAL_TTL_SEC};
+use crate::state::{
+    AppState, PromotedSession, SessionLogEntry, ONLINE_TIMEOUT_SEC, RATE_WINDOW,
+    WEBRTC_SIGNAL_TTL_SEC,
+};
 
 /// Path of the legacy JSON device file — now only consulted once on startup to
 /// migrate its contents into the SQLite store (see [`RelayStore::migrate_from_json`]).
@@ -87,8 +90,14 @@ pub enum TrustedProxy {
     /// Exact IP match (spec had no `/`).
     Exact(IpAddr),
     /// CIDR match — network bytes already masked to the prefix.
-    V4 { net: [u8; 4], prefix: u8 },
-    V6 { net: [u8; 16], prefix: u8 },
+    V4 {
+        net: [u8; 4],
+        prefix: u8,
+    },
+    V6 {
+        net: [u8; 16],
+        prefix: u8,
+    },
 }
 
 /// Parse a comma-separated list of IPs / CIDRs. Pure (no global state) so it can
@@ -179,6 +188,19 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= a[i] ^ b[i];
     }
     diff == 0
+}
+
+/// Extract an RFC 6750 bearer credential from the Authorization header.
+/// Tokens in URL query strings are intentionally unsupported because URLs are
+/// routinely retained by access logs, browser history, and monitoring tools.
+pub fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(axum::http::header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
 }
 
 /// Validate a device owner bearer token (constant-time). Empty stored or
@@ -285,10 +307,7 @@ pub fn issue_turn_rest_credentials(user_id: &str) -> Option<(String, String, u64
     // Coturn REST username: expiry timestamp + opaque id (no colons in id).
     let id = safe_id.replace(':', "_");
     let username = format!("{expiry}:{id}");
-    let key = ring::hmac::Key::new(
-        ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY,
-        secret.as_bytes(),
-    );
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, secret.as_bytes());
     let tag = ring::hmac::sign(&key, username.as_bytes());
     let credential = base64::engine::general_purpose::STANDARD.encode(tag.as_ref());
     Some((username, credential, expiry))
@@ -480,7 +499,12 @@ pub fn evict_state(state: &AppState) {
     // once a device has no live sessions, hand its oldest waiter a real session.
     let stale_devices: HashSet<String> = stale.iter().map(|(_, dev)| dev.clone()).collect();
     for device_id in &stale_devices {
-        let still_active = state.ephemeral.read().sessions.values().any(|d| d == device_id);
+        let still_active = state
+            .ephemeral
+            .read()
+            .sessions
+            .values()
+            .any(|d| d == device_id);
         if !still_active {
             promote_queued_viewer(state, device_id);
         }
@@ -526,7 +550,8 @@ pub fn promote_queued_viewer(state: &AppState, device_id: &str) {
     let token = uuid::Uuid::new_v4().to_string();
     {
         let mut e = state.ephemeral.write();
-        e.session_transports.insert(session_id.clone(), transport.clone());
+        e.session_transports
+            .insert(session_id.clone(), transport.clone());
         e.sessions.insert(session_id.clone(), device_id.to_string());
         e.session_tokens.insert(session_id.clone(), token.clone());
         e.session_activity.insert(session_id.clone(), now);
@@ -574,8 +599,7 @@ mod tests {
         // SAFETY: tests run single-threaded here; set env for REST path.
         std::env::set_var("TURN_SECRET", "unit-test-secret");
         std::env::remove_var("TURN_CREDENTIAL");
-        let (user, cred, expiry) =
-            issue_turn_rest_credentials("device-abc").expect("rest creds");
+        let (user, cred, expiry) = issue_turn_rest_credentials("device-abc").expect("rest creds");
         assert!(user.contains(':'), "username must be expiry:id, got {user}");
         let (exp_str, id) = user.split_once(':').unwrap();
         assert_eq!(id, "device-abc");
@@ -610,13 +634,10 @@ mod tests {
         let turn = servers
             .iter()
             .find(|s| {
-                s.get("urls")
-                    .and_then(|u| u.as_array())
-                    .is_some_and(|a| {
-                        a.iter().any(|v| {
-                            v.as_str().is_some_and(|s| s.starts_with("turn:"))
-                        })
-                    })
+                s.get("urls").and_then(|u| u.as_array()).is_some_and(|a| {
+                    a.iter()
+                        .any(|v| v.as_str().is_some_and(|s| s.starts_with("turn:")))
+                })
             })
             .expect("turn entry");
         let username = turn.get("username").and_then(|v| v.as_str()).unwrap();

@@ -4,12 +4,14 @@ import com.luminaflex.domain.model.LuminaConfig
 
 /** Minimal YAML hints from `config/default.yaml` (no full parser). */
 object LuminaYamlDefaults {
-    private val relayUrlPattern = Regex(
-        """(?m)^\s*relayUrl:\s*(?:null|["']?(https?://[^\s"'#]+)["']?)\s*$""",
-    )
-    private val turnUrlPattern = Regex(
-        """(?m)^\s*turnUrl:\s*(?:null|["']?([^\s"'#]+)["']?)\s*$""",
-    )
+    private val relayUrlPattern =
+        Regex(
+            """(?m)^\s*relayUrl:\s*(?:null|["']?(https?://[^\s"'#]+)["']?)\s*$""",
+        )
+    private val turnUrlPattern =
+        Regex(
+            """(?m)^\s*turnUrl:\s*(?:null|["']?([^\s"'#]+)["']?)\s*$""",
+        )
     private val turnUserPattern = Regex("""(?m)^\s*turnUsername:\s*(\S+)\s*$""")
     private val turnCredPattern = Regex("""(?m)^\s*turnCredential:\s*(\S+)\s*$""")
     private val stunLinePattern = Regex("""^\s*-\s*["']?([^"'\n]+)["']?\s*$""")
@@ -71,11 +73,10 @@ object LuminaYamlDefaults {
         appendLine("  transportPreference: ${config.app.transportPreference.name}")
     }
 
-    private fun yamlScalar(value: String?): String =
-        when {
-            value.isNullOrBlank() -> "null"
-            else -> "\"${value.trimEnd('/')}\""
-        }
+    private fun yamlScalar(value: String?): String = when {
+        value.isNullOrBlank() -> "null"
+        else -> "\"${value.trimEnd('/')}\""
+    }
 
     private fun extractSection(yaml: String, section: String): String? {
         val start = Regex("""(?m)^$section:\s*$""").find(yaml)?.range?.last ?: return null
@@ -89,9 +90,16 @@ object LuminaYamlDefaults {
         if (blockStart < 0) return null
         val after = section.substring(blockStart)
         val lines = after.lineSequence().drop(1).takeWhile { it.startsWith(" ") || it.startsWith("\t") }
-        val urls = lines.mapNotNull { line ->
-            stunLinePattern.find(line.trim())?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
-        }.toList()
+        val urls =
+            lines
+                .mapNotNull { line ->
+                    stunLinePattern
+                        .find(line.trim())
+                        ?.groupValues
+                        ?.getOrNull(1)
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                }.toList()
         return urls.takeIf { it.isNotEmpty() }
     }
 }

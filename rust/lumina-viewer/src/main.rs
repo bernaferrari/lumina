@@ -6,11 +6,11 @@ use clap::Parser;
 use lumina_decode::VideoDecoder;
 use lumina_transport::latest::LatestSlot;
 use lumina_transport::quic::{QuicClient, QuicConfig};
+use lumina_transport::tls;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
-use lumina_transport::tls;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -66,9 +66,8 @@ async fn main() -> anyhow::Result<()> {
     });
 
     use lumina_core::capabilities::VideoCodec;
-    let mut decoder = VideoDecoder::try_new(VideoCodec::Av1).map_err(|error| {
-        anyhow::anyhow!("software AV1 decoder unavailable: {error}")
-    })?;
+    let mut decoder = VideoDecoder::try_new(VideoCodec::Av1)
+        .map_err(|error| anyhow::anyhow!("software AV1 decoder unavailable: {error}"))?;
     if decoder.uses_hardware_decode() {
         info!("macOS VideoToolbox hardware decode active");
     } else {
@@ -102,12 +101,10 @@ async fn main() -> anyhow::Result<()> {
             frames += 1;
             if frames.is_multiple_of(30) {
                 let elapsed_ms = started.elapsed().as_millis().max(1);
-                let fps_times_10 = frames
-                    .saturating_mul(10_000)
-                    / u64::try_from(elapsed_ms).unwrap_or(u64::MAX);
-                let mbps_times_100 = bytes
-                    .saturating_mul(800)
-                    / u64::try_from(elapsed_ms).unwrap_or(u64::MAX);
+                let fps_times_10 =
+                    frames.saturating_mul(10_000) / u64::try_from(elapsed_ms).unwrap_or(u64::MAX);
+                let mbps_times_100 =
+                    bytes.saturating_mul(800) / u64::try_from(elapsed_ms).unwrap_or(u64::MAX);
                 info!(
                     "decoded {}x{} frame #{frames} · {}.{} fps · {}.{} Mbps · rtt {:.1} ms",
                     decoded.width,

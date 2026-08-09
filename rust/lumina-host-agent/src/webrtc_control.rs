@@ -3,20 +3,22 @@ use std::sync::Arc;
 
 use lumina_capture::list_displays;
 use lumina_core::control::{
-    ControlMessage, MSG_CLIPBOARD, MSG_CURTAIN, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST,
-    MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY, MSG_STREAM_CONFIG,
+    ControlMessage, MSG_CLIPBOARD, MSG_CURTAIN, MSG_FILE_ACK, MSG_FILE_CHUNK,
+    MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS,
+    MSG_SELECT_DISPLAY, MSG_STREAM_CONFIG,
 };
 use lumina_core::file_browser::list_directory;
+use lumina_core::file_browser::resolve_upload_directory;
 use lumina_core::file_transfer::{
     finish_transfer, register_incoming_transfer_to, write_incoming_chunk,
 };
-use lumina_core::file_browser::resolve_upload_directory;
 use lumina_encode::EncodedAudioFrame;
 use lumina_transport::webrtc::WebRtcConnection;
 use tokio::sync::broadcast;
 use tracing::{info, warn};
 
 use crate::clipboard_sync::set_host_clipboard;
+use crate::control::HostPermissions;
 use crate::curtain::set_curtain;
 use crate::file_ops;
 use crate::input_injection;
@@ -27,6 +29,7 @@ pub async fn run_webrtc_control_loop(
     display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
     mut audio_rx: broadcast::Receiver<EncodedAudioFrame>,
+    permissions: HostPermissions,
 ) {
     if let Ok(displays) = list_displays() {
         let payload = ControlMessage::display_list(&displays).encode();
@@ -77,6 +80,7 @@ pub async fn run_webrtc_control_loop(
                     message,
                     &display_index,
                     &stream_config,
+                    permissions,
                 )
                 .await
                 {
@@ -92,6 +96,7 @@ async fn handle_message(
     message: ControlMessage,
     display_index: &Arc<AtomicUsize>,
     stream_config: &Arc<StreamRuntimeConfig>,
+    permissions: HostPermissions,
 ) -> lumina_core::error::Result<()> {
     match message.kind {
         MSG_LIST_DISPLAYS => {
@@ -100,14 +105,17 @@ async fn handle_message(
                 .send_control(&ControlMessage::display_list(&displays).encode())
                 .await?;
         }
-        MSG_CLIPBOARD => {
+        MSG_CLIPBOARD if permissions.clipboard => {
             if let Ok(payload) = message.parse_clipboard() {
                 if payload.has_image() {
                     let byte_count = payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
                     info!("clipboard image updated from viewer ({byte_count} bytes)");
                 }
                 if !payload.text.is_empty() {
-                    info!("clipboard updated from viewer ({} chars)", payload.text.len());
+                    info!(
+                        "clipboard updated from viewer ({} chars)",
+                        payload.text.len()
+                    );
                 }
                 set_host_clipboard(&payload);
             }
@@ -136,7 +144,7 @@ async fn handle_message(
                 );
             }
         }
-        MSG_INPUT => {
+        MSG_INPUT if permissions.input => {
             if let Ok(json) = message.parse_input_json() {
                 let (max_w, max_h, _, _, _) = stream_config.snapshot();
                 let displays = list_displays().unwrap_or_default();
@@ -148,12 +156,12 @@ async fn handle_message(
                 input_injection::inject_input(&json, max_w, max_h, dw, dh);
             }
         }
-        MSG_CURTAIN => {
+        MSG_CURTAIN if permissions.input => {
             if let Ok(enabled) = message.parse_curtain() {
                 set_curtain(enabled);
             }
         }
-        MSG_LIST_DIR => {
+        MSG_LIST_DIR if permissions.files => {
             if let Ok(request) = message.parse_list_dir() {
                 let listing = list_directory(&request.path);
                 connection
@@ -161,13 +169,17 @@ async fn handle_message(
                     .await?;
             }
         }
-        MSG_FILE_DOWNLOAD_REQUEST => {
+        MSG_FILE_DOWNLOAD_REQUEST if permissions.files => {
             if let Ok(request) = message.parse_file_download_request() {
-                let _ = file_ops::send_file_over_webrtc(connection, &request.path, &request.transfer_id)
-                    .await;
+                let _ = file_ops::send_file_over_webrtc(
+                    connection,
+                    &request.path,
+                    &request.transfer_id,
+                )
+                .await;
             }
         }
-        MSG_FILE_START => {
+        MSG_FILE_START if permissions.files => {
             if let Ok(start) = message.parse_file_start() {
                 let destination = start
                     .remote_path
@@ -176,7 +188,7 @@ async fn handle_message(
                 let _ = register_incoming_transfer_to(&start, destination.as_deref());
             }
         }
-        MSG_FILE_CHUNK => {
+        MSG_FILE_CHUNK if permissions.files => {
             if let Ok((transfer_id, offset, eof, data)) = message.parse_file_chunk() {
                 let bytes_received = write_incoming_chunk(&transfer_id, offset, &data)
                     .unwrap_or_else(|error| {

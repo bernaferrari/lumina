@@ -64,7 +64,7 @@ flowchart TD
 | `:app:android` | Android viewer + MediaProjection host (primary mobile target) |
 | `:app:ios` | iOS Compose viewer |
 | `app/web` | Browser/PWA viewer: AV1 via WebCodecs, WebSocket (LAN) or WebRTC (relay) |
-| `:app:eventlog` | Shared session-event logging |
+| `:shared:eventlog` | Shared session-event logging |
 
 ### Rust workspace (`rust/`, 16 crates)
 
@@ -128,9 +128,11 @@ experimental and not native-handshake parity.
 
 - `CredentialVault` persists per-host VNC/RDP/relay passwords in a SQLDelight
   `host_credential` table, sealed with `SecretCipher`.
-- `SecretCipher` is **encrypt-then-MAC AEAD**: prefers a Rust ChaCha20-Poly1305 backend
-  the engine registers at startup, falling back to JVM AES-GCM / iOS Keychain-derived
-  keys so a faulty backend never locks a user out.
+- `SecretCipher` prefers the engine's Rust ChaCha20-Poly1305 backend. Its random
+  256-bit data key is stored in an owner-only desktop file, wrapped by Android
+  Keystore, or stored as a device-only iOS Keychain item. Legacy PBKDF2 keys are
+  accepted for reads during migration; platform AES implementations remain the
+  compatibility path for records created before the engine starts.
 - Config credential fields (relay/TURN/viewer tokens) are sealed at the storage boundary;
   config files are chmod **0600** on POSIX. Legacy Base64 plaintext values are migrated
   one-shot on next read.

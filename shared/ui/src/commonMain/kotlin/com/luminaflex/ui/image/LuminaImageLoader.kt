@@ -16,13 +16,11 @@ fun ConfigureLuminaImageLoading() {
 }
 
 @OptIn(ExperimentalCoilApi::class)
-fun buildLuminaImageLoader(context: PlatformContext): ImageLoader {
-    return ImageLoader.Builder(context)
-        .components {
-            registerNetworkFetcher()
-        }
-        .crossfade(true)
-        .build()
-}
+fun buildLuminaImageLoader(context: PlatformContext): ImageLoader = ImageLoader
+    .Builder(context)
+    .components {
+        registerNetworkFetcher()
+    }.crossfade(true)
+    .build()
 
 internal expect fun coil3.ComponentRegistry.Builder.registerNetworkFetcher()

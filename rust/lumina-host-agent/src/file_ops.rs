@@ -1,10 +1,10 @@
-use std::fs::File;
-use std::io::Read;
 use lumina_core::control::{ControlMessage, FileStartPayload, FILE_CHUNK_SIZE};
-use lumina_core::file_browser::resolve_download_file;
 use lumina_core::error::Result;
+use lumina_core::file_browser::resolve_download_file;
 use lumina_transport::quic::ControlStream;
 use lumina_transport::webrtc::WebRtcConnection;
+use std::fs::File;
+use std::io::Read;
 
 pub async fn send_file_to_viewer(
     stream: &mut ControlStream,
@@ -26,7 +26,9 @@ pub async fn send_file_to_viewer(
     let mut offset = 0u64;
     let mut buffer = vec![0u8; FILE_CHUNK_SIZE];
     loop {
-        let read_len = file.read(&mut buffer).map_err(lumina_core::error::LuminaError::Io)?;
+        let read_len = file
+            .read(&mut buffer)
+            .map_err(lumina_core::error::LuminaError::Io)?;
         if read_len == 0 {
             break;
         }
@@ -72,7 +74,9 @@ pub async fn send_file_over_webrtc(
     let mut offset = 0u64;
     let mut buffer = vec![0u8; FILE_CHUNK_SIZE];
     loop {
-        let read_len = file.read(&mut buffer).map_err(lumina_core::error::LuminaError::Io)?;
+        let read_len = file
+            .read(&mut buffer)
+            .map_err(lumina_core::error::LuminaError::Io)?;
         if read_len == 0 {
             break;
         }
@@ -82,8 +86,13 @@ pub async fn send_file_over_webrtc(
         let eof = offset >= total_bytes;
         connection
             .send_control(
-                &ControlMessage::file_chunk(transfer_id, offset.saturating_sub(chunk_len), chunk, eof)
-                    .encode(),
+                &ControlMessage::file_chunk(
+                    transfer_id,
+                    offset.saturating_sub(chunk_len),
+                    chunk,
+                    eof,
+                )
+                .encode(),
             )
             .await?;
         if eof {

@@ -8,8 +8,4 @@ package com.luminaflex.domain.model
  * [lastSeenEpochMs] is null when the relay has no record for the host (not pinned
  * / first run), and the host is reported [online] = false.
  */
-data class HostOnlineStatus(
-    val hostId: String,
-    val online: Boolean,
-    val lastSeenEpochMs: Long?,
-)
+data class HostOnlineStatus(val hostId: String, val online: Boolean, val lastSeenEpochMs: Long?)

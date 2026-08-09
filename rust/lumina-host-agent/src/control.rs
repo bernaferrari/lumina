@@ -3,19 +3,8 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use lumina_capture::list_displays;
-use lumina_core::control::{
-    ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
-    MSG_CLIPBOARD, MSG_CURTAIN, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
-    MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS,
-    MSG_POWER_ACTION, MSG_SELECT_DISPLAY, MSG_SESSION_TRANSFER, MSG_SET_SCROLL_DIR,
-    MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO, MSG_VPN_START, MSG_VPN_STOP, MSG_WHITEBOARD,
-};
-use lumina_core::file_browser::{list_directory, resolve_upload_directory};
-use lumina_core::file_transfer::{
-    finish_transfer, register_incoming_transfer_to, write_incoming_chunk,
-};
 use crate::audio_playback;
+use crate::audit;
 use crate::clipboard_sync::{
     hash_bytes, read_host_clipboard_image, read_host_clipboard_text, set_host_clipboard,
     ClipboardSyncState,
@@ -23,12 +12,31 @@ use crate::clipboard_sync::{
 use crate::curtain;
 use crate::file_ops;
 use crate::input_injection;
-use crate::audit;
+use lumina_capture::list_displays;
+use lumina_core::control::{
+    ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
+    MSG_COLLAB_PARTICIPANT, MSG_CURTAIN, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK,
+    MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR,
+    MSG_LIST_DISPLAYS, MSG_POWER_ACTION, MSG_SELECT_DISPLAY, MSG_SESSION_TRANSFER,
+    MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG, MSG_VIEWER_VIDEO, MSG_VPN_START, MSG_VPN_STOP,
+    MSG_WHITEBOARD,
+};
+use lumina_core::file_browser::{list_directory, resolve_upload_directory};
+use lumina_core::file_transfer::{
+    finish_transfer, register_incoming_transfer_to, write_incoming_chunk,
+};
 
 static VIEWER_AUDIO_TX: LazyLock<SyncSender<(u32, u8, Vec<u8>)>> =
     LazyLock::new(audio_playback::spawn_viewer_audio_playback);
 use crate::power_action::{self, DisconnectPowerAction, RemotePowerAction};
 use crate::stream_runtime::StreamRuntimeConfig;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HostPermissions {
+    pub input: bool,
+    pub clipboard: bool,
+    pub files: bool,
+}
 use lumina_core::error::Result;
 use lumina_encode::EncodedAudioFrame;
 use lumina_transport::quic::ControlStream;
@@ -63,6 +71,7 @@ pub async fn run_control_loop(
     // Whether viewers may start a VPN tunnel (TUN/TAP over QUIC). Sourced from
     // the host `--enable-vpn` flag.
     enable_vpn: bool,
+    permissions: HostPermissions,
 ) -> Result<()> {
     if let Ok(displays) = list_displays() {
         stream
@@ -117,7 +126,7 @@ pub async fn run_control_loop(
                 };
                 // Any injected input refreshes the idle-timeout clock. Checked
                 // before `message` is moved into the handler.
-                if message.kind == MSG_INPUT {
+                if message.kind == MSG_INPUT && permissions.input {
                     last_input.store(now_millis(), Ordering::Relaxed);
                 }
                 if let Err(error) = handle_control_message(
@@ -130,6 +139,7 @@ pub async fn run_control_loop(
                     allow_power_actions,
                     &connection,
                     enable_vpn,
+                    permissions,
                     &mut vpn,
                 )
                 .await
@@ -138,7 +148,8 @@ pub async fn run_control_loop(
                 }
             }
             _ = clipboard_poll.tick() => {
-                if let Some(text) = read_host_clipboard_text() {
+                if permissions.clipboard {
+                    if let Some(text) = read_host_clipboard_text() {
                     let already_synced = clipboard.last_host_text.as_deref() == Some(text.as_str())
                         || clipboard.last_viewer_text.as_deref() == Some(text.as_str());
                     if !already_synced {
@@ -175,6 +186,7 @@ pub async fn run_control_loop(
                             audit::record_clipboard_sync(&session_id, "to_viewer");
                         }
                     }
+                    }
                 }
             }
         }
@@ -194,266 +206,258 @@ async fn handle_control_message(
     allow_power_actions: bool,
     connection: &lumina_transport::quic::QuicConnection,
     enable_vpn: bool,
+    permissions: HostPermissions,
     #[allow(unused_variables)] vpn: &mut Option<crate::vpn_tunnel::VpnHandle>,
 ) -> Result<()> {
     match message.kind {
-            MSG_LIST_DISPLAYS => {
-                let displays = list_displays().unwrap_or_default();
+        MSG_LIST_DISPLAYS => {
+            let displays = list_displays().unwrap_or_default();
+            stream
+                .send_message(&ControlMessage::display_list(&displays))
+                .await?;
+        }
+        MSG_CLIPBOARD if permissions.clipboard => match message.parse_clipboard() {
+            Ok(payload) => {
+                if !payload.text.is_empty() {
+                    clipboard.last_viewer_text = Some(payload.text.clone());
+                    clipboard.last_host_text = Some(payload.text.clone());
+                    info!(
+                        "clipboard updated from viewer ({} chars)",
+                        payload.text.len()
+                    );
+                }
+                if payload.has_image() {
+                    let image_hash = payload.image_bytes().as_deref().map(hash_bytes);
+                    clipboard.last_viewer_image_hash = image_hash;
+                    clipboard.last_host_image_hash = image_hash;
+                    let byte_count = payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
+                    info!("clipboard image updated from viewer ({byte_count} bytes)");
+                }
+                set_host_clipboard(&payload);
+                audit::record_clipboard_sync(session_id, "to_host");
+            }
+            Err(error) => warn!("invalid clipboard payload: {error}"),
+        },
+        MSG_SELECT_DISPLAY => match message.parse_select_display_index() {
+            Ok(index) => {
+                let display_count = list_displays().map(|d| d.len()).unwrap_or(0);
+                if index < display_count {
+                    display_index.store(index, Ordering::SeqCst);
+                    info!("viewer selected display {index}");
+                } else {
+                    warn!(
+                        "rejecting out-of-range display selection {index} (have {display_count})"
+                    );
+                }
+            }
+            Err(error) => warn!("invalid display selection: {error}"),
+        },
+        MSG_STREAM_CONFIG => match message.parse_stream_config() {
+            Ok(config) => {
+                stream_config.apply(
+                    config.max_width,
+                    config.max_height,
+                    config.bitrate_kbps,
+                    config.max_fps,
+                    &config.color_space,
+                );
+                info!(
+                    "viewer stream config: {}x{} {}kbps {}fps {}",
+                    config.max_width,
+                    config.max_height,
+                    config.bitrate_kbps,
+                    config.max_fps,
+                    config.color_space
+                );
+            }
+            Err(error) => warn!("invalid stream config: {error}"),
+        },
+        MSG_LIST_DIR if permissions.files => match message.parse_list_dir() {
+            Ok(request) => {
+                let listing = list_directory(&request.path);
                 stream
-                    .send_message(&ControlMessage::display_list(&displays))
+                    .send_message(&ControlMessage::dir_list(&listing))
                     .await?;
             }
-            MSG_CLIPBOARD => match message.parse_clipboard() {
-                Ok(payload) => {
-                    if !payload.text.is_empty() {
-                        clipboard.last_viewer_text = Some(payload.text.clone());
-                        clipboard.last_host_text = Some(payload.text.clone());
-                        info!("clipboard updated from viewer ({} chars)", payload.text.len());
-                    }
-                    if payload.has_image() {
-                        let image_hash = payload.image_bytes().as_deref().map(hash_bytes);
-                        clipboard.last_viewer_image_hash = image_hash;
-                        clipboard.last_host_image_hash = image_hash;
-                        let byte_count = payload.image_bytes().map(|bytes| bytes.len()).unwrap_or(0);
-                        info!("clipboard image updated from viewer ({byte_count} bytes)");
-                    }
-                    set_host_clipboard(&payload);
-                    audit::record_clipboard_sync(session_id, "to_host");
+            Err(error) => warn!("invalid list dir request: {error}"),
+        },
+        MSG_FILE_DOWNLOAD_REQUEST if permissions.files => match message
+            .parse_file_download_request()
+        {
+            Ok(request) => {
+                if let Err(error) =
+                    file_ops::send_file_to_viewer(stream, &request.path, &request.transfer_id).await
+                {
+                    warn!("failed to send file {} to viewer: {error}", request.path);
+                } else {
+                    let size = std::fs::metadata(&request.path)
+                        .map(|meta| meta.len())
+                        .unwrap_or(0);
+                    info!("sent remote file to viewer: {}", request.path);
+                    audit::record_file_transfer(session_id, "download", &request.path, size);
                 }
-                Err(error) => warn!("invalid clipboard payload: {error}"),
-            },
-            MSG_SELECT_DISPLAY => match message.parse_select_display_index() {
-                Ok(index) => {
-                    let display_count = list_displays().map(|d| d.len()).unwrap_or(0);
-                    if index < display_count {
-                        display_index.store(index, Ordering::SeqCst);
-                        info!("viewer selected display {index}");
-                    } else {
-                        warn!(
-                            "rejecting out-of-range display selection {index} (have {display_count})"
+            }
+            Err(error) => warn!("invalid file download request: {error}"),
+        },
+        MSG_FILE_START if permissions.files => match message.parse_file_start() {
+            Ok(start) => {
+                let destination = start
+                    .remote_path
+                    .as_deref()
+                    .and_then(|path| resolve_upload_directory(Some(path)).ok());
+                match register_incoming_transfer_to(&start, destination.as_deref()) {
+                    Ok(path) => {
+                        info!(
+                            "file transfer started: {} -> {} ({} bytes)",
+                            start.transfer_id,
+                            path.display(),
+                            start.total_bytes
                         );
+                        let name = start.remote_path.as_deref().unwrap_or(&start.transfer_id);
+                        audit::record_file_transfer(session_id, "upload", name, start.total_bytes);
+                    }
+                    Err(error) => warn!("failed to register file transfer: {error}"),
+                }
+            }
+            Err(error) => warn!("invalid file start: {error}"),
+        },
+        MSG_FILE_CHUNK if permissions.files => match message.parse_file_chunk() {
+            Ok((transfer_id, offset, eof, data)) => {
+                let bytes_received = match write_incoming_chunk(&transfer_id, offset, &data) {
+                    Ok(received) => received,
+                    Err(error) => {
+                        warn!("failed to write file chunk: {error}");
+                        offset.saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX))
+                    }
+                };
+                stream
+                    .send_message(&ControlMessage::file_ack(&transfer_id, bytes_received))
+                    .await?;
+                if eof {
+                    if let Some(path) = finish_transfer(&transfer_id) {
+                        info!("file transfer {transfer_id} complete -> {}", path.display());
                     }
                 }
-                Err(error) => warn!("invalid display selection: {error}"),
-            },
-            MSG_STREAM_CONFIG => match message.parse_stream_config() {
-                Ok(config) => {
-                    stream_config.apply(
-                        config.max_width,
-                        config.max_height,
-                        config.bitrate_kbps,
-                        config.max_fps,
-                        &config.color_space,
-                    );
-                    info!(
-                        "viewer stream config: {}x{} {}kbps {}fps {}",
-                        config.max_width,
-                        config.max_height,
-                        config.bitrate_kbps,
-                        config.max_fps,
-                        config.color_space
-                    );
+            }
+            Err(error) => warn!("invalid file chunk: {error}"),
+        },
+        MSG_COLLAB_CURSOR => match message.parse_collab_cursor() {
+            Ok(cursor) => {
+                info!(
+                    "collab cursor {} ({}, {}) active={}",
+                    cursor.name, cursor.x, cursor.y, cursor.active
+                );
+                stream
+                    .send_message(&ControlMessage::collab_cursor(&cursor))
+                    .await?;
+            }
+            Err(error) => warn!("invalid collab cursor: {error}"),
+        },
+        MSG_COLLAB_PARTICIPANT => match message.parse_collab_participant() {
+            Ok(participant) => {
+                info!(
+                    "collab participant {} joined={}",
+                    participant.name, participant.joined
+                );
+                stream
+                    .send_message(&ControlMessage::collab_participant(&participant))
+                    .await?;
+            }
+            Err(error) => warn!("invalid collab participant: {error}"),
+        },
+        MSG_AUDIO_FRAME => match message.parse_audio_frame() {
+            Ok(frame) => {
+                let _ =
+                    VIEWER_AUDIO_TX.try_send((frame.sample_rate, frame.channels, frame.samples));
+            }
+            Err(error) => warn!("invalid audio frame: {error}"),
+        },
+        MSG_VIEWER_VIDEO => match message.parse_viewer_video() {
+            Ok(video) => info!(
+                "viewer video {}x{} keyframe={} ({} bytes)",
+                video.width,
+                video.height,
+                video.keyframe,
+                video.payload.len()
+            ),
+            Err(error) => warn!("invalid viewer video: {error}"),
+        },
+        MSG_INPUT if permissions.input => match message.parse_input_json() {
+            Ok(json) => {
+                let display_idx = display_index.load(Ordering::SeqCst);
+                let (stream_w, stream_h, _, _, _) = stream_config.snapshot();
+                let (display_w, display_h) = list_displays()
+                    .ok()
+                    .and_then(|displays| {
+                        displays
+                            .into_iter()
+                            .find(|d| d.index == display_idx)
+                            .map(|d| (d.width, d.height))
+                    })
+                    .unwrap_or((stream_w, stream_h));
+                input_injection::inject_input(&json, stream_w, stream_h, display_w, display_h);
+                audit::record_input_injection(session_id, classify_input_kind(&json));
+            }
+            Err(error) => warn!("invalid input payload: {error}"),
+        },
+        MSG_CURTAIN if permissions.input => match message.parse_curtain() {
+            Ok(enabled) => {
+                curtain::set_curtain(enabled);
+                if enabled {
+                    info!("privacy curtain enabled — locals see a blank screen");
+                } else {
+                    info!("privacy curtain disabled");
                 }
-                Err(error) => warn!("invalid stream config: {error}"),
-            },
-            MSG_LIST_DIR => match message.parse_list_dir() {
-                Ok(request) => {
-                    let listing = list_directory(&request.path);
-                    stream
-                        .send_message(&ControlMessage::dir_list(&listing))
-                        .await?;
+            }
+            Err(error) => warn!("invalid curtain payload: {error}"),
+        },
+        MSG_SET_SCROLL_DIR => match message.parse_scroll_dir() {
+            Ok(reversed) => {
+                input_injection::set_reverse_scroll(reversed);
+                if reversed {
+                    info!("reverse scroll enabled — viewer scroll inverted on host");
+                } else {
+                    info!("reverse scroll disabled");
                 }
-                Err(error) => warn!("invalid list dir request: {error}"),
-            },
-            MSG_FILE_DOWNLOAD_REQUEST => match message.parse_file_download_request() {
-                Ok(request) => {
-                    if let Err(error) = file_ops::send_file_to_viewer(
-                        stream,
-                        &request.path,
-                        &request.transfer_id,
-                    )
-                    .await
-                    {
+            }
+            Err(error) => warn!("invalid scroll-direction payload: {error}"),
+        },
+        MSG_FILE_ACK | MSG_DISPLAY_LIST | MSG_DIR_LIST => {}
+        MSG_CHAT => match message.parse_chat() {
+            Ok(chat) => info!(
+                "chat from {}: {}",
+                if chat.from_host { "host" } else { "viewer" },
+                chat.text
+            ),
+            Err(error) => warn!("invalid chat payload: {error}"),
+        },
+        MSG_WHITEBOARD => match message.parse_whiteboard() {
+            Ok(paths) => {
+                if paths.iter().any(|path| path.clear) {
+                    info!("whiteboard cleared by viewer");
+                } else {
+                    let strokes = paths.len();
+                    let points: usize = paths.iter().map(|path| path.points.len()).sum();
+                    info!("whiteboard annotation: {strokes} stroke(s), {points} point(s)");
+                }
+            }
+            Err(error) => warn!("invalid whiteboard payload: {error}"),
+        },
+        MSG_POWER_ACTION => match message.parse_power_action() {
+            Ok(payload) => match RemotePowerAction::parse(&payload.action) {
+                Some(action) => {
+                    if !allow_power_actions {
                         warn!(
-                            "failed to send file {} to viewer: {error}",
-                            request.path
+                            "power action {} requested but power actions are disabled",
+                            action.as_str()
                         );
-                    } else {
-                        let size = std::fs::metadata(&request.path)
-                            .map(|meta| meta.len())
-                            .unwrap_or(0);
-                        info!("sent remote file to viewer: {}", request.path);
-                        audit::record_file_transfer(session_id, "download", &request.path, size);
-                    }
-                }
-                Err(error) => warn!("invalid file download request: {error}"),
-            },
-            MSG_FILE_START => match message.parse_file_start() {
-                Ok(start) => {
-                    let destination = start
-                        .remote_path
-                        .as_deref()
-                        .and_then(|path| resolve_upload_directory(Some(path)).ok());
-                    match register_incoming_transfer_to(&start, destination.as_deref()) {
-                        Ok(path) => {
-                            info!(
-                                "file transfer started: {} -> {} ({} bytes)",
-                                start.transfer_id, path.display(), start.total_bytes
-                            );
-                            let name = start.remote_path.as_deref().unwrap_or(&start.transfer_id);
-                            audit::record_file_transfer(session_id, "upload", name, start.total_bytes);
-                        }
-                        Err(error) => warn!("failed to register file transfer: {error}"),
-                    }
-                }
-                Err(error) => warn!("invalid file start: {error}"),
-            },
-            MSG_FILE_CHUNK => match message.parse_file_chunk() {
-                Ok((transfer_id, offset, eof, data)) => {
-                    let bytes_received = match write_incoming_chunk(&transfer_id, offset, &data) {
-                        Ok(received) => received,
-                        Err(error) => {
-                            warn!("failed to write file chunk: {error}");
-                            offset.saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX))
-                        }
-                    };
-                    stream
-                        .send_message(&ControlMessage::file_ack(&transfer_id, bytes_received))
-                        .await?;
-                    if eof {
-                        if let Some(path) = finish_transfer(&transfer_id) {
-                            info!("file transfer {transfer_id} complete -> {}", path.display());
-                        }
-                    }
-                }
-                Err(error) => warn!("invalid file chunk: {error}"),
-            },
-            MSG_COLLAB_CURSOR => match message.parse_collab_cursor() {
-                Ok(cursor) => {
-                    info!(
-                        "collab cursor {} ({}, {}) active={}",
-                        cursor.name, cursor.x, cursor.y, cursor.active
-                    );
-                    stream
-                        .send_message(&ControlMessage::collab_cursor(&cursor))
-                        .await?;
-                }
-                Err(error) => warn!("invalid collab cursor: {error}"),
-            },
-            MSG_COLLAB_PARTICIPANT => match message.parse_collab_participant() {
-                Ok(participant) => {
-                    info!(
-                        "collab participant {} joined={}",
-                        participant.name, participant.joined
-                    );
-                    stream
-                        .send_message(&ControlMessage::collab_participant(&participant))
-                        .await?;
-                }
-                Err(error) => warn!("invalid collab participant: {error}"),
-            },
-            MSG_AUDIO_FRAME => match message.parse_audio_frame() {
-                Ok(frame) => {
-                    let _ = VIEWER_AUDIO_TX.try_send((
-                        frame.sample_rate,
-                        frame.channels,
-                        frame.samples,
-                    ));
-                }
-                Err(error) => warn!("invalid audio frame: {error}"),
-            },
-            MSG_VIEWER_VIDEO => match message.parse_viewer_video() {
-                Ok(video) => info!(
-                    "viewer video {}x{} keyframe={} ({} bytes)",
-                    video.width,
-                    video.height,
-                    video.keyframe,
-                    video.payload.len()
-                ),
-                Err(error) => warn!("invalid viewer video: {error}"),
-            },
-            MSG_INPUT => match message.parse_input_json() {
-                Ok(json) => {
-                    let display_idx = display_index.load(Ordering::SeqCst);
-                    let (stream_w, stream_h, _, _, _) = stream_config.snapshot();
-                    let (display_w, display_h) = list_displays()
-                        .ok()
-                        .and_then(|displays| {
-                            displays
-                                .into_iter()
-                                .find(|d| d.index == display_idx)
-                                .map(|d| (d.width, d.height))
-                        })
-                        .unwrap_or((stream_w, stream_h));
-                    input_injection::inject_input(
-                        &json,
-                        stream_w,
-                        stream_h,
-                        display_w,
-                        display_h,
-                    );
-                    audit::record_input_injection(session_id, classify_input_kind(&json));
-                }
-                Err(error) => warn!("invalid input payload: {error}"),
-            },
-            MSG_CURTAIN => match message.parse_curtain() {
-                Ok(enabled) => {
-                    curtain::set_curtain(enabled);
-                    if enabled {
-                        info!("privacy curtain enabled — locals see a blank screen");
-                    } else {
-                        info!("privacy curtain disabled");
-                    }
-                }
-                Err(error) => warn!("invalid curtain payload: {error}"),
-            },
-            MSG_SET_SCROLL_DIR => match message.parse_scroll_dir() {
-                Ok(reversed) => {
-                    input_injection::set_reverse_scroll(reversed);
-                    if reversed {
-                        info!("reverse scroll enabled — viewer scroll inverted on host");
-                    } else {
-                        info!("reverse scroll disabled");
-                    }
-                }
-                Err(error) => warn!("invalid scroll-direction payload: {error}"),
-            },
-            MSG_FILE_ACK | MSG_DISPLAY_LIST | MSG_DIR_LIST => {}
-            MSG_CHAT => match message.parse_chat() {
-                Ok(chat) => info!(
-                    "chat from {}: {}",
-                    if chat.from_host { "host" } else { "viewer" },
-                    chat.text
-                ),
-                Err(error) => warn!("invalid chat payload: {error}"),
-            },
-            MSG_WHITEBOARD => match message.parse_whiteboard() {
-                Ok(paths) => {
-                    if paths.iter().any(|path| path.clear) {
-                        info!("whiteboard cleared by viewer");
-                    } else {
-                        let strokes = paths.len();
-                        let points: usize = paths.iter().map(|path| path.points.len()).sum();
-                        info!("whiteboard annotation: {strokes} stroke(s), {points} point(s)");
-                    }
-                }
-                Err(error) => warn!("invalid whiteboard payload: {error}"),
-            },
-            MSG_POWER_ACTION => match message.parse_power_action() {
-                Ok(payload) => match RemotePowerAction::parse(&payload.action) {
-                    Some(action) => {
-                        if !allow_power_actions {
-                            warn!(
-                                "power action {} requested but power actions are disabled",
-                                action.as_str()
-                            );
-                            audit::record_power_action(
-                                session_id,
-                                action.as_str(),
-                                false,
-                                "denied: power actions disabled",
-                            );
-                            let _ = stream
+                        audit::record_power_action(
+                            session_id,
+                            action.as_str(),
+                            false,
+                            "denied: power actions disabled",
+                        );
+                        let _ = stream
                                 .send_message(&ControlMessage::chat(
                                     format!(
                                         "Power action '{}' denied — remote power actions are disabled on the host.",
@@ -462,157 +466,152 @@ async fn handle_control_message(
                                     true,
                                 ))
                                 .await;
-                        } else {
-                            info!("viewer requested power action: {}", action.as_str());
-                            // Send the confirmation before executing reboot/shutdown,
-                            // which terminate the process before a later send could land.
-                            let _ = stream
-                                .send_message(&ControlMessage::chat(
-                                    format!("Executing remote {}…", action.as_str()),
-                                    true,
-                                ))
-                                .await;
-                            let outcome = match tokio::task::spawn_blocking(move || {
-                                power_action::execute_remote(action)
-                            })
-                            .await
-                            {
-                                Ok(inner) => inner,
-                                Err(join_error) => {
-                                    Err(format!("power action task failed: {join_error}"))
-                                }
-                            };
-                            match outcome {
-                                Ok(()) => {
-                                    audit::record_power_action(
-                                        session_id,
-                                        action.as_str(),
-                                        true,
-                                        "executed",
-                                    );
-                                }
-                                Err(error) => {
-                                    warn!("power action {} failed: {error}", action.as_str());
-                                    audit::record_power_action(
-                                        session_id,
-                                        action.as_str(),
-                                        false,
-                                        &error,
-                                    );
-                                    let _ = stream
-                                        .send_message(&ControlMessage::chat(
-                                            format!(
-                                                "Power action '{}' failed: {error}",
-                                                action.as_str()
-                                            ),
-                                            true,
-                                        ))
-                                        .await;
-                                }
-                            }
-                        }
-                    }
-                    None => warn!("unknown power action requested: {}", payload.action),
-                },
-                Err(error) => warn!("invalid power action payload: {error}"),
-            },
-            MSG_SESSION_TRANSFER => match message.parse_session_transfer() {
-                Ok(payload) => {
-                    info!(
-                        "session transfer initiated: {} → {} (transfer {}){}",
-                        payload.from_device,
-                        payload.to_device,
-                        payload.transfer_id,
-                        payload
-                            .message
-                            .as_deref()
-                            .map(|m| format!(" — {m}"))
-                            .unwrap_or_default()
-                    );
-                    audit::record_session_transfer(
-                        session_id,
-                        &payload.transfer_id,
-                        &payload.from_device,
-                        &payload.to_device,
-                        "initiated",
-                        payload.message.as_deref(),
-                    );
-                }
-                Err(error) => warn!("invalid session-transfer payload: {error}"),
-            },
-            MSG_VPN_START => match message.parse_vpn_config() {
-                Ok(config) => {
-                    if !enable_vpn {
-                        warn!(
-                            "VPN start requested for {session_id} but --enable-vpn is not set"
-                        );
-                        audit::record_connection_rejected(session_id, "vpn_disabled");
+                    } else {
+                        info!("viewer requested power action: {}", action.as_str());
+                        // Send the confirmation before executing reboot/shutdown,
+                        // which terminate the process before a later send could land.
                         let _ = stream
                             .send_message(&ControlMessage::chat(
-                                "VPN tunneling is disabled on this host (requires --enable-vpn).",
+                                format!("Executing remote {}…", action.as_str()),
                                 true,
                             ))
                             .await;
-                    } else {
-                        #[cfg(feature = "vpn")]
+                        let outcome = match tokio::task::spawn_blocking(move || {
+                            power_action::execute_remote(action)
+                        })
+                        .await
                         {
-                            match crate::vpn_tunnel::start_vpn(
-                                connection.clone(),
-                                config.clone(),
-                                session_id,
-                            )
-                            .await
-                            {
-                                Some(handle) => {
-                                    *vpn = Some(handle);
-                                    info!(
-                                        "VPN tunnel started for {session_id} on {}",
-                                        config.subnet
-                                    );
-                                    let _ = stream
-                                        .send_message(&ControlMessage::chat(
-                                            format!(
-                                                "VPN tunnel up on {} (mtu {}).",
-                                                config.subnet, config.mtu
-                                            ),
-                                            true,
-                                        ))
-                                        .await;
-                                }
-                                None => {
-                                    let _ = stream
+                            Ok(inner) => inner,
+                            Err(join_error) => {
+                                Err(format!("power action task failed: {join_error}"))
+                            }
+                        };
+                        match outcome {
+                            Ok(()) => {
+                                audit::record_power_action(
+                                    session_id,
+                                    action.as_str(),
+                                    true,
+                                    "executed",
+                                );
+                            }
+                            Err(error) => {
+                                warn!("power action {} failed: {error}", action.as_str());
+                                audit::record_power_action(
+                                    session_id,
+                                    action.as_str(),
+                                    false,
+                                    &error,
+                                );
+                                let _ = stream
+                                    .send_message(&ControlMessage::chat(
+                                        format!(
+                                            "Power action '{}' failed: {error}",
+                                            action.as_str()
+                                        ),
+                                        true,
+                                    ))
+                                    .await;
+                            }
+                        }
+                    }
+                }
+                None => warn!("unknown power action requested: {}", payload.action),
+            },
+            Err(error) => warn!("invalid power action payload: {error}"),
+        },
+        MSG_SESSION_TRANSFER => match message.parse_session_transfer() {
+            Ok(payload) => {
+                info!(
+                    "session transfer initiated: {} → {} (transfer {}){}",
+                    payload.from_device,
+                    payload.to_device,
+                    payload.transfer_id,
+                    payload
+                        .message
+                        .as_deref()
+                        .map(|m| format!(" — {m}"))
+                        .unwrap_or_default()
+                );
+                audit::record_session_transfer(
+                    session_id,
+                    &payload.transfer_id,
+                    &payload.from_device,
+                    &payload.to_device,
+                    "initiated",
+                    payload.message.as_deref(),
+                );
+            }
+            Err(error) => warn!("invalid session-transfer payload: {error}"),
+        },
+        MSG_VPN_START => match message.parse_vpn_config() {
+            Ok(config) => {
+                if !enable_vpn {
+                    warn!("VPN start requested for {session_id} but --enable-vpn is not set");
+                    audit::record_connection_rejected(session_id, "vpn_disabled");
+                    let _ = stream
+                        .send_message(&ControlMessage::chat(
+                            "VPN tunneling is disabled on this host (requires --enable-vpn).",
+                            true,
+                        ))
+                        .await;
+                } else {
+                    #[cfg(feature = "vpn")]
+                    {
+                        match crate::vpn_tunnel::start_vpn(
+                            connection.clone(),
+                            config.clone(),
+                            session_id,
+                        )
+                        .await
+                        {
+                            Some(handle) => {
+                                *vpn = Some(handle);
+                                info!("VPN tunnel started for {session_id} on {}", config.subnet);
+                                let _ = stream
+                                    .send_message(&ControlMessage::chat(
+                                        format!(
+                                            "VPN tunnel up on {} (mtu {}).",
+                                            config.subnet, config.mtu
+                                        ),
+                                        true,
+                                    ))
+                                    .await;
+                            }
+                            None => {
+                                let _ = stream
                                         .send_message(&ControlMessage::chat(
                                             "VPN tunnel could not be created — the host needs root/admin privileges and the vpn feature.",
                                             true,
                                         ))
                                         .await;
-                                }
                             }
                         }
-                        #[cfg(not(feature = "vpn"))]
-                        {
-                            warn!(
+                    }
+                    #[cfg(not(feature = "vpn"))]
+                    {
+                        warn!(
                                 "VPN start requested for {session_id} but the vpn feature is not compiled in"
                             );
-                            let _ = stream
-                                .send_message(&ControlMessage::chat(
-                                    "VPN tunneling is not available in this host build.",
-                                    true,
-                                ))
-                                .await;
-                        }
+                        let _ = stream
+                            .send_message(&ControlMessage::chat(
+                                "VPN tunneling is not available in this host build.",
+                                true,
+                            ))
+                            .await;
                     }
                 }
-                Err(error) => warn!("invalid VPN config payload: {error}"),
-            },
-            MSG_VPN_STOP => {
-                if let Some(handle) = vpn.take() {
-                    handle.stop();
-                    info!("VPN tunnel torn down for {session_id}");
-                }
             }
-            other => warn!("unexpected control message type: {other}"),
+            Err(error) => warn!("invalid VPN config payload: {error}"),
+        },
+        MSG_VPN_STOP => {
+            if let Some(handle) = vpn.take() {
+                handle.stop();
+                info!("VPN tunnel torn down for {session_id}");
+            }
         }
+        other => warn!("unexpected control message type: {other}"),
+    }
     Ok(())
 }
 
@@ -620,15 +619,16 @@ async fn handle_control_message(
 fn classify_input_kind(json: &str) -> &'static str {
     let kind = serde_json::from_str::<serde_json::Value>(json)
         .ok()
-        .and_then(|value| value.get("type").and_then(|t| t.as_str()).map(str::to_owned));
+        .and_then(|value| {
+            value
+                .get("type")
+                .and_then(|t| t.as_str())
+                .map(str::to_owned)
+        });
     match kind.as_deref() {
         Some("key") | Some("text") | Some("paste_text") => "keyboard",
-        Some("touch")
-        | Some("touch_start")
-        | Some("touch_move")
-        | Some("touch_end") => "touch",
+        Some("touch") | Some("touch_start") | Some("touch_move") | Some("touch_end") => "touch",
         // mouse_move, mouse_button, mouse_scroll, and anything unrecognized.
         _ => "mouse",
     }
 }
-

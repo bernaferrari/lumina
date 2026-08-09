@@ -10,9 +10,7 @@ import org.koin.core.annotation.Single
 
 @Single
 @Named("eventLog")
-fun provideEventLogScope(): CoroutineScope =
-    CoroutineScope(SupervisorJob() + Dispatchers.Default)
+fun provideEventLogScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
 @Single
-fun provideJsonlEventLogWriter(): JsonlEventLogWriter =
-    JsonlEventLogWriter(resolveInteractionLogPath())
+fun provideJsonlEventLogWriter(): JsonlEventLogWriter = JsonlEventLogWriter(resolveInteractionLogPath())

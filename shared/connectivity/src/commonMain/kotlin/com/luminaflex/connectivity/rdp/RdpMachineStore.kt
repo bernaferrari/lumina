@@ -5,22 +5,19 @@ import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.ConnectivityPath
 import com.luminaflex.domain.model.Platform
-import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.model.RdpMachine
+import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.domain.repository.HostRepository
 import com.luminaflex.domain.repository.SessionRepository
 import org.koin.core.annotation.Factory
 
 @Factory
-class RdpMachineStore(
-    private val sessionRepository: SessionRepository,
-    private val hostRepository: HostRepository,
-) {
-    suspend fun loadMachines(): List<RdpMachine> =
-        sessionRepository.getProfiles()
-            .mapNotNull { it.toRdpMachine() }
-            .sortedBy { it.name.lowercase() }
+class RdpMachineStore(private val sessionRepository: SessionRepository, private val hostRepository: HostRepository) {
+    suspend fun loadMachines(): List<RdpMachine> = sessionRepository
+        .getProfiles()
+        .mapNotNull { it.toRdpMachine() }
+        .sortedBy { it.name.lowercase() }
 
     suspend fun saveMachine(machine: RdpMachine) {
         val profile = machine.toConnectionProfile()
@@ -34,9 +31,8 @@ class RdpMachineStore(
         profile?.hostId?.let { hostRepository.removeHost(it) }
     }
 
-    suspend fun profileForHostId(hostId: String): ConnectionProfile? =
-        sessionRepository.getProfiles().find { it.hostId == hostId }
-            ?: sessionRepository.getProfiles().find { it.id == hostId }
+    suspend fun profileForHostId(hostId: String): ConnectionProfile? = sessionRepository.getProfiles().find { it.hostId == hostId }
+        ?: sessionRepository.getProfiles().find { it.id == hostId }
 }
 
 fun ConnectionProfile.toRdpMachine(): RdpMachine? {

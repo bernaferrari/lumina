@@ -1,14 +1,15 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use lumina_core::capabilities::CapabilitySet;
 use lumina_core::control::{ControlMessage, DisplayInfo};
+use lumina_core::file_browser::DirListPayload;
 use lumina_core::session::SessionManager;
 use lumina_crypto::Decryptor;
-use lumina_transport::quic::{ControlStream, VideoStream};
+use lumina_transport::quic::{ControlRecvHalf, ControlSendHalf, VideoStream};
 use parking_lot::Mutex;
 
 use crate::errors::LuminaFfiError;
@@ -28,7 +29,10 @@ pub(crate) struct EngineState {
     pub(crate) connected: bool,
     pub(crate) runtime: Option<Arc<tokio::runtime::Runtime>>,
     pub(crate) video_stream: Option<VideoStream>,
-    pub(crate) control_stream: Option<Arc<Mutex<ControlStream>>>,
+    pub(crate) control_stream: Option<Arc<Mutex<ControlSendHalf>>>,
+    pub(crate) control_receiver: Option<ControlRecvHalf>,
+    pub(crate) pending_display_response: Option<std::sync::mpsc::Sender<Vec<DisplayInfo>>>,
+    pub(crate) pending_directory_response: Option<std::sync::mpsc::Sender<DirListPayload>>,
     pub(crate) quic_connection: Option<lumina_transport::quic::QuicConnection>,
     pub(crate) displays: Vec<LuminaDisplay>,
     pub(crate) latency_ms: f64,
@@ -73,6 +77,9 @@ impl Default for EngineState {
             runtime: None,
             video_stream: None,
             control_stream: None,
+            control_receiver: None,
+            pending_display_response: None,
+            pending_directory_response: None,
             quic_connection: None,
             displays: Vec::new(),
             latency_ms: 0.0,
@@ -113,7 +120,7 @@ pub(crate) fn to_lumina_display(info: &DisplayInfo) -> LuminaDisplay {
 
 pub(crate) fn send_control_message(
     runtime: &Arc<tokio::runtime::Runtime>,
-    control: &Arc<Mutex<ControlStream>>,
+    control: &Arc<Mutex<ControlSendHalf>>,
     message: ControlMessage,
 ) -> Result<(), LuminaFfiError> {
     runtime.block_on(async {

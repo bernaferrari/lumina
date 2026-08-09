@@ -18,10 +18,7 @@ pub fn client_tls_trust_der(der: &CertificateDer<'static>) -> anyhow::Result<Moq
     base64_pem_block(der.as_ref(), &mut pem);
     pem.extend_from_slice(b"-----END CERTIFICATE-----\n");
 
-    let temp = std::env::temp_dir().join(format!(
-        "lumina-moq-root-{}.pem",
-        std::process::id()
-    ));
+    let temp = std::env::temp_dir().join(format!("lumina-moq-root-{}.pem", std::process::id()));
     std::fs::write(&temp, &pem).context("write temp root pem")?;
 
     let args = TlsArgs {

@@ -21,8 +21,8 @@ pub fn set_incoming_directory(path: String) {
 
 #[uniffi::export]
 pub fn fetch_remote_directory(path: String) -> Result<LuminaRemoteDirListing, LuminaFfiError> {
-    let (runtime, control) = {
-        let state = ENGINE.lock();
+    let (runtime, control, response) = {
+        let mut state = ENGINE.lock();
         let runtime = state
             .runtime
             .clone()
@@ -31,20 +31,21 @@ pub fn fetch_remote_directory(path: String) -> Result<LuminaRemoteDirListing, Lu
             .control_stream
             .clone()
             .ok_or(LuminaFfiError::NotInitialized)?;
-        (runtime, control)
+        let (sender, response) = std::sync::mpsc::channel();
+        state.pending_directory_response = Some(sender);
+        (runtime, control, response)
     };
 
-    send_control_message(&runtime, &control, ControlMessage::list_dir(path))?;
-    let listing = runtime.block_on(async {
-        let message = control
-            .lock()
-            .recv_message()
-            .await
-            .map_err(|_| LuminaFfiError::Transport)?;
-        message
-            .parse_dir_list()
-            .map_err(|_| LuminaFfiError::Transport)
-    })?;
+    if let Err(error) = send_control_message(&runtime, &control, ControlMessage::list_dir(path)) {
+        ENGINE.lock().pending_directory_response = None;
+        return Err(error);
+    }
+    let listing = response
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .map_err(|_| {
+            ENGINE.lock().pending_directory_response = None;
+            LuminaFfiError::Transport
+        })?;
     Ok(to_remote_listing(listing))
 }
 
@@ -108,9 +109,7 @@ pub fn start_file_transfer_to(
         let total_bytes = fs::metadata(&path)
             .map_err(|_| LuminaFfiError::FileTransfer)?
             .len();
-        state
-            .upload_totals
-            .insert(transfer_id.clone(), total_bytes);
+        state.upload_totals.insert(transfer_id.clone(), total_bytes);
         (runtime, control, transfer_id, file_name, total_bytes)
     };
 

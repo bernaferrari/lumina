@@ -5,7 +5,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-
 import org.koin.core.annotation.Singleton
 
 @Singleton(binds = [PluginRegistry::class])
@@ -15,16 +14,15 @@ class DefaultPluginRegistry(
     private val signatureVerifier: PluginSignatureVerifier = DenyAllSignatureVerifier,
     private val permissionGrant: PluginPermissionGrant = InMemoryPluginPermissionGrant(),
 ) : PluginRegistry {
-
     // Mutated only from suspend entry points; every read/write is confined by [mutationMutex]
     // so concurrent installs/enables/uninstalls stay consistent. Mirrors the loadMutex pattern
     // in PersistentConfigRepository.
     private val installed = mutableMapOf<String, PluginMetadata>()
     private val enabled = mutableSetOf<String>()
-    private val _plugins = MutableStateFlow<List<PluginMetadata>>(emptyList())
+    private val pluginState = MutableStateFlow<List<PluginMetadata>>(emptyList())
     private val mutationMutex = Mutex()
 
-    override fun observePlugins(): Flow<List<PluginMetadata>> = _plugins.asStateFlow()
+    override fun observePlugins(): Flow<List<PluginMetadata>> = pluginState.asStateFlow()
 
     /**
      * Install a dynamic (third-party) plugin bundle.
@@ -46,7 +44,7 @@ class DefaultPluginRegistry(
         confirmDynamicInstall(id, metadata)
         val jarBytes = extractJarBytes(source)
         when (val signature = signatureVerifier.verify(metadata, jarBytes)) {
-            is PluginSignatureResult.Untrusted -> throw SecurityException(
+            is PluginSignatureResult.Untrusted -> throw PluginSecurityException(
                 "Refused dynamic plugin '${metadata.id}': ${signature.reason}",
             )
             is PluginSignatureResult.Trusted -> Unit
@@ -95,12 +93,13 @@ class DefaultPluginRegistry(
 
     private fun confirmDynamicInstall(id: String, metadata: PluginMetadata) {
         if (!permissionGrant.isInstallConfirmed(id)) {
-            throw SecurityException("Install of plugin '$id' requires explicit user confirmation")
+            throw PluginSecurityException("Install of plugin '$id' requires explicit user confirmation")
         }
-        val ungranted = metadata.permissions
-            .filter { it in SENSITIVE_PLUGIN_PERMISSIONS && !permissionGrant.isPermissionGranted(id, it) }
+        val ungranted =
+            metadata.permissions
+                .filter { it in SENSITIVE_PLUGIN_PERMISSIONS && !permissionGrant.isPermissionGranted(id, it) }
         if (ungranted.isNotEmpty()) {
-            throw SecurityException(
+            throw PluginSecurityException(
                 "Plugin '$id' declares sensitive capabilities $ungranted that were not user-granted",
             )
         }
@@ -113,20 +112,18 @@ class DefaultPluginRegistry(
     }
 
     private fun emit() {
-        _plugins.value = installed.values.filter { enabled.contains(it.id) }.toList()
+        pluginState.value = installed.values.filter { enabled.contains(it.id) }.toList()
     }
-
 }
 
 @Singleton
-class BuiltinPluginLoader(
-    private val eventBus: DefaultPluginEventBus,
-) : PluginLoader {
+class BuiltinPluginLoader(private val eventBus: DefaultPluginEventBus) : PluginLoader {
     private val loaded = mutableMapOf<String, LuminaPlugin>()
 
     override suspend fun load(metadata: PluginMetadata, bytes: ByteArray): LuminaPlugin {
-        val plugin = instantiate(metadata.id)
-            ?: throw IllegalArgumentException("Unknown built-in plugin ${metadata.id}")
+        val plugin =
+            instantiate(metadata.id)
+                ?: throw IllegalArgumentException("Unknown built-in plugin ${metadata.id}")
         loaded[metadata.id] = plugin
         return plugin
     }

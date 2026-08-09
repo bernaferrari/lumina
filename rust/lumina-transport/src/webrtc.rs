@@ -172,7 +172,9 @@ fn wire_local_ice_candidates(peer: &Arc<RTCPeerConnection>, client: Client, conf
         let config = config.clone();
         Box::pin(async move {
             let Some(candidate) = candidate else { return };
-            let Ok(init) = candidate.to_json() else { return };
+            let Ok(init) = candidate.to_json() else {
+                return;
+            };
             let _ = post_signal(
                 &client,
                 &config,
@@ -224,7 +226,12 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
             *guard = Some(Arc::clone(&control));
         }
     } else {
-        wire_incoming_channels(&peer, video_tx, control_in_tx.clone(), Arc::clone(&control_out));
+        wire_incoming_channels(
+            &peer,
+            video_tx,
+            control_in_tx.clone(),
+            Arc::clone(&control_out),
+        );
     }
 
     if role == "viewer" {
@@ -247,9 +254,11 @@ async fn connect(config: WebRtcConfig, role: &str) -> Result<WebRtcConnection> {
         )
         .await?;
 
-        let answer = wait_for_sdp(&client, &config, "answer", RTCSessionDescription::answer)
-            .await?;
-        peer.set_remote_description(answer).await.map_err(transport_err)?;
+        let answer =
+            wait_for_sdp(&client, &config, "answer", RTCSessionDescription::answer).await?;
+        peer.set_remote_description(answer)
+            .await
+            .map_err(transport_err)?;
     } else {
         let offer = wait_for_sdp(&client, &config, "offer", RTCSessionDescription::offer).await?;
         peer.set_remote_description(offer.clone())
@@ -316,7 +325,9 @@ fn spawn_rtt_sampler(peer: Arc<RTCPeerConnection>, rtt_ms: Arc<AtomicU64>) {
 
 async fn build_peer_connection(ice_servers: &[IceServer]) -> Result<Arc<RTCPeerConnection>> {
     let mut media_engine = MediaEngine::default();
-    media_engine.register_default_codecs().map_err(transport_err)?;
+    media_engine
+        .register_default_codecs()
+        .map_err(transport_err)?;
     let mut registry = Registry::new();
     registry = register_default_interceptors(registry, &mut media_engine).map_err(transport_err)?;
     let api = APIBuilder::new()
@@ -405,7 +416,11 @@ async fn wait_until_connected(peer: &Arc<RTCPeerConnection>) -> Result<()> {
     ))
 }
 
-async fn post_signal(client: &Client, config: &WebRtcConfig, envelope: SignalEnvelope) -> Result<()> {
+async fn post_signal(
+    client: &Client,
+    config: &WebRtcConfig,
+    envelope: SignalEnvelope,
+) -> Result<()> {
     let endpoint = format!(
         "{}/v1/webrtc/signal",
         config.signaling_url.trim_end_matches('/')

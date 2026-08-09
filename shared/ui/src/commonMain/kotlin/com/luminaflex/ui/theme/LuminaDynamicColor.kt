@@ -23,12 +23,11 @@ internal val LuminaBrandSeed: Color
  * Android < 12, desktop and iOS.
  */
 @Composable
-fun luminaSeedColorScheme(darkTheme: Boolean): ColorScheme =
-    rememberDynamicColorScheme(
-        seedColor = LuminaBrandSeed,
-        isDark = darkTheme,
-        style = PaletteStyle.TonalSpot,
-    )
+fun luminaSeedColorScheme(darkTheme: Boolean): ColorScheme = rememberDynamicColorScheme(
+    seedColor = LuminaBrandSeed,
+    isDark = darkTheme,
+    style = PaletteStyle.TonalSpot,
+)
 
 /**
  * Dynamic Material You color scheme for the current platform.

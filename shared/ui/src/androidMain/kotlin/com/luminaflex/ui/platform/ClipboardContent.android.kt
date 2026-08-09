@@ -28,12 +28,13 @@ private fun readImageFromUri(context: Context, uri: Uri): ClipboardContent.Image
     if (!mime.startsWith("image/")) return null
 
     val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-    val extension = when {
-        mime.contains("png") -> "png"
-        mime.contains("gif") -> "gif"
-        mime.contains("webp") -> "webp"
-        else -> "jpg"
-    }
+    val extension =
+        when {
+            mime.contains("png") -> "png"
+            mime.contains("gif") -> "gif"
+            mime.contains("webp") -> "webp"
+            else -> "jpg"
+        }
     return ClipboardContent.Image(
         bytes = bytes,
         fileName = "clipboard.$extension",

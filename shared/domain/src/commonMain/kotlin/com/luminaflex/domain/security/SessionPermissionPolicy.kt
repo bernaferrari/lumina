@@ -55,26 +55,21 @@ object SessionPermissionPolicy {
             PermissionDecision.Deny("Chat is disabled")
         }
 
-    fun checkPowerAction(permissions: SessionPermissions): PermissionDecision =
-        if (permissions.allowPowerActions) {
-            PermissionDecision.Allow
-        } else {
-            PermissionDecision.Deny("Remote power actions are disabled")
-        }
+    fun checkPowerAction(permissions: SessionPermissions): PermissionDecision = if (permissions.allowPowerActions) {
+        PermissionDecision.Allow
+    } else {
+        PermissionDecision.Deny("Remote power actions are disabled")
+    }
 }
 
 /** Convenience: `true` only when [SessionPermissionPolicy.checkInput] allows. */
-fun SessionPermissions.allowsInput(): Boolean =
-    SessionPermissionPolicy.checkInput(this) is PermissionDecision.Allow
+fun SessionPermissions.allowsInput(): Boolean = SessionPermissionPolicy.checkInput(this) is PermissionDecision.Allow
 
 /** Convenience: `true` only when [SessionPermissionPolicy.checkFileTransfer] allows. */
-fun SessionPermissions.allowsFileTransfer(): Boolean =
-    SessionPermissionPolicy.checkFileTransfer(this) is PermissionDecision.Allow
+fun SessionPermissions.allowsFileTransfer(): Boolean = SessionPermissionPolicy.checkFileTransfer(this) is PermissionDecision.Allow
 
 /** Convenience: `true` only when [SessionPermissionPolicy.checkClipboard] allows. */
-fun SessionPermissions.allowsClipboard(): Boolean =
-    SessionPermissionPolicy.checkClipboard(this) is PermissionDecision.Allow
+fun SessionPermissions.allowsClipboard(): Boolean = SessionPermissionPolicy.checkClipboard(this) is PermissionDecision.Allow
 
 /** Convenience: `true` only when [SessionPermissionPolicy.checkPowerAction] allows. */
-fun SessionPermissions.allowsPowerActions(): Boolean =
-    SessionPermissionPolicy.checkPowerAction(this) is PermissionDecision.Allow
+fun SessionPermissions.allowsPowerActions(): Boolean = SessionPermissionPolicy.checkPowerAction(this) is PermissionDecision.Allow

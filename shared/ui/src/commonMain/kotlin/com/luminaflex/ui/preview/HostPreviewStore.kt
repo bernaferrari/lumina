@@ -64,5 +64,7 @@ internal fun downscaleFrame(frame: VideoFrame, maxWidth: Int): VideoFrame {
 }
 
 internal expect suspend fun encodePreviewToFile(hostId: String, frame: VideoFrame): String?
+
 internal expect suspend fun decodePreviewFromFile(path: String): ImageBitmap?
+
 internal expect suspend fun readStoredPath(hostId: String): String?

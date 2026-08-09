@@ -106,12 +106,16 @@ impl VideoEncoder {
     pub fn drain_packets(&mut self) -> Result<Vec<EncodedVideoFrame>> {
         let mut packets = Vec::new();
         while let Some(packet) = receive_packet(
-            self
-                .context
+            self.context
                 .as_mut()
                 .ok_or_else(|| LuminaError::Codec("encoder not initialized".into()))?,
         )? {
-            packets.push(packet_to_frame(packet, self.width, self.height, self.config.codec));
+            packets.push(packet_to_frame(
+                packet,
+                self.width,
+                self.height,
+                self.config.codec,
+            ));
         }
         Ok(packets)
     }
@@ -194,8 +198,7 @@ impl VideoEncoder {
         if tuning.reuse_chroma {
             let needs_baseline = match &self.previous_chroma {
                 Some(prev) => {
-                    prev.width != self.yuv_scratch.width
-                        || prev.height != self.yuv_scratch.height
+                    prev.width != self.yuv_scratch.width || prev.height != self.yuv_scratch.height
                 }
                 None => true,
             };
@@ -276,8 +279,10 @@ impl VideoEncoder {
     }
 
     fn init_context(&mut self, width: u32, height: u32, tuning: &FastAv1Tuning) -> Result<()> {
-        let width_usize = usize::try_from(width).map_err(|_| LuminaError::Codec("width overflow".into()))?;
-        let height_usize = usize::try_from(height).map_err(|_| LuminaError::Codec("height overflow".into()))?;
+        let width_usize =
+            usize::try_from(width).map_err(|_| LuminaError::Codec("width overflow".into()))?;
+        let height_usize =
+            usize::try_from(height).map_err(|_| LuminaError::Codec("height overflow".into()))?;
         let bitrate = i32::try_from(tuning.bitrate_kbps.saturating_mul(1000)).unwrap_or(i32::MAX);
 
         let preset = tuning.speed_preset.min(10);
@@ -287,7 +292,8 @@ impl VideoEncoder {
         encoder_config.bitrate = bitrate;
         encoder_config.low_latency = true;
         encoder_config.min_key_frame_interval = u64::from(self.config.max_fps.max(1));
-        encoder_config.max_key_frame_interval = u64::from(self.config.max_fps.saturating_mul(2).max(1));
+        encoder_config.max_key_frame_interval =
+            u64::from(self.config.max_fps.saturating_mul(2).max(1));
         encoder_config.chroma_sampling = ChromaSampling::Cs420;
 
         // Interactive remote-desktop cheats: beat average AV1 latency.
@@ -498,7 +504,6 @@ pub fn select_backend(codec: VideoCodec) -> BackendChoice {
     }
 }
 
-
 impl VideoEncoderBackend {
     pub fn open(config: VideoEncoderConfig) -> Result<Self> {
         // Single source of truth for the preference: `select_backend`. Each arm
@@ -571,7 +576,10 @@ impl VideoEncoderBackend {
                 {
                     match crate::videotoolbox::VideoToolboxEncoder::new(config.clone()) {
                         Ok(hw) => {
-                            tracing::info!("host encoder: VideoToolbox {:?} hardware", config.codec);
+                            tracing::info!(
+                                "host encoder: VideoToolbox {:?} hardware",
+                                config.codec
+                            );
                             Ok(Self::VideoToolbox(Box::new(hw)))
                         }
                         Err(error) => {
@@ -600,9 +608,7 @@ impl VideoEncoderBackend {
                 Ok(Self::Av1Svt(Box::new(encoder)))
             }
             #[cfg(not(feature = "svt-av1-encode"))]
-            BackendChoice::Av1Svt => {
-                Err(LuminaError::Codec("SVT-AV1 feature not enabled".into()))
-            }
+            BackendChoice::Av1Svt => Err(LuminaError::Codec("SVT-AV1 feature not enabled".into())),
             BackendChoice::Av1Rav1e => {
                 if config.codec != VideoCodec::Av1 {
                     return Err(LuminaError::Codec(format!(
@@ -675,13 +681,16 @@ impl VideoEncoderBackend {
     ) -> Result<()> {
         out.clear();
         match self {
-            Self::Av1Rav1e(encoder) => encoder.encode_into(frame, force_keyframe, motion, dirty, out),
+            Self::Av1Rav1e(encoder) => {
+                encoder.encode_into(frame, force_keyframe, motion, dirty, out)
+            }
             #[cfg(feature = "svt-av1-encode")]
             Self::Av1Svt(encoder) => {
                 // SVT-AV1 encode path: convert RGBA→YUV420, feed to encoder.
                 // The full integration (motion-adaptive tuning) is a follow-up;
                 // for now this uses the SCC-enabled SVT-AV1 directly.
-                let yuv = crate::yuv::rgba_to_yuv420_with_matrix(frame, crate::yuv::ColorMatrix::Bt709)?;
+                let yuv =
+                    crate::yuv::rgba_to_yuv420_with_matrix(frame, crate::yuv::ColorMatrix::Bt709)?;
                 let packets = encoder.encode(&yuv)?;
                 out.extend(packets.into_iter().map(|data| EncodedVideoFrame {
                     data,
@@ -710,10 +719,8 @@ impl VideoEncoderBackend {
             }
             #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
             Self::Vaapi(encoder) => {
-                let yuv = crate::yuv::rgba_to_yuv420_with_matrix(
-                    frame,
-                    crate::yuv::ColorMatrix::Bt709,
-                )?;
+                let yuv =
+                    crate::yuv::rgba_to_yuv420_with_matrix(frame, crate::yuv::ColorMatrix::Bt709)?;
                 let codec = encoder.codec();
                 for data in encoder.encode(&yuv)? {
                     out.push(EncodedVideoFrame {
@@ -832,7 +839,10 @@ mod tests {
     #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
     #[test]
     fn h264_prefers_videotoolbox_hardware() {
-        assert_eq!(select_backend(VideoCodec::H264), BackendChoice::VideoToolbox);
+        assert_eq!(
+            select_backend(VideoCodec::H264),
+            BackendChoice::VideoToolbox
+        );
     }
 
     /// With `videotoolbox` on macOS, H.265 must PREFER the VideoToolbox HEVC
@@ -840,7 +850,10 @@ mod tests {
     #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
     #[test]
     fn h265_prefers_videotoolbox_hardware() {
-        assert_eq!(select_backend(VideoCodec::H265), BackendChoice::VideoToolbox);
+        assert_eq!(
+            select_backend(VideoCodec::H265),
+            BackendChoice::VideoToolbox
+        );
     }
 
     /// On Linux with `vaapi-encode`, H.264 must PREFER the VA-API hardware path
@@ -942,7 +955,10 @@ mod tests {
             streak = s;
             committed = c;
         }
-        assert!(committed, "sustained change should commit after hysteresis window");
+        assert!(
+            committed,
+            "sustained change should commit after hysteresis window"
+        );
         assert!(streak >= BUCKET_HYSTERESIS_FRAMES);
     }
 

@@ -38,27 +38,27 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.luminaflex.ui.theme.LuminaExpressiveMotion
 import com.luminaflex.ui.theme.LocalLuminaExpressiveTokens
+import com.luminaflex.ui.theme.LuminaExpressiveMotion
 
 @Composable
-fun LuminaAmbientBackground(
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
+fun LuminaAmbientBackground(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val tokens = LocalLuminaExpressiveTokens.current
     val scheme = MaterialTheme.colorScheme
     Box(
-        modifier = modifier
+        modifier =
+        modifier
             .fillMaxSize()
             .background(scheme.background),
     ) {
         Box(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxSize()
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(
+                        colors =
+                        listOf(
                             tokens.gradientPrimary.copy(alpha = 0.18f),
                             Color.Transparent,
                         ),
@@ -67,29 +67,37 @@ fun LuminaAmbientBackground(
                 ),
         )
         Box(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxSize()
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(
+                        colors =
+                        listOf(
                             tokens.gradientSecondary.copy(alpha = 0.14f),
                             Color.Transparent,
                         ),
-                        center = androidx.compose.ui.geometry.Offset(1200f, 200f),
+                        center =
+                        androidx.compose.ui.geometry
+                            .Offset(1200f, 200f),
                         radius = 700f,
                     ),
                 ),
         )
         Box(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxSize()
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(
+                        colors =
+                        listOf(
                             tokens.gradientTertiary.copy(alpha = 0.1f),
                             Color.Transparent,
                         ),
-                        center = androidx.compose.ui.geometry.Offset(200f, 900f),
+                        center =
+                        androidx.compose.ui.geometry
+                            .Offset(200f, 900f),
                         radius = 600f,
                     ),
                 ),
@@ -99,11 +107,7 @@ fun LuminaAmbientBackground(
 }
 
 @Composable
-fun LuminaHeroHeader(
-    title: String,
-    subtitle: String,
-    modifier: Modifier = Modifier,
-) {
+fun LuminaHeroHeader(title: String, subtitle: String, modifier: Modifier = Modifier) {
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = title,
@@ -121,14 +125,12 @@ fun LuminaHeroHeader(
 }
 
 @Composable
-fun LuminaExpressiveSurface(
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
+fun LuminaExpressiveSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     ElevatedCard(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.elevatedCardColors(
+        colors =
+        CardDefaults.elevatedCardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
         elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
@@ -140,22 +142,19 @@ fun LuminaExpressiveSurface(
 }
 
 @Composable
-fun LuminaPathChip(
-    label: String,
-    leadingIcon: ImageVector? = null,
-    modifier: Modifier = Modifier,
-    highlighted: Boolean = false,
-) {
-    val containerColor = if (highlighted) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHighest
-    }
-    val labelColor = if (highlighted) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
+fun LuminaPathChip(label: String, leadingIcon: ImageVector? = null, modifier: Modifier = Modifier, highlighted: Boolean = false) {
+    val containerColor =
+        if (highlighted) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        }
+    val labelColor =
+        if (highlighted) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        }
 
     Surface(
         modifier = modifier,
@@ -199,20 +198,23 @@ fun LuminaHostCard(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(
+        colors =
+        CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
         Row(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .padding(20.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Box(
-                modifier = Modifier
+                modifier =
+                Modifier
                     .size(52.dp)
                     .clip(CircleShape)
                     .background(
@@ -248,17 +250,14 @@ fun LuminaHostCard(
 }
 
 @Composable
-fun LuminaEmptyState(
-    title: String,
-    body: String,
-    modifier: Modifier = Modifier,
-) {
+fun LuminaEmptyState(title: String, body: String, modifier: Modifier = Modifier) {
     val tokens = LocalLuminaExpressiveTokens.current
     val transition = rememberInfiniteTransition(label = "emptyPulse")
     val pulse by transition.animateFloat(
         initialValue = 0.92f,
         targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
+        animationSpec =
+        infiniteRepeatable(
             animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
@@ -272,13 +271,15 @@ fun LuminaEmptyState(
     ) {
         Box(contentAlignment = Alignment.Center) {
             Box(
-                modifier = Modifier
+                modifier =
+                Modifier
                     .size((120 * pulse).dp)
                     .clip(CircleShape)
                     .background(tokens.glowPrimary),
             )
             Box(
-                modifier = Modifier
+                modifier =
+                Modifier
                     .size(72.dp)
                     .clip(CircleShape)
                     .background(
@@ -304,12 +305,10 @@ fun LuminaEmptyState(
 }
 
 @Composable
-fun LuminaStatusDot(
-    active: Boolean,
-    modifier: Modifier = Modifier,
-) {
+fun LuminaStatusDot(active: Boolean, modifier: Modifier = Modifier) {
     val color by animateColorAsState(
-        targetValue = if (active) {
+        targetValue =
+        if (active) {
             MaterialTheme.colorScheme.primary
         } else {
             MaterialTheme.colorScheme.outline
@@ -318,7 +317,8 @@ fun LuminaStatusDot(
         label = "statusDot",
     )
     Box(
-        modifier = modifier
+        modifier =
+        modifier
             .size(10.dp)
             .clip(CircleShape)
             .background(color),
@@ -326,12 +326,7 @@ fun LuminaStatusDot(
 }
 
 @Composable
-fun LuminaNetworkRow(
-    modeLabel: String,
-    tailscaleActive: Boolean,
-    onEnableTailscale: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun LuminaNetworkRow(modeLabel: String, tailscaleActive: Boolean, onEnableTailscale: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -420,15 +415,10 @@ fun LuminaGlassMetricsPanel(
 }
 
 @Composable
-fun LuminaToolbarAction(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun LuminaToolbarAction(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val containerColor by animateColorAsState(
-        targetValue = if (selected) {
+        targetValue =
+        if (selected) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
             MaterialTheme.colorScheme.surfaceContainerHighest
@@ -437,7 +427,8 @@ fun LuminaToolbarAction(
         label = "toolbarActionBg",
     )
     val contentColor by animateColorAsState(
-        targetValue = if (selected) {
+        targetValue =
+        if (selected) {
             MaterialTheme.colorScheme.onPrimaryContainer
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant

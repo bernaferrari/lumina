@@ -8,7 +8,6 @@ import kotlinx.cinterop.usePinned
 import lumina_ffi.LuminaFfiBridge
 import lumina_ffi.LuminaMicCaptureDelegateProtocol
 import platform.Foundation.NSData
-import platform.Foundation.create
 import platform.darwin.NSObject
 import platform.posix.memcpy
 
@@ -18,11 +17,12 @@ actual class LocalAudioCapture actual constructor() {
 
     actual fun start(sampleRate: Int, channels: Int, onPcm: (ByteArray) -> Unit) {
         stop()
-        val handler = object : NSObject(), LuminaMicCaptureDelegateProtocol {
-            override fun onMicPcmWithSamples(samples: NSData) {
-                onPcm(samples.toByteArray())
+        val handler =
+            object : NSObject(), LuminaMicCaptureDelegateProtocol {
+                override fun onMicPcmWithSamples(samples: NSData) {
+                    onPcm(samples.toByteArray())
+                }
             }
-        }
         delegate = handler
         bridge.startLocalMicCaptureWithSampleRate(
             sampleRate.toUInt(),

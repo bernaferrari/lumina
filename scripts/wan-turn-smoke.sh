@@ -13,7 +13,8 @@ DEVICE_ID="$(printf '%s' "$REGISTER_JSON" | python3 -c 'import json,sys; print(j
 TOKEN="$(printf '%s' "$REGISTER_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
 
 echo "==> GET /v1/bootstrap (authed)"
-BOOT="$(curl -fsS "${RELAY_URL}/v1/bootstrap?device_id=${DEVICE_ID}&token=${TOKEN}")"
+BOOT="$(curl -fsS "${RELAY_URL}/v1/bootstrap?device_id=${DEVICE_ID}" \
+  -H "Authorization: Bearer ${TOKEN}")"
 python3 - <<'PY' "$BOOT"
 import json, sys
 payload = json.loads(sys.argv[1])

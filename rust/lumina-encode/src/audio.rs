@@ -1,7 +1,5 @@
 use lumina_core::error::{LuminaError, Result};
-use opus::{
-    Application, Bitrate, Channels, Decoder as OpusDecoder, Encoder as OpusEncoder,
-};
+use opus::{Application, Bitrate, Channels, Decoder as OpusDecoder, Encoder as OpusEncoder};
 
 const FRAME_SAMPLES: usize = 960; // 20 ms @ 48 kHz
 
@@ -68,7 +66,11 @@ impl AudioEncoder {
         })
     }
 
-    pub fn encode_chunked(&mut self, pcm: &[i16], timestamp_us: u64) -> Result<Vec<EncodedAudioFrame>> {
+    pub fn encode_chunked(
+        &mut self,
+        pcm: &[i16],
+        timestamp_us: u64,
+    ) -> Result<Vec<EncodedAudioFrame>> {
         if pcm.is_empty() {
             return Ok(Vec::new());
         }

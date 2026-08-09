@@ -38,12 +38,10 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use openidconnect::core::{
-    CoreAuthenticationFlow, CoreClient, CoreIdToken, CoreProviderMetadata,
-};
+use openidconnect::core::{CoreAuthenticationFlow, CoreClient, CoreIdToken, CoreProviderMetadata};
 use openidconnect::{
-    AuthorizationCode, ClientId, ClientSecret, CsrfToken, IssuerUrl, Nonce,
-    OAuth2TokenResponse, RedirectUrl, Scope, TokenResponse,
+    AuthorizationCode, ClientId, ClientSecret, CsrfToken, IssuerUrl, Nonce, OAuth2TokenResponse,
+    RedirectUrl, Scope, TokenResponse,
 };
 
 /// How long a discovered provider document + JWKS is reused before refresh.
@@ -330,8 +328,8 @@ impl OidcProvider {
             RedirectUrl::new(self.config.redirect_url.clone())
                 .map_err(|e| format!("invalid OIDC redirect URL: {e}"))?,
         );
-        let id_token = CoreIdToken::from_str(&token)
-            .map_err(|e| format!("malformed ID token: {e}"))?;
+        let id_token =
+            CoreIdToken::from_str(&token).map_err(|e| format!("malformed ID token: {e}"))?;
         let verifier = client.id_token_verifier();
         let verified = id_token
             .claims(&verifier, skip_nonce)
@@ -402,7 +400,6 @@ impl OidcProvider {
             "discovered": issuer_known,
         })
     }
-
 }
 
 /// Nonce verifier that accepts any nonce (used for client-supplied ID tokens
@@ -415,7 +412,10 @@ fn skip_nonce(_: Option<&Nonce>) -> Result<(), String> {
 /// merging the `groups` (Keycloak/Okta) and `roles` (Azure AD) claims pulled
 /// from the raw JWT payload so the result is provider-agnostic.
 fn claims_from_verified(
-    verified: &openidconnect::IdTokenClaims<openidconnect::EmptyAdditionalClaims, openidconnect::core::CoreGenderClaim>,
+    verified: &openidconnect::IdTokenClaims<
+        openidconnect::EmptyAdditionalClaims,
+        openidconnect::core::CoreGenderClaim,
+    >,
     raw: Option<&str>,
 ) -> OidcClaims {
     let subject = verified.subject().to_string();
@@ -492,7 +492,10 @@ mod tests {
     #[test]
     fn group_acl_matching() {
         let viewer = vec!["dev".to_string(), "ops".to_string()];
-        assert!(groups_allow_access(&viewer, &["admins".into(), "dev".into()]));
+        assert!(groups_allow_access(
+            &viewer,
+            &["admins".into(), "dev".into()]
+        ));
         assert!(!groups_allow_access(
             &viewer,
             &["admins".into(), "finance".into()]

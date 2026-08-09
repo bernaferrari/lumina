@@ -9,11 +9,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import com.luminaflex.ui.platform.luminaSafeDrawingPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -26,8 +25,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,11 +33,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.luminaflex.ui.platform.luminaSafeDrawingPadding
 
 /** How multi-line text is delivered to the remote host. */
 enum class RemoteTextDeliveryMode {
     /** Clipboard + Cmd/Ctrl+V — preserves newlines, best for terminals. */
     PASTE,
+
     /** Simulated keystrokes — use for fields that reject paste. */
     TYPE,
 }
@@ -62,7 +62,7 @@ fun LuminaRemoteKeyboardSheet(
 
     var draft by remember(visible) { mutableStateOf("") }
     var deliveryMode by remember(visible) { mutableStateOf(RemoteTextDeliveryMode.PASTE) }
-    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+    val sheetState = rememberModalBottomSheetState()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -71,7 +71,8 @@ fun LuminaRemoteKeyboardSheet(
         modifier = modifier,
     ) {
         Column(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .luminaSafeDrawingPadding()
@@ -91,7 +92,8 @@ fun LuminaRemoteKeyboardSheet(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = when (deliveryMode) {
+                        text =
+                        when (deliveryMode) {
                             RemoteTextDeliveryMode.PASTE ->
                                 "Paste mode inserts the full block — newlines included, no Enter per line."
                             RemoteTextDeliveryMode.TYPE ->
@@ -110,7 +112,8 @@ fun LuminaRemoteKeyboardSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(
-                    modifier = Modifier
+                    modifier =
+                    Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -143,7 +146,8 @@ fun LuminaRemoteKeyboardSheet(
                     SegmentedButton(
                         selected = deliveryMode == mode,
                         onClick = { deliveryMode = mode },
-                        shape = SegmentedButtonDefaults.itemShape(
+                        shape =
+                        SegmentedButtonDefaults.itemShape(
                             index = index,
                             count = RemoteTextDeliveryMode.entries.size,
                         ),

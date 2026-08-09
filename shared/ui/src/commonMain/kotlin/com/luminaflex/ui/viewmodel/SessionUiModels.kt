@@ -2,15 +2,15 @@ package com.luminaflex.ui.viewmodel
 
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.ConnectivityPath
-import com.luminaflex.domain.model.VncAuthMode
 import com.luminaflex.domain.model.RemoteDisplay
 import com.luminaflex.domain.model.RemotePointerMode
 import com.luminaflex.domain.model.StreamMetrics
-import com.luminaflex.domain.security.SessionPermissions
 import com.luminaflex.domain.model.ViewportPreset
+import com.luminaflex.domain.model.VncAuthMode
+import com.luminaflex.domain.security.SessionPermissions
+import com.luminaflex.engine.protocol.ChatMessage
 import com.luminaflex.engine.protocol.CollaboratorCursor
 import com.luminaflex.engine.protocol.FileTransferProgress
-import com.luminaflex.engine.protocol.ChatMessage
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
 
 data class SessionUiState(
@@ -95,25 +95,11 @@ data class SessionUiState(
     val pendingPermissionRequest: PendingPermissionRequest? = null,
 )
 
-data class PendingCertTrust(
-    val hostId: String,
-    val displayName: String,
-    val fingerprint: String,
-)
+data class PendingCertTrust(val hostId: String, val displayName: String, val fingerprint: String)
 
-data class PendingVncAuth(
-    val hostId: String,
-    val displayName: String,
-    val authMode: VncAuthMode,
-    val username: String? = null,
-)
+data class PendingVncAuth(val hostId: String, val displayName: String, val authMode: VncAuthMode, val username: String? = null)
 
-data class PendingRdpAuth(
-    val hostId: String,
-    val displayName: String,
-    val username: String? = null,
-    val domain: String? = null,
-)
+data class PendingRdpAuth(val hostId: String, val displayName: String, val username: String? = null, val domain: String? = null)
 
 /**
  * A viewer's request to elevate a denied action, surfaced to the host for an
@@ -128,5 +114,6 @@ data class PendingPermissionRequest(
 
 sealed interface SessionSideEffect {
     data object Disconnected : SessionSideEffect
+
     data class ShowToast(val message: String) : SessionSideEffect
 }

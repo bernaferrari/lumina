@@ -28,7 +28,9 @@ internal actual suspend fun encodePreviewToFile(hostId: String, frame: VideoFram
 internal actual suspend fun decodePreviewFromFile(path: String): ImageBitmap? {
     val file = java.io.File(path)
     if (!file.exists()) return null
-    return android.graphics.BitmapFactory.decodeFile(path)?.asImageBitmap()
+    return android.graphics.BitmapFactory
+        .decodeFile(path)
+        ?.asImageBitmap()
 }
 
 internal actual suspend fun readStoredPath(hostId: String): String? {

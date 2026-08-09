@@ -94,7 +94,8 @@ fn i420_to_rgba(image: &vpx_image_t, rgba: &mut [u8]) -> Result<()> {
         )));
     }
 
-    let width = usize::try_from(image.d_w).map_err(|_| LuminaError::Codec("width overflow".into()))?;
+    let width =
+        usize::try_from(image.d_w).map_err(|_| LuminaError::Codec("width overflow".into()))?;
     let height =
         usize::try_from(image.d_h).map_err(|_| LuminaError::Codec("height overflow".into()))?;
     let y_stride = usize::try_from(image.stride[0])
@@ -104,7 +105,8 @@ fn i420_to_rgba(image: &vpx_image_t, rgba: &mut [u8]) -> Result<()> {
     let v_stride = usize::try_from(image.stride[2])
         .map_err(|_| LuminaError::Codec("v stride overflow".into()))?;
 
-    let y_plane = unsafe { std::slice::from_raw_parts(image.planes[0], y_stride.saturating_mul(height)) };
+    let y_plane =
+        unsafe { std::slice::from_raw_parts(image.planes[0], y_stride.saturating_mul(height)) };
     let u_plane =
         unsafe { std::slice::from_raw_parts(image.planes[1], u_stride.saturating_mul(height / 2)) };
     let v_plane =
@@ -125,8 +127,7 @@ fn i420_to_rgba(image: &vpx_image_t, rgba: &mut [u8]) -> Result<()> {
 macro_rules! call_vpx {
     ($x:expr) => {{
         let result = unsafe { $x };
-        let code =
-            unsafe { std::mem::transmute::<vpx_sys::vpx_codec_err_t, i32>(result) };
+        let code = unsafe { std::mem::transmute::<vpx_sys::vpx_codec_err_t, i32>(result) };
         if code != 0 {
             Err(LuminaError::Codec(format!("libvpx call failed ({code})")))
         } else {

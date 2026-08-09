@@ -6,7 +6,6 @@ import org.koin.core.annotation.Singleton
 
 @Singleton
 actual class TailscaleProbe actual constructor() {
-
     actual suspend fun status(): TailscaleStatus = withContext(Dispatchers.Default) {
         // Tailscale on iOS runs in the app extension — direct CLI/status is unavailable.
         // WAN peers pinned with 100.x addresses or MagicDNS hostnames still resolve.

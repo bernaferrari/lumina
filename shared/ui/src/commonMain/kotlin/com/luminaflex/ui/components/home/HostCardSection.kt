@@ -21,8 +21,8 @@ import com.luminaflex.ui.platform.homeViewerSubtitle
 import com.luminaflex.ui.platform.requestHostOnboarding
 import com.luminaflex.ui.platform.showHostProminentOnHome
 import com.luminaflex.ui.platform.supportsHostMode
-import com.luminaflex.ui.viewmodel.HomeState
 import com.luminaflex.ui.res.*
+import com.luminaflex.ui.viewmodel.HomeState
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -31,10 +31,7 @@ import org.jetbrains.compose.resources.stringResource
  * [com.luminaflex.ui.screens.HomeScreen].
  */
 @Composable
-internal fun HomeWelcomeHeader(
-    canShareInvitation: Boolean = false,
-    onShareInvitation: () -> Unit = {},
-) {
+internal fun HomeWelcomeHeader(canShareInvitation: Boolean = false, onShareInvitation: () -> Unit = {}) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (showHostProminentOnHome && supportsHostMode) {
             Text(

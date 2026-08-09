@@ -19,7 +19,6 @@ import com.luminaflex.ui.platform.initLuminaConfigStorage
 import com.luminaflex.ui.security.bindBiometricActivity
 import org.koin.android.ext.koin.androidContext
 
-
 class MainActivity : FragmentActivity() {
     private var sessionActive = false
 
@@ -50,17 +49,16 @@ class MainActivity : FragmentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (sessionActive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(16, 9))
-                .build()
+            val params =
+                PictureInPictureParams
+                    .Builder()
+                    .setAspectRatio(Rational(16, 9))
+                    .build()
             enterPictureInPictureMode(params)
         }
     }
 
-    override fun onPictureInPictureModeChanged(
-        isInPictureInPictureMode: Boolean,
-        newConfig: Configuration,
-    ) {
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
     }
 }

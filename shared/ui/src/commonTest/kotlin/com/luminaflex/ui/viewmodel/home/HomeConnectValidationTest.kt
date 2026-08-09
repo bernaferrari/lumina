@@ -56,26 +56,29 @@ class HomeConnectValidationTest {
 
     @Test
     fun relayOnboarding_with_url_but_no_device_guides_host_share() {
-        val status = HomeConnectValidation.relayOnboardingHint(
-            LuminaConfig().copy(
-                connectivity = LuminaConfig().connectivity.copy(relayUrl = "https://relay.test"),
-            ),
-        )
+        val status =
+            HomeConnectValidation.relayOnboardingHint(
+                LuminaConfig().copy(
+                    connectivity = LuminaConfig().connectivity.copy(relayUrl = "https://relay.test"),
+                ),
+            )
         assertFalse(status.ready)
         assertTrue(status.message.contains("sharing", ignoreCase = true) || status.message.contains("9-digit", ignoreCase = true))
     }
 
     @Test
     fun relayOnboarding_ready_when_url_and_device_present() {
-        val status = HomeConnectValidation.relayOnboardingHint(
-            LuminaConfig().copy(
-                connectivity = LuminaConfig().connectivity.copy(
-                    relayUrl = "https://relay.test",
-                    relayDeviceId = "123456789",
-                    relayDevicePassword = "secret",
+        val status =
+            HomeConnectValidation.relayOnboardingHint(
+                LuminaConfig().copy(
+                    connectivity =
+                    LuminaConfig().connectivity.copy(
+                        relayUrl = "https://relay.test",
+                        relayDeviceId = "123456789",
+                        relayDevicePassword = "secret",
+                    ),
                 ),
-            ),
-        )
+            )
         assertTrue(status.ready)
         assertEquals("123456789", status.deviceId)
         assertNotNull(status.relayUrl)

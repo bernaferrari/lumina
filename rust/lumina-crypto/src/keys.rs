@@ -152,7 +152,6 @@ impl SessionSecret {
     }
 }
 
-
 /// Derive a video channel key directly from a shared credential (used by
 /// relay/WebRTC paths that do not run the full ECDHE handshake over a data
 /// channel). Relay-resistant: the credential (device password) is unknown to
@@ -223,8 +222,7 @@ mod tests {
         let client = KeyPair::generate().unwrap();
         let host = KeyPair::generate().unwrap();
         let transcript = transcript_of(&client, &host);
-        let secret =
-            SessionSecret::derive(&client, &host.public_key, b"k", &transcript).unwrap();
+        let secret = SessionSecret::derive(&client, &host.public_key, b"k", &transcript).unwrap();
 
         let a = secret.key(LABEL_CTRL_C2S);
         let b = secret.key(LABEL_CTRL_S2C);

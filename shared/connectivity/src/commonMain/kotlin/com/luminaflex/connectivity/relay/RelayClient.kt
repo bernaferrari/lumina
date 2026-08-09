@@ -24,24 +24,23 @@ interface RelayClient {
 }
 
 @Singleton(binds = [RelayClient::class])
-class KtorRelayClient(
-    private val configRepository: ConfigRepository,
-    private val relayDeviceRegistry: RelayDeviceRegistry,
-) : RelayClient {
+class KtorRelayClient(private val configRepository: ConfigRepository, private val relayDeviceRegistry: RelayDeviceRegistry) : RelayClient {
     override suspend fun connect(hostId: String, relayUrl: String): RelaySession {
         val config = configRepository.getConfig()
-        val password = config.viewer.relayConnectPassword?.takeIf { it.isNotBlank() }
-            ?: config.connectivity.relayDevicePassword
-                ?.takeIf { it.isNotBlank() && hostId == config.connectivity.relayDeviceId }
-            ?: error(
-                "Relay device password required for $hostId. " +
-                    "Enter the device password before connecting.",
+        val password =
+            config.viewer.relayConnectPassword?.takeIf { it.isNotBlank() }
+                ?: config.connectivity.relayDevicePassword
+                    ?.takeIf { it.isNotBlank() && hostId == config.connectivity.relayDeviceId }
+                ?: error(
+                    "Relay device password required for $hostId. " +
+                        "Enter the device password before connecting.",
+                )
+        val connection =
+            relayDeviceRegistry.connectToDevice(
+                relayUrl = relayUrl,
+                deviceId = hostId,
+                password = password,
             )
-        val connection = relayDeviceRegistry.connectToDevice(
-            relayUrl = relayUrl,
-            deviceId = hostId,
-            password = password,
-        )
         return RelaySession(
             sessionId = connection.sessionId,
             relayUrl = relayUrl,
@@ -55,18 +54,21 @@ class KtorRelayClient(
         val ignoredPublicKey = publicKey
         val config = configRepository.getConfig()
         val existingId = config.connectivity.relayDeviceId?.takeIf { it.isNotBlank() }
-        val name = config.connectivity.relayDeviceName?.takeIf { it.isNotBlank() }
-            ?: hostId.ifBlank { "Lumina device" }
-        val registration = relayDeviceRegistry.registerDevice(
-            relayUrl = relayUrl,
-            name = name,
-            platform = currentPlatformName(),
-            deviceId = existingId,
-            hostCertB64 = null,
-        )
+        val name =
+            config.connectivity.relayDeviceName?.takeIf { it.isNotBlank() }
+                ?: hostId.ifBlank { "Lumina device" }
+        val registration =
+            relayDeviceRegistry.registerDevice(
+                relayUrl = relayUrl,
+                name = name,
+                platform = currentPlatformName(),
+                deviceId = existingId,
+                hostCertB64 = null,
+            )
         configRepository.updateConfig { current ->
             current.copy(
-                connectivity = current.connectivity.copy(
+                connectivity =
+                current.connectivity.copy(
                     relayUrl = relayUrl,
                     relayDeviceId = registration.deviceId,
                     relayDevicePassword = registration.password,

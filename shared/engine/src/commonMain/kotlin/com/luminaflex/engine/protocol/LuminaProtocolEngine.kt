@@ -8,22 +8,19 @@ import com.luminaflex.engine.file.configureFileTransfer
 import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.engine.rust.sendTextInput
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 /**
  * Lumina native engine — QUIC or MoQT video via Rust (`connect()` dispatches on agreed transport).
  */
-class LuminaProtocolEngine(
-    private val bridge: RustEngineBridge,
-    override val transport: TransportType = TransportType.QUIC,
-) : ProtocolEngine {
-
+class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val transport: TransportType = TransportType.QUIC) :
+    ProtocolEngine {
     override var isConnected: Boolean = false
         private set
 
@@ -38,13 +35,19 @@ class LuminaProtocolEngine(
     private val _chat = MutableSharedFlow<ChatMessage>(extraBufferCapacity = 16)
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
+
     override fun observeMetrics(): Flow<StreamMetrics> = _metrics.asStateFlow()
+
     override fun observeDisplays(): Flow<List<RemoteDisplay>> = _displays.asStateFlow()
+
     override fun observeClipboard(): Flow<ClipboardPayload> = _clipboard.asSharedFlow()
+
     override fun observeFileTransferProgress(): Flow<FileTransferProgress> = _fileProgress.asSharedFlow()
+
     override fun observeCollaboratorCursors(): Flow<CollaboratorCursor> = _collabCursors.asSharedFlow()
-    override fun observeCollaboratorParticipants(): Flow<CollaboratorParticipant> =
-        _collabParticipants.asSharedFlow()
+
+    override fun observeCollaboratorParticipants(): Flow<CollaboratorParticipant> = _collabParticipants.asSharedFlow()
+
     override fun observeRemoteAudio(): Flow<AudioFrame> = _remoteAudio.asSharedFlow()
 
     override fun observeChat(): Flow<ChatMessage> = _chat.asSharedFlow()
@@ -54,7 +57,8 @@ class LuminaProtocolEngine(
         bridge.initialize(
             sessionId = session.sessionId,
             relayEndpoint = session.relayEndpoint,
-            capabilitiesJson = bridge.serializeCapabilities(
+            capabilitiesJson =
+            bridge.serializeCapabilities(
                 capability = session.agreed.copy(transport = transport),
                 hostAddress = session.hostAddress,
                 certPath = session.certPath?.let(::resolveHostCertPath),
@@ -62,88 +66,89 @@ class LuminaProtocolEngine(
         )
         bridge.connect()
         try {
-
-        bridge.startControlPump(
-            clipboardTextCallback = { text -> _clipboard.tryEmit(ClipboardPayload(text = text)) },
-            clipboardImageCallback = { mimeType, data ->
-                _clipboard.tryEmit(ClipboardPayload(imageBytes = data, imageMimeType = mimeType))
-            },
-            fileProgressCallback = { id, transferred, total ->
-                _fileProgress.tryEmit(
-                    FileTransferProgress(
-                        transferId = id,
-                        bytesTransferred = transferred,
-                        totalBytes = total,
-                    ),
-                )
-            },
-            collabCursorCallback = { id, name, x, y, active ->
-                _collabCursors.tryEmit(
-                    CollaboratorCursor(
-                        participantId = id,
-                        name = name,
-                        x = x,
-                        y = y,
-                        active = active,
-                    ),
-                )
-            },
-            collabParticipantCallback = { id, name, joined ->
-                _collabParticipants.tryEmit(
-                    CollaboratorParticipant(
-                        participantId = id,
-                        name = name,
-                        joined = joined,
-                    ),
-                )
-            },
-            audioCallback = { timestampUs, sampleRate, channels, samples ->
-                _remoteAudio.tryEmit(
-                    AudioFrame(
-                        samples = samples,
-                        sampleRate = sampleRate,
-                        channels = channels,
-                        timestampUs = timestampUs,
-                    ),
-                )
-            },
-            chatCallback = { text, fromHost, timestampUs ->
-                _chat.tryEmit(
-                    ChatMessage(
-                        text = text,
-                        fromHost = fromHost,
-                        timestampMs = timestampUs / 1_000L,
-                    ),
-                )
-            },
-        )
-
-        bridge.startFramePump { frame ->
-            _videoFrames.tryEmit(
-                VideoFrame(
-                    width = frame.width,
-                    height = frame.height,
-                    timestampUs = frame.timestampUs,
-                    data = frame.data,
-                    stride = frame.stride,
-                ),
+            bridge.startControlPump(
+                clipboardTextCallback = { text -> _clipboard.tryEmit(ClipboardPayload(text = text)) },
+                clipboardImageCallback = { mimeType, data ->
+                    _clipboard.tryEmit(ClipboardPayload(imageBytes = data, imageMimeType = mimeType))
+                },
+                fileProgressCallback = { id, transferred, total ->
+                    _fileProgress.tryEmit(
+                        FileTransferProgress(
+                            transferId = id,
+                            bytesTransferred = transferred,
+                            totalBytes = total,
+                        ),
+                    )
+                },
+                collabCursorCallback = { id, name, x, y, active ->
+                    _collabCursors.tryEmit(
+                        CollaboratorCursor(
+                            participantId = id,
+                            name = name,
+                            x = x,
+                            y = y,
+                            active = active,
+                        ),
+                    )
+                },
+                collabParticipantCallback = { id, name, joined ->
+                    _collabParticipants.tryEmit(
+                        CollaboratorParticipant(
+                            participantId = id,
+                            name = name,
+                            joined = joined,
+                        ),
+                    )
+                },
+                audioCallback = { timestampUs, sampleRate, channels, samples ->
+                    _remoteAudio.tryEmit(
+                        AudioFrame(
+                            samples = samples,
+                            sampleRate = sampleRate,
+                            channels = channels,
+                            timestampUs = timestampUs,
+                        ),
+                    )
+                },
+                chatCallback = { text, fromHost, timestampUs ->
+                    _chat.tryEmit(
+                        ChatMessage(
+                            text = text,
+                            fromHost = fromHost,
+                            timestampMs = timestampUs / 1_000L,
+                        ),
+                    )
+                },
             )
-        }
-        bridge.startMetricsPump { metrics ->
-            _metrics.value = StreamMetrics(
-                latencyMs = metrics.latencyMs,
-                fps = metrics.fps,
-                bitrateKbps = metrics.bitrateKbps,
-                packetLoss = metrics.packetLoss,
-                jitterMs = metrics.jitterMs,
-            )
-        }
 
-        val displays = runCatching { bridge.fetchDisplays() }
-            .getOrElse { bridge.getDisplays() }
-        _displays.value = displays
-        // Connected only once every pump has registered.
-        isConnected = true
+            bridge.startFramePump { frame ->
+                _videoFrames.tryEmit(
+                    VideoFrame(
+                        width = frame.width,
+                        height = frame.height,
+                        timestampUs = frame.timestampUs,
+                        data = frame.data,
+                        stride = frame.stride,
+                    ),
+                )
+            }
+            bridge.startMetricsPump { metrics ->
+                _metrics.value =
+                    StreamMetrics(
+                        latencyMs = metrics.latencyMs,
+                        fps = metrics.fps,
+                        bitrateKbps = metrics.bitrateKbps,
+                        packetLoss = metrics.packetLoss,
+                        jitterMs = metrics.jitterMs,
+                    )
+            }
+
+            val displays =
+                runCatching { bridge.fetchDisplays() }
+                    .getOrElse { bridge.getDisplays() }
+            _displays.value = displays
+            // Connected only once every pump has registered.
+            isConnected = true
         } catch (cause: Throwable) {
             // A pump failed to register: tear down the half-open session and stay disconnected.
             runCatching { disconnect() }
@@ -159,15 +164,10 @@ class LuminaProtocolEngine(
         _displays.value = emptyList()
     }
 
-    override suspend fun sendCollaboratorCursor(
-        participantId: String,
-        name: String,
-        x: Float,
-        y: Float,
-        active: Boolean,
-    ): Result<Unit> = runCatching {
-        bridge.sendCollabCursor(participantId, name, x, y, active)
-    }
+    override suspend fun sendCollaboratorCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean): Result<Unit> =
+        runCatching {
+            bridge.sendCollabCursor(participantId, name, x, y, active)
+        }
 
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
         bridge.sendInput(bridge.serializeInput(event))
@@ -189,15 +189,10 @@ class LuminaProtocolEngine(
         bridge.sendPowerAction(action.wireName)
     }
 
-    override suspend fun sendStreamConfig(
-        maxWidth: Int,
-        maxHeight: Int,
-        bitrateKbps: Int,
-        maxFps: Int,
-        colorSpace: String,
-    ): Result<Unit> = runCatching {
-        bridge.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
-    }
+    override suspend fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String): Result<Unit> =
+        runCatching {
+            bridge.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
+        }
 
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
         bridge.sendClipboardPayload(
@@ -207,36 +202,33 @@ class LuminaProtocolEngine(
         )
     }
 
-    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
-        runCatching {
-            val id = withContext(Dispatchers.Default) {
+    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = runCatching {
+        val id =
+            withContext(Dispatchers.Default) {
                 bridge.startFileTransfer(request.path, request.direction.name)
             }
-            FileTransferHandle(id = id, totalBytes = 0)
-        }
+        FileTransferHandle(id = id, totalBytes = 0)
+    }
 
-    override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> =
-        runCatching {
+    override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = runCatching {
+        withContext(Dispatchers.Default) {
+            bridge.fetchRemoteDirectory(path)
+        }
+    }
+
+    override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = runCatching {
+        val id =
             withContext(Dispatchers.Default) {
-                bridge.fetchRemoteDirectory(path)
-            }
-        }
-
-    override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> =
-        runCatching {
-            val id = withContext(Dispatchers.Default) {
                 bridge.requestRemoteFileDownload(remotePath)
             }
-            FileTransferHandle(id = id, totalBytes = 0)
-        }
+        FileTransferHandle(id = id, totalBytes = 0)
+    }
 
-    override suspend fun uploadFileToRemote(
-        localPath: String,
-        remoteDirectory: String,
-    ): Result<FileTransferHandle> = runCatching {
-        val id = withContext(Dispatchers.Default) {
-            bridge.startFileTransferTo(localPath, TransferDirection.UPLOAD.name, remoteDirectory)
-        }
+    override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> = runCatching {
+        val id =
+            withContext(Dispatchers.Default) {
+                bridge.startFileTransferTo(localPath, TransferDirection.UPLOAD.name, remoteDirectory)
+            }
         FileTransferHandle(id = id, totalBytes = 0)
     }
 
@@ -246,7 +238,8 @@ class LuminaProtocolEngine(
     }
 
     override suspend fun startAudio(): Result<Unit> = runCatching { bridge.startAudio() }
+
     override suspend fun stopAudio(): Result<Unit> = runCatching { bridge.stopAudio() }
-    override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> =
-        runCatching { bridge.sendAudio(frame.samples) }
+
+    override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = runCatching { bridge.sendAudio(frame.samples) }
 }

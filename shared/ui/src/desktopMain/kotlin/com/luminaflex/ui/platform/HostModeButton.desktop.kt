@@ -5,8 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.automirrored.rounded.ScreenShare
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -15,14 +15,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import com.luminaflex.ui.viewmodel.HomeViewModel
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.repository.ConfigRepository
-import org.koin.compose.koinInject
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
 
 @Composable
 actual fun HostModeButton(modifier: Modifier) {

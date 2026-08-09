@@ -7,10 +7,9 @@ import java.awt.datatransfer.Transferable
 import java.awt.datatransfer.UnsupportedFlavorException
 import javax.imageio.ImageIO
 
-actual fun readClipboardText(): String? =
-    runCatching {
-        Toolkit.getDefaultToolkit().systemClipboard.getData(DataFlavor.stringFlavor) as? String
-    }.getOrNull()
+actual fun readClipboardText(): String? = runCatching {
+    Toolkit.getDefaultToolkit().systemClipboard.getData(DataFlavor.stringFlavor) as? String
+}.getOrNull()
 
 actual fun writeClipboardText(text: String) {
     Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
@@ -22,11 +21,9 @@ actual fun writeClipboardContent(content: ClipboardContent) {
         is ClipboardContent.Image -> {
             val image = ImageIO.read(content.bytes.inputStream()) ?: return
             val transferable = object : Transferable {
-                override fun getTransferDataFlavors(): Array<DataFlavor> =
-                    arrayOf(DataFlavor.imageFlavor)
+                override fun getTransferDataFlavors(): Array<DataFlavor> = arrayOf(DataFlavor.imageFlavor)
 
-                override fun isDataFlavorSupported(flavor: DataFlavor): Boolean =
-                    flavor == DataFlavor.imageFlavor
+                override fun isDataFlavorSupported(flavor: DataFlavor): Boolean = flavor == DataFlavor.imageFlavor
 
                 override fun getTransferData(flavor: DataFlavor): Any {
                     if (flavor != DataFlavor.imageFlavor) {

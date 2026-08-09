@@ -83,7 +83,10 @@ pub fn parse_vnc_endpoint(raw: &str, default_port: u16) -> Option<VncEndpoint> {
         return None;
     }
     let mut password = None;
-    if let Some(stripped) = endpoint.strip_prefix("vnc://").or_else(|| endpoint.strip_prefix("VNC://")) {
+    if let Some(stripped) = endpoint
+        .strip_prefix("vnc://")
+        .or_else(|| endpoint.strip_prefix("VNC://"))
+    {
         endpoint = stripped;
     }
     if let Some((pass, rest)) = endpoint.rsplit_once('@') {

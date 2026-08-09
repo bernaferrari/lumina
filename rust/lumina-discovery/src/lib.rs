@@ -91,13 +91,7 @@ impl MdnsRegistry {
         Ok(hosts)
     }
 
-    pub fn advertise(
-        &self,
-        host_id: &str,
-        name: &str,
-        port: u16,
-        platform: &str,
-    ) -> Result<()> {
+    pub fn advertise(&self, host_id: &str, name: &str, port: u16, platform: &str) -> Result<()> {
         self.advertise_with_fingerprint(host_id, name, port, platform, None)
     }
 
@@ -181,10 +175,7 @@ fn host_from_service(info: &ResolvedService) -> Option<DiscoveredHost> {
         .or_else(|| info.get_fullname().split('.').next())
         .unwrap_or("unknown")
         .to_string();
-    let name = info
-        .get_property_val_str("name")
-        .unwrap_or(&id)
-        .to_string();
+    let name = info.get_property_val_str("name").unwrap_or(&id).to_string();
     let platform = info
         .get_property_val_str("platform")
         .unwrap_or("unknown")

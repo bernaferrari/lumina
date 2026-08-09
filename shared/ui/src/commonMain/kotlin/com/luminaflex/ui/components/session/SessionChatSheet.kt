@@ -21,8 +21,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,18 +40,14 @@ import org.jetbrains.compose.resources.stringResource
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SessionChatSheet(
-    visible: Boolean,
-    messages: List<ChatMessage>,
-    onSend: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
+internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onSend: (String) -> Unit, onDismiss: () -> Unit) {
     if (!visible) return
-    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+    val sheetState = rememberModalBottomSheetState()
     var draft by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .padding(16.dp)
                 .heightIn(min = 240.dp, max = 440.dp),
@@ -60,7 +55,8 @@ internal fun SessionChatSheet(
             Text(stringResource(Res.string.session_chat), style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
             LazyColumn(
-                modifier = Modifier
+                modifier =
+                Modifier
                     .weight(1f)
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -94,16 +90,18 @@ internal fun SessionChatSheet(
 @Composable
 private fun ChatBubble(message: ChatMessage) {
     val align = if (message.fromHost) Alignment.Start else Alignment.End
-    val container = if (message.fromHost) {
-        MaterialTheme.colorScheme.surfaceVariant
-    } else {
-        MaterialTheme.colorScheme.primary
-    }
-    val onContainer = if (message.fromHost) {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    } else {
-        MaterialTheme.colorScheme.onPrimary
-    }
+    val container =
+        if (message.fromHost) {
+            MaterialTheme.colorScheme.surfaceVariant
+        } else {
+            MaterialTheme.colorScheme.primary
+        }
+    val onContainer =
+        if (message.fromHost) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            MaterialTheme.colorScheme.onPrimary
+        }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = align,

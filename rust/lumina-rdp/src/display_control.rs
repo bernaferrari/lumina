@@ -65,7 +65,10 @@ impl DvcProcessor for LuminaDisplayControl {
                     }
                 }
                 DisplayControlPdu::MonitorLayout(layout) => {
-                    debug!(monitors = layout.monitors().len(), "RDP display control monitor layout");
+                    debug!(
+                        monitors = layout.monitors().len(),
+                        "RDP display control monitor layout"
+                    );
                     if let Ok(mut guard) = self.state.lock() {
                         guard.ready = true;
                         guard.monitors = layout
@@ -159,8 +162,7 @@ fn caps_max_monitors(payload: &[u8]) -> u32 {
     if kind != DISPLAYCONTROL_PDU_TYPE_CAPS {
         return 1;
     }
-    u32::from_le_bytes(payload[8..12].try_into().unwrap_or([1, 0, 0, 0]))
-        .clamp(1, 16)
+    u32::from_le_bytes(payload[8..12].try_into().unwrap_or([1, 0, 0, 0])).clamp(1, 16)
 }
 
 #[cfg(test)]

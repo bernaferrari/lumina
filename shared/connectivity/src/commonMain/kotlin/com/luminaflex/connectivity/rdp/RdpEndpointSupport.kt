@@ -16,8 +16,7 @@ fun isRdpHostAddress(address: String?): Boolean {
     return address.trim().startsWith("rdp://", ignoreCase = true)
 }
 
-fun isRdpTransport(profile: ConnectionProfile): Boolean =
-    profile.preferredTransport == TransportType.RDP
+fun isRdpTransport(profile: ConnectionProfile): Boolean = profile.preferredTransport == TransportType.RDP
 
 fun isRdpSession(profile: ConnectionProfile, hostId: String): Boolean =
     isRdpTransport(profile) || isRdpHostId(hostId) || isRdpHostAddress(hostId)
@@ -30,8 +29,6 @@ fun explicitRdpPort(hostId: String): Int? {
     return port.takeIf { it == RDP_DEFAULT_PORT || it in 3389..3399 }
 }
 
-fun resolveRdpPort(profile: ConnectionProfile, hostId: String): Int =
-    explicitRdpPort(hostId) ?: profile.rdpPort
+fun resolveRdpPort(profile: ConnectionProfile, hostId: String): Int = explicitRdpPort(hostId) ?: profile.rdpPort
 
-fun formatRdpHostAddress(host: String, port: Int = RDP_DEFAULT_PORT): String =
-    "rdp://${host.trim()}:$port"
+fun formatRdpHostAddress(host: String, port: Int = RDP_DEFAULT_PORT): String = "rdp://${host.trim()}:$port"

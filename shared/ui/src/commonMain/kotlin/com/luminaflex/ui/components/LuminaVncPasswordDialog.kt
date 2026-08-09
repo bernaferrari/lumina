@@ -31,8 +31,9 @@ fun LuminaVncPasswordDialog(
 ) {
     var password by rememberSaveable { mutableStateOf("") }
     var username by rememberSaveable(initialUsername) { mutableStateOf(initialUsername.orEmpty()) }
-    val needsUsername = authMode == VncAuthMode.MACOS_LOGIN ||
-        (authMode == VncAuthMode.AUTO && initialUsername.isNullOrBlank())
+    val needsUsername =
+        authMode == VncAuthMode.MACOS_LOGIN ||
+            (authMode == VncAuthMode.AUTO && initialUsername.isNullOrBlank())
     val canSubmit = password.isNotBlank() && (!needsUsername || username.isNotBlank())
 
     LuminaExpressiveDialog(
@@ -50,7 +51,8 @@ fun LuminaVncPasswordDialog(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = when (authMode) {
+                text =
+                when (authMode) {
                     VncAuthMode.MACOS_LOGIN -> "Enter your Mac username and password for Screen Sharing."
                     VncAuthMode.VNC_PASSWORD -> "Enter the VNC password for this computer."
                     VncAuthMode.NONE -> "This server may still require credentials."

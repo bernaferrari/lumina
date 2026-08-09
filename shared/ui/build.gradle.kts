@@ -18,8 +18,15 @@ kotlin {
 
     android {
         namespace = "com.luminaflex.ui"
-        compileSdk = libs.versions.android.compileSdk.get().toInt()
-        minSdk = libs.versions.android.minSdk.get().toInt()
+        compileSdk =
+            libs.versions.android.compileSdk
+                .get()
+                .toInt()
+        minSdk =
+            libs.versions.android.minSdk
+                .get()
+                .toInt()
+        withHostTest {}
         androidResources {
             enable = true
         }
@@ -39,7 +46,7 @@ kotlin {
         }
 
         commonMain.dependencies {
-            implementation(project(":app:eventlog"))
+            implementation(project(":shared:eventlog"))
             implementation(project(":shared:domain"))
             implementation(project(":shared:engine"))
             implementation(project(":shared:connectivity"))

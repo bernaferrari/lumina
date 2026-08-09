@@ -63,8 +63,7 @@ impl CapturedFrame {
         if !self.data.is_empty() {
             return self.data.len();
         }
-        usize::try_from(self.stride.saturating_mul(self.height))
-            .unwrap_or(0)
+        usize::try_from(self.stride.saturating_mul(self.height)).unwrap_or(0)
     }
 
     pub fn is_keyframe_candidate(&self, previous: Option<&CapturedFrame>) -> bool {
@@ -82,7 +81,9 @@ impl CapturedFrame {
     /// Raw `CVPixelBufferRef` for zero-copy VideoToolbox encode (macOS SCK path).
     #[cfg(all(feature = "sck", target_os = "macos"))]
     pub fn pixel_buffer_ptr(&self) -> Option<*mut std::ffi::c_void> {
-        self.pixel_buffer.as_ref().map(screencapturekit::cv::CVPixelBuffer::as_ptr)
+        self.pixel_buffer
+            .as_ref()
+            .map(screencapturekit::cv::CVPixelBuffer::as_ptr)
     }
 
     pub fn ensure_cpu_pixels(&mut self) {

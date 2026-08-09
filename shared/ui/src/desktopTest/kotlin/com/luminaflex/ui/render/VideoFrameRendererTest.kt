@@ -107,14 +107,7 @@ class VideoFrameRendererTest {
         assertNull(renderer.render(VideoFrame(2, 2, 1, ByteArray(0), stride = 8)))
     }
 
-    private fun rgbaFrame(
-        width: Int,
-        height: Int,
-        timestampUs: Long,
-        r: Int,
-        g: Int,
-        b: Int,
-    ): VideoFrame {
+    private fun rgbaFrame(width: Int, height: Int, timestampUs: Long, r: Int, g: Int, b: Int): VideoFrame {
         val data = ByteArray(width * height * 4)
         var i = 0
         while (i < data.size) {
@@ -134,14 +127,7 @@ class VideoFrameRendererTest {
         )
     }
 
-    private fun bgraFrame(
-        width: Int,
-        height: Int,
-        timestampUs: Long,
-        b: Int,
-        g: Int,
-        r: Int,
-    ): VideoFrame {
+    private fun bgraFrame(width: Int, height: Int, timestampUs: Long, b: Int, g: Int, r: Int): VideoFrame {
         val data = ByteArray(width * height * 4)
         var i = 0
         while (i < data.size) {

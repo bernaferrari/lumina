@@ -32,13 +32,15 @@ fun LuminaTransportPreferencePicker(
                     selected = selected == pref,
                     onClick = { onSelected(pref) },
                     enabled = pref.isImplemented(),
-                    shape = SegmentedButtonDefaults.itemShape(
+                    shape =
+                    SegmentedButtonDefaults.itemShape(
                         index = index,
                         count = TransportPreference.entries.size,
                     ),
                 ) {
                     Text(
-                        text = when (pref) {
+                        text =
+                        when (pref) {
                             TransportPreference.AUTO -> "Auto"
                             TransportPreference.QUIC -> "QUIC"
                             TransportPreference.WEBRTC -> "WebRTC"
@@ -62,13 +64,18 @@ fun LuminaTransportPreferencePicker(
             )
         }
 
-        if (relaySessionContext && (selected == TransportPreference.MOQ || selected == TransportPreference.QUIC)) {
+        val directOnlyTransport =
+            selected == TransportPreference.MOQ ||
+                selected == TransportPreference.QUIC
+        if (relaySessionContext && directOnlyTransport) {
+            val relayWarning =
+                "Relay (9-digit ID): WAN sessions use WebRTC. " +
+                    "QUIC and MOQ need direct reachability to the host (same LAN or Tailscale)."
             Text(
-                text = "Relay (9-digit ID): WAN sessions use WebRTC. QUIC and MOQ need direct reachability to the host (same LAN or Tailscale).",
+                text = relayWarning,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.outline,
             )
         }
-
     }
 }

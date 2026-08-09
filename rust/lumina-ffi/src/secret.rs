@@ -15,8 +15,8 @@
 
 use crate::errors::LuminaFfiError;
 use chacha20poly1305::{
-    ChaCha20Poly1305, Key, Nonce,
     aead::{Aead, AeadCore, KeyInit, OsRng},
+    ChaCha20Poly1305, Key, Nonce,
 };
 
 /// Required key length: a raw 256-bit device-bound key (see Kotlin `DeviceKey`).
@@ -82,10 +82,7 @@ mod tests {
         let key = devkey();
         let sealed = secret_seal(key.clone(), b"vnc-p@ss".to_vec()).unwrap();
         assert!(sealed.len() > NONCE_LEN + TAG_LEN);
-        assert_eq!(
-            secret_open(key, sealed).unwrap(),
-            b"vnc-p@ss".to_vec()
-        );
+        assert_eq!(secret_open(key, sealed).unwrap(), b"vnc-p@ss".to_vec());
     }
 
     #[test]

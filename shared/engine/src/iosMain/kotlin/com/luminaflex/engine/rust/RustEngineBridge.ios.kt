@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
 
 package com.luminaflex.engine.rust
 
@@ -14,17 +14,18 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import lumina_ffi.LuminaAudioDelegateProtocol
+import lumina_ffi.LuminaChatDelegateProtocol
 import lumina_ffi.LuminaClipboardDelegateProtocol
 import lumina_ffi.LuminaCollabDelegateProtocol
 import lumina_ffi.LuminaFfiBridge
 import lumina_ffi.LuminaFileTransferDelegateProtocol
 import lumina_ffi.LuminaFrameDelegateProtocol
 import lumina_ffi.LuminaMetricsDelegateProtocol
+import org.koin.core.annotation.Singleton
 import platform.Foundation.NSData
 import platform.Foundation.NSDictionary
 import platform.Foundation.create
 import platform.darwin.NSObject
-import org.koin.core.annotation.Singleton
 import platform.posix.memcpy
 
 @OptIn(ExperimentalForeignApi::class)
@@ -32,6 +33,7 @@ import platform.posix.memcpy
 actual class RustEngineBridge actual constructor() {
     private val serializer = RustBridgeSerializer()
     private val bridge = LuminaFfiBridge.shared()
+
     init {
         // Register the Rust credential AEAD as the domain's preferred cipher
         // backend the moment the bridge exists; the domain falls back to its
@@ -58,13 +60,7 @@ actual class RustEngineBridge actual constructor() {
     actual fun startFramePump(callback: (RustVideoFrame) -> Unit) {
         bridge.startDecodedFramePumpWithDelegate(
             object : NSObject(), LuminaFrameDelegateProtocol {
-                override fun onFrameWithWidth(
-                    width: UInt,
-                    height: UInt,
-                    timestampUs: ULong,
-                    rgba: NSData,
-                    stride: UInt,
-                ) {
+                override fun onFrameWithWidth(width: UInt, height: UInt, timestampUs: ULong, rgba: NSData, stride: UInt) {
                     callback(
                         RustVideoFrame(
                             width = width.toInt(),
@@ -113,7 +109,8 @@ actual class RustEngineBridge actual constructor() {
         chatCallback: (String, Boolean, Long) -> Unit,
     ) {
         bridge.startControlPumpWithClipboardDelegate(
-            clipboardDelegate = object : NSObject(), LuminaClipboardDelegateProtocol {
+            clipboardDelegate =
+            object : NSObject(), LuminaClipboardDelegateProtocol {
                 override fun onClipboardWithText(text: String) {
                     clipboardTextCallback(text)
                 }
@@ -122,12 +119,9 @@ actual class RustEngineBridge actual constructor() {
                     clipboardImageCallback(mimeType, data.toByteArray())
                 }
             },
-            fileDelegate = object : NSObject(), LuminaFileTransferDelegateProtocol {
-                override fun onProgressWithTransferId(
-                    transferId: String,
-                    bytesTransferred: ULong,
-                    totalBytes: ULong,
-                ) {
+            fileDelegate =
+            object : NSObject(), LuminaFileTransferDelegateProtocol {
+                override fun onProgressWithTransferId(transferId: String, bytesTransferred: ULong, totalBytes: ULong) {
                     fileProgressCallback(
                         transferId,
                         bytesTransferred.toLong(),
@@ -135,32 +129,19 @@ actual class RustEngineBridge actual constructor() {
                     )
                 }
             },
-            collabDelegate = object : NSObject(), LuminaCollabDelegateProtocol {
-                override fun onCursorWithParticipantId(
-                    participantId: String,
-                    name: String,
-                    x: Float,
-                    y: Float,
-                    active: Boolean,
-                ) {
+            collabDelegate =
+            object : NSObject(), LuminaCollabDelegateProtocol {
+                override fun onCursorWithParticipantId(participantId: String, name: String, x: Float, y: Float, active: Boolean) {
                     collabCursorCallback(participantId, name, x, y, active)
                 }
 
-                override fun onParticipantWithParticipantId(
-                    participantId: String,
-                    name: String,
-                    joined: Boolean,
-                ) {
+                override fun onParticipantWithParticipantId(participantId: String, name: String, joined: Boolean) {
                     collabParticipantCallback(participantId, name, joined)
                 }
             },
-            audioDelegate = object : NSObject(), LuminaAudioDelegateProtocol {
-                override fun onAudioFrameWithTimestampUs(
-                    timestampUs: ULong,
-                    sampleRate: UInt,
-                    channels: UByte,
-                    samples: NSData,
-                ) {
+            audioDelegate =
+            object : NSObject(), LuminaAudioDelegateProtocol {
+                override fun onAudioFrameWithTimestampUs(timestampUs: ULong, sampleRate: UInt, channels: UByte, samples: NSData) {
                     audioCallback(
                         timestampUs.toLong(),
                         sampleRate.toInt(),
@@ -169,25 +150,27 @@ actual class RustEngineBridge actual constructor() {
                     )
                 }
             },
+            chatDelegate =
+            object : NSObject(), LuminaChatDelegateProtocol {
+                override fun onChatWithText(text: String, fromHost: Boolean, timestampUs: ULong) {
+                    chatCallback(text, fromHost, timestampUs.toLong())
+                }
+            },
         )
     }
 
-    actual fun sendCollabCursor(
-        participantId: String,
-        name: String,
-        x: Float,
-        y: Float,
-        active: Boolean,
-    ) {
+    actual fun sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean) {
         IosFfiInterop.runBool("sendCollabCursor") { errorPtr ->
             bridge.sendCollabCursorWithParticipantId(participantId, name, x, y, active, errorPtr)
         }
     }
+
     actual fun sendWhiteboard(pathsJson: String) {
         IosFfiInterop.runBool("sendWhiteboard") { errorPtr ->
             bridge.sendWhiteboardWithPathsJson(pathsJson, errorPtr)
         }
     }
+
     actual fun sendChat(text: String) {
         IosFfiInterop.runBool("sendChat") { errorPtr ->
             bridge.sendChatWithText(text, errorPtr)
@@ -195,9 +178,10 @@ actual class RustEngineBridge actual constructor() {
     }
 
     actual fun captureScreenshot(): RustVideoFrame {
-        val dict = IosFfiInterop.runResult("captureScreenshot") { errorPtr ->
-            bridge.captureScreenshotAndReturnError(errorPtr) as NSDictionary
-        }
+        val dict =
+            IosFfiInterop.runResult("captureScreenshot") { errorPtr ->
+                bridge.captureScreenshotAndReturnError(errorPtr) as NSDictionary
+            }
         return RustVideoFrame(
             width = (dict.objectForKey("width") as? Number)?.toInt() ?: 0,
             height = (dict.objectForKey("height") as? Number)?.toInt() ?: 0,
@@ -207,13 +191,13 @@ actual class RustEngineBridge actual constructor() {
         )
     }
 
-    actual fun secretSeal(key: ByteArray, plaintext: ByteArray): ByteArray =
-        IosFfiInterop.runResult("secretSeal") { errorPtr ->
+    actual fun secretSeal(key: ByteArray, plaintext: ByteArray): ByteArray = IosFfiInterop
+        .runResult("secretSeal") { errorPtr ->
             bridge.secretSealKey(key.toNSData(), plaintext.toNSData(), errorPtr)
         }.toByteArray()
 
-    actual fun secretOpen(key: ByteArray, ciphertext: ByteArray): ByteArray =
-        IosFfiInterop.runResult("secretOpen") { errorPtr ->
+    actual fun secretOpen(key: ByteArray, ciphertext: ByteArray): ByteArray = IosFfiInterop
+        .runResult("secretOpen") { errorPtr ->
             bridge.secretOpenKey(key.toNSData(), ciphertext.toNSData(), errorPtr)
         }.toByteArray()
 
@@ -222,16 +206,19 @@ actual class RustEngineBridge actual constructor() {
             bridge.requestSwitchSidesAndReturnError(errorPtr)
         }
     }
+
     actual fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?) {
         IosFfiInterop.runBool("sendSessionTransfer") { errorPtr ->
             bridge.sendSessionTransferWithTransferId(transferId, fromDevice, toDevice, message, errorPtr)
         }
     }
+
     actual fun startVpnTunnel(configJson: String) {
         IosFfiInterop.runBool("startVpnTunnel") { errorPtr ->
             bridge.startVpnTunnelWithConfigJson(configJson, errorPtr)
         }
     }
+
     actual fun stopVpnTunnel() {
         IosFfiInterop.runBool("stopVpnTunnel") { errorPtr ->
             bridge.stopVpnTunnelAndReturnError(errorPtr)
@@ -244,10 +231,9 @@ actual class RustEngineBridge actual constructor() {
         }
     }
 
-    actual fun tcpTunnelOpen(localPort: Int): String =
-        IosFfiInterop.runResult("tcpTunnelOpen") { errorPtr ->
-            bridge.tcpTunnelOpenWithLocalPort(localPort.toUShort(), errorPtr)
-        }
+    actual fun tcpTunnelOpen(localPort: Int): String = IosFfiInterop.runResult("tcpTunnelOpen") { errorPtr ->
+        bridge.tcpTunnelOpenWithLocalPort(localPort.toUShort(), errorPtr)
+    }
 
     actual fun tcpTunnelClose(tunnelId: String) {
         IosFfiInterop.runBool("tcpTunnelClose") { errorPtr ->
@@ -255,10 +241,9 @@ actual class RustEngineBridge actual constructor() {
         }
     }
 
-    actual fun tcpTunnelList(): List<String> =
-        IosFfiInterop.runResult("tcpTunnelList") { errorPtr ->
-            (bridge.tcpTunnelListAndReturnError(errorPtr) as List<*>).filterIsInstance<String>()
-        }
+    actual fun tcpTunnelList(): List<String> = IosFfiInterop.runResult("tcpTunnelList") { errorPtr ->
+        bridge.tcpTunnelListAndReturnError(errorPtr).filterIsInstance<String>()
+    }
 
     actual fun sendInput(serialized: String) {
         IosFfiInterop.runBool("sendInput") { errorPtr ->
@@ -278,13 +263,7 @@ actual class RustEngineBridge actual constructor() {
         }
     }
 
-    actual fun sendStreamConfig(
-        maxWidth: Int,
-        maxHeight: Int,
-        bitrateKbps: Int,
-        maxFps: Int,
-        colorSpace: String,
-    ) {
+    actual fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String) {
         IosFfiInterop.runBool("sendStreamConfig") { errorPtr ->
             bridge.sendStreamConfigWithMaxWidth(
                 maxWidth.toUInt(),
@@ -304,11 +283,12 @@ actual class RustEngineBridge actual constructor() {
     }
 
     actual fun sendClipboardPayload(text: String?, mimeType: String?, imageData: ByteArray?) {
-        val data = imageData?.let { bytes ->
-            bytes.usePinned { pinned ->
-                NSData.create(bytes = pinned.addressOf(0), length = bytes.size.toULong())
+        val data =
+            imageData?.let { bytes ->
+                bytes.usePinned { pinned ->
+                    NSData.create(bytes = pinned.addressOf(0), length = bytes.size.toULong())
+                }
             }
-        }
         IosFfiInterop.runBool("sendClipboardPayload") { errorPtr ->
             bridge.sendClipboardPayloadWithText(text, mimeType, data, errorPtr)
         }
@@ -318,39 +298,36 @@ actual class RustEngineBridge actual constructor() {
         bridge.setIncomingDirectoryWithPath(path)
     }
 
-    actual fun startFileTransfer(path: String, direction: String): String =
-        IosFfiInterop.runResult("startFileTransfer") { errorPtr ->
-            bridge.startFileTransferWithPath(path, direction, errorPtr)
-        }
+    actual fun startFileTransfer(path: String, direction: String): String = IosFfiInterop.runResult("startFileTransfer") { errorPtr ->
+        bridge.startFileTransferWithPath(path, direction, errorPtr)
+    }
 
     actual fun startFileTransferTo(path: String, direction: String, remotePath: String?): String =
         IosFfiInterop.runResult("startFileTransferTo") { errorPtr ->
             bridge.startFileTransferToWithPath(path, direction, remotePath, errorPtr)
-        } ?: startFileTransfer(path, direction)
+        }
 
-    actual fun fetchRemoteDirectory(path: String): RemoteDirectoryListing =
-        toRemoteDirectoryListing(
-            IosFfiInterop.runResult("fetchRemoteDirectory") { errorPtr ->
-                bridge.fetchRemoteDirectoryWithPath(path, errorPtr) as NSDictionary
-            },
-        )
+    actual fun fetchRemoteDirectory(path: String): RemoteDirectoryListing = toRemoteDirectoryListing(
+        IosFfiInterop.runResult("fetchRemoteDirectory") { errorPtr ->
+            bridge.fetchRemoteDirectoryWithPath(path, errorPtr) as NSDictionary
+        },
+    )
 
-    actual fun requestRemoteFileDownload(path: String): String =
-        IosFfiInterop.runResult("requestRemoteFileDownload") { errorPtr ->
-            bridge.requestRemoteFileDownloadWithPath(path, errorPtr)
-        } ?: error("Failed to request remote file download")
+    actual fun requestRemoteFileDownload(path: String): String = IosFfiInterop.runResult("requestRemoteFileDownload") { errorPtr ->
+        bridge.requestRemoteFileDownloadWithPath(path, errorPtr)
+    }
 
-    actual fun getDisplays(): List<RemoteDisplay> =
-        bridge.getDisplayList()
-            .filterIsInstance<NSDictionary>()
-            .map(::toRemoteDisplay)
+    actual fun getDisplays(): List<RemoteDisplay> = bridge
+        .getDisplayList()
+        .filterIsInstance<NSDictionary>()
+        .map(::toRemoteDisplay)
 
-    actual fun fetchDisplays(): List<RemoteDisplay> =
-        IosFfiInterop.runResult("fetchDisplays") { errorPtr ->
+    actual fun fetchDisplays(): List<RemoteDisplay> = IosFfiInterop
+        .runResult("fetchDisplays") { errorPtr ->
             bridge.fetchDisplayListAndReturnError(errorPtr)
         }.orEmpty()
-            .filterIsInstance<NSDictionary>()
-            .map(::toRemoteDisplay)
+        .filterIsInstance<NSDictionary>()
+        .map(::toRemoteDisplay)
 
     actual fun selectDisplay(index: Int) {
         IosFfiInterop.runBool("selectDisplay") { errorPtr ->
@@ -398,13 +375,7 @@ actual class RustEngineBridge actual constructor() {
         )
     }
 
-    actual fun hostSendEncodedPacket(
-        width: Int,
-        height: Int,
-        timestampUs: Long,
-        keyframe: Boolean,
-        payload: ByteArray,
-    ) {
+    actual fun hostSendEncodedPacket(width: Int, height: Int, timestampUs: Long, keyframe: Boolean, payload: ByteArray) {
         IosFfiInterop.runBool("hostSendVideoPacket") { errorPtr ->
             bridge.hostSendVideoPacketWithWidth(
                 width.toUInt(),
@@ -423,26 +394,16 @@ actual class RustEngineBridge actual constructor() {
         }
     }
 
-    actual fun serializeCapabilities(
-        capability: Capability,
-        hostAddress: String?,
-        certPath: String?,
-    ): String = serializer.capabilities(capability, hostAddress, certPath)
+    actual fun serializeCapabilities(capability: Capability, hostAddress: String?, certPath: String?): String =
+        serializer.capabilities(capability, hostAddress, certPath)
 
     actual fun serializeInput(event: InputEvent): String = serializer.input(event)
 
-    actual fun certFingerprint(certPath: String): String =
-        IosFfiInterop.runResult("certFingerprint") { errorPtr ->
-            bridge.certFingerprintFromPath(certPath, errorPtr)
-        }
+    actual fun certFingerprint(certPath: String): String = IosFfiInterop.runResult("certFingerprint") { errorPtr ->
+        bridge.certFingerprintFromPath(certPath, errorPtr)
+    }
 
-    actual fun webrtcConnect(
-        signalingUrl: String,
-        sessionId: String,
-        sessionToken: String?,
-        certPath: String,
-        stunUrl: String?,
-    ) {
+    actual fun webrtcConnect(signalingUrl: String, sessionId: String, sessionToken: String?, certPath: String, stunUrl: String?) {
         IosFfiInterop.runBool("webrtcConnect") { errorPtr ->
             bridge.webrtcConnectViewerWithSignalingUrl(
                 signalingUrl,
@@ -455,12 +416,7 @@ actual class RustEngineBridge actual constructor() {
         }
     }
 
-    actual fun webrtcConnectHost(
-        signalingUrl: String,
-        sessionId: String,
-        sessionToken: String?,
-        stunUrl: String?,
-    ) {
+    actual fun webrtcConnectHost(signalingUrl: String, sessionId: String, sessionToken: String?, stunUrl: String?) {
         IosFfiInterop.runBool("webrtcConnectHost") { errorPtr ->
             bridge.webrtcConnectHostWithSignalingUrl(
                 signalingUrl,
@@ -486,19 +442,10 @@ actual class RustEngineBridge actual constructor() {
         }
     }
 
-    actual fun startWebrtcFramePump(
-        frameCallback: (RustVideoFrame) -> Unit,
-        metricsCallback: (RustStreamMetrics) -> Unit,
-    ) {
+    actual fun startWebrtcFramePump(frameCallback: (RustVideoFrame) -> Unit, metricsCallback: (RustStreamMetrics) -> Unit) {
         bridge.startWebrtcFramePumpWithFrameDelegate(
             object : NSObject(), LuminaFrameDelegateProtocol {
-                override fun onFrameWithWidth(
-                    width: UInt,
-                    height: UInt,
-                    timestampUs: ULong,
-                    rgba: NSData,
-                    stride: UInt,
-                ) {
+                override fun onFrameWithWidth(width: UInt, height: UInt, timestampUs: ULong, rgba: NSData, stride: UInt) {
                     frameCallback(
                         RustVideoFrame(
                             width = width.toInt(),
@@ -510,7 +457,8 @@ actual class RustEngineBridge actual constructor() {
                     )
                 }
             },
-            metricsDelegate = object : NSObject(), LuminaMetricsDelegateProtocol {
+            metricsDelegate =
+            object : NSObject(), LuminaMetricsDelegateProtocol {
                 override fun onMetricsWithLatencyMs(
                     latencyMs: Double,
                     fps: Double,
@@ -551,12 +499,9 @@ actual class RustEngineBridge actual constructor() {
                     clipboardImageCallback(mimeType, data.toByteArray())
                 }
             },
-            fileDelegate = object : NSObject(), LuminaFileTransferDelegateProtocol {
-                override fun onProgressWithTransferId(
-                    transferId: String,
-                    bytesTransferred: ULong,
-                    totalBytes: ULong,
-                ) {
+            fileDelegate =
+            object : NSObject(), LuminaFileTransferDelegateProtocol {
+                override fun onProgressWithTransferId(transferId: String, bytesTransferred: ULong, totalBytes: ULong) {
                     fileProgressCallback(
                         transferId,
                         bytesTransferred.toLong(),
@@ -564,38 +509,31 @@ actual class RustEngineBridge actual constructor() {
                     )
                 }
             },
-            collabDelegate = object : NSObject(), LuminaCollabDelegateProtocol {
-                override fun onCursorWithParticipantId(
-                    participantId: String,
-                    name: String,
-                    x: Float,
-                    y: Float,
-                    active: Boolean,
-                ) {
+            collabDelegate =
+            object : NSObject(), LuminaCollabDelegateProtocol {
+                override fun onCursorWithParticipantId(participantId: String, name: String, x: Float, y: Float, active: Boolean) {
                     collabCursorCallback(participantId, name, x, y, active)
                 }
 
-                override fun onParticipantWithParticipantId(
-                    participantId: String,
-                    name: String,
-                    joined: Boolean,
-                ) {
+                override fun onParticipantWithParticipantId(participantId: String, name: String, joined: Boolean) {
                     collabParticipantCallback(participantId, name, joined)
                 }
             },
-            audioDelegate = object : NSObject(), LuminaAudioDelegateProtocol {
-                override fun onAudioFrameWithTimestampUs(
-                    timestampUs: ULong,
-                    sampleRate: UInt,
-                    channels: UByte,
-                    samples: NSData,
-                ) {
+            audioDelegate =
+            object : NSObject(), LuminaAudioDelegateProtocol {
+                override fun onAudioFrameWithTimestampUs(timestampUs: ULong, sampleRate: UInt, channels: UByte, samples: NSData) {
                     audioCallback(
                         timestampUs.toLong(),
                         sampleRate.toInt(),
                         channels.toInt(),
                         samples.toByteArray(),
                     )
+                }
+            },
+            chatDelegate =
+            object : NSObject(), LuminaChatDelegateProtocol {
+                override fun onChatWithText(text: String, fromHost: Boolean, timestampUs: ULong) {
+                    chatCallback(text, fromHost, timestampUs.toLong())
                 }
             },
         )
@@ -613,7 +551,8 @@ private fun toRemoteDirectoryListing(dict: NSDictionary): RemoteDirectoryListing
     return RemoteDirectoryListing(
         currentPath = dict.objectForKey("currentPath") as? String ?: "",
         parentPath = dict.objectForKey("parentPath") as? String,
-        entries = entries.map { entry ->
+        entries =
+        entries.map { entry ->
             RemoteFileEntry(
                 name = entry.objectForKey("name") as? String ?: "",
                 path = entry.objectForKey("path") as? String ?: "",
@@ -621,7 +560,8 @@ private fun toRemoteDirectoryListing(dict: NSDictionary): RemoteDirectoryListing
                 sizeBytes = (entry.objectForKey("sizeBytes") as? Number)?.toLong() ?: 0L,
             )
         },
-        shortcuts = shortcuts.map { shortcut ->
+        shortcuts =
+        shortcuts.map { shortcut ->
             RemoteDirShortcut(
                 id = shortcut.objectForKey("id") as? String ?: "",
                 label = shortcut.objectForKey("label") as? String ?: "",
@@ -632,14 +572,13 @@ private fun toRemoteDirectoryListing(dict: NSDictionary): RemoteDirectoryListing
     )
 }
 
-private fun toRemoteDisplay(dict: NSDictionary): RemoteDisplay =
-    RemoteDisplay(
-        index = (dict.objectForKey("index") as? Number)?.toInt() ?: 0,
-        width = (dict.objectForKey("width") as? Number)?.toInt() ?: 0,
-        height = (dict.objectForKey("height") as? Number)?.toInt() ?: 0,
-        name = dict.objectForKey("name") as? String ?: "",
-        primary = dict.objectForKey("primary") as? Boolean ?: false,
-    )
+private fun toRemoteDisplay(dict: NSDictionary): RemoteDisplay = RemoteDisplay(
+    index = (dict.objectForKey("index") as? Number)?.toInt() ?: 0,
+    width = (dict.objectForKey("width") as? Number)?.toInt() ?: 0,
+    height = (dict.objectForKey("height") as? Number)?.toInt() ?: 0,
+    name = dict.objectForKey("name") as? String ?: "",
+    primary = dict.objectForKey("primary") as? Boolean ?: false,
+)
 
 private fun NSData.toByteArray(): ByteArray {
     val length = this.length.toInt()
@@ -651,11 +590,10 @@ private fun NSData.toByteArray(): ByteArray {
     }
 }
 
-private fun ByteArray.toNSData(): NSData =
-    if (isEmpty()) {
-        NSData.create(bytes = null, length = 0u)
-    } else {
-        usePinned { pinned ->
-            NSData.create(bytes = pinned.addressOf(0), length = size.toULong())
-        }
+private fun ByteArray.toNSData(): NSData = if (isEmpty()) {
+    NSData.create(bytes = null, length = 0u)
+} else {
+    usePinned { pinned ->
+        NSData.create(bytes = pinned.addressOf(0), length = size.toULong())
     }
+}

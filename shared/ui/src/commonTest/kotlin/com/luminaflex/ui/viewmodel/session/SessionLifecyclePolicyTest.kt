@@ -76,13 +76,17 @@ class SessionLifecyclePolicyTest {
         assertEquals(
             "Recording exported to /tmp/out.mp4",
             SessionLifecyclePolicy.recordingToastMessage(
-                partialRecording = false, starting = false, exportedPath = "/tmp/out.mp4",
+                partialRecording = false,
+                starting = false,
+                exportedPath = "/tmp/out.mp4",
             ),
         )
         assertEquals(
             "Recording saved to /tmp/raw.lrec",
             SessionLifecyclePolicy.recordingToastMessage(
-                partialRecording = false, starting = false, path = "/tmp/raw.lrec",
+                partialRecording = false,
+                starting = false,
+                path = "/tmp/raw.lrec",
             ),
         )
         assertEquals(
@@ -97,16 +101,17 @@ class SessionLifecyclePolicyTest {
         assertEquals(960, mid!!.x)
         assertEquals(540, mid.y)
 
-        val drag = SessionInputMath.trackpadDrag(
-            cursorX = 0.5f,
-            cursorY = 0.5f,
-            deltaX = 0f,
-            deltaY = 0f,
-            canvasWidth = 1920f,
-            canvasHeight = 1080f,
-            frameWidth = 1920,
-            frameHeight = 1080,
-        )
+        val drag =
+            SessionInputMath.trackpadDrag(
+                cursorX = 0.5f,
+                cursorY = 0.5f,
+                deltaX = 0f,
+                deltaY = 0f,
+                canvasWidth = 1920f,
+                canvasHeight = 1080f,
+                frameWidth = 1920,
+                frameHeight = 1080,
+            )
         // zero delta should not produce a move
         assertEquals(null, drag)
     }

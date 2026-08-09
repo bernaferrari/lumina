@@ -19,7 +19,7 @@ use lumina_core::error::LuminaError;
 use lumina_crypto::{
     LABEL_AUDIO_C2S, LABEL_AUDIO_S2C, LABEL_CTRL_C2S, LABEL_CTRL_S2C, LABEL_VIDEO_S2C,
 };
-use lumina_transport::{QuicClient, QuicConfig, QuicServer, client_handshake, server_handshake};
+use lumina_transport::{client_handshake, server_handshake, QuicClient, QuicConfig, QuicServer};
 
 /// The shared credential both endpoints know (device access code). It is mixed
 /// into HKDF-Extract, so only parties that know it can derive traffic keys — a
@@ -74,8 +74,7 @@ async fn handshake_establishes_matching_shared_secret_across_all_channels() {
         let mut control = conn.accept_control_stream().await.expect("accept control");
         let secret = server_handshake(&mut control, CREDENTIAL)
             .await
-            .expect("host handshake")
-            .expect("native viewer handshake yields a SessionSecret");
+            .expect("host handshake");
         // Hold the connection briefly so quinn flushes before this task drops
         // the stream (otherwise the peer's reads can race the close).
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -128,8 +127,7 @@ async fn handshake_establishes_matching_shared_secret_across_all_channels() {
     ];
     for i in 0..viewer_keys.len() {
         assert_ne!(
-            viewer_keys[i],
-            [0u8; 32],
+            viewer_keys[i], [0u8; 32],
             "channel {i} derived an all-zero key"
         );
         for j in (i + 1)..viewer_keys.len() {

@@ -1,8 +1,8 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -61,7 +61,9 @@ fn authenticate(session: &ssh2::Session, config: &SshTunnelConfig) -> Result<()>
     } else if let Some(password) = config.password.as_deref() {
         session
             .userauth_password(&config.username, password)
-            .map_err(|error| LuminaError::Transport(format!("SSH password auth failed: {error}")))?;
+            .map_err(|error| {
+                LuminaError::Transport(format!("SSH password auth failed: {error}"))
+            })?;
     } else {
         return Err(LuminaError::Other(
             "SSH tunnel requires password or private key".into(),
@@ -146,9 +148,9 @@ impl SshPortForward {
             .local_addr()
             .map(|addr| addr.port())
             .map_err(|error| LuminaError::Transport(format!("SSH forward: local addr: {error}")))?;
-        listener
-            .set_nonblocking(true)
-            .map_err(|error| LuminaError::Transport(format!("SSH forward: non-blocking: {error}")))?;
+        listener.set_nonblocking(true).map_err(|error| {
+            LuminaError::Transport(format!("SSH forward: non-blocking: {error}"))
+        })?;
 
         let session = connect_session(config)?;
         // Non-blocking so neither pump direction can monopolize the session mutex.
@@ -274,11 +276,7 @@ fn forward_connection(
 
 /// Open a direct-tcpip channel, retrying while the non-blocking session reports
 /// `WouldBlock` (channel setup itself can need a few transport round-trips).
-fn open_channel(
-    session: &ssh2::Session,
-    host: &str,
-    port: u16,
-) -> std::io::Result<ssh2::Channel> {
+fn open_channel(session: &ssh2::Session, host: &str, port: u16) -> std::io::Result<ssh2::Channel> {
     loop {
         match session.channel_direct_tcpip(host, port, None) {
             Ok(channel) => return Ok(channel),

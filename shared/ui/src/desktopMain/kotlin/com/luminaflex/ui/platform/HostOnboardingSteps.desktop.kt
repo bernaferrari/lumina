@@ -5,7 +5,9 @@ actual fun hostOnboardingPermissionStep(): HostOnboardingPermissionStep? {
     return if (os.contains("mac")) {
         HostOnboardingPermissionStep(
             title = "Screen recording permission",
-            body = "macOS will ask to record your screen when you start sharing. Allow it in System Settings → Privacy & Security → Screen Recording if prompted.",
+            body =
+            "macOS will ask to record your screen when you start sharing. " +
+                "Allow it in System Settings → Privacy & Security → Screen Recording if prompted.",
         )
     } else {
         null

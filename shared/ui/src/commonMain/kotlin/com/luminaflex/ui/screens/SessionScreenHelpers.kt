@@ -1,8 +1,8 @@
 package com.luminaflex.ui.screens
 
+import androidx.compose.runtime.Composable
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.ui.components.sessionStatusCopy
-import androidx.compose.runtime.Composable
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 

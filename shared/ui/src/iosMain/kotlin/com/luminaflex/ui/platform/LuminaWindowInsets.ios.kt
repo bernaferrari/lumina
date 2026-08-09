@@ -9,9 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
 @Composable
-actual fun rememberLuminaSafePadding(): PaddingValues =
-    WindowInsets.safeDrawing.asPaddingValues()
+actual fun rememberLuminaSafePadding(): PaddingValues = WindowInsets.safeDrawing.asPaddingValues()
 
 @Composable
-actual fun Modifier.luminaSafeDrawingPadding(): Modifier =
-    windowInsetsPadding(WindowInsets.safeDrawing)
+actual fun Modifier.luminaSafeDrawingPadding(): Modifier = windowInsetsPadding(WindowInsets.safeDrawing)

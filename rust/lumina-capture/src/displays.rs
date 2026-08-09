@@ -21,7 +21,11 @@ mod macos_name {
             .to_string_lossy()
             .into_owned();
         unsafe { lumina_cg_display_free_name(ptr) };
-        if name.is_empty() { None } else { Some(name) }
+        if name.is_empty() {
+            None
+        } else {
+            Some(name)
+        }
     }
 }
 
@@ -66,10 +70,8 @@ pub fn list_displays() -> Result<Vec<DisplayInfo>> {
             .into_iter()
             .enumerate()
             .map(|(index, display)| {
-                let width = u32::try_from(display.width())
-                    .unwrap_or(u32::MAX);
-                let height = u32::try_from(display.height())
-                    .unwrap_or(u32::MAX);
+                let width = u32::try_from(display.width()).unwrap_or(u32::MAX);
+                let height = u32::try_from(display.height()).unwrap_or(u32::MAX);
                 #[cfg(target_os = "macos")]
                 let (display_id, builtin) = quartz_displays
                     .get(index)

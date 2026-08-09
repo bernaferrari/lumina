@@ -231,6 +231,20 @@ pub struct ControlStream {
     open: Option<Mutex<Decryptor>>,
 }
 
+/// Independently owned outbound half of an authenticated control stream.
+/// Keeping it separate from [`ControlRecvHalf`] prevents an idle network read
+/// from holding the sender lock and blocking input or file-transfer messages.
+pub struct ControlSendHalf {
+    send: SendStream,
+    seal: Option<Mutex<Encryptor>>,
+}
+
+/// Independently owned inbound half of an authenticated control stream.
+pub struct ControlRecvHalf {
+    recv: RecvStream,
+    open: Option<Mutex<Decryptor>>,
+}
+
 impl ControlStream {
     pub fn new(send: SendStream, recv: RecvStream) -> Self {
         Self {
@@ -250,6 +264,19 @@ impl ControlStream {
 
     pub fn crypto_enabled(&self) -> bool {
         self.seal.is_some()
+    }
+
+    pub fn into_split(self) -> (ControlSendHalf, ControlRecvHalf) {
+        (
+            ControlSendHalf {
+                send: self.send,
+                seal: self.seal,
+            },
+            ControlRecvHalf {
+                recv: self.recv,
+                open: self.open,
+            },
+        )
     }
 
     pub async fn send_message(&mut self, message: &ControlMessage) -> Result<()> {
@@ -278,6 +305,93 @@ impl ControlStream {
         Ok(())
     }
 
+    pub async fn recv_message(&mut self) -> Result<ControlMessage> {
+        match &self.open {
+            Some(open) => {
+                let mut len_buf = [0u8; 4];
+                self.recv
+                    .read_exact(&mut len_buf)
+                    .await
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+                let record_len = usize::try_from(u32::from_le_bytes(len_buf))
+                    .map_err(|_| LuminaError::Transport("control record length overflow".into()))?;
+                let max = lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES + MIN_RECORD_LEN;
+                if record_len > max {
+                    return Err(LuminaError::Transport(format!(
+                        "control record exceeds {max} byte limit"
+                    )));
+                }
+                let mut ciphertext = vec![0u8; record_len];
+                self.recv
+                    .read_exact(&mut ciphertext)
+                    .await
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+                let plaintext = open.lock().decrypt_packet(&ciphertext)?;
+                ControlMessage::decode(&plaintext)
+            }
+            None => {
+                let mut header = [0u8; 9];
+                self.recv
+                    .read_exact(&mut header)
+                    .await
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+                let payload_len = usize::try_from(u32::from_le_bytes(
+                    header[5..9]
+                        .try_into()
+                        .map_err(|_| LuminaError::Transport("control length".into()))?,
+                ))
+                .map_err(|_| LuminaError::Transport("control payload overflow".into()))?;
+                if payload_len > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
+                    return Err(LuminaError::Transport(format!(
+                        "control payload exceeds {} byte limit",
+                        lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES
+                    )));
+                }
+                let mut payload = vec![0u8; payload_len];
+                if payload_len > 0 {
+                    self.recv
+                        .read_exact(&mut payload)
+                        .await
+                        .map_err(|error| LuminaError::Transport(error.to_string()))?;
+                }
+                let mut frame = Vec::with_capacity(9 + payload_len);
+                frame.extend_from_slice(&header);
+                frame.extend_from_slice(&payload);
+                ControlMessage::decode(&frame)
+            }
+        }
+    }
+}
+
+impl ControlSendHalf {
+    pub async fn send_message(&mut self, message: &ControlMessage) -> Result<()> {
+        let encoded = message.encode();
+        match &self.seal {
+            Some(seal) => {
+                let ciphertext = seal.lock().encrypt(&encoded)?;
+                let len = u32::try_from(ciphertext.len())
+                    .map_err(|_| LuminaError::Transport("control record too large".into()))?;
+                self.send
+                    .write_all(&len.to_le_bytes())
+                    .await
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+                self.send
+                    .write_all(&ciphertext)
+                    .await
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+            }
+            None => {
+                self.send
+                    .write_all(&encoded)
+                    .await
+                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ControlRecvHalf {
     pub async fn recv_message(&mut self) -> Result<ControlMessage> {
         match &self.open {
             Some(open) => {

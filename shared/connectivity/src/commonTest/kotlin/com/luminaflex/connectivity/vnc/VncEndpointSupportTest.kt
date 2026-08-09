@@ -34,12 +34,13 @@ class VncEndpointSupportTest {
 
     @Test
     fun resolvesVncSessionFromProfile() {
-        val profile = ConnectionProfile(
-            id = "1",
-            name = "Mac",
-            hostId = "mac",
-            preferredTransport = TransportType.VNC,
-        )
+        val profile =
+            ConnectionProfile(
+                id = "1",
+                name = "Mac",
+                hostId = "mac",
+                preferredTransport = TransportType.VNC,
+            )
         assertTrue(isVncSession(profile, "192.168.0.2:5900"))
     }
 }

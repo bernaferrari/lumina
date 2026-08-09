@@ -480,19 +480,19 @@ void uniffi_lumina_ffi_fn_init_callback_vtable_luminavncclipboardcallback(const 
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_CAPTURE_SCREENSHOT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_CAPTURE_SCREENSHOT
 RustBuffer uniffi_lumina_ffi_fn_func_capture_screenshot(RustCallStatus *_Nonnull out_status
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_IS_SWITCHED_SIDES
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_IS_SWITCHED_SIDES
 int8_t uniffi_lumina_ffi_fn_func_is_switched_sides(RustCallStatus *_Nonnull out_status
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_REQUEST_SWITCH_SIDES
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_REQUEST_SWITCH_SIDES
 void uniffi_lumina_ffi_fn_func_request_switch_sides(RustCallStatus *_Nonnull out_status
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SEND_AUDIO
@@ -568,7 +568,7 @@ void uniffi_lumina_ffi_fn_func_set_reverse_scroll(int8_t enabled, RustCallStatus
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_AUDIO
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_START_AUDIO
 void uniffi_lumina_ffi_fn_func_start_audio(RustCallStatus *_Nonnull out_status
-    
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_STOP_AUDIO
@@ -1142,6 +1142,17 @@ void uniffi_lumina_ffi_fn_func_start_vpn_tunnel(RustBuffer config_json, RustCall
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_STOP_VPN_TUNNEL
 void uniffi_lumina_ffi_fn_func_stop_vpn_tunnel(RustCallStatus *_Nonnull out_status
     
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_DECODE_VPX_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_DECODE_VPX_FRAME
+RustBuffer uniffi_lumina_ffi_fn_func_decode_vpx_frame(RustBuffer codec, RustBuffer payload, uint64_t timestamp_us, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RELEASE_VPX_DECODER
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RELEASE_VPX_DECODER
+void uniffi_lumina_ffi_fn_func_release_vpx_decoder(RustCallStatus *_Nonnull out_status
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_WEBRTC_CONNECT_HOST
@@ -2196,6 +2207,18 @@ uint16_t uniffi_lumina_ffi_checksum_func_stop_vpn_tunnel(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_DECODE_VPX_FRAME
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_DECODE_VPX_FRAME
+uint16_t uniffi_lumina_ffi_checksum_func_decode_vpx_frame(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RELEASE_VPX_DECODER
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RELEASE_VPX_DECODER
+uint16_t uniffi_lumina_ffi_checksum_func_release_vpx_decoder(void
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_CONNECT_HOST
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_WEBRTC_CONNECT_HOST
 uint16_t uniffi_lumina_ffi_checksum_func_webrtc_connect_host(void
@@ -2328,4 +2351,3 @@ uint32_t ffi_lumina_ffi_uniffi_contract_version(void
     
 );
 #endif
-

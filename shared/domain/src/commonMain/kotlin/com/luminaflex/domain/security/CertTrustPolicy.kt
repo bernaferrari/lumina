@@ -7,17 +7,12 @@ object CertTrustPolicy {
      * returns `false` — use [needsTrustPrompt] to detect that condition and [verifyOrThrow] as the
      * enforcing gate.
      */
-    fun fingerprintMatches(
-        hostId: String,
-        observedFingerprint: String,
-        trustedFingerprints: Map<String, String>,
-    ): Boolean {
+    fun fingerprintMatches(hostId: String, observedFingerprint: String, trustedFingerprints: Map<String, String>): Boolean {
         val expected = trustedFingerprints[hostId]?.trim()?.lowercase() ?: return false
         return expected == observedFingerprint.trim().lowercase()
     }
 
-    fun needsTrustPrompt(hostId: String, trustedFingerprints: Map<String, String>): Boolean =
-        trustedFingerprints[hostId].isNullOrBlank()
+    fun needsTrustPrompt(hostId: String, trustedFingerprints: Map<String, String>): Boolean = trustedFingerprints[hostId].isNullOrBlank()
 
     /**
      * Self-contained, fail-closed gate. Enforcement does NOT depend on a separate UI check.
@@ -30,11 +25,7 @@ object CertTrustPolicy {
      * This prevents a tampered/downgraded host identity (e.g. an `e2ee=false` downgrade) from
      * slipping through as a silent acceptance when the policy is used as a connection gate.
      */
-    fun verifyOrThrow(
-        hostId: String,
-        observedFingerprint: String,
-        trustedFingerprints: Map<String, String>,
-    ) {
+    fun verifyOrThrow(hostId: String, observedFingerprint: String, trustedFingerprints: Map<String, String>) {
         val expected = trustedFingerprints[hostId]?.trim()?.lowercase()
         if (expected.isNullOrEmpty()) {
             throw NeedsTrustPromptException(hostId, observedFingerprint)

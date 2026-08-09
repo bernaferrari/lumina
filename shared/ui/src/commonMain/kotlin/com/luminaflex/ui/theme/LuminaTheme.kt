@@ -16,14 +16,15 @@ data class LuminaExpressiveTokens(
     val glowPrimary: androidx.compose.ui.graphics.Color,
 )
 
-val LocalLuminaExpressiveTokens = staticCompositionLocalOf {
-    LuminaExpressiveTokens(
-        gradientPrimary = LuminaPalette.AuroraCyan,
-        gradientSecondary = LuminaPalette.AuroraViolet,
-        gradientTertiary = LuminaPalette.AuroraMagenta,
-        glowPrimary = LuminaPalette.AuroraCyan.copy(alpha = 0.35f),
-    )
-}
+val LocalLuminaExpressiveTokens =
+    staticCompositionLocalOf {
+        LuminaExpressiveTokens(
+            gradientPrimary = LuminaPalette.AuroraCyan,
+            gradientSecondary = LuminaPalette.AuroraViolet,
+            gradientTertiary = LuminaPalette.AuroraMagenta,
+            glowPrimary = LuminaPalette.AuroraCyan.copy(alpha = 0.35f),
+        )
+    }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -33,24 +34,31 @@ fun LuminaTheme(
     colorSchemeOverride: ColorScheme? = null,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = colorSchemeOverride
-        ?: if (dynamicColor) rememberLuminaDynamicColorScheme(darkTheme)
-        else if (darkTheme) LuminaDarkColorScheme else LuminaLightColorScheme
-    val tokens = if (darkTheme) {
-        LuminaExpressiveTokens(
-            gradientPrimary = LuminaPalette.AuroraCyan,
-            gradientSecondary = LuminaPalette.AuroraViolet,
-            gradientTertiary = LuminaPalette.AuroraMagenta,
-            glowPrimary = LuminaPalette.AuroraCyan.copy(alpha = 0.4f),
-        )
-    } else {
-        LuminaExpressiveTokens(
-            gradientPrimary = LuminaPalette.AuroraBlue,
-            gradientSecondary = LuminaPalette.AuroraViolet,
-            gradientTertiary = LuminaPalette.AuroraMagenta,
-            glowPrimary = LuminaPalette.AuroraBlue.copy(alpha = 0.22f),
-        )
-    }
+    val colorScheme =
+        colorSchemeOverride
+            ?: if (dynamicColor) {
+                rememberLuminaDynamicColorScheme(darkTheme)
+            } else if (darkTheme) {
+                LuminaDarkColorScheme
+            } else {
+                LuminaLightColorScheme
+            }
+    val tokens =
+        if (darkTheme) {
+            LuminaExpressiveTokens(
+                gradientPrimary = LuminaPalette.AuroraCyan,
+                gradientSecondary = LuminaPalette.AuroraViolet,
+                gradientTertiary = LuminaPalette.AuroraMagenta,
+                glowPrimary = LuminaPalette.AuroraCyan.copy(alpha = 0.4f),
+            )
+        } else {
+            LuminaExpressiveTokens(
+                gradientPrimary = LuminaPalette.AuroraBlue,
+                gradientSecondary = LuminaPalette.AuroraViolet,
+                gradientTertiary = LuminaPalette.AuroraMagenta,
+                glowPrimary = LuminaPalette.AuroraBlue.copy(alpha = 0.22f),
+            )
+        }
 
     CompositionLocalProvider(LocalLuminaExpressiveTokens provides tokens) {
         MaterialTheme(

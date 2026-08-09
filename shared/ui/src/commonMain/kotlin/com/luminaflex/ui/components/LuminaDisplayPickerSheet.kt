@@ -14,8 +14,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,13 +31,14 @@ fun LuminaDisplayPickerSheet(
     onSelect: (Int) -> Unit,
 ) {
     if (!visible || displays.isEmpty()) return
-    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+    val sheetState = rememberModalBottomSheetState()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {
         Column(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -50,20 +50,21 @@ fun LuminaDisplayPickerSheet(
             displays.forEach { display ->
                 val selected = display.index == selectedIndex
                 Row(
-                    modifier = Modifier
+                    modifier =
+                    Modifier
                         .fillMaxWidth()
                         .clickable {
                             onSelect(display.index)
                             onDismiss()
-                        }
-                        .padding(vertical = 12.dp),
+                        }.padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Icon(
                         imageVector = if (display.primary) Icons.Rounded.Star else Icons.Rounded.DesktopWindows,
                         contentDescription = null,
-                        tint = if (selected) {
+                        tint =
+                        if (selected) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -73,7 +74,8 @@ fun LuminaDisplayPickerSheet(
                         Text(
                             text = display.name,
                             style = MaterialTheme.typography.titleMedium,
-                            color = if (selected) {
+                            color =
+                            if (selected) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurface

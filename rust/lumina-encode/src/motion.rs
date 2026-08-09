@@ -80,8 +80,7 @@ pub fn compute_motion_diff(previous: &CapturedFrame, current: &CapturedFrame) ->
         while x < current.width {
             let w = block_size.min(current.width - x);
             let h = block_size.min(current.height - y);
-            let (rgb_changed, luma_changed) =
-                block_motion(previous, current, x, y, w, h, is_bgra);
+            let (rgb_changed, luma_changed) = block_motion(previous, current, x, y, w, h, is_bgra);
             if rgb_changed {
                 changed_pixels = changed_pixels.saturating_add(u64::from(w) * u64::from(h));
             }

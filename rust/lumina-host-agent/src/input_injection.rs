@@ -66,7 +66,10 @@ pub fn inject_input(
         }
         "mouse_button" => {
             let button = value.get("button").and_then(|v| v.as_i64()).unwrap_or(0) as u32;
-            let pressed = value.get("pressed").and_then(|v| v.as_bool()).unwrap_or(false);
+            let pressed = value
+                .get("pressed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             inject_mouse_button(button, pressed);
         }
         "mouse_scroll" => {
@@ -76,7 +79,10 @@ pub fn inject_input(
         }
         "key" => {
             let code = value.get("code").and_then(|v| v.as_i64()).unwrap_or(0) as u32;
-            let pressed = value.get("pressed").and_then(|v| v.as_bool()).unwrap_or(false);
+            let pressed = value
+                .get("pressed")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
             inject_key(code, pressed);
         }
         "text" => {

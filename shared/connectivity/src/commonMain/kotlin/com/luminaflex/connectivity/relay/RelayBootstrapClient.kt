@@ -4,12 +4,12 @@ import com.luminaflex.domain.connectivity.RelayBootstrapResponse
 import com.luminaflex.domain.repository.ConfigRepository
 import io.ktor.client.call.body
 import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.http.HttpHeaders
 import org.koin.core.annotation.Singleton
 
 @Singleton
-class RelayBootstrapClient(
-    private val configRepository: ConfigRepository,
-) {
+class RelayBootstrapClient(private val configRepository: ConfigRepository) {
     private val client = relayHttpClient()
 
     suspend fun fetch(baseUrl: String): RelayBootstrapResponse {
@@ -22,6 +22,10 @@ class RelayBootstrapClient(
         if (deviceId.isNullOrBlank() || token.isNullOrBlank()) {
             return RelayBootstrapResponse()
         }
-        return client.get(relayAuthedUrl(baseUrl, "/v1/bootstrap", deviceId, token)).body()
+        val auth = relayGetAuth(baseUrl, "/v1/bootstrap", deviceId, token)
+        return client
+            .get(auth.url) {
+                header(HttpHeaders.Authorization, auth.authorization)
+            }.body()
     }
 }

@@ -223,7 +223,6 @@ pub struct WebRtcSignalPost {
 pub struct WebRtcSignalQuery {
     #[serde(alias = "sessionId")]
     pub session_id: String,
-    pub token: String,
     pub role: String,
 }
 
@@ -231,7 +230,6 @@ pub struct WebRtcSignalQuery {
 pub struct PendingQuery {
     #[serde(alias = "deviceId")]
     pub device_id: String,
-    pub token: String,
     /// When `true`, return *all* pending sessions for the device as
     /// `{"sessions": [...]}` (multi-viewer fan-out). Without it the endpoint
     /// keeps its backward-compatible single-session shape.
@@ -247,8 +245,6 @@ pub struct AuthQuery {
     pub device_id: Option<String>,
     #[serde(default, alias = "sessionId")]
     pub session_id: Option<String>,
-    #[serde(default)]
-    pub token: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -391,7 +387,6 @@ pub struct TransferActionRequest {
 /// position or promoted-session credentials.
 #[derive(Deserialize)]
 pub struct QueueQuery {
-    pub token: String,
     #[serde(default, alias = "viewerId")]
     pub viewer_id: String,
 }
@@ -416,8 +411,6 @@ pub struct HistoryQuery {
     pub device_id: Option<String>,
     #[serde(default, alias = "sessionId")]
     pub session_id: Option<String>,
-    #[serde(default)]
-    pub token: Option<String>,
 }
 
 /// Query params for `GET /v1/sessions/transfer/incoming` — a device polls for
@@ -426,7 +419,6 @@ pub struct HistoryQuery {
 pub struct TransferIncomingQuery {
     #[serde(alias = "deviceId")]
     pub device_id: String,
-    pub token: String,
 }
 
 pub const ONLINE_TIMEOUT_SEC: f64 = 90.0;

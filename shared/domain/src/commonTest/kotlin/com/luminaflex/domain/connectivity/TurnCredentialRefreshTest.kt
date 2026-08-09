@@ -8,19 +8,20 @@ import kotlin.test.assertNull
 class TurnCredentialRefreshTest {
     @Test
     fun earliestExpiry_picksMinimumRestUsername() {
-        val servers = listOf(
-            IceServerConfig(urls = listOf("stun:x")),
-            IceServerConfig(
-                urls = listOf("turn:x"),
-                username = "1700003600:sess-a",
-                credential = "a",
-            ),
-            IceServerConfig(
-                urls = listOf("turn:y"),
-                username = "1700001000:sess-b",
-                credential = "b",
-            ),
-        )
+        val servers =
+            listOf(
+                IceServerConfig(urls = listOf("stun:x")),
+                IceServerConfig(
+                    urls = listOf("turn:x"),
+                    username = "1700003600:sess-a",
+                    credential = "a",
+                ),
+                IceServerConfig(
+                    urls = listOf("turn:y"),
+                    username = "1700001000:sess-b",
+                    credential = "b",
+                ),
+            )
         assertEquals(1_700_001_000L, TurnCredentialRefresh.earliestExpiryEpochSec(servers))
     }
 

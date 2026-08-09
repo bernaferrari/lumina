@@ -10,15 +10,14 @@ import okio.Path.Companion.toPath
 import okio.buffer
 import okio.use
 
-class JsonlEventLogWriter(
-    private val absolutePath: String,
-) {
+class JsonlEventLogWriter(private val absolutePath: String) {
     private val filePath = absolutePath.toPath()
     private val mutex = Mutex()
-    private val json = Json {
-        encodeDefaults = false
-        explicitNulls = false
-    }
+    private val json =
+        Json {
+            encodeDefaults = false
+            explicitNulls = false
+        }
 
     suspend fun append(event: InteractionEvent) {
         val line = json.encodeToString(InteractionEvent.serializer(), event) + "\n"

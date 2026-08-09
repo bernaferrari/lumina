@@ -14,20 +14,22 @@ actual class RemoteAudioPlayer actual constructor() {
         stop()
         activeSampleRate = sampleRate
         activeChannels = channels.coerceIn(1, 2)
-        val format = AudioFormat(
-            sampleRate.toFloat(),
-            16,
-            activeChannels,
-            true,
-            false,
-        )
-        line = runCatching {
-            val info = DataLine.Info(SourceDataLine::class.java, format)
-            (AudioSystem.getLine(info) as SourceDataLine).apply {
-                open(format)
-                start()
-            }
-        }.getOrNull()
+        val format =
+            AudioFormat(
+                sampleRate.toFloat(),
+                16,
+                activeChannels,
+                true,
+                false,
+            )
+        line =
+            runCatching {
+                val info = DataLine.Info(SourceDataLine::class.java, format)
+                (AudioSystem.getLine(info) as SourceDataLine).apply {
+                    open(format)
+                    start()
+                }
+            }.getOrNull()
     }
 
     actual fun playPcm(samples: ByteArray, sampleRate: Int, channels: Int) {

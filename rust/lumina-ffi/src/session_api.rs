@@ -12,14 +12,14 @@ use lumina_transport::tls;
 use parking_lot::Mutex;
 use serde::Deserialize;
 
+use crate::errors::LuminaFfiError;
+use crate::types::LuminaDisplay;
 use crate::{
     client_handshake,
     engine::{
         dispatch_control_message, send_control_message, to_lumina_display, DEFAULT_HOST, ENGINE,
     },
 };
-use crate::errors::LuminaFfiError;
-use crate::types::LuminaDisplay;
 
 #[derive(Deserialize)]
 struct CapabilityJson {
@@ -101,9 +101,8 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     }
 
     let cert = tls::load_certificate(&cert_path).map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let runtime = Arc::new(
-        tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?,
-    );
+    let runtime =
+        Arc::new(tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
     let client = QuicClient::with_trusted_cert(QuicConfig::default(), &cert)
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let connection = runtime
@@ -126,8 +125,6 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     let video_key = runtime
         .block_on(client_handshake(&mut control_stream, &credential))?
         .key(LABEL_VIDEO_S2C);
-    let control = Arc::new(Mutex::new(control_stream));
-
     let stream_config = StreamConfigPayload {
         max_width: negotiated_caps.max_width,
         max_height: negotiated_caps.max_height,
@@ -137,8 +134,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     };
     runtime
         .block_on(async {
-            control
-                .lock()
+            control_stream
                 .send_message(&ControlMessage::stream_config(&stream_config))
                 .await
         })
@@ -146,7 +142,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
 
     let displays = runtime
         .block_on(async {
-            let message = control.lock().recv_message().await.ok()?;
+            let message = control_stream.recv_message().await.ok()?;
             if message.kind == MSG_DISPLAY_LIST {
                 message.parse_display_list().ok()
             } else {
@@ -157,6 +153,8 @@ pub fn connect() -> Result<(), LuminaFfiError> {
         .iter()
         .map(to_lumina_display)
         .collect::<Vec<_>>();
+    let (control_sender, control_receiver) = control_stream.into_split();
+    let control = Arc::new(Mutex::new(control_sender));
 
     let mut state = ENGINE.lock();
     state
@@ -166,6 +164,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     state.runtime = Some(runtime);
     state.video_stream = Some(video_stream);
     state.control_stream = Some(control);
+    state.control_receiver = Some(control_receiver);
     state.quic_connection = Some(quic_connection);
     state.displays = displays;
     state.latency_ms = latency_ms;
@@ -187,6 +186,9 @@ pub fn disconnect() -> Result<(), LuminaFfiError> {
     state.connected = false;
     state.video_stream = None;
     state.control_stream = None;
+    state.control_receiver = None;
+    state.pending_display_response = None;
+    state.pending_directory_response = None;
     state.quic_connection = None;
     crate::tunnel::clear_all_tunnels();
     crate::vpn::clear_vpn();
@@ -211,8 +213,8 @@ pub fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
     if crate::webrtc_transport::is_connected() {
         return crate::webrtc_transport::fetch_displays();
     }
-    let (runtime, control) = {
-        let state = ENGINE.lock();
+    let (runtime, control, response) = {
+        let mut state = ENGINE.lock();
         let runtime = state
             .runtime
             .clone()
@@ -221,20 +223,21 @@ pub fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
             .control_stream
             .clone()
             .ok_or(LuminaFfiError::NotInitialized)?;
-        (runtime, control)
+        let (sender, response) = std::sync::mpsc::channel();
+        state.pending_display_response = Some(sender);
+        (runtime, control, response)
     };
 
-    send_control_message(&runtime, &control, ControlMessage::list_displays())?;
-    let displays = runtime.block_on(async {
-        let message = control
-            .lock()
-            .recv_message()
-            .await
-            .map_err(|_| LuminaFfiError::Transport)?;
-        message
-            .parse_display_list()
-            .map_err(|_| LuminaFfiError::Transport)
-    })?;
+    if let Err(error) = send_control_message(&runtime, &control, ControlMessage::list_displays()) {
+        ENGINE.lock().pending_display_response = None;
+        return Err(error);
+    }
+    let displays = response
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .map_err(|_| {
+            ENGINE.lock().pending_display_response = None;
+            LuminaFfiError::Transport
+        })?;
     let converted = displays.iter().map(to_lumina_display).collect::<Vec<_>>();
     ENGINE.lock().displays = converted.clone();
     Ok(converted)

@@ -11,10 +11,8 @@ package com.luminaflex.domain.security
  * Extends [CertTrustException] so existing handlers that already catch cert failures fail closed
  * (no silent downgrade) even before the prompt UI is wired up.
  */
-class NeedsTrustPromptException(
-    val hostId: String,
-    val observedFingerprint: String,
-) : CertTrustException(
-    "No trusted certificate fingerprint is pinned for \"$hostId\". " +
-        "Confirm the host identity (observed fingerprint: $observedFingerprint) before connecting.",
-)
+class NeedsTrustPromptException(val hostId: String, val observedFingerprint: String) :
+    CertTrustException(
+        "No trusted certificate fingerprint is pinned for \"$hostId\". " +
+            "Confirm the host identity (observed fingerprint: $observedFingerprint) before connecting.",
+    )

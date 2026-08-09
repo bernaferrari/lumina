@@ -24,13 +24,14 @@ object SessionLifecyclePolicy {
      */
     fun nextReconnectDelayMs(attemptIndex: Int): Long? {
         if (attemptIndex < 0 || attemptIndex >= MAX_AUTO_RECONNECT_ATTEMPTS) return null
-        val seconds = when (attemptIndex) {
-            0 -> 2L
-            1 -> 4L
-            2 -> 8L
-            3 -> 16L
-            else -> 30L
-        }
+        val seconds =
+            when (attemptIndex) {
+                0 -> 2L
+                1 -> 4L
+                2 -> 8L
+                3 -> 16L
+                else -> 30L
+            }
         return seconds * 1_000L
     }
 
@@ -45,12 +46,7 @@ object SessionLifecyclePolicy {
      * Recording toast copy. [exportedPath] (final render) takes precedence over
      * the raw [path]; a missing [starting] with neither yields "Recording stopped".
      */
-    fun recordingToastMessage(
-        partialRecording: Boolean,
-        starting: Boolean,
-        path: String? = null,
-        exportedPath: String? = null,
-    ): String =
+    fun recordingToastMessage(partialRecording: Boolean, starting: Boolean, path: String? = null, exportedPath: String? = null): String =
         if (starting) {
             if (partialRecording) "Recording started (video only)" else "Recording started"
         } else {
@@ -65,18 +61,13 @@ object SessionLifecyclePolicy {
      * Whether a relay device password is required before opening a relay session.
      * Blank / whitespace-only passwords are rejected.
      */
-    fun requiresRelayPassword(password: String?): Boolean =
-        password.isNullOrBlank()
+    fun requiresRelayPassword(password: String?): Boolean = password.isNullOrBlank()
 
     /**
      * Cert-trust gate: unpinned hosts need a TOFU prompt; pinned mismatches are hard errors.
      * Returns a stable reason token for UI branching (not user-facing copy).
      */
-    fun certTrustDecision(
-        hostId: String,
-        observedFingerprint: String,
-        pinnedFingerprints: Map<String, String>,
-    ): CertTrustDecision {
+    fun certTrustDecision(hostId: String, observedFingerprint: String, pinnedFingerprints: Map<String, String>): CertTrustDecision {
         val pinned = pinnedFingerprints[hostId]?.trim()?.lowercase().orEmpty()
         val observed = observedFingerprint.trim().lowercase()
         return when {

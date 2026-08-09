@@ -136,19 +136,9 @@ mod imp {
                 request_keyframe(&self.transform)?;
             }
 
-            submit_nv12_sample(
-                &self.transform,
-                &nv12_bytes,
-                pts,
-                self.config.max_fps,
-            )?;
+            submit_nv12_sample(&self.transform, &nv12_bytes, pts, self.config.max_fps)?;
             self.needs_input = false;
-            collect_output(
-                &self.transform,
-                self.width,
-                self.height,
-                false,
-            )
+            collect_output(&self.transform, self.width, self.height, false)
         }
 
         pub fn drain_packets(&mut self) -> Result<Vec<EncodedVideoFrame>> {
@@ -156,9 +146,7 @@ mod imp {
                 return Ok(Vec::new());
             }
             unsafe {
-                let _ = self
-                    .transform
-                    .ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
+                let _ = self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0);
             }
             let packets = collect_output(&self.transform, self.width, self.height, true)?;
             self.needs_input = true;
@@ -167,9 +155,7 @@ mod imp {
 
         fn reconfigure(&mut self, width: u32, height: u32) -> Result<()> {
             unsafe {
-                let _ = self
-                    .transform
-                    .ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
+                let _ = self.transform.ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
             }
             configure_transform(&self.transform, width, height, &self.config)?;
             self.width = width;
@@ -258,8 +244,8 @@ mod imp {
         config: &VideoEncoderConfig,
     ) -> Result<()> {
         let fps = u32::try_from(config.max_fps.max(1)).unwrap_or(60);
-        let bitrate = u32::try_from(config.target_bitrate_kbps.saturating_mul(1000))
-            .unwrap_or(12_000_000);
+        let bitrate =
+            u32::try_from(config.target_bitrate_kbps.saturating_mul(1000)).unwrap_or(12_000_000);
 
         let input_type = build_video_type(
             &MFMediaType_Video,
@@ -292,14 +278,10 @@ mod imp {
         unsafe {
             transform
                 .ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)
-                .map_err(|error| {
-                    LuminaError::Codec(format!("BEGIN_STREAMING failed: {error}"))
-                })?;
+                .map_err(|error| LuminaError::Codec(format!("BEGIN_STREAMING failed: {error}")))?;
             transform
                 .ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)
-                .map_err(|error| {
-                    LuminaError::Codec(format!("START_OF_STREAM failed: {error}"))
-                })?;
+                .map_err(|error| LuminaError::Codec(format!("START_OF_STREAM failed: {error}")))?;
         }
         Ok(())
     }
@@ -327,9 +309,9 @@ mod imp {
                 .map_err(|error| LuminaError::Codec(format!("MF_MT_FRAME_SIZE failed: {error}")))?;
             MFSetAttributeRatio(&media_type, &MF_MT_FRAME_RATE, fps, 1)
                 .map_err(|error| LuminaError::Codec(format!("MF_MT_FRAME_RATE failed: {error}")))?;
-            MFSetAttributeRatio(&media_type, &MF_MT_PIXEL_ASPECT_RATIO, 1, 1).map_err(
-                |error| LuminaError::Codec(format!("MF_MT_PIXEL_ASPECT_RATIO failed: {error}")),
-            )?;
+            MFSetAttributeRatio(&media_type, &MF_MT_PIXEL_ASPECT_RATIO, 1, 1).map_err(|error| {
+                LuminaError::Codec(format!("MF_MT_PIXEL_ASPECT_RATIO failed: {error}"))
+            })?;
             media_type
                 .SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
                 .map_err(|error| {
@@ -345,9 +327,7 @@ mod imp {
                 media_type
                     .SetUINT32(&MF_MT_MAX_KEYFRAME_SPACING, spacing)
                     .map_err(|error| {
-                        LuminaError::Codec(format!(
-                            "MF_MT_MAX_KEYFRAME_SPACING failed: {error}"
-                        ))
+                        LuminaError::Codec(format!("MF_MT_MAX_KEYFRAME_SPACING failed: {error}"))
                     })?;
             }
         }
@@ -368,19 +348,15 @@ mod imp {
         Ok(())
     }
 
-    fn submit_nv12_sample(
-        transform: &IMFTransform,
-        nv12: &[u8],
-        pts: i64,
-        fps: u32,
-    ) -> Result<()> {
+    fn submit_nv12_sample(transform: &IMFTransform, nv12: &[u8], pts: i64, fps: u32) -> Result<()> {
         let sample: IMFSample = unsafe {
             MFCreateSample()
                 .map_err(|error| LuminaError::Codec(format!("MFCreateSample failed: {error}")))?
         };
         let buffer: IMFMediaBuffer = unsafe {
-            MFCreateMemoryBuffer(u32::try_from(nv12.len()).unwrap_or(u32::MAX))
-                .map_err(|error| LuminaError::Codec(format!("MFCreateMemoryBuffer failed: {error}")))?
+            MFCreateMemoryBuffer(u32::try_from(nv12.len()).unwrap_or(u32::MAX)).map_err(
+                |error| LuminaError::Codec(format!("MFCreateMemoryBuffer failed: {error}")),
+            )?
         };
         let mut lock = std::ptr::null_mut();
         let mut max_len = 0u32;
@@ -388,10 +364,14 @@ mod imp {
         unsafe {
             buffer
                 .Lock(&mut lock, Some(&mut max_len), Some(&mut current_len))
-                .map_err(|error| LuminaError::Codec(format!("IMFMediaBuffer::Lock failed: {error}")))?;
+                .map_err(|error| {
+                    LuminaError::Codec(format!("IMFMediaBuffer::Lock failed: {error}"))
+                })?;
             if max_len < nv12.len() as u32 {
                 buffer.Unlock().ok();
-                return Err(LuminaError::Codec("NV12 buffer too small for MF sample".into()));
+                return Err(LuminaError::Codec(
+                    "NV12 buffer too small for MF sample".into(),
+                ));
             }
             std::ptr::copy_nonoverlapping(nv12.as_ptr(), lock, nv12.len());
             buffer.Unlock().map_err(|error| {
@@ -399,9 +379,7 @@ mod imp {
             })?;
             buffer
                 .SetCurrentLength(u32::try_from(nv12.len()).unwrap_or(u32::MAX))
-                .map_err(|error| {
-                    LuminaError::Codec(format!("SetCurrentLength failed: {error}"))
-                })?;
+                .map_err(|error| LuminaError::Codec(format!("SetCurrentLength failed: {error}")))?;
             sample
                 .AddBuffer(&buffer)
                 .map_err(|error| LuminaError::Codec(format!("AddBuffer failed: {error}")))?;
@@ -451,9 +429,7 @@ mod imp {
                     if draining && code == E_UNEXPECTED {
                         break;
                     }
-                    return Err(LuminaError::Codec(format!(
-                        "ProcessOutput failed: {error}"
-                    )));
+                    return Err(LuminaError::Codec(format!("ProcessOutput failed: {error}")));
                 }
             }
         }
@@ -547,8 +523,7 @@ pub struct MfH264Encoder;
 impl MfH264Encoder {
     pub fn new(_config: VideoEncoderConfig) -> Result<Self> {
         Err(LuminaError::Codec(
-            "Media Foundation H264 encoder is only available on Windows with windows-mf"
-                .into(),
+            "Media Foundation H264 encoder is only available on Windows with windows-mf".into(),
         ))
     }
 
@@ -559,15 +534,13 @@ impl MfH264Encoder {
         _motion: &MotionMetrics,
     ) -> Result<Vec<EncodedVideoFrame>> {
         Err(LuminaError::Codec(
-            "Media Foundation H264 encoder is only available on Windows with windows-mf"
-                .into(),
+            "Media Foundation H264 encoder is only available on Windows with windows-mf".into(),
         ))
     }
 
     pub fn drain_packets(&mut self) -> Result<Vec<EncodedVideoFrame>> {
         Err(LuminaError::Codec(
-            "Media Foundation H264 encoder is only available on Windows with windows-mf"
-                .into(),
+            "Media Foundation H264 encoder is only available on Windows with windows-mf".into(),
         ))
     }
 }

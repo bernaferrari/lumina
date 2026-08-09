@@ -22,15 +22,18 @@ private object ConfigSecretFields {
  * (and already-sealed) model round-trips safely through a write.
  */
 internal fun LuminaConfig.sealedForStorage(): LuminaConfig = copy(
-    connectivity = connectivity.copy(
+    connectivity =
+    connectivity.copy(
         relayDevicePassword = ConfigSecretFields.seal(connectivity.relayDevicePassword),
         relayDeviceToken = ConfigSecretFields.seal(connectivity.relayDeviceToken),
         turnCredential = ConfigSecretFields.seal(connectivity.turnCredential),
-        iceServers = connectivity.iceServers.map { server ->
+        iceServers =
+        connectivity.iceServers.map { server ->
             server.copy(credential = ConfigSecretFields.seal(server.credential))
         },
     ),
-    viewer = viewer.copy(
+    viewer =
+    viewer.copy(
         relayConnectPassword = ConfigSecretFields.seal(viewer.relayConnectPassword),
     ),
 )
@@ -41,15 +44,18 @@ internal fun LuminaConfig.sealedForStorage(): LuminaConfig = copy(
  * which is the one-shot config migration — they get sealed on the next write.
  */
 internal fun LuminaConfig.unsealedForRuntime(): LuminaConfig = copy(
-    connectivity = connectivity.copy(
+    connectivity =
+    connectivity.copy(
         relayDevicePassword = ConfigSecretFields.unseal(connectivity.relayDevicePassword),
         relayDeviceToken = ConfigSecretFields.unseal(connectivity.relayDeviceToken),
         turnCredential = ConfigSecretFields.unseal(connectivity.turnCredential),
-        iceServers = connectivity.iceServers.map { server ->
+        iceServers =
+        connectivity.iceServers.map { server ->
             server.copy(credential = ConfigSecretFields.unseal(server.credential))
         },
     ),
-    viewer = viewer.copy(
+    viewer =
+    viewer.copy(
         relayConnectPassword = ConfigSecretFields.unseal(viewer.relayConnectPassword),
     ),
 )

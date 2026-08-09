@@ -84,7 +84,6 @@ fun LazyListScope.homeFooterConnectItems(
             state.rdpMachines.isEmpty() &&
             !state.isDiscovering
 
-
     if (!relayConfigured && onConfigureRelayUrl != null && onRelayUrlDraftChange != null && onApplyRelayUrl != null) {
         item {
             HomeFooterRelayUrlCard(
@@ -137,7 +136,6 @@ fun LazyGridScope.homeFooterConnectItems(
             state.rdpMachines.isEmpty() &&
             !state.isDiscovering
 
-
     if (!relayConfigured && onConfigureRelayUrl != null && onRelayUrlDraftChange != null && onApplyRelayUrl != null) {
         item {
             HomeFooterRelayUrlCard(
@@ -170,11 +168,7 @@ fun LazyGridScope.homeFooterConnectItems(
 }
 
 @Composable
-private fun HomeFooterRelayUrlCard(
-    relayUrlDraft: String,
-    onRelayUrlDraftChange: (String) -> Unit,
-    onApply: () -> Unit,
-) {
+private fun HomeFooterRelayUrlCard(relayUrlDraft: String, onRelayUrlDraftChange: (String) -> Unit, onApply: () -> Unit) {
     LuminaRelayUrlCard(
         relayUrlDraft = relayUrlDraft,
         onRelayUrlDraftChange = onRelayUrlDraftChange,
@@ -184,10 +178,7 @@ private fun HomeFooterRelayUrlCard(
 }
 
 @Composable
-private fun HomeFooterRelayConnectCard(
-    state: HomeState,
-    onRelayConnect: (String, String) -> Unit,
-) {
+private fun HomeFooterRelayConnectCard(state: HomeState, onRelayConnect: (String, String) -> Unit) {
     LuminaRelayConnectCard(
         isHosting = com.luminaflex.ui.platform.supportsHostMode,
         myDeviceId = state.relayDeviceId,

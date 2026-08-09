@@ -17,8 +17,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,15 +34,10 @@ import com.luminaflex.domain.model.VncMachine
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun LuminaAddVncMachineSheet(
-    visible: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (VncMachine) -> Unit,
-    existing: VncMachine? = null,
-) {
+fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (VncMachine) -> Unit, existing: VncMachine? = null) {
     if (!visible) return
 
-    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+    val sheetState = rememberModalBottomSheetState()
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
     var host by rememberSaveable { mutableStateOf(existing?.host.orEmpty()) }
     var portText by rememberSaveable { mutableStateOf((existing?.port ?: 5900).toString()) }
@@ -64,7 +58,8 @@ fun LuminaAddVncMachineSheet(
         sheetState = sheetState,
     ) {
         Column(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
@@ -237,23 +232,26 @@ fun LuminaAddVncMachineSheet(
             Button(
                 onClick = {
                     val port = portText.toIntOrNull()?.coerceIn(1, 65535) ?: 5900
-                    val sshTunnel = if (sshEnabled && sshHost.isNotBlank() && sshUsername.isNotBlank()) {
-                        SshTunnelConfig(
-                            host = sshHost.trim(),
-                            port = sshPortText.toIntOrNull()?.coerceIn(1, 65535) ?: 22,
-                            username = sshUsername.trim(),
-                            password = sshPassword.takeIf { it.isNotBlank() },
-                            privateKeyPath = sshKeyPath.takeIf { it.isNotBlank() },
-                            remoteHost = if (sshSidecarOnly) host.trim() else "127.0.0.1",
-                            remotePort = if (sshSidecarOnly) port else port,
-                            sidecarOnly = sshSidecarOnly,
-                        )
-                    } else {
-                        null
-                    }
+                    val sshTunnel =
+                        if (sshEnabled && sshHost.isNotBlank() && sshUsername.isNotBlank()) {
+                            SshTunnelConfig(
+                                host = sshHost.trim(),
+                                port = sshPortText.toIntOrNull()?.coerceIn(1, 65535) ?: 22,
+                                username = sshUsername.trim(),
+                                password = sshPassword.takeIf { it.isNotBlank() },
+                                privateKeyPath = sshKeyPath.takeIf { it.isNotBlank() },
+                                remoteHost = if (sshSidecarOnly) host.trim() else "127.0.0.1",
+                                remotePort = if (sshSidecarOnly) port else port,
+                                sidecarOnly = sshSidecarOnly,
+                            )
+                        } else {
+                            null
+                        }
                     onSave(
                         VncMachine(
-                            id = existing?.id ?: com.luminaflex.connectivity.vnc.newVncMachineId(),
+                            id =
+                            existing?.id ?: com.luminaflex.connectivity.vnc
+                                .newVncMachineId(),
                             name = name.trim().ifBlank { host.trim() },
                             host = host.trim(),
                             port = port,

@@ -13,9 +13,8 @@ fun readHostCertFingerprint(): String? = runCatching {
 
 expect fun sha256Bytes(data: ByteArray): ByteArray
 
-private fun formatCertFingerprint(digest: ByteArray): String =
-    digest.joinToString(":") { byte ->
-        val value = byte.toInt() and 0xFF
-        val hex = value.toString(16).uppercase()
-        if (hex.length == 1) "0$hex" else hex
-    }
+private fun formatCertFingerprint(digest: ByteArray): String = digest.joinToString(":") { byte ->
+    val value = byte.toInt() and 0xFF
+    val hex = value.toString(16).uppercase()
+    if (hex.length == 1) "0$hex" else hex
+}

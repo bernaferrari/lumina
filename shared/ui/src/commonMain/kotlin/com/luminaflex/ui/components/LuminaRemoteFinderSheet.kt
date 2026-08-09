@@ -28,8 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,14 +52,15 @@ fun LuminaRemoteFinderSheet(
 ) {
     if (!visible) return
 
-    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+    val sheetState = rememberModalBottomSheetState()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {
         Column(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
@@ -123,7 +123,8 @@ fun LuminaRemoteFinderSheet(
             when {
                 loading -> {
                     Row(
-                        modifier = Modifier
+                        modifier =
+                        Modifier
                             .fillMaxWidth()
                             .padding(vertical = 24.dp),
                         horizontalArrangement = Arrangement.Center,
@@ -155,7 +156,8 @@ fun LuminaRemoteFinderSheet(
                 }
                 else -> {
                     LazyColumn(
-                        modifier = Modifier
+                        modifier =
+                        Modifier
                             .fillMaxWidth()
                             .heightIn(max = 420.dp),
                         contentPadding = PaddingValues(bottom = 8.dp),
@@ -188,12 +190,10 @@ fun LuminaRemoteFinderSheet(
 }
 
 @Composable
-private fun RemoteFinderRow(
-    entry: RemoteFileEntry,
-    onClick: () -> Unit,
-) {
+private fun RemoteFinderRow(entry: RemoteFileEntry, onClick: () -> Unit) {
     Row(
-        modifier = Modifier
+        modifier =
+        Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 10.dp),
@@ -203,7 +203,8 @@ private fun RemoteFinderRow(
         Icon(
             imageVector = if (entry.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Description,
             contentDescription = null,
-            tint = if (entry.isDirectory) {
+            tint =
+            if (entry.isDirectory) {
                 MaterialTheme.colorScheme.primary
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant

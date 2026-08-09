@@ -72,7 +72,8 @@ pub fn list_directory(requested_path: &str) -> Result<ShareListing> {
 pub fn read_file_bytes(requested_path: &str, max_bytes: u64) -> Result<Vec<u8>> {
     let root = share_root();
     let target = resolve_share_path(requested_path, &root)?;
-    let metadata = fs::metadata(&target).map_err(|error| LuminaError::Transport(error.to_string()))?;
+    let metadata =
+        fs::metadata(&target).map_err(|error| LuminaError::Transport(error.to_string()))?;
     if metadata.is_dir() {
         return Err(LuminaError::Transport("cannot read a directory".into()));
     }
@@ -80,7 +81,8 @@ pub fn read_file_bytes(requested_path: &str, max_bytes: u64) -> Result<Vec<u8>> 
         return Err(LuminaError::Other("file exceeds size limit".into()));
     }
 
-    let mut file = File::open(&target).map_err(|error| LuminaError::Transport(error.to_string()))?;
+    let mut file =
+        File::open(&target).map_err(|error| LuminaError::Transport(error.to_string()))?;
     let mut out = Vec::with_capacity(metadata.len() as usize);
     file.read_to_end(&mut out)
         .map_err(|error| LuminaError::Transport(error.to_string()))?;
@@ -91,7 +93,9 @@ pub fn write_file_bytes(requested_path: &str, data: &[u8]) -> Result<u64> {
     let root = share_root();
     let target = resolve_share_path(requested_path, &root)?;
     if target.is_dir() {
-        return Err(LuminaError::Transport("cannot write into a directory path".into()));
+        return Err(LuminaError::Transport(
+            "cannot write into a directory path".into(),
+        ));
     }
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|error| LuminaError::Transport(error.to_string()))?;

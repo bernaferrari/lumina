@@ -41,9 +41,10 @@ class SessionViewportController(
 
     private val uiState: StateFlow<SessionUiState> = host.container.stateFlow
 
-    val state: StateFlow<Slice> = uiState
-        .map { it.toSlice() }
-        .stateIn(scope, SharingStarted.Eagerly, uiState.value.toSlice())
+    val state: StateFlow<Slice> =
+        uiState
+            .map { it.toSlice() }
+            .stateIn(scope, SharingStarted.Eagerly, uiState.value.toSlice())
 
     private fun SessionUiState.toSlice() = Slice(
         viewportPreset = viewportPreset,
@@ -60,8 +61,9 @@ class SessionViewportController(
     }
 
     fun selectViewportPreset(presetId: String) = host.intent {
-        val preset = state.availableViewportPresets.find { it.id == presetId }
-            ?: ViewportPreset.byId(presetId)
+        val preset =
+            state.availableViewportPresets.find { it.id == presetId }
+                ?: ViewportPreset.byId(presetId)
         reduce { state.copy(viewportPreset = preset) }
         persistViewportPreset(preset.id)
         postSideEffect(SessionSideEffect.ShowToast("${preset.label} viewport"))
@@ -97,10 +99,11 @@ class SessionViewportController(
     }
 
     fun togglePointerMode() = host.intent {
-        val next = when (state.pointerMode) {
-            RemotePointerMode.TRACKPAD -> RemotePointerMode.ABSOLUTE
-            RemotePointerMode.ABSOLUTE -> RemotePointerMode.TRACKPAD
-        }
+        val next =
+            when (state.pointerMode) {
+                RemotePointerMode.TRACKPAD -> RemotePointerMode.ABSOLUTE
+                RemotePointerMode.ABSOLUTE -> RemotePointerMode.TRACKPAD
+            }
         reduce {
             state.copy(
                 pointerMode = next,

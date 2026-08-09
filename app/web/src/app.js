@@ -736,6 +736,10 @@ async function connect(wsUrl, hostLabel) {
   socket.addEventListener("open", () => {
     localStorage.setItem("lumina.wsUrl", wsUrl);
     els.wsUrl.value = wsUrl;
+    const gatewayToken = localStorage.getItem("lumina.gatewayAccessToken");
+    if (gatewayToken) {
+      socket.send(JSON.stringify({ type: "authenticate", token: gatewayToken }));
+    }
     // Password E2EE (or gateway-native-fs) is established from gateway_ready /
     // connected events — no experimental P-256 hello on the wire.
   });
@@ -1127,7 +1131,9 @@ function showHostCard(deviceId) {
   els.btnScreenShare.disabled = true;
   showHostQuality(false);
   document.querySelectorAll("[data-quality]").forEach((b) => {
-    b.classList.toggle("active", b.dataset.quality === "balanced");
+    const active = b.dataset.quality === "balanced";
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-pressed", String(active));
   });
 }
 
@@ -1174,15 +1180,19 @@ els.btnCopyDeviceId?.addEventListener("click", async () => {
   if (!id) return;
   try {
     await navigator.clipboard.writeText(id);
-    setHostStatus("Device ID copied — share it so someone can connect");
+    setHostStatus("Device ID copied — share it for view-only access");
   } catch {
     setHostStatus("Copy failed — select the device ID manually", true);
   }
 });
 document.querySelectorAll("[data-quality]").forEach((btn) => {
   btn.addEventListener("click", () => {
-    document.querySelectorAll("[data-quality]").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll("[data-quality]").forEach((b) => {
+      b.classList.remove("active");
+      b.setAttribute("aria-pressed", "false");
+    });
     btn.classList.add("active");
+    btn.setAttribute("aria-pressed", "true");
     webHost?.setQualityPreset(btn.dataset.quality);
     updateHostConnInfo();
   });
@@ -1224,7 +1234,7 @@ function applyTheme(theme) {
   if (theme !== "dark" && theme !== "light") return;
   document.documentElement.dataset.theme = theme;
   if (els.themeToggle) {
-    els.themeToggle.textContent = theme === "dark" ? "☀️" : "🌙";
+    els.themeToggle.textContent = theme === "dark" ? "☀" : "☾";
     els.themeToggle.setAttribute("aria-pressed", String(theme === "dark"));
   }
 }

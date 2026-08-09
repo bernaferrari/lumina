@@ -1,14 +1,12 @@
 package com.luminaflex.domain.repository
 
+import com.luminaflex.domain.platform.restrictConfigFilePermissions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okio.FileSystem
 import okio.Path.Companion.toPath
-import com.luminaflex.domain.platform.restrictConfigFilePermissions
 
-class FileConfigStorage(
-    private val absolutePath: String,
-) : ConfigStorage {
+class FileConfigStorage(private val absolutePath: String) : ConfigStorage {
     private val filePath = absolutePath.toPath()
 
     override suspend fun read(): String? = withContext(Dispatchers.Default) {

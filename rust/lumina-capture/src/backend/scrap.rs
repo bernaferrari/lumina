@@ -23,10 +23,15 @@ impl ScrapBackend {
         let display = displays
             .into_iter()
             .nth(config.display_index)
-            .ok_or_else(|| LuminaError::Capture(format!("display {} not found", config.display_index)))?;
-        let capturer = Capturer::new(display).map_err(|error| LuminaError::Capture(error.to_string()))?;
-        let width = u32::try_from(capturer.width()).map_err(|_| LuminaError::Capture("display width overflow".into()))?;
-        let height = u32::try_from(capturer.height()).map_err(|_| LuminaError::Capture("display height overflow".into()))?;
+            .ok_or_else(|| {
+                LuminaError::Capture(format!("display {} not found", config.display_index))
+            })?;
+        let capturer =
+            Capturer::new(display).map_err(|error| LuminaError::Capture(error.to_string()))?;
+        let width = u32::try_from(capturer.width())
+            .map_err(|_| LuminaError::Capture("display width overflow".into()))?;
+        let height = u32::try_from(capturer.height())
+            .map_err(|_| LuminaError::Capture("display height overflow".into()))?;
         let stride = width.saturating_mul(4);
         Ok(Self {
             capturer,
@@ -70,4 +75,3 @@ fn now_micros() -> u64 {
         .as_micros();
     u64::try_from(micros).unwrap_or(u64::MAX)
 }
-

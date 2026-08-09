@@ -5,7 +5,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class RustMdnsDiscoveryTest {
-
     @Test
     fun platformMapping_normalizesRustNames() {
         assertEquals(Platform.MACOS, Platform.valueOf("macos".uppercase()))

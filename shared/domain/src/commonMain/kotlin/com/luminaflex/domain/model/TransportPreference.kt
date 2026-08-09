@@ -10,10 +10,13 @@ import kotlinx.serialization.Serializable
 enum class TransportPreference {
     /** LAN: negotiate QUIC vs WebRTC from capabilities. Relay: WebRTC (TURN). */
     AUTO,
+
     /** Low-latency QUIC (LAN / direct). Relay QUIC when host+relay support it. */
     QUIC,
+
     /** WebRTC — best for relay / browser-style NAT traversal. */
     WEBRTC,
+
     /** IETF MoQT (cloudflare/moq-rs); not the Lumina QUIC clone. */
     MOQ,
 }
@@ -26,7 +29,6 @@ fun TransportPreference.toTransportType(): TransportType = when (this) {
 }
 
 fun TransportPreference.isImplemented(): Boolean = true
-
 
 /**
  * Transport forced for relay-only sessions (no direct host address).

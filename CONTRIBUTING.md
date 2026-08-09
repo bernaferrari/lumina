@@ -8,7 +8,7 @@ LuminaFlex is Kotlin Multiplatform + Compose over a Rust core. This gets you fro
 |------|---------|-------|
 | **JDK** | 17 | Temurin recommended |
 | **Gradle** | 9.5.1 (wrapper) + AGP 9.2.1 | always use `./gradlew`, never a system Gradle |
-| **Rust** | 1.87+ (MSRV 1.87) | `rustup`; uses `is_multiple_of` / `div_ceil` |
+| **Rust** | 1.96 (pinned) | Installed automatically from `rust-toolchain.toml`; install `cargo-deny` for the full gate |
 | **Android SDK + NDK** | minSdk 26 | set `ANDROID_HOME`; `cargo install cargo-ndk` for mobile |
 | **Xcode** | current | iOS + macOS hardware paths (macOS only) |
 
@@ -53,7 +53,8 @@ cd rust && cargo test --workspace
 
 # Kotlin (desktopTest suites — same set as CI / `make test`)
 ./gradlew :shared:domain:desktopTest :shared:connectivity:desktopTest \
-  :shared:engine:desktopTest :shared:ui:desktopTest :shared:plugins:desktopTest
+  :shared:engine:desktopTest :shared:network:desktopTest \
+  :shared:ui:desktopTest :shared:plugins:desktopTest
 
 # Web viewer (plain Node — no framework)
 for f in app/web/test/*.test.mjs; do node "$f"; done
@@ -65,8 +66,8 @@ make test     # full local gate (Rust workspace + Kotlin desktopTest modules abo
 
 | Surface | Tool | Command |
 |---------|------|---------|
-| Rust | `rustfmt` + clippy `-D warnings` | `cargo fmt && cargo clippy --workspace -- -D warnings` |
-| Kotlin | `ktlint` (`kotlin.code.style=official`) | `./gradlew ktlintCheck` (when the plugin is configured) |
+| Rust | `rustfmt` + clippy `-D warnings` | `cargo fmt --all -- --check && cargo clippy --workspace -- -D warnings` |
+| Kotlin | `ktlint` (`kotlin.code.style=official`) | `./gradlew ktlintCheck` |
 | Web JS | 2-space, plain Node tests | Prettier recommended, not yet enforced |
 
 ## Pull requests

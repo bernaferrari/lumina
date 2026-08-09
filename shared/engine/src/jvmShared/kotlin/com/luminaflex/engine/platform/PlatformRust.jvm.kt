@@ -4,11 +4,9 @@ import com.luminaflex.engine.protocol.VideoFrame
 import com.luminaflex.engine.rust.UniffiBridgeCore
 
 actual object PlatformRust {
-    actual fun mdnsDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> =
-        UniffiBridgeCore.mdnsDiscoverHosts(timeoutMs)
+    actual fun mdnsDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> = UniffiBridgeCore.mdnsDiscoverHosts(timeoutMs)
 
-    actual fun vncDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> =
-        UniffiBridgeCore.vncDiscoverHosts(timeoutMs)
+    actual fun vncDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> = UniffiBridgeCore.vncDiscoverHosts(timeoutMs)
 
     actual fun mdnsAdvertise(hostId: String, name: String, port: Int, platform: String) {
         UniffiBridgeCore.mdnsAdvertise(hostId, name, port, platform)
@@ -29,7 +27,8 @@ actual object PlatformRust {
                 password = options.password,
                 username = options.username,
                 authMode = options.authMode,
-                ssh = options.sshTunnel?.let { ssh ->
+                ssh =
+                options.sshTunnel?.let { ssh ->
                     uniffi.lumina_ffi.LuminaVncSshConfig(
                         host = ssh.host,
                         port = ssh.port.toUShort(),
@@ -65,13 +64,10 @@ actual object PlatformRust {
         UniffiBridgeCore.vncRequestFrame()
     }
 
-    actual fun vncPoll(
-        onClipboard: (String) -> Unit,
-        onClipboardImage: (ByteArray) -> Unit,
-    ): VideoFrame? = UniffiBridgeCore.vncPoll(onClipboard, onClipboardImage)
+    actual fun vncPoll(onClipboard: (String) -> Unit, onClipboardImage: (ByteArray) -> Unit): VideoFrame? =
+        UniffiBridgeCore.vncPoll(onClipboard, onClipboardImage)
 
-    actual fun vncCursorRgba(): RustVncCursor? =
-        UniffiBridgeCore.vncCursorRgba()
+    actual fun vncCursorRgba(): RustVncCursor? = UniffiBridgeCore.vncCursorRgba()
 
     actual fun vncSendPointer(x: Int, y: Int, buttonMask: Int) {
         UniffiBridgeCore.vncSendPointer(x, y, buttonMask)
@@ -110,8 +106,7 @@ actual object PlatformRust {
     actual fun vncFileChannelStartTransfer(path: String, direction: String): String =
         UniffiBridgeCore.vncFileChannelStartTransfer(path, direction)
 
-    actual fun vncFileChannelRequestDownload(remotePath: String): String =
-        UniffiBridgeCore.vncFileChannelRequestDownload(remotePath)
+    actual fun vncFileChannelRequestDownload(remotePath: String): String = UniffiBridgeCore.vncFileChannelRequestDownload(remotePath)
 
     actual fun vncSftpOpen(config: VncSshConfig) {
         UniffiBridgeCore.vncSftpOpen(config)
@@ -123,23 +118,17 @@ actual object PlatformRust {
 
     actual fun vncSftpIsOpen(): Boolean = UniffiBridgeCore.vncSftpIsOpen()
 
-    actual fun vncSftpList(path: String): RustSftpListing =
-        UniffiBridgeCore.vncSftpList(path)
+    actual fun vncSftpList(path: String): RustSftpListing = UniffiBridgeCore.vncSftpList(path)
 
-    actual fun vncSftpDownload(remotePath: String, localPath: String): Long =
-        UniffiBridgeCore.vncSftpDownload(remotePath, localPath)
+    actual fun vncSftpDownload(remotePath: String, localPath: String): Long = UniffiBridgeCore.vncSftpDownload(remotePath, localPath)
 
-    actual fun vncSftpUpload(localPath: String, remotePath: String): Long =
-        UniffiBridgeCore.vncSftpUpload(localPath, remotePath)
+    actual fun vncSftpUpload(localPath: String, remotePath: String): Long = UniffiBridgeCore.vncSftpUpload(localPath, remotePath)
 
-    actual fun vncSftpUploadBytes(data: ByteArray, remotePath: String): Long =
-        UniffiBridgeCore.vncSftpUploadBytes(data, remotePath)
+    actual fun vncSftpUploadBytes(data: ByteArray, remotePath: String): Long = UniffiBridgeCore.vncSftpUploadBytes(data, remotePath)
 
-    actual fun vncSftpReadBytes(remotePath: String, maxBytes: Long): ByteArray? =
-        UniffiBridgeCore.vncSftpReadBytes(remotePath, maxBytes)
+    actual fun vncSftpReadBytes(remotePath: String, maxBytes: Long): ByteArray? = UniffiBridgeCore.vncSftpReadBytes(remotePath, maxBytes)
 
-    actual fun vncSshExec(command: String): RustSshExecResult =
-        UniffiBridgeCore.vncSshExec(command)
+    actual fun vncSshExec(command: String): RustSshExecResult = UniffiBridgeCore.vncSshExec(command)
 
     actual fun rdpConnectConfig(options: RdpConnectOptions) {
         UniffiBridgeCore.rdpConnectConfig(
@@ -207,20 +196,16 @@ actual object PlatformRust {
 
     actual fun rdpPollAudioPcm(): List<ByteArray> = UniffiBridgeCore.rdpPollAudioPcm()
 
-    actual fun rdpShareListDirectory(path: String): RustSftpListing =
-        UniffiBridgeCore.rdpShareListDirectory(path)
+    actual fun rdpShareListDirectory(path: String): RustSftpListing = UniffiBridgeCore.rdpShareListDirectory(path)
 
-    actual fun rdpShareReadBytes(remotePath: String, maxBytes: Long): ByteArray =
-        UniffiBridgeCore.rdpShareReadBytes(remotePath, maxBytes)
+    actual fun rdpShareReadBytes(remotePath: String, maxBytes: Long): ByteArray = UniffiBridgeCore.rdpShareReadBytes(remotePath, maxBytes)
 
-    actual fun rdpShareWriteBytes(data: ByteArray, remotePath: String): Long =
-        UniffiBridgeCore.rdpShareWriteBytes(data, remotePath)
+    actual fun rdpShareWriteBytes(data: ByteArray, remotePath: String): Long = UniffiBridgeCore.rdpShareWriteBytes(data, remotePath)
 
     actual fun rdpShareUploadLocal(localPath: String, remotePath: String): Long =
         UniffiBridgeCore.rdpShareUploadLocal(localPath, remotePath)
 
-    actual fun rdpShareDownload(remotePath: String, localPath: String): Long =
-        UniffiBridgeCore.rdpShareDownload(remotePath, localPath)
+    actual fun rdpShareDownload(remotePath: String, localPath: String): Long = UniffiBridgeCore.rdpShareDownload(remotePath, localPath)
 
     actual fun rdpSftpOpen(config: VncSshConfig) {
         UniffiBridgeCore.rdpSftpOpen(config)
@@ -232,12 +217,9 @@ actual object PlatformRust {
 
     actual fun rdpSftpIsOpen(): Boolean = UniffiBridgeCore.rdpSftpIsOpen()
 
-    actual fun rdpSftpList(path: String): RustSftpListing =
-        UniffiBridgeCore.rdpSftpList(path)
+    actual fun rdpSftpList(path: String): RustSftpListing = UniffiBridgeCore.rdpSftpList(path)
 
-    actual fun rdpSftpDownload(remotePath: String, localPath: String): Long =
-        UniffiBridgeCore.rdpSftpDownload(remotePath, localPath)
+    actual fun rdpSftpDownload(remotePath: String, localPath: String): Long = UniffiBridgeCore.rdpSftpDownload(remotePath, localPath)
 
-    actual fun rdpSftpUpload(localPath: String, remotePath: String): Long =
-        UniffiBridgeCore.rdpSftpUpload(localPath, remotePath)
+    actual fun rdpSftpUpload(localPath: String, remotePath: String): Long = UniffiBridgeCore.rdpSftpUpload(localPath, remotePath)
 }

@@ -14,14 +14,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,11 +31,8 @@ import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.ui.components.LuminaLoadingIndicator
 import com.luminaflex.ui.components.LuminaRelayUrlCard
 import com.luminaflex.ui.res.*
-import org.jetbrains.compose.resources.stringResource
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.OutlinedTextField
 import kotlinx.coroutines.launch
-import androidx.compose.runtime.rememberCoroutineScope
+import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -61,24 +58,25 @@ fun HostOnboardingSheet(
     onRotatePassword: (suspend () -> String?)? = null,
 ) {
     if (!visible) return
-    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+    val sheetState = rememberModalBottomSheetState()
     var fingerprint by remember { mutableStateOf<String?>(null) }
     var stepIndex by remember { mutableIntStateOf(0) }
 
     val permissionStep = hostOnboardingPermissionStep()
     val needsRelayUrl = relayUrl.isNullOrBlank() && onApplyRelayUrl != null && onRelayUrlDraftChange != null
-    val steps = remember(relayUrl, permissionStep, remoteControlHint, needsRelayUrl, requirePinSet, hasPinSet) {
-        buildList {
-            add(HostOnboardingStep.Welcome)
-            if (needsRelayUrl) add(HostOnboardingStep.RelayUrlSetup)
-            if (!relayUrl.isNullOrBlank()) add(HostOnboardingStep.Relay)
-            if (requirePinSet && !hasPinSet) add(HostOnboardingStep.PinSetup)
-            add(HostOnboardingStep.Trust)
-            permissionStep?.let { add(HostOnboardingStep.Permissions) }
-            if (!remoteControlHint.isNullOrBlank()) add(HostOnboardingStep.RemoteControl)
-            add(HostOnboardingStep.Ready)
+    val steps =
+        remember(relayUrl, permissionStep, remoteControlHint, needsRelayUrl, requirePinSet, hasPinSet) {
+            buildList {
+                add(HostOnboardingStep.Welcome)
+                if (needsRelayUrl) add(HostOnboardingStep.RelayUrlSetup)
+                if (!relayUrl.isNullOrBlank()) add(HostOnboardingStep.Relay)
+                if (requirePinSet && !hasPinSet) add(HostOnboardingStep.PinSetup)
+                add(HostOnboardingStep.Trust)
+                permissionStep?.let { add(HostOnboardingStep.Permissions) }
+                if (!remoteControlHint.isNullOrBlank()) add(HostOnboardingStep.RemoteControl)
+                add(HostOnboardingStep.Ready)
+            }
         }
-    }
     val step = steps[stepIndex.coerceIn(steps.indices)]
     val progress = (stepIndex + 1).toFloat() / steps.size.toFloat()
     val scope = rememberCoroutineScope()
@@ -99,7 +97,8 @@ fun HostOnboardingSheet(
         sheetState = sheetState,
     ) {
         Column(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -144,70 +143,88 @@ fun HostOnboardingSheet(
                             onClick = onSetPinRequested,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(if (hasPinSet) stringResource(Res.string.onb_pin_set_continue) else stringResource(Res.string.settings_set_pin))
+                            Text(
+                                if (hasPinSet) {
+                                    stringResource(
+                                        Res.string.onb_pin_set_continue,
+                                    )
+                                } else {
+                                    stringResource(Res.string.settings_set_pin)
+                                },
+                            )
                         }
                     }
                 }
                 HostOnboardingStep.Welcome -> {
                     Text(stringResource(Res.string.onb_welcome_title), style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        text = "In a minute you'll be ready for others to connect to ${hostOnboardingDeviceLabel()}. " +
+                        text =
+                        "In a minute you'll be ready for others to connect to ${hostOnboardingDeviceLabel()}. " +
                             "We'll set up remote access, a trust certificate, and optional PIN protection.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                HostOnboardingStep.Relay -> RelayStepContent(
-                    relayDeviceId = relayDeviceId,
-                    relayDevicePassword = relayDevicePassword,
-                    isRegisteringRelay = isRegisteringRelay,
-                    onCopied = onCopied,
-                    supportCode = supportCode,
-                    supportCodeBusy = supportCodeBusy,
-                    onCreateSupportCode = if (onCreateSupportCode != null) {
-                        {
-                            supportCodeBusy = true
-                            scope.launch {
-                                supportCode = onCreateSupportCode.invoke()
-                                supportCodeBusy = false
-                                supportCode?.let { writeClipboardText(it); onCopied("Support code copied") }
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                    onRotatePassword = if (onRotatePassword != null) {
-                        {
-                            rotateBusy = true
-                            scope.launch {
-                                val newPassword = onRotatePassword.invoke()
-                                rotateBusy = false
-                                newPassword?.let {
-                                    writeClipboardText(it)
-                                    onCopied("Password rotated — new password copied: $it")
+                HostOnboardingStep.Relay ->
+                    RelayStepContent(
+                        relayDeviceId = relayDeviceId,
+                        relayDevicePassword = relayDevicePassword,
+                        isRegisteringRelay = isRegisteringRelay,
+                        onCopied = onCopied,
+                        supportCode = supportCode,
+                        supportCodeBusy = supportCodeBusy,
+                        onCreateSupportCode =
+                        if (onCreateSupportCode != null) {
+                            {
+                                supportCodeBusy = true
+                                scope.launch {
+                                    supportCode = onCreateSupportCode.invoke()
+                                    supportCodeBusy = false
+                                    supportCode?.let {
+                                        writeClipboardText(it)
+                                        onCopied("Support code copied")
+                                    }
                                 }
                             }
-                        }
-                    } else {
-                        null
-                    },
-                    rotateBusy = rotateBusy,
-                )
-                HostOnboardingStep.Trust -> TrustStepContent(fingerprint = fingerprint)
-                HostOnboardingStep.Permissions -> permissionStep?.let {
-                    PermissionStepContent(
-                        step = it,
-                        onAction = onOpenRemoteControlSettings,
+                        } else {
+                            null
+                        },
+                        onRotatePassword =
+                        if (onRotatePassword != null) {
+                            {
+                                rotateBusy = true
+                                scope.launch {
+                                    val newPassword = onRotatePassword.invoke()
+                                    rotateBusy = false
+                                    newPassword?.let {
+                                        writeClipboardText(it)
+                                        onCopied("Password rotated — new password copied: $it")
+                                    }
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        rotateBusy = rotateBusy,
                     )
-                }
-                HostOnboardingStep.RemoteControl -> RemoteControlStepContent(
-                    hint = remoteControlHint.orEmpty(),
-                    onOpenSettings = onOpenRemoteControlSettings,
-                )
+                HostOnboardingStep.Trust -> TrustStepContent(fingerprint = fingerprint)
+                HostOnboardingStep.Permissions ->
+                    permissionStep?.let {
+                        PermissionStepContent(
+                            step = it,
+                            onAction = onOpenRemoteControlSettings,
+                        )
+                    }
+                HostOnboardingStep.RemoteControl ->
+                    RemoteControlStepContent(
+                        hint = remoteControlHint.orEmpty(),
+                        onOpenSettings = onOpenRemoteControlSettings,
+                    )
                 HostOnboardingStep.Ready -> {
                     Text(stringResource(Res.string.onb_ready_title), style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        text = "Start sharing when you're ready. Viewers can find this device on your network" +
+                        text =
+                        "Start sharing when you're ready. Viewers can find this device on your network" +
                             if (!relayUrl.isNullOrBlank() && !relayDeviceId.isNullOrBlank()) {
                                 " or connect with your 9-digit ID and password."
                             } else {
@@ -229,12 +246,13 @@ fun HostOnboardingSheet(
                     }
                 }
                 if (step != HostOnboardingStep.Ready) {
-                    val continueEnabled = when (step) {
-                        HostOnboardingStep.Relay -> !isRegisteringRelay
-                        HostOnboardingStep.RelayUrlSetup -> !relayUrl.isNullOrBlank()
-                        HostOnboardingStep.PinSetup -> hasPinSet
-                        else -> true
-                    }
+                    val continueEnabled =
+                        when (step) {
+                            HostOnboardingStep.Relay -> !isRegisteringRelay
+                            HostOnboardingStep.RelayUrlSetup -> !relayUrl.isNullOrBlank()
+                            HostOnboardingStep.PinSetup -> hasPinSet
+                            else -> true
+                        }
                     Button(
                         onClick = { stepIndex += 1 },
                         enabled = continueEnabled,
@@ -401,10 +419,7 @@ private fun TrustStepContent(fingerprint: String?) {
 }
 
 @Composable
-private fun PermissionStepContent(
-    step: HostOnboardingPermissionStep,
-    onAction: (() -> Unit)?,
-) {
+private fun PermissionStepContent(step: HostOnboardingPermissionStep, onAction: (() -> Unit)?) {
     Text(step.title, style = MaterialTheme.typography.headlineSmall)
     Text(
         text = step.body,
@@ -422,10 +437,7 @@ private fun PermissionStepContent(
 }
 
 @Composable
-private fun RemoteControlStepContent(
-    hint: String,
-    onOpenSettings: (() -> Unit)?,
-) {
+private fun RemoteControlStepContent(hint: String, onOpenSettings: (() -> Unit)?) {
     Text(stringResource(Res.string.onb_remote_title), style = MaterialTheme.typography.headlineSmall)
     Text(
         text = hint,

@@ -42,9 +42,7 @@ fn sso_disabled() -> axum::response::Response {
 
 /// `GET /v1/auth/sso/authorize` — 302-redirect the browser to the IdP
 /// authorization endpoint (the relay mints and remembers `state`/`nonce`).
-pub(in crate::routes) async fn sso_authorize(
-    State(state): State<AppState>,
-) -> impl IntoResponse {
+pub(in crate::routes) async fn sso_authorize(State(state): State<AppState>) -> impl IntoResponse {
     let Some(provider) = state.oidc.as_ref() else {
         return sso_disabled();
     };

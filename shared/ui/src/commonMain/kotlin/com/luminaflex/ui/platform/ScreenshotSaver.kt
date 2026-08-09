@@ -10,9 +10,4 @@ package com.luminaflex.ui.platform
  * @param stride bytes per row of the [rgba] buffer (>= width * 4).
  * @return the absolute path of the saved file, or `null` on failure.
  */
-expect fun saveScreenshotPng(
-    width: Int,
-    height: Int,
-    rgba: ByteArray,
-    stride: Int,
-): String?
+expect fun saveScreenshotPng(width: Int, height: Int, rgba: ByteArray, stride: Int): String?

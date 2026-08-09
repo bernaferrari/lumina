@@ -14,9 +14,9 @@ mod tls_config;
 pub use catalog::{DEFAULT_NAMESPACE, DEFAULT_RELAY_PORT, TRACK_CONTROL, TRACK_VIDEO};
 pub use packet::{decode_packet, encode_packet};
 pub use publisher::{default_namespace as publisher_default_namespace, run_moq_publisher};
+pub use spawn::spawn_moq_publisher;
 pub use subscriber::{
     default_namespace as subscriber_default_namespace, relay_url_for_host, run_moq_subscriber,
     tls_trust_cert_path,
 };
-pub use spawn::spawn_moq_publisher;
 pub use tls_config::{client_tls_insecure_dev, client_tls_trust_der, client_tls_trust_host_cert};

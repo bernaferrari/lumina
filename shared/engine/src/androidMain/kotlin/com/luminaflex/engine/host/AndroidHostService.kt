@@ -29,7 +29,9 @@ import kotlinx.coroutines.launch
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
-class AndroidHostService : Service(), KoinComponent {
+class AndroidHostService :
+    Service(),
+    KoinComponent {
     private val hostManager: HostSessionManager by inject()
 
     private var projection: MediaProjection? = null
@@ -66,12 +68,13 @@ class AndroidHostService : Service(), KoinComponent {
         }
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, -1) ?: return START_NOT_STICKY
-        val resultData = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(EXTRA_RESULT_DATA)
-        } ?: return START_NOT_STICKY
+        val resultData =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(EXTRA_RESULT_DATA)
+            } ?: return START_NOT_STICKY
         val bindAddr = intent.getStringExtra(EXTRA_BIND_ADDR) ?: "0.0.0.0:4433"
         val fps = intent.getIntExtra(EXTRA_FPS, 60)
         val maxWidth = intent.getIntExtra(EXTRA_MAX_WIDTH, 1920)
@@ -79,16 +82,23 @@ class AndroidHostService : Service(), KoinComponent {
         val bitrateKbps = intent.getIntExtra(EXTRA_BITRATE_KBPS, 12_000)
         liveNotificationEnabled = intent.getBooleanExtra(EXTRA_LIVE_NOTIFICATION, true)
         val mdnsAdvertise = intent.getBooleanExtra(EXTRA_MDNS_ADVERTISE, true)
-        val advertiseHostId = intent.getStringExtra(EXTRA_ADVERTISE_HOST_ID).orEmpty()
-            .ifBlank { "lumina-android" }
-        val advertiseHostName = intent.getStringExtra(EXTRA_ADVERTISE_HOST_NAME).orEmpty()
-            .ifBlank { "Android device" }
+        val advertiseHostId =
+            intent
+                .getStringExtra(EXTRA_ADVERTISE_HOST_ID)
+                .orEmpty()
+                .ifBlank { "lumina-android" }
+        val advertiseHostName =
+            intent
+                .getStringExtra(EXTRA_ADVERTISE_HOST_NAME)
+                .orEmpty()
+                .ifBlank { "Android device" }
 
-        val initialState = HostSessionState(
-            running = true,
-            bindAddress = bindAddr,
-            startedAtEpochMs = System.currentTimeMillis(),
-        )
+        val initialState =
+            HostSessionState(
+                running = true,
+                bindAddress = bindAddr,
+                startedAtEpochMs = System.currentTimeMillis(),
+            )
         startForeground(
             NOTIFICATION_ID,
             notificationController.build(
@@ -130,39 +140,42 @@ class AndroidHostService : Service(), KoinComponent {
 
     private fun startNotificationUpdates() {
         notificationJob?.cancel()
-        notificationJob = serviceScope.launch {
-            while (isActive) {
-                val state = hostManager.state.value
-                if (state.running) {
-                    updateEstimatedFps(state)
-                    val notification = notificationController.build(
-                        state = state,
-                        liveUpdates = liveNotificationEnabled,
-                        estimatedFps = estimatedFps,
-                        openAppIntent = openAppPendingIntent(),
-                        stopIntent = stopPendingIntent(),
-                    )
-                    notificationController.update(NOTIFICATION_ID, notification)
+        notificationJob =
+            serviceScope.launch {
+                while (isActive) {
+                    val state = hostManager.state.value
+                    if (state.running) {
+                        updateEstimatedFps(state)
+                        val notification =
+                            notificationController.build(
+                                state = state,
+                                liveUpdates = liveNotificationEnabled,
+                                estimatedFps = estimatedFps,
+                                openAppIntent = openAppPendingIntent(),
+                                stopIntent = stopPendingIntent(),
+                            )
+                        notificationController.update(NOTIFICATION_ID, notification)
+                    }
+                    delay(if (liveNotificationEnabled) 1_000 else 5_000)
                 }
-                delay(if (liveNotificationEnabled) 1_000 else 5_000)
             }
-        }
     }
 
     private fun startStreamConfigSync() {
         streamConfigJob?.cancel()
-        streamConfigJob = serviceScope.launch {
-            while (isActive) {
-                val config = hostManager.streamConfig()
-                lockedFps = config.maxFps.coerceIn(1, 120)
-                frameIntervalNs = 1_000_000_000L / lockedFps
-                if (config.bitrateKbps != appliedBitrateKbps) {
-                    appliedBitrateKbps = config.bitrateKbps
-                    encoder?.updateBitrate(config.bitrateKbps * 1000)
+        streamConfigJob =
+            serviceScope.launch {
+                while (isActive) {
+                    val config = hostManager.streamConfig()
+                    lockedFps = config.maxFps.coerceIn(1, 120)
+                    frameIntervalNs = 1_000_000_000L / lockedFps
+                    if (config.bitrateKbps != appliedBitrateKbps) {
+                        appliedBitrateKbps = config.bitrateKbps
+                        encoder?.updateBitrate(config.bitrateKbps * 1000)
+                    }
+                    delay(500)
                 }
-                delay(500)
             }
-        }
     }
 
     private fun shouldEmitFrame(): Boolean {
@@ -212,25 +225,28 @@ class AndroidHostService : Service(), KoinComponent {
         val height = metrics.heightPixels.coerceAtMost(maxHeight.coerceAtLeast(480))
 
         val certPath = resolveHostCertPath("host-cert.der")
-        val advertise = if (mdnsAdvertise) {
-            HostAdvertiseInfo(
-                hostId = advertiseHostId,
-                name = advertiseHostName,
-                port = 4433,
-                platform = "android",
-            )
-        } else {
-            null
-        }
+        val advertise =
+            if (mdnsAdvertise) {
+                HostAdvertiseInfo(
+                    hostId = advertiseHostId,
+                    name = advertiseHostName,
+                    port = 4433,
+                    platform = "android",
+                )
+            } else {
+                null
+            }
         hostManager.start(bindAddr, certPath, fps, advertise)
 
-        encoder = AndroidHardwareVideoEncoder.create(
-            width = width,
-            height = height,
-            fps = fps,
-            bitrateBps = bitrateKbps * 1000,
-            preferredCodec = VideoCodec.AV1,
-        ).apply { start() }
+        encoder =
+            AndroidHardwareVideoEncoder
+                .create(
+                    width = width,
+                    height = height,
+                    fps = fps,
+                    bitrateBps = bitrateKbps * 1000,
+                    preferredCodec = VideoCodec.AV1,
+                ).apply { start() }
 
         val thread = HandlerThread("LuminaHostCapture").apply { start() }
         captureThread = thread
@@ -244,11 +260,12 @@ class AndroidHostService : Service(), KoinComponent {
             }
             val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
             try {
-                val packets = if (hostManager.isCurtainEnabled()) {
-                    encoder?.encodeBlackFrame().orEmpty()
-                } else {
-                    encoder?.encodeImage(image).orEmpty()
-                }
+                val packets =
+                    if (hostManager.isCurtainEnabled()) {
+                        encoder?.encodeBlackFrame().orEmpty()
+                    } else {
+                        encoder?.encodeImage(image).orEmpty()
+                    }
                 packets.forEach { packet ->
                     hostManager.sendEncodedFrame(
                         width = packet.width.toInt(),
@@ -264,16 +281,17 @@ class AndroidHostService : Service(), KoinComponent {
             }
         }, captureHandler)
 
-        virtualDisplay = projection?.createVirtualDisplay(
-            "LuminaHost",
-            width,
-            height,
-            metrics.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader?.surface,
-            null,
-            captureHandler,
-        )
+        virtualDisplay =
+            projection?.createVirtualDisplay(
+                "LuminaHost",
+                width,
+                height,
+                metrics.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                imageReader?.surface,
+                null,
+                captureHandler,
+            )
 
         projection?.let { mediaProjection ->
             hostAudioCapture.start(mediaProjection) { pcm ->
@@ -305,16 +323,18 @@ class AndroidHostService : Service(), KoinComponent {
     }
 
     private fun openAppPendingIntent(): PendingIntent {
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-            ?: Intent(Intent.ACTION_MAIN).setPackage(packageName)
+        val launchIntent =
+            packageManager.getLaunchIntentForPackage(packageName)
+                ?: Intent(Intent.ACTION_MAIN).setPackage(packageName)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or immutableFlag()
         return PendingIntent.getActivity(this, 0, launchIntent, flags)
     }
 
     private fun stopPendingIntent(): PendingIntent {
-        val stopIntent = Intent(this, AndroidHostService::class.java).apply {
-            action = ACTION_STOP
-        }
+        val stopIntent =
+            Intent(this, AndroidHostService::class.java).apply {
+                action = ACTION_STOP
+            }
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or immutableFlag()
         return PendingIntent.getService(this, 1, stopIntent, flags)
     }
@@ -349,24 +369,22 @@ class AndroidHostService : Service(), KoinComponent {
             mdnsAdvertise: Boolean = true,
             advertiseHostId: String = "lumina-android",
             advertiseHostName: String = "Android device",
-        ): Intent =
-            Intent(context, AndroidHostService::class.java).apply {
-                putExtra(EXTRA_RESULT_CODE, resultCode)
-                putExtra(EXTRA_RESULT_DATA, resultData)
-                putExtra(EXTRA_BIND_ADDR, bindAddr)
-                putExtra(EXTRA_FPS, fps)
-                putExtra(EXTRA_MAX_WIDTH, maxWidth)
-                putExtra(EXTRA_MAX_HEIGHT, maxHeight)
-                putExtra(EXTRA_BITRATE_KBPS, bitrateKbps)
-                putExtra(EXTRA_LIVE_NOTIFICATION, liveNotification)
-                putExtra(EXTRA_MDNS_ADVERTISE, mdnsAdvertise)
-                putExtra(EXTRA_ADVERTISE_HOST_ID, advertiseHostId)
-                putExtra(EXTRA_ADVERTISE_HOST_NAME, advertiseHostName)
-            }
+        ): Intent = Intent(context, AndroidHostService::class.java).apply {
+            putExtra(EXTRA_RESULT_CODE, resultCode)
+            putExtra(EXTRA_RESULT_DATA, resultData)
+            putExtra(EXTRA_BIND_ADDR, bindAddr)
+            putExtra(EXTRA_FPS, fps)
+            putExtra(EXTRA_MAX_WIDTH, maxWidth)
+            putExtra(EXTRA_MAX_HEIGHT, maxHeight)
+            putExtra(EXTRA_BITRATE_KBPS, bitrateKbps)
+            putExtra(EXTRA_LIVE_NOTIFICATION, liveNotification)
+            putExtra(EXTRA_MDNS_ADVERTISE, mdnsAdvertise)
+            putExtra(EXTRA_ADVERTISE_HOST_ID, advertiseHostId)
+            putExtra(EXTRA_ADVERTISE_HOST_NAME, advertiseHostName)
+        }
 
-        fun stopIntent(context: Context): Intent =
-            Intent(context, AndroidHostService::class.java).apply {
-                action = ACTION_STOP
-            }
+        fun stopIntent(context: Context): Intent = Intent(context, AndroidHostService::class.java).apply {
+            action = ACTION_STOP
+        }
     }
 }

@@ -5,14 +5,8 @@ use std::net::SocketAddr;
 use anyhow::Context;
 use tracing::info;
 
-
-
 use moq_native_ietf::quic;
-use moq_transport::{
-    coding::TrackNamespace,
-    serve,
-    session::Publisher,
-};
+use moq_transport::{coding::TrackNamespace, serve, session::Publisher};
 use tokio::sync::broadcast;
 use url::Url;
 
@@ -60,9 +54,7 @@ pub async fn run_moq_publisher(
                             priority: 0,
                         })
                         .context("create subgroup")?;
-                    subgroup
-                        .write(payload)
-                        .context("write video frame")?;
+                    subgroup.write(payload).context("write video frame")?;
                     group_id = group_id.saturating_add(1);
                 }
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,

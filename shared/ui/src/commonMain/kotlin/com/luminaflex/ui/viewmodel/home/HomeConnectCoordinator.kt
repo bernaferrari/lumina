@@ -1,9 +1,9 @@
 package com.luminaflex.ui.viewmodel.home
 
+import com.luminaflex.connectivity.rdp.RdpMachineStore
+import com.luminaflex.connectivity.relay.RelayBootstrapClient
 import com.luminaflex.connectivity.relay.RelayDeviceRegistry
 import com.luminaflex.connectivity.relay.syncRelayBootstrap
-import com.luminaflex.connectivity.relay.RelayBootstrapClient
-import com.luminaflex.connectivity.rdp.RdpMachineStore
 import com.luminaflex.connectivity.vnc.VncMachineStore
 import com.luminaflex.connectivity.vnc.connectionProfileForHost
 import com.luminaflex.domain.model.LuminaConfig
@@ -13,11 +13,11 @@ import com.luminaflex.domain.model.SessionInvitation
 import com.luminaflex.domain.model.TransportPreference
 import com.luminaflex.domain.model.VncMachine
 import com.luminaflex.domain.model.userLabel
-import com.luminaflex.domain.usecase.InvitationLinks
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.repository.HostRepository
 import com.luminaflex.domain.repository.SessionRepository
 import com.luminaflex.domain.security.CredentialVault
+import com.luminaflex.domain.usecase.InvitationLinks
 import com.luminaflex.network.WakeOnLan
 import org.koin.core.annotation.Factory
 
@@ -35,17 +35,13 @@ class HomeConnectCoordinator(
     private val vncMachineStore: VncMachineStore,
     private val rdpMachineStore: RdpMachineStore,
 ) {
-    fun normalizeRelayUrl(url: String): String? =
-        HomeConnectValidation.normalizeRelayUrl(url)
+    fun normalizeRelayUrl(url: String): String? = HomeConnectValidation.normalizeRelayUrl(url)
 
-    fun validateSupportCode(code: String): String? =
-        HomeConnectValidation.validateSupportCode(code)
+    fun validateSupportCode(code: String): String? = HomeConnectValidation.validateSupportCode(code)
 
-    fun validateRelayDeviceId(deviceId: String): String? =
-        HomeConnectValidation.validateRelayDeviceId(deviceId)
+    fun validateRelayDeviceId(deviceId: String): String? = HomeConnectValidation.validateRelayDeviceId(deviceId)
 
-    fun validateManualAddress(address: String): String? =
-        HomeConnectValidation.validateManualAddress(address)
+    fun validateManualAddress(address: String): String? = HomeConnectValidation.validateManualAddress(address)
 
     suspend fun applyRelayUrl(url: String): String {
         val normalized = normalizeRelayUrl(url) ?: error("empty relay url")
@@ -62,15 +58,12 @@ class HomeConnectCoordinator(
         return SupportCodeConnectResult(deviceId = conn.deviceId)
     }
 
-    suspend fun prepareRelayDeviceConnect(
-        deviceId: String,
-        password: String,
-        displayName: String,
-    ) {
+    suspend fun prepareRelayDeviceConnect(deviceId: String, password: String, displayName: String) {
         credentialVault.saveRelayPassword(deviceId, displayName, password)
         configRepository.updateConfig { config ->
             config.copy(
-                viewer = config.viewer.copy(
+                viewer =
+                config.viewer.copy(
                     lastConnectedHostId = deviceId,
                     lastConnectedHostName = displayName,
                     relayConnectPassword = password,
@@ -141,9 +134,18 @@ class HomeConnectCoordinator(
 
     suspend fun createHostSupportCode(): String? {
         val config = configRepository.getConfig()
-        val relayUrl = config.connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val deviceId = config.connectivity.relayDeviceId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val token = config.connectivity.relayDeviceToken?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val relayUrl =
+            config.connectivity.relayUrl
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: return null
+        val deviceId =
+            config.connectivity.relayDeviceId
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: return null
+        val token =
+            config.connectivity.relayDeviceToken
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: return null
         return runCatching {
             relayDeviceRegistry.createSupportCode(relayUrl, deviceId, token).code
         }.getOrNull()
@@ -154,8 +156,7 @@ class HomeConnectCoordinator(
      * into a [SessionInvitation]. Returns `null` for anything that is not an
      * invitation link (so unrelated deep links keep flowing through their own handlers).
      */
-    fun parseInvitationDeepLink(raw: String): SessionInvitation? =
-        InvitationLinks.parse(raw)
+    fun parseInvitationDeepLink(raw: String): SessionInvitation? = InvitationLinks.parse(raw)
 
     /**
      * Applies an invitation parsed from a deep link: persists the relay URL (so the
@@ -196,16 +197,15 @@ class HomeConnectCoordinator(
         )
     }
 
-    fun transportSavedMessage(preference: TransportPreference): String =
-        "Transport: ${preference.userLabel()}"
+    fun transportSavedMessage(preference: TransportPreference): String = "Transport: ${preference.userLabel()}"
 
-    fun relayOnboardingHint(config: LuminaConfig): RelayOnboardingStatus =
-        HomeConnectValidation.relayOnboardingHint(config)
+    fun relayOnboardingHint(config: LuminaConfig): RelayOnboardingStatus = HomeConnectValidation.relayOnboardingHint(config)
 
     private suspend fun rememberLastHost(hostId: String, displayName: String) {
         configRepository.updateConfig { config ->
             config.copy(
-                viewer = config.viewer.copy(
+                viewer =
+                config.viewer.copy(
                     lastConnectedHostId = hostId,
                     lastConnectedHostName = displayName,
                 ),

@@ -22,10 +22,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun LuminaManualConnectCard(
-    onConnect: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun LuminaManualConnectCard(onConnect: (String) -> Unit, modifier: Modifier = Modifier) {
     var address by rememberSaveable { mutableStateOf("") }
 
     LuminaExpressiveSurface(modifier = modifier) {
@@ -51,11 +48,13 @@ fun LuminaManualConnectCard(
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                     placeholder = { Text("192.168.1.5 or my-mac.local") },
-                    keyboardOptions = KeyboardOptions(
+                    keyboardOptions =
+                    KeyboardOptions(
                         keyboardType = KeyboardType.Uri,
                         imeAction = ImeAction.Go,
                     ),
-                    keyboardActions = KeyboardActions(
+                    keyboardActions =
+                    KeyboardActions(
                         onGo = {
                             val trimmed = address.trim()
                             if (trimmed.isNotEmpty()) onConnect(trimmed)

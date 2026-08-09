@@ -15,14 +15,16 @@ import kotlin.test.assertTrue
 class ConfigSecretsTest {
     @Test
     fun configCredentialFieldsRoundTripThroughSealing() {
-        val original = LuminaConfig().copy(
-            connectivity = LuminaConfig().connectivity.copy(
-                relayDevicePassword = "relay-pw",
-                relayDeviceToken = "relay-tok",
-                turnCredential = "turn-cred",
-            ),
-            viewer = LuminaConfig().viewer.copy(relayConnectPassword = "viewer-pw"),
-        )
+        val original =
+            LuminaConfig().copy(
+                connectivity =
+                LuminaConfig().connectivity.copy(
+                    relayDevicePassword = "relay-pw",
+                    relayDeviceToken = "relay-tok",
+                    turnCredential = "turn-cred",
+                ),
+                viewer = LuminaConfig().viewer.copy(relayConnectPassword = "viewer-pw"),
+            )
         val sealed = original.sealedForStorage()
 
         // Persisted form must be sealed ciphertext, never the plaintext.
@@ -43,9 +45,10 @@ class ConfigSecretsTest {
     @Test
     fun unsealPassesLegacyPlaintextThroughThenSealsOnWrite() {
         // Pre-sealing config held plaintext; loading must keep it usable unchanged…
-        val legacy = LuminaConfig().copy(
-            connectivity = LuminaConfig().connectivity.copy(turnCredential = "plain-turn-secret"),
-        )
+        val legacy =
+            LuminaConfig().copy(
+                connectivity = LuminaConfig().connectivity.copy(turnCredential = "plain-turn-secret"),
+            )
         assertEquals("plain-turn-secret", legacy.unsealedForRuntime().connectivity.turnCredential)
         // …and the next write seals it in place (one-shot config migration).
         val stored = legacy.sealedForStorage()
@@ -60,9 +63,10 @@ class ConfigSecretsTest {
         FileConfigStorage(tmp.toString()).write("""{"version":1}""")
 
         // The config file holds sealed credential blobs; on POSIX it must be 0600.
-        val posixView = runCatching {
-            Files.getFileAttributeView(tmp, PosixFileAttributeView::class.java)
-        }.getOrNull()
+        val posixView =
+            runCatching {
+                Files.getFileAttributeView(tmp, PosixFileAttributeView::class.java)
+            }.getOrNull()
         if (posixView != null) {
             val perms = Files.getPosixFilePermissions(tmp)
             assertEquals(

@@ -14,7 +14,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SqlDelightSavedHostRepositoryTest {
-
     private lateinit var database: LuminaDatabase
     private lateinit var repository: SqlDelightSavedHostRepository
 
@@ -28,16 +27,17 @@ class SqlDelightSavedHostRepositoryTest {
 
     @Test
     fun upsertThenGetByIdRoundTripsAllFields() = runBlocking {
-        val host = SavedHost(
-            id = "entry-1",
-            hostId = "device-1",
-            displayName = "Office Mac",
-            platform = Platform.MACOS,
-            lastConnected = "2026-06-27T10:00:00Z",
-            notes = "Downstairs desk",
-            colorHex = "#3B82F6",
-            iconEmoji = "🖥️",
-        )
+        val host =
+            SavedHost(
+                id = "entry-1",
+                hostId = "device-1",
+                displayName = "Office Mac",
+                platform = Platform.MACOS,
+                lastConnected = "2026-06-27T10:00:00Z",
+                notes = "Downstairs desk",
+                colorHex = "#3B82F6",
+                iconEmoji = "🖥️",
+            )
         repository.upsert(host)
 
         assertEquals(host, repository.getById("entry-1"))

@@ -1,21 +1,24 @@
 // Service worker for LuminaFlex web viewer.
 //
 // Cache strategy:
-//  - Network-first for the app shell and source modules (/, /index.html, /src/*)
+//  - Network-first for the app shell, styles, and source modules
 //    so deploys ship immediately instead of serving stale code.
-//  - Cache-first for everything else (styles, icons, manifest) — these are
+//  - Cache-first for everything else (icons and manifest) — these are
 //    static and safe to serve from cache.
 //
 // >>> INVALIDATE ON EVERY DEPLOY: bump CACHE below (e.g. v2 -> v3). <<<
 // The activate handler then purges every older cache, so clients drop stale
 // /src/*.js and index.html on the next load. (There is no build/hashing step,
 // so the version string is the cache-buster.)
-const CACHE = "lumina-web-v2";
+const CACHE = "lumina-web-v3";
 const PRECACHE = ["/", "/index.html", "/styles/main.css", "/manifest.webmanifest"];
 
 /** App code & shell — must always reflect the latest deploy. */
 function isNetworkFirst(pathname) {
-  return pathname === "/" || pathname === "/index.html" || pathname.startsWith("/src/");
+  return pathname === "/"
+    || pathname.endsWith(".html")
+    || pathname.startsWith("/src/")
+    || pathname.startsWith("/styles/");
 }
 
 self.addEventListener("install", (event) => {

@@ -20,14 +20,16 @@ enum class RemotePointerMode {
     }
 
     val id: String
-        get() = when (this) {
-            TRACKPAD -> "trackpad"
-            ABSOLUTE -> "absolute"
-        }
+        get() =
+            when (this) {
+                TRACKPAD -> "trackpad"
+                ABSOLUTE -> "absolute"
+            }
 
     val label: String
-        get() = when (this) {
-            TRACKPAD -> "Trackpad"
-            ABSOLUTE -> "Tap to click"
-        }
+        get() =
+            when (this) {
+                TRACKPAD -> "Trackpad"
+                ABSOLUTE -> "Tap to click"
+            }
 }

@@ -27,11 +27,8 @@ class NoOverlappingTransportException(
  * Same intersection rule as [NoOverlappingTransportException]: the agreed codec must be speakable
  * by both peers. An empty codec intersection fails closed instead of silently falling back.
  */
-class NoOverlappingCodecException(
-    val hostCodec: VideoCodec,
-    val clientCodec: VideoCodec,
-    val preferredCodec: VideoCodec,
-) : Exception(
-    "No overlapping video codec: host=$hostCodec, client=$clientCodec, preferred=$preferredCodec. " +
-        "The peers share no mutually-supported codec.",
-)
+class NoOverlappingCodecException(val hostCodec: VideoCodec, val clientCodec: VideoCodec, val preferredCodec: VideoCodec) :
+    Exception(
+        "No overlapping video codec: host=$hostCodec, client=$clientCodec, preferred=$preferredCodec. " +
+            "The peers share no mutually-supported codec.",
+    )

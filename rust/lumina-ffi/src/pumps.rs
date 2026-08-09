@@ -6,17 +6,17 @@ use std::time::Duration;
 
 use lumina_core::control::{
     MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
-    MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START, MSG_INPUT,
+    MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START, MSG_INPUT,
     MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
 };
 use lumina_core::file_transfer::{
     finish_transfer, register_incoming_transfer, transfer_total_bytes, write_incoming_chunk,
 };
+use lumina_crypto::Decryptor;
 #[cfg(feature = "software-decode")]
 use lumina_decode::VideoDecoder;
-use lumina_crypto::Decryptor;
-use parking_lot::Mutex;
 use lumina_transport::quic::VideoStream;
+use parking_lot::Mutex;
 
 use crate::control_api::dispatch_clipboard_payload;
 use crate::engine::{to_lumina_display, ENGINE};
@@ -78,10 +78,12 @@ fn spawn_packet_pump<F>(
     thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Runtime::new() else {
             tracing::error!("failed to create viewer runtime for encoded frame pump");
+            latest.close();
             return;
         };
         let mut stream = stream;
         let decryptor = decryptor.clone();
+        let producer = Arc::clone(&latest);
         runtime.block_on(async move {
             loop {
                 let mut packet = match stream.recv_packet().await {
@@ -95,17 +97,17 @@ fn spawn_packet_pump<F>(
                 } else if packet.encrypted {
                     continue;
                 }
-                latest.publish(packet);
+                producer.publish(packet);
             }
         });
+        latest.close();
     });
 
     thread::spawn(move || {
         let mut sampler = StreamMetricsSampler::new(latency_ms);
         let mut last_timestamp = 0u64;
 
-        loop {
-            let packet = latest_reader.wait_take();
+        while let Some(packet) = latest_reader.wait_take_or_closed() {
             if packet.timestamp_us <= last_timestamp {
                 continue;
             }
@@ -137,41 +139,62 @@ fn spawn_packet_pump<F>(
 
 #[uniffi::export]
 pub fn start_encoded_frame_pump(callback: Box<dyn EncodedPacketCallback>) {
-    let mut state = ENGINE.lock();
-    if !state.connected {
-        return;
+    enum PumpSource {
+        Moq {
+            packet_rx: Arc<Mutex<tokio::sync::mpsc::Receiver<lumina_core::protocol::VideoPacket>>>,
+        },
+        Quic {
+            stream: VideoStream,
+            decryptor: Option<Arc<Mutex<Decryptor>>>,
+        },
     }
-    if state.moq_active {
-        let Some(packet_rx) = state.moq_packet_rx.clone() else {
+
+    let (source, callback, metrics_callback, latency_ms) = {
+        let mut state = ENGINE.lock();
+        if !state.connected {
             return;
+        }
+        let source = if state.moq_active {
+            let Some(packet_rx) = state.moq_packet_rx.clone() else {
+                return;
+            };
+            PumpSource::Moq { packet_rx }
+        } else {
+            let Some(stream) = state.video_stream.take() else {
+                return;
+            };
+            PumpSource::Quic {
+                stream,
+                decryptor: state.decryptor.clone(),
+            }
         };
         let callback: Arc<dyn EncodedPacketCallback> = Arc::from(callback);
         let metrics_callback = state.metrics_callback.clone();
         let latency_ms = state.latency_ms;
-        crate::moq_transport::spawn_moq_encoded_packet_pump(
-            packet_rx,
-            latency_ms,
-            metrics_callback,
-            callback,
-        );
-        return;
-    }
-    let Some(stream) = state.video_stream.take() else {
-        return;
+        (source, callback, metrics_callback, latency_ms)
     };
-    let callback: Arc<dyn EncodedPacketCallback> = Arc::from(callback);
-    let metrics_callback = state.metrics_callback.clone();
-    let latency_ms = state.latency_ms;
-    let decryptor = ENGINE.lock().decryptor.clone();
-    spawn_packet_pump(
-        stream,
-        latency_ms,
-        metrics_callback,
-        decryptor,
-        move |packet| {
-            callback.on_packet(packet);
-        },
-    );
+
+    match source {
+        PumpSource::Moq { packet_rx } => {
+            crate::moq_transport::spawn_moq_encoded_packet_pump(
+                packet_rx,
+                latency_ms,
+                metrics_callback,
+                callback,
+            );
+        }
+        PumpSource::Quic { stream, decryptor } => {
+            spawn_packet_pump(
+                stream,
+                latency_ms,
+                metrics_callback,
+                decryptor,
+                move |packet| {
+                    callback.on_packet(packet);
+                },
+            );
+        }
+    }
 }
 
 #[uniffi::export]
@@ -274,7 +297,7 @@ pub fn start_control_pump(
     state.audio_callback = Some(Arc::from(audio_callback));
     state.chat_callback = Some(Arc::from(chat_callback));
 
-    let Some(control) = state.control_stream.clone() else {
+    let Some(mut control) = state.control_receiver.take() else {
         return;
     };
     let clipboard = state.clipboard_callback.clone();
@@ -290,7 +313,7 @@ pub fn start_control_pump(
         };
         runtime.block_on(async move {
             loop {
-                let message = match control.lock().recv_message().await {
+                let message = match control.recv_message().await {
                     Ok(message) => message,
                     Err(_) => break,
                 };
@@ -332,6 +355,18 @@ pub fn start_control_pump(
                         if let Ok(displays) = message.parse_display_list() {
                             let mut state = ENGINE.lock();
                             state.displays = displays.iter().map(to_lumina_display).collect();
+                            if let Some(response) = state.pending_display_response.take() {
+                                let _ = response.send(displays);
+                            }
+                        }
+                    }
+                    MSG_DIR_LIST => {
+                        if let Ok(listing) = message.parse_dir_list() {
+                            if let Some(response) =
+                                ENGINE.lock().pending_directory_response.take()
+                            {
+                                let _ = response.send(listing);
+                            }
                         }
                     }
                     MSG_FILE_CHUNK => {

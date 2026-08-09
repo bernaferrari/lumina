@@ -17,7 +17,7 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            implementation(project(":app:eventlog"))
+            implementation(project(":shared:eventlog"))
             implementation(project(":shared:ui"))
             implementation(project(":shared:engine"))
             implementation(project(":shared:domain"))

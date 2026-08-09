@@ -29,17 +29,14 @@ class SessionFinderController(
     private val engineProvider: () -> ProtocolEngine?,
 ) {
     /** The remote-finder slice of [SessionUiState]. */
-    data class Slice(
-        val finderVisible: Boolean,
-        val finderLoading: Boolean,
-        val finderListing: RemoteDirectoryListing?,
-    )
+    data class Slice(val finderVisible: Boolean, val finderLoading: Boolean, val finderListing: RemoteDirectoryListing?)
 
     private val uiState: StateFlow<SessionUiState> = host.container.stateFlow
 
-    val state: StateFlow<Slice> = uiState
-        .map { it.toSlice() }
-        .stateIn(scope, SharingStarted.Eagerly, uiState.value.toSlice())
+    val state: StateFlow<Slice> =
+        uiState
+            .map { it.toSlice() }
+            .stateIn(scope, SharingStarted.Eagerly, uiState.value.toSlice())
 
     private fun SessionUiState.toSlice() = Slice(
         finderVisible = finderVisible,
@@ -82,11 +79,11 @@ class SessionFinderController(
             loadRemoteFinderPath(entry.path)
             return@intent
         }
-        sessionRemoteIo.downloadFile(engineProvider(), entry, state.permissions)
+        sessionRemoteIo
+            .downloadFile(engineProvider(), entry, state.permissions)
             ?.onSuccess {
                 postSideEffect(SessionSideEffect.ShowToast("Downloading ${entry.name}…"))
-            }
-            ?.onFailure { error ->
+            }?.onFailure { error ->
                 postSideEffect(
                     SessionSideEffect.ShowToast(error.message ?: "Couldn't download file"),
                 )
@@ -100,18 +97,19 @@ class SessionFinderController(
         }
         val remoteDir = state.finderListing?.currentPath?.takeIf { it.isNotBlank() }
         val fileName = sessionRemoteIo.fileNameOf(localPath)
-        sessionRemoteIo.uploadToFinder(engineProvider(), localPath, remoteDir, state.permissions)
+        sessionRemoteIo
+            .uploadToFinder(engineProvider(), localPath, remoteDir, state.permissions)
             ?.onSuccess {
                 postSideEffect(SessionSideEffect.ShowToast("Uploading $fileName to remote folder…"))
-            }
-            ?.onFailure { error ->
+            }?.onFailure { error ->
                 postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't upload file"))
             }
     }
 
     private fun loadRemoteFinderPath(path: String) = host.intent {
         reduce { state.copy(finderLoading = true) }
-        sessionRemoteIo.listDirectory(engineProvider(), path, state.permissions)
+        sessionRemoteIo
+            .listDirectory(engineProvider(), path, state.permissions)
             .onSuccess { listing ->
                 reduce {
                     state.copy(
@@ -119,12 +117,12 @@ class SessionFinderController(
                         finderLoading = false,
                     )
                 }
-            }
-            .onFailure { error ->
+            }.onFailure { error ->
                 reduce {
                     state.copy(
                         finderLoading = false,
-                        finderListing = RemoteDirectoryListing(
+                        finderListing =
+                        RemoteDirectoryListing(
                             currentPath = path,
                             error = error.message ?: "Couldn't read remote folder",
                         ),

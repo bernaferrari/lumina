@@ -22,8 +22,9 @@ class VncFileChannel {
     fun isOpen(): Boolean = PlatformRust.vncFileChannelIsOpen()
 
     suspend fun open(vncHostAddress: String?) {
-        val quicAddr = resolveLuminaQuicAddress(vncHostAddress)
-            ?: error("Cannot resolve Lumina QUIC address from VNC host")
+        val quicAddr =
+            resolveLuminaQuicAddress(vncHostAddress)
+                ?: error("Cannot resolve Lumina QUIC address from VNC host")
         if (openHost == quicAddr && isOpen()) return
 
         close()
@@ -49,9 +50,7 @@ class VncFileChannel {
         openHost = null
     }
 
-    fun startTransfer(path: String, direction: TransferDirection): String =
-        PlatformRust.vncFileChannelStartTransfer(path, direction.name)
+    fun startTransfer(path: String, direction: TransferDirection): String = PlatformRust.vncFileChannelStartTransfer(path, direction.name)
 
-    fun requestDownload(remotePath: String): String =
-        PlatformRust.vncFileChannelRequestDownload(remotePath)
+    fun requestDownload(remotePath: String): String = PlatformRust.vncFileChannelRequestDownload(remotePath)
 }

@@ -9,21 +9,21 @@ import com.luminaflex.engine.protocol.CollaboratorCursor
 import com.luminaflex.engine.protocol.FileTransferProgress
 import com.luminaflex.engine.protocol.ProtocolEngine
 import com.luminaflex.engine.protocol.VideoFrame
-import com.luminaflex.plugins.SessionPluginCoordinator
 import com.luminaflex.ui.platform.ClipboardContent
 import com.luminaflex.ui.platform.observeLocalClipboardChanges
 import com.luminaflex.ui.platform.writeClipboardContent
 import com.luminaflex.ui.platform.writeClipboardText
-import kotlin.time.Clock
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 
 internal class SessionEngineObserver(
     private val scope: CoroutineScope,
-    private val pluginCoordinator: SessionPluginCoordinator,
+    private val onFrameCaptured: suspend (Int, Int) -> Unit,
     private val onMetrics: suspend (StreamMetrics) -> Unit,
     private val onFrame: suspend (VideoFrame, List<ViewportPreset>, ViewportPreset) -> Unit,
     private val onDisplays: suspend (List<com.luminaflex.domain.model.RemoteDisplay>) -> Unit,
@@ -34,6 +34,7 @@ internal class SessionEngineObserver(
     private val onRemoteAudio: suspend (AudioFrame) -> Unit,
     private val onChat: suspend (ChatMessage) -> Unit,
 ) {
+    private var observationJob: Job? = null
     private var clipboardSyncJob: Job? = null
     private var lastLocalClipboardSent: String? = null
     private var lastRemoteClipboardReceived: String? = null
@@ -41,55 +42,57 @@ internal class SessionEngineObserver(
     private var lastRemoteImageHash: Int? = null
     private var suppressLocalClipboardSyncUntil = kotlin.time.Instant.DISTANT_PAST
 
-    fun observe(
-        protocolEngine: ProtocolEngine,
-        currentViewportPreset: () -> ViewportPreset,
-    ) {
-        scope.launch {
+    fun observe(protocolEngine: ProtocolEngine, currentViewportPreset: () -> ViewportPreset) {
+        stopObserving()
+        val parent = SupervisorJob(scope.coroutineContext[Job])
+        observationJob = parent
+        val observationScope = CoroutineScope(scope.coroutineContext + parent)
+        observationScope.launch {
             protocolEngine.observeMetrics().collectLatest { metrics ->
                 onMetrics(metrics)
             }
         }
-        scope.launch {
+        observationScope.launch {
             protocolEngine.observeVideoFrames().collectLatest { frame ->
-                val streamPreset = if (frame.height > frame.width) {
-                    ViewportPreset.matchStream(frame.width, frame.height)
-                } else {
-                    null
-                }
+                val streamPreset =
+                    if (frame.height > frame.width) {
+                        ViewportPreset.matchStream(frame.width, frame.height)
+                    } else {
+                        null
+                    }
                 val presets = buildAvailablePresets(streamPreset)
                 val resolved = resolveActivePreset(currentViewportPreset(), streamPreset)
                 onFrame(frame, presets, resolved)
-                pluginCoordinator.onFrameCaptured(frame.width, frame.height)
+                onFrameCaptured(frame.width, frame.height)
             }
         }
-        scope.launch {
+        observationScope.launch {
             protocolEngine.observeDisplays().collectLatest { displays ->
                 onDisplays(displays)
             }
         }
-        scope.launch {
+        observationScope.launch {
             protocolEngine.observeClipboard().collectLatest { payload ->
                 applyRemoteClipboard(payload, showToast = true, onClipboardPreview)
             }
         }
-        startLocalClipboardSync(protocolEngine)
-        scope.launch {
+        startLocalClipboardSync(protocolEngine, observationScope)
+        observationScope.launch {
             protocolEngine.observeFileTransferProgress().collectLatest { progress ->
                 onFileTransfer(formatFileTransferProgress(progress), progress)
             }
         }
-        scope.launch {
+        observationScope.launch {
             protocolEngine.observeCollaboratorCursors().collectLatest { cursor ->
                 onCollabCursor(cursor)
             }
         }
-        scope.launch {
+        observationScope.launch {
             protocolEngine.observeRemoteAudio().collectLatest { frame ->
                 onRemoteAudio(frame)
             }
         }
-        scope.launch {
+        observationScope.launch {
             protocolEngine.observeCollaboratorParticipants().collectLatest { participant ->
                 if (!participant.joined) {
                     onCollabCursor(
@@ -104,14 +107,16 @@ internal class SessionEngineObserver(
                 }
             }
         }
-        scope.launch {
+        observationScope.launch {
             protocolEngine.observeChat().collectLatest { message ->
                 onChat(message)
             }
         }
     }
 
-    fun stopClipboardSync() {
+    fun stopObserving() {
+        observationJob?.cancel()
+        observationJob = null
         clipboardSyncJob?.cancel()
         clipboardSyncJob = null
         lastLocalClipboardSent = null
@@ -121,39 +126,40 @@ internal class SessionEngineObserver(
         suppressLocalClipboardSyncUntil = kotlin.time.Instant.DISTANT_PAST
     }
 
-    private fun startLocalClipboardSync(protocolEngine: ProtocolEngine) {
+    private fun startLocalClipboardSync(protocolEngine: ProtocolEngine, observationScope: CoroutineScope) {
         clipboardSyncJob?.cancel()
-        clipboardSyncJob = scope.launch {
-            observeLocalClipboardChanges().collectLatest { content ->
-                if (Clock.System.now() < suppressLocalClipboardSyncUntil) return@collectLatest
-                when (content) {
-                    is ClipboardContent.Text -> {
-                        val text = content.value.trim()
-                        if (text.isEmpty()) return@collectLatest
-                        if (text == lastRemoteClipboardReceived || text == lastLocalClipboardSent) {
-                            return@collectLatest
+        clipboardSyncJob =
+            observationScope.launch {
+                observeLocalClipboardChanges().collectLatest { content ->
+                    if (Clock.System.now() < suppressLocalClipboardSyncUntil) return@collectLatest
+                    when (content) {
+                        is ClipboardContent.Text -> {
+                            val text = content.value.trim()
+                            if (text.isEmpty()) return@collectLatest
+                            if (text == lastRemoteClipboardReceived || text == lastLocalClipboardSent) {
+                                return@collectLatest
+                            }
+                            lastLocalClipboardSent = text
+                            lastLocalImageHash = null
+                            protocolEngine.sendClipboard(ClipboardPayload(text = text))
                         }
-                        lastLocalClipboardSent = text
-                        lastLocalImageHash = null
-                        protocolEngine.sendClipboard(ClipboardPayload(text = text))
-                    }
-                    is ClipboardContent.Image -> {
-                        val hash = content.bytes.contentHashCode()
-                        if (hash == lastRemoteImageHash || hash == lastLocalImageHash) {
-                            return@collectLatest
+                        is ClipboardContent.Image -> {
+                            val hash = content.bytes.contentHashCode()
+                            if (hash == lastRemoteImageHash || hash == lastLocalImageHash) {
+                                return@collectLatest
+                            }
+                            lastLocalImageHash = hash
+                            lastLocalClipboardSent = null
+                            protocolEngine.sendClipboard(
+                                ClipboardPayload(
+                                    imageBytes = content.bytes,
+                                    imageMimeType = content.mimeType,
+                                ),
+                            )
                         }
-                        lastLocalImageHash = hash
-                        lastLocalClipboardSent = null
-                        protocolEngine.sendClipboard(
-                            ClipboardPayload(
-                                imageBytes = content.bytes,
-                                imageMimeType = content.mimeType,
-                            ),
-                        )
                     }
                 }
             }
-        }
         scope.launch { onClipboardSyncActive(true) }
     }
 
@@ -184,12 +190,13 @@ internal class SessionEngineObserver(
         lastLocalClipboardSent = null
 
         val mimeType = payload.imageMimeType ?: "image/png"
-        val extension = when {
-            mimeType.contains("png") -> "png"
-            mimeType.contains("gif") -> "gif"
-            mimeType.contains("webp") -> "webp"
-            else -> "jpg"
-        }
+        val extension =
+            when {
+                mimeType.contains("png") -> "png"
+                mimeType.contains("gif") -> "gif"
+                mimeType.contains("webp") -> "webp"
+                else -> "jpg"
+            }
         writeClipboardContent(
             ClipboardContent.Image(
                 bytes = imageBytes,
@@ -200,16 +207,12 @@ internal class SessionEngineObserver(
         onClipboardPreview("Image copied from remote", showToast)
     }
 
-    private fun buildAvailablePresets(streamPreset: ViewportPreset?): List<ViewportPreset> =
-        buildList {
-            addAll(ViewportPreset.defaults)
-            streamPreset?.let { add(it) }
-        }.distinctBy { it.id }
+    private fun buildAvailablePresets(streamPreset: ViewportPreset?): List<ViewportPreset> = buildList {
+        addAll(ViewportPreset.defaults)
+        streamPreset?.let { add(it) }
+    }.distinctBy { it.id }
 
-    private fun resolveActivePreset(
-        current: ViewportPreset,
-        streamPreset: ViewportPreset?,
-    ): ViewportPreset = when {
+    private fun resolveActivePreset(current: ViewportPreset, streamPreset: ViewportPreset?): ViewportPreset = when {
         current.id == ViewportPreset.Full.id -> current
         current.id == "match_stream" && streamPreset != null -> streamPreset
         else -> current

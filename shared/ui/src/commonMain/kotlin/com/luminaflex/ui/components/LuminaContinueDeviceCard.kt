@@ -16,11 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun LuminaContinueDeviceCard(
-    deviceName: String,
-    onContinue: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun LuminaContinueDeviceCard(deviceName: String, onContinue: () -> Unit, modifier: Modifier = Modifier) {
     LuminaExpressiveSurface(modifier = modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
@@ -37,7 +33,8 @@ fun LuminaContinueDeviceCard(
                 onClick = onContinue,
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
-                colors = ButtonDefaults.buttonColors(
+                colors =
+                ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 ),

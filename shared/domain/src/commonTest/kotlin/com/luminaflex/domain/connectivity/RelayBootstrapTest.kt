@@ -10,35 +10,40 @@ import kotlin.test.assertTrue
 class RelayBootstrapTest {
     @Test
     fun applyTo_persistsFullIceServersList() {
-        val bootstrap = RelayBootstrapResponse(
-            relayUrl = "https://relay.example.com",
-            stunUrls = listOf("stun:relay.example.com:3478"),
-            turnUrl = "turn:relay.example.com:3478?transport=udp",
-            turnUrls = listOf(
-                "turn:relay.example.com:3478?transport=udp",
-                "turn:relay.example.com:3478?transport=tcp",
-                "turns:relay.example.com:5349?transport=tcp",
-            ),
-            turnUsername = "1700000000:device-1",
-            turnCredential = "rest-hmac-cred",
-            turnCredentialMode = "rest",
-            iceServers = listOf(
-                IceServerConfig(urls = listOf("stun:relay.example.com:3478")),
-                IceServerConfig(
-                    urls = listOf(
-                        "turn:relay.example.com:3478?transport=udp",
-                        "turn:relay.example.com:3478?transport=tcp",
-                        "turns:relay.example.com:5349?transport=tcp",
-                    ),
-                    username = "1700000000:device-1",
-                    credential = "rest-hmac-cred",
+        val bootstrap =
+            RelayBootstrapResponse(
+                relayUrl = "https://relay.example.com",
+                stunUrls = listOf("stun:relay.example.com:3478"),
+                turnUrl = "turn:relay.example.com:3478?transport=udp",
+                turnUrls =
+                listOf(
+                    "turn:relay.example.com:3478?transport=udp",
+                    "turn:relay.example.com:3478?transport=tcp",
+                    "turns:relay.example.com:5349?transport=tcp",
                 ),
-            ),
-        )
-        val base = ConnectivitySettings(
-            stunUrls = listOf("stun:stun.l.google.com:19302"),
-            turnUrl = "turn:old.example:3478",
-        )
+                turnUsername = "1700000000:device-1",
+                turnCredential = "rest-hmac-cred",
+                turnCredentialMode = "rest",
+                iceServers =
+                listOf(
+                    IceServerConfig(urls = listOf("stun:relay.example.com:3478")),
+                    IceServerConfig(
+                        urls =
+                        listOf(
+                            "turn:relay.example.com:3478?transport=udp",
+                            "turn:relay.example.com:3478?transport=tcp",
+                            "turns:relay.example.com:5349?transport=tcp",
+                        ),
+                        username = "1700000000:device-1",
+                        credential = "rest-hmac-cred",
+                    ),
+                ),
+            )
+        val base =
+            ConnectivitySettings(
+                stunUrls = listOf("stun:stun.l.google.com:19302"),
+                turnUrl = "turn:old.example:3478",
+            )
         val next = bootstrap.applyTo(base)
         assertEquals("https://relay.example.com", next.relayUrl)
         assertEquals(listOf("stun:relay.example.com:3478"), next.stunUrls)
@@ -56,12 +61,13 @@ class RelayBootstrapTest {
 
     @Test
     fun iceServersFromConfig_fallsBackToSingleTurnUrl() {
-        val cfg = ConnectivitySettings(
-            stunUrls = listOf("stun:a"),
-            turnUrl = "turn:b",
-            turnUsername = "u",
-            turnCredential = "c",
-        )
+        val cfg =
+            ConnectivitySettings(
+                stunUrls = listOf("stun:a"),
+                turnUrl = "turn:b",
+                turnUsername = "u",
+                turnCredential = "c",
+            )
         val servers = cfg.iceServersFromConfig()
         assertEquals(2, servers.size)
         assertEquals(listOf("turn:b"), servers[1].urls)

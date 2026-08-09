@@ -36,8 +36,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -82,11 +81,7 @@ private val PLAYBACK_SPEEDS = listOf(0.5f, 1f, 2f, 4f)
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SessionRecordingPlayer(
-    recordingDir: String,
-    onDismiss: () -> Unit,
-    title: String = "Session recording",
-) {
+fun SessionRecordingPlayer(recordingDir: String, onDismiss: () -> Unit, title: String = "Session recording") {
     val safePadding = rememberLuminaSafePadding()
     var frames by remember { mutableStateOf<List<LrecTimedVideoFrame>?>(null) }
     var framesLoaded by remember { mutableStateOf(false) }
@@ -94,9 +89,10 @@ fun SessionRecordingPlayer(
     // Decode frames off the UI thread once per recording.
     LaunchedEffect(recordingDir) {
         framesLoaded = false
-        val decoded = withContext(Dispatchers.IO) {
-            SessionRecordingLrecReader.readTimedVideoFrames(recordingDir)
-        }
+        val decoded =
+            withContext(Dispatchers.Default) {
+                SessionRecordingLrecReader.readTimedVideoFrames(recordingDir)
+            }
         frames = decoded
         framesLoaded = true
     }
@@ -119,7 +115,8 @@ fun SessionRecordingPlayer(
             },
         ) { padding ->
             Box(
-                modifier = Modifier
+                modifier =
+                Modifier
                     .fillMaxSize()
                     .padding(padding),
                 contentAlignment = Alignment.Center,
@@ -136,10 +133,7 @@ fun SessionRecordingPlayer(
 }
 
 @Composable
-private fun PlayerBody(
-    frames: List<LrecTimedVideoFrame>,
-    modifier: Modifier = Modifier,
-) {
+private fun PlayerBody(frames: List<LrecTimedVideoFrame>, modifier: Modifier = Modifier) {
     val renderer = remember { VideoFrameRenderer() }
     var currentIndex by remember(frames) { mutableIntStateOf(0) }
     var isPlaying by remember(frames) { mutableStateOf(false) }
@@ -163,8 +157,11 @@ private fun PlayerBody(
         }
         val current = frames[currentIndex]
         val next = frames[currentIndex + 1]
-        val intervalMs = ((next.timestampUs - current.timestampUs)
-            .coerceAtLeast(0L) / 1000.0 / speed).toLong().coerceAtLeast(1L)
+        val intervalMs =
+            (
+                (next.timestampUs - current.timestampUs)
+                    .coerceAtLeast(0L) / 1000.0 / speed
+                ).toLong().coerceAtLeast(1L)
         kotlinx.coroutines.delay(intervalMs)
         currentIndex += 1
     }
@@ -187,7 +184,8 @@ private fun PlayerBody(
 
     Column(modifier = modifier.padding(16.dp)) {
         Box(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .weight(1f),
             contentAlignment = Alignment.Center,
@@ -267,7 +265,8 @@ private fun Controls(
             value = currentIndex.toFloat(),
             onValueChange = { onSeek(it.roundToInt()) },
             valueRange = 0f..lastIndex.toFloat().coerceAtLeast(1f),
-            colors = SliderDefaults.colors(
+            colors =
+            SliderDefaults.colors(
                 thumbColor = MaterialTheme.colorScheme.primary,
                 activeTrackColor = MaterialTheme.colorScheme.primary,
             ),
@@ -284,11 +283,12 @@ private fun Controls(
                 modifier = Modifier.size(56.dp),
             ) {
                 IconButton(onClick = onTogglePlay, modifier = Modifier.fillMaxSize()) {
-                    val icon = when {
-                        isPlaying -> Icons.Rounded.Pause
-                        currentIndex >= lastIndex -> Icons.Rounded.Replay
-                        else -> Icons.Rounded.PlayArrow
-                    }
+                    val icon =
+                        when {
+                            isPlaying -> Icons.Rounded.Pause
+                            currentIndex >= lastIndex -> Icons.Rounded.Replay
+                            else -> Icons.Rounded.PlayArrow
+                        }
                     Icon(
                         imageVector = icon,
                         contentDescription = if (isPlaying) "Pause" else "Play",
@@ -321,11 +321,7 @@ private fun Controls(
  * [recordings] is non-empty so it never adds noise to a fresh install.
  */
 @Composable
-fun RecordingsHomeEntry(
-    recordings: List<SessionRecording>,
-    onOpen: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun RecordingsHomeEntry(recordings: List<SessionRecording>, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onOpen,
         shape = MaterialTheme.shapes.large,
@@ -333,7 +329,8 @@ fun RecordingsHomeEntry(
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -410,7 +407,7 @@ fun SessionRecordingsSheet(
     onDismiss: () -> Unit,
 ) {
     if (!visible) return
-    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+    val sheetState = rememberModalBottomSheetState()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -450,7 +447,8 @@ private fun RecordingRow(recording: SessionRecording, onClick: () -> Unit) {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -483,13 +481,12 @@ private fun RecordingRow(recording: SessionRecording, onClick: () -> Unit) {
     }
 }
 
-private fun speedLabel(value: Float): String =
-    if (value == 1f) "1×" else "${value.toString().removeSuffix(".0")}×"
+private fun speedLabel(value: Float): String = if (value == 1f) "1×" else "${value.toString().removeSuffix(".0")}×"
 
 /** Formats a microsecond timestamp as `M:SS`. */
 private fun formatTimestamp(totalUs: Long): String {
     val totalSeconds = (totalUs / 1_000_000).coerceAtLeast(0L)
     val minutes = totalSeconds / 60
     val seconds = totalSeconds % 60
-    return "%d:%02d".format(minutes, seconds)
+    return "$minutes:${seconds.toString().padStart(2, '0')}"
 }

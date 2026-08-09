@@ -3,8 +3,8 @@
 package com.luminaflex.ui.screens
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -97,7 +97,8 @@ fun OnboardingWizard(
         color = MaterialTheme.colorScheme.background,
     ) {
         Scaffold(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxSize()
                 .padding(safePadding)
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -109,7 +110,8 @@ fun OnboardingWizard(
                         TextButton(onClick = onDismiss) { Text("Skip") }
                     },
                     scrollBehavior = scrollBehavior,
-                    colors = TopAppBarDefaults.topAppBarColors(
+                    colors =
+                    TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background,
                         scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ),
@@ -117,7 +119,8 @@ fun OnboardingWizard(
             },
         ) { padding ->
             Column(
-                modifier = Modifier
+                modifier =
+                Modifier
                     .fillMaxSize()
                     .padding(padding)
                     .padding(horizontal = 20.dp),
@@ -136,13 +139,14 @@ fun OnboardingWizard(
                     ) {
                         when (current) {
                             0 -> WelcomeStep()
-                            1 -> SetupStep(
-                                selected = choice,
-                                onSelect = { picked ->
-                                    choice = picked
-                                    step = 2
-                                },
-                            )
+                            1 ->
+                                SetupStep(
+                                    selected = choice,
+                                    onSelect = { picked ->
+                                        choice = picked
+                                        step = 2
+                                    },
+                                )
                             else -> ReadyStep(choice = choice)
                         }
                     }
@@ -177,23 +181,22 @@ fun OnboardingWizard(
     }
 }
 
-private fun AnimatedContentTransitionScope<Int>.stepTransition(
-    initial: Int,
-    target: Int,
-): ContentTransform {
+private fun AnimatedContentTransitionScope<Int>.stepTransition(initial: Int, target: Int): ContentTransform {
     val forward = target >= initial
     val direction = AnimatedContentTransitionScope.SlideDirection
     val spec = tween<IntOffset>(durationMillis = 320)
-    val enter = if (forward) {
-        slideIntoContainer(direction.Start, animationSpec = spec) + fadeIn(tween(220))
-    } else {
-        slideIntoContainer(direction.End, animationSpec = spec) + fadeIn(tween(220))
-    }
-    val exit = if (forward) {
-        slideOutOfContainer(direction.Start, animationSpec = spec) + fadeOut(tween(220))
-    } else {
-        slideOutOfContainer(direction.End, animationSpec = spec) + fadeOut(tween(220))
-    }
+    val enter =
+        if (forward) {
+            slideIntoContainer(direction.Start, animationSpec = spec) + fadeIn(tween(220))
+        } else {
+            slideIntoContainer(direction.End, animationSpec = spec) + fadeIn(tween(220))
+        }
+    val exit =
+        if (forward) {
+            slideOutOfContainer(direction.Start, animationSpec = spec) + fadeOut(tween(220))
+        } else {
+            slideOutOfContainer(direction.End, animationSpec = spec) + fadeOut(tween(220))
+        }
     return (enter togetherWith exit).apply { targetContentZIndex = target.toFloat() }
 }
 
@@ -206,7 +209,8 @@ private fun stepTitle(step: Int): String = when (step) {
 @Composable
 private fun StepProgress(current: Int, count: Int) {
     Row(
-        modifier = Modifier
+        modifier =
+        Modifier
             .fillMaxWidth()
             .padding(vertical = 12.dp),
         horizontalArrangement = Arrangement.Center,
@@ -215,11 +219,13 @@ private fun StepProgress(current: Int, count: Int) {
         repeat(count) { index ->
             val active = index <= current
             Box(
-                modifier = Modifier
+                modifier =
+                Modifier
                     .padding(horizontal = 4.dp)
                     .size(if (index == current) 10.dp else 8.dp)
                     .background(
-                        color = if (active) {
+                        color =
+                        if (active) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHighest
@@ -247,7 +253,8 @@ private fun WelcomeStep() {
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "LuminaFlex lets you control any computer from anywhere — stream the screen, " +
+            text =
+            "LuminaFlex lets you control any computer from anywhere — stream the screen, " +
                 "type, click, and transfer files as if you were sitting in front of it.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -269,10 +276,13 @@ private fun GradientHero() {
         modifier = Modifier.size(96.dp),
     ) {
         Box(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .background(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
+                    brush =
+                    Brush.linearGradient(
+                        colors =
+                        listOf(
                             tokens.gradientPrimary,
                             tokens.gradientSecondary,
                             tokens.gradientTertiary,
@@ -292,10 +302,7 @@ private fun GradientHero() {
 }
 
 @Composable
-private fun SetupStep(
-    selected: OnboardingChoice?,
-    onSelect: (OnboardingChoice) -> Unit,
-) {
+private fun SetupStep(selected: OnboardingChoice?, onSelect: (OnboardingChoice) -> Unit) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -333,31 +340,33 @@ private fun SetupStep(
 }
 
 @Composable
-private fun SetupCard(
-    icon: ImageVector,
-    title: String,
-    description: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
+private fun SetupCard(icon: ImageVector, title: String, description: String, selected: Boolean, onClick: () -> Unit) {
     Card(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) {
+        colors =
+        CardDefaults.cardColors(
+            containerColor =
+            if (selected) {
                 MaterialTheme.colorScheme.primaryContainer
             } else {
                 MaterialTheme.colorScheme.surfaceContainerHigh
             },
         ),
-        border = BorderStroke(
+        border =
+        BorderStroke(
             width = if (selected) 2.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.outlineVariant,
+            color =
+            if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            },
         ),
     ) {
         Row(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .padding(20.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -444,7 +453,9 @@ private fun ReadyStep(choice: OnboardingChoice?) {
             NextStepRow(
                 icon = Icons.Rounded.DesktopWindows,
                 title = "Share this computer",
-                description = "From Home, tap Share this computer → allow screen capture → copy the 9-digit ID and password for your viewer.",
+                description =
+                "From Home, tap Share this computer → allow screen capture → " +
+                    "copy the 9-digit ID and password for your viewer.",
             )
             Spacer(modifier = Modifier.height(12.dp))
             NextStepRow(
@@ -457,19 +468,17 @@ private fun ReadyStep(choice: OnboardingChoice?) {
 }
 
 @Composable
-private fun NextStepRow(
-    icon: ImageVector,
-    title: String,
-    description: String,
-) {
+private fun NextStepRow(icon: ImageVector, title: String, description: String) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
+        colors =
+        CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ),
     ) {
         Row(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -497,14 +506,10 @@ private fun NextStepRow(
 }
 
 @Composable
-private fun WizardFooter(
-    step: Int,
-    choice: OnboardingChoice?,
-    onBack: () -> Unit,
-    onNext: () -> Unit,
-) {
+private fun WizardFooter(step: Int, choice: OnboardingChoice?, onBack: () -> Unit, onNext: () -> Unit) {
     Row(
-        modifier = Modifier
+        modifier =
+        Modifier
             .fillMaxWidth()
             .padding(bottom = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -528,7 +533,8 @@ private fun WizardFooter(
             modifier = Modifier.weight(1f),
         ) {
             Text(
-                text = when {
+                text =
+                when {
                     step == 0 -> "Next"
                     step == 1 && choice == null -> "Continue"
                     step >= STEP_COUNT - 1 -> "Get started"

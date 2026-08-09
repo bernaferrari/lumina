@@ -1,11 +1,11 @@
 use lumina_core::protocol::VideoPacket;
-use lumina_crypto::{Decryptor, decrypt_video_payload};
+use lumina_crypto::{decrypt_video_payload, Decryptor};
 use parking_lot::Mutex;
 
 #[cfg(feature = "software-decode")]
-use std::sync::Arc;
-#[cfg(feature = "software-decode")]
 use lumina_decode::VideoDecoder;
+#[cfg(feature = "software-decode")]
+use std::sync::Arc;
 
 #[cfg(feature = "software-decode")]
 use lumina_transport::StreamMetricsSampler;
@@ -81,7 +81,11 @@ pub(crate) fn process_video_packet(
     };
 
     let Some(stride) = decoded.width.checked_mul(4) else {
-        tracing::warn!("decoded frame stride overflow for {}x{}", decoded.width, decoded.height);
+        tracing::warn!(
+            "decoded frame stride overflow for {}x{}",
+            decoded.width,
+            decoded.height
+        );
         return;
     };
 

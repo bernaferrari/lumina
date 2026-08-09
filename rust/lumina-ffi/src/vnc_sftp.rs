@@ -47,14 +47,21 @@ pub fn vnc_sftp_close() {
 
 #[uniffi::export]
 pub fn vnc_sftp_is_open() -> bool {
-    SFTP.lock().ok().and_then(|guard| guard.as_ref().map(|_| true)).unwrap_or(false)
+    SFTP.lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|_| true))
+        .unwrap_or(false)
 }
 
 #[uniffi::export]
 pub fn vnc_sftp_list(path: String) -> Result<LuminaSftpListing, LuminaFfiError> {
     let guard = SFTP.lock().map_err(|_| LuminaFfiError::Transport)?;
     let client = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
-    let current = if path.is_empty() { ".".to_string() } else { path };
+    let current = if path.is_empty() {
+        ".".to_string()
+    } else {
+        path
+    };
     let entries = client
         .list_directory(&current)
         .map_err(|_| LuminaFfiError::Transport)?
@@ -115,7 +122,9 @@ pub struct LuminaSshExecResult {
 pub fn vnc_ssh_exec(command: String) -> Result<LuminaSshExecResult, LuminaFfiError> {
     let guard = SFTP.lock().map_err(|_| LuminaFfiError::Transport)?;
     let client = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
-    let (exit_code, output) = client.exec(&command).map_err(|_| LuminaFfiError::Transport)?;
+    let (exit_code, output) = client
+        .exec(&command)
+        .map_err(|_| LuminaFfiError::Transport)?;
     Ok(LuminaSshExecResult { exit_code, output })
 }
 
@@ -133,7 +142,10 @@ fn parent_of(path: &str) -> Option<String> {
         return None;
     }
     let trimmed = path.trim_end_matches('/');
-    let parent = trimmed.rsplit_once('/').map(|(head, _)| head).unwrap_or(".");
+    let parent = trimmed
+        .rsplit_once('/')
+        .map(|(head, _)| head)
+        .unwrap_or(".");
     if parent.is_empty() {
         Some("/".to_string())
     } else {

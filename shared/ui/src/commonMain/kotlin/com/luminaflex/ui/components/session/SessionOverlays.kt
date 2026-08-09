@@ -14,8 +14,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -34,11 +34,11 @@ import com.luminaflex.ui.components.LuminaRdpPasswordDialog
 import com.luminaflex.ui.components.LuminaVncPasswordDialog
 import com.luminaflex.ui.components.SessionControlsHint
 import com.luminaflex.ui.components.whiteboardClearJson
-import com.luminaflex.ui.screens.sessionStatusLabel
 import com.luminaflex.ui.res.*
+import com.luminaflex.ui.screens.sessionStatusLabel
+import com.luminaflex.ui.viewmodel.PendingPermissionRequest
 import com.luminaflex.ui.viewmodel.SessionUiState
 import com.luminaflex.ui.viewmodel.SessionViewModel
-import com.luminaflex.ui.viewmodel.PendingPermissionRequest
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
@@ -51,11 +51,7 @@ import kotlin.math.roundToInt
 
 /** "Watch only" / "Privacy on" status chips. */
 @Composable
-internal fun SessionModeChips(
-    watchOnlyMode: Boolean,
-    curtainMode: Boolean,
-    modifier: Modifier = Modifier,
-) {
+internal fun SessionModeChips(watchOnlyMode: Boolean, curtainMode: Boolean, modifier: Modifier = Modifier) {
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (watchOnlyMode) {
             LuminaPathChip(label = stringResource(Res.string.session_watch_only), highlighted = true)
@@ -93,7 +89,15 @@ internal fun SessionPermissionControls(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 FilledTonalButton(onClick = onToggleAnnotation) {
-                    Text(if (annotationMode) stringResource(Res.string.session_done_drawing) else stringResource(Res.string.session_annotate))
+                    Text(
+                        if (annotationMode) {
+                            stringResource(
+                                Res.string.session_done_drawing,
+                            )
+                        } else {
+                            stringResource(Res.string.session_annotate)
+                        },
+                    )
                 }
                 if (annotationMode) {
                     TextButton(onClick = onClearAnnotation) { Text(stringResource(Res.string.clear)) }
@@ -119,12 +123,7 @@ internal fun SessionPermissionControls(
 }
 
 @Composable
-private fun PermissionSwitchRow(
-    label: String,
-    checked: Boolean,
-    enabled: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
+private fun PermissionSwitchRow(label: String, checked: Boolean, enabled: Boolean, onCheckedChange: (Boolean) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth(),
@@ -143,7 +142,8 @@ internal fun SessionDevMetrics(state: SessionUiState) {
         bitrateKbps = state.metrics.bitrateKbps.roundToInt(),
         statusLabel = sessionStatusLabel(state.connectionStatus),
         statusActive = state.connectionStatus == ConnectionStatus.CONNECTED,
-        detailLines = buildList {
+        detailLines =
+        buildList {
             add("Quality · ${state.streamQualityLabel}")
             if (!state.viewportPreset.isFull) {
                 add("Window size · ${state.viewportPreset.label}")
@@ -165,10 +165,7 @@ internal fun SessionDevMetrics(state: SessionUiState) {
 
 /** VNC / RDP password dialogs and the host-certificate trust prompt. */
 @Composable
-internal fun SessionAuthDialogs(
-    state: SessionUiState,
-    viewModel: SessionViewModel,
-) {
+internal fun SessionAuthDialogs(state: SessionUiState, viewModel: SessionViewModel) {
     LuminaVncPasswordDialog(
         visible = state.pendingVncAuth != null,
         displayName = state.pendingVncAuth?.displayName ?: state.hostDisplayName,
@@ -278,12 +275,13 @@ internal fun SessionTopOverlay(
 }
 
 /** Friendly label for a permission action key (mirrors Rust action strings). */
+@Composable
 internal fun permissionActionLabel(action: String): String = when (action) {
-    com.luminaflex.domain.security.PermissionActions.INPUT -> "Input control"
-    com.luminaflex.domain.security.PermissionActions.FILE_TRANSFER -> "File transfer"
-    com.luminaflex.domain.security.PermissionActions.CLIPBOARD -> "Clipboard sync"
-    com.luminaflex.domain.security.PermissionActions.TUNNEL -> "Tunneling"
-    com.luminaflex.domain.security.PermissionActions.CHAT -> "Chat"
+    com.luminaflex.domain.security.PermissionActions.INPUT -> stringResource(Res.string.permission_action_input)
+    com.luminaflex.domain.security.PermissionActions.FILE_TRANSFER -> stringResource(Res.string.permission_action_file)
+    com.luminaflex.domain.security.PermissionActions.CLIPBOARD -> stringResource(Res.string.permission_action_clipboard)
+    com.luminaflex.domain.security.PermissionActions.TUNNEL -> stringResource(Res.string.permission_action_tunnel)
+    com.luminaflex.domain.security.PermissionActions.CHAT -> stringResource(Res.string.permission_action_chat)
     else -> action
 }
 
@@ -301,13 +299,13 @@ internal fun SessionPermissionDialog(
     val request = pending ?: return
     AlertDialog(
         onDismissRequest = onDeny,
-        title = { Text("Permission request") },
+        title = { Text(stringResource(Res.string.permission_request_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Viewer requests: ${permissionActionLabel(request.action)}")
+                Text(stringResource(Res.string.permission_viewer_requests, permissionActionLabel(request.action)))
                 if (request.reason.isNotBlank()) {
                     Text(
-                        text = "Reason: ${request.reason}",
+                        text = stringResource(Res.string.permission_reason, request.reason),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -316,12 +314,12 @@ internal fun SessionPermissionDialog(
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onAllowAlways) { Text("Always") }
-                Button(onClick = onAllowOnce) { Text("Allow once") }
+                TextButton(onClick = onAllowAlways) { Text(stringResource(Res.string.permission_always)) }
+                Button(onClick = onAllowOnce) { Text(stringResource(Res.string.permission_allow_once)) }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDeny) { Text("Deny") }
+            TextButton(onClick = onDeny) { Text(stringResource(Res.string.permission_deny)) }
         },
     )
 }
@@ -331,10 +329,7 @@ internal fun SessionPermissionDialog(
  * busy device. Displays the 1-based queue position.
  */
 @Composable
-internal fun SessionQueueIndicator(
-    position: Int?,
-    modifier: Modifier = Modifier,
-) {
+internal fun SessionQueueIndicator(position: Int?, modifier: Modifier = Modifier) {
     val pos = position ?: return
     Surface(
         modifier = modifier,

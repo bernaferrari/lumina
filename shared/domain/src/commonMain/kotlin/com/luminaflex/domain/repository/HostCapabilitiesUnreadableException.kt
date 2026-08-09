@@ -7,10 +7,8 @@ package com.luminaflex.domain.repository
  * a tampered or corrupt capability blob (which could hide an `e2ee=false` downgrade) must surface
  * explicitly instead of being masked by a fresh [com.luminaflex.domain.model.Capability].
  */
-class HostCapabilitiesUnreadableException(
-    val hostId: String,
-    cause: Throwable,
-) : Exception(
-    "Stored capabilities for host \"$hostId\" are unreadable/corrupt and cannot be trusted.",
-    cause,
-)
+class HostCapabilitiesUnreadableException(val hostId: String, cause: Throwable) :
+    Exception(
+        "Stored capabilities for host \"$hostId\" are unreadable/corrupt and cannot be trusted.",
+        cause,
+    )

@@ -15,7 +15,10 @@ use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser, Debug)]
-#[command(name = "lumina-vnc-gateway", about = "Bridge browser WebSockets to VNC TCP servers")]
+#[command(
+    name = "lumina-vnc-gateway",
+    about = "Bridge browser WebSockets to VNC TCP servers"
+)]
 struct Args {
     /// Address to bind the WebSocket gateway on. Defaults to loopback; set
     /// `RELAY_VNC_BIND` (or `--bind 0.0.0.0:8091`) to expose it on the LAN.

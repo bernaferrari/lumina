@@ -11,6 +11,7 @@ import uniffi.lumina_ffi.FrameCallback
 @Singleton
 actual class RustEngineBridge actual constructor() {
     private val serializer = RustBridgeSerializer()
+
     init {
         // Register the Rust credential AEAD as the domain's preferred cipher
         // backend the moment the bridge exists; the domain falls back to its
@@ -72,13 +73,7 @@ actual class RustEngineBridge actual constructor() {
         )
     }
 
-    actual fun sendCollabCursor(
-        participantId: String,
-        name: String,
-        x: Float,
-        y: Float,
-        active: Boolean,
-    ) {
+    actual fun sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean) {
         UniffiBridgeCore.sendCollabCursor(participantId, name, x, y, active)
     }
 
@@ -96,13 +91,7 @@ actual class RustEngineBridge actual constructor() {
 
     actual fun hostStreamConfig(): HostStreamRuntimeConfig = UniffiBridgeCore.hostStreamConfig()
 
-    actual fun hostSendEncodedPacket(
-        width: Int,
-        height: Int,
-        timestampUs: Long,
-        keyframe: Boolean,
-        payload: ByteArray,
-    ) {
+    actual fun hostSendEncodedPacket(width: Int, height: Int, timestampUs: Long, keyframe: Boolean, payload: ByteArray) {
         UniffiBridgeCore.hostSendVideoPacket(
             uniffi.lumina_ffi.LuminaEncodedPacket(
                 width = width.toUInt(),
@@ -130,13 +119,7 @@ actual class RustEngineBridge actual constructor() {
         UniffiBridgeCore.sendPowerAction(action)
     }
 
-    actual fun sendStreamConfig(
-        maxWidth: Int,
-        maxHeight: Int,
-        bitrateKbps: Int,
-        maxFps: Int,
-        colorSpace: String,
-    ) {
+    actual fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String) {
         UniffiBridgeCore.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
     }
 
@@ -147,25 +130,29 @@ actual class RustEngineBridge actual constructor() {
     actual fun sendClipboardPayload(text: String?, mimeType: String?, imageData: ByteArray?) {
         UniffiBridgeCore.sendClipboardPayload(text, mimeType, imageData)
     }
+
     actual fun sendWhiteboard(pathsJson: String) {
         UniffiBridgeCore.sendWhiteboard(pathsJson)
     }
+
     actual fun sendChat(text: String) {
         UniffiBridgeCore.sendChat(text)
     }
 
-    actual fun captureScreenshot(): RustVideoFrame =
-        UniffiBridgeCore.captureScreenshot()
+    actual fun captureScreenshot(): RustVideoFrame = UniffiBridgeCore.captureScreenshot()
 
     actual fun requestSwitchSides() {
         UniffiBridgeCore.requestSwitchSides()
     }
+
     actual fun sendSessionTransfer(transferId: String, fromDevice: String, toDevice: String, message: String?) {
         UniffiBridgeCore.sendSessionTransfer(transferId, fromDevice, toDevice, message)
     }
+
     actual fun startVpnTunnel(configJson: String) {
         UniffiBridgeCore.startVpnTunnel(configJson)
     }
+
     actual fun stopVpnTunnel() {
         UniffiBridgeCore.stopVpnTunnel()
     }
@@ -174,8 +161,7 @@ actual class RustEngineBridge actual constructor() {
         UniffiBridgeCore.setReverseScroll(enabled)
     }
 
-    actual fun tcpTunnelOpen(localPort: Int): String =
-        UniffiBridgeCore.tcpTunnelOpen(localPort)
+    actual fun tcpTunnelOpen(localPort: Int): String = UniffiBridgeCore.tcpTunnelOpen(localPort)
 
     actual fun tcpTunnelClose(tunnelId: String) {
         UniffiBridgeCore.tcpTunnelClose(tunnelId)
@@ -183,27 +169,22 @@ actual class RustEngineBridge actual constructor() {
 
     actual fun tcpTunnelList(): List<String> = UniffiBridgeCore.tcpTunnelList()
 
-    actual fun secretSeal(key: ByteArray, plaintext: ByteArray): ByteArray =
-        UniffiBridgeCore.secretSeal(key, plaintext)
+    actual fun secretSeal(key: ByteArray, plaintext: ByteArray): ByteArray = UniffiBridgeCore.secretSeal(key, plaintext)
 
-    actual fun secretOpen(key: ByteArray, ciphertext: ByteArray): ByteArray =
-        UniffiBridgeCore.secretOpen(key, ciphertext)
+    actual fun secretOpen(key: ByteArray, ciphertext: ByteArray): ByteArray = UniffiBridgeCore.secretOpen(key, ciphertext)
 
     actual fun setIncomingDirectory(path: String) {
         UniffiBridgeCore.setIncomingDirectory(path)
     }
 
-    actual fun startFileTransfer(path: String, direction: String): String =
-        UniffiBridgeCore.startFileTransfer(path, direction)
+    actual fun startFileTransfer(path: String, direction: String): String = UniffiBridgeCore.startFileTransfer(path, direction)
 
     actual fun startFileTransferTo(path: String, direction: String, remotePath: String?): String =
         UniffiBridgeCore.startFileTransferTo(path, direction, remotePath)
 
-    actual fun fetchRemoteDirectory(path: String) =
-        UniffiBridgeCore.fetchRemoteDirectory(path)
+    actual fun fetchRemoteDirectory(path: String) = UniffiBridgeCore.fetchRemoteDirectory(path)
 
-    actual fun requestRemoteFileDownload(path: String): String =
-        UniffiBridgeCore.requestRemoteFileDownload(path)
+    actual fun requestRemoteFileDownload(path: String): String = UniffiBridgeCore.requestRemoteFileDownload(path)
 
     actual fun getDisplays(): List<RemoteDisplay> = UniffiBridgeCore.getDisplays()
 
@@ -225,31 +206,18 @@ actual class RustEngineBridge actual constructor() {
         UniffiBridgeCore.sendAudio(samples)
     }
 
-    actual fun serializeCapabilities(
-        capability: Capability,
-        hostAddress: String?,
-        certPath: String?,
-    ): String = serializer.capabilities(capability, hostAddress, certPath)
+    actual fun serializeCapabilities(capability: Capability, hostAddress: String?, certPath: String?): String =
+        serializer.capabilities(capability, hostAddress, certPath)
 
     actual fun serializeInput(event: InputEvent): String = serializer.input(event)
 
-    actual fun certFingerprint(certPath: String): String =
-        UniffiBridgeCore.certFingerprint(certPath)
+    actual fun certFingerprint(certPath: String): String = UniffiBridgeCore.certFingerprint(certPath)
 
-    actual fun webrtcConnect(
-        signalingUrl: String,
-        sessionId: String,
-        sessionToken: String?,
-        certPath: String,
-        stunUrl: String?,
-    ) = RustEngineBridgeWebRtc.connect(signalingUrl, sessionId, sessionToken, certPath, stunUrl)
+    actual fun webrtcConnect(signalingUrl: String, sessionId: String, sessionToken: String?, certPath: String, stunUrl: String?) =
+        RustEngineBridgeWebRtc.connect(signalingUrl, sessionId, sessionToken, certPath, stunUrl)
 
-    actual fun webrtcConnectHost(
-        signalingUrl: String,
-        sessionId: String,
-        sessionToken: String?,
-        stunUrl: String?,
-    ) = RustEngineBridgeWebRtc.connectHost(signalingUrl, sessionId, sessionToken, stunUrl)
+    actual fun webrtcConnectHost(signalingUrl: String, sessionId: String, sessionToken: String?, stunUrl: String?) =
+        RustEngineBridgeWebRtc.connectHost(signalingUrl, sessionId, sessionToken, stunUrl)
 
     actual fun webrtcDisconnect() = RustEngineBridgeWebRtc.disconnect()
 
@@ -257,10 +225,8 @@ actual class RustEngineBridge actual constructor() {
 
     actual fun webrtcSendInput(serialized: String) = RustEngineBridgeWebRtc.sendInput(serialized)
 
-    actual fun startWebrtcFramePump(
-        frameCallback: (RustVideoFrame) -> Unit,
-        metricsCallback: (RustStreamMetrics) -> Unit,
-    ) = RustEngineBridgeWebRtc.startFramePump(frameCallback, metricsCallback)
+    actual fun startWebrtcFramePump(frameCallback: (RustVideoFrame) -> Unit, metricsCallback: (RustStreamMetrics) -> Unit) =
+        RustEngineBridgeWebRtc.startFramePump(frameCallback, metricsCallback)
 
     actual fun startWebrtcControlPump(
         clipboardTextCallback: (String) -> Unit,

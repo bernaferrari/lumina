@@ -7,6 +7,7 @@ enum class TransportType {
     QUIC,
     WEBRTC,
     WEBTRANSPORT,
+
     /** Media over QUIC (moq-rs) — experimental. */
     MOQ,
     VNC,
@@ -75,13 +76,7 @@ data class Resolution(val width: Int, val height: Int) {
 }
 
 @Serializable
-data class RemoteDisplay(
-    val index: Int,
-    val width: Int,
-    val height: Int,
-    val name: String,
-    val primary: Boolean = false,
-)
+data class RemoteDisplay(val index: Int, val width: Int, val height: Int, val name: String, val primary: Boolean = false)
 
 @Serializable
 data class NegotiatedSession(

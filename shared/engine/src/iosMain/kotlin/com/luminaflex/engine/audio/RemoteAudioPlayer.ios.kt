@@ -1,11 +1,13 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
+
 package com.luminaflex.engine.audio
 
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.usePinned
 import lumina_ffi.LuminaFfiBridge
 import platform.Foundation.NSData
 import platform.Foundation.create
-import kotlinx.cinterop.addressOf
-import kotlinx.cinterop.usePinned
 
 @OptIn(ExperimentalForeignApi::class)
 actual class RemoteAudioPlayer actual constructor() {
@@ -29,5 +31,4 @@ actual class RemoteAudioPlayer actual constructor() {
 }
 
 @OptIn(ExperimentalForeignApi::class)
-private fun ByteArray.toNSData(): NSData =
-    usePinned { pinned -> NSData.create(bytes = pinned.addressOf(0), length = size.toULong()) }
+private fun ByteArray.toNSData(): NSData = usePinned { pinned -> NSData.create(bytes = pinned.addressOf(0), length = size.toULong()) }

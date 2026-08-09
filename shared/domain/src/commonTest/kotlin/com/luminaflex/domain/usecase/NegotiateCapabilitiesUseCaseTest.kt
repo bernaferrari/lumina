@@ -16,15 +16,15 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class NegotiateCapabilitiesUseCaseTest {
-
     @Test
     fun compatiblePeersNegotiateCommonTransportAndCodec() {
         runBlocking {
             val useCase = NegotiateCapabilitiesUseCase(config())
-            val agreed = useCase(
-                Capability(transport = TransportType.QUIC, videoCodec = VideoCodec.AV1),
-                Capability(transport = TransportType.QUIC, videoCodec = VideoCodec.AV1),
-            )
+            val agreed =
+                useCase(
+                    Capability(transport = TransportType.QUIC, videoCodec = VideoCodec.AV1),
+                    Capability(transport = TransportType.QUIC, videoCodec = VideoCodec.AV1),
+                )
             assertEquals(TransportType.QUIC, agreed.transport)
             assertEquals(VideoCodec.AV1, agreed.videoCodec)
         }
@@ -61,10 +61,11 @@ class NegotiateCapabilitiesUseCaseTest {
         runBlocking {
             // Both speak AV1 (best-ranked) and H264; preferred H264 must win among the intersection.
             val useCase = NegotiateCapabilitiesUseCase(config(preferredCodec = VideoCodec.H264))
-            val agreed = useCase(
-                Capability(transport = TransportType.QUIC, videoCodec = VideoCodec.AV1),
-                Capability(transport = TransportType.QUIC, videoCodec = VideoCodec.AV1),
-            )
+            val agreed =
+                useCase(
+                    Capability(transport = TransportType.QUIC, videoCodec = VideoCodec.AV1),
+                    Capability(transport = TransportType.QUIC, videoCodec = VideoCodec.AV1),
+                )
             // Single-value caps: codec intersection is {AV1}; preferred H264 is NOT in it → AV1 wins.
             assertEquals(VideoCodec.AV1, agreed.videoCodec)
         }
@@ -83,12 +84,13 @@ class NegotiateCapabilitiesUseCaseTest {
                 for (clientTransport in transports) {
                     for (hostCodec in codecs) {
                         for (clientCodec in codecs) {
-                            val result = runCatching {
-                                useCase(
-                                    Capability(transport = hostTransport, videoCodec = hostCodec),
-                                    Capability(transport = clientTransport, videoCodec = clientCodec),
-                                )
-                            }
+                            val result =
+                                runCatching {
+                                    useCase(
+                                        Capability(transport = hostTransport, videoCodec = hostCodec),
+                                        Capability(transport = clientTransport, videoCodec = clientCodec),
+                                    )
+                                }
                             if (result.isSuccess) {
                                 val agreed = result.getOrNull()!!
                                 // Success is only possible when both transport and codec match exactly
@@ -118,9 +120,13 @@ class NegotiateCapabilitiesUseCaseTest {
 
     private class FakeConfigRepository(private val config: LuminaConfig) : ConfigRepository {
         override fun observeConfig(): Flow<LuminaConfig> = flowOf(config)
+
         override suspend fun getConfig(): LuminaConfig = config
+
         override suspend fun updateConfig(transform: (LuminaConfig) -> LuminaConfig) = Unit
+
         override suspend fun loadFromYaml(yaml: String): LuminaConfig = config
+
         override suspend fun exportToYaml(): String = ""
     }
 }

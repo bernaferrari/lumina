@@ -8,21 +8,22 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use ironrdp::rdpdr::backend::RdpdrBackend;
 use ironrdp::rdpdr::pdu::efs::{
-    Boolean, Characteristics, ClientDriveQueryDirectoryResponse, ClientDriveQueryInformationResponse,
-    ClientDriveQueryVolumeInformationResponse, ClientDriveSetInformationResponse, CreateDisposition,
-    CreateOptions, DesiredAccess, DeviceCloseRequest, DeviceCloseResponse, DeviceControlRequest,
-    DeviceControlResponse, DeviceCreateRequest, DeviceCreateResponse, DeviceIoResponse, DeviceReadRequest,
-    DeviceReadResponse, DeviceWriteRequest, DeviceWriteResponse, FileAllocationInformation, FileAttributes,
-    FileBasicInformation, FileDispositionInformation, FileEndOfFileInformation, FileRenameInformation,
-    FileBothDirectoryInformation, FileDirectoryInformation, FileFsAttributeInformation,
+    Boolean, Characteristics, ClientDriveQueryDirectoryResponse,
+    ClientDriveQueryInformationResponse, ClientDriveQueryVolumeInformationResponse,
+    ClientDriveSetInformationResponse, CreateDisposition, CreateOptions, DesiredAccess,
+    DeviceCloseRequest, DeviceCloseResponse, DeviceControlRequest, DeviceControlResponse,
+    DeviceCreateRequest, DeviceCreateResponse, DeviceIoResponse, DeviceReadRequest,
+    DeviceReadResponse, DeviceWriteRequest, DeviceWriteResponse, FileAllocationInformation,
+    FileAttributes, FileBasicInformation, FileBothDirectoryInformation, FileDirectoryInformation,
+    FileDispositionInformation, FileEndOfFileInformation, FileFsAttributeInformation,
     FileFsDeviceInformation, FileFsFullSizeInformation, FileFsSizeInformation,
     FileFsVolumeInformation, FileFullDirectoryInformation, FileInformationClass,
-    FileInformationClassLevel, FileNamesInformation, FileStandardInformation,
-    FileSystemAttributes, FileSystemInformationClass, FileSystemInformationClassLevel,
-    Information, NtStatus, PrinterIoRequest, ServerDeviceAnnounceResponse, ServerDriveIoRequest,
-    ServerDriveNotifyChangeDirectoryRequest, ServerDriveQueryDirectoryRequest,
-    ServerDriveQueryInformationRequest, ServerDriveQueryVolumeInformationRequest,
-    ServerDriveSetInformationRequest,
+    FileInformationClassLevel, FileNamesInformation, FileRenameInformation,
+    FileStandardInformation, FileSystemAttributes, FileSystemInformationClass,
+    FileSystemInformationClassLevel, Information, NtStatus, PrinterIoRequest,
+    ServerDeviceAnnounceResponse, ServerDriveIoRequest, ServerDriveNotifyChangeDirectoryRequest,
+    ServerDriveQueryDirectoryRequest, ServerDriveQueryInformationRequest,
+    ServerDriveQueryVolumeInformationRequest, ServerDriveSetInformationRequest,
 };
 use ironrdp::rdpdr::pdu::esc::{LongReturn, ReturnCode, ScardCall, ScardIoCtlCode};
 use ironrdp::rdpdr::pdu::RdpdrPdu;
@@ -50,8 +51,14 @@ struct DirEnumerator {
 
 #[derive(Debug)]
 enum OpenHandle {
-    File { file: File, path: PathBuf },
-    Directory { path: PathBuf, enumerator: Option<DirEnumerator> },
+    File {
+        file: File,
+        path: PathBuf,
+    },
+    Directory {
+        path: PathBuf,
+        enumerator: Option<DirEnumerator>,
+    },
 }
 
 #[derive(Debug)]
@@ -104,29 +111,43 @@ impl LuminaRdpdrBackend {
     fn handle_create(&mut self, req: DeviceCreateRequest) -> PduResult<Vec<SvcMessage>> {
         let device_id = req.device_io_request.device_id;
         let Some(root) = self.drive_root(device_id).map(Path::to_path_buf) else {
-            return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(DeviceCreateResponse {
-                device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::UNSUCCESSFUL),
-                file_id: 0,
-                information: Information::empty(),
-            })));
+            return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                DeviceCreateResponse {
+                    device_io_reply: DeviceIoResponse::new(
+                        req.device_io_request,
+                        NtStatus::UNSUCCESSFUL,
+                    ),
+                    file_id: 0,
+                    information: Information::empty(),
+                },
+            )));
         };
 
         let local_path = match resolve_path(&root, &req.path) {
             Ok(path) => path,
             Err(status) => {
-                return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(DeviceCreateResponse {
-                    device_io_reply: DeviceIoResponse::new(req.device_io_request, status),
-                    file_id: 0,
-                    information: Information::empty(),
-                })));
+                return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                    DeviceCreateResponse {
+                        device_io_reply: DeviceIoResponse::new(req.device_io_request, status),
+                        file_id: 0,
+                        information: Information::empty(),
+                    },
+                )));
             }
         };
 
-        let wants_directory = req.create_options.contains(CreateOptions::FILE_DIRECTORY_FILE);
+        let wants_directory = req
+            .create_options
+            .contains(CreateOptions::FILE_DIRECTORY_FILE);
         let exists = local_path.exists();
         let is_directory = exists && local_path.is_dir();
 
-        if wants_directory || (!req.create_options.contains(CreateOptions::FILE_NON_DIRECTORY_FILE) && is_directory) {
+        if wants_directory
+            || (!req
+                .create_options
+                .contains(CreateOptions::FILE_NON_DIRECTORY_FILE)
+                && is_directory)
+        {
             return self.handle_create_directory(req, local_path, exists);
         }
 
@@ -146,57 +167,84 @@ impl LuminaRdpdrBackend {
             | CreateDisposition::FILE_OVERWRITE_IF => {
                 if !exists {
                     if req.create_disposition == CreateDisposition::FILE_OPEN {
-                        return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(DeviceCreateResponse {
-                            device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::NO_SUCH_FILE),
-                            file_id: 0,
-                            information: Information::empty(),
-                        })));
+                        return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                            DeviceCreateResponse {
+                                device_io_reply: DeviceIoResponse::new(
+                                    req.device_io_request,
+                                    NtStatus::NO_SUCH_FILE,
+                                ),
+                                file_id: 0,
+                                information: Information::empty(),
+                            },
+                        )));
                     }
                     if let Err(error) = fs::create_dir_all(&local_path) {
-                        return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(DeviceCreateResponse {
-                            device_io_reply: DeviceIoResponse::new(
-                                req.device_io_request,
-                                Self::io_error_status(error),
-                            ),
-                            file_id: 0,
-                            information: Information::empty(),
-                        })));
+                        return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                            DeviceCreateResponse {
+                                device_io_reply: DeviceIoResponse::new(
+                                    req.device_io_request,
+                                    Self::io_error_status(error),
+                                ),
+                                file_id: 0,
+                                information: Information::empty(),
+                            },
+                        )));
                     }
                     (NtStatus::SUCCESS, Information::FILE_SUPERSEDED)
                 } else if !local_path.is_dir() {
-                    return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(DeviceCreateResponse {
-                        device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::NOT_A_DIRECTORY),
-                        file_id: 0,
-                        information: Information::empty(),
-                    })));
+                    return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                        DeviceCreateResponse {
+                            device_io_reply: DeviceIoResponse::new(
+                                req.device_io_request,
+                                NtStatus::NOT_A_DIRECTORY,
+                            ),
+                            file_id: 0,
+                            information: Information::empty(),
+                        },
+                    )));
                 } else {
                     (NtStatus::SUCCESS, Information::FILE_OPENED)
                 }
             }
             CreateDisposition::FILE_CREATE => {
                 if exists {
-                    return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(DeviceCreateResponse {
-                        device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::OBJECT_NAME_COLLISION),
-                        file_id: 0,
-                        information: Information::empty(),
-                    })));
+                    return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                        DeviceCreateResponse {
+                            device_io_reply: DeviceIoResponse::new(
+                                req.device_io_request,
+                                NtStatus::OBJECT_NAME_COLLISION,
+                            ),
+                            file_id: 0,
+                            information: Information::empty(),
+                        },
+                    )));
                 }
                 if let Err(error) = fs::create_dir_all(&local_path) {
-                    return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(DeviceCreateResponse {
-                        device_io_reply: DeviceIoResponse::new(req.device_io_request, Self::io_error_status(error)),
-                        file_id: 0,
-                        information: Information::empty(),
-                    })));
+                    return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                        DeviceCreateResponse {
+                            device_io_reply: DeviceIoResponse::new(
+                                req.device_io_request,
+                                Self::io_error_status(error),
+                            ),
+                            file_id: 0,
+                            information: Information::empty(),
+                        },
+                    )));
                 }
                 (NtStatus::SUCCESS, Information::FILE_SUPERSEDED)
             }
             CreateDisposition::FILE_SUPERSEDE => {
                 if let Err(error) = fs::create_dir_all(&local_path) {
-                    return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(DeviceCreateResponse {
-                        device_io_reply: DeviceIoResponse::new(req.device_io_request, Self::io_error_status(error)),
-                        file_id: 0,
-                        information: Information::empty(),
-                    })));
+                    return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                        DeviceCreateResponse {
+                            device_io_reply: DeviceIoResponse::new(
+                                req.device_io_request,
+                                Self::io_error_status(error),
+                            ),
+                            file_id: 0,
+                            information: Information::empty(),
+                        },
+                    )));
                 }
                 (NtStatus::SUCCESS, Information::FILE_SUPERSEDED)
             }
@@ -204,11 +252,13 @@ impl LuminaRdpdrBackend {
         };
 
         if status != NtStatus::SUCCESS {
-            return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(DeviceCreateResponse {
-                device_io_reply: DeviceIoResponse::new(req.device_io_request, status),
-                file_id: 0,
-                information: Information::empty(),
-            })));
+            return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                DeviceCreateResponse {
+                    device_io_reply: DeviceIoResponse::new(req.device_io_request, status),
+                    file_id: 0,
+                    information: Information::empty(),
+                },
+            )));
         }
 
         let file_id = self.alloc_file_id();
@@ -220,11 +270,13 @@ impl LuminaRdpdrBackend {
             },
         );
 
-        Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(DeviceCreateResponse {
-            device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::SUCCESS),
-            file_id,
-            information,
-        })))
+        Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+            DeviceCreateResponse {
+                device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::SUCCESS),
+                file_id,
+                information,
+            },
+        )))
     }
 
     fn handle_create_file(
@@ -261,11 +313,16 @@ impl LuminaRdpdrBackend {
             CreateDisposition::FILE_OVERWRITE => (false, true),
             CreateDisposition::FILE_OVERWRITE_IF => (false, true),
             _ => {
-                return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(DeviceCreateResponse {
-                    device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::NOT_SUPPORTED),
-                    file_id: 0,
-                    information: Information::empty(),
-                })));
+                return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                    DeviceCreateResponse {
+                        device_io_reply: DeviceIoResponse::new(
+                            req.device_io_request,
+                            NtStatus::NOT_SUPPORTED,
+                        ),
+                        file_id: 0,
+                        information: Information::empty(),
+                    },
+                )));
             }
         };
 
@@ -277,19 +334,29 @@ impl LuminaRdpdrBackend {
         }
 
         if req.create_disposition == CreateDisposition::FILE_OPEN && !exists {
-            return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(DeviceCreateResponse {
-                device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::NO_SUCH_FILE),
-                file_id: 0,
-                information: Information::empty(),
-            })));
+            return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                DeviceCreateResponse {
+                    device_io_reply: DeviceIoResponse::new(
+                        req.device_io_request,
+                        NtStatus::NO_SUCH_FILE,
+                    ),
+                    file_id: 0,
+                    information: Information::empty(),
+                },
+            )));
         }
 
         if req.create_disposition == CreateDisposition::FILE_CREATE && exists {
-            return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(DeviceCreateResponse {
-                device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::OBJECT_NAME_COLLISION),
-                file_id: 0,
-                information: Information::empty(),
-            })));
+            return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                DeviceCreateResponse {
+                    device_io_reply: DeviceIoResponse::new(
+                        req.device_io_request,
+                        NtStatus::OBJECT_NAME_COLLISION,
+                    ),
+                    file_id: 0,
+                    information: Information::empty(),
+                },
+            )));
         }
 
         if write && !exists {
@@ -301,11 +368,16 @@ impl LuminaRdpdrBackend {
         let file = match options.open(&local_path) {
             Ok(file) => file,
             Err(error) => {
-                return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(DeviceCreateResponse {
-                    device_io_reply: DeviceIoResponse::new(req.device_io_request, Self::io_error_status(error)),
-                    file_id: 0,
-                    information: Information::empty(),
-                })));
+                return Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+                    DeviceCreateResponse {
+                        device_io_reply: DeviceIoResponse::new(
+                            req.device_io_request,
+                            Self::io_error_status(error),
+                        ),
+                        file_id: 0,
+                        information: Information::empty(),
+                    },
+                )));
             }
         };
 
@@ -328,36 +400,57 @@ impl LuminaRdpdrBackend {
         };
 
         let file_id = self.alloc_file_id();
-        self.handles
-            .insert(file_id, OpenHandle::File { file, path: local_path });
-
-        Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(DeviceCreateResponse {
-            device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::SUCCESS),
+        self.handles.insert(
             file_id,
-            information,
-        })))
+            OpenHandle::File {
+                file,
+                path: local_path,
+            },
+        );
+
+        Ok(Self::respond(RdpdrPdu::DeviceCreateResponse(
+            DeviceCreateResponse {
+                device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::SUCCESS),
+                file_id,
+                information,
+            },
+        )))
     }
 
     fn handle_close(&mut self, req: DeviceCloseRequest) -> PduResult<Vec<SvcMessage>> {
         self.handles.remove(&req.device_io_request.file_id);
-        Ok(Self::respond(RdpdrPdu::DeviceCloseResponse(DeviceCloseResponse {
-            device_io_response: DeviceIoResponse::new(req.device_io_request, NtStatus::SUCCESS),
-        })))
+        Ok(Self::respond(RdpdrPdu::DeviceCloseResponse(
+            DeviceCloseResponse {
+                device_io_response: DeviceIoResponse::new(req.device_io_request, NtStatus::SUCCESS),
+            },
+        )))
     }
 
     fn handle_read(&mut self, req: DeviceReadRequest) -> PduResult<Vec<SvcMessage>> {
-        let Some(OpenHandle::File { file, .. }) = self.handles.get_mut(&req.device_io_request.file_id) else {
-            return Ok(Self::respond(RdpdrPdu::DeviceReadResponse(DeviceReadResponse {
-                device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::UNSUCCESSFUL),
-                read_data: Vec::new(),
-            })));
+        let Some(OpenHandle::File { file, .. }) =
+            self.handles.get_mut(&req.device_io_request.file_id)
+        else {
+            return Ok(Self::respond(RdpdrPdu::DeviceReadResponse(
+                DeviceReadResponse {
+                    device_io_reply: DeviceIoResponse::new(
+                        req.device_io_request,
+                        NtStatus::UNSUCCESSFUL,
+                    ),
+                    read_data: Vec::new(),
+                },
+            )));
         };
 
         if file.seek(SeekFrom::Start(req.offset)).is_err() {
-            return Ok(Self::respond(RdpdrPdu::DeviceReadResponse(DeviceReadResponse {
-                device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::UNSUCCESSFUL),
-                read_data: Vec::new(),
-            })));
+            return Ok(Self::respond(RdpdrPdu::DeviceReadResponse(
+                DeviceReadResponse {
+                    device_io_reply: DeviceIoResponse::new(
+                        req.device_io_request,
+                        NtStatus::UNSUCCESSFUL,
+                    ),
+                    read_data: Vec::new(),
+                },
+            )));
         }
 
         let mut buffer = vec![0u8; req.length as usize];
@@ -365,18 +458,25 @@ impl LuminaRdpdrBackend {
             Ok(0) => 0,
             Ok(n) => n,
             Err(_) => {
-                return Ok(Self::respond(RdpdrPdu::DeviceReadResponse(DeviceReadResponse {
-                    device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::UNSUCCESSFUL),
-                    read_data: Vec::new(),
-                })));
+                return Ok(Self::respond(RdpdrPdu::DeviceReadResponse(
+                    DeviceReadResponse {
+                        device_io_reply: DeviceIoResponse::new(
+                            req.device_io_request,
+                            NtStatus::UNSUCCESSFUL,
+                        ),
+                        read_data: Vec::new(),
+                    },
+                )));
             }
         };
         buffer.truncate(read_len);
 
-        Ok(Self::respond(RdpdrPdu::DeviceReadResponse(DeviceReadResponse {
-            device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::SUCCESS),
-            read_data: buffer,
-        })))
+        Ok(Self::respond(RdpdrPdu::DeviceReadResponse(
+            DeviceReadResponse {
+                device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::SUCCESS),
+                read_data: buffer,
+            },
+        )))
     }
 
     fn handle_set_information(
@@ -407,7 +507,9 @@ impl LuminaRdpdrBackend {
         let response = ClientDriveSetInformationResponse::new(&req, status).map_err(|error| {
             ironrdp_pdu::PduError::encode("ClientDriveSetInformationResponse", error)
         })?;
-        Ok(Self::respond(RdpdrPdu::ClientDriveSetInformationResponse(response)))
+        Ok(Self::respond(RdpdrPdu::ClientDriveSetInformationResponse(
+            response,
+        )))
     }
 
     fn apply_file_len(&mut self, file_id: u32, len: i64) -> NtStatus {
@@ -465,29 +567,51 @@ impl LuminaRdpdrBackend {
 
     fn handle_write(&mut self, req: DeviceWriteRequest) -> PduResult<Vec<SvcMessage>> {
         let write_len = req.write_data.len() as u32;
-        let Some(OpenHandle::File { file, .. }) = self.handles.get_mut(&req.device_io_request.file_id) else {
-            return Ok(Self::respond(RdpdrPdu::DeviceWriteResponse(DeviceWriteResponse {
-                device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::UNSUCCESSFUL),
-                length: 0,
-            })));
+        let Some(OpenHandle::File { file, .. }) =
+            self.handles.get_mut(&req.device_io_request.file_id)
+        else {
+            return Ok(Self::respond(RdpdrPdu::DeviceWriteResponse(
+                DeviceWriteResponse {
+                    device_io_reply: DeviceIoResponse::new(
+                        req.device_io_request,
+                        NtStatus::UNSUCCESSFUL,
+                    ),
+                    length: 0,
+                },
+            )));
         };
 
         if file.seek(SeekFrom::Start(req.offset)).is_err() {
-            return Ok(Self::respond(RdpdrPdu::DeviceWriteResponse(DeviceWriteResponse {
-                device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::UNSUCCESSFUL),
-                length: 0,
-            })));
+            return Ok(Self::respond(RdpdrPdu::DeviceWriteResponse(
+                DeviceWriteResponse {
+                    device_io_reply: DeviceIoResponse::new(
+                        req.device_io_request,
+                        NtStatus::UNSUCCESSFUL,
+                    ),
+                    length: 0,
+                },
+            )));
         }
 
         match file.write_all(&req.write_data) {
-            Ok(()) => Ok(Self::respond(RdpdrPdu::DeviceWriteResponse(DeviceWriteResponse {
-                device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::SUCCESS),
-                length: write_len,
-            }))),
-            Err(error) => Ok(Self::respond(RdpdrPdu::DeviceWriteResponse(DeviceWriteResponse {
-                device_io_reply: DeviceIoResponse::new(req.device_io_request, Self::io_error_status(error)),
-                length: 0,
-            }))),
+            Ok(()) => Ok(Self::respond(RdpdrPdu::DeviceWriteResponse(
+                DeviceWriteResponse {
+                    device_io_reply: DeviceIoResponse::new(
+                        req.device_io_request,
+                        NtStatus::SUCCESS,
+                    ),
+                    length: write_len,
+                },
+            ))),
+            Err(error) => Ok(Self::respond(RdpdrPdu::DeviceWriteResponse(
+                DeviceWriteResponse {
+                    device_io_reply: DeviceIoResponse::new(
+                        req.device_io_request,
+                        Self::io_error_status(error),
+                    ),
+                    length: 0,
+                },
+            ))),
         }
     }
 
@@ -496,10 +620,14 @@ impl LuminaRdpdrBackend {
         req: ServerDriveQueryDirectoryRequest,
     ) -> PduResult<Vec<SvcMessage>> {
         let file_id = req.device_io_request.file_id;
-        let Some(OpenHandle::Directory { path, enumerator }) = self.handles.get_mut(&file_id) else {
+        let Some(OpenHandle::Directory { path, enumerator }) = self.handles.get_mut(&file_id)
+        else {
             return Ok(Self::respond(RdpdrPdu::ClientDriveQueryDirectoryResponse(
                 ClientDriveQueryDirectoryResponse {
-                    device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::NOT_A_DIRECTORY),
+                    device_io_reply: DeviceIoResponse::new(
+                        req.device_io_request,
+                        NtStatus::NOT_A_DIRECTORY,
+                    ),
                     buffer: None,
                 },
             )));
@@ -524,7 +652,10 @@ impl LuminaRdpdrBackend {
         let Some(enumerator) = enumerator else {
             return Ok(Self::respond(RdpdrPdu::ClientDriveQueryDirectoryResponse(
                 ClientDriveQueryDirectoryResponse {
-                    device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::NO_MORE_FILES),
+                    device_io_reply: DeviceIoResponse::new(
+                        req.device_io_request,
+                        NtStatus::NO_MORE_FILES,
+                    ),
                     buffer: None,
                 },
             )));
@@ -533,7 +664,10 @@ impl LuminaRdpdrBackend {
         if enumerator.index >= enumerator.entries.len() {
             return Ok(Self::respond(RdpdrPdu::ClientDriveQueryDirectoryResponse(
                 ClientDriveQueryDirectoryResponse {
-                    device_io_reply: DeviceIoResponse::new(req.device_io_request, NtStatus::NO_MORE_FILES),
+                    device_io_reply: DeviceIoResponse::new(
+                        req.device_io_request,
+                        NtStatus::NO_MORE_FILES,
+                    ),
                     buffer: None,
                 },
             )));
@@ -543,11 +677,8 @@ impl LuminaRdpdrBackend {
         enumerator.index += 1;
 
         let metadata = fs::metadata(&entry.path).ok();
-        let buffer = directory_info_from_entry(
-            &entry.name,
-            metadata.as_ref(),
-            req.file_info_class_lvl,
-        );
+        let buffer =
+            directory_info_from_entry(&entry.name, metadata.as_ref(), req.file_info_class_lvl);
 
         Ok(Self::respond(RdpdrPdu::ClientDriveQueryDirectoryResponse(
             ClientDriveQueryDirectoryResponse {
@@ -568,41 +699,48 @@ impl LuminaRdpdrBackend {
             .cloned();
 
         let Some(path) = path else {
-            return Ok(Self::respond(RdpdrPdu::ClientDriveQueryInformationResponse(
-                ClientDriveQueryInformationResponse {
-                    device_io_response: DeviceIoResponse::new(req.device_io_request, NtStatus::UNSUCCESSFUL),
-                    buffer: None,
-                },
-            )));
+            return Ok(Self::respond(
+                RdpdrPdu::ClientDriveQueryInformationResponse(
+                    ClientDriveQueryInformationResponse {
+                        device_io_response: DeviceIoResponse::new(
+                            req.device_io_request,
+                            NtStatus::UNSUCCESSFUL,
+                        ),
+                        buffer: None,
+                    },
+                ),
+            ));
         };
 
         let metadata = match fs::metadata(&path) {
             Ok(metadata) => metadata,
             Err(error) => {
-                return Ok(Self::respond(RdpdrPdu::ClientDriveQueryInformationResponse(
-                    ClientDriveQueryInformationResponse {
-                        device_io_response: DeviceIoResponse::new(
-                            req.device_io_request,
-                            Self::io_error_status(error),
-                        ),
-                        buffer: None,
-                    },
-                )));
+                return Ok(Self::respond(
+                    RdpdrPdu::ClientDriveQueryInformationResponse(
+                        ClientDriveQueryInformationResponse {
+                            device_io_response: DeviceIoResponse::new(
+                                req.device_io_request,
+                                Self::io_error_status(error),
+                            ),
+                            buffer: None,
+                        },
+                    ),
+                ));
             }
         };
 
         let buffer = match req.file_info_class_lvl {
-            FileInformationClassLevel::FILE_BASIC_INFORMATION => Some(FileInformationClass::Basic(
-                FileBasicInformation {
+            FileInformationClassLevel::FILE_BASIC_INFORMATION => {
+                Some(FileInformationClass::Basic(FileBasicInformation {
                     creation_time: system_time_to_filetime(metadata.created().ok()),
                     last_access_time: system_time_to_filetime(metadata.accessed().ok()),
                     last_write_time: system_time_to_filetime(metadata.modified().ok()),
                     change_time: system_time_to_filetime(metadata.modified().ok()),
                     file_attributes: file_attributes_from_metadata(&metadata),
-                },
-            )),
-            FileInformationClassLevel::FILE_STANDARD_INFORMATION => Some(FileInformationClass::Standard(
-                FileStandardInformation {
+                }))
+            }
+            FileInformationClassLevel::FILE_STANDARD_INFORMATION => {
+                Some(FileInformationClass::Standard(FileStandardInformation {
                     allocation_size: metadata.len() as i64,
                     end_of_file: metadata.len() as i64,
                     number_of_links: 1,
@@ -612,8 +750,8 @@ impl LuminaRdpdrBackend {
                     } else {
                         Boolean::False
                     },
-                },
-            )),
+                }))
+            }
             _ => None,
         };
 
@@ -623,12 +761,12 @@ impl LuminaRdpdrBackend {
             NtStatus::NOT_SUPPORTED
         };
 
-        Ok(Self::respond(RdpdrPdu::ClientDriveQueryInformationResponse(
-            ClientDriveQueryInformationResponse {
+        Ok(Self::respond(
+            RdpdrPdu::ClientDriveQueryInformationResponse(ClientDriveQueryInformationResponse {
                 device_io_response: DeviceIoResponse::new(req.device_io_request, status),
                 buffer,
-            },
-        )))
+            }),
+        ))
     }
 
     fn handle_query_volume_information(
@@ -656,25 +794,23 @@ impl LuminaRdpdrBackend {
                     },
                 ))
             }
-            FileSystemInformationClassLevel::FILE_FS_SIZE_INFORMATION => {
-                Some(FileSystemInformationClass::FileFsSizeInformation(FileFsSizeInformation {
+            FileSystemInformationClassLevel::FILE_FS_SIZE_INFORMATION => Some(
+                FileSystemInformationClass::FileFsSizeInformation(FileFsSizeInformation {
                     total_alloc_units: total_alloc,
                     available_alloc_units: free_alloc,
                     sectors_per_alloc_unit: SECTORS_PER_ALLOC,
                     bytes_per_sector: BYTES_PER_SECTOR,
-                }))
-            }
-            FileSystemInformationClassLevel::FILE_FS_FULL_SIZE_INFORMATION => {
-                Some(FileSystemInformationClass::FileFsFullSizeInformation(
-                    FileFsFullSizeInformation {
-                        total_alloc_units: total_alloc,
-                        caller_available_alloc_units: free_alloc,
-                        actual_available_alloc_units: free_alloc,
-                        sectors_per_alloc_unit: SECTORS_PER_ALLOC,
-                        bytes_per_sector: BYTES_PER_SECTOR,
-                    },
-                ))
-            }
+                }),
+            ),
+            FileSystemInformationClassLevel::FILE_FS_FULL_SIZE_INFORMATION => Some(
+                FileSystemInformationClass::FileFsFullSizeInformation(FileFsFullSizeInformation {
+                    total_alloc_units: total_alloc,
+                    caller_available_alloc_units: free_alloc,
+                    actual_available_alloc_units: free_alloc,
+                    sectors_per_alloc_unit: SECTORS_PER_ALLOC,
+                    bytes_per_sector: BYTES_PER_SECTOR,
+                }),
+            ),
             FileSystemInformationClassLevel::FILE_FS_ATTRIBUTE_INFORMATION => {
                 Some(FileSystemInformationClass::FileFsAttributeInformation(
                     FileFsAttributeInformation {
@@ -704,17 +840,28 @@ impl LuminaRdpdrBackend {
             NtStatus::NOT_SUPPORTED
         };
 
-        Ok(Self::respond(RdpdrPdu::ClientDriveQueryVolumeInformationResponse(
-            ClientDriveQueryVolumeInformationResponse::new(req.device_io_request, status, buffer),
-        )))
+        Ok(Self::respond(
+            RdpdrPdu::ClientDriveQueryVolumeInformationResponse(
+                ClientDriveQueryVolumeInformationResponse::new(
+                    req.device_io_request,
+                    status,
+                    buffer,
+                ),
+            ),
+        ))
     }
 
     fn unsupported_io(
         device_io_request: ironrdp::rdpdr::pdu::efs::DeviceIoRequest,
     ) -> PduResult<Vec<SvcMessage>> {
-        Ok(Self::respond(RdpdrPdu::DeviceCloseResponse(DeviceCloseResponse {
-            device_io_response: DeviceIoResponse::new(device_io_request, NtStatus::NOT_SUPPORTED),
-        })))
+        Ok(Self::respond(RdpdrPdu::DeviceCloseResponse(
+            DeviceCloseResponse {
+                device_io_response: DeviceIoResponse::new(
+                    device_io_request,
+                    NtStatus::NOT_SUPPORTED,
+                ),
+            },
+        )))
     }
 }
 
@@ -747,7 +894,10 @@ impl RdpdrBackend for LuminaRdpdrBackend {
         let device_io_request = req.into_device_io_request();
         Ok(vec![SvcMessage::from(RdpdrPdu::DeviceCloseResponse(
             DeviceCloseResponse {
-                device_io_response: DeviceIoResponse::new(device_io_request, NtStatus::NOT_SUPPORTED),
+                device_io_response: DeviceIoResponse::new(
+                    device_io_request,
+                    NtStatus::NOT_SUPPORTED,
+                ),
             },
         ))])
     }
@@ -757,19 +907,27 @@ impl RdpdrBackend for LuminaRdpdrBackend {
             ServerDriveIoRequest::ServerCreateDriveRequest(req) => self.handle_create(req),
             ServerDriveIoRequest::DeviceCloseRequest(req) => self.handle_close(req),
             ServerDriveIoRequest::DeviceReadRequest(req) => self.handle_read(req),
-            ServerDriveIoRequest::ServerDriveQueryDirectoryRequest(req) => self.handle_query_directory(req),
-            ServerDriveIoRequest::ServerDriveQueryInformationRequest(req) => self.handle_query_information(req),
+            ServerDriveIoRequest::ServerDriveQueryDirectoryRequest(req) => {
+                self.handle_query_directory(req)
+            }
+            ServerDriveIoRequest::ServerDriveQueryInformationRequest(req) => {
+                self.handle_query_information(req)
+            }
             ServerDriveIoRequest::ServerDriveQueryVolumeInformationRequest(req) => {
                 self.handle_query_volume_information(req)
             }
             ServerDriveIoRequest::DeviceWriteRequest(req) => self.handle_write(req),
-            ServerDriveIoRequest::ServerDriveSetInformationRequest(req) => self.handle_set_information(req),
+            ServerDriveIoRequest::ServerDriveSetInformationRequest(req) => {
+                self.handle_set_information(req)
+            }
             ServerDriveIoRequest::ServerDriveLockControlRequest(req) => {
                 Self::unsupported_io(req.device_io_request)
             }
             ServerDriveIoRequest::DeviceControlRequest(req) => Self::unsupported_io(req.header),
             ServerDriveIoRequest::ServerDriveNotifyChangeDirectoryRequest(
-                ServerDriveNotifyChangeDirectoryRequest { device_io_request, .. },
+                ServerDriveNotifyChangeDirectoryRequest {
+                    device_io_request, ..
+                },
             ) => Self::unsupported_io(device_io_request),
         }
     }
@@ -782,9 +940,7 @@ fn handle_path(handle: &OpenHandle) -> Option<&PathBuf> {
 }
 
 fn resolve_path(root: &Path, rdp_path: &str) -> Result<PathBuf, NtStatus> {
-    let root = root
-        .canonicalize()
-        .unwrap_or_else(|_| root.to_path_buf());
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let trimmed = rdp_path.trim_start_matches('\\');
     let mut local = root.clone();
 
@@ -854,7 +1010,10 @@ fn matches_pattern(name: &str, pattern: &str) -> bool {
         return true;
     }
     if let Some(suffix) = pattern.strip_prefix("*.") {
-        return name.rsplit('.').next().is_some_and(|ext| ext.eq_ignore_ascii_case(suffix));
+        return name
+            .rsplit('.')
+            .next()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(suffix));
     }
     if let Some(prefix) = pattern.strip_suffix('*') {
         return name.starts_with(prefix);
@@ -880,18 +1039,42 @@ fn directory_info_from_entry(
     };
 
     match class {
-        FileInformationClassLevel::FILE_BOTH_DIRECTORY_INFORMATION => Some(FileInformationClass::BothDirectory(
-            FileBothDirectoryInformation::new(creation, accessed, modified, modified, size, attributes, name.to_owned()),
+        FileInformationClassLevel::FILE_BOTH_DIRECTORY_INFORMATION => Some(
+            FileInformationClass::BothDirectory(FileBothDirectoryInformation::new(
+                creation,
+                accessed,
+                modified,
+                modified,
+                size,
+                attributes,
+                name.to_owned(),
+            )),
+        ),
+        FileInformationClassLevel::FILE_FULL_DIRECTORY_INFORMATION => Some(
+            FileInformationClass::FullDirectory(FileFullDirectoryInformation::new(
+                creation,
+                accessed,
+                modified,
+                modified,
+                size,
+                attributes,
+                name.to_owned(),
+            )),
+        ),
+        FileInformationClassLevel::FILE_DIRECTORY_INFORMATION => Some(
+            FileInformationClass::Directory(FileDirectoryInformation::new(
+                creation,
+                accessed,
+                modified,
+                modified,
+                size,
+                attributes,
+                name.to_owned(),
+            )),
+        ),
+        FileInformationClassLevel::FILE_NAMES_INFORMATION => Some(FileInformationClass::Names(
+            FileNamesInformation::new(name.to_owned()),
         )),
-        FileInformationClassLevel::FILE_FULL_DIRECTORY_INFORMATION => Some(FileInformationClass::FullDirectory(
-            FileFullDirectoryInformation::new(creation, accessed, modified, modified, size, attributes, name.to_owned()),
-        )),
-        FileInformationClassLevel::FILE_DIRECTORY_INFORMATION => Some(FileInformationClass::Directory(
-            FileDirectoryInformation::new(creation, accessed, modified, modified, size, attributes, name.to_owned()),
-        )),
-        FileInformationClassLevel::FILE_NAMES_INFORMATION => {
-            Some(FileInformationClass::Names(FileNamesInformation::new(name.to_owned())))
-        }
         _ => None,
     }
 }

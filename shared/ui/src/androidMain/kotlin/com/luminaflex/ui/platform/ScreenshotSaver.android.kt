@@ -4,12 +4,7 @@ import android.graphics.Bitmap
 import com.luminaflex.ui.preview.HostPreviewAndroid
 import java.io.File
 
-actual fun saveScreenshotPng(
-    width: Int,
-    height: Int,
-    rgba: ByteArray,
-    stride: Int,
-): String? {
+actual fun saveScreenshotPng(width: Int, height: Int, rgba: ByteArray, stride: Int): String? {
     if (width <= 0 || height <= 0 || stride < width * 4) return null
     val ctx = runCatching { HostPreviewAndroid.context }.getOrNull() ?: return null
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)

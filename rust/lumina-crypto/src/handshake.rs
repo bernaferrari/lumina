@@ -24,9 +24,7 @@ use serde::{Deserialize, Serialize};
 use lumina_core::error::{LuminaError, Result};
 use ring::rand::SecureRandom;
 
-use crate::keys::{
-    KeyPair, SessionSecret, ROLE_CLIENT, ROLE_SERVER,
-};
+use crate::keys::{KeyPair, SessionSecret, ROLE_CLIENT, ROLE_SERVER};
 
 pub const HANDSHAKE_VERSION: u8 = 1;
 pub const HANDSHAKE_RANDOM_LEN: usize = 32;
@@ -43,7 +41,8 @@ pub enum AuthFailure {
 /// One frame on the handshake stream: 4-byte LE length + JSON body.
 pub fn encode_frame<T: Serialize>(message: &T) -> Result<Vec<u8>> {
     let body = serde_json::to_vec(message).map_err(|e| LuminaError::Crypto(e.to_string()))?;
-    let len = u32::try_from(body.len()).map_err(|_| LuminaError::Crypto("frame too large".into()))?;
+    let len =
+        u32::try_from(body.len()).map_err(|_| LuminaError::Crypto("frame too large".into()))?;
     let mut out = Vec::with_capacity(4 + body.len());
     out.extend_from_slice(&len.to_le_bytes());
     out.extend_from_slice(&body);

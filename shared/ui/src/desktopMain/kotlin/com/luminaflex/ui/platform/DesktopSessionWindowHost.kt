@@ -6,10 +6,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.WindowState
 import com.luminaflex.domain.model.ViewportPreset
 import java.awt.Window
+import java.awt.datatransfer.DataFlavor
 import java.awt.dnd.DropTarget
 import java.awt.dnd.DropTargetAdapter
 import java.awt.dnd.DropTargetDropEvent
-import java.awt.datatransfer.DataFlavor
 import java.io.File
 
 class DesktopSessionWindowHost(

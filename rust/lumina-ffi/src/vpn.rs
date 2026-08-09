@@ -82,9 +82,9 @@ pub fn start_vpn_tunnel(config_json: String) -> Result<(), LuminaFfiError> {
         };
 
         // Accept the host-initiated VPN bi-stream.
-        let (send, recv) = runtime.block_on(connection.accept_bi_stream()).map_err(|_| {
-            LuminaFfiError::ConnectionFailed
-        })?;
+        let (send, recv) = runtime
+            .block_on(connection.accept_bi_stream())
+            .map_err(|_| LuminaFfiError::ConnectionFailed)?;
 
         let shutdown = Arc::new(AtomicBool::new(false));
         VPN.lock().get_or_insert_with(|| shutdown.clone());

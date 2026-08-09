@@ -45,7 +45,8 @@ fun LuminaQrCode(
 ) {
     val qr = remember(content, ec) { encodeQr(content, ec) }
     Canvas(
-        modifier = modifier
+        modifier =
+        modifier
             .size(size)
             .background(light),
     ) {

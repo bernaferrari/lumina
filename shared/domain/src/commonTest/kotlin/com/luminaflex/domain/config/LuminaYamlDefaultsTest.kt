@@ -8,10 +8,11 @@ import kotlin.test.assertNull
 class LuminaYamlDefaultsTest {
     @Test
     fun mergeRelayFromQuotedUrl() {
-        val yaml = """
+        val yaml =
+            """
             connectivity:
               relayUrl: https://relay.test.example
-        """.trimIndent()
+            """.trimIndent()
         val merged = LuminaYamlDefaults.mergeRelayFromYamlText(LuminaConfig(), yaml)
         assertEquals("https://relay.test.example", merged.connectivity.relayUrl)
     }
@@ -25,14 +26,15 @@ class LuminaYamlDefaultsTest {
 
     @Test
     fun mergeStunAndTurnFromConnectivitySection() {
-        val yaml = """
+        val yaml =
+            """
             connectivity:
               stunUrls:
                 - "stun:127.0.0.1:3478"
               turnUrl: "turn:127.0.0.1:3478"
               turnUsername: lumina
               turnCredential: secret
-        """.trimIndent()
+            """.trimIndent()
         val merged = LuminaYamlDefaults.mergeFromYamlText(LuminaConfig(), yaml)
         assertEquals(listOf("stun:127.0.0.1:3478"), merged.connectivity.stunUrls)
         assertEquals("turn:127.0.0.1:3478", merged.connectivity.turnUrl)
@@ -42,9 +44,10 @@ class LuminaYamlDefaultsTest {
 
     @Test
     fun exportRoundTripRelay() {
-        val cfg = LuminaConfig().copy(
-            connectivity = LuminaConfig().connectivity.copy(relayUrl = "https://relay.test"),
-        )
+        val cfg =
+            LuminaConfig().copy(
+                connectivity = LuminaConfig().connectivity.copy(relayUrl = "https://relay.test"),
+            )
         val yaml = LuminaYamlDefaults.exportMinimalYaml(cfg)
         val back = LuminaYamlDefaults.mergeFromYamlText(LuminaConfig(), yaml)
         assertEquals("https://relay.test", back.connectivity.relayUrl)

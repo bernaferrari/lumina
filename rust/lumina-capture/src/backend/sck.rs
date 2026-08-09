@@ -44,8 +44,7 @@ impl SCStreamOutputTrait for SckFrameHandler {
 
         let format = pixel_format_from_cv(pixel_buffer.pixel_format());
         let stride = if format == PixelFormat::Nv12 {
-            u32::try_from(pixel_buffer.bytes_per_row_of_plane(0))
-                .unwrap_or(width)
+            u32::try_from(pixel_buffer.bytes_per_row_of_plane(0)).unwrap_or(width)
         } else {
             u32::try_from(pixel_buffer.bytes_per_row()).unwrap_or(width.saturating_mul(4))
         };
@@ -105,11 +104,9 @@ impl SckBackend {
         let content = SCShareableContent::get()
             .map_err(|error| LuminaError::Capture(format!("SCK shareable content: {error}")))?;
         let displays = content.displays();
-        let display = displays
-            .get(config.display_index)
-            .ok_or_else(|| {
-                LuminaError::Capture(format!("SCK display {} not found", config.display_index))
-            })?;
+        let display = displays.get(config.display_index).ok_or_else(|| {
+            LuminaError::Capture(format!("SCK display {} not found", config.display_index))
+        })?;
 
         let width = display.width();
         let height = display.height();
@@ -123,9 +120,7 @@ impl SckBackend {
         let slot = Arc::new(FrameSlot {
             latest: Mutex::new(None),
         });
-        let handler = SckFrameHandler {
-            slot: slot.clone(),
-        };
+        let handler = SckFrameHandler { slot: slot.clone() };
 
         let mut stream = SCStream::new(&filter, &stream_config);
         stream.add_output_handler(handler, SCStreamOutputType::Screen);
@@ -136,14 +131,12 @@ impl SckBackend {
                 .with_height(height)
                 .with_pixel_format(SckPixelFormat::BGRA)
                 .with_shows_cursor(true);
-            let bgra_handler = SckFrameHandler {
-                slot: slot.clone(),
-            };
+            let bgra_handler = SckFrameHandler { slot: slot.clone() };
             let mut stream = SCStream::new(&filter, &bgra_config);
             stream.add_output_handler(bgra_handler, SCStreamOutputType::Screen);
-            stream.start_capture().map_err(|error| {
-                LuminaError::Capture(format!("SCK start_capture: {error}"))
-            })?;
+            stream
+                .start_capture()
+                .map_err(|error| LuminaError::Capture(format!("SCK start_capture: {error}")))?;
             info!("ScreenCaptureKit capture using BGRA fallback");
             return Ok(Self {
                 slot,

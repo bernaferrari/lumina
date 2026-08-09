@@ -13,6 +13,7 @@ private fun ensureKoin() {
     }
 }
 
+@Suppress("ktlint:standard:function-naming")
 fun MainViewController() = ComposeUIViewController {
     ensureKoin()
     LuminaApp()

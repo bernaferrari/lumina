@@ -16,21 +16,22 @@ import java.util.concurrent.atomic.AtomicReference
  * Dedicated-thread MediaCodec decoder with low-latency format keys.
  * Surface output avoids RGBA readback; buffer output is only for emergency fallback.
  */
-internal class LowLatencyMediaCodecDecoder(
-    private val mimeType: String,
-    private val renderToSurface: Boolean,
-) {
+internal class LowLatencyMediaCodecDecoder(private val mimeType: String, private val renderToSurface: Boolean) {
     private val codecThread = HandlerThread("LuminaMediaCodec").apply { start() }
     private val codecHandler = Handler(codecThread.looper)
 
     @Volatile
     private var codec: MediaCodec? = null
+
     @Volatile
     private var outputSurface: Surface? = null
+
     @Volatile
     private var configuredWidth = 0
+
     @Volatile
     private var configuredHeight = 0
+
     @Volatile
     private var released = false
 
@@ -112,10 +113,7 @@ internal class LowLatencyMediaCodecDecoder(
         return drainOutputLocked(mediaCodec, packet)
     }
 
-    private fun drainOutputLocked(
-        mediaCodec: MediaCodec,
-        packet: EncodedVideoPacket? = null,
-    ): RustVideoFrame? {
+    private fun drainOutputLocked(mediaCodec: MediaCodec, packet: EncodedVideoPacket? = null): RustVideoFrame? {
         val bufferInfo = MediaCodec.BufferInfo()
         var renderedFrame: RustVideoFrame? = null
 
@@ -130,13 +128,14 @@ internal class LowLatencyMediaCodecDecoder(
                     if (renderToSurface && outputSurface != null) {
                         mediaCodec.releaseOutputBuffer(outputIndex, shouldRender)
                         if (shouldRender && packet != null) {
-                            renderedFrame = RustVideoFrame(
-                                width = packet.width,
-                                height = packet.height,
-                                timestampUs = packet.timestampUs,
-                                data = ByteArray(0),
-                                stride = 0,
-                            )
+                            renderedFrame =
+                                RustVideoFrame(
+                                    width = packet.width,
+                                    height = packet.height,
+                                    timestampUs = packet.timestampUs,
+                                    data = ByteArray(0),
+                                    stride = 0,
+                                )
                         }
                     } else {
                         renderedFrame = try {
@@ -197,12 +196,13 @@ internal class LowLatencyMediaCodecDecoder(
         releaseCodecLocked()
 
         val format = AndroidMediaCodecSupport.createLowLatencyDecodeFormat(mimeType, width, height)
-        val created = runCatching {
-            AndroidMediaCodecSupport.openDecoder(mimeType, width, height).apply {
-                configure(format, surface, null, 0)
-                start()
-            }
-        }.getOrNull() ?: return
+        val created =
+            runCatching {
+                AndroidMediaCodecSupport.openDecoder(mimeType, width, height).apply {
+                    configure(format, surface, null, 0)
+                    start()
+                }
+            }.getOrNull() ?: return
 
         codec = created
         configuredWidth = width

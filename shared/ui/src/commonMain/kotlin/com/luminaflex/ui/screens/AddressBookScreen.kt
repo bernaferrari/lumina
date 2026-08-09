@@ -23,9 +23,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lan
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -56,30 +56,27 @@ import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.SavedHost
 import com.luminaflex.ui.components.LuminaExpressiveDialog
+import com.luminaflex.ui.res.*
 import com.luminaflex.ui.viewmodel.HomeSideEffect
 import com.luminaflex.ui.viewmodel.HomeViewModel
 import com.luminaflex.ui.viewmodel.friendlyPlatformLabel
-import org.koin.compose.koinInject
-import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
 
 /** Accent colors offered when creating/editing an address-book entry. */
-private val ADDRESS_BOOK_COLORS = listOf(
-    "#3B82F6", // blue
-    "#10B981", // green
-    "#F59E0B", // amber
-    "#EF4444", // red
-    "#8B5CF6", // violet
-    "#06B6D4", // cyan
-)
+private val ADDRESS_BOOK_COLORS =
+    listOf(
+        "#3B82F6", // blue
+        "#10B981", // green
+        "#F59E0B", // amber
+        "#EF4444", // red
+        "#8B5CF6", // violet
+        "#06B6D4", // cyan
+    )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun AddressBookScreen(
-    onBack: () -> Unit,
-    onHostSelected: (String) -> Unit,
-    viewModel: HomeViewModel = koinInject(),
-) {
+fun AddressBookScreen(onBack: () -> Unit, onHostSelected: (String) -> Unit, viewModel: HomeViewModel = koinInject()) {
     val state by viewModel.container.stateFlow.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -149,7 +146,8 @@ fun AddressBookScreen(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                contentPadding =
+                androidx.compose.foundation.layout.PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
                     top = 8.dp,
@@ -227,12 +225,7 @@ fun AddressBookScreen(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SavedHostRow(
-    host: SavedHost,
-    onConnect: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit,
-) {
+private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     val accent = host.colorHex?.let(::parseHexColor) ?: MaterialTheme.colorScheme.primary
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -245,7 +238,8 @@ private fun SavedHostRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                modifier = Modifier
+                modifier =
+                Modifier
                     .size(40.dp)
                     .clip(CircleShape)
                     .background(accent.copy(alpha = 0.18f))
@@ -365,13 +359,17 @@ private fun AddressBookEntryDialog(
                     val color = parseHexColor(hex) ?: MaterialTheme.colorScheme.primary
                     val selected = selectedColor == hex
                     Box(
-                        modifier = Modifier
+                        modifier =
+                        Modifier
                             .size(32.dp)
                             .clip(CircleShape)
                             .background(color)
                             .then(
-                                if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                else Modifier.clickable { selectedColor = hex },
+                                if (selected) {
+                                    Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                } else {
+                                    Modifier.clickable { selectedColor = hex }
+                                },
                             ),
                     )
                 }

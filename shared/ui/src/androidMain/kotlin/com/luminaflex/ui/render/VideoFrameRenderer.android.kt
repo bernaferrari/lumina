@@ -36,11 +36,12 @@ actual class VideoFrameRenderer {
 
         // Reuse a single IntArray scratch buffer; grow it only when the frame grows.
         // (A smaller frame reuses a larger buffer — setPixels reads exactly pixelCount ints.)
-        val pixels = if (pixelBuffer.size >= pixelCount) {
-            pixelBuffer
-        } else {
-            IntArray(pixelCount).also { pixelBuffer = it }
-        }
+        val pixels =
+            if (pixelBuffer.size >= pixelCount) {
+                pixelBuffer
+            } else {
+                IntArray(pixelCount).also { pixelBuffer = it }
+            }
 
         // Pack RGBA bytes → opaque ARGB ints into the reused scratch buffer.
         val data = frame.data
@@ -56,15 +57,16 @@ actual class VideoFrameRenderer {
         }
 
         // Reuse a single Bitmap across frames; recreate it only on a dimension change.
-        val bitmap = if (this.bitmap != null && cachedWidth == width && cachedHeight == height) {
-            this.bitmap!!
-        } else {
-            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
-                this.bitmap = it
-                cachedWidth = width
-                cachedHeight = height
+        val bitmap =
+            if (this.bitmap != null && cachedWidth == width && cachedHeight == height) {
+                this.bitmap!!
+            } else {
+                Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                    this.bitmap = it
+                    cachedWidth = width
+                    cachedHeight = height
+                }
             }
-        }
         // Native bulk copy of the ARGB ints into the (mutable) bitmap's pixel store.
         bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
         return bitmap.asImageBitmap()

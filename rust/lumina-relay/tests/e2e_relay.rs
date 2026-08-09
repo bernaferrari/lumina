@@ -71,10 +71,8 @@ impl Relay {
         let port = free_port();
         // Isolate the SQLite registry + legacy devices file in a unique temp
         // dir so parallel test runs never share state.
-        let dir = std::env::temp_dir().join(format!(
-            "lumina-relay-e2e-{}-{port}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("lumina-relay-e2e-{}-{port}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("create temp dir");
 
         let mut command = Command::new(&bin);
@@ -121,11 +119,7 @@ impl Relay {
             if let Ok(Some(status)) = self.child.try_wait() {
                 self.fail(&format!("relay exited prematurely ({status})"));
             }
-            match client
-                .get(format!("{}/health", self.base_url))
-                .send()
-                .await
-            {
+            match client.get(format!("{}/health", self.base_url)).send().await {
                 Ok(resp) if resp.status().is_success() => return,
                 _ => tokio::time::sleep(Duration::from_millis(100)).await,
             }
@@ -234,9 +228,10 @@ async fn e2e_relay_device_pipeline() {
     // 4. List devices → our device is present and online.
     let list: Value = client
         .get(format!(
-            "{}/v1/devices?deviceId={}&token={}",
-            relay.base_url, device_id, device_token
+            "{}/v1/devices?deviceId={}",
+            relay.base_url, device_id
         ))
+        .bearer_auth(&device_token)
         .send()
         .await
         .expect("GET /v1/devices")
@@ -252,7 +247,11 @@ async fn e2e_relay_device_pipeline() {
         .iter()
         .find(|d| d["id"].as_str() == Some(&device_id))
         .unwrap_or_else(|| panic!("registered device missing from list: {list}"));
-    assert_eq!(listed["online"], json!(true), "device listed as online: {list}");
+    assert_eq!(
+        listed["online"],
+        json!(true),
+        "device listed as online: {list}"
+    );
 
     // 5. WebRTC signaling → room created. POST an offer, then GET it back to
     //    prove the room actually stored it (not just a 200).
@@ -277,9 +276,10 @@ async fn e2e_relay_device_pipeline() {
 
     let fetched: Value = client
         .get(format!(
-            "{}/v1/webrtc/signal?sessionId={}&token={}&role=offer",
-            relay.base_url, session_id, session_token
+            "{}/v1/webrtc/signal?sessionId={}&role=offer",
+            relay.base_url, session_id
         ))
+        .bearer_auth(&session_token)
         .send()
         .await
         .expect("GET /v1/webrtc/signal")
