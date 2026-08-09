@@ -77,11 +77,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     handshake_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
     rtt_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
     println!(
-        "SUMMARY handshake_p50={:.3} handshake_p95={:.3} rtt_p50={:.3} rtt_p95={:.3}",
+        "SUMMARY handshake_p50={:.3} handshake_p95={:.3} handshake_p99={:.3} rtt_p50={:.3} rtt_p95={:.3} rtt_p99={:.3}",
         percentile(&handshake_ms, 0.50),
         percentile(&handshake_ms, 0.95),
+        percentile(&handshake_ms, 0.99),
         percentile(&rtt_ms, 0.50),
-        percentile(&rtt_ms, 0.95)
+        percentile(&rtt_ms, 0.95),
+        percentile(&rtt_ms, 0.99)
     );
     Ok(())
 }

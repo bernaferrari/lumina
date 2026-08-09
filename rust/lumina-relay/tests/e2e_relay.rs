@@ -83,6 +83,11 @@ impl Relay {
             // is a no-op when the path is absent, so no stale devices leak in.
             .env("RELAY_DEVICES_FILE", dir.join("devices.json"))
             .env("LUMINA_WEB_ROOT", &dir)
+            // Debug scrypt is intentionally slow enough to make a 10-second
+            // HTTP deadline flaky under a full workspace test. The reduced
+            // cost is accepted only by debug builds and is encoded in the
+            // stored hash so verification still exercises the real path.
+            .env("LUMINA_TEST_SCRYPT_LOG_N", "8")
             .env("RUST_LOG", "info")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

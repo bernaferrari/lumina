@@ -5,16 +5,17 @@ use rand::RngExt;
 
 pub fn hash_password(plain: &str) -> String {
     let salt: [u8; 16] = rand::rng().random();
+    let log_n = scrypt_log_n();
     // Params are fixed constants known to be valid for the scrypt crate; panic
     // rather than fall back to storing plaintext if construction ever fails.
     let params =
-        scrypt::Params::new(14, 8, 1, 32).unwrap_or_else(|_| scrypt::Params::recommended());
+        scrypt::Params::new(log_n, 8, 1, 32).unwrap_or_else(|_| scrypt::Params::recommended());
     let mut derived = [0u8; 32];
     scrypt::scrypt(plain.as_bytes(), &salt, &params, &mut derived)
         .expect("scrypt with recommended params must succeed");
     let salt_b64 = base64::engine::general_purpose::STANDARD.encode(salt);
     let digest_b64 = base64::engine::general_purpose::STANDARD.encode(derived);
-    format!("scrypt${salt_b64}${digest_b64}")
+    format!("scrypt${log_n}${salt_b64}${digest_b64}")
 }
 
 pub fn verify_password(plain: &str, stored: &str) -> bool {
@@ -24,17 +25,25 @@ pub fn verify_password(plain: &str, stored: &str) -> bool {
         // Reject legacy plaintext / bare-password storage. Only scrypt$ is valid.
         return false;
     };
-    let mut parts = rest.splitn(2, '$');
-    let (Some(salt_b64), Some(digest_b64)) = (parts.next(), parts.next()) else {
+    let mut parts = rest.splitn(3, '$');
+    let (Some(log_n), Some(salt_b64), Some(digest_b64)) =
+        (parts.next(), parts.next(), parts.next())
+    else {
         return false;
     };
+    let Ok(log_n) = log_n.parse::<u8>() else {
+        return false;
+    };
+    if !(minimum_scrypt_log_n()..=14).contains(&log_n) {
+        return false;
+    }
     let Ok(salt) = base64::engine::general_purpose::STANDARD.decode(salt_b64) else {
         return false;
     };
     let Ok(expected) = base64::engine::general_purpose::STANDARD.decode(digest_b64) else {
         return false;
     };
-    let Ok(params) = scrypt::Params::new(14, 8, 1, 32) else {
+    let Ok(params) = scrypt::Params::new(log_n, 8, 1, 32) else {
         return false;
     };
     let mut actual = vec![0u8; expected.len()];
@@ -42,6 +51,44 @@ pub fn verify_password(plain: &str, stored: &str) -> bool {
         return false;
     }
     constant_time_eq(&actual, &expected)
+}
+
+fn minimum_scrypt_log_n() -> u8 {
+    if cfg!(debug_assertions) {
+        8
+    } else {
+        14
+    }
+}
+
+fn scrypt_log_n() -> u8 {
+    #[cfg(debug_assertions)]
+    if let Ok(value) = std::env::var("LUMINA_TEST_SCRYPT_LOG_N") {
+        if let Ok(value) = value.parse::<u8>() {
+            if (minimum_scrypt_log_n()..=14).contains(&value) {
+                return value;
+            }
+        }
+    }
+    14
+}
+
+/// Hash a password without occupying an async request worker. Scrypt is
+/// intentionally CPU- and memory-expensive; running it directly inside an
+/// Axum handler can stall unrelated health, signaling, and session requests.
+pub async fn hash_password_off_thread(plain: String) -> Option<String> {
+    tokio::task::spawn_blocking(move || hash_password(&plain))
+        .await
+        .ok()
+}
+
+/// Verify a password on Tokio's blocking pool for the same reason as
+/// [`hash_password_off_thread`]. A failed worker is treated as authentication
+/// failure rather than allowing a request through.
+pub async fn verify_password_off_thread(plain: String, stored: String) -> bool {
+    tokio::task::spawn_blocking(move || verify_password(&plain, &stored))
+        .await
+        .unwrap_or(false)
 }
 
 /// Generate a fresh 9-digit device id that does not already exist. Uniqueness

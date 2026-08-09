@@ -14,14 +14,16 @@ import com.luminaflex.engine.protocol.VideoFrame
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class SessionEngineObserverTest {
     @Test
@@ -29,12 +31,12 @@ class SessionEngineObserverTest {
         val scope = CoroutineScope(coroutineContext + SupervisorJob())
         val oldEngine = FakeProtocolEngine(initialFps = 10.0)
         val newEngine = FakeProtocolEngine(initialFps = 20.0)
-        val received = mutableListOf<Double>()
+        val received = Channel<Double>(Channel.UNLIMITED)
         val observer =
             SessionEngineObserver(
                 scope = scope,
                 onFrameCaptured = { _, _ -> },
-                onMetrics = { received += it.fps },
+                onMetrics = { received.send(it.fps) },
                 onFrame = { _, _, _ -> },
                 onDisplays = {},
                 onClipboardPreview = { _, _ -> },
@@ -47,28 +49,20 @@ class SessionEngineObserverTest {
 
         try {
             observer.observe(oldEngine) { ViewportPreset.Full }
-            awaitMetrics(received, 10.0)
+            assertEquals(10.0, awaitMetric(received))
 
             observer.observe(newEngine) { ViewportPreset.Full }
-            awaitMetrics(received, 20.0)
-            val countAfterReplacement = received.size
+            assertEquals(20.0, awaitMetric(received))
 
             oldEngine.metrics.value = StreamMetrics(fps = 99.0)
-            delay(75)
-
-            assertEquals(countAfterReplacement, received.size)
-            assertEquals(20.0, received.last())
+            assertNull(withTimeoutOrNull(250) { received.receive() })
         } finally {
             observer.stopObserving()
             scope.cancel()
         }
     }
 
-    private suspend fun awaitMetrics(received: List<Double>, expected: Double) {
-        withTimeout(1_000) {
-            while (received.lastOrNull() != expected) delay(10)
-        }
-    }
+    private suspend fun awaitMetric(received: Channel<Double>): Double = withTimeout(5_000) { received.receive() }
 
     private class FakeProtocolEngine(initialFps: Double) : ProtocolEngine {
         override val transport: TransportType = TransportType.QUIC

@@ -576,10 +576,17 @@ impl VideoEncoderBackend {
                 {
                     match crate::videotoolbox::VideoToolboxEncoder::new(config.clone()) {
                         Ok(hw) => {
-                            tracing::info!(
-                                "host encoder: VideoToolbox {:?} hardware",
-                                config.codec
-                            );
+                            if hw.hardware_active() {
+                                tracing::info!(
+                                    "host encoder: VideoToolbox {:?} hardware",
+                                    config.codec
+                                );
+                            } else {
+                                tracing::warn!(
+                                    "host encoder: {:?} is using the rav1e software fallback",
+                                    config.codec
+                                );
+                            }
                             Ok(Self::VideoToolbox(Box::new(hw)))
                         }
                         Err(error) => {
@@ -619,6 +626,47 @@ impl VideoEncoderBackend {
                 tracing::info!("host encoder: rav1e AV1 (motion-adaptive)");
                 Ok(Self::Av1Rav1e(Box::new(VideoEncoder::new(config))))
             }
+        }
+    }
+
+    /// Concrete backend that is active after runtime initialization.
+    ///
+    /// This deliberately differs from [`select_backend`], which reports only
+    /// the compile-time preference. In particular, VideoToolbox AV1 may
+    /// transparently retain a rav1e fallback when the OS cannot create a
+    /// hardware session.
+    pub fn runtime_name(&self) -> &'static str {
+        match self {
+            Self::Av1Rav1e(_) => "rav1e",
+            #[cfg(feature = "svt-av1-encode")]
+            Self::Av1Svt(_) => "svt-av1",
+            #[cfg(feature = "vpx")]
+            Self::Vpx(_) => "libvpx",
+            #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+            Self::VideoToolbox(encoder) => {
+                if encoder.hardware_active() {
+                    "videotoolbox"
+                } else {
+                    "rav1e"
+                }
+            }
+            #[cfg(all(feature = "windows-mf", target_os = "windows"))]
+            Self::MfH264(_) => "media-foundation",
+            #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
+            Self::Vaapi(_) => "va-api",
+        }
+    }
+
+    /// Whether frames will be encoded by a platform hardware session.
+    pub fn hardware_accelerated(&self) -> bool {
+        match self {
+            #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+            Self::VideoToolbox(encoder) => encoder.hardware_active(),
+            #[cfg(all(feature = "windows-mf", target_os = "windows"))]
+            Self::MfH264(_) => true,
+            #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
+            Self::Vaapi(_) => true,
+            _ => false,
         }
     }
 
