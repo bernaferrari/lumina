@@ -23,16 +23,14 @@ class SessionTunnelController(
     private val rustBridge: RustEngineBridge,
 ) {
     /** The tunnel-sheet slice of [SessionUiState]. */
-    data class Slice(
-        val tunnelSheetVisible: Boolean,
-        val tunnels: List<String>,
-    )
+    data class Slice(val tunnelSheetVisible: Boolean, val tunnels: List<String>)
 
     private val uiState: StateFlow<SessionUiState> = host.container.stateFlow
 
-    val state: StateFlow<Slice> = uiState
-        .map { it.toSlice() }
-        .stateIn(scope, SharingStarted.Eagerly, uiState.value.toSlice())
+    val state: StateFlow<Slice> =
+        uiState
+            .map { it.toSlice() }
+            .stateIn(scope, SharingStarted.Eagerly, uiState.value.toSlice())
 
     private fun SessionUiState.toSlice() = Slice(
         tunnelSheetVisible = tunnelSheetVisible,

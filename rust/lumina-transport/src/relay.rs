@@ -63,11 +63,16 @@ impl RelayConnector {
 
     /// Open a viewer session via `POST /v1/devices/connect` (password required).
     pub async fn connect(&self) -> Result<RelaySessionResponse> {
-        let password = self.config.password.as_deref().filter(|p| !p.is_empty()).ok_or_else(|| {
-            LuminaError::Transport(
-                "relay connect requires a device password (set RelayConfig.password)".into(),
-            )
-        })?;
+        let password = self
+            .config
+            .password
+            .as_deref()
+            .filter(|p| !p.is_empty())
+            .ok_or_else(|| {
+                LuminaError::Transport(
+                    "relay connect requires a device password (set RelayConfig.password)".into(),
+                )
+            })?;
         tracing::info!(
             "connecting via relay {} for host {}",
             self.config.url,

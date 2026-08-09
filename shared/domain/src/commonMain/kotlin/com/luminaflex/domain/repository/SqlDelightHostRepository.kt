@@ -15,17 +15,19 @@ import kotlinx.serialization.json.Json
 import org.koin.core.annotation.Singleton
 
 @Singleton(binds = [HostRepository::class])
-class SqlDelightHostRepository(
-    private val database: LuminaDatabase,
-) : HostRepository {
+class SqlDelightHostRepository(private val database: LuminaDatabase) : HostRepository {
     private val discovered = MutableStateFlow<List<RemoteHost>>(emptyList())
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
 
     override fun observeHosts(): Flow<List<RemoteHost>> = combine(
-        database.hostsQueries.selectAll().asFlow().mapToList(luminaDbDispatcher),
+        database.hostsQueries
+            .selectAll()
+            .asFlow()
+            .mapToList(luminaDbDispatcher),
         discovered,
     ) { rows, live ->
         val saved = rows.mapNotNull { row -> runCatching { rowToHost(row) }.getOrNull() }
@@ -33,7 +35,10 @@ class SqlDelightHostRepository(
     }
 
     override suspend fun getHost(id: String): RemoteHost? = withContext(luminaDbDispatcher) {
-        database.hostsQueries.selectById(id).executeAsOneOrNull()?.let(::rowToHost)
+        database.hostsQueries
+            .selectById(id)
+            .executeAsOneOrNull()
+            ?.let(::rowToHost)
     }
 
     override suspend fun upsertHost(host: RemoteHost) {
@@ -43,7 +48,10 @@ class SqlDelightHostRepository(
                 display_name = host.displayName,
                 platform = host.platform.name,
                 online = if (host.online) 1L else 0L,
-                last_seen = host.lastSeen ?: kotlin.time.Clock.System.now().toString(),
+                last_seen =
+                host.lastSeen ?: kotlin.time.Clock.System
+                    .now()
+                    .toString(),
                 capabilities_json = json.encodeToString(host.capabilities),
             )
         }
@@ -62,24 +70,26 @@ class SqlDelightHostRepository(
     }
 
     private fun rowToHost(row: com.luminaflex.domain.db.Remote_host): RemoteHost {
-        val platform = runCatching { Platform.valueOf(row.platform) }.getOrElse {
-            println(
-                "WARN [SqlDelightHostRepository] Unknown platform '${row.platform}' for host " +
-                    "'${row.id}'; defaulting to MACOS.",
-            )
-            Platform.MACOS
-        }
+        val platform =
+            runCatching { Platform.valueOf(row.platform) }.getOrElse {
+                println(
+                    "WARN [SqlDelightHostRepository] Unknown platform '${row.platform}' for host " +
+                        "'${row.id}'; defaulting to MACOS.",
+                )
+                Platform.MACOS
+            }
         // Unreadable capabilities are a data-integrity / tampering signal: surface them as an
         // error instead of silently resetting to Capability() defaults (which could mask an
         // e2ee=false downgrade). observeHosts tolerates this per-row; getHost propagates it.
-        val capabilities = runCatching { json.decodeFromString<Capability>(row.capabilities_json) }
-            .getOrElse { error ->
-                println(
-                    "ERROR [SqlDelightHostRepository] Unreadable capabilities_json for host " +
-                        "'${row.id}'; treating as a connection error. ${error::class.simpleName}: ${error.message}",
-                )
-                throw HostCapabilitiesUnreadableException(row.id, error)
-            }
+        val capabilities =
+            runCatching { json.decodeFromString<Capability>(row.capabilities_json) }
+                .getOrElse { error ->
+                    println(
+                        "ERROR [SqlDelightHostRepository] Unreadable capabilities_json for host " +
+                            "'${row.id}'; treating as a connection error. ${error::class.simpleName}: ${error.message}",
+                    )
+                    throw HostCapabilitiesUnreadableException(row.id, error)
+                }
         return RemoteHost(
             id = row.id,
             displayName = row.display_name,
@@ -97,14 +107,15 @@ class SqlDelightHostRepository(
         }
         for (host in live) {
             val existing = byId[host.id]
-            byId[host.id] = if (existing == null) {
-                host
-            } else {
-                host.copy(
-                    displayName = existing.displayName.ifBlank { host.displayName },
-                    lastSeen = host.lastSeen ?: existing.lastSeen,
-                )
-            }
+            byId[host.id] =
+                if (existing == null) {
+                    host
+                } else {
+                    host.copy(
+                        displayName = existing.displayName.ifBlank { host.displayName },
+                        lastSeen = host.lastSeen ?: existing.lastSeen,
+                    )
+                }
         }
         return byId.values.sortedBy { it.displayName.lowercase() }
     }

@@ -1,9 +1,9 @@
 package com.luminaflex.connectivity
 
 import com.luminaflex.connectivity.discovery.MdnsDiscovery
+import com.luminaflex.connectivity.platform.platformSupportsMdnsDiscovery
 import com.luminaflex.connectivity.registry.HostRegistry
 import com.luminaflex.connectivity.registry.RegisteredHost
-import com.luminaflex.connectivity.platform.platformSupportsMdnsDiscovery
 import com.luminaflex.connectivity.relay.RelayClient
 import com.luminaflex.connectivity.relay.RelayDeviceRegistry
 import com.luminaflex.connectivity.tailscale.TailscaleProbe
@@ -13,9 +13,9 @@ import com.luminaflex.domain.model.ConnectivityPath
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.model.TransportType
-import com.luminaflex.engine.platform.PlatformRust
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.repository.HostRepository
+import com.luminaflex.engine.platform.PlatformRust
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,68 +31,74 @@ class DefaultConnectivityManager(
     private val tailscaleProbe: TailscaleProbe,
     private val hostRepository: HostRepository,
 ) : ConnectivityManager {
+    private val connectionState = MutableStateFlow(ConnectionState())
 
-    private val _state = MutableStateFlow(ConnectionState())
-    override fun observeConnectionState(): Flow<ConnectionState> = _state.asStateFlow()
+    override fun observeConnectionState(): Flow<ConnectionState> = connectionState.asStateFlow()
 
     override suspend fun discoverHosts(): List<RemoteHost> {
         val config = configRepository.getConfig()
         val connectivity = config.connectivity
-        _state.value = _state.value.copy(mode = ConnectionMode.MDNS_DISCOVERY)
+        connectionState.value = connectionState.value.copy(mode = ConnectionMode.MDNS_DISCOVERY)
 
         val discovered = mutableListOf<RegisteredHost>()
 
         if (connectivity.mdnsDiscovery && platformSupportsMdnsDiscovery) {
             mdns.discover().forEach { host ->
-                discovered += RegisteredHost(
-                    id = host.id,
-                    displayName = host.name,
-                    address = host.address,
-                    port = host.port,
-                    platform = host.platform,
-                    path = ConnectivityPath.MDNS,
-                )
+                discovered +=
+                    RegisteredHost(
+                        id = host.id,
+                        displayName = host.name,
+                        address = host.address,
+                        port = host.port,
+                        platform = host.platform,
+                        path = ConnectivityPath.MDNS,
+                    )
             }
             runCatching {
                 PlatformRust.vncDiscoverHosts(timeoutMs = 2_500)
             }.getOrDefault(emptyList()).forEach { host ->
-                discovered += RegisteredHost(
-                    id = host.id,
-                    displayName = host.name,
-                    address = host.address,
-                    port = host.port,
-                    platform = runCatching { Platform.valueOf(host.platform.uppercase()) }
-                        .getOrDefault(Platform.MACOS),
-                    path = ConnectivityPath.MDNS,
-                    transport = TransportType.VNC,
-                )
+                discovered +=
+                    RegisteredHost(
+                        id = host.id,
+                        displayName = host.name,
+                        address = host.address,
+                        port = host.port,
+                        platform =
+                        runCatching { Platform.valueOf(host.platform.uppercase()) }
+                            .getOrDefault(Platform.MACOS),
+                        path = ConnectivityPath.MDNS,
+                        transport = TransportType.VNC,
+                    )
             }
         }
 
         if (connectivity.tailscaleEnabled) {
             val tailscale = tailscaleProbe.status()
             tailscale.peers.filter { it.online }.forEach { peer ->
-                discovered += RegisteredHost(
-                    id = peer.hostName.ifBlank { peer.id },
-                    displayName = peer.hostName.ifBlank { peer.dnsName ?: peer.id },
-                    address = peer.tailscaleIp,
-                    port = connectivity.defaultQuicPort,
-                    platform = Platform.LINUX,
-                    path = ConnectivityPath.TAILSCALE,
-                )
+                discovered +=
+                    RegisteredHost(
+                        id = peer.hostName.ifBlank { peer.id },
+                        displayName = peer.hostName.ifBlank { peer.dnsName ?: peer.id },
+                        address = peer.tailscaleIp,
+                        port = connectivity.defaultQuicPort,
+                        platform = Platform.LINUX,
+                        path = ConnectivityPath.TAILSCALE,
+                    )
             }
         }
 
-        connectivity.preconnectHosts.mapNotNull { parsePreconnectEntry(it, connectivity.defaultQuicPort) }
+        connectivity.preconnectHosts
+            .mapNotNull { parsePreconnectEntry(it, connectivity.defaultQuicPort) }
             .forEach { entry ->
-                discovered += RegisteredHost(
-                    id = entry.id,
-                    displayName = entry.displayName,
-                    address = entry.host,
-                    port = entry.port,
-                    platform = Platform.LINUX,
-                    path = ConnectivityPath.PRECONNECT,
-                )
+                discovered +=
+                    RegisteredHost(
+                        id = entry.id,
+                        displayName = entry.displayName,
+                        address = entry.host,
+                        port = entry.port,
+                        platform = Platform.LINUX,
+                        path = ConnectivityPath.PRECONNECT,
+                    )
             }
 
         connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { relayUrl ->
@@ -100,21 +106,24 @@ class DefaultConnectivityManager(
                 .getOrDefault(emptyList())
                 .filter { it.online }
                 .forEach { device ->
-                    discovered += RegisteredHost(
-                        id = device.id,
-                        displayName = device.name.ifBlank { device.id },
-                        address = relayUrl,
-                        port = connectivity.defaultQuicPort,
-                        platform = runCatching { Platform.valueOf(device.platform.uppercase()) }
-                            .getOrDefault(Platform.LINUX),
-                        path = ConnectivityPath.RELAY,
-                    )
+                    discovered +=
+                        RegisteredHost(
+                            id = device.id,
+                            displayName = device.name.ifBlank { device.id },
+                            address = relayUrl,
+                            port = connectivity.defaultQuicPort,
+                            platform =
+                            runCatching { Platform.valueOf(device.platform.uppercase()) }
+                                .getOrDefault(Platform.LINUX),
+                            path = ConnectivityPath.RELAY,
+                        )
                     if (device.pinned) {
                         hostRepository.upsertHost(
                             RemoteHost(
                                 id = device.id,
                                 displayName = device.name.ifBlank { device.id },
-                                platform = runCatching { Platform.valueOf(device.platform.uppercase()) }
+                                platform =
+                                runCatching { Platform.valueOf(device.platform.uppercase()) }
                                     .getOrDefault(Platform.LINUX),
                                 online = true,
                                 path = ConnectivityPath.RELAY,
@@ -134,27 +143,31 @@ class DefaultConnectivityManager(
 
         val hosts = hostRegistry.toRemoteHosts()
         hostRepository.publishDiscovered(hosts)
-        _state.value = _state.value.copy(
-            mode = if (hosts.isEmpty()) ConnectionMode.IDLE else ConnectionMode.MDNS_DISCOVERY,
-            endpoint = hosts.firstOrNull()?.address,
-        )
+        connectionState.value =
+            connectionState.value.copy(
+                mode = if (hosts.isEmpty()) ConnectionMode.IDLE else ConnectionMode.MDNS_DISCOVERY,
+                endpoint = hosts.firstOrNull()?.address,
+            )
         return hosts
     }
+
     /**
      * Resolves the target endpoint for a P2P session. QUIC is opened by [com.luminaflex.engine.protocol.ProtocolEngine]
      * via Rust — not here.
      */
     override suspend fun connectP2P(hostId: String): P2PSession {
-        _state.value = _state.value.copy(mode = ConnectionMode.DIRECT_P2P)
+        connectionState.value = connectionState.value.copy(mode = ConnectionMode.DIRECT_P2P)
         val config = configRepository.getConfig()
         val registered = hostRegistry.get(hostId) ?: hostRegistry.findByName(hostId)
-        val remoteEndpoint = registered?.let { formatHostPort(it.address, it.port) }
-            ?: "$hostId:${config.connectivity.defaultQuicPort}"
+        val remoteEndpoint =
+            registered?.let { formatHostPort(it.address, it.port) }
+                ?: "$hostId:${config.connectivity.defaultQuicPort}"
 
-        _state.value = _state.value.copy(
-            mode = registered?.path?.toConnectionMode() ?: ConnectionMode.DIRECT_P2P,
-            endpoint = remoteEndpoint,
-        )
+        connectionState.value =
+            connectionState.value.copy(
+                mode = registered?.path?.toConnectionMode() ?: ConnectionMode.DIRECT_P2P,
+                endpoint = remoteEndpoint,
+            )
         return P2PSession(
             sessionId = "p2p_$hostId",
             localEndpoint = "local",
@@ -163,26 +176,27 @@ class DefaultConnectivityManager(
     }
 
     override suspend fun connectViaRelay(hostId: String, relayUrl: String): RelaySession {
-        _state.value = _state.value.copy(mode = ConnectionMode.RELAY)
+        connectionState.value = connectionState.value.copy(mode = ConnectionMode.RELAY)
         val session = relay.connect(hostId, relayUrl)
-        _state.value = _state.value.copy(endpoint = relayUrl)
+        connectionState.value = connectionState.value.copy(endpoint = relayUrl)
         return session
     }
 
     override suspend fun enableTailscale(): Result<Unit> = runCatching {
         val tailscale = tailscaleProbe.status()
         check(tailscale.available) { "Tailscale is not running on this device" }
-        _state.value = _state.value.copy(
-            mode = ConnectionMode.TAILSCALE,
-            endpoint = tailscale.localIp,
-        )
+        connectionState.value =
+            connectionState.value.copy(
+                mode = ConnectionMode.TAILSCALE,
+                endpoint = tailscale.localIp,
+            )
         configRepository.updateConfig { config ->
             config.copy(connectivity = config.connectivity.copy(tailscaleEnabled = true))
         }
     }
 
     override suspend fun enableWireGuard(config: String): Result<Unit> = runCatching {
-        _state.value = _state.value.copy(mode = ConnectionMode.WIREGUARD)
+        connectionState.value = connectionState.value.copy(mode = ConnectionMode.WIREGUARD)
         configRepository.updateConfig { current ->
             current.copy(connectivity = current.connectivity.copy(wireguardEnabled = true))
         }

@@ -25,6 +25,8 @@ internal fun bindSecretCipherBackend(
         seal(DeviceKey.get(), plaintext)
     }
     SecretCipherBackend.open = { ciphertext ->
-        runCatching { open(DeviceKey.get(), ciphertext) }.getOrNull()
+        DeviceKey
+            .decryptionKeys()
+            .firstNotNullOfOrNull { key -> runCatching { open(key, ciphertext) }.getOrNull() }
     }
 }

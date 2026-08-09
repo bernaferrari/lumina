@@ -210,9 +210,9 @@ impl Str0mConnection {
         let mut changes = rtc.sdp_api();
         let _ = changes.add_channel(VIDEO_LABEL.to_string());
         let _ = changes.add_channel(CONTROL_LABEL.to_string());
-        let (offer, pending) = changes
-            .apply()
-            .ok_or_else(|| LuminaError::Transport("str0m data-channel offer negotiation failed".into()))?;
+        let (offer, pending) = changes.apply().ok_or_else(|| {
+            LuminaError::Transport("str0m data-channel offer negotiation failed".into())
+        })?;
 
         post_signal(
             &client,
@@ -357,7 +357,9 @@ impl Str0mConnection {
         tokio::time::timeout(CONNECT_TIMEOUT, connected_rx)
             .await
             .map_err(|_| LuminaError::Transport("str0m webrtc ICE connection timed out".into()))?
-            .map_err(|_| LuminaError::Transport("str0m webrtc driver exited before connecting".into()))?;
+            .map_err(|_| {
+                LuminaError::Transport("str0m webrtc driver exited before connecting".into())
+            })?;
 
         Ok(Self {
             video_rx: Mutex::new(video_rx),
@@ -478,7 +480,11 @@ fn build_rtc() -> Result<Rtc> {
 
 /// Binds an ephemeral UDP socket and derives a host ICE candidate for it.
 async fn bind_udp(config: &Str0mConfig) -> Result<(UdpSocket, SocketAddr, Candidate)> {
-    bind_udp_with(config, SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)).await
+    bind_udp_with(
+        config,
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+    )
+    .await
 }
 
 async fn bind_udp_with(
@@ -492,8 +498,9 @@ async fn bind_udp_with(
         .local_addr()
         .map_err(|e| LuminaError::Transport(e.to_string()))?
         .port();
-    let ip = detect_egress_ip(config)
-        .ok_or_else(|| LuminaError::Transport("no local network interface for ICE host candidate".into()))?;
+    let ip = detect_egress_ip(config).ok_or_else(|| {
+        LuminaError::Transport("no local network interface for ICE host candidate".into())
+    })?;
     let cand_addr = SocketAddr::new(ip, port);
     let candidate = Candidate::host(cand_addr, "udp")
         .map_err(|e| LuminaError::Transport(format!("str0m ice host candidate: {e}")))?;
@@ -515,9 +522,7 @@ fn detect_egress_ip(config: &Str0mConfig) -> Option<IpAddr> {
 /// DNS to keep setup synchronous), falling back to a public anycast address.
 fn egress_probe_target(config: &Str0mConfig) -> SocketAddr {
     if let Some(url) = config.stun_url.as_deref() {
-        let stripped = url
-            .trim_start_matches("stuns:")
-            .trim_start_matches("stun:");
+        let stripped = url.trim_start_matches("stuns:").trim_start_matches("stun:");
         if let Some((host, port)) = stripped.rsplit_once(':') {
             if let (Ok(ip), Ok(port)) = (host.parse::<IpAddr>(), port.parse::<u16>()) {
                 return SocketAddr::new(ip, port);
@@ -527,7 +532,11 @@ fn egress_probe_target(config: &Str0mConfig) -> SocketAddr {
     SocketAddr::new(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)), 80)
 }
 
-async fn post_ice_candidate(client: &Client, config: &Str0mConfig, candidate: &Candidate) -> Result<()> {
+async fn post_ice_candidate(
+    client: &Client,
+    config: &Str0mConfig,
+    candidate: &Candidate,
+) -> Result<()> {
     post_signal(
         client,
         config,
@@ -547,7 +556,11 @@ async fn post_ice_candidate(client: &Client, config: &Str0mConfig, candidate: &C
 /// Polls the relay for the peer's trickle-ICE candidates and feeds each one to
 /// the driver. Runs for a bounded window that comfortably covers connection
 /// establishment.
-async fn collect_remote_ice(client: Client, config: Str0mConfig, remote_tx: mpsc::Sender<Candidate>) {
+async fn collect_remote_ice(
+    client: Client,
+    config: Str0mConfig,
+    remote_tx: mpsc::Sender<Candidate>,
+) {
     for _ in 0..ICE_POLL_ITERATIONS {
         if let Ok(Some(body)) = poll_signal(&client, &config, "ice").await {
             if let Some(candidates) = body.get("candidates").and_then(|v| v.as_array()) {
@@ -615,7 +628,11 @@ fn require_https_signaling(config: &Str0mConfig) -> Result<()> {
     Ok(())
 }
 
-async fn post_signal(client: &Client, config: &Str0mConfig, envelope: SignalEnvelope) -> Result<()> {
+async fn post_signal(
+    client: &Client,
+    config: &Str0mConfig,
+    envelope: SignalEnvelope,
+) -> Result<()> {
     let endpoint = format!(
         "{}/v1/webrtc/signal",
         config.signaling_url.trim_end_matches('/')

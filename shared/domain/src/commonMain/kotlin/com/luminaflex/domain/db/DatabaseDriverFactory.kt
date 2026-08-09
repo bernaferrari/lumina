@@ -6,5 +6,4 @@ expect class DatabaseDriverFactory() {
     fun createDriver(): SqlDriver
 }
 
-fun createLuminaDatabase(factory: DatabaseDriverFactory): LuminaDatabase =
-    LuminaDatabase(factory.createDriver())
+fun createLuminaDatabase(factory: DatabaseDriverFactory): LuminaDatabase = LuminaDatabase(factory.createDriver())

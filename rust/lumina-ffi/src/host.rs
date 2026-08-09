@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::thread;
 
 use lumina_core::control::{
-    AudioFramePayload, ControlMessage, DisplayInfo, MSG_AUDIO_FRAME, MSG_COLLAB_CURSOR,
-    MSG_COLLAB_PARTICIPANT, MSG_CLIPBOARD, MSG_CURTAIN, MSG_DISPLAY_LIST, MSG_FILE_ACK,
+    AudioFramePayload, ControlMessage, DisplayInfo, MSG_AUDIO_FRAME, MSG_CLIPBOARD,
+    MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT, MSG_CURTAIN, MSG_DISPLAY_LIST, MSG_FILE_ACK,
     MSG_FILE_CHUNK, MSG_FILE_START, MSG_INPUT, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY,
     MSG_STREAM_CONFIG, MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
 };
@@ -15,13 +15,13 @@ use lumina_core::file_transfer::{
     finish_transfer, register_incoming_transfer, write_incoming_chunk,
 };
 use lumina_core::protocol::VideoPacket;
-use lumina_crypto::{Encryptor, LABEL_VIDEO_S2C, encrypt_video_payload, password_video_key};
+use lumina_crypto::{encrypt_video_payload, Encryptor, LABEL_VIDEO_S2C};
 use lumina_transport::quic::{ControlStream, QuicConfig, QuicServer, VideoStream};
 use lumina_transport::tls;
 use parking_lot::Mutex;
 
-use crate::{LuminaEncodedPacket, LuminaFfiError};
 use crate::server_handshake;
+use crate::{LuminaEncodedPacket, LuminaFfiError};
 
 #[uniffi::export(callback_interface)]
 pub trait HostInputCallback: Send + Sync {
@@ -134,9 +134,7 @@ pub(crate) fn host_forward_input(json: String) {
 }
 
 pub(crate) fn host_apply_curtain(enabled: bool) {
-    HOST.lock()
-        .curtain_enabled
-        .store(enabled, Ordering::SeqCst);
+    HOST.lock().curtain_enabled.store(enabled, Ordering::SeqCst);
     tracing::info!(
         "host privacy curtain {}",
         if enabled { "enabled" } else { "disabled" }
@@ -153,7 +151,10 @@ pub(crate) fn host_apply_switch_sides() -> bool {
         host.switched_sides.store(next, Ordering::SeqCst);
         next
     };
-    tracing::info!("host switch-sides: input reversed ({})", if enabled { "active" } else { "inactive" });
+    tracing::info!(
+        "host switch-sides: input reversed ({})",
+        if enabled { "active" } else { "inactive" }
+    );
     enabled
 }
 
@@ -170,7 +171,8 @@ pub(crate) fn host_apply_stream_config(
     max_fps: u32,
     color_space: &str,
 ) {
-    HOST.lock().apply_stream_config(max_width, max_height, bitrate_kbps, max_fps);
+    HOST.lock()
+        .apply_stream_config(max_width, max_height, bitrate_kbps, max_fps);
     tracing::info!(
         "host stream config {max_width}x{max_height} {bitrate_kbps}kbps {max_fps}fps {color_space}"
     );
@@ -397,17 +399,14 @@ pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(),
                 // Authenticated E2EE handshake: refuse control (and continue)
                 // if the viewer cannot prove it knows the host credential.
                 let expected_credential = HOST.lock().host_credential.clone().unwrap_or_default();
-                let video_key = match server_handshake(&mut control_stream, &expected_credential).await {
-                    Ok(Some(secret)) => secret.key(LABEL_VIDEO_S2C),
-                    Ok(None) => {
-                        tracing::info!("browser/gateway viewer: password-derived video E2EE");
-                        password_video_key(&expected_credential)
-                    }
-                    Err(error) => {
-                        tracing::warn!("viewer E2EE handshake failed; dropping: {error}");
-                        continue;
-                    }
-                };
+                let video_key =
+                    match server_handshake(&mut control_stream, &expected_credential).await {
+                        Ok(secret) => secret.key(LABEL_VIDEO_S2C),
+                        Err(error) => {
+                            tracing::warn!("viewer E2EE handshake failed; dropping: {error}");
+                            continue;
+                        }
+                    };
 
                 let displays = vec![DisplayInfo {
                     index: 0,
@@ -424,11 +423,11 @@ pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(),
                     }
                 });
 
-                // Accept TCP tunnel bi-streams opened by the viewer and dial
-                // their targets on the host machine. Runs until the QUIC
-                // connection closes.
-                let tunnel_conn = connection.clone();
-                tokio::spawn(lumina_transport::quic::run_tunnel_acceptor(tunnel_conn));
+                // Mobile hosting intentionally does not expose arbitrary TCP
+                // tunnels. Unlike the desktop agent, this FFI surface has no
+                // explicit host-side `allow_tunnels` policy or approval UI, so
+                // accepting tunnel streams here would silently turn a phone
+                // into a network proxy for every authenticated viewer.
 
                 let (packet_tx, packet_rx) = sync_channel(PACKET_QUEUE_DEPTH);
                 spawn_packet_sender(runtime_loop.clone(), video_stream, packet_rx);

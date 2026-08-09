@@ -8,32 +8,31 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Mouse
-import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardCommandKey
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Mouse
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material.icons.rounded.Theaters
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.Chat
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material3.DropdownMenu
@@ -63,11 +62,7 @@ import com.luminaflex.domain.model.RemotePointerMode
 /** Morphing Material 3 Expressive loading indicator — use instead of [CircularProgressIndicator]. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun LuminaLoadingIndicator(
-    modifier: Modifier = Modifier,
-    size: Dp = 28.dp,
-    color: Color = MaterialTheme.colorScheme.primary,
-) {
+fun LuminaLoadingIndicator(modifier: Modifier = Modifier, size: Dp = 28.dp, color: Color = MaterialTheme.colorScheme.primary) {
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center,
@@ -80,12 +75,7 @@ fun LuminaLoadingIndicator(
     }
 }
 
-private data class SessionOverflowAction(
-    val label: String,
-    val icon: ImageVector,
-    val selected: Boolean = false,
-    val onClick: () -> Unit,
-)
+private data class SessionOverflowAction(val label: String, val icon: ImageVector, val selected: Boolean = false, val onClick: () -> Unit)
 
 /** Material 3 Expressive horizontal floating toolbar for remote session controls. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -140,149 +130,151 @@ fun LuminaSessionFloatingToolbar(
 ) {
     var overflowOpen by remember { mutableStateOf(false) }
 
-    val overflowActions = buildList {
-        add(
-            SessionOverflowAction(
-                label = pointerMode.label,
-                icon = when (pointerMode) {
-                    RemotePointerMode.TRACKPAD -> Icons.Rounded.Swipe
-                    RemotePointerMode.ABSOLUTE -> Icons.Rounded.TouchApp
-                },
-                selected = pointerMode == RemotePointerMode.TRACKPAD,
-                onClick = onTogglePointerMode,
-            ),
-        )
-        add(
-            SessionOverflowAction(
-                label = "Other screen",
-                icon = Icons.Rounded.DesktopWindows,
-                onClick = onCycleDisplay,
-            ),
-        )
-        add(
-            SessionOverflowAction(
-                label = "Phone size",
-                icon = Icons.Rounded.Smartphone,
-                selected = viewportBarVisible,
-                onClick = onToggleViewport,
-            ),
-        )
-        add(
-            SessionOverflowAction(
-                label = "Swap size",
-                icon = Icons.Rounded.SwapHoriz,
-                onClick = onCycleViewport,
-            ),
-        )
-        add(
-            SessionOverflowAction(
-                label = "Remote files",
-                icon = Icons.Rounded.Folder,
-                onClick = onRemoteFinder,
-            ),
-        )
-        add(
-            SessionOverflowAction(
-                label = clipboardLabel,
-                icon = Icons.Rounded.ContentPaste,
-                onClick = onClipboard,
-            ),
-        )
-        if (onToggleKeyboard != null) {
+    val overflowActions =
+        buildList {
             add(
                 SessionOverflowAction(
-                    label = "Keyboard",
-                    icon = Icons.Rounded.Keyboard,
-                    selected = keyboardVisible,
-                    onClick = onToggleKeyboard,
+                    label = pointerMode.label,
+                    icon =
+                    when (pointerMode) {
+                        RemotePointerMode.TRACKPAD -> Icons.Rounded.Swipe
+                        RemotePointerMode.ABSOLUTE -> Icons.Rounded.TouchApp
+                    },
+                    selected = pointerMode == RemotePointerMode.TRACKPAD,
+                    onClick = onTogglePointerMode,
                 ),
             )
-        }
-        if (touchBarSupported && onToggleTouchBar != null) {
             add(
                 SessionOverflowAction(
-                    label = "Touch Bar",
-                    icon = Icons.Rounded.KeyboardCommandKey,
-                    selected = touchBarVisible,
-                    onClick = onToggleTouchBar,
+                    label = "Other screen",
+                    icon = Icons.Rounded.DesktopWindows,
+                    onClick = onCycleDisplay,
                 ),
             )
-        }
-        if (collaborationSupported) {
             add(
                 SessionOverflowAction(
-                    label = "Share control",
-                    icon = Icons.Rounded.Groups,
-                    selected = collaborationEnabled,
-                    onClick = onToggleCollab,
+                    label = "Phone size",
+                    icon = Icons.Rounded.Smartphone,
+                    selected = viewportBarVisible,
+                    onClick = onToggleViewport,
                 ),
             )
-        }
-        if (audioSupported) {
             add(
                 SessionOverflowAction(
-                    label = if (audioEnabled) "Mute sound" else "Play sound",
-                    icon = if (audioEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                    selected = audioEnabled,
-                    onClick = onToggleAudio,
+                    label = "Swap size",
+                    icon = Icons.Rounded.SwapHoriz,
+                    onClick = onCycleViewport,
                 ),
             )
-        }
-        if (recordingSupported && onToggleRecording != null) {
             add(
                 SessionOverflowAction(
-                    label = if (recordingEnabled) "Stop recording" else "Record session",
-                    icon = Icons.Rounded.FiberManualRecord,
-                    selected = recordingEnabled,
-                    onClick = onToggleRecording,
+                    label = "Remote files",
+                    icon = Icons.Rounded.Folder,
+                    onClick = onRemoteFinder,
                 ),
             )
-        }
-        add(SessionOverflowAction("Switch sides", Icons.Rounded.SwapHoriz, onClick = onSwitchSides))
-        add(SessionOverflowAction("Tunnels", Icons.Rounded.VpnKey, onClick = onTunnels))
-        if (onTransferSession != null) {
             add(
                 SessionOverflowAction(
-                    label = "Transfer session",
-                    icon = Icons.AutoMirrored.Rounded.Send,
-                    onClick = onTransferSession,
+                    label = clipboardLabel,
+                    icon = Icons.Rounded.ContentPaste,
+                    onClick = onClipboard,
                 ),
             )
-        }
-        add(
-            SessionOverflowAction(
-                label = if (vpnActive) "VPN tunnel on" else "VPN tunnel",
-                icon = Icons.Rounded.VpnLock,
-                selected = vpnActive,
-                onClick = onToggleVpn,
-            ),
-        )
-        add(
-            SessionOverflowAction(
-                label = if (reverseScroll) "Natural scroll on" else "Natural scroll",
-                icon = Icons.Rounded.SwapVert,
-                selected = reverseScroll,
-                onClick = onToggleReverseScroll,
-            ),
-        )
-        add(
-            SessionOverflowAction(
-                label = if (annotationMode) "Stop drawing" else "Whiteboard",
-                icon = Icons.Rounded.Edit,
-                selected = annotationMode,
-                onClick = onToggleAnnotation,
-            ),
-        )
-        if (powerActionsSupported) {
+            if (onToggleKeyboard != null) {
+                add(
+                    SessionOverflowAction(
+                        label = "Keyboard",
+                        icon = Icons.Rounded.Keyboard,
+                        selected = keyboardVisible,
+                        onClick = onToggleKeyboard,
+                    ),
+                )
+            }
+            if (touchBarSupported && onToggleTouchBar != null) {
+                add(
+                    SessionOverflowAction(
+                        label = "Touch Bar",
+                        icon = Icons.Rounded.KeyboardCommandKey,
+                        selected = touchBarVisible,
+                        onClick = onToggleTouchBar,
+                    ),
+                )
+            }
+            if (collaborationSupported) {
+                add(
+                    SessionOverflowAction(
+                        label = "Share control",
+                        icon = Icons.Rounded.Groups,
+                        selected = collaborationEnabled,
+                        onClick = onToggleCollab,
+                    ),
+                )
+            }
+            if (audioSupported) {
+                add(
+                    SessionOverflowAction(
+                        label = if (audioEnabled) "Mute sound" else "Play sound",
+                        icon = if (audioEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                        selected = audioEnabled,
+                        onClick = onToggleAudio,
+                    ),
+                )
+            }
+            if (recordingSupported && onToggleRecording != null) {
+                add(
+                    SessionOverflowAction(
+                        label = if (recordingEnabled) "Stop recording" else "Record session",
+                        icon = Icons.Rounded.FiberManualRecord,
+                        selected = recordingEnabled,
+                        onClick = onToggleRecording,
+                    ),
+                )
+            }
+            add(SessionOverflowAction("Switch sides", Icons.Rounded.SwapHoriz, onClick = onSwitchSides))
+            add(SessionOverflowAction("Tunnels", Icons.Rounded.VpnKey, onClick = onTunnels))
+            if (onTransferSession != null) {
+                add(
+                    SessionOverflowAction(
+                        label = "Transfer session",
+                        icon = Icons.AutoMirrored.Rounded.Send,
+                        onClick = onTransferSession,
+                    ),
+                )
+            }
             add(
                 SessionOverflowAction(
-                    label = "Power",
-                    icon = Icons.Rounded.Bolt,
-                    onClick = onPower,
+                    label = if (vpnActive) "VPN tunnel on" else "VPN tunnel",
+                    icon = Icons.Rounded.VpnLock,
+                    selected = vpnActive,
+                    onClick = onToggleVpn,
                 ),
             )
+            add(
+                SessionOverflowAction(
+                    label = if (reverseScroll) "Natural scroll on" else "Natural scroll",
+                    icon = Icons.Rounded.SwapVert,
+                    selected = reverseScroll,
+                    onClick = onToggleReverseScroll,
+                ),
+            )
+            add(
+                SessionOverflowAction(
+                    label = if (annotationMode) "Stop drawing" else "Whiteboard",
+                    icon = Icons.Rounded.Edit,
+                    selected = annotationMode,
+                    onClick = onToggleAnnotation,
+                ),
+            )
+            if (powerActionsSupported) {
+                add(
+                    SessionOverflowAction(
+                        label = "Power",
+                        icon = Icons.Rounded.Bolt,
+                        onClick = onPower,
+                    ),
+                )
+            }
         }
-    }
 
     HorizontalFloatingToolbar(
         expanded = true,
@@ -304,7 +296,8 @@ fun LuminaSessionFloatingToolbar(
                 )
                 LuminaToolbarAction(
                     label = pointerMode.label,
-                    icon = when (pointerMode) {
+                    icon =
+                    when (pointerMode) {
                         RemotePointerMode.TRACKPAD -> Icons.Rounded.Swipe
                         RemotePointerMode.ABSOLUTE -> Icons.Rounded.Mouse
                     },
@@ -347,7 +340,8 @@ fun LuminaSessionFloatingToolbar(
                                 text = {
                                     Text(
                                         text = action.label,
-                                        color = if (action.selected) {
+                                        color =
+                                        if (action.selected) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             MaterialTheme.colorScheme.onSurface
@@ -358,7 +352,8 @@ fun LuminaSessionFloatingToolbar(
                                     Icon(
                                         imageVector = action.icon,
                                         contentDescription = null,
-                                        tint = if (action.selected) {
+                                        tint =
+                                        if (action.selected) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -381,11 +376,7 @@ fun LuminaSessionFloatingToolbar(
 /** Wavy progress bar for file transfers — Material 3 Expressive determinate indicator. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun LuminaFileTransferProgress(
-    label: String,
-    progress: () -> Float,
-    modifier: Modifier = Modifier,
-) {
+fun LuminaFileTransferProgress(label: String, progress: () -> Float, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),

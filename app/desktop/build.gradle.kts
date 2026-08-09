@@ -16,7 +16,7 @@ kotlin {
         val desktopMain by getting {
             dependencies {
                 // Full module graph — required so Koin compiler can resolve cross-module DSL hints.
-                implementation(project(":app:eventlog"))
+                implementation(project(":shared:eventlog"))
                 implementation(project(":shared:ui"))
                 implementation(project(":shared:engine"))
                 implementation(project(":shared:domain"))
@@ -51,11 +51,12 @@ val stageLuminaBinaries by tasks.registering {
 
         val os = System.getProperty("os.name").lowercase()
         val arch = System.getProperty("os.arch").lowercase()
-        val platform = when {
-            os.contains("mac") -> "macos-$arch"
-            os.contains("win") -> "windows-$arch"
-            else -> "linux-$arch"
-        }
+        val platform =
+            when {
+                os.contains("mac") -> "macos-$arch"
+                os.contains("win") -> "windows-$arch"
+                else -> "linux-$arch"
+            }
         val hostSuffix = if (os.contains("win")) ".exe" else ""
         val hostSrc = releaseDir.resolve("lumina-host-agent$hostSuffix")
         if (!hostSrc.isFile) {
@@ -70,11 +71,12 @@ val stageLuminaBinaries by tasks.registering {
         hostNamed.setExecutable(true)
         hostPlain.setExecutable(true)
 
-        val libCandidates = listOf(
-            "liblumina_ffi.dylib",
-            "liblumina_ffi.so",
-            "lumina_ffi.dll",
-        )
+        val libCandidates =
+            listOf(
+                "liblumina_ffi.dylib",
+                "liblumina_ffi.so",
+                "lumina_ffi.dll",
+            )
         var copiedLib = false
         for (name in libCandidates) {
             val src = releaseDir.resolve(name)

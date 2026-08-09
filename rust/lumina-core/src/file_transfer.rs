@@ -64,11 +64,7 @@ pub fn register_incoming_transfer_to(
     let unique_name = if custom_dir {
         safe_name
     } else {
-        format!(
-            "{}_{}",
-            sanitize_file_name(&start.transfer_id),
-            safe_name
-        )
+        format!("{}_{}", sanitize_file_name(&start.transfer_id), safe_name)
     };
 
     // Defense in depth: a leaf name must never carry a root or parent component.
@@ -212,7 +208,10 @@ mod tests {
         assert_eq!(sanitize_file_name("../../etc/passwd"), "passwd");
         assert_eq!(sanitize_file_name("my doc (1).pdf"), "my_doc__1_.pdf");
         // Path-traversal payloads reduce to a harmless leaf, never None.
-        assert_eq!(sanitize_file_name("../../.ssh/authorized_keys_x"), "authorized_keys_x");
+        assert_eq!(
+            sanitize_file_name("../../.ssh/authorized_keys_x"),
+            "authorized_keys_x"
+        );
         assert_eq!(sanitize_file_name(".."), "received.bin");
     }
 

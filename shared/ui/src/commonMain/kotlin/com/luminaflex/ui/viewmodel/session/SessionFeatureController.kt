@@ -1,11 +1,11 @@
 package com.luminaflex.ui.viewmodel.session
 
 import com.luminaflex.domain.model.ConnectionStatus
-import com.luminaflex.engine.protocol.PowerAction
-import com.luminaflex.engine.protocol.ProtocolEngine
 import com.luminaflex.domain.security.PermissionDecision
 import com.luminaflex.domain.security.SessionPermissionPolicy
 import com.luminaflex.domain.security.SessionPermissions
+import com.luminaflex.engine.protocol.PowerAction
+import com.luminaflex.engine.protocol.ProtocolEngine
 import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.ui.platform.saveScreenshotPng
@@ -16,8 +16,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlin.random.Random
 import org.orbitmvi.orbit.ContainerHost
+import kotlin.random.Random
 
 /**
  * Feature toggles + side-effecting actions (curtain, collaboration, audio,
@@ -52,9 +52,10 @@ class SessionFeatureController(
 
     private val uiState: StateFlow<SessionUiState> = host.container.stateFlow
 
-    val state: StateFlow<Slice> = uiState
-        .map { it.toSlice() }
-        .stateIn(scope, SharingStarted.Eagerly, uiState.value.toSlice())
+    val state: StateFlow<Slice> =
+        uiState
+            .map { it.toSlice() }
+            .stateIn(scope, SharingStarted.Eagerly, uiState.value.toSlice())
 
     private fun SessionUiState.toSlice() = Slice(
         curtainMode = curtainMode,
@@ -70,17 +71,18 @@ class SessionFeatureController(
     fun toggleCurtainMode() = host.intent {
         val enabled = !state.curtainMode
         interactionLogger.action("screen.session", "curtain.toggle", mapOf("enabled" to enabled.toString()))
-        sessionMedia.sendCurtain(engineProvider(), enabled)
+        sessionMedia
+            .sendCurtain(engineProvider(), enabled)
             ?.onSuccess {
                 reduce { state.copy(curtainMode = enabled) }
-                val message = if (enabled) {
-                    "Privacy screen on — locals can't see your desktop"
-                } else {
-                    "Privacy screen off"
-                }
+                val message =
+                    if (enabled) {
+                        "Privacy screen on — locals can't see your desktop"
+                    } else {
+                        "Privacy screen off"
+                    }
                 postSideEffect(SessionSideEffect.ShowToast(message))
-            }
-            ?.onFailure { error ->
+            }?.onFailure { error ->
                 postSideEffect(
                     SessionSideEffect.ShowToast(error.message ?: "Couldn't toggle privacy screen"),
                 )
@@ -155,15 +157,16 @@ class SessionFeatureController(
     fun takeScreenshot() = host.intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.screenshotBusy) return@intent
         reduce { state.copy(screenshotBusy = true) }
-        val saved = runCatching {
-            val frame = rustBridge.captureScreenshot()
-            saveScreenshotPng(
-                width = frame.width,
-                height = frame.height,
-                rgba = frame.data,
-                stride = frame.stride,
-            )
-        }.getOrNull()
+        val saved =
+            runCatching {
+                val frame = rustBridge.captureScreenshot()
+                saveScreenshotPng(
+                    width = frame.width,
+                    height = frame.height,
+                    rgba = frame.data,
+                    stride = frame.stride,
+                )
+            }.getOrNull()
         reduce { state.copy(screenshotBusy = false) }
         postSideEffect(
             SessionSideEffect.ShowToast(saved?.let { "Saved screenshot to $it" } ?: "Couldn't capture screenshot"),
@@ -251,6 +254,7 @@ class SessionFeatureController(
             postSideEffect(SessionSideEffect.ShowToast("Watch only — your touches won't move the remote mouse"))
         }
     }
+
     /**
      * Dispatch a remote power action (reboot / shutdown / lock / logoff) to the
      * host. Gated by the viewer-side [SessionPermissions.allowPowerActions]
@@ -263,17 +267,18 @@ class SessionFeatureController(
             return@intent
         }
         interactionLogger.action("screen.session", "power.action", mapOf("action" to action.wireName))
-        sessionMedia.sendPowerAction(engineProvider(), action)
+        sessionMedia
+            .sendPowerAction(engineProvider(), action)
             ?.onSuccess {
-                val message = when (action) {
-                    PowerAction.REBOOT -> "Rebooting remote host…"
-                    PowerAction.SHUTDOWN -> "Shutting down remote host…"
-                    PowerAction.LOCK -> "Locking remote screen…"
-                    PowerAction.LOGOFF -> "Logging off remote session…"
-                }
+                val message =
+                    when (action) {
+                        PowerAction.REBOOT -> "Rebooting remote host…"
+                        PowerAction.SHUTDOWN -> "Shutting down remote host…"
+                        PowerAction.LOCK -> "Locking remote screen…"
+                        PowerAction.LOGOFF -> "Logging off remote session…"
+                    }
                 postSideEffect(SessionSideEffect.ShowToast(message))
-            }
-            ?.onFailure { error ->
+            }?.onFailure { error ->
                 postSideEffect(
                     SessionSideEffect.ShowToast(error.message ?: "Power action failed"),
                 )

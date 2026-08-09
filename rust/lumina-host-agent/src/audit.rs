@@ -73,8 +73,7 @@ static DB: Mutex<Option<Arc<Mutex<Connection>>>> = Mutex::new(None);
 /// Safe to call once at startup. Subsequent calls replace the active handle.
 pub fn init(path: &Path) -> Result<()> {
     let conn = Connection::open(path).map_err(rusqlite_to_lumina)?;
-    conn.execute_batch(SCHEMA)
-        .map_err(rusqlite_to_lumina)?;
+    conn.execute_batch(SCHEMA).map_err(rusqlite_to_lumina)?;
     *DB.lock() = Some(Arc::new(Mutex::new(conn)));
     Ok(())
 }
@@ -231,9 +230,7 @@ pub fn get_audit_events(since: DateTime<Utc>) -> Vec<AuditEvent> {
 
     rows.flatten()
         .filter_map(|(ts, event_type, details)| {
-            let timestamp = DateTime::parse_from_rfc3339(&ts)
-                .ok()?
-                .with_timezone(&Utc);
+            let timestamp = DateTime::parse_from_rfc3339(&ts).ok()?.with_timezone(&Utc);
             let details: Value = serde_json::from_str(&details).unwrap_or(Value::Null);
             Some(AuditEvent {
                 timestamp,
@@ -321,7 +318,11 @@ mod tests {
         record_input_injection("sess-1", "mouse");
         record_viewer_disconnected("sess-1", "completed", Duration::from_secs(42));
 
-        let all = get_audit_events(DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z").unwrap().with_timezone(&Utc));
+        let all = get_audit_events(
+            DateTime::parse_from_rfc3339("2000-01-01T00:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
+        );
         assert_eq!(all.len(), 6, "{all:?}");
 
         assert_eq!(all[0].event_type, event::VIEWER_CONNECTED);

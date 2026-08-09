@@ -115,26 +115,13 @@ pub trait FileTransferCallback: Send + Sync {
 
 #[uniffi::export(callback_interface)]
 pub trait CollabCallback: Send + Sync {
-    fn on_cursor(
-        &self,
-        participant_id: String,
-        name: String,
-        x: f32,
-        y: f32,
-        active: bool,
-    );
+    fn on_cursor(&self, participant_id: String, name: String, x: f32, y: f32, active: bool);
     fn on_participant(&self, participant_id: String, name: String, joined: bool);
 }
 
 #[uniffi::export(callback_interface)]
 pub trait AudioCallback: Send + Sync {
-    fn on_audio_frame(
-        &self,
-        timestamp_us: u64,
-        sample_rate: u32,
-        channels: u8,
-        samples: Vec<u8>,
-    );
+    fn on_audio_frame(&self, timestamp_us: u64, sample_rate: u32, channels: u8, samples: Vec<u8>);
 }
 
 #[uniffi::export(callback_interface)]

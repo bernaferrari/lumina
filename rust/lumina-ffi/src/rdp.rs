@@ -2,8 +2,8 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use lumina_rdp::{
-    download_to_local, list_directory, read_file_bytes, upload_local_file, write_file_bytes, RdpClient,
-    RdpConnectOptions,
+    download_to_local, list_directory, read_file_bytes, upload_local_file, write_file_bytes,
+    RdpClient, RdpConnectOptions,
 };
 
 use crate::{LuminaFfiError, LuminaVideoFrame};
@@ -89,7 +89,10 @@ pub fn rdp_request_frame() -> Result<(), LuminaFfiError> {
 pub fn rdp_poll() -> Result<Option<LuminaVideoFrame>, LuminaFfiError> {
     let mut guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
     let state = guard.as_mut().ok_or(LuminaFfiError::NotInitialized)?;
-    let updated = state.client.poll_updates().map_err(|_| LuminaFfiError::Transport)?;
+    let updated = state
+        .client
+        .poll_updates()
+        .map_err(|_| LuminaFfiError::Transport)?;
     if !updated {
         return Ok(None);
     }
@@ -183,7 +186,10 @@ pub fn rdp_send_clipboard_text(text: String) -> Result<(), LuminaFfiError> {
 }
 
 #[uniffi::export]
-pub fn rdp_send_clipboard_image(data: Vec<u8>, mime_type: Option<String>) -> Result<(), LuminaFfiError> {
+pub fn rdp_send_clipboard_image(
+    data: Vec<u8>,
+    mime_type: Option<String>,
+) -> Result<(), LuminaFfiError> {
     with_rdp_mut(|state| {
         state
             .client
@@ -254,7 +260,10 @@ pub fn rdp_share_list_directory(path: String) -> Result<LuminaRdpShareListing, L
 }
 
 #[uniffi::export]
-pub fn rdp_share_read_bytes(remote_path: String, max_bytes: u64) -> Result<Vec<u8>, LuminaFfiError> {
+pub fn rdp_share_read_bytes(
+    remote_path: String,
+    max_bytes: u64,
+) -> Result<Vec<u8>, LuminaFfiError> {
     with_rdp(|_| {
         read_file_bytes(&remote_path, max_bytes.max(1)).map_err(|_| LuminaFfiError::Transport)
     })
@@ -262,32 +271,39 @@ pub fn rdp_share_read_bytes(remote_path: String, max_bytes: u64) -> Result<Vec<u
 
 #[uniffi::export]
 pub fn rdp_share_write_bytes(data: Vec<u8>, remote_path: String) -> Result<u64, LuminaFfiError> {
-    with_rdp(|_| {
-        write_file_bytes(&remote_path, &data).map_err(|_| LuminaFfiError::Transport)
-    })
+    with_rdp(|_| write_file_bytes(&remote_path, &data).map_err(|_| LuminaFfiError::Transport))
 }
 
 #[uniffi::export]
-pub fn rdp_share_upload_local(local_path: String, remote_path: String) -> Result<u64, LuminaFfiError> {
+pub fn rdp_share_upload_local(
+    local_path: String,
+    remote_path: String,
+) -> Result<u64, LuminaFfiError> {
     with_rdp(|_| {
-        upload_local_file(Path::new(&local_path), &remote_path).map_err(|_| LuminaFfiError::Transport)
+        upload_local_file(Path::new(&local_path), &remote_path)
+            .map_err(|_| LuminaFfiError::Transport)
     })
 }
 
 #[uniffi::export]
 pub fn rdp_share_download(remote_path: String, local_path: String) -> Result<u64, LuminaFfiError> {
     with_rdp(|_| {
-        download_to_local(&remote_path, Path::new(&local_path)).map_err(|_| LuminaFfiError::Transport)
+        download_to_local(&remote_path, Path::new(&local_path))
+            .map_err(|_| LuminaFfiError::Transport)
     })
 }
 
-fn with_rdp<T>(f: impl FnOnce(&RdpSessionState) -> Result<T, LuminaFfiError>) -> Result<T, LuminaFfiError> {
+fn with_rdp<T>(
+    f: impl FnOnce(&RdpSessionState) -> Result<T, LuminaFfiError>,
+) -> Result<T, LuminaFfiError> {
     let guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
     let state = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
     f(state)
 }
 
-fn with_rdp_mut<T>(f: impl FnOnce(&mut RdpSessionState) -> Result<T, LuminaFfiError>) -> Result<T, LuminaFfiError> {
+fn with_rdp_mut<T>(
+    f: impl FnOnce(&mut RdpSessionState) -> Result<T, LuminaFfiError>,
+) -> Result<T, LuminaFfiError> {
     let mut guard = RDP.lock().map_err(|_| LuminaFfiError::Transport)?;
     let state = guard.as_mut().ok_or(LuminaFfiError::NotInitialized)?;
     f(state)

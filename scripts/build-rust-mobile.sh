@@ -5,8 +5,14 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/rust"
 
 TARGET="${1:-release}"
-EXTRA=()
-[[ "$TARGET" == "release" ]] && EXTRA+=(--release)
+case "$TARGET" in
+  debug) CARGO_BUILD_ARGS=(build) ;;
+  release) CARGO_BUILD_ARGS=(build --release) ;;
+  *)
+    echo "error: build profile must be 'debug' or 'release'" >&2
+    exit 2
+    ;;
+esac
 
 ANDROID_BASE=(-p lumina-ffi --no-default-features --features webrtc,mobile-vpx-decode,mobile-openssl,vnc-sftp,audio-encode)
 IOS_FLAGS=(-p lumina-ffi --no-default-features --features webrtc,mobile-vpx-decode,mobile-openssl,vnc-sftp,audio-encode)
@@ -21,7 +27,12 @@ if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
   else
     android_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
     if [[ -d "$android_home/ndk" ]]; then
-      ANDROID_NDK_HOME="$(ls -d "$android_home/ndk/"* 2>/dev/null | sort -V | tail -1)"
+      ANDROID_NDK_HOME="$(
+        find "$android_home/ndk" -mindepth 2 -maxdepth 2 -name source.properties -print 2>/dev/null |
+          sed 's#/source.properties$##' |
+          sort -V |
+          tail -1
+      )"
       ANDROID_NDK_HOME="${ANDROID_NDK_HOME//$'\r'/}"
       ANDROID_NDK_HOME="${ANDROID_NDK_HOME//$'\n'/}"
     fi
@@ -44,7 +55,7 @@ for abi in arm64-v8a x86_64; do
   export OPUS_LIB_DIR="$ROOT/rust/vendor/opus/$abi"
   export OPUS_STATIC=1
   export OPUS_NO_PKG=1
-  cargo ndk -t "$abi" -o "$JNI_OUT" build "${EXTRA[@]}" "${ANDROID_BASE[@]}"
+  cargo ndk -t "$abi" -o "$JNI_OUT" "${CARGO_BUILD_ARGS[@]}" "${ANDROID_BASE[@]}"
 done
 unset OPUS_LIB_DIR OPUS_STATIC OPUS_NO_PKG
 
@@ -72,7 +83,7 @@ for arch in aarch64-apple-ios-sim aarch64-apple-ios; do
     ios_sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
     export BINDGEN_EXTRA_CLANG_ARGS="-isysroot $ios_sdk -target arm64-apple-ios14.0"
   fi
-  cargo build "${EXTRA[@]}" "${IOS_FLAGS[@]}" --target "$arch"
+  cargo "${CARGO_BUILD_ARGS[@]}" "${IOS_FLAGS[@]}" --target "$arch"
   unset BINDGEN_EXTRA_CLANG_ARGS
 done
 unset OPUS_LIB_DIR OPUS_STATIC OPUS_NO_PKG VPX_LIB_DIR VPX_INCLUDE_DIR VPX_STATIC VPX_VERSION PKG_CONFIG_ALLOW_CROSS IPHONEOS_DEPLOYMENT_TARGET BINDGEN_EXTRA_CLANG_ARGS
@@ -81,16 +92,16 @@ mkdir -p "$BINDINGS_DIR"
 
 echo "==> Desktop dylib for Kotlin UniFFI bindings..."
 if [[ ! -f "target/${TARGET}/liblumina_ffi.dylib" ]]; then
-  cargo build "${EXTRA[@]}" -p lumina-ffi
+  cargo "${CARGO_BUILD_ARGS[@]}" -p lumina-ffi
 fi
 
 echo "==> UniFFI bindings..."
 mkdir -p ../shared/engine/generated/uniffi
-cargo run --bin uniffi-bindgen -- generate --language kotlin --library \
+cargo run --features bindgen-cli --bin uniffi-bindgen -- generate --language kotlin --library \
   --out-dir ../shared/engine/generated/uniffi \
   "target/${TARGET}/liblumina_ffi.dylib"
 
-cargo run --bin uniffi-bindgen -- generate --language swift --library \
+cargo run --features bindgen-cli --bin uniffi-bindgen -- generate --language swift --library \
   --out-dir "$BINDINGS_DIR" \
   "target/aarch64-apple-ios-sim/${TARGET}/liblumina_ffi.a"
 

@@ -1,20 +1,19 @@
 package com.luminaflex.domain.connectivity
 
+import com.luminaflex.domain.connectivity.TransportRegistry.relayWireName
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.TransportPreference
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.domain.model.forRelaySession
 import com.luminaflex.domain.model.toTransportType
-import com.luminaflex.domain.connectivity.TransportRegistry.relayWireName
 
 /**
  * Single place for LAN vs relay transport coercion (replaces scattered WEBRTC overrides).
  */
 object SessionTransportPolicy {
-    fun effectivePreference(config: LuminaConfig, profile: ConnectionProfile): TransportPreference {
-        return profile.preferredTransportOverride ?: config.app.transportPreference
-    }
+    fun effectivePreference(config: LuminaConfig, profile: ConnectionProfile): TransportPreference =
+        profile.preferredTransportOverride ?: config.app.transportPreference
 
     fun clientTransportType(config: LuminaConfig, profile: ConnectionProfile): TransportType =
         effectivePreference(config, profile).toTransportType()

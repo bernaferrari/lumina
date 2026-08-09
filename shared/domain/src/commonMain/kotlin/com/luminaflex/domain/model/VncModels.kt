@@ -6,10 +6,13 @@ import kotlinx.serialization.Serializable
 enum class VncAuthMode {
     /** Prefer macOS ARD (type 30), then VNC password, then none. */
     AUTO,
+
     /** Classic VNC password (DES challenge-response). */
     VNC_PASSWORD,
+
     /** macOS Screen Sharing username + password (ARD type 30). */
     MACOS_LOGIN,
+
     /** No authentication. */
     NONE,
 }

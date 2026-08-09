@@ -14,13 +14,7 @@ import kotlin.math.roundToInt
  * Map a canvas-space point into normalized `[0,1]` frame coordinates, accounting
  * for the letterboxed (fit-center) placement of the frame inside the canvas.
  */
-internal fun mapToFrame(
-    x: Float,
-    y: Float,
-    canvasSize: Size,
-    frameWidth: Int,
-    frameHeight: Int,
-): Pair<Float, Float> {
+internal fun mapToFrame(x: Float, y: Float, canvasSize: Size, frameWidth: Int, frameHeight: Int): Pair<Float, Float> {
     val scale = minOf(canvasSize.width / frameWidth, canvasSize.height / frameHeight)
     val drawWidth = frameWidth * scale
     val drawHeight = frameHeight * scale
@@ -35,10 +29,7 @@ internal fun mapToFrame(
  * Convert a trackpad drag delta (px) into integer scroll ticks, using the same
  * ~4px-per-tick mapping as the legacy inline handler. Returns `(scrollX, scrollY)`.
  */
-internal fun computeTrackpadScroll(
-    dragAmountX: Float,
-    dragAmountY: Float,
-): Pair<Int, Int> {
+internal fun computeTrackpadScroll(dragAmountX: Float, dragAmountY: Float): Pair<Int, Int> {
     val scrollX = (dragAmountX / 4f).roundToInt()
     val scrollY = (-dragAmountY / 4f).roundToInt()
     return scrollX to scrollY

@@ -7,15 +7,18 @@ import java.net.NetworkInterface
 
 @Singleton
 actual class WireGuardProbe actual constructor() {
-
     actual suspend fun status(): WireGuardStatus = withContext(Dispatchers.IO) {
-        val iface = NetworkInterface.getNetworkInterfaces().toList().firstOrNull { iface ->
-            iface.isUp && (iface.name.startsWith("wg") || iface.name.contains("tun", ignoreCase = true))
-        }
+        val iface =
+            NetworkInterface.getNetworkInterfaces().toList().firstOrNull { iface ->
+                iface.isUp && (iface.name.startsWith("wg") || iface.name.contains("tun", ignoreCase = true))
+            }
         WireGuardStatus(
             available = iface != null,
             interfaceName = iface?.name,
-            localIp = iface?.inetAddresses?.toList()
+            localIp =
+            iface
+                ?.inetAddresses
+                ?.toList()
                 ?.mapNotNull { it.hostAddress?.substringBefore('%') }
                 ?.firstOrNull { !it.contains(':') },
         )

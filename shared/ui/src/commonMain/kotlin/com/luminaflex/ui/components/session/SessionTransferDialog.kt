@@ -23,10 +23,7 @@ import androidx.compose.ui.unit.dp
  * target id is supplied; [onDismiss] fires on cancel / outside dismiss.
  */
 @Composable
-fun SessionTransferDialog(
-    onDismiss: () -> Unit,
-    onTransfer: (targetDeviceId: String, message: String?) -> Unit,
-) {
+fun SessionTransferDialog(onDismiss: () -> Unit, onTransfer: (targetDeviceId: String, message: String?) -> Unit) {
     var targetDeviceId by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     val targetValid = targetDeviceId.isNotBlank()

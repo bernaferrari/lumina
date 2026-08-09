@@ -10,11 +10,17 @@ koinCompiler {
 
 android {
     namespace = "com.luminaflex.android"
-    compileSdk = libs.versions.android.compileSdk.get().toInt()
+    compileSdk =
+        libs.versions.android.compileSdk
+            .get()
+            .toInt()
 
     defaultConfig {
         applicationId = "com.luminaflex.app"
-        minSdk = libs.versions.android.minSdk.get().toInt()
+        minSdk =
+            libs.versions.android.minSdk
+                .get()
+                .toInt()
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
@@ -41,7 +47,7 @@ android {
 }
 
 dependencies {
-    implementation(project(":app:eventlog"))
+    implementation(project(":shared:eventlog"))
     implementation(project(":shared:ui"))
     implementation(project(":shared:engine"))
     implementation(project(":shared:domain"))

@@ -2,7 +2,7 @@ use std::io::{Read, Write};
 
 use lumina_core::error::{LuminaError, Result};
 
-use crate::protocol::{read_u8, read_u32_be, write_u32_be};
+use crate::protocol::{read_u32_be, read_u8, write_u32_be};
 
 pub const SECURITY_VENCRYPT: u8 = 19;
 
@@ -37,7 +37,10 @@ pub fn negotiate_vencrypt(stream: &mut (impl Read + Write)) -> Result<()> {
         .read_exact(&mut subtypes)
         .map_err(|error| LuminaError::Transport(error.to_string()))?;
 
-    let selected = if subtypes.chunks(4).any(|chunk| read_u32_be(chunk, 0) == VENCRYPT_TLS) {
+    let selected = if subtypes
+        .chunks(4)
+        .any(|chunk| read_u32_be(chunk, 0) == VENCRYPT_TLS)
+    {
         VENCRYPT_TLS
     } else {
         read_u32_be(&subtypes, 0)

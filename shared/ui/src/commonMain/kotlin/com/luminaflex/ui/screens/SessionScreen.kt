@@ -39,11 +39,11 @@ import com.luminaflex.ui.components.session.SessionAuthDialogs
 import com.luminaflex.ui.components.session.SessionBottomBar
 import com.luminaflex.ui.components.session.SessionChatSheet
 import com.luminaflex.ui.components.session.SessionErrorOverlay
+import com.luminaflex.ui.components.session.SessionPermissionDialog
+import com.luminaflex.ui.components.session.SessionQueueIndicator
 import com.luminaflex.ui.components.session.SessionTopOverlay
 import com.luminaflex.ui.components.session.SessionTunnelSheet
 import com.luminaflex.ui.components.session.SessionVideoRegion
-import com.luminaflex.ui.components.session.SessionPermissionDialog
-import com.luminaflex.ui.components.session.SessionQueueIndicator
 import com.luminaflex.ui.platform.FILE_PICKER_UNAVAILABLE
 import com.luminaflex.ui.platform.FILE_STAGING_FAILED
 import com.luminaflex.ui.platform.ObserveSessionPictureInPicture
@@ -67,11 +67,7 @@ import org.koin.compose.koinInject
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SessionScreen(
-    hostId: String,
-    onDisconnect: () -> Unit,
-    viewModel: SessionViewModel = koinInject(),
-) {
+fun SessionScreen(hostId: String, onDisconnect: () -> Unit, viewModel: SessionViewModel = koinInject()) {
     val state by viewModel.container.stateFlow.collectAsState()
     val configRepository: ConfigRepository = koinInject()
     val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
@@ -94,20 +90,22 @@ fun SessionScreen(
     val windowHost = rememberSessionWindowHost()
     val snackbarHostState = remember { SnackbarHostState() }
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
-    val pickFile = rememberFilePickerLauncher { path ->
-        when {
-            path == FILE_PICKER_UNAVAILABLE -> viewModel.notifyFilePickerUnavailable()
-            path == FILE_STAGING_FAILED -> viewModel.notifyFileStagingFailed()
-            path.isNotBlank() -> viewModel.uploadFile(path)
+    val pickFile =
+        rememberFilePickerLauncher { path ->
+            when {
+                path == FILE_PICKER_UNAVAILABLE -> viewModel.notifyFilePickerUnavailable()
+                path == FILE_STAGING_FAILED -> viewModel.notifyFileStagingFailed()
+                path.isNotBlank() -> viewModel.uploadFile(path)
+            }
         }
-    }
-    val pickFileForFinder = rememberFilePickerLauncher { path ->
-        when {
-            path == FILE_PICKER_UNAVAILABLE -> viewModel.notifyFilePickerUnavailable()
-            path == FILE_STAGING_FAILED -> viewModel.notifyFileStagingFailed()
-            path.isNotBlank() -> viewModel.uploadToRemoteFinderDirectory(path)
+    val pickFileForFinder =
+        rememberFilePickerLauncher { path ->
+            when {
+                path == FILE_PICKER_UNAVAILABLE -> viewModel.notifyFilePickerUnavailable()
+                path == FILE_STAGING_FAILED -> viewModel.notifyFileStagingFailed()
+                path.isNotBlank() -> viewModel.uploadToRemoteFinderDirectory(path)
+            }
         }
-    }
 
     ObserveSessionPictureInPicture(
         active = state.connectionStatus == ConnectionStatus.CONNECTED,
@@ -125,19 +123,25 @@ fun SessionScreen(
         onDispose { windowHost.resetToDefault() }
     }
 
-    val fileDropEnabled = state.connectionStatus == ConnectionStatus.CONNECTED &&
-        config.features.fileDragDrop &&
-        !state.watchOnlyMode
-    val sessionFileDropModifier = rememberSessionFileDropModifier(fileDropEnabled) { paths ->
-        paths.forEach { path -> viewModel.uploadFile(path) }
-    }
+    val fileDropEnabled =
+        state.connectionStatus == ConnectionStatus.CONNECTED &&
+            config.features.fileDragDrop &&
+            !state.watchOnlyMode
+    val sessionFileDropModifier =
+        rememberSessionFileDropModifier(fileDropEnabled) { paths ->
+            paths.forEach { path -> viewModel.uploadFile(path) }
+        }
 
     LuminaRemoteKeyboardSheet(
         visible = state.keyboardSheetVisible,
         onDismiss = { viewModel.closeKeyboardSheet() },
         onSendText = { text, mode -> viewModel.sendRemoteText(text, mode) },
         onReadClipboard = {
-            when (val content = com.luminaflex.ui.platform.readClipboardContent()) {
+            when (
+                val content =
+                    com.luminaflex.ui.platform
+                        .readClipboardContent()
+            ) {
                 is com.luminaflex.ui.platform.ClipboardContent.Text -> content.value
                 else -> null
             }
@@ -230,7 +234,8 @@ fun SessionScreen(
                 },
             ) {
                 Box(
-                    modifier = Modifier
+                    modifier =
+                    Modifier
                         .fillMaxSize()
                         .padding(padding)
                         .then(sessionFileDropModifier),
@@ -255,7 +260,8 @@ fun SessionScreen(
                         pathLabel = pathLabel,
                         showControlsHint = showControlsHint,
                         onDismissControlsHint = { showControlsHint = false },
-                        modifier = Modifier
+                        modifier =
+                        Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxWidth()
                             .luminaSafeDrawingPadding()
@@ -264,7 +270,8 @@ fun SessionScreen(
 
                     SessionQueueIndicator(
                         position = state.queuePosition,
-                        modifier = Modifier
+                        modifier =
+                        Modifier
                             .align(Alignment.TopCenter)
                             .luminaSafeDrawingPadding()
                             .padding(top = 56.dp),
@@ -274,7 +281,8 @@ fun SessionScreen(
                         state = state,
                         viewModel = viewModel,
                         pickFile = pickFile,
-                        modifier = Modifier
+                        modifier =
+                        Modifier
                             .align(Alignment.BottomCenter)
                             .luminaSafeDrawingPadding()
                             .padding(horizontal = 16.dp, vertical = 16.dp),

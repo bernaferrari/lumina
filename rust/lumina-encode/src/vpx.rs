@@ -20,8 +20,7 @@ use crate::yuv::{rgba_to_yuv420_with_matrix, Yuv420Frame};
 macro_rules! call_vpx {
     ($x:expr) => {{
         let result = unsafe { $x };
-        let code =
-            unsafe { std::mem::transmute::<vpx_sys::vpx_codec_err_t, i32>(result) };
+        let code = unsafe { std::mem::transmute::<vpx_sys::vpx_codec_err_t, i32>(result) };
         if code != 0 {
             Err(LuminaError::Codec(format!("libvpx call failed ({code})")))
         } else {
@@ -131,12 +130,7 @@ impl VpxEncoder {
             VPX_DL_REALTIME as c_ulong,
         ))?;
 
-        collect_packets(
-            &mut self.ctx,
-            frame.width,
-            frame.height,
-            self.codec,
-        )
+        collect_packets(&mut self.ctx, frame.width, frame.height, self.codec)
     }
 
     pub fn drain_packets(&mut self) -> Result<Vec<EncodedVideoFrame>> {

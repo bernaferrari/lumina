@@ -12,12 +12,9 @@ import org.koin.core.annotation.Factory
  */
 @Factory
 class GenerateInvitationUseCase {
-
     /** App deep link: `lumina://connect?deviceId=…&password=…&relay=…&code=…`. */
-    operator fun invoke(invitation: SessionInvitation): String? =
-        InvitationLinks.buildDeepLink(invitation)
+    operator fun invoke(invitation: SessionInvitation): String? = InvitationLinks.buildDeepLink(invitation)
 
     /** Web fallback served by the relay: `https://relay.example.com/#deviceId=…`. */
-    fun webUrl(invitation: SessionInvitation): String? =
-        InvitationLinks.buildWebUrl(invitation)
+    fun webUrl(invitation: SessionInvitation): String? = InvitationLinks.buildWebUrl(invitation)
 }

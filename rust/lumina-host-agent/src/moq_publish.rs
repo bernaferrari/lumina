@@ -5,7 +5,7 @@
 //! never sees plaintext video. Subscribers decrypt with the same key.
 
 use lumina_core::protocol::VideoPacket;
-use lumina_crypto::{Encryptor, encrypt_video_payload, password_video_key};
+use lumina_crypto::{encrypt_video_payload, password_video_key, Encryptor};
 use lumina_encode::video::EncodedVideoFrame;
 use lumina_moq::{spawn_moq_publisher, DEFAULT_NAMESPACE, DEFAULT_RELAY_PORT};
 use std::path::Path;
@@ -30,8 +30,8 @@ pub fn spawn_if_enabled(
 
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().expect("tokio");
-        let mut encryptor = (!credential.is_empty())
-            .then(|| Encryptor::new(&password_video_key(&credential)));
+        let mut encryptor =
+            (!credential.is_empty()).then(|| Encryptor::new(&password_video_key(&credential)));
         rt.block_on(async move {
             loop {
                 match encoded_rx.recv().await {
@@ -62,7 +62,12 @@ pub fn spawn_if_enabled(
             }
         });
     });
-    spawn_moq_publisher(relay_url, cert_out.to_path_buf(), DEFAULT_NAMESPACE, video_rx);
+    spawn_moq_publisher(
+        relay_url,
+        cert_out.to_path_buf(),
+        DEFAULT_NAMESPACE,
+        video_rx,
+    );
     tracing::info!(
         "MOQ publisher started (namespace={DEFAULT_NAMESPACE}, relay={relay}, e2ee={})",
         !e2ee_credential.is_empty()

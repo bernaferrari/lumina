@@ -17,11 +17,7 @@ import com.luminaflex.ui.LuminaApp
 import org.koin.compose.koinInject
 
 @Composable
-fun ApplicationScope.LuminaDesktopShell(
-    windowState: WindowState,
-    defaultSize: DpSize = DpSize(1280.dp, 800.dp),
-    onQuit: () -> Unit,
-) {
+fun ApplicationScope.LuminaDesktopShell(windowState: WindowState, defaultSize: DpSize = DpSize(1280.dp, 800.dp), onQuit: () -> Unit) {
     val configRepository: ConfigRepository = koinInject()
     val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
     val hostSharing by DesktopHostLauncher.isRunning.collectAsState()

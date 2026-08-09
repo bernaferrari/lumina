@@ -6,33 +6,23 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class AdaptiveQualityControllerTest {
-
-    private data class EmittedConfig(
-        val bitrateKbps: Int,
-        val maxFps: Int,
-        val maxWidth: Int,
-        val maxHeight: Int,
-    )
+    private data class EmittedConfig(val bitrateKbps: Int, val maxFps: Int, val maxWidth: Int, val maxHeight: Int)
 
     /** Controller whose [onConfigChange] captures every emission. */
-    private fun capturingController(
-        preset: QualityPreset = QualityPreset.AUTO,
-        emitted: MutableList<EmittedConfig> = mutableListOf(),
-    ) = Pair(
-        AdaptiveQualityController(
-            onConfigChange = { bitrate, fps, w, h ->
-                emitted.add(EmittedConfig(bitrate, fps, w, h))
-            },
-            initialPreset = preset,
-        ),
-        emitted,
-    )
+    private fun capturingController(preset: QualityPreset = QualityPreset.AUTO, emitted: MutableList<EmittedConfig> = mutableListOf()) =
+        Pair(
+            AdaptiveQualityController(
+                onConfigChange = { bitrate, fps, w, h ->
+                    emitted.add(EmittedConfig(bitrate, fps, w, h))
+                },
+                initialPreset = preset,
+            ),
+            emitted,
+        )
 
-    private fun metrics(latencyMs: Double, packetLoss: Double = 0.0) =
-        StreamMetrics(latencyMs = latencyMs, packetLoss = packetLoss)
+    private fun metrics(latencyMs: Double, packetLoss: Double = 0.0) = StreamMetrics(latencyMs = latencyMs, packetLoss = packetLoss)
 
-    private fun configOf(level: AdaptiveQualityLevel) =
-        EmittedConfig(level.bitrateKbps, level.maxFps, level.width, level.height)
+    private fun configOf(level: AdaptiveQualityLevel) = EmittedConfig(level.bitrateKbps, level.maxFps, level.width, level.height)
 
     @Test
     fun startsAtPresetCapAndEmitsNothingUntilConditionsChange() {
@@ -184,10 +174,11 @@ class AdaptiveQualityControllerTest {
     @Test
     fun initialManualPresetFreezesFromConstruction() {
         val emitted = mutableListOf<EmittedConfig>()
-        val controller = AdaptiveQualityController(
-            onConfigChange = { b, f, w, h -> emitted.add(EmittedConfig(b, f, w, h)) },
-            initialPreset = QualityPreset.LOW_BANDWIDTH,
-        )
+        val controller =
+            AdaptiveQualityController(
+                onConfigChange = { b, f, w, h -> emitted.add(EmittedConfig(b, f, w, h)) },
+                initialPreset = QualityPreset.LOW_BANDWIDTH,
+            )
         assertEquals(AdaptiveQualityLevel.POOR, controller.level.value)
         assertTrue(emitted.isEmpty(), "construction sets the level without emitting")
 

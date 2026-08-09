@@ -26,16 +26,17 @@ class SessionInputMathTest {
 
     @Test
     fun trackpadDrag_moves_cursor_in_frame_space() {
-        val result = SessionInputMath.trackpadDrag(
-            cursorX = 0.5f,
-            cursorY = 0.5f,
-            deltaX = 10f,
-            deltaY = 0f,
-            canvasWidth = 1920f,
-            canvasHeight = 1080f,
-            frameWidth = 1920,
-            frameHeight = 1080,
-        )
+        val result =
+            SessionInputMath.trackpadDrag(
+                cursorX = 0.5f,
+                cursorY = 0.5f,
+                deltaX = 10f,
+                deltaY = 0f,
+                canvasWidth = 1920f,
+                canvasHeight = 1080f,
+                frameWidth = 1920,
+                frameHeight = 1080,
+            )
         assertNotNull(result)
         val (point, norm) = result
         assertEquals(970, point.x) // 960 + 10 at 1:1 scale

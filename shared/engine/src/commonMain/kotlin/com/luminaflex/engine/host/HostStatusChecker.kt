@@ -51,15 +51,13 @@ class HostStatusChecker(
     private var cache: CachedDevices? = null
 
     /** Status for a single [hostId]. */
-    suspend fun checkStatus(hostId: String): HostOnlineStatus =
-        checkAll(listOf(hostId)).getValue(hostId)
+    suspend fun checkStatus(hostId: String): HostOnlineStatus = checkAll(listOf(hostId)).getValue(hostId)
 
     /**
      * Batch status lookup. Issues at most one relay request per [cacheTtlMs] window;
      * every requested id absent from the relay's device list is reported offline.
      */
-    suspend fun checkAll(hostIds: List<String>): Map<String, HostOnlineStatus> =
-        resolveStatuses(fetchAll(), hostIds)
+    suspend fun checkAll(hostIds: List<String>): Map<String, HostOnlineStatus> = resolveStatuses(fetchAll(), hostIds)
 
     /** Serves the cached device map when fresh, otherwise refetches under a lock. */
     private suspend fun fetchAll(): Map<String, HostOnlineStatus> = mutex.withLock {
@@ -76,12 +74,14 @@ class HostStatusChecker(
         val deviceId = deviceId?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyMap()
         val token = token?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyMap()
         val base = relayBaseUrl.trim().trimEnd('/')
-        val body: String = client.get("$base/v1/devices") {
-            url {
-                parameters.append("deviceId", deviceId)
-                parameters.append("token", token)
-            }
-        }.body()
+        val body: String =
+            client
+                .get("$base/v1/devices") {
+                    url {
+                        parameters.append("deviceId", deviceId)
+                        parameters.append("token", token)
+                    }
+                }.body()
         return parseRelayDevices(body)
     }
 
@@ -99,6 +99,7 @@ class HostStatusChecker(
  * contract stays forward-compatible.
  */
 private val RELAY_JSON = Json { ignoreUnknownKeys = true }
+
 internal fun parseRelayDevices(json: String): Map<String, HostOnlineStatus> {
     val response = RELAY_JSON.decodeFromString<RelayDeviceListResponse>(json)
     return response.devices.associateBy(
@@ -107,7 +108,8 @@ internal fun parseRelayDevices(json: String): Map<String, HostOnlineStatus> {
             HostOnlineStatus(
                 hostId = device.id,
                 online = device.online,
-                lastSeenEpochMs = if (device.lastSeen > 0.0) {
+                lastSeenEpochMs =
+                if (device.lastSeen > 0.0) {
                     (device.lastSeen * MILLIS_PER_SECOND).toLong()
                 } else {
                     null
@@ -121,29 +123,20 @@ internal fun parseRelayDevices(json: String): Map<String, HostOnlineStatus> {
  * Maps a fetched device map onto the requested ids; any id the relay did not
  * report is offline with no last-seen.
  */
-internal fun resolveStatuses(
-    deviceMap: Map<String, HostOnlineStatus>,
-    hostIds: List<String>,
-): Map<String, HostOnlineStatus> = hostIds.associateWith { id ->
-    deviceMap[id] ?: HostOnlineStatus(hostId = id, online = false, lastSeenEpochMs = null)
-}
+internal fun resolveStatuses(deviceMap: Map<String, HostOnlineStatus>, hostIds: List<String>): Map<String, HostOnlineStatus> =
+    hostIds.associateWith { id ->
+        deviceMap[id] ?: HostOnlineStatus(hostId = id, online = false, lastSeenEpochMs = null)
+    }
 
 /** A cache entry is fresh while it is strictly younger than [ttlMs]. */
-internal fun isCacheFresh(fetchedAt: Long, now: Long, ttlMs: Long): Boolean =
-    now - fetchedAt < ttlMs
+internal fun isCacheFresh(fetchedAt: Long, now: Long, ttlMs: Long): Boolean = now - fetchedAt < ttlMs
 
 private const val MILLIS_PER_SECOND = 1_000L
 
 /** One entry from the relay's `GET /v1/devices` response. */
 @Serializable
-private data class RelayDeviceItem(
-    val id: String,
-    val online: Boolean = false,
-    val lastSeen: Double = 0.0,
-)
+private data class RelayDeviceItem(val id: String, val online: Boolean = false, val lastSeen: Double = 0.0)
 
 /** Shape of `{ "devices": [...] }` returned by `GET /v1/devices`. */
 @Serializable
-private data class RelayDeviceListResponse(
-    val devices: List<RelayDeviceItem> = emptyList(),
-)
+private data class RelayDeviceListResponse(val devices: List<RelayDeviceItem> = emptyList())

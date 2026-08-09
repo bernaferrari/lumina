@@ -9,7 +9,6 @@ mod control_api;
 mod discovery;
 mod engine;
 mod errors;
-mod secret;
 mod file_api;
 mod file_channel;
 mod host;
@@ -18,14 +17,15 @@ mod pumps;
 mod rdp;
 #[cfg(feature = "vnc-sftp")]
 mod rdp_sftp;
+mod secret;
 mod session_api;
-mod types;
 mod tunnel;
-mod vpn;
+mod types;
 mod viewer_pump;
 mod vnc;
 #[cfg(feature = "vnc-sftp")]
 mod vnc_sftp;
+mod vpn;
 
 #[cfg(feature = "mobile-vpx-decode")]
 mod vpx_decode;
@@ -41,8 +41,8 @@ mod webrtc_stubs;
 pub use control_api::*;
 pub use errors::LuminaFfiError;
 pub use file_api::*;
-pub use secret::*;
 pub use pumps::*;
+pub use secret::*;
 pub use session_api::*;
 pub use types::*;
 pub use vpn::*;

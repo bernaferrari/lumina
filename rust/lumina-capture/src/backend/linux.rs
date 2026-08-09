@@ -103,7 +103,9 @@ impl CaptureBackend for LinuxBackend {
                 }
             }
         }
-        Err(LuminaError::Capture("timed out waiting for linux capture frame".into()))
+        Err(LuminaError::Capture(
+            "timed out waiting for linux capture frame".into(),
+        ))
     }
 }
 

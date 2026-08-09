@@ -1,5 +1,8 @@
 package com.luminaflex.domain.repository
 
+import com.luminaflex.domain.config.LuminaBundledConfig
+import com.luminaflex.domain.config.LuminaConfigDefaults
+import com.luminaflex.domain.config.LuminaYamlDefaults
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.security.sealedForStorage
 import com.luminaflex.domain.security.unsealedForRuntime
@@ -8,25 +11,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import com.luminaflex.domain.config.LuminaBundledConfig
-import com.luminaflex.domain.config.LuminaYamlDefaults
-import com.luminaflex.domain.config.LuminaConfigDefaults
 import kotlinx.serialization.json.Json
 import org.koin.core.annotation.Singleton
 
 @Singleton(binds = [ConfigRepository::class])
-class PersistentConfigRepository(
-    private val storage: ConfigStorage,
-) : ConfigRepository {
+class PersistentConfigRepository(private val storage: ConfigStorage) : ConfigRepository {
     private val config = MutableStateFlow(LuminaConfig())
     private val loadMutex = Mutex()
     private var loaded = false
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-        prettyPrint = true
-    }
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+            prettyPrint = true
+        }
 
     override fun observeConfig(): Flow<LuminaConfig> = config.asStateFlow()
 
@@ -59,13 +58,13 @@ class PersistentConfigRepository(
         loadMutex.withLock {
             if (loaded) return
             val hadPersisted = storage.read()?.isNotBlank() == true
-            storage.read()
+            storage
+                .read()
                 ?.let { raw ->
                     runCatching { json.decodeFromString<LuminaConfig>(raw) }
                         .onSuccess { decoded ->
                             config.value = LuminaConfigDefaults.apply(decoded.unsealedForRuntime())
-                        }
-                        .onFailure { error ->
+                        }.onFailure { error ->
                             println(
                                 "WARN [PersistentConfigRepository] Failed to decode persisted " +
                                     "config (length=${raw.length}); keeping defaults. ${error::class.simpleName}: ${error.message}",

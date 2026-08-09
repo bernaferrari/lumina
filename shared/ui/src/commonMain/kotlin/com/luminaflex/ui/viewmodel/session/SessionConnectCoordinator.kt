@@ -26,9 +26,10 @@ class SessionConnectCoordinator(
         vncMachineStore.profileForHostId(hostId)?.let { return it }
         val saved = sessionRepository.getProfiles().find { it.hostId == hostId || it.id == hostId }
         val config = configRepository.getConfig()
-        val displayName = config.viewer.lastConnectedHostName?.takeIf {
-            config.viewer.lastConnectedHostId == hostId
-        } ?: saved?.name ?: hostId
+        val displayName =
+            config.viewer.lastConnectedHostName?.takeIf {
+                config.viewer.lastConnectedHostId == hostId
+            } ?: saved?.name ?: hostId
         return connectionProfileForHost(hostId, displayName, saved)
     }
 
@@ -40,14 +41,11 @@ class SessionConnectCoordinator(
         )
     }
 
-    fun isTransientDisconnect(message: String): Boolean =
-        RustBridgeErrorMapping.isReconnectableFailure(message)
+    fun isTransientDisconnect(message: String): Boolean = RustBridgeErrorMapping.isReconnectableFailure(message)
 
-    fun humanizeEngineError(message: String?): String =
-        RustBridgeErrorMapping.humanizeFfiFailure(message)
+    fun humanizeEngineError(message: String?): String = RustBridgeErrorMapping.humanizeFfiFailure(message)
 
-    fun shouldAutoReconnect(config: LuminaConfig, message: String): Boolean =
-        SessionLifecyclePolicy.shouldAutoReconnect(config, message)
+    fun shouldAutoReconnect(config: LuminaConfig, message: String): Boolean = SessionLifecyclePolicy.shouldAutoReconnect(config, message)
 
     suspend fun negotiateConnect(
         profile: ConnectionProfile,
@@ -61,7 +59,6 @@ class SessionConnectCoordinator(
         vncPassword = vncPassword,
         rdpPassword = rdpPassword,
     )
-
 
     suspend fun vncPassword(hostId: String): String? = credentialVault.vncPassword(hostId)
 

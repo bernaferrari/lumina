@@ -15,7 +15,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles/main.css" />
+    <link rel="stylesheet" href="styles/main.css?v=4" />
   </head>
   <body>
     <div id="app" class="app">
@@ -26,7 +26,6 @@
               <p class="brand-name">LuminaFlex</p>
               <p class="brand-sub" id="status-label" role="status" aria-live="polite">Remote desktop</p>
             </div>
-            <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Toggle dark and light theme" title="Toggle theme (light/dark)">🌙</button>
           </div>
           <div class="metrics" id="metrics" hidden>
             <button type="button" class="health-summary" id="health-summary" aria-expanded="false" aria-haspopup="true" title="Connection health">
@@ -62,6 +61,7 @@
             </label>
             <button type="button" class="btn ghost btn-help" id="btn-help" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
             <button type="button" class="btn ghost" id="btn-disconnect" hidden>Disconnect</button>
+            <button type="button" id="theme-toggle" class="theme-toggle" aria-label="Toggle dark and light theme" title="Toggle theme (light/dark)">☾</button>
           </div>
         </header>
 
@@ -104,7 +104,7 @@
             </button>
             <p class="hint" id="sso-user-chip" hidden></p>
           <details class="advanced" id="advanced">
-            <summary>Advanced settings</summary>
+            <summary>Advanced connection</summary>
             <label>
               <span>Gateway WebSocket</span>
               <input
@@ -116,14 +116,13 @@
               />
             </label>
           </details>
-          <p class="hint" id="connect-hint">
-            <a href="/install.html" id="extension-link">Install the Chrome extension</a> for one-click access from the toolbar.
-            <span class="hint-sep"> · </span>
+          <nav class="connect-links" id="connect-hint" aria-label="Other connection options">
+            <a href="/install.html" id="extension-link">Browser setup guide</a>
             <a href="/vnc.html">Connect with VNC</a>
             <span class="hint-dev" id="connect-hint-dev" hidden>
-              · Developer setup: see the project README.
+              Developer setup: see the project README.
             </span>
-          </p>
+          </nav>
           <button type="button" class="btn ghost btn-install" id="btn-install" hidden>
             Install app
           </button>
@@ -131,12 +130,13 @@
             Share this computer
           </button>
           <button type="button" class="btn ghost btn-screen-share" id="btn-screen-share">
-            🖥 Share my screen
+            Share screen (view only)
           </button>
+          </form>
         </section>
 
         <section class="host-card" id="host-card" hidden>
-          <h2>Sharing your screen</h2>
+          <h2>Sharing screen · view only</h2>
           <div class="host-device-row">
             <span class="host-label">Device ID:</span>
             <code class="host-device-id" id="host-device-id">—</code>
@@ -144,15 +144,14 @@
           <p class="host-status" id="host-status">Initializing…</p>
           <p class="host-conn-info" id="host-conn-info" hidden></p>
           <div class="host-quality" id="host-quality" hidden>
-            <button type="button" data-quality="quality" class="quality-chip">Quality</button>
-            <button type="button" data-quality="balanced" class="quality-chip active">Balanced</button>
-            <button type="button" data-quality="data-saver" class="quality-chip">Data Saver</button>
+            <button type="button" data-quality="quality" class="quality-chip" aria-pressed="false">Quality</button>
+            <button type="button" data-quality="balanced" class="quality-chip active" aria-pressed="true">Balanced</button>
+            <button type="button" data-quality="data-saver" class="quality-chip" aria-pressed="false">Data Saver</button>
           </div>
           <div class="host-actions">
             <button type="button" class="btn primary" id="btn-stop-share">Stop sharing</button>
             <button type="button" class="btn ghost" id="btn-copy-device-id">Copy device ID</button>
           </div>
-        </section>
         </section>
 
         <div class="canvas-wrap" id="canvas-wrap" hidden>
@@ -196,6 +195,7 @@
     <dialog id="text-dialog" class="dialog">
       <form method="dialog" id="text-form">
         <h2>Send to remote</h2>
+        <label for="text-input" class="dialog-field-label">Text to send</label>
         <textarea id="text-input" rows="6" placeholder="Type or paste text…"></textarea>
         <div class="dialog-actions">
           <button type="button" class="btn ghost" id="text-cancel">Cancel</button>

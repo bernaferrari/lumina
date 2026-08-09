@@ -2,11 +2,11 @@
 
 [![CI](https://github.com/luminaflex/lumina-flex/actions/workflows/ci.yml/badge.svg)](https://github.com/luminaflex/lumina-flex/actions/workflows/ci.yml)
 [![License: MIT/Apache-2.0](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](#license)
-[![Rust 1.87+](https://img.shields.io/badge/Rust-1.87%2B-orange.svg)](#quick-start)
-[![Kotlin Multiplatform](https://img.shields.io/badge/Kotlin-Multiplatform-7F52FF.svg)](#platform-support)
+[![Rust 1.96](https://img.shields.io/badge/Rust-1.96-orange.svg)](#quick-start)
+[![Kotlin Multiplatform](https://img.shields.io/badge/Kotlin-Multiplatform-7F52FF.svg)](#source--build-support)
 [![Status: Beta](https://img.shields.io/badge/status-beta-yellow.svg)](#roadmap)
 
-High-performance, cross-platform remote desktop built with **Kotlin Multiplatform + Compose** (UI/orchestration) on a **Rust** core (capture, AV1 encode, QUIC transport, E2EE crypto). Tuned to beat Chrome Remote Desktop on LAN latency with a single native pipeline.
+High-performance, cross-platform remote desktop built with **Kotlin Multiplatform + Compose** (UI/orchestration) on a **Rust** core (capture, AV1 encode, QUIC transport, E2EE crypto). The native pipeline is optimized for low LAN latency; the included benchmark currently measures LuminaFlex's transport floor, not a verified competitor comparison.
 
 ## Features
 
@@ -16,12 +16,12 @@ High-performance, cross-platform remote desktop built with **Kotlin Multiplatfor
 - **Discovery & connectivity** — mDNS (`_lumina._tcp`), Tailscale, WireGuard, pinned hosts, relay fallback
 - **Remote control** — clipboard sync, file transfer, multi-display, bidirectional audio, collaboration cursors
 - **Enterprise (self-host)** — SSO/OIDC group ACL, session transfer/handoff, optional VPN tunnel (feature-gated), TOTP 2FA, support codes
-- **Plugin system** — sandboxed session plugins (metrics overlay, collaboration; AI/printing stubs gated)
+- **Plugin system** — signed, permission-gated session plugins (metrics overlay, collaboration; AI/printing stubs gated)
 - **Self-hostable relay** — 9-digit device IDs, WebRTC signaling, TURN bootstrap, device registry, automation API
-- **Web viewer** — WebCodecs AV1 in the browser, installable PWA + one-click Chrome extension
+- **Web viewer** — WebCodecs AV1 in the browser, installable PWA + developer Chrome extension source
 - **Tuned defaults** — 60 fps, 12 Mbps, 1080p cap, frame-diff skip on static UIs
 
-## Platform Support
+## Source / Build Support
 | Platform | Host | Viewer | Encode | Decode | Client |
 |----------|:----:|:------:|--------|--------|--------|
 | **macOS** | ✅ | ✅ | VideoToolbox AV1 | VideoToolbox / dav1d | Compose Desktop |
@@ -33,9 +33,11 @@ High-performance, cross-platform remote desktop built with **Kotlin Multiplatfor
 
 VNC & RDP backends run wherever a Compose/JVM viewer exists.
 
+This matrix describes implementations present in source. Signed store/consumer distribution is not published yet; see [distribution status](docs/DISTRIBUTION.md).
+
 ## Quick Start
 
-**Prerequisites:** JDK 17 · Gradle 9.5.1 (wrapper) + AGP 9.2.1 · Rust 1.87+ · Android SDK + NDK (mobile) · Xcode (iOS/macOS).
+**Prerequisites:** JDK 17 · Gradle 9.5.1 (wrapper) + AGP 9.2.1 · Rust 1.96 · Android SDK + NDK (mobile) · Xcode (iOS/macOS).
 
 ```bash
 ./scripts/build-rust.sh     # build Rust core + generate UniFFI Kotlin bindings

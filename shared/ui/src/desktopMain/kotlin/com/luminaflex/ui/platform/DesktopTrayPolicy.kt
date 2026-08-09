@@ -8,19 +8,13 @@ fun shouldShowDesktopTray(settings: AppSettings, hostSharing: Boolean): Boolean 
     return settings.menuBarIconEnabled || hostSharing
 }
 
-fun isDesktopTrayEnvironmentSupported(): Boolean =
-    runCatching {
-        Class.forName("androidx.compose.ui.window.Tray_desktopKt")
-            .getMethod("isTraySupported")
-            .invoke(null) as Boolean
-    }.getOrDefault(false)
+fun isDesktopTrayEnvironmentSupported(): Boolean = runCatching {
+    Class.forName("androidx.compose.ui.window.Tray_desktopKt")
+        .getMethod("isTraySupported")
+        .invoke(null) as Boolean
+}.getOrDefault(false)
 
-fun updateBackgroundDockVisibility(
-    settings: AppSettings,
-    windowVisible: Boolean,
-    hostSharing: Boolean,
-    trayVisible: Boolean,
-) {
+fun updateBackgroundDockVisibility(settings: AppSettings, windowVisible: Boolean, hostSharing: Boolean, trayVisible: Boolean) {
     if (!windowVisible &&
         settings.hideDockWhenBackgrounded &&
         trayVisible

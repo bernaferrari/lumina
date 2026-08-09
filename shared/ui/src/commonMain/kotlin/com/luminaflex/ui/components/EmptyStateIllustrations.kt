@@ -71,9 +71,10 @@ fun NotSharingIllustration(
 private fun DrawScope.drawRadar(tint: Color) {
     val center = Offset(size.width / 2f, size.height / 2f)
     val maxRadius = size.minDimension * 0.44f
-    val dashEffect = PathEffect.dashPathEffect(
-        intervals = floatArrayOf(maxRadius * 0.14f, maxRadius * 0.12f),
-    )
+    val dashEffect =
+        PathEffect.dashPathEffect(
+            intervals = floatArrayOf(maxRadius * 0.14f, maxRadius * 0.12f),
+        )
     val ringStroke = size.minDimension * 0.018f
     listOf(1.0f, 0.68f, 0.38f).forEachIndexed { index, scale ->
         drawCircle(
@@ -97,7 +98,8 @@ private fun DrawScope.drawRadar(tint: Color) {
     drawLine(
         color = tint.copy(alpha = 0.75f),
         start = center,
-        end = Offset(
+        end =
+        Offset(
             center.x + (cos(edgeRad) * maxRadius).toFloat(),
             center.y + (sin(edgeRad) * maxRadius).toFloat(),
         ),
@@ -111,7 +113,8 @@ private fun DrawScope.drawRadar(tint: Color) {
         drawCircle(
             color = tint,
             radius = size.minDimension * 0.022f,
-            center = Offset(
+            center =
+            Offset(
                 center.x + (cos(a) * r).toFloat(),
                 center.y + (sin(a) * r).toFloat(),
             ),

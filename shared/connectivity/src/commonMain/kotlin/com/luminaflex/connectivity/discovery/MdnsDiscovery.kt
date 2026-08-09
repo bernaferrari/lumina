@@ -4,7 +4,9 @@ import com.luminaflex.domain.model.Platform
 
 interface MdnsDiscovery {
     suspend fun discover(): List<DiscoveredHost>
+
     suspend fun advertise(hostId: String, name: String, port: Int)
+
     suspend fun stopAdvertising()
 }
 

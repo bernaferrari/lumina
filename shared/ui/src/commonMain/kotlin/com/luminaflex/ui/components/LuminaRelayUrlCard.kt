@@ -19,8 +19,9 @@ fun LuminaRelayUrlCard(
     onApply: () -> Unit,
     modifier: Modifier = Modifier,
     title: String = "Connect from anywhere",
-    description: String = "Paste your Lumina relay address (from your IT team or self-hosted server). " +
-        "We'll fetch TURN settings and enable 9-digit ID + support codes.",
+    description: String =
+        "Paste your Lumina relay address (from your IT team or self-hosted server). " +
+            "We'll fetch TURN settings and enable 9-digit ID + support codes.",
 ) {
     LuminaExpressiveSurface(modifier = modifier) {
         Column(

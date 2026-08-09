@@ -7,9 +7,7 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.time.Clock
 
 @OptIn(ExperimentalEncodingApi::class)
-class CredentialVault(
-    private val database: LuminaDatabase,
-) {
+class CredentialVault(private val database: LuminaDatabase) {
     suspend fun saveVncPassword(hostId: String, displayName: String, password: String) {
         savePassword(hostId, displayName, "VNC", password, vnc = true)
     }
@@ -22,13 +20,7 @@ class CredentialVault(
         savePassword(hostId, displayName, "RDP", password, vnc = false)
     }
 
-    private suspend fun savePassword(
-        hostId: String,
-        displayName: String,
-        protocol: String,
-        password: String,
-        vnc: Boolean,
-    ) {
+    private suspend fun savePassword(hostId: String, displayName: String, protocol: String, password: String, vnc: Boolean) {
         val encrypted = SecretCipher.encrypt(password)
         database.credentialsQueries.upsert(
             host_id = hostId,
@@ -62,10 +54,7 @@ class CredentialVault(
      * persisted back. Already-sealed values are left untouched. Safe to run on every
      * read — it only writes when a value actually changes.
      */
-    private suspend fun migrateRowIfNeeded(
-        hostId: String,
-        row: Host_credential,
-    ): Host_credential {
+    private suspend fun migrateRowIfNeeded(hostId: String, row: Host_credential): Host_credential {
         val newPassword = resealLegacyValue(row.password_encrypted)
         val newVnc = resealLegacyValue(row.vnc_password)
         if (newPassword == row.password_encrypted && newVnc == row.vnc_password) return row

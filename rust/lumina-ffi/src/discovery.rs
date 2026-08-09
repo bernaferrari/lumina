@@ -19,9 +19,7 @@ static MDNS: Mutex<Option<MdnsRegistry>> = Mutex::new(None);
 fn registry() -> Result<std::sync::MutexGuard<'static, Option<MdnsRegistry>>, LuminaFfiError> {
     let mut guard = MDNS.lock().map_err(|_| LuminaFfiError::Transport)?;
     if guard.is_none() {
-        *guard = Some(
-            MdnsRegistry::new().map_err(|_| LuminaFfiError::Transport)?,
-        );
+        *guard = Some(MdnsRegistry::new().map_err(|_| LuminaFfiError::Transport)?);
     }
     Ok(guard)
 }
@@ -82,7 +80,9 @@ pub fn mdns_advertise(
 pub fn mdns_stop_advertising() -> Result<(), LuminaFfiError> {
     let guard = registry()?;
     if let Some(registry) = guard.as_ref() {
-        registry.stop_advertising().map_err(|_| LuminaFfiError::Transport)?;
+        registry
+            .stop_advertising()
+            .map_err(|_| LuminaFfiError::Transport)?;
     }
     Ok(())
 }

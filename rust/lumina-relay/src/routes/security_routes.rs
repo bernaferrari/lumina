@@ -10,9 +10,12 @@ use serde_json::json;
 use crate::auth::{generate_support_code, generate_totp_secret, totp_provisioning_url};
 use crate::state::{
     AppState, MagicLinkRequestBody, SupportCodeConnectRequest, SupportCodeCreateRequest,
-    SUPPORT_CODE_TTL_SEC, TwoFaActionRequest, TwoFaSetupResponse, RATE_MAX_CONNECT,
+    TwoFaActionRequest, TwoFaSetupResponse, RATE_MAX_CONNECT, SUPPORT_CODE_TTL_SEC,
 };
-use crate::util::{device_token_matches, client_ip, constant_time_eq, device_online, ice_servers_for_user, now_epoch, rate_limited, relay_endpoint};
+use crate::util::{
+    client_ip, constant_time_eq, device_online, device_token_matches, ice_servers_for_user,
+    now_epoch, rate_limited, relay_endpoint,
+};
 
 use super::{record_session_log, PeerAddr};
 
@@ -24,10 +27,18 @@ pub(in crate::routes) async fn create_support_code(
     Json(body): Json<SupportCodeCreateRequest>,
 ) -> impl IntoResponse {
     let Some(device) = state.store.get_device(&body.device_id) else {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device" }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "invalid device" })),
+        )
+            .into_response();
     };
     if !device_token_matches(&device.token, &body.token) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device" }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "invalid device" })),
+        )
+            .into_response();
     }
     let code = generate_support_code(|c| state.store.support_code_exists(c));
     let expires = now_epoch() + SUPPORT_CODE_TTL_SEC;
@@ -59,20 +70,41 @@ pub(in crate::routes) async fn connect_support_code(
     Json(body): Json<SupportCodeConnectRequest>,
 ) -> impl IntoResponse {
     if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_CONNECT) {
-        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "rate limit exceeded" })),
+        )
+            .into_response();
     }
-    let Some((device_id, _password_hash, expires)) = state.store.take_support_code(body.code.trim())
+    let Some((device_id, _password_hash, expires)) =
+        state.store.take_support_code(body.code.trim())
     else {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid or expired code" }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "invalid or expired code" })),
+        )
+            .into_response();
     };
     if now_epoch() > expires {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid or expired code" }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "invalid or expired code" })),
+        )
+            .into_response();
     }
     let Some(device) = state.store.get_device(&device_id) else {
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": "device offline" }))).into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "device offline" })),
+        )
+            .into_response();
     };
     if !device_online(device.last_seen) {
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": "device offline" }))).into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "device offline" })),
+        )
+            .into_response();
     }
     let session_id = uuid::Uuid::new_v4().to_string();
     let token = uuid::Uuid::new_v4().to_string();
@@ -87,7 +119,8 @@ pub(in crate::routes) async fn connect_support_code(
         let mut e = state.ephemeral.write();
         e.sessions.insert(session_id.clone(), device.id.clone());
         e.session_tokens.insert(session_id.clone(), token.clone());
-        e.session_transports.insert(session_id.clone(), "WEBRTC".into());
+        e.session_transports
+            .insert(session_id.clone(), "WEBRTC".into());
         e.session_activity.insert(session_id.clone(), now_epoch());
         e.session_e2ee_secrets
             .insert(session_id.clone(), e2ee_secret.clone());
@@ -95,7 +128,13 @@ pub(in crate::routes) async fn connect_support_code(
     state
         .store
         .insert_session(&session_id, &device.id, &token, "WEBRTC", now_epoch());
-    record_session_log(&state, &device.id, &session_id, "WEBRTC", &client_ip(&headers, peer.0));
+    record_session_log(
+        &state,
+        &device.id,
+        &session_id,
+        "WEBRTC",
+        &client_ip(&headers, peer.0),
+    );
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     (
         StatusCode::OK,
@@ -123,18 +162,29 @@ pub(in crate::routes) async fn enable_2fa(
     Json(body): Json<TwoFaActionRequest>,
 ) -> impl IntoResponse {
     let Some(device) = state.store.get_device(&id) else {
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": "device not found" }))).into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "device not found" })),
+        )
+            .into_response();
     };
     let supplied = body.token.trim();
     if supplied.is_empty() || !constant_time_eq(device.token.as_bytes(), supplied.as_bytes()) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid token" }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "invalid token" })),
+        )
+            .into_response();
     }
     let secret = generate_totp_secret();
     let otpauth_url = totp_provisioning_url(&secret, "LuminaFlex", &device.name);
     state.store.set_device_totp(&id, Some(&secret));
     (
         StatusCode::OK,
-        Json(TwoFaSetupResponse { secret, otpauth_url }),
+        Json(TwoFaSetupResponse {
+            secret,
+            otpauth_url,
+        }),
     )
         .into_response()
 }
@@ -147,15 +197,27 @@ pub(in crate::routes) async fn disable_2fa(
     Json(body): Json<TwoFaActionRequest>,
 ) -> impl IntoResponse {
     let Some(device) = state.store.get_device(&id) else {
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": "device not found" }))).into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "device not found" })),
+        )
+            .into_response();
     };
     let supplied = body.token.trim();
     if supplied.is_empty() || !constant_time_eq(device.token.as_bytes(), supplied.as_bytes()) {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid token" }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "invalid token" })),
+        )
+            .into_response();
     }
     let was_enabled = device.totp_secret.is_some();
     state.store.set_device_totp(&id, None);
-    (StatusCode::OK, Json(json!({ "ok": true, "enabled": false, "wasEnabled": was_enabled }))).into_response()
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "enabled": false, "wasEnabled": was_enabled })),
+    )
+        .into_response()
 }
 
 /// `POST /v1/auth/magic-link/request` — account sign-in stub (no outbound email

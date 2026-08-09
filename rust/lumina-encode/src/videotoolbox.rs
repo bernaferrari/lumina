@@ -104,8 +104,7 @@ impl VideoToolboxEncoder {
             let bitrate = i32::try_from(config.target_bitrate_kbps.max(800)).unwrap_or(12_000);
             let width = i32::try_from(config.encode_width.max(2)).unwrap_or(1920);
             let height = i32::try_from(config.encode_height.max(2)).unwrap_or(1080);
-            let handle =
-                unsafe { ffi::vt_encoder_create(width, height, fps, bitrate, codec_type) };
+            let handle = unsafe { ffi::vt_encoder_create(width, height, fps, bitrate, codec_type) };
             if !handle.is_null() {
                 tracing::info!("VideoToolbox {codec:?} hardware encoder active");
                 return Ok(Self {
@@ -125,7 +124,9 @@ impl VideoToolboxEncoder {
                 )));
             }
         } else if fallback.is_some() {
-            tracing::warn!("VideoToolbox {codec:?} unavailable on this macOS; using rav1e fallback");
+            tracing::warn!(
+                "VideoToolbox {codec:?} unavailable on this macOS; using rav1e fallback"
+            );
         } else {
             return Err(LuminaError::Codec(format!(
                 "VideoToolbox {codec:?} unavailable on this macOS and no software fallback exists"
@@ -181,11 +182,12 @@ impl VideoToolboxEncoder {
                 .unwrap_or(4),
         );
         let _ = tuning;
-        let width = i32::try_from(frame.width).map_err(|_| LuminaError::Codec("width overflow".into()))?;
-        let height =
-            i32::try_from(frame.height).map_err(|_| LuminaError::Codec("height overflow".into()))?;
-        let stride =
-            i32::try_from(frame.stride).map_err(|_| LuminaError::Codec("stride overflow".into()))?;
+        let width =
+            i32::try_from(frame.width).map_err(|_| LuminaError::Codec("width overflow".into()))?;
+        let height = i32::try_from(frame.height)
+            .map_err(|_| LuminaError::Codec("height overflow".into()))?;
+        let stride = i32::try_from(frame.stride)
+            .map_err(|_| LuminaError::Codec("stride overflow".into()))?;
         let pts = i64::try_from(self.frame_count).unwrap_or(i64::MAX);
         self.frame_count = self.frame_count.saturating_add(1);
 

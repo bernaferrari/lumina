@@ -38,7 +38,8 @@ fun HotCornerOverlay(
     var size by remember { mutableStateOf(IntSize.Zero) }
 
     Box(
-        modifier = modifier
+        modifier =
+        modifier
             .fillMaxSize()
             .onSizeChanged { size = it }
             .then(
@@ -46,13 +47,14 @@ fun HotCornerOverlay(
                     Modifier.pointerInput(size) {
                         val cornerSize = minOf(size.width, size.height) * 0.14f
                         detectTapGestures { offset ->
-                            val corner = when {
-                                offset.x <= cornerSize && offset.y <= cornerSize -> ScreenCorner.TOP_START
-                                offset.x >= size.width - cornerSize && offset.y <= cornerSize -> ScreenCorner.TOP_END
-                                offset.x <= cornerSize && offset.y >= size.height - cornerSize -> ScreenCorner.BOTTOM_START
-                                offset.x >= size.width - cornerSize && offset.y >= size.height - cornerSize -> ScreenCorner.BOTTOM_END
-                                else -> null
-                            }
+                            val corner =
+                                when {
+                                    offset.x <= cornerSize && offset.y <= cornerSize -> ScreenCorner.TOP_START
+                                    offset.x >= size.width - cornerSize && offset.y <= cornerSize -> ScreenCorner.TOP_END
+                                    offset.x <= cornerSize && offset.y >= size.height - cornerSize -> ScreenCorner.BOTTOM_START
+                                    offset.x >= size.width - cornerSize && offset.y >= size.height - cornerSize -> ScreenCorner.BOTTOM_END
+                                    else -> null
+                                }
                             corner?.let { onAction(it.toAction()) }
                         }
                     }

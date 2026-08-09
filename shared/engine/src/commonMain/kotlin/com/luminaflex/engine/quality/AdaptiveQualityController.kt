@@ -47,6 +47,7 @@ class AdaptiveQualityController(
     private var preset: QualityPreset = initialPreset
 
     private val _level = MutableStateFlow(presetCap(initialPreset))
+
     /** The currently requested quality level, for UI display. */
     val level: StateFlow<AdaptiveQualityLevel> = _level.asStateFlow()
 
@@ -109,10 +110,11 @@ class AdaptiveQualityController(
         val cap = presetCap(preset)
 
         // Downward decision: the worse of smoothed and latest, for immediacy.
-        val downTarget = worseOf(
-            levelFor(emaLatencyMs, emaPacketLoss),
-            levelFor(latestLatencyMs, latestPacketLoss),
-        )
+        val downTarget =
+            worseOf(
+                levelFor(emaLatencyMs, emaPacketLoss),
+                levelFor(latestLatencyMs, latestPacketLoss),
+            )
         if (downTarget.ordinal > current.ordinal) {
             applyLevel(downTarget) // down-targets are always within the cap
             consecutiveStableSamples = 0
@@ -146,14 +148,13 @@ class AdaptiveQualityController(
         return AdaptiveQualityLevel.CRITICAL
     }
 
-    private fun worseOf(a: AdaptiveQualityLevel, b: AdaptiveQualityLevel): AdaptiveQualityLevel =
-        if (a.ordinal >= b.ordinal) a else b
+    private fun worseOf(a: AdaptiveQualityLevel, b: AdaptiveQualityLevel): AdaptiveQualityLevel = if (a.ordinal >= b.ordinal) a else b
 
     /** The fixed quality level (and AUTO ceiling) for a given preset. */
     private fun presetCap(preset: QualityPreset): AdaptiveQualityLevel = when (preset) {
-        QualityPreset.AUTO          -> AdaptiveQualityLevel.EXCELLENT
-        QualityPreset.QUALITY       -> AdaptiveQualityLevel.EXCELLENT
-        QualityPreset.BALANCED      -> AdaptiveQualityLevel.GOOD
+        QualityPreset.AUTO -> AdaptiveQualityLevel.EXCELLENT
+        QualityPreset.QUALITY -> AdaptiveQualityLevel.EXCELLENT
+        QualityPreset.BALANCED -> AdaptiveQualityLevel.GOOD
         QualityPreset.LOW_BANDWIDTH -> AdaptiveQualityLevel.POOR
     }
 

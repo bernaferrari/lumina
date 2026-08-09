@@ -21,26 +21,11 @@ data class VncConnectOptions(
     val useTls: Boolean = false,
 )
 
-data class RustSftpEntry(
-    val name: String,
-    val path: String,
-    val isDirectory: Boolean,
-    val sizeBytes: Long,
-)
+data class RustSftpEntry(val name: String, val path: String, val isDirectory: Boolean, val sizeBytes: Long)
 
-data class RustSftpListing(
-    val currentPath: String,
-    val parentPath: String?,
-    val entries: List<RustSftpEntry>,
-)
+data class RustSftpListing(val currentPath: String, val parentPath: String?, val entries: List<RustSftpEntry>)
 
-data class RustVncDisplay(
-    val index: Int,
-    val width: Int,
-    val height: Int,
-    val name: String,
-    val primary: Boolean,
-)
+data class RustVncDisplay(val index: Int, val width: Int, val height: Int, val name: String, val primary: Boolean)
 
 fun RustVncDisplay.toRemoteDisplay(): RemoteDisplay = RemoteDisplay(
     index = index,
@@ -50,13 +35,7 @@ fun RustVncDisplay.toRemoteDisplay(): RemoteDisplay = RemoteDisplay(
     primary = primary,
 )
 
-data class RustRdpDisplay(
-    val index: Int,
-    val width: Int,
-    val height: Int,
-    val name: String,
-    val primary: Boolean,
-)
+data class RustRdpDisplay(val index: Int, val width: Int, val height: Int, val name: String, val primary: Boolean)
 
 fun RustRdpDisplay.toRemoteDisplay(): RemoteDisplay = RemoteDisplay(
     index = index,
@@ -66,18 +45,9 @@ fun RustRdpDisplay.toRemoteDisplay(): RemoteDisplay = RemoteDisplay(
     primary = primary,
 )
 
-data class RustSshExecResult(
-    val exitCode: Int,
-    val output: String,
-)
+data class RustSshExecResult(val exitCode: Int, val output: String)
 
-data class RustVncCursor(
-    val width: Int,
-    val height: Int,
-    val hotspotX: Int,
-    val hotspotY: Int,
-    val rgba: ByteArray,
-) {
+data class RustVncCursor(val width: Int, val height: Int, val hotspotX: Int, val hotspotY: Int, val rgba: ByteArray) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is RustVncCursor) return false

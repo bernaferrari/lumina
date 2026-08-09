@@ -10,13 +10,14 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TransportNegotiationTest {
-    private val luminaTransports = listOf(
-        TransportType.MOQ,
-        TransportType.QUIC,
-        TransportType.RELAY,
-        TransportType.WEBRTC,
-        TransportType.WEBTRANSPORT,
-    )
+    private val luminaTransports =
+        listOf(
+            TransportType.MOQ,
+            TransportType.QUIC,
+            TransportType.RELAY,
+            TransportType.WEBRTC,
+            TransportType.WEBTRANSPORT,
+        )
     private val preferences = TransportPreference.values().toList()
 
     @Test
@@ -105,10 +106,11 @@ class TransportNegotiationTest {
                             "expected null for empty intersection (host=$hostSet client=$clientSet pref=$pref)",
                         )
                     } else {
-                        val resolved = assertNotNull(
-                            result,
-                            "expected non-null for host=$hostSet client=$clientSet pref=$pref",
-                        )
+                        val resolved =
+                            assertNotNull(
+                                result,
+                                "expected non-null for host=$hostSet client=$clientSet pref=$pref",
+                            )
                         assertTrue(
                             resolved in intersection,
                             "result $resolved not in intersection $intersection (host=$hostSet client=$clientSet pref=$pref)",

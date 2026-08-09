@@ -195,7 +195,9 @@ pub fn decode_hextile(
                     for _ in 0..subrect_count {
                         let color = if mask & 0x10 != 0 {
                             if data.len() < offset + bpp {
-                                return Err(LuminaError::Other("Hextile subrect color truncated".into()));
+                                return Err(LuminaError::Other(
+                                    "Hextile subrect color truncated".into(),
+                                ));
                             }
                             let c = data[offset..offset + bpp].to_vec();
                             offset += bpp;
@@ -382,7 +384,9 @@ fn decode_zrle_tile(
             let palette_len = data[offset] as usize + 1;
             offset += 1;
             if data.len() < offset + palette_len * bpp {
-                return Err(LuminaError::Other("ZRLE palette RLE colors truncated".into()));
+                return Err(LuminaError::Other(
+                    "ZRLE palette RLE colors truncated".into(),
+                ));
             }
             let palette: Vec<Vec<u8>> = (0..palette_len)
                 .map(|index| data[offset + index * bpp..offset + (index + 1) * bpp].to_vec())
@@ -418,7 +422,9 @@ fn decode_zrle_tile(
             framebuffer.blit_raw(x, y, w, h, &tile);
             Ok(offset)
         }
-        other => Err(LuminaError::Other(format!("unsupported ZRLE subencoding {other}"))),
+        other => Err(LuminaError::Other(format!(
+            "unsupported ZRLE subencoding {other}"
+        ))),
     }
 }
 
@@ -492,7 +498,9 @@ fn decode_tight_jpeg(
     let pixels = decoder
         .decode()
         .map_err(|error| LuminaError::Other(format!("Tight JPEG decode failed: {error}")))?;
-    let info = decoder.info().ok_or_else(|| LuminaError::Other("JPEG missing info".into()))?;
+    let info = decoder
+        .info()
+        .ok_or_else(|| LuminaError::Other("JPEG missing info".into()))?;
     let bpp = framebuffer.bpp();
     let mut raw = vec![0u8; w as usize * h as usize * bpp];
     match info.pixel_format {

@@ -13,6 +13,7 @@ data class LuminaConfig(
     val plugins: PluginSettings = PluginSettings(),
     val viewer: ViewerSettings = ViewerSettings(),
 )
+
 @Serializable
 data class AppSettings(
     val theme: String = "system",
@@ -65,10 +66,10 @@ enum class FrameRateOption(val fps: Int, val label: String) {
     ;
 
     companion object {
-        fun fromFps(fps: Int): FrameRateOption =
-            entries.find { it.fps == fps } ?: FPS_60
+        fun fromFps(fps: Int): FrameRateOption = entries.find { it.fps == fps } ?: FPS_60
     }
 }
+
 @Serializable
 enum class CodecPreference {
     /** Let the host and viewer negotiate the best mutually-supported codec. */
@@ -200,8 +201,4 @@ data class FeatureFlags(
 )
 
 @Serializable
-data class PluginSettings(
-    val enabled: List<String> = emptyList(),
-    val marketplaceUrl: String? = null,
-    val sandboxed: Boolean = true,
-)
+data class PluginSettings(val enabled: List<String> = emptyList(), val marketplaceUrl: String? = null, val sandboxed: Boolean = true)

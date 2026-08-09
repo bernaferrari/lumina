@@ -30,13 +30,9 @@ pub fn spawn_moq_publisher(
                 return;
             }
         };
-        if let Err(e) = runtime.block_on(run_moq_publisher(
-            relay_url,
-            bind,
-            tls,
-            namespace,
-            video_rx,
-        )) {
+        if let Err(e) =
+            runtime.block_on(run_moq_publisher(relay_url, bind, tls, namespace, video_rx))
+        {
             warn!("MOQ publisher exited: {e}");
         }
     });

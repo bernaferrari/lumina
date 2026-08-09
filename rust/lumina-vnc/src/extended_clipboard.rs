@@ -57,7 +57,9 @@ pub fn parse_server_cut_text(length: i32, bytes: &[u8]) -> Result<Option<Extende
         return Ok(None);
     }
     if bytes.len() < 4 {
-        return Err(LuminaError::Other("extended clipboard header truncated".into()));
+        return Err(LuminaError::Other(
+            "extended clipboard header truncated".into(),
+        ));
     }
     let flags = u32::from_be_bytes(bytes[0..4].try_into().expect("flags"));
     if flags & FLAG_CAPS != 0 || flags & FLAG_PROVIDE == 0 {
@@ -67,9 +69,9 @@ pub fn parse_server_cut_text(length: i32, bytes: &[u8]) -> Result<Option<Extende
     let zlib_payload = &bytes[4..];
     let mut decoder = ZlibDecoder::new(zlib_payload);
     let mut inflated = Vec::new();
-    decoder
-        .read_to_end(&mut inflated)
-        .map_err(|error| LuminaError::Other(format!("extended clipboard inflate failed: {error}")))?;
+    decoder.read_to_end(&mut inflated).map_err(|error| {
+        LuminaError::Other(format!("extended clipboard inflate failed: {error}"))
+    })?;
 
     let mut data = ExtendedClipboardData::default();
     let mut offset = 0usize;
@@ -82,10 +84,13 @@ pub fn parse_server_cut_text(length: i32, bytes: &[u8]) -> Result<Option<Extende
         if offset + 4 > inflated.len() {
             break;
         }
-        let size = u32::from_be_bytes(inflated[offset..offset + 4].try_into().expect("size")) as usize;
+        let size =
+            u32::from_be_bytes(inflated[offset..offset + 4].try_into().expect("size")) as usize;
         offset += 4;
         if offset + size > inflated.len() {
-            return Err(LuminaError::Other("extended clipboard payload truncated".into()));
+            return Err(LuminaError::Other(
+                "extended clipboard payload truncated".into(),
+            ));
         }
         let chunk = &inflated[offset..offset + size];
         offset += size;

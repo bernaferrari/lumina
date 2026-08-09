@@ -21,7 +21,7 @@ use std::net::SocketAddr;
 use lumina_core::error::LuminaError;
 use lumina_crypto::{Decryptor, Encryptor, LABEL_VIDEO_S2C};
 use lumina_transport::{
-    QuicClient, QuicConfig, QuicServer, VideoPacket, client_handshake, server_handshake,
+    client_handshake, server_handshake, QuicClient, QuicConfig, QuicServer, VideoPacket,
 };
 
 /// The shared credential both endpoints know (e.g. device access code). Because
@@ -94,13 +94,11 @@ async fn e2e_video_round_trips_through_authenticated_e2ee_handshake() {
         // arrives.
         let mut control = conn.accept_control_stream().await.expect("accept control");
 
-        // Authenticated ECDHE handshake — host side. A native viewer yields
-        // `Ok(Some(secret))`; the browser/gateway fallback (`None`) is not in
-        // play here because a real ClientHello arrives immediately.
+        // Authenticated ECDHE handshake — host side. Control remains disabled
+        // unless a real ClientHello arrives and authentication completes.
         let secret = server_handshake(&mut control, CREDENTIAL)
             .await
             .expect("host handshake");
-        let secret = secret.expect("native viewer handshake yields a SessionSecret");
         eprintln!("HOST: handshake done");
 
         // Host OPENs the video stream because the host is the side that WRITES
@@ -158,9 +156,7 @@ async fn e2e_video_round_trips_through_authenticated_e2ee_handshake() {
         let packet = video.recv_packet().await.expect("recv packet");
 
         let mut open = Decryptor::new(&secret.key(LABEL_VIDEO_S2C));
-        let plaintext = open
-            .decrypt_packet(&packet.payload)
-            .expect("decrypt frame");
+        let plaintext = open.decrypt_packet(&packet.payload).expect("decrypt frame");
 
         (secret, packet, plaintext)
     };
@@ -173,13 +169,10 @@ async fn e2e_video_round_trips_through_authenticated_e2ee_handshake() {
             .await
             .expect("viewer did not complete the round-trip within 10s");
 
-    let host_secret = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        host_handle,
-    )
-    .await
-    .expect("host did not complete the round-trip within 10s")
-    .expect("host task panicked");
+    let host_secret = tokio::time::timeout(std::time::Duration::from_secs(10), host_handle)
+        .await
+        .expect("host did not complete the round-trip within 10s")
+        .expect("host task panicked");
 
     // 1. The handshake succeeded on BOTH sides and both endpoints converged on
     //    the same host→viewer video key (mutual authentication + key agreement).
@@ -192,7 +185,10 @@ async fn e2e_video_round_trips_through_authenticated_e2ee_handshake() {
     // 2. Packet metadata survived the trip as a sealed keyframe.
     assert!(recv_packet.keyframe, "keyframe flag lost in transit");
     assert!(recv_packet.encrypted, "encrypted flag lost in transit");
-    assert_eq!(recv_packet.timestamp_us, 1, "timestamp_us changed in transit");
+    assert_eq!(
+        recv_packet.timestamp_us, 1,
+        "timestamp_us changed in transit"
+    );
 
     // 3. The AEAD-protected payload round-trips bit-for-bit: what the host
     //    sealed is exactly what the viewer recovered.

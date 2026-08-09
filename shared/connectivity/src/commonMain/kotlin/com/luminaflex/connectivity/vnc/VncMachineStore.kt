@@ -13,14 +13,11 @@ import com.luminaflex.domain.repository.SessionRepository
 import org.koin.core.annotation.Factory
 
 @Factory
-class VncMachineStore(
-    private val sessionRepository: SessionRepository,
-    private val hostRepository: HostRepository,
-) {
-    suspend fun loadMachines(): List<VncMachine> =
-        sessionRepository.getProfiles()
-            .mapNotNull { it.toVncMachine() }
-            .sortedBy { it.name.lowercase() }
+class VncMachineStore(private val sessionRepository: SessionRepository, private val hostRepository: HostRepository) {
+    suspend fun loadMachines(): List<VncMachine> = sessionRepository
+        .getProfiles()
+        .mapNotNull { it.toVncMachine() }
+        .sortedBy { it.name.lowercase() }
 
     suspend fun saveMachine(machine: VncMachine) {
         val profile = machine.toConnectionProfile()
@@ -34,9 +31,8 @@ class VncMachineStore(
         profile?.hostId?.let { hostRepository.removeHost(it) }
     }
 
-    suspend fun profileForHostId(hostId: String): ConnectionProfile? =
-        sessionRepository.getProfiles().find { it.hostId == hostId }
-            ?: sessionRepository.getProfiles().find { it.id == hostId }
+    suspend fun profileForHostId(hostId: String): ConnectionProfile? = sessionRepository.getProfiles().find { it.hostId == hostId }
+        ?: sessionRepository.getProfiles().find { it.id == hostId }
 }
 
 fun ConnectionProfile.toVncMachine(): VncMachine? {

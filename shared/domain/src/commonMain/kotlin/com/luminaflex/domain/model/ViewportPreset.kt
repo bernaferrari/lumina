@@ -7,12 +7,7 @@ import kotlinx.serialization.Serializable
  * [widthDp] and [heightDp] of 0 mean unconstrained (fill window).
  */
 @Serializable
-data class ViewportPreset(
-    val id: String,
-    val label: String,
-    val widthDp: Int,
-    val heightDp: Int,
-) {
+data class ViewportPreset(val id: String, val label: String, val widthDp: Int, val heightDp: Int) {
     val isFull: Boolean get() = widthDp <= 0 || heightDp <= 0
 
     val aspectRatio: Float?
@@ -39,25 +34,26 @@ data class ViewportPreset(
             )
         }
 
-        val defaults: List<ViewportPreset> = listOf(
-            Full,
-            IPhone15Pro,
-            Pixel8,
-            GalaxyS24,
-            IPhoneSe,
-            Tablet10,
-        )
+        val defaults: List<ViewportPreset> =
+            listOf(
+                Full,
+                IPhone15Pro,
+                Pixel8,
+                GalaxyS24,
+                IPhoneSe,
+                Tablet10,
+            )
 
-        fun byId(id: String): ViewportPreset =
-            defaults.find { it.id == id } ?: Full
+        fun byId(id: String): ViewportPreset = defaults.find { it.id == id } ?: Full
 
         fun cycle(current: ViewportPreset, streamFrame: Pair<Int, Int>?): ViewportPreset {
-            val ordered = buildList {
-                addAll(defaults)
-                streamFrame?.let { (w, h) ->
-                    if (h > w) add(matchStream(w, h))
-                }
-            }.distinctBy { it.id }
+            val ordered =
+                buildList {
+                    addAll(defaults)
+                    streamFrame?.let { (w, h) ->
+                        if (h > w) add(matchStream(w, h))
+                    }
+                }.distinctBy { it.id }
 
             val index = ordered.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
             return ordered[(index + 1) % ordered.size]

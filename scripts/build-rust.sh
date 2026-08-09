@@ -37,7 +37,7 @@ fi
 if [[ "$TARGET" == "release" ]]; then
   echo "==> Generating UniFFI Kotlin bindings (release)..."
   mkdir -p ../shared/engine/generated/uniffi
-  BINDGEN_ARGS=(--bin uniffi-bindgen -- generate --language kotlin --library --out-dir ../shared/engine/generated/uniffi)
+  BINDGEN_ARGS=(--features bindgen-cli --bin uniffi-bindgen -- generate --language kotlin --library --out-dir ../shared/engine/generated/uniffi)
   cargo run "${BINDGEN_ARGS[@]}" target/release/liblumina_ffi.dylib 2>/dev/null \
     || cargo run "${BINDGEN_ARGS[@]}" target/release/liblumina_ffi.so 2>/dev/null \
     || cargo run "${BINDGEN_ARGS[@]}" target/debug/liblumina_ffi.dylib

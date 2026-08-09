@@ -298,17 +298,13 @@ fn encode_screenshot_png(frame: LuminaVideoFrame) -> LuminaVideoFrame {
     {
         return frame;
     }
-    let Some(image) =
-        image::RgbaImage::from_raw(frame.width, frame.height, frame.data.clone())
+    let Some(image) = image::RgbaImage::from_raw(frame.width, frame.height, frame.data.clone())
     else {
         return frame;
     };
     let mut png = Vec::new();
     if image
-        .write_to(
-            &mut std::io::Cursor::new(&mut png),
-            image::ImageFormat::Png,
-        )
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .is_err()
     {
         return frame;

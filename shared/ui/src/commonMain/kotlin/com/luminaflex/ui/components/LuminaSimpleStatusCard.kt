@@ -13,11 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun LuminaSimpleStatusCard(
-    tailscaleActive: Boolean,
-    onConnectFromAnywhere: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun LuminaSimpleStatusCard(tailscaleActive: Boolean, onConnectFromAnywhere: () -> Unit, modifier: Modifier = Modifier) {
     LuminaExpressiveSurface(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -36,7 +32,8 @@ fun LuminaSimpleStatusCard(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = if (tailscaleActive) {
+                        text =
+                        if (tailscaleActive) {
                             "Private network is on — connect from anywhere securely."
                         } else {
                             "Turn on Tailscale (or use a relay code) to reach devices when traveling."

@@ -55,6 +55,8 @@ pub struct TransferRecord {
     pub message: String,
     pub status: String,
     pub created_at: f64,
+    pub new_session_id: String,
+    pub new_session_token: String,
 }
 
 impl RelayStore {
@@ -134,7 +136,9 @@ impl RelayStore {
                  to_device   TEXT NOT NULL,
                  message     TEXT NOT NULL DEFAULT '',
                  status      TEXT NOT NULL,
-                 created_at  REAL NOT NULL
+                 created_at  REAL NOT NULL,
+                 new_session_id    TEXT NOT NULL DEFAULT '',
+                 new_session_token TEXT NOT NULL DEFAULT ''
              );
              CREATE INDEX IF NOT EXISTS idx_session_transfers_session_id
                  ON session_transfers(session_id);",
@@ -142,6 +146,18 @@ impl RelayStore {
         // Idempotent column migration for pre-existing databases.
         ensure_column(conn, "session_history", "notes", "TEXT NOT NULL DEFAULT ''")?;
         ensure_column(conn, "session_history", "tags", "TEXT NOT NULL DEFAULT ''")?;
+        ensure_column(
+            conn,
+            "session_transfers",
+            "new_session_id",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
+        ensure_column(
+            conn,
+            "session_transfers",
+            "new_session_token",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
         Ok(())
     }
 
@@ -168,7 +184,10 @@ impl RelayStore {
         let bak = json_path.with_extension("bak");
         std::fs::rename(json_path, &bak)
             .with_context(|| format!("renaming {} to {}", json_path.display(), bak.display()))?;
-        tracing::info!("migrated {count} device(s) from {} into SQLite", json_path.display());
+        tracing::info!(
+            "migrated {count} device(s) from {} into SQLite",
+            json_path.display()
+        );
         Ok(())
     }
 
@@ -215,9 +234,11 @@ impl RelayStore {
 
     pub fn device_exists(&self, id: &str) -> bool {
         let conn = self.conn.lock();
-        conn.query_row("SELECT 1 FROM devices WHERE id = ?1", params![id], |_| Ok(()))
-            .optional()
-            .is_ok_and(|o| o.is_some())
+        conn.query_row("SELECT 1 FROM devices WHERE id = ?1", params![id], |_| {
+            Ok(())
+        })
+        .optional()
+        .is_ok_and(|o| o.is_some())
     }
 
     pub fn list_devices(&self) -> Vec<DeviceRecord> {
@@ -443,7 +464,13 @@ impl RelayStore {
             .query_row(
                 "SELECT device_id, password_hash, expires FROM support_codes WHERE code = ?1",
                 params![code],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, f64>(2)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, f64>(2)?,
+                    ))
+                },
             )
             .optional()
             .ok()
@@ -456,7 +483,10 @@ impl RelayStore {
 
     pub fn prune_expired_support_codes(&self, now: f64) {
         let conn = self.conn.lock();
-        let _ = conn.execute("DELETE FROM support_codes WHERE expires <= ?1", params![now]);
+        let _ = conn.execute(
+            "DELETE FROM support_codes WHERE expires <= ?1",
+            params![now],
+        );
     }
 
     // --- session history ---------------------------------------------------
@@ -503,6 +533,24 @@ impl RelayStore {
             return Vec::new();
         };
         stmt.query_map(params![limit as i64], row_to_log)
+            .map(|rows| rows.filter_map(|item| item.ok()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Newest-first history rows belonging to one authenticated device.
+    pub fn recent_session_logs_for_device(
+        &self,
+        device_id: &str,
+        limit: usize,
+    ) -> Vec<SessionLogEntry> {
+        let conn = self.conn.lock();
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT timestamp, device_id, viewer_ip_hash, session_id, transport, started_at, ended_at, notes, tags
+             FROM session_history WHERE device_id = ?1 ORDER BY id DESC LIMIT ?2",
+        ) else {
+            return Vec::new();
+        };
+        stmt.query_map(params![device_id, limit as i64], row_to_log)
             .map(|rows| rows.filter_map(|item| item.ok()).collect())
             .unwrap_or_default()
     }
@@ -576,21 +624,24 @@ impl RelayStore {
 
     /// Record a new session transfer as `pending`. Idempotent per `transfer_id`
     /// (a re-insert replaces the row). Returns the persisted record's id.
-    pub fn record_transfer(
-        &self,
-        transfer_id: &str,
-        session_id: &str,
-        from_device: &str,
-        to_device: &str,
-        message: &str,
-        created_at: f64,
-    ) {
+    pub fn record_transfer(&self, record: &TransferRecord) {
         let conn = self.conn.lock();
         let _ = conn.execute(
             "INSERT OR REPLACE INTO session_transfers
-                (transfer_id, session_id, from_device, to_device, message, status, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6)",
-            params![transfer_id, session_id, from_device, to_device, message, created_at],
+                (transfer_id, session_id, from_device, to_device, message, status, created_at,
+                 new_session_id, new_session_token)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                record.transfer_id,
+                record.session_id,
+                record.from_device,
+                record.to_device,
+                record.message,
+                record.status,
+                record.created_at,
+                record.new_session_id,
+                record.new_session_token
+            ],
         );
     }
 
@@ -598,7 +649,8 @@ impl RelayStore {
     pub fn get_transfer(&self, transfer_id: &str) -> Option<TransferRecord> {
         let conn = self.conn.lock();
         conn.query_row(
-            "SELECT transfer_id, session_id, from_device, to_device, message, status, created_at
+            "SELECT transfer_id, session_id, from_device, to_device, message, status, created_at,
+                    new_session_id, new_session_token
              FROM session_transfers WHERE transfer_id = ?1",
             params![transfer_id],
             row_to_transfer,
@@ -613,7 +665,8 @@ impl RelayStore {
     pub fn pending_transfers_for(&self, to_device: &str) -> Vec<TransferRecord> {
         let conn = self.conn.lock();
         let Ok(mut stmt) = conn.prepare(
-            "SELECT transfer_id, session_id, from_device, to_device, message, status, created_at
+            "SELECT transfer_id, session_id, from_device, to_device, message, status, created_at,
+                    new_session_id, new_session_token
              FROM session_transfers WHERE to_device = ?1 AND status = 'pending'
              ORDER BY created_at DESC",
         ) else {
@@ -654,7 +707,8 @@ impl RelayStore {
     pub fn transfers_for_session(&self, session_id: &str) -> Vec<TransferRecord> {
         let conn = self.conn.lock();
         let Ok(mut stmt) = conn.prepare(
-            "SELECT transfer_id, session_id, from_device, to_device, message, status, created_at
+            "SELECT transfer_id, session_id, from_device, to_device, message, status, created_at,
+                    new_session_id, new_session_token
              FROM session_transfers WHERE session_id = ?1
              ORDER BY created_at DESC",
         ) else {
@@ -707,6 +761,8 @@ fn row_to_transfer(row: &Row<'_>) -> rusqlite::Result<TransferRecord> {
         message: row.get(4)?,
         status: row.get(5)?,
         created_at: row.get(6)?,
+        new_session_id: row.get(7)?,
+        new_session_token: row.get(8)?,
     })
 }
 
@@ -719,7 +775,9 @@ fn ensure_column(conn: &Connection, table: &str, column: &str, definition: &str)
         .filter_map(Result::ok)
         .any(|name| name == column);
     if !present {
-        conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition};"))?;
+        conn.execute_batch(&format!(
+            "ALTER TABLE {table} ADD COLUMN {column} {definition};"
+        ))?;
     }
     Ok(())
 }
@@ -784,8 +842,14 @@ mod tests {
         let rotated = store.get_device("333333333").unwrap();
         assert_eq!(rotated.password_hash, new_hash);
         assert_ne!(rotated.password_hash, original.password_hash);
-        assert!(crate::auth::verify_password("new-secret", &rotated.password_hash));
-        assert!(!crate::auth::verify_password("stale-secret", &rotated.password_hash));
+        assert!(crate::auth::verify_password(
+            "new-secret",
+            &rotated.password_hash
+        ));
+        assert!(!crate::auth::verify_password(
+            "stale-secret",
+            &rotated.password_hash
+        ));
 
         // Unknown device -> no row touched.
         assert!(!store.set_device_password_hash("missing", &new_hash));
@@ -855,16 +919,52 @@ mod tests {
         let recent = store.recent_session_logs(5);
         assert_eq!(recent.len(), 5);
         // Newest first.
-        assert_eq!(recent[0].session_id, format!("s{}", MAX_SESSION_HISTORY + 49));
+        assert_eq!(
+            recent[0].session_id,
+            format!("s{}", MAX_SESSION_HISTORY + 49)
+        );
         // The cap trimmed the oldest; only MAX_SESSION_HISTORY rows survive.
         assert!(store.find_session_log("s0").is_none());
-        assert!(store.find_session_log(&format!("s{}", MAX_SESSION_HISTORY + 49)).is_some());
+        assert!(store
+            .find_session_log(&format!("s{}", MAX_SESSION_HISTORY + 49))
+            .is_some());
         // Finalize stamps ended_at once.
         store.finalize_session_logs(&[format!("s{}", MAX_SESSION_HISTORY + 49)], 999.0);
         assert_eq!(
-            store.find_session_log(&format!("s{}", MAX_SESSION_HISTORY + 49)).unwrap().ended_at,
+            store
+                .find_session_log(&format!("s{}", MAX_SESSION_HISTORY + 49))
+                .unwrap()
+                .ended_at,
             Some(999.0)
         );
+    }
+
+    #[test]
+    fn session_history_is_scoped_to_authenticated_device() {
+        let store = RelayStore::in_memory().unwrap();
+        for (session_id, device_id, timestamp) in [
+            ("a-1", "device-a", 1.0),
+            ("b-1", "device-b", 2.0),
+            ("a-2", "device-a", 3.0),
+        ] {
+            store.insert_session_log(&SessionLogEntry {
+                timestamp,
+                device_id: device_id.into(),
+                viewer_ip_hash: "hash".into(),
+                session_id: session_id.into(),
+                transport: "WEBRTC".into(),
+                started_at: timestamp,
+                ended_at: None,
+                notes: String::new(),
+                tags: Vec::new(),
+            });
+        }
+
+        let device_a = store.recent_session_logs_for_device("device-a", 10);
+
+        assert_eq!(device_a.len(), 2);
+        assert_eq!(device_a[0].session_id, "a-2");
+        assert!(device_a.iter().all(|entry| entry.device_id == "device-a"));
     }
 
     #[test]

@@ -31,11 +31,14 @@ impl SelfSigned {
 pub fn generate_self_signed() -> Result<SelfSigned> {
     let mut params = CertificateParams::new(vec!["lumina.local".to_string()])
         .map_err(|error| LuminaError::Transport(error.to_string()))?;
-    params.distinguished_name.push(DnType::CommonName, "LuminaFlex");
     params
-        .subject_alt_names
-        .push(SanType::DnsName("lumina.local".try_into().expect("dns name")));
-    let key_pair = KeyPair::generate().map_err(|error| LuminaError::Transport(error.to_string()))?;
+        .distinguished_name
+        .push(DnType::CommonName, "LuminaFlex");
+    params.subject_alt_names.push(SanType::DnsName(
+        "lumina.local".try_into().expect("dns name"),
+    ));
+    let key_pair =
+        KeyPair::generate().map_err(|error| LuminaError::Transport(error.to_string()))?;
     let cert = params
         .self_signed(&key_pair)
         .map_err(|error| LuminaError::Transport(error.to_string()))?;
@@ -63,7 +66,9 @@ pub fn transport_config(enable_bbr: bool, max_idle_timeout_ms: u64) -> Arc<quinn
         transport.congestion_controller_factory(Arc::new(BbrConfig::default()));
     }
     if max_idle_timeout_ms > 0 {
-        if let Ok(timeout) = quinn::IdleTimeout::try_from(Duration::from_millis(max_idle_timeout_ms)) {
+        if let Ok(timeout) =
+            quinn::IdleTimeout::try_from(Duration::from_millis(max_idle_timeout_ms))
+        {
             transport.max_idle_timeout(Some(timeout));
         }
     }
@@ -129,9 +134,8 @@ struct TrustedCertVerifier {
 /// rustls via the `ring` feature). Built once and reused for every handshake.
 /// Mirrors `lumina-rdp` / `lumina-vnc` TOFU verifiers — never accept signatures
 /// unconditionally.
-static SIGNATURE_ALGS: LazyLock<WebPkiSupportedAlgorithms> = LazyLock::new(|| {
-    rustls::crypto::ring::default_provider().signature_verification_algorithms
-});
+static SIGNATURE_ALGS: LazyLock<WebPkiSupportedAlgorithms> =
+    LazyLock::new(|| rustls::crypto::ring::default_provider().signature_verification_algorithms);
 
 impl ServerCertVerifier for TrustedCertVerifier {
     fn verify_server_cert(

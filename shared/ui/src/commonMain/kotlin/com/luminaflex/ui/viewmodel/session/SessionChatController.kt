@@ -25,16 +25,14 @@ class SessionChatController(
     private val rustBridge: RustEngineBridge,
 ) {
     /** The chat slice of [SessionUiState]. */
-    data class Slice(
-        val chatVisible: Boolean,
-        val chatMessages: List<ChatMessage>,
-    )
+    data class Slice(val chatVisible: Boolean, val chatMessages: List<ChatMessage>)
 
     private val uiState: StateFlow<SessionUiState> = host.container.stateFlow
 
-    val state: StateFlow<Slice> = uiState
-        .map { it.toSlice() }
-        .stateIn(scope, SharingStarted.Eagerly, uiState.value.toSlice())
+    val state: StateFlow<Slice> =
+        uiState
+            .map { it.toSlice() }
+            .stateIn(scope, SharingStarted.Eagerly, uiState.value.toSlice())
 
     private fun SessionUiState.toSlice() = Slice(
         chatVisible = chatVisible,
@@ -50,11 +48,13 @@ class SessionChatController(
         if (trimmed.isEmpty() || state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         reduce {
             state.copy(
-                chatMessages = state.chatMessages + ChatMessage(
-                    text = trimmed,
-                    fromHost = false,
-                    timestampMs = Clock.System.now().toEpochMilliseconds(),
-                ),
+                chatMessages =
+                state.chatMessages +
+                    ChatMessage(
+                        text = trimmed,
+                        fromHost = false,
+                        timestampMs = Clock.System.now().toEpochMilliseconds(),
+                    ),
             )
         }
         runCatching { rustBridge.sendChat(trimmed) }

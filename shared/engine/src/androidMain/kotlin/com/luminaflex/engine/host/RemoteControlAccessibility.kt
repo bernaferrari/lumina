@@ -5,10 +5,11 @@ import android.content.Intent
 import android.provider.Settings
 
 fun isRemoteControlAccessibilityEnabled(context: Context): Boolean {
-    val enabled = Settings.Secure.getString(
-        context.contentResolver,
-        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-    ) ?: return false
+    val enabled =
+        Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        ) ?: return false
     val expected = "${context.packageName}/${AndroidRemoteInputInjector::class.java.canonicalName}"
     return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
 }

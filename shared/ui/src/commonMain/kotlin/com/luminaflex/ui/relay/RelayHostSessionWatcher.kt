@@ -6,12 +6,12 @@ import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.ui.platform.isLocalHostRunning
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.koin.core.annotation.Singleton
 
 /** Accepts inbound relay viewer sessions over WebRTC while this device is sharing. */
@@ -26,12 +26,13 @@ class RelayHostSessionWatcher(
 
     fun start(scope: CoroutineScope) {
         if (job?.isActive == true) return
-        job = scope.launch {
-            while (isActive) {
-                pollPendingSession()
-                delay(2_000)
+        job =
+            scope.launch {
+                while (isActive) {
+                    pollPendingSession()
+                    delay(2_000)
+                }
             }
-        }
     }
 
     fun stop() {
@@ -44,9 +45,18 @@ class RelayHostSessionWatcher(
         if (!isLocalHostRunning()) return
 
         val config = configRepository.getConfig()
-        val relayUrl = config.connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return
-        val deviceId = config.connectivity.relayDeviceId?.trim()?.takeIf { it.isNotEmpty() } ?: return
-        val token = config.connectivity.relayDeviceToken?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val relayUrl =
+            config.connectivity.relayUrl
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: return
+        val deviceId =
+            config.connectivity.relayDeviceId
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: return
+        val token =
+            config.connectivity.relayDeviceToken
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: return
 
         val pending = relayDeviceRegistry.fetchPendingSession(relayUrl, deviceId, token) ?: return
         if (pending.sessionId == activeSessionId) return

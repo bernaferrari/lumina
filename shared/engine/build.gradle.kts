@@ -15,8 +15,15 @@ kotlin {
 
     android {
         namespace = "com.luminaflex.engine"
-        compileSdk = libs.versions.android.compileSdk.get().toInt()
-        minSdk = libs.versions.android.minSdk.get().toInt()
+        compileSdk =
+            libs.versions.android.compileSdk
+                .get()
+                .toInt()
+        minSdk =
+            libs.versions.android.minSdk
+                .get()
+                .toInt()
+        withHostTest {}
         androidResources {
             enable = true
         }
@@ -32,12 +39,14 @@ kotlin {
             cinterops {
                 val luminaFfi by creating {
                     defFile(project.file("src/nativeInterop/cinterop/lumina_ffi.def"))
-                    val frameworkSubdir = when (name) {
-                        "ios_arm64" -> "Debug-iphoneos"
-                        else -> "Debug-iphonesimulator"
-                    }
-                    val frameworkSearch = project.layout.buildDirectory
-                        .dir("cocoapods/synthetic/ios/build/$frameworkSubdir")
+                    val frameworkSubdir =
+                        when (name) {
+                            "ios_arm64" -> "Debug-iphoneos"
+                            else -> "Debug-iphonesimulator"
+                        }
+                    val frameworkSearch =
+                        project.layout.buildDirectory
+                            .dir("cocoapods/synthetic/ios/build/$frameworkSubdir")
                     val frameworkRoot = frameworkSearch.get().asFile.absolutePath
                     compilerOpts("-F$frameworkRoot")
                     compilerOpts("-I$frameworkRoot/LuminaFfi/LuminaFfi.framework/Headers")
@@ -118,4 +127,3 @@ tasks.named("cinteropLuminaFfiIosArm64") {
 koinCompiler {
     strictSafety = true
 }
-

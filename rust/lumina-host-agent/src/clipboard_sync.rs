@@ -95,7 +95,9 @@ fn rgba_to_png(image: &ImageData) -> Option<Vec<u8>> {
 fn decode_image_for_clipboard(mime_type: &str, bytes: &[u8]) -> Option<ImageData<'static>> {
     let dynamic = match mime_type {
         "image/png" => image::load_from_memory_with_format(bytes, ImageFormat::Png).ok(),
-        "image/jpeg" | "image/jpg" => image::load_from_memory_with_format(bytes, ImageFormat::Jpeg).ok(),
+        "image/jpeg" | "image/jpg" => {
+            image::load_from_memory_with_format(bytes, ImageFormat::Jpeg).ok()
+        }
         "image/gif" => image::load_from_memory_with_format(bytes, ImageFormat::Gif).ok(),
         "image/webp" => image::load_from_memory_with_format(bytes, ImageFormat::WebP).ok(),
         _ => image::load_from_memory(bytes).ok(),

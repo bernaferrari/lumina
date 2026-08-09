@@ -13,7 +13,6 @@ import java.net.NetworkInterface
 
 @Singleton
 actual class TailscaleProbe actual constructor() {
-
     actual suspend fun status(): TailscaleStatus = withContext(Dispatchers.IO) {
         val cliStatus = readTailscaleJson()
         if (cliStatus != null) {
@@ -29,11 +28,12 @@ actual class TailscaleProbe actual constructor() {
         val tailscaleStatus = status()
         if (!tailscaleStatus.available) return@withContext null
 
-        tailscaleStatus.peers.firstOrNull { peer ->
-            peer.id.equals(hostId, ignoreCase = true) ||
-                peer.hostName.equals(hostId, ignoreCase = true) ||
-                peer.dnsName?.contains(hostId, ignoreCase = true) == true
-        }?.tailscaleIp ?: run {
+        tailscaleStatus.peers
+            .firstOrNull { peer ->
+                peer.id.equals(hostId, ignoreCase = true) ||
+                    peer.hostName.equals(hostId, ignoreCase = true) ||
+                    peer.dnsName?.contains(hostId, ignoreCase = true) == true
+            }?.tailscaleIp ?: run {
             if (isTailscaleIp(hostId)) hostId else null
         }
     }
@@ -47,16 +47,20 @@ actual class TailscaleProbe actual constructor() {
         val root = Json.parseToJsonElement(json).jsonObject
         val self = root["Self"]?.jsonObject
         val localIp = self?.tailscaleIpv4()
-        val peers = root["Peer"]?.jsonObject.orEmpty().map { (peerId, element) ->
-            val peer = element.jsonObject
-            TailscalePeer(
-                id = peerId,
-                hostName = peer["HostName"]?.jsonPrimitive?.content.orEmpty(),
-                dnsName = peer["DNSName"]?.jsonPrimitive?.content,
-                tailscaleIp = peer.tailscaleIpv4().orEmpty(),
-                online = peer["Online"]?.jsonPrimitive?.booleanOrNull ?: false,
-            )
-        }.filter { it.tailscaleIp.isNotBlank() }
+        val peers =
+            root["Peer"]
+                ?.jsonObject
+                .orEmpty()
+                .map { (peerId, element) ->
+                    val peer = element.jsonObject
+                    TailscalePeer(
+                        id = peerId,
+                        hostName = peer["HostName"]?.jsonPrimitive?.content.orEmpty(),
+                        dnsName = peer["DNSName"]?.jsonPrimitive?.content,
+                        tailscaleIp = peer.tailscaleIpv4().orEmpty(),
+                        online = peer["Online"]?.jsonPrimitive?.booleanOrNull ?: false,
+                    )
+                }.filter { it.tailscaleIp.isNotBlank() }
 
         TailscaleStatus(
             available = localIp != null || detectTailscaleInterface(),
@@ -67,27 +71,30 @@ actual class TailscaleProbe actual constructor() {
 
     private fun JsonObject.tailscaleIpv4(): String? {
         val ips = this["TailscaleIPs"]?.jsonArray ?: return null
-        return ips.firstOrNull { element ->
-            val ip = element.jsonPrimitive.content
-            isTailscaleIp(ip)
-        }?.jsonPrimitive?.content
+        return ips
+            .firstOrNull { element ->
+                val ip = element.jsonPrimitive.content
+                isTailscaleIp(ip)
+            }?.jsonPrimitive
+            ?.content
     }
 
-    private fun detectTailscaleInterface(): Boolean =
-        NetworkInterface.getNetworkInterfaces().toList().any { iface ->
-            iface.isUp && (iface.name.startsWith("tailscale") || iface.displayName?.contains("tailscale", true) == true)
-        }
+    private fun detectTailscaleInterface(): Boolean = NetworkInterface.getNetworkInterfaces().toList().any { iface ->
+        iface.isUp && (iface.name.startsWith("tailscale") || iface.displayName?.contains("tailscale", true) == true)
+    }
 
-    private fun findTailscaleIpv4(): String? =
-        NetworkInterface.getNetworkInterfaces().toList()
-            .flatMap { it.inetAddresses.toList() }
-            .mapNotNull { it.hostAddress }
-            .firstOrNull { isTailscaleIp(it) }
+    private fun findTailscaleIpv4(): String? = NetworkInterface
+        .getNetworkInterfaces()
+        .toList()
+        .flatMap { it.inetAddresses.toList() }
+        .mapNotNull { it.hostAddress }
+        .firstOrNull { isTailscaleIp(it) }
 
     private fun runCommand(vararg args: String): String? = runCatching {
-        val process = ProcessBuilder(*args)
-            .redirectErrorStream(true)
-            .start()
+        val process =
+            ProcessBuilder(*args)
+                .redirectErrorStream(true)
+                .start()
         val output = process.inputStream.bufferedReader().readText()
         if (process.waitFor() == 0) output else null
     }.getOrNull()

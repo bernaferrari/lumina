@@ -52,7 +52,8 @@ fun AppLockScreen(
 
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxSize()
                 .padding(horizontal = 28.dp, vertical = 48.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -125,31 +126,31 @@ fun AppLockScreen(
 }
 
 @Composable
-private fun PinKeypad(
-    onDigit: (String) -> Unit,
-    onBackspace: () -> Unit,
-) {
-    val rows = listOf(
-        listOf("1", "2", "3"),
-        listOf("4", "5", "6"),
-        listOf("7", "8", "9"),
-        listOf("", "0", "⌫"),
-    )
+private fun PinKeypad(onDigit: (String) -> Unit, onBackspace: () -> Unit) {
+    val rows =
+        listOf(
+            listOf("1", "2", "3"),
+            listOf("4", "5", "6"),
+            listOf("7", "8", "9"),
+            listOf("", "0", "⌫"),
+        )
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         rows.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { key ->
                     when (key) {
                         "" -> Spacer(modifier = Modifier.size(72.dp))
-                        "⌫" -> IconButton(onClick = onBackspace, modifier = Modifier.size(72.dp)) {
-                            Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "Backspace")
-                        }
-                        else -> OutlinedButton(
-                            onClick = { onDigit(key) },
-                            modifier = Modifier.size(72.dp),
-                        ) {
-                            Text(key, style = MaterialTheme.typography.titleLarge)
-                        }
+                        "⌫" ->
+                            IconButton(onClick = onBackspace, modifier = Modifier.size(72.dp)) {
+                                Icon(Icons.AutoMirrored.Rounded.Backspace, contentDescription = "Backspace")
+                            }
+                        else ->
+                            OutlinedButton(
+                                onClick = { onDigit(key) },
+                                modifier = Modifier.size(72.dp),
+                            ) {
+                                Text(key, style = MaterialTheme.typography.titleLarge)
+                            }
                     }
                 }
             }

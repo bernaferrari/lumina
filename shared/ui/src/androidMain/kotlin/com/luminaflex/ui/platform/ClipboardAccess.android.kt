@@ -35,11 +35,12 @@ actual fun writeClipboardContent(content: ClipboardContent) {
             val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
             val cacheFile = File(context.cacheDir, "lumina_clip_${System.currentTimeMillis()}_${content.fileName}")
             cacheFile.writeBytes(content.bytes)
-            val uri = FileProvider.getUriForFile(
-                context,
-                "com.luminaflex.app.FileKitFileProvider",
-                cacheFile,
-            )
+            val uri =
+                FileProvider.getUriForFile(
+                    context,
+                    "com.luminaflex.app.FileKitFileProvider",
+                    cacheFile,
+                )
             val clip = ClipData.newUri(context.contentResolver, "lumina", uri)
             clip.addItem(ClipData.Item(uri))
             manager.setPrimaryClip(clip)

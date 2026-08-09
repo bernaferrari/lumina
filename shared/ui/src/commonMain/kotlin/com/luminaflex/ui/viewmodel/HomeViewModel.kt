@@ -1,55 +1,46 @@
 package com.luminaflex.ui.viewmodel
-import com.luminaflex.domain.model.isImplemented
 
+import com.luminaflex.connectivity.ConnectionMode
 import com.luminaflex.connectivity.ConnectivityManager
 import com.luminaflex.connectivity.rdp.RdpMachineStore
-import com.luminaflex.connectivity.rdp.toRdpMachine
-import com.luminaflex.connectivity.vnc.VncMachineStore
-import com.luminaflex.connectivity.vnc.toVncMachine
-import com.luminaflex.connectivity.vnc.connectionProfileForHost
-import com.luminaflex.domain.model.RdpMachine
-import com.luminaflex.domain.model.SessionInvitation
-import com.luminaflex.domain.model.VncMachine
-import com.luminaflex.domain.usecase.GenerateInvitationUseCase
-import com.luminaflex.domain.security.CredentialVault
-import com.luminaflex.domain.repository.SessionRepository
-import com.luminaflex.connectivity.ConnectionMode
 import com.luminaflex.connectivity.relay.RelayBootstrapClient
 import com.luminaflex.connectivity.relay.RelayDeviceRegistry
-import com.luminaflex.connectivity.relay.syncRelayBootstrap
 import com.luminaflex.connectivity.relay.isRelayDeviceId
-import com.luminaflex.ui.relay.RelayHostSessionWatcher
-import com.luminaflex.domain.model.HostPowerAction
-import com.luminaflex.domain.model.ConnectionStatus
-import com.luminaflex.domain.security.PinHasher
-import com.luminaflex.domain.model.ConnectivityPath
-import com.luminaflex.domain.model.LuminaConfig
-import com.luminaflex.domain.model.RemoteHost
-import com.luminaflex.domain.model.Platform
-import com.luminaflex.domain.model.SavedHost
-import com.luminaflex.domain.model.FrameRateOption
+import com.luminaflex.connectivity.relay.syncRelayBootstrap
+import com.luminaflex.connectivity.vnc.VncMachineStore
+import com.luminaflex.connectivity.vnc.toVncMachine
 import com.luminaflex.domain.model.CodecPreference
+import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.FrameRateCap
+import com.luminaflex.domain.model.FrameRateOption
+import com.luminaflex.domain.model.HostPowerAction
+import com.luminaflex.domain.model.LuminaConfig
+import com.luminaflex.domain.model.Platform
+import com.luminaflex.domain.model.RdpMachine
 import com.luminaflex.domain.model.ResolutionCap
-import com.luminaflex.domain.model.VideoCodec
+import com.luminaflex.domain.model.SavedHost
 import com.luminaflex.domain.model.StreamQualityPreset
-import com.luminaflex.domain.model.TransportPreference
-import com.luminaflex.domain.model.userLabel
-import com.luminaflex.domain.model.toTransportType
 import com.luminaflex.domain.model.StreamQualityProfiles
-import com.luminaflex.domain.model.ViewportPreset
+import com.luminaflex.domain.model.TransportPreference
+import com.luminaflex.domain.model.VideoCodec
+import com.luminaflex.domain.model.VncMachine
+import com.luminaflex.domain.model.isImplemented
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.repository.HostRepository
 import com.luminaflex.domain.repository.SavedHostRepository
+import com.luminaflex.domain.repository.SessionRepository
+import com.luminaflex.domain.security.CredentialVault
+import com.luminaflex.domain.security.PinHasher
+import com.luminaflex.domain.usecase.GenerateInvitationUseCase
+import com.luminaflex.engine.host.HostStatusChecker
 import com.luminaflex.eventlog.InteractionLogger
-import com.luminaflex.ui.preview.HostPreviewStore
-import com.luminaflex.network.WakeOnLan
 import com.luminaflex.ui.platform.interactionLogPlatformId
 import com.luminaflex.ui.platform.readHostCertBase64
 import com.luminaflex.ui.platform.supportsHostMode
+import com.luminaflex.ui.preview.HostPreviewStore
+import com.luminaflex.ui.relay.RelayHostSessionWatcher
 import com.luminaflex.ui.viewmodel.home.HomeConnectCoordinator
 import com.luminaflex.ui.viewmodel.home.HomeSettingsCoordinator
-import com.luminaflex.engine.host.HostStatusChecker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -59,101 +50,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.time.Clock
-import org.orbitmvi.orbit.Container
-import org.orbitmvi.orbit.ContainerHost
 import org.koin.core.annotation.Factory
 import org.koin.core.annotation.Named
+import org.orbitmvi.orbit.Container
+import org.orbitmvi.orbit.ContainerHost
 import org.orbitmvi.orbit.container
-
-data class HomeSettingsState(
-    val autoFindDevices: Boolean = true,
-    val autoConnectEnabled: Boolean = false,
-    val lastConnectedHostName: String? = null,
-    val tailscaleEnabled: Boolean = false,
-    val phoneViewportDefault: Boolean = false,
-    val hostLiveNotification: Boolean = true,
-    val theme: String = "system",
-    val streamQualityPreset: StreamQualityPreset = StreamQualityPreset.AUTO,
-    val highQualityColor: Boolean = false,
-    val smoothScaling: Boolean = true,
-    val streamQualitySummary: String = "Smart · 1080p",
-    val frameRateLock: Boolean = true,
-    val targetFps: Int = 60,
-    val requirePin: Boolean = false,
-    val hasPinSet: Boolean = false,
-    val biometricUnlock: Boolean = true,
-    val auditLogging: Boolean = false,
-    val developerMode: Boolean = false,
-    val hotCorners: Boolean = true,
-    val onDisconnectAction: HostPowerAction = HostPowerAction.LOCK,
-    val trustedHosts: List<String> = emptyList(),
-    val lastConnectedHostId: String? = null,
-    val menuBarIconEnabled: Boolean = true,
-    val hideDockWhenBackgrounded: Boolean = false,
-    val turnUrl: String = "",
-    val turnUsername: String = "",
-    val turnCredential: String = "",
-    val collaboration: Boolean = false,
-    val aiAssist: Boolean = false,
-    val printing: Boolean = false,
-    val relayUrl: String = "",
-    /** Actionable relay readiness line for Settings / host share UX. */
-    val relayOnboardingHint: String = "",
-    val autoReconnectSessions: Boolean = true,
-    val transportPreference: TransportPreference = TransportPreference.AUTO,
-    val codecPreference: CodecPreference = CodecPreference.AUTO,
-    val resolutionCap: ResolutionCap = ResolutionCap.NATIVE,
-    val frameRateCap: FrameRateCap = FrameRateCap.FPS_60,
-    /** Comma-separated CIDR ranges for the IP-allowlist text field (e.g. "192.168.1.0/24, 10.0.0.0/8"). */
-    val allowCidrList: String = "",
-    /** Hard cap on a single session's duration in minutes; 0 = unlimited. */
-    val maxSessionMinutes: Int = 0,
-    /** Auto-disconnect after this many idle minutes; 0 = unlimited. */
-    val idleTimeoutMinutes: Int = 0,
-    /** First-run wizard dismissed; suppresses the onboarding overlay. */
-    val onboardingCompleted: Boolean = false,
-)
-
-data class HomeState(
-    val hosts: List<RemoteHost> = emptyList(),
-    val savedHosts: List<RemoteHost> = emptyList(),
-    val nearbyHosts: List<RemoteHost> = emptyList(),
-    val addressBook: List<SavedHost> = emptyList(),
-    val isDiscovering: Boolean = false,
-    val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
-    val connectionMode: ConnectionMode = ConnectionMode.IDLE,
-    val tailscaleActive: Boolean = false,
-    val error: String? = null,
-    val settingsVisible: Boolean = false,
-    val settings: HomeSettingsState = HomeSettingsState(),
-    val statusMessage: String = "Find your computers and phones on this network.",
-    val isAutoConnecting: Boolean = false,
-    val relayUrl: String? = null,
-    val relayDeviceId: String? = null,
-    val relayDevicePassword: String? = null,
-    val relayDeviceName: String? = null,
-    val isRegisteringRelayDevice: Boolean = false,
-    /** Parsed from an inbound `lumina://connect` / web invitation link; pre-fills the connect form. */
-    val pendingInvitation: SessionInvitation? = null,
-    /** Share-this-computer invitation dialog: the generated deep link (null while loading/error). */
-    val invitationDialogVisible: Boolean = false,
-    val invitationUrl: String? = null,
-    val invitationWebUrl: String? = null,
-    val isGeneratingInvitation: Boolean = false,
-    val vncMachines: List<VncMachine> = emptyList(),
-    val addVncMachineSheetVisible: Boolean = false,
-    val rdpMachines: List<RdpMachine> = emptyList(),
-    val addRdpMachineSheetVisible: Boolean = false,
-    /** True once the persisted config has been applied; gates first-run UI that would otherwise flash before hydration. */
-    val configHydrated: Boolean = false,
-)
-
-sealed interface HomeSideEffect {
-    data class NavigateToSession(val hostId: String) : HomeSideEffect
-    data class ShowMessage(val message: String) : HomeSideEffect
-    data class CopyConfigYaml(val yaml: String) : HomeSideEffect
-}
+import kotlin.time.Clock
 
 @Factory
 class HomeViewModel(
@@ -175,7 +77,6 @@ class HomeViewModel(
     private val credentialVault: CredentialVault,
     @Named("main") private val scope: CoroutineScope,
 ) : ContainerHost<HomeState, HomeSideEffect> {
-
     override val container: Container<HomeState, HomeSideEffect> =
         scope.container(HomeState())
 
@@ -185,6 +86,7 @@ class HomeViewModel(
     private var hostStatusCreds: RelayStatusCreds? = null
 
     private val _hostStatuses = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+
     /** Relay-derived online state keyed by host id (only relay device ids are polled). */
     val hostStatuses: StateFlow<Map<String, Boolean>> = _hostStatuses.asStateFlow()
 
@@ -196,9 +98,10 @@ class HomeViewModel(
         scope.launch {
             hostRepository.observeHosts().collectLatest { hosts ->
                 val nearby = hosts.filter { it.online }
-                val saved = hosts
-                    .filter { !it.online }
-                    .sortedByDescending { it.lastSeen.orEmpty() }
+                val saved =
+                    hosts
+                        .filter { !it.online }
+                        .sortedByDescending { it.lastSeen.orEmpty() }
                 intent {
                     reduce {
                         state.copy(
@@ -250,9 +153,10 @@ class HomeViewModel(
             intent {
                 reduce {
                     val settings = config.toHomeSettings()
-                    val welcome = settings.lastConnectedHostName?.let { name ->
-                        "Welcome back — continue with $name or find another device."
-                    } ?: "Find your computers and phones on this network."
+                    val welcome =
+                        settings.lastConnectedHostName?.let { name ->
+                            "Welcome back — continue with $name or find another device."
+                        } ?: "Find your computers and phones on this network."
                     state.copy(
                         settings = settings,
                         statusMessage = welcome,
@@ -287,11 +191,12 @@ class HomeViewModel(
             }
             val hosts = connectivity.discoverHosts()
             hostPreviewStore.warmCache(hosts.map { it.id })
-            val message = when {
-                hosts.isEmpty() -> "Nothing found yet. Open Lumina on the device you want, then try again."
-                hosts.size == 1 -> "1 device ready — tap Open."
-                else -> "${hosts.size} devices ready — tap one to open."
-            }
+            val message =
+                when {
+                    hosts.isEmpty() -> "Nothing found yet. Open Lumina on the device you want, then try again."
+                    hosts.size == 1 -> "1 device ready — tap Open."
+                    else -> "${hosts.size} devices ready — tap one to open."
+                }
             reduce {
                 state.copy(
                     hosts = hosts,
@@ -314,7 +219,8 @@ class HomeViewModel(
     }
 
     fun enableTailscale() = intent {
-        connectivity.enableTailscale()
+        connectivity
+            .enableTailscale()
             .onSuccess {
                 val hosts = connectivity.discoverHosts()
                 hostPreviewStore.warmCache(hosts.map { it.id })
@@ -326,8 +232,7 @@ class HomeViewModel(
                     )
                 }
                 postSideEffect(HomeSideEffect.ShowMessage("Tailscale is ready."))
-            }
-            .onFailure { error ->
+            }.onFailure { error ->
                 postSideEffect(HomeSideEffect.ShowMessage(error.message ?: "Tailscale isn't available on this device."))
             }
     }
@@ -348,7 +253,6 @@ class HomeViewModel(
             discoverHosts(showErrors = false)
         }
     }
-
 
     fun configureRelayUrl(url: String) = intent {
         val normalized = homeConnect.normalizeRelayUrl(url) ?: return@intent
@@ -389,9 +293,10 @@ class HomeViewModel(
     }
 
     fun setSavedHostTransport(hostId: String, preference: TransportPreference) = intent {
-        val host = hostRepository.getHost(hostId)
-            ?: state.savedHosts.find { it.id == hostId }
-            ?: state.hosts.find { it.id == hostId }
+        val host =
+            hostRepository.getHost(hostId)
+                ?: state.savedHosts.find { it.id == hostId }
+                ?: state.hosts.find { it.id == hostId }
         val displayName = host?.displayName ?: hostId
         homeConnect.setSavedHostTransport(hostId, preference, displayName)
         postSideEffect(HomeSideEffect.ShowMessage(homeConnect.transportSavedMessage(preference)))
@@ -406,13 +311,7 @@ class HomeViewModel(
     }
 
     /** Add (or replace) a manual address-book entry from the Address Book screen. */
-    fun addSavedHost(
-        hostId: String,
-        displayName: String,
-        platform: Platform,
-        notes: String,
-        colorHex: String?,
-    ) = intent {
+    fun addSavedHost(hostId: String, displayName: String, platform: Platform, notes: String, colorHex: String?) = intent {
         val trimmedId = hostId.trim()
         val trimmedName = displayName.trim().ifEmpty { trimmedId }
         if (trimmedId.isEmpty()) return@intent
@@ -431,7 +330,7 @@ class HomeViewModel(
                 iconEmoji = existing?.iconEmoji,
             ),
         )
-        postSideEffect(HomeSideEffect.ShowMessage("Saved ${trimmedName}"))
+        postSideEffect(HomeSideEffect.ShowMessage("Saved $trimmedName"))
     }
 
     /** Edit an existing address-book entry (notes / color / display name / platform). */
@@ -566,9 +465,10 @@ class HomeViewModel(
             "host.connect_relay",
             mapOf("device_id" to trimmedId),
         )
-        val displayName = state.hosts.find { it.id == trimmedId }?.displayName
-            ?: state.savedHosts.find { it.id == trimmedId }?.displayName
-            ?: trimmedId
+        val displayName =
+            state.hosts.find { it.id == trimmedId }?.displayName
+                ?: state.savedHosts.find { it.id == trimmedId }?.displayName
+                ?: trimmedId
         homeConnect.prepareRelayDeviceConnect(trimmedId, trimmedPassword, displayName)
         reduce {
             state.copy(
@@ -597,8 +497,7 @@ class HomeViewModel(
     }
 
     /** Relay readiness copy for host/onboarding surfaces (Settings, share sheet). */
-    suspend fun relayOnboardingStatus() =
-        homeConnect.relayOnboardingHint(configRepository.getConfig())
+    suspend fun relayOnboardingStatus() = homeConnect.relayOnboardingHint(configRepository.getConfig())
 
     fun openAddVncMachineSheet() = intent {
         reduce { state.copy(addVncMachineSheetVisible = true) }
@@ -679,9 +578,11 @@ class HomeViewModel(
     }
 
     private suspend fun refreshVncMachines() {
-        val machines = sessionRepository.getProfiles()
-            .mapNotNull { it.toVncMachine() }
-            .sortedBy { it.name.lowercase() }
+        val machines =
+            sessionRepository
+                .getProfiles()
+                .mapNotNull { it.toVncMachine() }
+                .sortedBy { it.name.lowercase() }
         intent {
             reduce { state.copy(vncMachines = machines) }
         }
@@ -798,15 +699,17 @@ class HomeViewModel(
 
     fun setStreamQualityPreset(preset: StreamQualityPreset) = intent {
         val enableColor = preset == StreamQualityPreset.WIDE_P3 || state.settings.highQualityColor
-        val profile = StreamQualityProfiles.resolve(
-            configRepository.getConfig().streaming.copy(
-                qualityPreset = preset,
-                wideColorEnabled = enableColor,
-            ),
-        )
+        val profile =
+            StreamQualityProfiles.resolve(
+                configRepository.getConfig().streaming.copy(
+                    qualityPreset = preset,
+                    wideColorEnabled = enableColor,
+                ),
+            )
         updateConfig { config ->
             config.copy(
-                streaming = config.streaming.copy(
+                streaming =
+                config.streaming.copy(
                     qualityPreset = preset,
                     wideColorEnabled = enableColor,
                 ),
@@ -814,7 +717,8 @@ class HomeViewModel(
         }
         reduce {
             state.copy(
-                settings = state.settings.copy(
+                settings =
+                state.settings.copy(
                     streamQualityPreset = preset,
                     highQualityColor = enableColor,
                     streamQualitySummary = "${profile.label} · ${profile.detailLine}",
@@ -831,7 +735,8 @@ class HomeViewModel(
     fun setRequirePin(enabled: Boolean) = intent {
         updateConfig { config ->
             config.copy(
-                security = config.security.copy(
+                security =
+                config.security.copy(
                     requirePin = enabled,
                     pinHash = if (enabled) config.security.pinHash else null,
                 ),
@@ -945,8 +850,10 @@ class HomeViewModel(
     fun removeTrustedHost(hostId: String) = intent {
         updateConfig { config ->
             config.copy(
-                security = config.security.copy(
-                    trustedHosts = config.security.trustedHosts.filterNot {
+                security =
+                config.security.copy(
+                    trustedHosts =
+                    config.security.trustedHosts.filterNot {
                         it.equals(hostId, ignoreCase = true)
                     },
                 ),
@@ -954,8 +861,10 @@ class HomeViewModel(
         }
         reduce {
             state.copy(
-                settings = state.settings.copy(
-                    trustedHosts = state.settings.trustedHosts.filterNot {
+                settings =
+                state.settings.copy(
+                    trustedHosts =
+                    state.settings.trustedHosts.filterNot {
                         it.equals(hostId, ignoreCase = true)
                     },
                 ),
@@ -964,7 +873,10 @@ class HomeViewModel(
     }
 
     fun trustLastConnectedHost() = intent {
-        val hostId = state.settings.lastConnectedHostId?.trim().orEmpty()
+        val hostId =
+            state.settings.lastConnectedHostId
+                ?.trim()
+                .orEmpty()
         if (hostId.isBlank()) {
             postSideEffect(HomeSideEffect.ShowMessage("Connect to a device first, then add it here."))
             return@intent
@@ -1016,7 +928,8 @@ class HomeViewModel(
         val resolvedCodec = preference.toVideoCodec() ?: VideoCodec.AV1
         updateConfig { config ->
             config.copy(
-                streaming = config.streaming.copy(
+                streaming =
+                config.streaming.copy(
                     codecPreference = preference,
                     preferredCodec = resolvedCodec,
                 ),
@@ -1058,15 +971,17 @@ class HomeViewModel(
     fun setHighQualityColor(enabled: Boolean) = intent {
         interactionLogger.state("sheet.settings", "high_quality_color", mapOf("enabled" to enabled.toString()))
         val config = configRepository.getConfig()
-        val profile = StreamQualityProfiles.resolve(
-            config.streaming.copy(wideColorEnabled = enabled),
-        )
+        val profile =
+            StreamQualityProfiles.resolve(
+                config.streaming.copy(wideColorEnabled = enabled),
+            )
         updateConfig { current ->
             current.copy(streaming = current.streaming.copy(wideColorEnabled = enabled))
         }
         reduce {
             state.copy(
-                settings = state.settings.copy(
+                settings =
+                state.settings.copy(
                     highQualityColor = enabled,
                     streamQualitySummary = "${profile.label} · ${profile.detailLine}",
                 ),
@@ -1099,12 +1014,15 @@ class HomeViewModel(
             return
         }
 
-        val relayUrl = config.connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() } ?: run {
-            relayHeartbeatJob?.cancel()
-            relayHeartbeatJob = null
-            relayHostSessionWatcher.stop()
-            return
-        }
+        val relayUrl =
+            config.connectivity.relayUrl
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: run {
+                relayHeartbeatJob?.cancel()
+                relayHeartbeatJob = null
+                relayHostSessionWatcher.stop()
+                return
+            }
 
         val existingId = config.connectivity.relayDeviceId
         val existingToken = config.connectivity.relayDeviceToken
@@ -1128,18 +1046,21 @@ class HomeViewModel(
 
         intent { reduce { state.copy(isRegisteringRelayDevice = true) } }
         try {
-            val registration = relayDeviceRegistry.registerDevice(
-                relayUrl = relayUrl,
-                name = config.connectivity.relayDeviceName ?: "Lumina device",
-                platform = interactionLogPlatformId,
-                deviceId = existingId,
-                hostCertB64 = hostCertB64,
-            )
+            val registration =
+                relayDeviceRegistry.registerDevice(
+                    relayUrl = relayUrl,
+                    name = config.connectivity.relayDeviceName ?: "Lumina device",
+                    platform = interactionLogPlatformId,
+                    deviceId = existingId,
+                    hostCertB64 = hostCertB64,
+                )
             configRepository.updateConfig { current ->
                 current.copy(
-                    connectivity = current.connectivity.copy(
+                    connectivity =
+                    current.connectivity.copy(
                         relayDeviceId = registration.deviceId,
-                        relayDevicePassword = registration.password.takeIf { it.isNotBlank() }
+                        relayDevicePassword =
+                        registration.password.takeIf { it.isNotBlank() }
                             ?: current.connectivity.relayDevicePassword,
                         relayDeviceToken = registration.token,
                         relayDeviceName = registration.name,
@@ -1171,14 +1092,15 @@ class HomeViewModel(
         if (token.isBlank()) return
         relayHeartbeatJob?.cancel()
         relayHostSessionWatcher.start(scope)
-        relayHeartbeatJob = scope.launch {
-            while (isActive) {
-                runCatching {
-                    relayDeviceRegistry.heartbeat(relayUrl, deviceId, token)
+        relayHeartbeatJob =
+            scope.launch {
+                while (isActive) {
+                    runCatching {
+                        relayDeviceRegistry.heartbeat(relayUrl, deviceId, token)
+                    }
+                    delay(30_000)
                 }
-                delay(30_000)
             }
-        }
     }
 
     /**
@@ -1189,9 +1111,18 @@ class HomeViewModel(
      * status map is cleared so stale dots don't linger.
      */
     private fun startHostStatusPolling(config: LuminaConfig) {
-        val relayUrl = config.connectivity.relayUrl?.trim()?.takeIf { it.isNotEmpty() }
-        val deviceId = config.connectivity.relayDeviceId?.trim()?.takeIf { it.isNotEmpty() }
-        val token = config.connectivity.relayDeviceToken?.trim()?.takeIf { it.isNotEmpty() }
+        val relayUrl =
+            config.connectivity.relayUrl
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        val deviceId =
+            config.connectivity.relayDeviceId
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        val token =
+            config.connectivity.relayDeviceToken
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
         if (relayUrl == null || deviceId == null || token == null) {
             hostStatusJob?.cancel()
             hostStatusJob = null
@@ -1204,18 +1135,19 @@ class HomeViewModel(
         hostStatusCreds = creds
         hostStatusJob?.cancel()
         val checker = HostStatusChecker(relayUrl, deviceId, token)
-        hostStatusJob = scope.launch {
-            while (isActive) {
-                val hostIds = relayHostIds()
-                if (hostIds.isNotEmpty()) {
-                    runCatching { checker.checkAll(hostIds) }
-                        .onSuccess { result ->
-                            _hostStatuses.value = result.mapValues { it.value.online }
-                        }
+        hostStatusJob =
+            scope.launch {
+                while (isActive) {
+                    val hostIds = relayHostIds()
+                    if (hostIds.isNotEmpty()) {
+                        runCatching { checker.checkAll(hostIds) }
+                            .onSuccess { result ->
+                                _hostStatuses.value = result.mapValues { it.value.online }
+                            }
+                    }
+                    delay(HOST_STATUS_POLL_MS)
                 }
-                delay(HOST_STATUS_POLL_MS)
             }
-        }
     }
 
     /** Relay device ids currently shown on the home screen (saved + nearby). */
@@ -1227,90 +1159,6 @@ class HomeViewModel(
             .distinct()
             .toList()
     }
-}
-
-private fun LuminaConfig.toHomeSettings(): HomeSettingsState {
-    val profile = StreamQualityProfiles.resolve(streaming)
-    return HomeSettingsState(
-        autoFindDevices = connectivity.mdnsDiscovery,
-        autoConnectEnabled = app.autoConnectEnabled,
-        lastConnectedHostName = viewer.lastConnectedHostName,
-        tailscaleEnabled = connectivity.tailscaleEnabled,
-        phoneViewportDefault = viewer.lastViewportPresetId != ViewportPreset.Full.id,
-        hostLiveNotification = app.hostLiveNotification,
-        theme = app.theme,
-        streamQualityPreset = streaming.qualityPreset,
-        highQualityColor = streaming.wideColorEnabled,
-        smoothScaling = viewer.smoothScaling,
-        streamQualitySummary = "${profile.label} · ${profile.detailLine}",
-        frameRateLock = streaming.frameRateLock,
-        targetFps = streaming.targetFps,
-        requirePin = security.requirePin,
-        hasPinSet = !security.pinHash.isNullOrBlank(),
-        biometricUnlock = security.biometricUnlock,
-        auditLogging = security.auditLogging,
-        developerMode = features.developerMode,
-        hotCorners = features.hotCorners,
-        onDisconnectAction = security.onDisconnectAction,
-        trustedHosts = security.trustedHosts,
-        lastConnectedHostId = viewer.lastConnectedHostId,
-        menuBarIconEnabled = app.menuBarIconEnabled,
-        hideDockWhenBackgrounded = app.hideDockWhenBackgrounded,
-        turnUrl = connectivity.turnUrl.orEmpty(),
-        turnUsername = connectivity.turnUsername.orEmpty(),
-        turnCredential = connectivity.turnCredential.orEmpty(),
-        collaboration = features.collaboration,
-        aiAssist = features.aiAssist,
-        printing = features.printing,
-        relayUrl = connectivity.relayUrl.orEmpty(),
-        relayOnboardingHint = relayOnboardingHintLine(this),
-        autoReconnectSessions = app.autoReconnectSessions,
-        transportPreference = app.transportPreference,
-        codecPreference = streaming.codecPreference,
-        resolutionCap = streaming.resolutionCap,
-        frameRateCap = streaming.frameRateCap,
-        allowCidrList = security.allowCidrList.joinToString(", "),
-        maxSessionMinutes = security.maxSessionMinutes,
-        idleTimeoutMinutes = security.idleTimeoutMinutes,
-        onboardingCompleted = app.onboardingCompleted,
-    )
-}
-
-/** Pure onboarding copy (mirrors HomeConnectCoordinator.relayOnboardingHint for config→UI mapping). */
-private fun relayOnboardingHintLine(config: LuminaConfig): String {
-    val relayUrl = config.connectivity.relayUrl?.trim().orEmpty()
-    val deviceId = config.connectivity.relayDeviceId?.trim().orEmpty()
-    val hasPassword = !config.connectivity.relayDevicePassword.isNullOrBlank() ||
-        !config.viewer.relayConnectPassword.isNullOrBlank()
-    return when {
-        relayUrl.isEmpty() ->
-            "Set a relay URL (or LUMINA_DEFAULT_RELAY_URL) to connect over the internet."
-        deviceId.isEmpty() ->
-            "Start sharing this device to get a 9-digit ID and password for remote viewers."
-        hasPassword ->
-            "Relay ready — share ID $deviceId and password, or generate a one-time support code."
-        else ->
-            "Relay registered as $deviceId — share your device ID and password from host mode."
-    }
-}
-
-fun connectivityPathLabel(path: ConnectivityPath): String = when (path) {
-    ConnectivityPath.TAILSCALE -> "Private network"
-    ConnectivityPath.MDNS -> "Nearby"
-    ConnectivityPath.RELAY -> "Internet"
-    ConnectivityPath.WIREGUARD -> "Private network"
-    ConnectivityPath.PRECONNECT -> "Saved"
-    ConnectivityPath.MANUAL -> "Saved"
-    ConnectivityPath.DIRECT_P2P -> "Direct"
-}
-
-fun friendlyPlatformLabel(platform: com.luminaflex.domain.model.Platform): String = when (platform) {
-    com.luminaflex.domain.model.Platform.MACOS -> "Mac"
-    com.luminaflex.domain.model.Platform.WINDOWS -> "Windows PC"
-    com.luminaflex.domain.model.Platform.LINUX -> "Linux PC"
-    com.luminaflex.domain.model.Platform.ANDROID -> "Android phone"
-    com.luminaflex.domain.model.Platform.IOS -> "iPhone"
-    com.luminaflex.domain.model.Platform.WEB -> "Web"
 }
 
 /** Credentials used to authenticate the relay status poll; a change restarts the poll. */

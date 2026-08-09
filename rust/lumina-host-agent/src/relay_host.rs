@@ -14,6 +14,7 @@ use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
+use crate::control::HostPermissions;
 use crate::stream_runtime::StreamRuntimeConfig;
 use crate::webrtc_control;
 
@@ -79,6 +80,7 @@ pub fn spawn_relay_poll(
     stream_config: Arc<StreamRuntimeConfig>,
     display_index: Arc<AtomicUsize>,
     max_viewers: usize,
+    permissions: HostPermissions,
 ) {
     tokio::spawn(async move {
         let client = reqwest::Client::builder()
@@ -111,10 +113,10 @@ pub fn spawn_relay_poll(
             dropped.retain(|_, when| when.elapsed() < DROP_COOLDOWN);
 
             let url = format!(
-                "{}/v1/devices/pending?deviceId={device_id}&token={device_token}&all=true",
+                "{}/v1/devices/pending?deviceId={device_id}&all=true",
                 relay_url.trim_end_matches('/')
             );
-            match client.get(&url).send().await {
+            match client.get(&url).bearer_auth(&device_token).send().await {
                 Ok(response) if response.status().is_success() => {
                     if let Ok(pending) = response.json::<PendingSessions>().await {
                         for session in pending.sessions {
@@ -147,6 +149,7 @@ pub fn spawn_relay_poll(
                                 stream_config.clone(),
                                 display_index.clone(),
                                 e2ee_credential.clone(),
+                                permissions,
                             ));
                             active.insert(sid, handle);
                         }
@@ -171,6 +174,7 @@ async fn run_viewer_session(
     stream_config: Arc<StreamRuntimeConfig>,
     display_index: Arc<AtomicUsize>,
     e2ee_credential: Vec<u8>,
+    permissions: HostPermissions,
 ) {
     let session_id = pending.session_id.clone();
     let stun_url = ice_servers_json(&pending.ice_servers);
@@ -200,34 +204,21 @@ async fn run_viewer_session(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| e2ee_credential.clone());
 
-    // Prefer native X25519 FS over the control data channel (browser WAN E2EE).
-    // Timeout / no ClientHello → password-derived video key (no FS).
-    // Auth failure or empty credential → drop the viewer.
-    let video_key = match lumina_transport::server_handshake_webrtc(
-        connection.as_ref(),
-        &session_credential,
-    )
-    .await
-    {
-        Ok(Some(secret)) => {
-            info!("relay session {session_id}: browser/native FS ECDHE video key");
-            secret.key(lumina_crypto::LABEL_VIDEO_S2C)
-        }
-        Ok(None) => {
-            if session_credential.is_empty() {
-                warn!(
-                    "relay session {session_id}: no ECDHE and empty E2EE credential; refusing"
-                );
+    // Require native X25519 FS over the control data channel. A browser that
+    // cannot authenticate is disconnected; plaintext control is never enabled.
+    let video_key =
+        match lumina_transport::server_handshake_webrtc(connection.as_ref(), &session_credential)
+            .await
+        {
+            Ok(secret) => {
+                info!("relay session {session_id}: browser/native FS ECDHE video key");
+                secret.key(lumina_crypto::LABEL_VIDEO_S2C)
+            }
+            Err(error) => {
+                warn!("relay session {session_id}: E2EE handshake rejected viewer: {error}");
                 return;
             }
-            info!("relay session {session_id}: password-derived video E2EE (no FS handshake)");
-            lumina_crypto::password_video_key(&session_credential)
-        }
-        Err(error) => {
-            warn!("relay session {session_id}: E2EE handshake rejected viewer: {error}");
-            return;
-        }
-    };
+        };
 
     // Control/data-channel loop starts AFTER handshake so MSG_HANDSHAKE frames
     // are not consumed by the input/display handler.
@@ -242,6 +233,7 @@ async fn run_viewer_session(
                 display_index,
                 stream_config,
                 audio_rx,
+                permissions,
             )
             .await;
         }

@@ -1,29 +1,19 @@
 package com.luminaflex.connectivity.relay
 
-/**
- * Builds the URL for a relay endpoint that now requires device/session auth
- * (GET /v1/bootstrap and GET /v1/devices). When the caller's [deviceId] and
- * [token] are both available they are appended as query params so the relay can
- * authorize the request; when either is missing (anonymous / first run) the plain
- * URL is returned and the caller skips the protected endpoint gracefully rather
- * than forcing a 401.
- *
- * Self-contained (no ktor `URLBuilder`, whose String-based construction is
- * JVM-only) so it works unchanged across every KMP target and stays unit-testable.
- */
-internal fun relayAuthedUrl(
-    baseUrl: String,
-    path: String,
-    deviceId: String?,
-    token: String?,
-): String {
+internal data class RelayGetAuth(val url: String, val authorization: String?)
+
+/** Builds a protected GET without ever placing the bearer token in its URL. */
+internal fun relayGetAuth(baseUrl: String, path: String, deviceId: String?, token: String?): RelayGetAuth {
     val base = baseUrl.trim().trimEnd('/')
     val url = "$base$path"
     val effectiveDeviceId = deviceId?.trim()?.takeIf { it.isNotEmpty() }
     val effectiveToken = token?.trim()?.takeIf { it.isNotEmpty() }
-    if (effectiveDeviceId == null || effectiveToken == null) return url
+    if (effectiveDeviceId == null || effectiveToken == null) return RelayGetAuth(url, null)
     val separator = if (url.contains('?')) '&' else '?'
-    return "$url${separator}deviceId=${effectiveDeviceId.encodeUrlQuery()}&token=${effectiveToken.encodeUrlQuery()}"
+    return RelayGetAuth(
+        url = "$url${separator}deviceId=${effectiveDeviceId.encodeUrlQuery()}",
+        authorization = "Bearer $effectiveToken",
+    )
 }
 
 private const val HEX = "0123456789ABCDEF"

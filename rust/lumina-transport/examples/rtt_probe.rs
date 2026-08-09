@@ -10,9 +10,7 @@ use std::env;
 use std::net::SocketAddr;
 use std::time::Instant;
 
-use lumina_transport::{
-    client_handshake, server_handshake, QuicClient, QuicConfig, QuicServer,
-};
+use lumina_transport::{client_handshake, server_handshake, QuicClient, QuicConfig, QuicServer};
 
 const CREDENTIAL: &[u8] = b"latency-bakeoff";
 
@@ -22,9 +20,7 @@ fn install_ring() {
 
 fn loopback_config() -> QuicConfig {
     QuicConfig {
-        bind_addr: "127.0.0.1:0"
-            .parse::<SocketAddr>()
-            .expect("loopback"),
+        bind_addr: "127.0.0.1:0".parse::<SocketAddr>().expect("loopback"),
         ..QuicConfig::default()
     }
 }
@@ -40,10 +36,7 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     install_ring();
-    let samples: usize = env::args()
-        .nth(1)
-        .unwrap_or_else(|| "20".into())
-        .parse()?;
+    let samples: usize = env::args().nth(1).unwrap_or_else(|| "20".into()).parse()?;
 
     let mut handshake_ms = Vec::with_capacity(samples);
     let mut rtt_ms = Vec::with_capacity(samples);
@@ -59,8 +52,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut control = conn.accept_control_stream().await.expect("accept control");
             let secret = server_handshake(&mut control, CREDENTIAL)
                 .await
-                .expect("host handshake")
-                .expect("native handshake");
+                .expect("host handshake");
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             secret
         });

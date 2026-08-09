@@ -12,18 +12,34 @@ use crate::power_action::DisconnectPowerAction;
 use crate::stream_runtime::StreamRuntimeConfig;
 use crate::{check_session_timeouts, now_millis};
 
+pub struct MoqControlSession {
+    pub display_index: Arc<AtomicUsize>,
+    pub stream_config: Arc<StreamRuntimeConfig>,
+    pub on_disconnect: DisconnectPowerAction,
+    pub session_id: String,
+    pub audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
+    pub max_session_millis: Option<u64>,
+    pub idle_timeout_millis: Option<u64>,
+    pub allow_power_actions: bool,
+    pub permissions: control::HostPermissions,
+}
+
 /// Viewer opened only the Lumina control bidi stream (MOQ video on relay).
 pub async fn stream_moq_control_only(
     connection: lumina_transport::quic::QuicConnection,
-    display_index: Arc<AtomicUsize>,
-    stream_config: Arc<StreamRuntimeConfig>,
-    on_disconnect: DisconnectPowerAction,
-    session_id: String,
-    audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
-    max_session_millis: Option<u64>,
-    idle_timeout_millis: Option<u64>,
-    allow_power_actions: bool,
+    session: MoqControlSession,
 ) -> lumina_core::error::Result<()> {
+    let MoqControlSession {
+        display_index,
+        stream_config,
+        on_disconnect,
+        session_id,
+        audio_rx,
+        max_session_millis,
+        idle_timeout_millis,
+        allow_power_actions,
+        permissions,
+    } = session;
     let control_stream = connection.accept_control_stream().await?;
     info!(
         "MOQ control channel from {} (video on MoQT relay)",
@@ -49,6 +65,7 @@ pub async fn stream_moq_control_only(
         allow_power_actions,
         // VPN is not offered on MOQ control-only sessions.
         false,
+        permissions,
     );
     tokio::pin!(control_fut);
 

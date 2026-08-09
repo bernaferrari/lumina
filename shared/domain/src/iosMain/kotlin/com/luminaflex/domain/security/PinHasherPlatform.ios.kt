@@ -22,21 +22,17 @@ internal actual object PinHasherPlatform {
         }
     }
 
-    actual fun pbkdf2Sha256(
-        password: ByteArray,
-        salt: ByteArray,
-        iterations: Int,
-        keyLength: Int,
-    ): ByteArray = memScoped {
+    actual fun pbkdf2Sha256(password: ByteArray, salt: ByteArray, iterations: Int, keyLength: Int): ByteArray = memScoped {
         val derived = ByteArray(keyLength)
         salt.usePinned { saltPinned ->
             derived.usePinned { derivedPinned ->
-                val status = CCKeyDerivationPBKDF(
-                    algorithm = kCCPBKDF2,
-                    password = password.decodeToString(),
-                    passwordLen = password.size.convert(),
-                    salt = saltPinned.addressOf(0).reinterpret(),
-                    saltLen = salt.size.convert(),
+                val status =
+                    CCKeyDerivationPBKDF(
+                        algorithm = kCCPBKDF2,
+                        password = password.decodeToString(),
+                        passwordLen = password.size.convert(),
+                        salt = saltPinned.addressOf(0).reinterpret(),
+                        saltLen = salt.size.convert(),
                         prf = kCCPRFHmacAlgSHA256,
                         rounds = iterations.convert(),
                         derivedKey = derivedPinned.addressOf(0).reinterpret<UByteVar>(),

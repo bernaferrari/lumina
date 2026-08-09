@@ -12,15 +12,14 @@ import kotlinx.serialization.json.Json
 import org.koin.core.annotation.Singleton
 
 @Singleton(binds = [SessionRepository::class])
-class SqlDelightSessionRepository(
-    private val database: LuminaDatabase,
-) : SessionRepository {
+class SqlDelightSessionRepository(private val database: LuminaDatabase) : SessionRepository {
     private val activeSession = MutableStateFlow<NegotiatedSession?>(null)
     private val metrics = MutableStateFlow(StreamMetrics())
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
 
     override fun observeActiveSession(): Flow<NegotiatedSession?> = activeSession
 
@@ -39,7 +38,10 @@ class SqlDelightSessionRepository(
                 name = profile.name,
                 host_id = profile.hostId,
                 profile_json = json.encodeToString(profile),
-                updated_at = kotlin.time.Clock.System.now().toString(),
+                updated_at =
+                kotlin.time.Clock.System
+                    .now()
+                    .toString(),
             )
         }
     }

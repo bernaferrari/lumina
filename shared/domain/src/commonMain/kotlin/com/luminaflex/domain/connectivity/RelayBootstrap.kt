@@ -25,14 +25,15 @@ data class RelayBootstrapResponse(
 fun RelayBootstrapResponse.applyTo(connectivity: ConnectivitySettings): ConnectivitySettings {
     val stun = stunUrls.filter { it.isNotBlank() }.ifEmpty { connectivity.stunUrls }
     val turnList = turnUrls.map { it.trim() }.filter { it.isNotEmpty() }
-    val primaryTurn = turnUrl?.trim()?.takeIf { it.isNotEmpty() }
-        ?: turnList.firstOrNull()
-        ?: connectivity.turnUrl
-    val bootstrapIce = iceServers
-        .map { server ->
-            server.copy(urls = server.urls.map { it.trim() }.filter { it.isNotEmpty() })
-        }
-        .filter { it.urls.isNotEmpty() }
+    val primaryTurn =
+        turnUrl?.trim()?.takeIf { it.isNotEmpty() }
+            ?: turnList.firstOrNull()
+            ?: connectivity.turnUrl
+    val bootstrapIce =
+        iceServers
+            .map { server ->
+                server.copy(urls = server.urls.map { it.trim() }.filter { it.isNotEmpty() })
+            }.filter { it.urls.isNotEmpty() }
     return connectivity.copy(
         relayUrl = relayUrl?.trim()?.takeIf { it.isNotEmpty() } ?: connectivity.relayUrl,
         stunUrls = stun,

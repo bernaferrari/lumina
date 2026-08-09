@@ -5,34 +5,33 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.luminaflex.engine.R
 
-internal class HostNotificationController(
-    private val context: Context,
-) {
+internal class HostNotificationController(private val context: Context) {
     private val notificationManager =
         context.getSystemService(NotificationManager::class.java)
 
     fun ensureChannels() {
-        val live = NotificationChannel(
-            CHANNEL_LIVE,
-            context.getString(R.string.host_notification_channel_live),
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply {
-            description = "Live status while LuminaFlex is sharing your screen"
-            setShowBadge(false)
-        }
-        val minimal = NotificationChannel(
-            CHANNEL_MINIMAL,
-            context.getString(R.string.host_notification_channel_minimal),
-            NotificationManager.IMPORTANCE_MIN,
-        ).apply {
-            description = "Required indicator while screen sharing is active"
-            setShowBadge(false)
-        }
+        val live =
+            NotificationChannel(
+                CHANNEL_LIVE,
+                context.getString(R.string.host_notification_channel_live),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "Live status while LuminaFlex is sharing your screen"
+                setShowBadge(false)
+            }
+        val minimal =
+            NotificationChannel(
+                CHANNEL_MINIMAL,
+                context.getString(R.string.host_notification_channel_minimal),
+                NotificationManager.IMPORTANCE_MIN,
+            ).apply {
+                description = "Required indicator while screen sharing is active"
+                setShowBadge(false)
+            }
         notificationManager.createNotificationChannel(live)
         notificationManager.createNotificationChannel(minimal)
     }
@@ -46,51 +45,53 @@ internal class HostNotificationController(
     ): Notification {
         ensureChannels()
         val channelId = if (liveUpdates) CHANNEL_LIVE else CHANNEL_MINIMAL
-        val statusText = if (state.viewerConnected) {
-            context.getString(R.string.host_notification_connected)
-        } else {
-            context.getString(R.string.host_notification_waiting)
-        }
+        val statusText =
+            if (state.viewerConnected) {
+                context.getString(R.string.host_notification_connected)
+            } else {
+                context.getString(R.string.host_notification_waiting)
+            }
         val detail = buildDetailLine(state, estimatedFps)
 
-        val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_stat_lumina_host)
-            .setContentTitle(
-                if (liveUpdates) {
-                    context.getString(R.string.host_notification_title_live)
-                } else {
-                    context.getString(R.string.host_notification_title_minimal)
-                },
-            )
-            .setContentText(if (liveUpdates) statusText else context.getString(R.string.host_notification_title_minimal))
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setCategory(Notification.CATEGORY_SERVICE)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setContentIntent(openAppIntent)
-            .setDeleteIntent(stopIntent)
-            .addAction(
-                NotificationCompat.Action.Builder(
-                    android.R.drawable.ic_menu_close_clear_cancel,
-                    context.getString(R.string.host_notification_stop),
-                    stopIntent,
-                ).build(),
-            )
+        val builder =
+            NotificationCompat
+                .Builder(context, channelId)
+                .setSmallIcon(R.drawable.ic_stat_lumina_host)
+                .setContentTitle(
+                    if (liveUpdates) {
+                        context.getString(R.string.host_notification_title_live)
+                    } else {
+                        context.getString(R.string.host_notification_title_minimal)
+                    },
+                ).setContentText(if (liveUpdates) statusText else context.getString(R.string.host_notification_title_minimal))
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(Notification.CATEGORY_SERVICE)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                .setContentIntent(openAppIntent)
+                .setDeleteIntent(stopIntent)
+                .addAction(
+                    NotificationCompat.Action
+                        .Builder(
+                            android.R.drawable.ic_menu_close_clear_cancel,
+                            context.getString(R.string.host_notification_stop),
+                            stopIntent,
+                        ).build(),
+                )
 
         if (liveUpdates) {
             builder
                 .setSubText(detail)
                 .setStyle(
-                    NotificationCompat.BigTextStyle()
+                    NotificationCompat
+                        .BigTextStyle()
                         .bigText("$statusText\n$detail")
                         .setSummaryText(context.getString(R.string.host_notification_title_live)),
-                )
-                .setShowWhen(true)
+                ).setShowWhen(true)
                 .setUsesChronometer(true)
                 .setWhen(state.startedAtEpochMs.coerceAtLeast(System.currentTimeMillis() - 1_000))
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-
         } else {
             builder.setPriority(NotificationCompat.PRIORITY_MIN)
         }

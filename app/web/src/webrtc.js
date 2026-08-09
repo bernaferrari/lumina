@@ -42,8 +42,9 @@ async function pollSignal(signalingUrl, sessionId, token, role) {
   const url = new URL(`${signalingUrl}/v1/webrtc/signal`);
   url.searchParams.set("sessionId", sessionId);
   url.searchParams.set("role", role);
-  url.searchParams.set("token", token);
-  const response = await fetch(url);
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
   if (response.status === 204 || response.status === 404) return null;
   if (!response.ok) return null;
   return response.json();

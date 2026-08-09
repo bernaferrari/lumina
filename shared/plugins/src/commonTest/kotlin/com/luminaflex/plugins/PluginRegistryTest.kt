@@ -11,7 +11,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class PluginRegistryTest {
-
     private fun registry(
         loader: PluginLoader = FakePluginLoader(),
         grant: PluginPermissionGrant = InMemoryPluginPermissionGrant(),
@@ -34,7 +33,7 @@ class PluginRegistryTest {
             val registry = registry()
             val result = registry.install("p", dynamicBundle("p", listOf(PluginPermission.NETWORK)))
             assertTrue(result.isFailure)
-            assertFailsWith<SecurityException> { result.getOrThrow() }
+            assertFailsWith<PluginSecurityException> { result.getOrThrow() }
         }
     }
 
@@ -45,7 +44,7 @@ class PluginRegistryTest {
             val registry = registry(grant = grant)
             val result = registry.install("p", dynamicBundle("p", listOf(PluginPermission.NETWORK)))
             assertTrue(result.isFailure)
-            val ex = assertFailsWith<SecurityException> { result.getOrThrow() }
+            val ex = assertFailsWith<PluginSecurityException> { result.getOrThrow() }
             assertTrue(ex.message!!.contains("NETWORK"))
         }
     }
@@ -53,8 +52,9 @@ class PluginRegistryTest {
     @Test
     fun install_confirmedAndGranted_succeeds() {
         runBlocking {
-            val grant = InMemoryPluginPermissionGrant()
-                .apply { approve("p", setOf(PluginPermission.NETWORK)) }
+            val grant =
+                InMemoryPluginPermissionGrant()
+                    .apply { approve("p", setOf(PluginPermission.NETWORK)) }
             val loader = FakePluginLoader()
             val registry = registry(loader = loader, grant = grant)
 
@@ -75,7 +75,7 @@ class PluginRegistryTest {
 
             val result = registry.install("p", dynamicBundle("p", emptyList()))
             assertTrue(result.isFailure)
-            assertFailsWith<SecurityException> { result.getOrThrow() }
+            assertFailsWith<PluginSecurityException> { result.getOrThrow() }
             assertTrue("p" !in loader.loaded) // loader never reached
         }
     }
@@ -93,8 +93,9 @@ class PluginRegistryTest {
     @Test
     fun uninstall_revokesGrants() {
         runBlocking {
-            val grant = InMemoryPluginPermissionGrant()
-                .apply { approve("p", setOf(PluginPermission.NETWORK)) }
+            val grant =
+                InMemoryPluginPermissionGrant()
+                    .apply { approve("p", setOf(PluginPermission.NETWORK)) }
             val registry = registry(grant = grant)
             registry.install("p", dynamicBundle("p", listOf(PluginPermission.NETWORK))).getOrThrow()
             assertTrue(grant.isInstallConfirmed("p"))
@@ -126,7 +127,10 @@ class PluginRegistryTest {
                         when (i % 5) {
                             0 -> registry.enable(id)
                             1 -> registry.disable(id)
-                            2 -> { registry.uninstall(id); registry.registerBuiltin(meta(id)) }
+                            2 -> {
+                                registry.uninstall(id)
+                                registry.registerBuiltin(meta(id))
+                            }
                             3 -> registry.enable(id)
                             else -> registry.observePlugins() // concurrent read of shared state
                         }

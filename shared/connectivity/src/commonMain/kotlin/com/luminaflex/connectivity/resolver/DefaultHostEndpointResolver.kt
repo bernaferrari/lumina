@@ -4,22 +4,21 @@ import com.luminaflex.connectivity.registry.HostRegistry
 import com.luminaflex.connectivity.relay.RelayDeviceRegistry
 import com.luminaflex.connectivity.relay.isRelayDeviceId
 import com.luminaflex.connectivity.tailscale.TailscaleProbe
+import com.luminaflex.connectivity.util.formatHostPort
+import com.luminaflex.connectivity.util.parseHostPort
+import com.luminaflex.connectivity.util.parsePreconnectEntry
 import com.luminaflex.connectivity.vnc.VNC_DEFAULT_PORT
 import com.luminaflex.connectivity.vnc.formatVncHostAddress
 import com.luminaflex.connectivity.vnc.isVncHostId
 import com.luminaflex.connectivity.vnc.isVncTransport
-import com.luminaflex.connectivity.util.formatHostPort
-import com.luminaflex.connectivity.util.parseHostPort
-import com.luminaflex.connectivity.util.parsePreconnectEntry
 import com.luminaflex.connectivity.wireguard.WireGuardProbe
 import com.luminaflex.domain.connectivity.HostEndpointResolver
+import com.luminaflex.domain.connectivity.SessionTransportPolicy
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.ConnectivityPath
 import com.luminaflex.domain.model.ResolvedEndpoint
 import com.luminaflex.domain.model.iceServersFromConfig
-import com.luminaflex.domain.connectivity.SessionTransportPolicy
 import com.luminaflex.domain.repository.ConfigRepository
-
 import org.koin.core.annotation.Singleton
 
 @Singleton(binds = [HostEndpointResolver::class])
@@ -30,34 +29,37 @@ class DefaultHostEndpointResolver(
     private val tailscaleProbe: TailscaleProbe,
     private val wireguardProbe: WireGuardProbe,
 ) : HostEndpointResolver {
-
     override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> =
         runCatching { resolveInternal(hostId, profile) }
 
     private suspend fun resolveInternal(hostId: String, profile: ConnectionProfile): ResolvedEndpoint {
         val config = configRepository.getConfig()
         val connectivity = config.connectivity
-        val defaultPort = when {
-            isVncTransport(profile) || isVncHostId(hostId) -> connectivity.defaultVncPort
-            else -> connectivity.defaultQuicPort
-        }
+        val defaultPort =
+            when {
+                isVncTransport(profile) || isVncHostId(hostId) -> connectivity.defaultVncPort
+                else -> connectivity.defaultQuicPort
+            }
         val relayUrl = profile.relayUrl ?: connectivity.relayUrl
 
         if (isRelayDeviceId(hostId) && relayUrl != null) {
-            val password = config.viewer.relayConnectPassword
-                ?: connectivity.relayDevicePassword?.takeIf { hostId == connectivity.relayDeviceId }
+            val password =
+                config.viewer.relayConnectPassword
+                    ?: connectivity.relayDevicePassword?.takeIf { hostId == connectivity.relayDeviceId }
             require(!password.isNullOrBlank()) {
                 "Relay device password required for $hostId"
             }
-            val connection = relayDeviceRegistry.connectToDevice(
-                relayUrl = relayUrl,
-                deviceId = hostId,
-                password = password,
-                transport = SessionTransportPolicy.relayTransportWireName(config, profile),
-            )
-            val iceServers = connection.iceServers.ifEmpty {
-                connectivity.iceServersFromConfig()
-            }
+            val connection =
+                relayDeviceRegistry.connectToDevice(
+                    relayUrl = relayUrl,
+                    deviceId = hostId,
+                    password = password,
+                    transport = SessionTransportPolicy.relayTransportWireName(config, profile),
+                )
+            val iceServers =
+                connection.iceServers.ifEmpty {
+                    connectivity.iceServersFromConfig()
+                }
             return ResolvedEndpoint(
                 hostAddress = null,
                 relayEndpoint = connection.relayEndpoint,
@@ -87,11 +89,12 @@ class DefaultHostEndpointResolver(
             .mapNotNull { parsePreconnectEntry(it, defaultPort) }
             .firstOrNull { it.id == hostId || it.displayName.equals(hostId, ignoreCase = true) }
             ?.let { entry ->
-                val address = if (entry.port in VNC_DEFAULT_PORT..5999) {
-                    formatVncHostAddress(entry.host, entry.port)
-                } else {
-                    formatHostPort(entry.host, entry.port)
-                }
+                val address =
+                    if (entry.port in VNC_DEFAULT_PORT..5999) {
+                        formatVncHostAddress(entry.host, entry.port)
+                    } else {
+                        formatHostPort(entry.host, entry.port)
+                    }
                 return ResolvedEndpoint(
                     hostAddress = address,
                     path = ConnectivityPath.PRECONNECT,

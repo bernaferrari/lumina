@@ -47,10 +47,7 @@ pub fn rgba_to_nv12(frame: &CapturedFrame) -> Result<Nv12Frame> {
     rgba_to_nv12_with_matrix(frame, ColorMatrix::Bt709)
 }
 
-pub fn rgba_to_nv12_with_matrix(
-    frame: &CapturedFrame,
-    matrix: ColorMatrix,
-) -> Result<Nv12Frame> {
+pub fn rgba_to_nv12_with_matrix(frame: &CapturedFrame, matrix: ColorMatrix) -> Result<Nv12Frame> {
     let mut out = Nv12Frame::default();
     rgba_to_nv12_with_matrix_into(frame, matrix, &mut out)?;
     Ok(out)
@@ -126,12 +123,12 @@ pub fn rgba_to_yuv420_into(
         return nv12_to_yuv420_into(frame, out);
     }
 
-    let width = usize::try_from(frame.width)
-        .map_err(|_| LuminaError::Codec("width overflow".into()))?;
-    let height = usize::try_from(frame.height)
-        .map_err(|_| LuminaError::Codec("height overflow".into()))?;
-    let stride = usize::try_from(frame.stride)
-        .map_err(|_| LuminaError::Codec("stride overflow".into()))?;
+    let width =
+        usize::try_from(frame.width).map_err(|_| LuminaError::Codec("width overflow".into()))?;
+    let height =
+        usize::try_from(frame.height).map_err(|_| LuminaError::Codec("height overflow".into()))?;
+    let stride =
+        usize::try_from(frame.stride).map_err(|_| LuminaError::Codec("stride overflow".into()))?;
     let uv_width = width.div_ceil(2);
     let uv_height = height.div_ceil(2);
     let y_len = width
@@ -218,8 +215,7 @@ pub fn rgba_to_yuv420_into(
 #[inline]
 fn rgb_to_y(r: u8, g: u8, b: u8, matrix: ColorMatrix) -> u8 {
     let (kr, kg, kb) = matrix_coefficients(matrix);
-    let y = 16u32
-        .saturating_add((kr * u32::from(r) + kg * u32::from(g) + kb * u32::from(b)) >> 16);
+    let y = 16u32.saturating_add((kr * u32::from(r) + kg * u32::from(g) + kb * u32::from(b)) >> 16);
     u8::try_from(y.min(235)).unwrap_or(235)
 }
 
@@ -260,10 +256,7 @@ fn matrix_coefficients(matrix: ColorMatrix) -> (u32, u32, u32) {
 /// Split a hardware NV12 capture into its luma/interleaved-chroma planes,
 /// writing into the reusable buffers of `out` (no `.to_vec()`). Used by the
 /// NV12 fast path of [`rgba_to_nv12_with_matrix_into`].
-fn captured_nv12_to_frame_into(
-    frame: &CapturedFrame,
-    out: &mut Nv12Frame,
-) -> Result<()> {
+fn captured_nv12_to_frame_into(frame: &CapturedFrame, out: &mut Nv12Frame) -> Result<()> {
     let width = frame.width;
     let height = frame.height;
     let y_stride = usize::try_from(frame.stride).unwrap_or(width as usize);
@@ -346,8 +339,7 @@ fn nv12_to_yuv420_into(frame: &CapturedFrame, out: &mut Yuv420Frame) -> Result<(
     out.y_plane.resize(y_size, 0);
     for row in 0..y_rows {
         let line = row * y_stride;
-        out.y_plane[line..line + y_stride]
-            .copy_from_slice(&frame.data[line..line + y_stride]);
+        out.y_plane[line..line + y_stride].copy_from_slice(&frame.data[line..line + y_stride]);
     }
 
     let uv_len = usize::try_from(u64::from(uv_width) * u64::from(uv_height))
@@ -402,7 +394,11 @@ mod tests {
             stride,
             timestamp_us: 0,
             data,
-            format: if bgra { PixelFormat::Bgra } else { PixelFormat::Rgba },
+            format: if bgra {
+                PixelFormat::Bgra
+            } else {
+                PixelFormat::Rgba
+            },
             #[cfg(all(feature = "sck", target_os = "macos"))]
             pixel_buffer: None,
         }
@@ -432,7 +428,11 @@ mod tests {
             // Luma: every pixel converted independently.
             for idx in 0..(8 * 4) {
                 let (r, g, b) = palette[idx % palette.len()];
-                assert_eq!(yuv.y_plane[idx], rgb_to_y(r, g, b, matrix), "luma @ {idx} bgra={bgra}");
+                assert_eq!(
+                    yuv.y_plane[idx],
+                    rgb_to_y(r, g, b, matrix),
+                    "luma @ {idx} bgra={bgra}"
+                );
             }
 
             // Chroma 4:2:0: top-left pixel of each 2x2 block is sampled.
@@ -443,8 +443,16 @@ mod tests {
                     let pal_idx = (src_y * 8 + src_x) % palette.len();
                     let (r, g, b) = palette[pal_idx];
                     let uv_idx = crow * 4 + c;
-                    assert_eq!(yuv.u_plane[uv_idx], rgb_to_u(r, g, b, matrix), "U @ {uv_idx} bgra={bgra}");
-                    assert_eq!(yuv.v_plane[uv_idx], rgb_to_v(r, g, b, matrix), "V @ {uv_idx} bgra={bgra}");
+                    assert_eq!(
+                        yuv.u_plane[uv_idx],
+                        rgb_to_u(r, g, b, matrix),
+                        "U @ {uv_idx} bgra={bgra}"
+                    );
+                    assert_eq!(
+                        yuv.v_plane[uv_idx],
+                        rgb_to_v(r, g, b, matrix),
+                        "V @ {uv_idx} bgra={bgra}"
+                    );
                 }
             }
         }
@@ -458,8 +466,11 @@ mod tests {
         let frame = paint_frame(5, 3, &palette, false);
         let yuv = rgba_to_yuv420_with_matrix(&frame, ColorMatrix::Bt709).unwrap();
         assert_eq!(yuv.u_plane.len(), 3 * 2); // uv_width=3, uv_height=2
-        // Luma of the last pixel.
-        assert_eq!(yuv.y_plane[5 * 3 - 1], rgb_to_y(palette[1].0, palette[1].1, palette[1].2, ColorMatrix::Bt709));
+                                              // Luma of the last pixel.
+        assert_eq!(
+            yuv.y_plane[5 * 3 - 1],
+            rgb_to_y(palette[1].0, palette[1].1, palette[1].2, ColorMatrix::Bt709)
+        );
     }
 
     /// The reusable-buffer `_into` variant must produce byte-identical YUV to
@@ -467,7 +478,12 @@ mod tests {
     /// that capacity reuse is the whole point of the hot-path scratch.
     #[test]
     fn rgba_to_yuv420_into_matches_and_reuses_buffer() {
-        let palette = [(10, 20, 30), (200, 100, 50), (60, 160, 220), (128, 128, 128)];
+        let palette = [
+            (10, 20, 30),
+            (200, 100, 50),
+            (60, 160, 220),
+            (128, 128, 128),
+        ];
         let frame = paint_frame(8, 4, &palette, false);
         let reference = rgba_to_yuv420_with_matrix(&frame, ColorMatrix::Bt709).unwrap();
 
@@ -476,7 +492,10 @@ mod tests {
         assert_eq!(scratch.y_plane, reference.y_plane);
         assert_eq!(scratch.u_plane, reference.u_plane);
         assert_eq!(scratch.v_plane, reference.v_plane);
-        assert_eq!((scratch.y_stride, scratch.uv_stride), (reference.y_stride, reference.uv_stride));
+        assert_eq!(
+            (scratch.y_stride, scratch.uv_stride),
+            (reference.y_stride, reference.uv_stride)
+        );
 
         // Second call: capacity retained (no growth) and content stable.
         let (cap_y, cap_u, cap_v) = (

@@ -13,21 +13,25 @@ use lumina_core::control::{
 };
 use lumina_crypto::{decrypt_video_payload, Decryptor, LABEL_VIDEO_S2C};
 use lumina_encode::{pcm_i16_to_le_bytes, AudioDecoder};
+use lumina_transport::client_handshake;
 use lumina_transport::latest::LatestSlot;
 use lumina_transport::quic::{QuicClient, QuicConfig};
 use lumina_transport::tls;
-use lumina_transport::client_handshake;
 use parking_lot::Mutex as ParkingMutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
-use tokio_tungstenite::accept_async;
+use tokio_tungstenite::accept_hdr_async;
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::Message;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser, Debug)]
-#[command(name = "lumina-web-gateway", about = "Bridge LuminaFlex QUIC hosts to browser WebSockets")]
+#[command(
+    name = "lumina-web-gateway",
+    about = "Bridge LuminaFlex QUIC hosts to browser WebSockets"
+)]
 struct Args {
     #[arg(long, default_value = "127.0.0.1:4433")]
     host: SocketAddr,
@@ -35,8 +39,18 @@ struct Args {
     #[arg(long, default_value = "config/host-cert.der")]
     cert: PathBuf,
 
-    #[arg(long, default_value = "0.0.0.0:8090")]
+    #[arg(long, default_value = "127.0.0.1:8090")]
     ws_bind: SocketAddr,
+
+    /// Browser origins allowed to open the gateway. Loopback HTTP(S) origins
+    /// are always allowed; add deployed web-app origins explicitly.
+    #[arg(long, value_delimiter = ',', env = "LUMINA_GATEWAY_ALLOWED_ORIGINS")]
+    allowed_origin: Vec<String>,
+
+    /// Required for any non-loopback bind. The browser sends it as the first
+    /// WebSocket message, before the gateway opens a host session.
+    #[arg(long, env = "LUMINA_GATEWAY_ACCESS_TOKEN")]
+    access_token: Option<String>,
 
     /// Shared device password / access code for the native X25519 E2EE handshake
     /// with the host. When set, the gateway completes `client_handshake` so the
@@ -54,6 +68,23 @@ struct GatewayEvent<'a> {
     data: serde_json::Value,
 }
 
+#[derive(Deserialize)]
+struct GatewayAuth {
+    #[serde(rename = "type")]
+    event_type: String,
+    token: String,
+}
+
+#[derive(Clone)]
+struct GatewayContext {
+    client: Arc<QuicClient>,
+    host: SocketAddr,
+    host_cert_b64: String,
+    device_password: Option<String>,
+    allowed_origins: Vec<String>,
+    access_token: Option<String>,
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -62,6 +93,9 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let args = Args::parse();
+    if !args.ws_bind.ip().is_loopback() && args.access_token.as_deref().is_none_or(str::is_empty) {
+        anyhow::bail!("--access-token is required when --ws-bind is not loopback");
+    }
     let host_cert_der = std::fs::read(&args.cert)?;
     let host_cert = tls::load_certificate(&args.cert)?;
     let host_cert_b64 = STANDARD.encode(&host_cert_der);
@@ -80,80 +114,95 @@ async fn main() -> anyhow::Result<()> {
     );
     // Cap concurrent WS bridges to bound memory/ FDs under connection flood.
     let max_conns = Arc::new(tokio::sync::Semaphore::new(64));
+    let context = Arc::new(GatewayContext {
+        client,
+        host: args.host,
+        host_cert_b64,
+        device_password: args.device_password,
+        allowed_origins: args.allowed_origin,
+        access_token: args.access_token,
+    });
     loop {
         let (stream, peer) = listener.accept().await?;
         let permit = max_conns.clone().acquire_owned().await?;
-        let client = Arc::clone(&client);
-        let host = args.host;
-        let cert_b64 = host_cert_b64.clone();
-        let device_password = args.device_password.clone();
+        let context = Arc::clone(&context);
         tokio::spawn(async move {
             let _permit = permit;
-            if let Err(error) =
-                handle_client(stream, peer, client, host, cert_b64, device_password).await
-            {
+            if let Err(error) = handle_client(stream, peer, context).await {
                 warn!("web client {peer} ended: {error}");
             }
         });
     }
 }
 
+#[allow(clippy::result_large_err)] // tungstenite's handshake callback requires its large HTTP error type.
 async fn handle_client(
     stream: TcpStream,
     peer: SocketAddr,
-    client: Arc<QuicClient>,
-    host: SocketAddr,
-    host_cert_b64: String,
-    device_password: Option<String>,
+    context: Arc<GatewayContext>,
 ) -> anyhow::Result<()> {
-    let ws = accept_async(stream).await?;
+    let allowed_origins = context.allowed_origins.clone();
+    let ws = accept_hdr_async(stream, move |request: &Request, response: Response| {
+        validate_origin(request, response, &allowed_origins)
+    })
+    .await?;
     let (sink, mut source) = ws.split();
     let sink = Arc::new(Mutex::new(sink));
 
-    let credential = device_password.unwrap_or_default();
-    let has_device_password = !credential.is_empty();
-    let e2ee_mode = if has_device_password {
-        "gateway-native-fs"
-    } else {
-        // Browser must derive password_video_key; only confidential if the user
-        // supplies a non-empty device password. Empty IKM is NOT e2ee.
-        "password-browser"
-    };
+    if let Some(expected) = context
+        .access_token
+        .as_deref()
+        .filter(|token| !token.is_empty())
+    {
+        let message = tokio::time::timeout(Duration::from_secs(5), source.next())
+            .await
+            .map_err(|_| anyhow::anyhow!("gateway authentication timed out"))?
+            .ok_or_else(|| anyhow::anyhow!("gateway closed before authentication"))??;
+        let Message::Text(text) = message else {
+            anyhow::bail!("gateway authentication must be a JSON text message");
+        };
+        let auth: GatewayAuth = serde_json::from_str(&text)?;
+        if auth.event_type != "authenticate" || !constant_time_eq(&auth.token, expected) {
+            anyhow::bail!("gateway authentication failed");
+        }
+    }
+
+    let credential = context.device_password.clone().unwrap_or_default();
+    let e2ee_mode = "gateway-native-fs";
 
     send_json(
         &sink,
         GatewayEvent {
             event_type: "gateway_ready",
             data: serde_json::json!({
-                "host": host.to_string(),
-                // Only claim E2EE when the gateway holds a real device password
-                // for native FS, or when the browser will derive a non-empty key.
-                // Empty-password password_video_key is publicly derivable — not e2ee.
-                "e2ee": has_device_password,
+                "host": context.host.to_string(),
+                "e2ee": true,
                 "e2ee_mode": e2ee_mode,
-                "host_cert_b64": host_cert_b64,
+                "host_cert_b64": context.host_cert_b64,
             }),
         },
     )
     .await?;
 
-    info!("browser connected from {peer}, opening QUIC session to {host}");
-    let connection = client.connect(host).await?;
+    info!(
+        "browser connected from {peer}, opening QUIC session to {}",
+        context.host
+    );
+    let connection = context.client.connect(context.host).await?;
     let rtt_ms = connection.rtt_ms();
 
     // Host opens video bi-stream first, then control — accept in the same order.
     let mut video = connection.accept_video_stream().await?;
     let mut control_stream = connection.accept_control_stream().await?;
 
-    // Immediate native X25519 handshake (host waits ≤3s for ClientHello).
-    let mut video_decryptor = if !credential.is_empty() {
-        info!("running native client_handshake with host (forward-secret video path)");
-        let secret = client_handshake(&mut control_stream, credential.as_bytes()).await?;
-        Some(ParkingMutex::new(Decryptor::new(&secret.key(LABEL_VIDEO_S2C))))
-    } else {
-        info!("no --device-password: host will use password-derived video E2EE; browser decrypts");
-        None
-    };
+    // Always complete the authenticated native handshake. An empty credential
+    // is valid only when the host also expects one; ECDHE and the pinned host
+    // certificate still protect the session and control channel.
+    info!("running native client_handshake with host (forward-secret video path)");
+    let secret = client_handshake(&mut control_stream, credential.as_bytes()).await?;
+    let mut video_decryptor = Some(ParkingMutex::new(Decryptor::new(
+        &secret.key(LABEL_VIDEO_S2C),
+    )));
 
     let control = Arc::new(Mutex::new(control_stream));
 
@@ -207,13 +256,19 @@ async fn handle_client(
             );
             recv_slot.publish(packet.encode());
         }
+        recv_slot.close();
     });
 
     let video_sink = Arc::clone(&sink);
     let send_slot = Arc::clone(&latest_video);
     let video_send_task = tokio::spawn(async move {
         loop {
-            let encoded = send_slot.wait_take();
+            let slot = Arc::clone(&send_slot);
+            let Ok(Some(encoded)) =
+                tokio::task::spawn_blocking(move || slot.wait_take_or_closed()).await
+            else {
+                break;
+            };
             let mut guard = video_sink.lock().await;
             if guard.send(Message::Binary(encoded.into())).await.is_err() {
                 break;
@@ -249,41 +304,48 @@ async fn handle_client(
                             }),
                         )
                     }),
-                MSG_DISPLAY_LIST => message
-                    .parse_display_list()
-                    .ok()
-                    .map(|displays| ("displays", serde_json::to_value(displays).unwrap_or_default())),
-                MSG_COLLAB_CURSOR => message
-                    .parse_collab_cursor()
-                    .ok()
-                    .map(|cursor| ("collab_cursor", serde_json::to_value(cursor).unwrap_or_default())),
-                MSG_COLLAB_PARTICIPANT => message
-                    .parse_collab_participant()
-                    .ok()
-                    .map(|participant| {
+                MSG_DISPLAY_LIST => message.parse_display_list().ok().map(|displays| {
+                    (
+                        "displays",
+                        serde_json::to_value(displays).unwrap_or_default(),
+                    )
+                }),
+                MSG_COLLAB_CURSOR => message.parse_collab_cursor().ok().map(|cursor| {
+                    (
+                        "collab_cursor",
+                        serde_json::to_value(cursor).unwrap_or_default(),
+                    )
+                }),
+                MSG_COLLAB_PARTICIPANT => {
+                    message.parse_collab_participant().ok().map(|participant| {
                         (
                             "collab_participant",
                             serde_json::to_value(participant).unwrap_or_default(),
                         )
-                    }),
-                MSG_FILE_START => message
-                    .parse_file_start()
-                    .ok()
-                    .map(|start| ("file_start", serde_json::to_value(start).unwrap_or_default())),
-                MSG_FILE_CHUNK => message
-                    .parse_file_chunk()
-                    .ok()
-                    .map(|(transfer_id, offset, eof, data)| {
-                        (
-                            "file_chunk",
-                            serde_json::json!({
-                                "transfer_id": transfer_id,
-                                "offset": offset,
-                                "eof": eof,
-                                "data_b64": STANDARD.encode(data),
-                            }),
-                        )
-                    }),
+                    })
+                }
+                MSG_FILE_START => message.parse_file_start().ok().map(|start| {
+                    (
+                        "file_start",
+                        serde_json::to_value(start).unwrap_or_default(),
+                    )
+                }),
+                MSG_FILE_CHUNK => {
+                    message
+                        .parse_file_chunk()
+                        .ok()
+                        .map(|(transfer_id, offset, eof, data)| {
+                            (
+                                "file_chunk",
+                                serde_json::json!({
+                                    "transfer_id": transfer_id,
+                                    "offset": offset,
+                                    "eof": eof,
+                                    "data_b64": STANDARD.encode(data),
+                                }),
+                            )
+                        })
+                }
                 MSG_FILE_ACK => message
                     .parse_file_ack()
                     .ok()
@@ -318,14 +380,7 @@ async fn handle_client(
                 _ => None,
             };
             if let Some((event_type, data)) = event {
-                let _ = send_json(
-                    &control_sink,
-                    GatewayEvent {
-                        event_type,
-                        data,
-                    },
-                )
-                .await;
+                let _ = send_json(&control_sink, GatewayEvent { event_type, data }).await;
             }
         }
     });
@@ -357,6 +412,15 @@ async fn handle_client(
     while let Some(message) = source.next().await {
         match message? {
             Message::Text(text) => {
+                if serde_json::from_str::<GatewayAuth>(&text)
+                    .is_ok_and(|auth| auth.event_type == "authenticate")
+                {
+                    // Browsers may retain a gateway credential in local storage
+                    // after reconnecting to a loopback gateway that no longer
+                    // requires one. Never forward that credential to the host as
+                    // an input event.
+                    continue;
+                }
                 let control_msg = ControlMessage::input(&text);
                 let mut guard = control.lock().await;
                 guard.send_message(&control_msg).await?;
@@ -378,6 +442,55 @@ async fn handle_client(
     Ok(())
 }
 
+#[allow(clippy::result_large_err)]
+fn validate_origin(
+    request: &Request,
+    response: Response,
+    allowed_origins: &[String],
+) -> Result<Response, ErrorResponse> {
+    let origin = request
+        .headers()
+        .get("origin")
+        .and_then(|value| value.to_str().ok());
+    if origin.is_none_or(|value| origin_allowed(value, allowed_origins)) {
+        Ok(response)
+    } else {
+        Err(http::Response::builder()
+            .status(http::StatusCode::FORBIDDEN)
+            .body(Some("origin not allowed".into()))
+            .expect("static rejection response"))
+    }
+}
+
+fn origin_allowed(origin: &str, allowed_origins: &[String]) -> bool {
+    if allowed_origins.iter().any(|allowed| allowed == origin) {
+        return true;
+    }
+    let Some((scheme, remainder)) = origin.split_once("://") else {
+        return false;
+    };
+    if scheme != "http" && scheme != "https" {
+        return false;
+    }
+    let authority = remainder.split('/').next().unwrap_or_default();
+    let host = if authority.starts_with('[') {
+        authority.split(']').next().map(|value| format!("{value}]"))
+    } else {
+        Some(authority.split(':').next().unwrap_or_default().to_string())
+    };
+    matches!(host.as_deref(), Some("localhost" | "127.0.0.1" | "[::1]"))
+}
+
+fn constant_time_eq(left: &str, right: &str) -> bool {
+    let left = left.as_bytes();
+    let right = right.as_bytes();
+    let mut difference = u8::from(left.len() != right.len());
+    for index in 0..left.len().min(right.len()) {
+        difference |= left[index] ^ right[index];
+    }
+    difference == 0
+}
+
 async fn send_json<T: Serialize>(
     sink: &Arc<Mutex<impl SinkExt<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin>>,
     event: T,
@@ -386,4 +499,25 @@ async fn send_json<T: Serialize>(
     let mut guard = sink.lock().await;
     guard.send(Message::Text(payload.into())).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::origin_allowed;
+
+    #[test]
+    fn loopback_origins_are_allowed_but_lookalikes_are_rejected() {
+        assert!(origin_allowed("http://localhost:8080", &[]));
+        assert!(origin_allowed("https://127.0.0.1", &[]));
+        assert!(origin_allowed("http://[::1]:3000", &[]));
+        assert!(!origin_allowed("https://localhost.evil.example", &[]));
+        assert!(!origin_allowed("null", &[]));
+    }
+
+    #[test]
+    fn explicit_deployed_origin_is_allowed_exactly() {
+        let allowed = vec!["https://app.lumina.example".to_string()];
+        assert!(origin_allowed("https://app.lumina.example", &allowed));
+        assert!(!origin_allowed("https://app.lumina.example.evil", &allowed));
+    }
 }

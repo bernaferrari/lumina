@@ -11,8 +11,8 @@ import java.util.jar.JarEntry
 import java.util.jar.JarOutputStream
 import java.util.jar.Manifest
 import kotlin.test.Test
-import kotlin.test.assertIs
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 private const val STORE_PASS = "changeit"
@@ -46,42 +46,72 @@ private fun runProcess(vararg cmd: String) {
 }
 
 private fun buildSignedJar(entries: List<Pair<String, ByteArray>>): SignedJar {
-    val tmp = File(System.getProperty("java.io.tmpdir"), "luminaflex-sigtest-${System.nanoTime()}")
-        .apply { mkdirs() }
+    val tmp =
+        File(System.getProperty("java.io.tmpdir"), "luminaflex-sigtest-${System.nanoTime()}")
+            .apply { mkdirs() }
     val keystore = File(tmp, "keystore.p12")
     val jarFile = File(tmp, "plugin.jar").apply { writeBytes(buildUnsignedJar(entries)) }
     val bin = Path.of(System.getProperty("java.home"), "bin")
 
     runProcess(
-        bin.resolve("keytool").toString(), "-genkeypair", "-noprompt",
-        "-keystore", keystore.absolutePath, "-storetype", "PKCS12", "-storepass", STORE_PASS,
-        "-keypass", STORE_PASS, "-alias", ALIAS, "-dname", "CN=lumina-test",
-        "-keyalg", "RSA", "-keysize", "2048", "-validity", "365",
+        bin.resolve("keytool").toString(),
+        "-genkeypair",
+        "-noprompt",
+        "-keystore",
+        keystore.absolutePath,
+        "-storetype",
+        "PKCS12",
+        "-storepass",
+        STORE_PASS,
+        "-keypass",
+        STORE_PASS,
+        "-alias",
+        ALIAS,
+        "-dname",
+        "CN=lumina-test",
+        "-keyalg",
+        "RSA",
+        "-keysize",
+        "2048",
+        "-validity",
+        "365",
     )
     runProcess(
         bin.resolve("jarsigner").toString(),
-        "-keystore", keystore.absolutePath, "-storetype", "PKCS12", "-storepass", STORE_PASS,
-        "-keypass", STORE_PASS, jarFile.absolutePath, ALIAS,
+        "-keystore",
+        keystore.absolutePath,
+        "-storetype",
+        "PKCS12",
+        "-storepass",
+        STORE_PASS,
+        "-keypass",
+        STORE_PASS,
+        jarFile.absolutePath,
+        ALIAS,
     )
 
     val bytes = jarFile.readBytes()
     val ks = KeyStore.getInstance("PKCS12")
     FileInputStream(keystore).use { ks.load(it, STORE_PASS.toCharArray()) }
     val cert = ks.getCertificate(ALIAS) as X509Certificate
-    val fingerprint = MessageDigest.getInstance("SHA-256")
-        .digest(cert.encoded)
-        .joinToString("") { "%02x".format(it) }
-        .chunked(2)
-        .joinToString(":")
+    val fingerprint =
+        MessageDigest
+            .getInstance("SHA-256")
+            .digest(cert.encoded)
+            .joinToString("") { "%02x".format(it) }
+            .chunked(2)
+            .joinToString(":")
     return SignedJar(bytes, fingerprint)
 }
 
 class JvmDynamicPluginLoaderTest {
-
     /** Built once per JVM; null when the JDK signing tools are unavailable. */
     private val signedFixture: SignedJar? by lazy {
-        if (!signerToolsAvailable()) null
-        else buildSignedJar(listOf("plugin/Dummy.txt" to "hello".toByteArray()))
+        if (!signerToolsAvailable()) {
+            null
+        } else {
+            buildSignedJar(listOf("plugin/Dummy.txt" to "hello".toByteArray()))
+        }
     }
 
     // ---- Verifier: deny-by-default + unsigned refusal ---------------------
@@ -96,9 +126,10 @@ class JvmDynamicPluginLoaderTest {
 
     @Test
     fun unsignedJar_isRefused() {
-        val verifier = JarPluginSignatureVerifier(
-            PluginTrustAnchors(pinnedFingerprints = setOf("ab:cd:ef")),
-        )
+        val verifier =
+            JarPluginSignatureVerifier(
+                PluginTrustAnchors(pinnedFingerprints = setOf("ab:cd:ef")),
+            )
         val jar = buildUnsignedJar(listOf("plugin/D.txt" to "x".toByteArray()))
         val result = verifier.verify(meta("unsigned"), jar)
         assertIs<PluginSignatureResult.Untrusted>(result)
@@ -110,9 +141,10 @@ class JvmDynamicPluginLoaderTest {
     @Test
     fun signedTrustedJar_isAccepted() {
         val signed = signedFixture ?: return // skip when signing tools absent
-        val verifier = JarPluginSignatureVerifier(
-            PluginTrustAnchors(pinnedFingerprints = setOf(signed.signerFingerprint)),
-        )
+        val verifier =
+            JarPluginSignatureVerifier(
+                PluginTrustAnchors(pinnedFingerprints = setOf(signed.signerFingerprint)),
+            )
         val result = verifier.verify(meta("signed.trusted"), signed.bytes)
         assertIs<PluginSignatureResult.Trusted>(result)
     }
@@ -121,9 +153,10 @@ class JvmDynamicPluginLoaderTest {
     fun signedUntrustedJar_isRefused() {
         val signed = signedFixture ?: return
         // Correct signature, wrong (unpinned) trust anchor.
-        val verifier = JarPluginSignatureVerifier(
-            PluginTrustAnchors(pinnedFingerprints = setOf("00:11:22")),
-        )
+        val verifier =
+            JarPluginSignatureVerifier(
+                PluginTrustAnchors(pinnedFingerprints = setOf("00:11:22")),
+            )
         val result = verifier.verify(meta("signed.untrusted"), signed.bytes)
         assertIs<PluginSignatureResult.Untrusted>(result)
         assertTrue(result.reason.contains("trust store"))

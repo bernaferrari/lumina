@@ -1,9 +1,6 @@
 package com.luminaflex.connectivity.util
 
-internal data class HostPort(
-    val host: String,
-    val port: Int,
-)
+internal data class HostPort(val host: String, val port: Int)
 
 internal fun formatHostPort(host: String, port: Int): String = "$host:$port"
 
@@ -24,20 +21,16 @@ internal fun parseHostPort(value: String, defaultPort: Int): HostPort? {
     return HostPort(host = host, port = port)
 }
 
-internal data class PreconnectEntry(
-    val id: String,
-    val displayName: String,
-    val host: String,
-    val port: Int,
-)
+internal data class PreconnectEntry(val id: String, val displayName: String, val host: String, val port: Int)
 
 internal fun parsePreconnectEntry(raw: String, defaultPort: Int): PreconnectEntry? {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return null
 
     if (trimmed.startsWith("vnc://", ignoreCase = true)) {
-        val hostPort = parseHostPort(trimmed.removePrefix("vnc://").removePrefix("VNC://"), 5900)
-            ?: return null
+        val hostPort =
+            parseHostPort(trimmed.removePrefix("vnc://").removePrefix("VNC://"), 5900)
+                ?: return null
         return PreconnectEntry(
             id = "vnc_${hostPort.host}",
             displayName = hostPort.host,

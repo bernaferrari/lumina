@@ -27,15 +27,26 @@ object InvitationLinks {
     fun buildDeepLink(invitation: SessionInvitation): String? {
         val deviceId = invitation.deviceId.trim()
         if (deviceId.isEmpty()) return null
-        val params = buildList {
-            add(DEVICE_ID to deviceId)
-            invitation.password?.trim()?.takeIf { it.isNotEmpty() }?.let { add(PASSWORD to it) }
-            invitation.relayUrl?.trim()?.takeIf { it.isNotEmpty() }?.let { add(RELAY to it) }
-            invitation.supportCode?.trim()?.takeIf { it.isNotEmpty() }?.let { add(CODE to it) }
-        }
-        val query = params.joinToString(separator = "&") { (k, v) ->
-            "$k=${percentEncode(v)}"
-        }
+        val params =
+            buildList {
+                add(DEVICE_ID to deviceId)
+                invitation.password
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { add(PASSWORD to it) }
+                invitation.relayUrl
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { add(RELAY to it) }
+                invitation.supportCode
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { add(CODE to it) }
+            }
+        val query =
+            params.joinToString(separator = "&") { (k, v) ->
+                "$k=${percentEncode(v)}"
+            }
         return "$SCHEME://$AUTHORITY?$query"
     }
 
@@ -48,14 +59,22 @@ object InvitationLinks {
         val relayUrl = invitation.relayUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val deviceId = invitation.deviceId.trim()
         if (deviceId.isEmpty()) return null
-        val params = buildList {
-            add(DEVICE_ID to deviceId)
-            invitation.password?.trim()?.takeIf { it.isNotEmpty() }?.let { add(PASSWORD to it) }
-            invitation.supportCode?.trim()?.takeIf { it.isNotEmpty() }?.let { add(CODE to it) }
-        }
-        val fragment = params.joinToString(separator = "&") { (k, v) ->
-            "$k=${percentEncode(v)}"
-        }
+        val params =
+            buildList {
+                add(DEVICE_ID to deviceId)
+                invitation.password
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { add(PASSWORD to it) }
+                invitation.supportCode
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { add(CODE to it) }
+            }
+        val fragment =
+            params.joinToString(separator = "&") { (k, v) ->
+                "$k=${percentEncode(v)}"
+            }
         val base = relayUrl.trimEnd('/')
         return "$base/#$fragment"
     }
@@ -76,8 +95,10 @@ object InvitationLinks {
         return when {
             lower.startsWith(appPrefix) -> {
                 // App links carry the relay host as a `relay=` query param.
-                val query = trimmed.substring(appPrefix.length)
-                    .substringAfter('?', missingDelimiterValue = "")
+                val query =
+                    trimmed
+                        .substring(appPrefix.length)
+                        .substringAfter('?', missingDelimiterValue = "")
                 if (query.isEmpty()) return null
                 parseQuery(query)
             }
@@ -93,14 +114,16 @@ object InvitationLinks {
         }
     }
 
-    private fun isHttpUrl(lower: String): Boolean =
-        lower.startsWith("https://") || lower.startsWith("http://")
+    private fun isHttpUrl(lower: String): Boolean = lower.startsWith("https://") || lower.startsWith("http://")
 
     private fun parseQuery(query: String): SessionInvitation? {
-        val pairs = query.split('&').mapNotNull { pair ->
-            val eq = pair.indexOf('=')
-            if (eq < 0) null else percentDecode(pair.substring(0, eq)) to percentDecode(pair.substring(eq + 1))
-        }.toMap()
+        val pairs =
+            query
+                .split('&')
+                .mapNotNull { pair ->
+                    val eq = pair.indexOf('=')
+                    if (eq < 0) null else percentDecode(pair.substring(0, eq)) to percentDecode(pair.substring(eq + 1))
+                }.toMap()
         val deviceId = pairs[DEVICE_ID]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         return SessionInvitation(
             deviceId = deviceId,

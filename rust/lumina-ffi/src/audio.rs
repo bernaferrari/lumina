@@ -9,11 +9,7 @@ struct DecoderState {
 
 static AUDIO_DECODER: Mutex<Option<DecoderState>> = Mutex::new(None);
 
-pub fn decode_audio_payload(
-    sample_rate: u32,
-    channels: u8,
-    encoded: &[u8],
-) -> Option<Vec<u8>> {
+pub fn decode_audio_payload(sample_rate: u32, channels: u8, encoded: &[u8]) -> Option<Vec<u8>> {
     if encoded.is_empty() {
         return None;
     }

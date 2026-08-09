@@ -11,6 +11,7 @@ name = "lumina_ffi"
 
 [features]
 default = ["software-decode", "webrtc", "vnc-sftp", "audio-encode"]
+bindgen-cli = ["uniffi/cli"]
 software-decode = ["dep:lumina-decode", "lumina-decode/dav1d", "lumina-decode/vpx", "lumina-decode/videotoolbox"]
 mobile-vpx-decode = ["dep:lumina-decode", "lumina-decode/vpx"]
 mobile-openssl = ["lumina-vnc/vendored-openssl"]
@@ -45,3 +46,4 @@ chacha20poly1305 = { workspace = true }
 [[bin]]
 name = "uniffi-bindgen"
 path = "uniffi-bindgen.rs"
+required-features = ["bindgen-cli"]

@@ -17,8 +17,7 @@ object LuminaConfigDefaults {
     }
 
     /** `LUMINA_DEFAULT_RELAY_URL` — e.g. `https://relay.example.com` for staged builds. */
-    fun envRelayUrl(): String? =
-        readPlatformEnv("LUMINA_DEFAULT_RELAY_URL")
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() && (it.startsWith("http://") || it.startsWith("https://")) }
+    fun envRelayUrl(): String? = readPlatformEnv("LUMINA_DEFAULT_RELAY_URL")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() && (it.startsWith("http://") || it.startsWith("https://")) }
 }

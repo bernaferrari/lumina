@@ -268,7 +268,9 @@ pub fn resolve_upload_directory(requested_path: Option<&str>) -> Result<PathBuf>
         _ => home.join("Downloads"),
     };
     if !dest.is_dir() {
-        return Err(LuminaError::Transport("upload destination is not a directory".into()));
+        return Err(LuminaError::Transport(
+            "upload destination is not a directory".into(),
+        ));
     }
     Ok(dest)
 }

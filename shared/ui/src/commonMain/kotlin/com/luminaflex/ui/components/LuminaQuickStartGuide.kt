@@ -26,15 +26,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.luminaflex.ui.theme.LuminaExpressiveMotion
 import com.luminaflex.ui.res.*
+import com.luminaflex.ui.theme.LuminaExpressiveMotion
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-fun LuminaQuickStartGuide(
-    onFindDevices: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun LuminaQuickStartGuide(onFindDevices: () -> Unit, modifier: Modifier = Modifier) {
     LuminaExpressiveSurface(modifier = modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(
@@ -84,11 +81,7 @@ fun LuminaQuickStartGuide(
 }
 
 @Composable
-private fun QuickStep(
-    number: Int,
-    title: String,
-    body: String,
-) {
+private fun QuickStep(number: Int, title: String, body: String) {
     val scale by animateFloatAsState(
         targetValue = 1f,
         animationSpec = LuminaExpressiveMotion.fastSpatialSpec(),

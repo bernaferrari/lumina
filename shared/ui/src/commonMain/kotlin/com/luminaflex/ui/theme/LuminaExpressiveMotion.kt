@@ -5,7 +5,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
-import androidx.compose.ui.unit.IntOffset
 
 /** Access Material 3 Expressive motion tokens from [MaterialTheme.motionScheme]. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)

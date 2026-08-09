@@ -10,50 +10,35 @@ import org.koin.core.annotation.Factory
  * because those updates are tightly coupled to UI state; this coordinator centralizes the config copies.
  */
 @Factory
-class HomeSettingsCoordinator(
-    private val configRepository: ConfigRepository,
-) {
-    suspend fun update(block: (LuminaConfig) -> LuminaConfig) =
-        configRepository.updateConfig(block)
+class HomeSettingsCoordinator(private val configRepository: ConfigRepository) {
+    suspend fun update(block: (LuminaConfig) -> LuminaConfig) = configRepository.updateConfig(block)
 
-    suspend fun setAutoFindDevices(enabled: Boolean) =
-        update { it.copy(connectivity = it.connectivity.copy(mdnsDiscovery = enabled)) }
+    suspend fun setAutoFindDevices(enabled: Boolean) = update { it.copy(connectivity = it.connectivity.copy(mdnsDiscovery = enabled)) }
 
-    suspend fun setAutoConnectEnabled(enabled: Boolean) =
-        update { it.copy(app = it.app.copy(autoConnectEnabled = enabled)) }
+    suspend fun setAutoConnectEnabled(enabled: Boolean) = update { it.copy(app = it.app.copy(autoConnectEnabled = enabled)) }
 
-    suspend fun setTailscaleEnabled(enabled: Boolean) =
-        update { it.copy(connectivity = it.connectivity.copy(tailscaleEnabled = enabled)) }
+    suspend fun setTailscaleEnabled(enabled: Boolean) = update { it.copy(connectivity = it.connectivity.copy(tailscaleEnabled = enabled)) }
 
     suspend fun setPhoneViewportDefault(enabled: Boolean) {
         val presetId = if (enabled) ViewportPreset.IPhone15Pro.id else ViewportPreset.Full.id
         update { it.copy(viewer = it.viewer.copy(lastViewportPresetId = presetId)) }
     }
 
-    suspend fun setHostLiveNotification(enabled: Boolean) =
-        update { it.copy(app = it.app.copy(hostLiveNotification = enabled)) }
+    suspend fun setHostLiveNotification(enabled: Boolean) = update { it.copy(app = it.app.copy(hostLiveNotification = enabled)) }
 
-    suspend fun setTheme(theme: String) =
-        update { it.copy(app = it.app.copy(theme = theme)) }
+    suspend fun setTheme(theme: String) = update { it.copy(app = it.app.copy(theme = theme)) }
 
-    suspend fun setFrameRateLock(enabled: Boolean) =
-        update { it.copy(streaming = it.streaming.copy(frameRateLock = enabled)) }
+    suspend fun setFrameRateLock(enabled: Boolean) = update { it.copy(streaming = it.streaming.copy(frameRateLock = enabled)) }
 
-    suspend fun setBiometricUnlock(enabled: Boolean) =
-        update { it.copy(security = it.security.copy(biometricUnlock = enabled)) }
+    suspend fun setBiometricUnlock(enabled: Boolean) = update { it.copy(security = it.security.copy(biometricUnlock = enabled)) }
 
-    suspend fun setAuditLogging(enabled: Boolean) =
-        update { it.copy(security = it.security.copy(auditLogging = enabled)) }
+    suspend fun setAuditLogging(enabled: Boolean) = update { it.copy(security = it.security.copy(auditLogging = enabled)) }
 
-    suspend fun setDeveloperMode(enabled: Boolean) =
-        update { it.copy(features = it.features.copy(developerMode = enabled)) }
+    suspend fun setDeveloperMode(enabled: Boolean) = update { it.copy(features = it.features.copy(developerMode = enabled)) }
 
-    suspend fun setMenuBarIconEnabled(enabled: Boolean) =
-        update { it.copy(app = it.app.copy(menuBarIconEnabled = enabled)) }
+    suspend fun setMenuBarIconEnabled(enabled: Boolean) = update { it.copy(app = it.app.copy(menuBarIconEnabled = enabled)) }
 
-    suspend fun setHideDockWhenBackgrounded(enabled: Boolean) =
-        update { it.copy(app = it.app.copy(hideDockWhenBackgrounded = enabled)) }
+    suspend fun setHideDockWhenBackgrounded(enabled: Boolean) = update { it.copy(app = it.app.copy(hideDockWhenBackgrounded = enabled)) }
 
-    suspend fun setOnboardingCompleted(completed: Boolean) =
-        update { it.copy(app = it.app.copy(onboardingCompleted = completed)) }
+    suspend fun setOnboardingCompleted(completed: Boolean) = update { it.copy(app = it.app.copy(onboardingCompleted = completed)) }
 }

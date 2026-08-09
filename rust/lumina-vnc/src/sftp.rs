@@ -15,15 +15,16 @@ impl SftpClient {
     pub fn connect(config: &SshTunnelOptions) -> Result<Self> {
         let addr = format!("{}:{}", config.host, config.port);
         let tcp = TcpStream::connect_timeout(
-            &addr
-                .parse()
-                .map_err(|error: std::net::AddrParseError| LuminaError::Transport(error.to_string()))?,
+            &addr.parse().map_err(|error: std::net::AddrParseError| {
+                LuminaError::Transport(error.to_string())
+            })?,
             Duration::from_secs(15),
         )
         .map_err(|error| LuminaError::Transport(format!("SFTP SSH connect failed: {error}")))?;
 
-        let mut session = ssh2::Session::new()
-            .map_err(|error| LuminaError::Transport(format!("SFTP session init failed: {error}")))?;
+        let mut session = ssh2::Session::new().map_err(|error| {
+            LuminaError::Transport(format!("SFTP session init failed: {error}"))
+        })?;
         session.set_tcp_stream(tcp);
         session
             .handshake()
@@ -37,13 +38,19 @@ impl SftpClient {
                     Path::new(path),
                     config.password.as_deref(),
                 )
-                .map_err(|error| LuminaError::Transport(format!("SFTP key auth failed: {error}")))?;
+                .map_err(|error| {
+                    LuminaError::Transport(format!("SFTP key auth failed: {error}"))
+                })?;
         } else if let Some(password) = config.password.as_deref() {
             session
                 .userauth_password(&config.username, password)
-                .map_err(|error| LuminaError::Transport(format!("SFTP password auth failed: {error}")))?;
+                .map_err(|error| {
+                    LuminaError::Transport(format!("SFTP password auth failed: {error}"))
+                })?;
         } else {
-            return Err(LuminaError::Other("SFTP requires SSH password or private key".into()));
+            return Err(LuminaError::Other(
+                "SFTP requires SSH password or private key".into(),
+            ));
         }
 
         if !session.authenticated() {
@@ -89,7 +96,9 @@ impl SftpClient {
                     if message.contains("EOF") {
                         break;
                     }
-                    return Err(LuminaError::Transport(format!("SFTP readdir failed: {error}")));
+                    return Err(LuminaError::Transport(format!(
+                        "SFTP readdir failed: {error}"
+                    )));
                 }
             }
         }
@@ -165,9 +174,9 @@ impl SftpClient {
         channel
             .read_to_string(&mut stdout)
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
-        channel
-            .wait_close()
-            .map_err(|error| LuminaError::Transport(format!("SSH channel close failed: {error}")))?;
+        channel.wait_close().map_err(|error| {
+            LuminaError::Transport(format!("SSH channel close failed: {error}"))
+        })?;
         let status = channel.exit_status().unwrap_or(-1);
         Ok((status, stdout))
     }

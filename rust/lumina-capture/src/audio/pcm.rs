@@ -22,9 +22,9 @@ pub fn resample_to_stereo_48k(input: &[i16], sample_rate: u32, channels: u8) -> 
     if input_frames == 0 {
         return stereo;
     }
-    let output_frames =
-        ((input_frames as u64) * u64::from(TARGET_SAMPLE_RATE) / u64::from(sample_rate.max(1)))
-            .max(1) as usize;
+    let output_frames = ((input_frames as u64) * u64::from(TARGET_SAMPLE_RATE)
+        / u64::from(sample_rate.max(1)))
+    .max(1) as usize;
     let mut output = Vec::with_capacity(output_frames * 2);
     for out_frame in 0..output_frames {
         let src_frame = (out_frame * input_frames) / output_frames;

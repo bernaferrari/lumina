@@ -12,14 +12,14 @@ use crate::state::{
     RATE_MAX_DEFAULT,
 };
 use crate::util::{
-    client_ip, constant_time_eq, device_online, ice_servers_for_user, now_epoch, rate_limited,
-    relay_endpoint, resolve_authed_device,
+    bearer_token, client_ip, constant_time_eq, device_online, ice_servers_for_user, now_epoch,
+    rate_limited, relay_endpoint, resolve_authed_device,
 };
 
 use super::{record_session_log, PeerAddr};
 
-/// `GET /v1/api/devices` — automation endpoint listing every registered device
-/// (with live online status). Auth-gated by a device or session token.
+/// `GET /v1/api/devices` — return only the device represented by the caller's
+/// device/session credential. Credentials are never tenant-wide capabilities.
 pub(in crate::routes) async fn api_list_devices(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -27,21 +27,28 @@ pub(in crate::routes) async fn api_list_devices(
     Query(query): Query<AuthQuery>,
 ) -> impl IntoResponse {
     if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
-        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "rate limit exceeded" })),
+        )
+            .into_response();
     }
-    if resolve_authed_device(
+    let Some(device_id) = resolve_authed_device(
         &state,
         query.device_id.as_deref(),
         query.session_id.as_deref(),
-        query.token.as_deref(),
-    )
-    .is_none()
-    {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "authentication required" }))).into_response();
-    }
-    let devices = state.store.list_devices();
-    let items: Vec<DeviceListItem> = devices
-        .iter()
+        bearer_token(&headers),
+    ) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "authentication required" })),
+        )
+            .into_response();
+    };
+    let items: Vec<DeviceListItem> = state
+        .store
+        .get_device(&device_id)
+        .into_iter()
         .map(|device| DeviceListItem {
             id: device.id.clone(),
             name: device.name.clone(),
@@ -65,18 +72,33 @@ pub(in crate::routes) async fn api_create_session(
     Json(body): Json<ApiCreateSessionRequest>,
 ) -> impl IntoResponse {
     if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_CONNECT) {
-        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "rate limit exceeded" })),
+        )
+            .into_response();
     }
     let Some(device) = state.store.get_device(&body.device_id) else {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device credentials" }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "invalid device credentials" })),
+        )
+            .into_response();
     };
-    if device.token.is_empty()
-        || !constant_time_eq(device.token.as_bytes(), body.token.as_bytes())
+    if device.token.is_empty() || !constant_time_eq(device.token.as_bytes(), body.token.as_bytes())
     {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid device credentials" }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "invalid device credentials" })),
+        )
+            .into_response();
     }
     if !device_online(device.last_seen) {
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": "device offline" }))).into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "device offline" })),
+        )
+            .into_response();
     }
     let session_id = uuid::Uuid::new_v4().to_string();
     let token = uuid::Uuid::new_v4().to_string();
@@ -87,7 +109,8 @@ pub(in crate::routes) async fn api_create_session(
     {
         // Open the session across every ephemeral map in one transactional write.
         let mut e = state.ephemeral.write();
-        e.session_transports.insert(session_id.clone(), agreed.clone());
+        e.session_transports
+            .insert(session_id.clone(), agreed.clone());
         e.sessions.insert(session_id.clone(), device.id.clone());
         e.session_tokens.insert(session_id.clone(), token.clone());
         e.session_activity.insert(session_id.clone(), now_epoch());
@@ -95,7 +118,13 @@ pub(in crate::routes) async fn api_create_session(
     state
         .store
         .insert_session(&session_id, &device.id, &token, &agreed, now_epoch());
-    record_session_log(&state, &device.id, &session_id, &agreed, &client_ip(&headers, peer.0));
+    record_session_log(
+        &state,
+        &device.id,
+        &session_id,
+        &agreed,
+        &client_ip(&headers, peer.0),
+    );
     let relay_endpoint = relay_endpoint(&headers, peer.0, &state.public_scheme);
     (
         StatusCode::OK,
@@ -122,32 +151,54 @@ pub(in crate::routes) async fn api_session_status(
     Query(query): Query<AuthQuery>,
 ) -> impl IntoResponse {
     if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
-        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "rate limit exceeded" })),
+        )
+            .into_response();
     }
-    if resolve_authed_device(
+    let Some(caller_device_id) = resolve_authed_device(
         &state,
         query.device_id.as_deref(),
         query.session_id.as_deref(),
-        query.token.as_deref(),
-    )
-    .is_none()
-    {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "authentication required" }))).into_response();
-    }
+        bearer_token(&headers),
+    ) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "authentication required" })),
+        )
+            .into_response();
+    };
     let now = now_epoch();
     let live = state.ephemeral.read().session_tokens.contains_key(&id);
     let session_row = state.store.get_session(&id);
     let entry = state.store.find_session_log(&id);
     if !live && session_row.is_none() && entry.is_none() {
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": "session not found" }))).into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "session not found" })),
+        )
+            .into_response();
     }
     let (started_at, ended_at, device_id, transport) = if let Some(row) = session_row {
         (row.started_at, row.ended_at, row.device_id, row.transport)
     } else if let Some(entry) = entry {
-        (entry.started_at, entry.ended_at, entry.device_id, entry.transport)
+        (
+            entry.started_at,
+            entry.ended_at,
+            entry.device_id,
+            entry.transport,
+        )
     } else {
         (now, None, String::new(), "WEBRTC".into())
     };
+    if device_id != caller_device_id {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "session not found" })),
+        )
+            .into_response();
+    }
     let ended = ended_at.unwrap_or(now);
     (
         StatusCode::OK,

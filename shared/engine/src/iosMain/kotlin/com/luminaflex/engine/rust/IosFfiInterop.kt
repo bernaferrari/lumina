@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
+
 package com.luminaflex.engine.rust
 
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -23,17 +25,14 @@ internal object IosFfiInterop {
         }
     }
 
-    fun <T> runResult(
-        label: String,
-        block: (errorPtr: kotlinx.cinterop.CPointer<ObjCObjectVar<NSError?>>) -> T?,
-    ): T {
+    fun <T> runResult(label: String, block: (errorPtr: kotlinx.cinterop.CPointer<ObjCObjectVar<NSError?>>) -> T?): T {
         memScoped {
             val error = alloc<ObjCObjectVar<NSError?>>()
             error.value = null
             val result = block(error.ptr)
             error.value?.let { nsError ->
                 throw FfiException(
-                    message = nsError.localizedDescription ?: "$label failed",
+                    message = "$label: ${nsError.localizedDescription}",
                     code = nsError.domain,
                 )
             }
@@ -41,17 +40,14 @@ internal object IosFfiInterop {
         }
     }
 
-    fun <T> runOptional(
-        label: String,
-        block: (errorPtr: kotlinx.cinterop.CPointer<ObjCObjectVar<NSError?>>) -> T?,
-    ): T? {
+    fun <T> runOptional(label: String, block: (errorPtr: kotlinx.cinterop.CPointer<ObjCObjectVar<NSError?>>) -> T?): T? {
         memScoped {
             val error = alloc<ObjCObjectVar<NSError?>>()
             error.value = null
             val result = block(error.ptr)
             error.value?.let { nsError ->
                 throw FfiException(
-                    message = nsError.localizedDescription ?: "$label failed",
+                    message = "$label: ${nsError.localizedDescription}",
                     code = nsError.domain,
                 )
             }

@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 
 use crate::state::{AppState, AuthQuery, RATE_MAX_DEFAULT};
 use crate::util::{
-    client_ip, ice_servers_for_user, issue_turn_rest_credentials, rate_limited, relay_endpoint,
-    resolve_authed_device, split_ice_urls, turn_shared_secret,
+    bearer_token, client_ip, ice_servers_for_user, issue_turn_rest_credentials, rate_limited,
+    relay_endpoint, resolve_authed_device, split_ice_urls, turn_shared_secret,
 };
 
 use super::PeerAddr;
@@ -28,16 +28,24 @@ pub(in crate::routes) async fn relay_bootstrap(
     Query(query): Query<AuthQuery>,
 ) -> impl IntoResponse {
     if rate_limited(&state, &client_ip(&headers, peer.0), RATE_MAX_DEFAULT) {
-        return (StatusCode::TOO_MANY_REQUESTS, Json(json!({ "error": "rate limit exceeded" }))).into_response();
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": "rate limit exceeded" })),
+        )
+            .into_response();
     }
     // Never hand TURN credentials (or any bootstrap config) to anonymous callers.
     let Some(authed_device) = resolve_authed_device(
         &state,
         query.device_id.as_deref(),
         query.session_id.as_deref(),
-        query.token.as_deref(),
+        bearer_token(&headers),
     ) else {
-        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "authentication required" }))).into_response();
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({ "error": "authentication required" })),
+        )
+            .into_response();
     };
     let relay_url = relay_endpoint(&headers, peer.0, &state.public_scheme);
     let stun_urls = std::env::var("STUN_URLS")

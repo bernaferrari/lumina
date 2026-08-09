@@ -7,7 +7,6 @@ import java.net.NetworkInterface
 
 @Singleton
 actual class TailscaleProbe actual constructor() {
-
     actual suspend fun status(): TailscaleStatus = withContext(Dispatchers.IO) {
         val localIp = findTailscaleIpv4()
         TailscaleStatus(
@@ -22,16 +21,16 @@ actual class TailscaleProbe actual constructor() {
         null
     }
 
-    private fun detectTailscaleInterface(): Boolean =
-        NetworkInterface.getNetworkInterfaces().toList().any { iface ->
-            iface.isUp && (iface.name.contains("tun", ignoreCase = true) || iface.name.contains("tailscale", true))
-        }
+    private fun detectTailscaleInterface(): Boolean = NetworkInterface.getNetworkInterfaces().toList().any { iface ->
+        iface.isUp && (iface.name.contains("tun", ignoreCase = true) || iface.name.contains("tailscale", true))
+    }
 
-    private fun findTailscaleIpv4(): String? =
-        NetworkInterface.getNetworkInterfaces().toList()
-            .flatMap { it.inetAddresses.toList() }
-            .mapNotNull { it.hostAddress?.substringBefore('%') }
-            .firstOrNull { isTailscaleIp(it) }
+    private fun findTailscaleIpv4(): String? = NetworkInterface
+        .getNetworkInterfaces()
+        .toList()
+        .flatMap { it.inetAddresses.toList() }
+        .mapNotNull { it.hostAddress?.substringBefore('%') }
+        .firstOrNull { isTailscaleIp(it) }
 
     private fun isTailscaleIp(value: String): Boolean {
         val octets = value.split('.')

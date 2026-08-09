@@ -88,7 +88,12 @@ impl VpnTunnel {
     }
 
     /// Split the tunnel into owned read/write halves for concurrent forwarding.
-    pub fn split(self) -> (tokio::io::ReadHalf<tun::AsyncDevice>, tokio::io::WriteHalf<tun::AsyncDevice>) {
+    pub fn split(
+        self,
+    ) -> (
+        tokio::io::ReadHalf<tun::AsyncDevice>,
+        tokio::io::WriteHalf<tun::AsyncDevice>,
+    ) {
         (self.reader, self.writer)
     }
 
@@ -234,8 +239,14 @@ mod tests {
     #[test]
     fn derives_host_and_viewer_addresses() {
         let net: IpNet = "10.8.0.0/24".parse().unwrap();
-        assert_eq!(host_address(&net, HOST_OFFSET), "10.8.0.1".parse::<IpAddr>().unwrap());
-        assert_eq!(host_address(&net, VIEWER_OFFSET), "10.8.0.2".parse::<IpAddr>().unwrap());
+        assert_eq!(
+            host_address(&net, HOST_OFFSET),
+            "10.8.0.1".parse::<IpAddr>().unwrap()
+        );
+        assert_eq!(
+            host_address(&net, VIEWER_OFFSET),
+            "10.8.0.2".parse::<IpAddr>().unwrap()
+        );
         assert_eq!(netmask(&net), "255.255.255.0".parse::<IpAddr>().unwrap());
     }
 

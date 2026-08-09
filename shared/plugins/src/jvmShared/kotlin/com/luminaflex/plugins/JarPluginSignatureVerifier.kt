@@ -1,8 +1,8 @@
 package com.luminaflex.plugins
 
 import java.io.File
-import java.security.MessageDigest
 import java.security.CodeSigner
+import java.security.MessageDigest
 import java.security.cert.X509Certificate
 import java.util.jar.JarFile
 
@@ -25,10 +25,7 @@ import java.util.jar.JarFile
  * `Untrusted`. Callers MUST drain each entry's stream (as this verifier does)
  * for verification to actually run.
  */
-class JarPluginSignatureVerifier(
-    private val anchors: PluginTrustAnchors = PluginTrustAnchors(),
-) : PluginSignatureVerifier {
-
+class JarPluginSignatureVerifier(private val anchors: PluginTrustAnchors = PluginTrustAnchors()) : PluginSignatureVerifier {
     private val pinnedFingerprints: Set<String> =
         anchors.pinnedFingerprints.map(::normalizeFingerprint).toSet()
 
@@ -47,25 +44,28 @@ class JarPluginSignatureVerifier(
     }
 
     private fun verifyJar(jar: JarFile): PluginSignatureResult {
-        val entries = java.util.Collections.list(jar.entries())
-            .filter { !it.isDirectory && !it.name.startsWith("META-INF/") }
+        val entries =
+            java.util.Collections
+                .list(jar.entries())
+                .filter { !it.isDirectory && !it.name.startsWith("META-INF/") }
         if (entries.isEmpty()) {
             return PluginSignatureResult.Untrusted("plugin JAR has no signed payload entries")
         }
 
         // Drain every payload entry so JarFile verifies it against the signed manifest.
         // A tampered entry raises SecurityException here → treated as untrusted.
-        val entrySigners: List<List<CodeSigner>> = try {
-            entries.map { entry ->
-                jar.getInputStream(entry).use { input ->
-                    val buffer = ByteArray(8 * 1024)
-                    while (input.read(buffer) >= 0) { }
+        val entrySigners: List<List<CodeSigner>> =
+            try {
+                entries.map { entry ->
+                    jar.getInputStream(entry).use { input ->
+                        val buffer = ByteArray(8 * 1024)
+                        while (input.read(buffer) >= 0) { }
+                    }
+                    entry.codeSigners?.toList().orEmpty()
                 }
-                entry.codeSigners?.toList().orEmpty()
+            } catch (e: SecurityException) {
+                return PluginSignatureResult.Untrusted("signature verification failed: ${e.message}")
             }
-        } catch (e: SecurityException) {
-            return PluginSignatureResult.Untrusted("signature verification failed: ${e.message}")
-        }
 
         if (entrySigners.any { it.isEmpty() }) {
             return PluginSignatureResult.Untrusted("plugin JAR is unsigned or not fully signed")
@@ -79,9 +79,10 @@ class JarPluginSignatureVerifier(
 
         // Require the SAME trusted signer to cover every payload entry — no
         // mixed-signed bundles where an attacker appends unsigned/other-signed code.
-        val allCovered = entrySigners.all { signers ->
-            signers.any { trustedSigners.any { ts -> sameSigner(ts, it) } }
-        }
+        val allCovered =
+            entrySigners.all { signers ->
+                signers.any { trustedSigners.any { ts -> sameSigner(ts, it) } }
+            }
         if (!allCovered) {
             return PluginSignatureResult.Untrusted("not all JAR entries are signed by a trusted signer")
         }
@@ -131,7 +132,11 @@ class JarPluginSignatureVerifier(
         }
 
         /** Normalize a fingerprint to lowercase colon-separated hex, tolerating uppercase / no separators. */
-        private fun normalizeFingerprint(fp: String): String =
-            fp.lowercase().replace(":", "").replace(" ", "").chunked(2).joinToString(":")
+        private fun normalizeFingerprint(fp: String): String = fp
+            .lowercase()
+            .replace(":", "")
+            .replace(" ", "")
+            .chunked(2)
+            .joinToString(":")
     }
 }

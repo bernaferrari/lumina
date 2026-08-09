@@ -19,7 +19,7 @@ pub use handshake::{
     HANDSHAKE_VERSION,
 };
 pub use keys::{
-    KeyPair, SessionSecret, LABEL_AUDIO_C2S, LABEL_AUDIO_S2C, LABEL_AUTH, LABEL_CTRL_C2S,
-    LABEL_CTRL_S2C, LABEL_VIDEO_S2C, ROLE_CLIENT, ROLE_SERVER, password_video_key,
+    password_video_key, KeyPair, SessionSecret, LABEL_AUDIO_C2S, LABEL_AUDIO_S2C, LABEL_AUTH,
+    LABEL_CTRL_C2S, LABEL_CTRL_S2C, LABEL_VIDEO_S2C, ROLE_CLIENT, ROLE_SERVER,
 };
 pub use session::{cert_fingerprint_hex, decrypt_video_payload, encrypt_video_payload};

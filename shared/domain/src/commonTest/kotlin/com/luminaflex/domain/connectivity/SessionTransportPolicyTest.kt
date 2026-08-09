@@ -12,12 +12,13 @@ class SessionTransportPolicyTest {
     @Test
     fun clientTransportType_uses_profile_override_when_set() {
         val config = LuminaConfig()
-        val profile = ConnectionProfile(
-            id = "p1",
-            name = "Host",
-            hostId = "host-1",
-            preferredTransportOverride = TransportPreference.WEBRTC,
-        )
+        val profile =
+            ConnectionProfile(
+                id = "p1",
+                name = "Host",
+                hostId = "host-1",
+                preferredTransportOverride = TransportPreference.WEBRTC,
+            )
         assertEquals(
             TransportType.WEBRTC,
             SessionTransportPolicy.clientTransportType(config, profile),

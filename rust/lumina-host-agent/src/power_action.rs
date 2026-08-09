@@ -46,7 +46,10 @@ pub fn execute(action: DisconnectPowerAction) {
     {
         let cmd = match action {
             DisconnectPowerAction::Lock => ("rundll32.exe", vec!["user32.dll,LockWorkStation"]),
-            DisconnectPowerAction::Sleep => ("rundll32.exe", vec!["powrprof.dll,SetSuspendState", "0,1,0"]),
+            DisconnectPowerAction::Sleep => (
+                "rundll32.exe",
+                vec!["powrprof.dll,SetSuspendState", "0,1,0"],
+            ),
             DisconnectPowerAction::Shutdown => ("shutdown", vec!["/s", "/t", "0"]),
             DisconnectPowerAction::None => return,
         };
@@ -57,17 +60,17 @@ pub fn execute(action: DisconnectPowerAction) {
     #[cfg(target_os = "linux")]
     {
         let status = match action {
-            DisconnectPowerAction::Lock => {
-                Command::new("loginctl").arg("lock-session").status().or_else(|_| {
-                    Command::new("xdg-screensaver").args(["lock"]).status()
-                })
+            DisconnectPowerAction::Lock => Command::new("loginctl")
+                .arg("lock-session")
+                .status()
+                .or_else(|_| Command::new("xdg-screensaver").args(["lock"]).status()),
+            DisconnectPowerAction::Sleep => Command::new("systemctl")
+                .args(["suspend"])
+                .status()
+                .or_else(|_| Command::new("loginctl").args(["suspend"]).status()),
+            DisconnectPowerAction::Shutdown => {
+                Command::new("systemctl").args(["poweroff"]).status()
             }
-            DisconnectPowerAction::Sleep => {
-                Command::new("systemctl").args(["suspend"]).status().or_else(|_| {
-                    Command::new("loginctl").args(["suspend"]).status()
-                })
-            }
-            DisconnectPowerAction::Shutdown => Command::new("systemctl").args(["poweroff"]).status(),
             DisconnectPowerAction::None => return,
         };
         if let Err(error) = status {
@@ -132,7 +135,10 @@ pub fn execute_remote(action: RemotePowerAction) -> Result<(), String> {
             Ok(status) => Err(format!("{} exited with {status}", action.as_str())),
             Err(error) => Err(format!("failed to spawn {}: {error}", action.as_str())),
         },
-        None => Err(format!("{} is not supported on this platform", action.as_str())),
+        None => Err(format!(
+            "{} is not supported on this platform",
+            action.as_str()
+        )),
     }
 }
 
@@ -164,13 +170,15 @@ fn action_command(action: RemotePowerAction) -> Option<(String, Vec<String>)> {
         RemotePowerAction::Reboot => Some(("systemctl".to_owned(), vec!["reboot".to_owned()])),
         RemotePowerAction::Shutdown => Some(("systemctl".to_owned(), vec!["poweroff".to_owned()])),
         RemotePowerAction::Lock => Some(("loginctl".to_owned(), vec!["lock-session".to_owned()])),
-        RemotePowerAction::Logoff => match std::env::var("USER").or_else(|_| std::env::var("LOGNAME")) {
-            Ok(user) => Some((
-                "loginctl".to_owned(),
-                vec!["terminate-user".to_owned(), user],
-            )),
-            Err(_) => None,
-        },
+        RemotePowerAction::Logoff => {
+            match std::env::var("USER").or_else(|_| std::env::var("LOGNAME")) {
+                Ok(user) => Some((
+                    "loginctl".to_owned(),
+                    vec!["terminate-user".to_owned(), user],
+                )),
+                Err(_) => None,
+            }
+        }
     }
 }
 
@@ -207,11 +215,26 @@ mod remote_tests {
 
     #[test]
     fn parses_known_actions() {
-        assert_eq!(RemotePowerAction::parse("reboot"), Some(RemotePowerAction::Reboot));
-        assert_eq!(RemotePowerAction::parse("SHUTDOWN"), Some(RemotePowerAction::Shutdown));
-        assert_eq!(RemotePowerAction::parse("lock"), Some(RemotePowerAction::Lock));
-        assert_eq!(RemotePowerAction::parse("logoff"), Some(RemotePowerAction::Logoff));
-        assert_eq!(RemotePowerAction::parse("restart"), Some(RemotePowerAction::Reboot));
+        assert_eq!(
+            RemotePowerAction::parse("reboot"),
+            Some(RemotePowerAction::Reboot)
+        );
+        assert_eq!(
+            RemotePowerAction::parse("SHUTDOWN"),
+            Some(RemotePowerAction::Shutdown)
+        );
+        assert_eq!(
+            RemotePowerAction::parse("lock"),
+            Some(RemotePowerAction::Lock)
+        );
+        assert_eq!(
+            RemotePowerAction::parse("logoff"),
+            Some(RemotePowerAction::Logoff)
+        );
+        assert_eq!(
+            RemotePowerAction::parse("restart"),
+            Some(RemotePowerAction::Reboot)
+        );
         assert_eq!(RemotePowerAction::parse("nope"), None);
     }
 

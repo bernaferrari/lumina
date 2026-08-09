@@ -1,15 +1,17 @@
-use std::sync::Arc;
-use std::thread;
 use lumina_core::control::{
     ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
     MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST,
 };
-use lumina_crypto::{Decryptor, password_video_key};
+use lumina_crypto::{password_video_key, Decryptor};
+#[cfg(feature = "str0m-webrtc")]
+use lumina_transport::str0m_webrtc::{
+    Str0mConfig as WebRtcConfig, Str0mConnection as WebRtcConnection,
+};
 #[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
 use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection};
-#[cfg(feature = "str0m-webrtc")]
-use lumina_transport::str0m_webrtc::{Str0mConfig as WebRtcConfig, Str0mConnection as WebRtcConnection};
 use parking_lot::Mutex;
+use std::sync::Arc;
+use std::thread;
 use tokio::runtime::Runtime;
 
 #[cfg(feature = "software-decode")]
@@ -101,12 +103,16 @@ pub(crate) fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
                 .recv_control()
                 .await
                 .map_err(|_| LuminaFfiError::Transport)?;
-            let message = ControlMessage::decode(&payload).map_err(|_| LuminaFfiError::Transport)?;
+            let message =
+                ControlMessage::decode(&payload).map_err(|_| LuminaFfiError::Transport)?;
             if message.kind == MSG_DISPLAY_LIST {
                 let displays = message
                     .parse_display_list()
                     .map_err(|_| LuminaFfiError::Transport)?;
-                let converted = displays.iter().map(crate::to_lumina_display).collect::<Vec<_>>();
+                let converted = displays
+                    .iter()
+                    .map(crate::to_lumina_display)
+                    .collect::<Vec<_>>();
                 WEBRTC.lock().displays = converted.clone();
                 return Ok(converted);
             }
@@ -128,7 +134,11 @@ pub fn webrtc_connect_viewer(
     }
 
     let _ = cert_path; // host auth comes from the relay session; E2EE key is credential-derived
-    let credential = crate::engine::ENGINE.lock().viewer_credential.clone().unwrap_or_default();
+    let credential = crate::engine::ENGINE
+        .lock()
+        .viewer_credential
+        .clone()
+        .unwrap_or_default();
     let session_key = password_video_key(&credential);
 
     let runtime = Arc::new(Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
@@ -293,7 +303,9 @@ async fn run_webrtc_host_control_loop(connection: Arc<WebRtcConnection>) {
                         }
                     };
                     let _ = connection
-                        .send_control(&ControlMessage::file_ack(&transfer_id, bytes_received).encode())
+                        .send_control(
+                            &ControlMessage::file_ack(&transfer_id, bytes_received).encode(),
+                        )
                         .await;
                     if eof {
                         if let Some(path) = finish_transfer(&transfer_id) {
@@ -373,6 +385,7 @@ pub fn webrtc_start_encoded_frame_pump(
     let metrics_connection = connection;
 
     thread::spawn(move || {
+        let producer = Arc::clone(&latest);
         runtime.block_on(async move {
             loop {
                 let encoded = match video_connection.recv_video().await {
@@ -390,17 +403,17 @@ pub fn webrtc_start_encoded_frame_pump(
                 } else if packet.encrypted {
                     continue;
                 }
-                latest.publish(packet);
+                producer.publish(packet);
             }
         });
+        latest.close();
     });
 
     thread::spawn(move || {
         let mut sampler = StreamMetricsSampler::new(0.0);
         let mut last_timestamp = 0u64;
 
-        loop {
-            let packet = latest_reader.wait_take();
+        while let Some(packet) = latest_reader.wait_take_or_closed() {
             if packet.timestamp_us <= last_timestamp {
                 continue;
             }
@@ -448,7 +461,13 @@ pub fn webrtc_start_frame_pump(
 
     #[cfg(not(feature = "software-decode"))]
     {
-        let _ = (connection, runtime, decryptor, frame_callback, metrics_callback);
+        let _ = (
+            connection,
+            runtime,
+            decryptor,
+            frame_callback,
+            metrics_callback,
+        );
         tracing::warn!("webrtc_start_frame_pump requires software-decode feature");
         return;
     }
@@ -457,7 +476,10 @@ pub fn webrtc_start_frame_pump(
     thread::spawn(move || {
         let negotiated_codec = crate::ENGINE.lock().negotiated_caps.video_codec;
         let Ok(mut decoder) = VideoDecoder::try_new(negotiated_codec) else {
-            tracing::error!("failed to create webrtc software {:?} decoder", negotiated_codec);
+            tracing::error!(
+                "failed to create webrtc software {:?} decoder",
+                negotiated_codec
+            );
             return;
         };
         let mut pump_state = viewer_pump::DecodePumpState::new();
@@ -594,9 +616,7 @@ pub fn webrtc_start_control_pump(
                         }
                     }
                     MSG_CHAT => {
-                        if let (Some(callback), Ok(payload)) =
-                            (chat, message.parse_chat())
-                        {
+                        if let (Some(callback), Ok(payload)) = (chat, message.parse_chat()) {
                             callback.on_chat(payload.text, payload.from_host, payload.timestamp_us);
                         }
                     }

@@ -16,8 +16,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import com.luminaflex.connectivity.rdp.newRdpMachineId
 import com.luminaflex.domain.model.RdpMachine
 import com.luminaflex.domain.model.SshTunnelConfig
+import com.luminaflex.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -42,7 +43,7 @@ fun LuminaAddRdpMachineSheet(
 ) {
     if (!visible) return
 
-    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+    val sheetState = rememberModalBottomSheetState()
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
     var host by rememberSaveable { mutableStateOf(existing?.host.orEmpty()) }
     var portText by rememberSaveable { mutableStateOf((existing?.port ?: 3389).toString()) }
@@ -62,7 +63,8 @@ fun LuminaAddRdpMachineSheet(
         sheetState = sheetState,
     ) {
         Column(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
@@ -70,11 +72,11 @@ fun LuminaAddRdpMachineSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = if (existing == null) "Add Windows PC" else "Edit Windows PC",
+                text = stringResource(if (existing == null) Res.string.rdp_add_title else Res.string.rdp_edit_title),
                 style = MaterialTheme.typography.headlineSmall,
             )
             Text(
-                text = "Connect to a Windows computer with Remote Desktop, like Screens.",
+                text = stringResource(Res.string.rdp_editor_description),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -82,14 +84,14 @@ fun LuminaAddRdpMachineSheet(
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("Name") },
+                label = { Text(stringResource(Res.string.field_name)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 value = host,
                 onValueChange = { host = it },
-                label = { Text("Host") },
+                label = { Text(stringResource(Res.string.field_host)) },
                 placeholder = { Text("pc.local or 192.168.1.20") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -97,7 +99,7 @@ fun LuminaAddRdpMachineSheet(
             OutlinedTextField(
                 value = portText,
                 onValueChange = { portText = it.filter { ch -> ch.isDigit() } },
-                label = { Text("Port") },
+                label = { Text(stringResource(Res.string.field_port)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth(),
@@ -105,21 +107,21 @@ fun LuminaAddRdpMachineSheet(
             OutlinedTextField(
                 value = username,
                 onValueChange = { username = it },
-                label = { Text("Username") },
+                label = { Text(stringResource(Res.string.field_username)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 value = domain,
                 onValueChange = { domain = it },
-                label = { Text("Domain (optional)") },
+                label = { Text(stringResource(Res.string.field_domain_optional)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
                 value = password,
                 onValueChange = { password = it },
-                label = { Text("Password (optional)") },
+                label = { Text(stringResource(Res.string.field_password_optional)) },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -132,9 +134,9 @@ fun LuminaAddRdpMachineSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "OpenSSH file access", style = MaterialTheme.typography.bodyLarge)
+                    Text(text = stringResource(Res.string.rdp_sftp_title), style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        text = "Browse the Windows PC over SFTP (requires OpenSSH Server).",
+                        text = stringResource(Res.string.rdp_sftp_description),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -146,15 +148,15 @@ fun LuminaAddRdpMachineSheet(
                 OutlinedTextField(
                     value = sshHost,
                     onValueChange = { sshHost = it },
-                    label = { Text("SSH host") },
-                    placeholder = { Text("Same as RDP host if blank") },
+                    label = { Text(stringResource(Res.string.rdp_ssh_host)) },
+                    placeholder = { Text(stringResource(Res.string.rdp_ssh_host_hint)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = sshPortText,
                     onValueChange = { sshPortText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("SSH port") },
+                    label = { Text(stringResource(Res.string.rdp_ssh_port)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
@@ -162,14 +164,14 @@ fun LuminaAddRdpMachineSheet(
                 OutlinedTextField(
                     value = sshUsername,
                     onValueChange = { sshUsername = it },
-                    label = { Text("SSH username") },
+                    label = { Text(stringResource(Res.string.rdp_ssh_username)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = sshPassword,
                     onValueChange = { sshPassword = it },
-                    label = { Text("SSH password") },
+                    label = { Text(stringResource(Res.string.rdp_ssh_password)) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -178,7 +180,7 @@ fun LuminaAddRdpMachineSheet(
                 OutlinedTextField(
                     value = sshKeyPath,
                     onValueChange = { sshKeyPath = it },
-                    label = { Text("Private key path (optional)") },
+                    label = { Text(stringResource(Res.string.rdp_private_key_optional)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -187,7 +189,7 @@ fun LuminaAddRdpMachineSheet(
             OutlinedTextField(
                 value = wakeMacAddress,
                 onValueChange = { wakeMacAddress = it },
-                label = { Text("Wake MAC (optional)") },
+                label = { Text(stringResource(Res.string.rdp_wake_mac_optional)) },
                 placeholder = { Text("aa:bb:cc:dd:ee:ff") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -197,21 +199,22 @@ fun LuminaAddRdpMachineSheet(
                 onClick = {
                     val port = portText.toIntOrNull()?.coerceIn(1, 65535) ?: 3389
                     val trimmedHost = host.trim()
-                    val sshTunnel = if (sshEnabled && sshUsername.isNotBlank()) {
-                        val sshTarget = sshHost.trim().ifBlank { trimmedHost }
-                        SshTunnelConfig(
-                            host = sshTarget,
-                            port = sshPortText.toIntOrNull()?.coerceIn(1, 65535) ?: 22,
-                            username = sshUsername.trim(),
-                            password = sshPassword.takeIf { it.isNotBlank() },
-                            privateKeyPath = sshKeyPath.takeIf { it.isNotBlank() },
-                            remoteHost = sshTarget,
-                            remotePort = 22,
-                            sidecarOnly = true,
-                        )
-                    } else {
-                        null
-                    }
+                    val sshTunnel =
+                        if (sshEnabled && sshUsername.isNotBlank()) {
+                            val sshTarget = sshHost.trim().ifBlank { trimmedHost }
+                            SshTunnelConfig(
+                                host = sshTarget,
+                                port = sshPortText.toIntOrNull()?.coerceIn(1, 65535) ?: 22,
+                                username = sshUsername.trim(),
+                                password = sshPassword.takeIf { it.isNotBlank() },
+                                privateKeyPath = sshKeyPath.takeIf { it.isNotBlank() },
+                                remoteHost = sshTarget,
+                                remotePort = 22,
+                                sidecarOnly = true,
+                            )
+                        } else {
+                            null
+                        }
                     onSave(
                         RdpMachine(
                             id = existing?.id ?: newRdpMachineId(),
@@ -229,7 +232,7 @@ fun LuminaAddRdpMachineSheet(
                 enabled = name.isNotBlank() && host.isNotBlank() && username.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(if (existing == null) "Save computer" else "Update computer")
+                Text(stringResource(if (existing == null) Res.string.rdp_save else Res.string.rdp_update))
             }
         }
     }

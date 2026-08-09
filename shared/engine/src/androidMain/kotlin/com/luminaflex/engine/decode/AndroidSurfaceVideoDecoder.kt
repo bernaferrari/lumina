@@ -7,9 +7,7 @@ import com.luminaflex.engine.rust.RustVideoFrame
 /**
  * Hardware decode directly to a [Surface] (SurfaceView path) — zero-copy, no RGBA fallback.
  */
-class AndroidSurfaceVideoDecoder(
-    preferredCodec: VideoCodec = VideoCodec.AV1,
-) : PlatformVideoDecoder {
+class AndroidSurfaceVideoDecoder(preferredCodec: VideoCodec = VideoCodec.AV1) : PlatformVideoDecoder {
     private val mimeType = AndroidMediaCodecSupport.findDecoderMime(preferredCodec)
     private val decoder = LowLatencyMediaCodecDecoder(mimeType, renderToSurface = true)
 

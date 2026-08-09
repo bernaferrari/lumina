@@ -17,10 +17,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /** WebRTC data-channel fallback — Rust [lumina-transport::webrtc] + relay signaling. */
-class WebRtcProtocolEngine(
-    private val bridge: RustEngineBridge,
-) : ProtocolEngine {
-
+class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngine {
     override val transport: TransportType = TransportType.WEBRTC
     override var isConnected: Boolean = false
         private set
@@ -34,96 +31,105 @@ class WebRtcProtocolEngine(
     private val _chat = MutableSharedFlow<ChatMessage>(extraBufferCapacity = 16)
 
     override fun observeVideoFrames(): Flow<VideoFrame> = streams.videoFrames.asSharedFlow()
+
     override fun observeMetrics(): Flow<StreamMetrics> = streams.metrics.asStateFlow()
+
     override fun observeDisplays(): Flow<List<RemoteDisplay>> = _displays.asStateFlow()
+
     override fun observeClipboard(): Flow<ClipboardPayload> = streams.clipboard.asSharedFlow()
+
     override fun observeFileTransferProgress(): Flow<FileTransferProgress> = _fileProgress.asSharedFlow()
+
     override fun observeCollaboratorCursors(): Flow<CollaboratorCursor> = _collabCursors.asSharedFlow()
-    override fun observeCollaboratorParticipants(): Flow<CollaboratorParticipant> =
-        _collabParticipants.asSharedFlow()
+
+    override fun observeCollaboratorParticipants(): Flow<CollaboratorParticipant> = _collabParticipants.asSharedFlow()
+
     override fun observeRemoteAudio(): Flow<AudioFrame> = _remoteAudio.asSharedFlow()
 
     override fun observeChat(): Flow<ChatMessage> = _chat.asSharedFlow()
 
     override suspend fun connect(session: NegotiatedSession): Result<Unit> = runCatching {
-        val signalingUrl = session.relayEndpoint
-            ?: error("WebRTC requires a relay signaling endpoint")
-        val certPath = session.hostCertB64?.let(::stageRelayHostCert)?.let(::resolveHostCertPath)
-            ?: session.certPath?.let(::resolveHostCertPath)
-            ?: resolveHostCertPath("host-cert.der")
+        val signalingUrl =
+            session.relayEndpoint
+                ?: error("WebRTC requires a relay signaling endpoint")
+        val certPath =
+            session.hostCertB64?.let(::stageRelayHostCert)?.let(::resolveHostCertPath)
+                ?: session.certPath?.let(::resolveHostCertPath)
+                ?: resolveHostCertPath("host-cert.der")
         bridge.webrtcConnect(
             signalingUrl = signalingUrl,
             sessionId = session.sessionId,
             sessionToken = session.relayToken,
             certPath = certPath,
-            stunUrl = session.iceServers.takeIf { it.isNotEmpty() }?.let { servers ->
+            stunUrl =
+            session.iceServers.takeIf { it.isNotEmpty() }?.let { servers ->
                 Json.encodeToString(servers)
             },
         )
         try {
+            bridge.startWebrtcFramePump(
+                frameCallback = streams::emitFrame,
+                metricsCallback = streams::emitMetrics,
+            )
+            bridge.startWebrtcControlPump(
+                clipboardTextCallback = { text -> streams.emitClipboardText(text) },
+                clipboardImageCallback = { mimeType, data -> streams.emitClipboardImage(mimeType, data) },
+                fileProgressCallback = { id, transferred, total ->
+                    _fileProgress.tryEmit(
+                        FileTransferProgress(
+                            transferId = id,
+                            bytesTransferred = transferred,
+                            totalBytes = total,
+                        ),
+                    )
+                },
+                collabCursorCallback = { id, name, x, y, active ->
+                    _collabCursors.tryEmit(
+                        CollaboratorCursor(
+                            participantId = id,
+                            name = name,
+                            x = x,
+                            y = y,
+                            active = active,
+                        ),
+                    )
+                },
+                collabParticipantCallback = { id, name, joined ->
+                    _collabParticipants.tryEmit(
+                        CollaboratorParticipant(
+                            participantId = id,
+                            name = name,
+                            joined = joined,
+                        ),
+                    )
+                },
+                audioCallback = { timestampUs, sampleRate, channels, samples ->
+                    _remoteAudio.tryEmit(
+                        AudioFrame(
+                            samples = samples,
+                            sampleRate = sampleRate,
+                            channels = channels,
+                            timestampUs = timestampUs,
+                        ),
+                    )
+                },
+                chatCallback = { text, fromHost, timestampUs ->
+                    _chat.tryEmit(
+                        ChatMessage(
+                            text = text,
+                            fromHost = fromHost,
+                            timestampMs = timestampUs / 1_000L,
+                        ),
+                    )
+                },
+            )
 
-        bridge.startWebrtcFramePump(
-            frameCallback = streams::emitFrame,
-            metricsCallback = streams::emitMetrics,
-        )
-        bridge.startWebrtcControlPump(
-            clipboardTextCallback = { text -> streams.emitClipboardText(text) },
-            clipboardImageCallback = { mimeType, data -> streams.emitClipboardImage(mimeType, data) },
-            fileProgressCallback = { id, transferred, total ->
-                _fileProgress.tryEmit(
-                    FileTransferProgress(
-                        transferId = id,
-                        bytesTransferred = transferred,
-                        totalBytes = total,
-                    ),
-                )
-            },
-            collabCursorCallback = { id, name, x, y, active ->
-                _collabCursors.tryEmit(
-                    CollaboratorCursor(
-                        participantId = id,
-                        name = name,
-                        x = x,
-                        y = y,
-                        active = active,
-                    ),
-                )
-            },
-            collabParticipantCallback = { id, name, joined ->
-                _collabParticipants.tryEmit(
-                    CollaboratorParticipant(
-                        participantId = id,
-                        name = name,
-                        joined = joined,
-                    ),
-                )
-            },
-            audioCallback = { timestampUs, sampleRate, channels, samples ->
-                _remoteAudio.tryEmit(
-                    AudioFrame(
-                        samples = samples,
-                        sampleRate = sampleRate,
-                        channels = channels,
-                        timestampUs = timestampUs,
-                    ),
-                )
-            },
-            chatCallback = { text, fromHost, timestampUs ->
-                _chat.tryEmit(
-                    ChatMessage(
-                        text = text,
-                        fromHost = fromHost,
-                        timestampMs = timestampUs / 1_000L,
-                    ),
-                )
-            },
-        )
-
-        val displays = runCatching { bridge.fetchDisplays() }
-            .getOrElse { bridge.getDisplays() }
-        _displays.value = displays
-        // Connected only once every pump has registered.
-        isConnected = true
+            val displays =
+                runCatching { bridge.fetchDisplays() }
+                    .getOrElse { bridge.getDisplays() }
+            _displays.value = displays
+            // Connected only once every pump has registered.
+            isConnected = true
         } catch (cause: Throwable) {
             // A pump failed to register: tear down the half-open session and stay disconnected.
             runCatching { disconnect() }
@@ -139,15 +145,10 @@ class WebRtcProtocolEngine(
         _displays.value = emptyList()
     }
 
-    override suspend fun sendCollaboratorCursor(
-        participantId: String,
-        name: String,
-        x: Float,
-        y: Float,
-        active: Boolean,
-    ): Result<Unit> = runCatching {
-        bridge.sendCollabCursor(participantId, name, x, y, active)
-    }
+    override suspend fun sendCollaboratorCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean): Result<Unit> =
+        runCatching {
+            bridge.sendCollabCursor(participantId, name, x, y, active)
+        }
 
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
         check(isConnected) { "WebRTC not connected" }
@@ -170,15 +171,10 @@ class WebRtcProtocolEngine(
         bridge.sendPowerAction(action.wireName)
     }
 
-    override suspend fun sendStreamConfig(
-        maxWidth: Int,
-        maxHeight: Int,
-        bitrateKbps: Int,
-        maxFps: Int,
-        colorSpace: String,
-    ): Result<Unit> = runCatching {
-        bridge.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
-    }
+    override suspend fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String): Result<Unit> =
+        runCatching {
+            bridge.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
+        }
 
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
         bridge.sendClipboardPayload(
@@ -188,11 +184,10 @@ class WebRtcProtocolEngine(
         )
     }
 
-    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
-        runCatching {
-            val id = bridge.startFileTransfer(request.path, request.direction.name)
-            FileTransferHandle(id = id, totalBytes = 0)
-        }
+    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = runCatching {
+        val id = bridge.startFileTransfer(request.path, request.direction.name)
+        FileTransferHandle(id = id, totalBytes = 0)
+    }
 
     override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
         bridge.selectDisplay(index)
@@ -200,9 +195,10 @@ class WebRtcProtocolEngine(
     }
 
     override suspend fun startAudio(): Result<Unit> = runCatching { bridge.startAudio() }
+
     override suspend fun stopAudio(): Result<Unit> = runCatching { bridge.stopAudio() }
-    override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> =
-        runCatching { bridge.sendAudio(frame.samples) }
+
+    override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = runCatching { bridge.sendAudio(frame.samples) }
 }
 
 fun RustEngineBridge.sendWebrtcTextInput(text: String) {

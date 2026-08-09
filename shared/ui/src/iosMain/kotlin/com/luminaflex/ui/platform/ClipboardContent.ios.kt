@@ -4,20 +4,18 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import platform.Foundation.NSData
-import platform.UIKit.UIPasteboard
-import platform.UIKit.UIImage
 import platform.UIKit.UIImagePNGRepresentation
+import platform.UIKit.UIPasteboard
 import platform.posix.memcpy
 
 @OptIn(ExperimentalForeignApi::class)
 actual fun readClipboardContent(): ClipboardContent? {
     val pasteboard = UIPasteboard.generalPasteboard
 
-    val image = pasteboard.image as? UIImage
+    val image = pasteboard.image
     if (image != null) {
-        val pngData = UIImagePNGRepresentation(image) as? NSData
-        val bytes = pngData?.toByteArray()
-        if (!bytes.isNullOrEmpty()) {
+        val bytes = UIImagePNGRepresentation(image)?.toByteArray()
+        if (bytes != null && bytes.isNotEmpty()) {
             return ClipboardContent.Image(
                 bytes = bytes,
                 fileName = "clipboard.png",

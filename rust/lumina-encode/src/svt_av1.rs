@@ -43,24 +43,27 @@ impl SvtAv1Encoder {
         // 2-second GOP (no long-term reference frames for low delay).
         config.intra_period_length = std::num::NonZeroUsize::new((fps * 2) as usize);
         config.scene_change_detection = false; // we do our own motion detection
-        config.look_ahead_distance = Some(1);  // minimal lookahead
+        config.look_ahead_distance = Some(1); // minimal lookahead
 
         // Disable heavy filters for speed (text stays sharp without them).
         config.enable_restoration_filtering = Some(0); // no restoration
-        config.cdef_level = Some(0);                    // no CDEF
+        config.cdef_level = Some(0); // no CDEF
 
         // Threading.
-        config.level_of_parallelism = Some(std::thread::available_parallelism()
-            .map(|n| n.get() as u32)
-            .unwrap_or(4));
+        config.level_of_parallelism = Some(
+            std::thread::available_parallelism()
+                .map(|n| n.get() as u32)
+                .unwrap_or(4),
+        );
 
-        let encoder = Encoder::new(config).map_err(|e| {
-            LuminaError::Codec(format!("SVT-AV1 encoder init failed: {e}"))
-        })?;
+        let encoder = Encoder::new(config)
+            .map_err(|e| LuminaError::Codec(format!("SVT-AV1 encoder init failed: {e}")))?;
 
         tracing::info!(
             "SVT-AV1 encoder initialized ({}x{}, SCC mode 2, preset 9, {} kbps)",
-            width, height, bitrate_kbps
+            width,
+            height,
+            bitrate_kbps
         );
 
         Ok(Self { encoder })
@@ -74,11 +77,13 @@ impl SvtAv1Encoder {
             v: &frame.v_plane,
         };
 
-        let options = shiguredo_svt_av1::EncodeOptions { force_keyframe: false };
+        let options = shiguredo_svt_av1::EncodeOptions {
+            force_keyframe: false,
+        };
 
-        self.encoder.encode(&frame_data, &options).map_err(|e| {
-            LuminaError::Codec(format!("SVT-AV1 encode failed: {e}"))
-        })?;
+        self.encoder
+            .encode(&frame_data, &options)
+            .map_err(|e| LuminaError::Codec(format!("SVT-AV1 encode failed: {e}")))?;
 
         // Drain all available output packets.
         let mut packets = Vec::new();
@@ -97,11 +102,13 @@ impl SvtAv1Encoder {
             v: &frame.v_plane,
         };
 
-        let options = shiguredo_svt_av1::EncodeOptions { force_keyframe: true };
+        let options = shiguredo_svt_av1::EncodeOptions {
+            force_keyframe: true,
+        };
 
-        self.encoder.encode(&frame_data, &options).map_err(|e| {
-            LuminaError::Codec(format!("SVT-AV1 keyframe encode failed: {e}"))
-        })?;
+        self.encoder
+            .encode(&frame_data, &options)
+            .map_err(|e| LuminaError::Codec(format!("SVT-AV1 keyframe encode failed: {e}")))?;
 
         let mut packets = Vec::new();
         while let Some(encoded) = self.encoder.next_frame() {
@@ -113,9 +120,9 @@ impl SvtAv1Encoder {
 
     /// Flush remaining packets after the last frame.
     pub fn flush(&mut self) -> Result<Vec<Vec<u8>>> {
-        self.encoder.finish().map_err(|e| {
-            LuminaError::Codec(format!("SVT-AV1 finish failed: {e}"))
-        })?;
+        self.encoder
+            .finish()
+            .map_err(|e| LuminaError::Codec(format!("SVT-AV1 finish failed: {e}")))?;
 
         let mut packets = Vec::new();
         while let Some(encoded) = self.encoder.next_frame() {

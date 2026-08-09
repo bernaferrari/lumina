@@ -75,7 +75,8 @@ class AndroidRemoteInputInjector : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         dispatchGesture(
-            GestureDescription.Builder()
+            GestureDescription
+                .Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0, 50))
                 .build(),
             null,
@@ -87,7 +88,8 @@ class AndroidRemoteInputInjector : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         dispatchGesture(
-            GestureDescription.Builder()
+            GestureDescription
+                .Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0, 450))
                 .build(),
             null,
@@ -99,12 +101,14 @@ class AndroidRemoteInputInjector : AccessibilityService() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || dy == 0) return
         val startY = y.toFloat()
         val endY = (y - dy * 8).toFloat().coerceIn(0f, screenHeight().toFloat())
-        val path = Path().apply {
-            moveTo(x.toFloat(), startY)
-            lineTo(x.toFloat(), endY)
-        }
+        val path =
+            Path().apply {
+                moveTo(x.toFloat(), startY)
+                lineTo(x.toFloat(), endY)
+            }
         dispatchGesture(
-            GestureDescription.Builder()
+            GestureDescription
+                .Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0, 180))
                 .build(),
             null,
@@ -114,12 +118,14 @@ class AndroidRemoteInputInjector : AccessibilityService() {
 
     private fun swipe(x1: Int, y1: Int, x2: Int, y2: Int) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
-        val path = Path().apply {
-            moveTo(x1.toFloat(), y1.toFloat())
-            lineTo(x2.toFloat(), y2.toFloat())
-        }
+        val path =
+            Path().apply {
+                moveTo(x1.toFloat(), y1.toFloat())
+                lineTo(x2.toFloat(), y2.toFloat())
+            }
         dispatchGesture(
-            GestureDescription.Builder()
+            GestureDescription
+                .Builder()
                 .addStroke(GestureDescription.StrokeDescription(path, 0, 220))
                 .build(),
             null,
@@ -128,16 +134,18 @@ class AndroidRemoteInputInjector : AccessibilityService() {
     }
 
     private fun performMappedKey(code: Int) {
-        val action = when (code) {
-            4, 27 -> GLOBAL_ACTION_BACK
-            3, 36 -> GLOBAL_ACTION_HOME
-            187, 91, 93 -> GLOBAL_ACTION_RECENTS
-            else -> return
-        }
+        val action =
+            when (code) {
+                4, 27 -> GLOBAL_ACTION_BACK
+                3, 36 -> GLOBAL_ACTION_HOME
+                187, 91, 93 -> GLOBAL_ACTION_RECENTS
+                else -> return
+            }
         performGlobalAction(action)
     }
 
     private fun screenWidth(): Int = resources.displayMetrics.widthPixels
+
     private fun screenHeight(): Int = resources.displayMetrics.heightPixels
 
     private fun hypot(dx: Int, dy: Int): Double {

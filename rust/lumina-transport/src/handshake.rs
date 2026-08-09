@@ -19,8 +19,8 @@ use lumina_core::control::{ControlMessage, MSG_HANDSHAKE};
 use lumina_core::error::{LuminaError, Result};
 use lumina_crypto::{
     client_proof, client_session_secret, server_proof, server_session_secret, verify_client,
-    verify_server, AuthProof, ClientHello, KeyPair, LABEL_CTRL_C2S, LABEL_CTRL_S2C, ServerHello,
-    SessionSecret,
+    verify_server, AuthProof, ClientHello, KeyPair, ServerHello, SessionSecret, LABEL_CTRL_C2S,
+    LABEL_CTRL_S2C,
 };
 
 use crate::quic::ControlStream;
@@ -91,10 +91,7 @@ impl HandshakeIo for WebRtcHandshakeIo<'_> {
     }
 }
 
-async fn send_handshake<T: serde::Serialize>(
-    io: &mut dyn HandshakeIo,
-    message: &T,
-) -> Result<()> {
+async fn send_handshake<T: serde::Serialize>(io: &mut dyn HandshakeIo, message: &T) -> Result<()> {
     let payload =
         serde_json::to_vec(message).map_err(|error| LuminaError::Transport(error.to_string()))?;
     io.send_msg(&ControlMessage {
@@ -136,23 +133,19 @@ pub async fn client_handshake_io(
 
 /// Host side over any [`HandshakeIo`].
 ///
-/// Returns:
-/// - `Ok(Some(secret))` when the viewer completes the ECDHE handshake.
-/// - `Ok(None)` on 3s timeout / non-handshake first message (password fallback).
-/// - `Err(Auth)` if a handshake was attempted but the viewer could not auth.
+/// The host never infers a legacy/plaintext protocol from a timeout or an
+/// unexpected first message. Authentication must complete before any control
+/// or tunnel traffic is accepted.
 pub async fn server_handshake_io(
     io: &mut dyn HandshakeIo,
     expected_credential: &[u8],
-) -> Result<Option<SessionSecret>> {
-    let client_hello = match tokio::time::timeout(
+) -> Result<SessionSecret> {
+    let client_hello = tokio::time::timeout(
         std::time::Duration::from_secs(3),
         recv_handshake::<ClientHello>(io),
     )
     .await
-    {
-        Ok(Ok(client_hello)) => client_hello,
-        _ => return Ok(None),
-    };
+    .map_err(|_| LuminaError::Auth("viewer handshake timed out".into()))??;
     let keypair = KeyPair::generate()?;
     let hello = ServerHello::new(&keypair)?;
     send_handshake(io, &hello).await?;
@@ -165,7 +158,7 @@ pub async fn server_handshake_io(
     send_handshake(io, &server_proof(&secret)).await?;
     // Host sends on s2c, receives on c2s.
     io.enable_control_crypto(&secret.key(LABEL_CTRL_S2C), &secret.key(LABEL_CTRL_C2S));
-    Ok(Some(secret))
+    Ok(secret)
 }
 
 /// Viewer side. `credential` is the device password / access code (empty for
@@ -181,7 +174,7 @@ pub async fn client_handshake(
 pub async fn server_handshake(
     stream: &mut ControlStream,
     expected_credential: &[u8],
-) -> Result<Option<SessionSecret>> {
+) -> Result<SessionSecret> {
     server_handshake_io(stream, expected_credential).await
 }
 
@@ -189,7 +182,81 @@ pub async fn server_handshake(
 pub async fn server_handshake_webrtc(
     connection: &WebRtcConnection,
     expected_credential: &[u8],
-) -> Result<Option<SessionSecret>> {
+) -> Result<SessionSecret> {
     let mut io = WebRtcHandshakeIo { connection };
     server_handshake_io(&mut io, expected_credential).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lumina_core::control::MSG_INPUT;
+
+    struct FirstMessageIo {
+        first: Option<ControlMessage>,
+        sent: Vec<ControlMessage>,
+        crypto_enabled: bool,
+    }
+
+    impl HandshakeIo for FirstMessageIo {
+        fn send_msg<'a>(
+            &'a mut self,
+            message: &'a ControlMessage,
+        ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+            Box::pin(async move {
+                self.sent.push(message.clone());
+                Ok(())
+            })
+        }
+
+        fn recv_msg<'a>(
+            &'a mut self,
+        ) -> Pin<Box<dyn Future<Output = Result<ControlMessage>> + Send + 'a>> {
+            Box::pin(async move {
+                self.first
+                    .take()
+                    .ok_or_else(|| LuminaError::Transport("no message".into()))
+            })
+        }
+
+        fn enable_control_crypto(&mut self, _send_key: &[u8; 32], _recv_key: &[u8; 32]) {
+            self.crypto_enabled = true;
+        }
+    }
+
+    #[tokio::test]
+    async fn host_rejects_non_handshake_first_message_without_enabling_control() {
+        let mut io = FirstMessageIo {
+            first: Some(ControlMessage {
+                kind: MSG_INPUT,
+                payload: Vec::new(),
+            }),
+            sent: Vec::new(),
+            crypto_enabled: false,
+        };
+
+        let result = server_handshake_io(&mut io, b"credential").await;
+
+        assert!(matches!(result, Err(LuminaError::Auth(_))));
+        assert!(io.sent.is_empty());
+        assert!(!io.crypto_enabled);
+    }
+
+    #[tokio::test]
+    async fn host_rejects_malformed_handshake_without_enabling_control() {
+        let mut io = FirstMessageIo {
+            first: Some(ControlMessage {
+                kind: MSG_HANDSHAKE,
+                payload: b"not-json".to_vec(),
+            }),
+            sent: Vec::new(),
+            crypto_enabled: false,
+        };
+
+        let result = server_handshake_io(&mut io, b"credential").await;
+
+        assert!(matches!(result, Err(LuminaError::Auth(_))));
+        assert!(io.sent.is_empty());
+        assert!(!io.crypto_enabled);
+    }
 }

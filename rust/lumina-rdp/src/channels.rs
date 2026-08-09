@@ -1,14 +1,15 @@
 //! RDP virtual channels: clipboard (CLIPRDR), audio (RDPSND), drive redirect (RDPDR).
 
 use std::borrow::Cow;
-use std::sync::{Arc, Mutex};
 use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use ironrdp::cliprdr::backend::CliprdrBackend;
 use ironrdp::cliprdr::pdu::{
     ClipboardFormat, ClipboardFormatId, ClipboardGeneralCapabilityFlags, FileContentsRequest,
-    FileContentsResponse, FormatDataRequest, FormatDataResponse, LockDataId, OwnedFormatDataResponse,
+    FileContentsResponse, FormatDataRequest, FormatDataResponse, LockDataId,
+    OwnedFormatDataResponse,
 };
 use ironrdp::cliprdr::CliprdrClient;
 
@@ -16,9 +17,9 @@ use ironrdp::rdpdr::Rdpdr;
 
 use crate::rdpdr_backend::LuminaRdpdrBackend;
 use crate::share::share_root;
+use ironrdp::rdpsnd::client::Rdpsnd;
 use ironrdp::rdpsnd::client::RdpsndClientHandler;
 use ironrdp::rdpsnd::pdu::{AudioFormat, PitchPdu, VolumePdu, WaveFormat};
-use ironrdp::rdpsnd::client::Rdpsnd;
 use ironrdp_core::impl_as_any;
 use tracing::debug;
 
@@ -74,7 +75,11 @@ impl CliprdrBackend for LuminaCliprdrBackend {
         debug!("RDP clipboard channel ready");
     }
 
-    fn on_process_negotiated_capabilities(&mut self, _capabilities: ClipboardGeneralCapabilityFlags) {}
+    fn on_process_negotiated_capabilities(
+        &mut self,
+        _capabilities: ClipboardGeneralCapabilityFlags,
+    ) {
+    }
 
     fn on_request_format_list(&mut self) {}
 

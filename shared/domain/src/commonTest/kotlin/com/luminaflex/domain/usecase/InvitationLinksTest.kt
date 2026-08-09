@@ -7,12 +7,13 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class InvitationLinksTest {
-    private val full = SessionInvitation(
-        deviceId = "123456789",
-        password = "p@ss word",
-        relayUrl = "https://relay.example.com",
-        supportCode = "ABC123",
-    )
+    private val full =
+        SessionInvitation(
+            deviceId = "123456789",
+            password = "p@ss word",
+            relayUrl = "https://relay.example.com",
+            supportCode = "ABC123",
+        )
 
     @Test
     fun buildDeepLinkEmitsAllPresentFields() {
@@ -30,9 +31,10 @@ class InvitationLinksTest {
 
     @Test
     fun buildDeepLinkOmitsBlankOptionals() {
-        val link = InvitationLinks.buildDeepLink(
-            SessionInvitation(deviceId = "987654321"),
-        )
+        val link =
+            InvitationLinks.buildDeepLink(
+                SessionInvitation(deviceId = "987654321"),
+            )
         assertEquals("lumina://connect?deviceId=987654321", link)
     }
 

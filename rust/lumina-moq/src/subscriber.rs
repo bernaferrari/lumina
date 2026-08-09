@@ -1,16 +1,11 @@
 //! MoQT subscriber — receives `video` track objects as Lumina `VideoPacket`s.
 
+use anyhow::Context;
 use std::net::SocketAddr;
 use std::path::Path;
-use anyhow::Context;
 
 use moq_native_ietf::quic;
-use moq_transport::{
-    coding::TrackNamespace,
-    serve,
-    serve::TrackReaderMode,
-    session::Subscriber,
-};
+use moq_transport::{coding::TrackNamespace, serve, serve::TrackReaderMode, session::Subscriber};
 use tokio::sync::mpsc;
 use tracing::info;
 use url::Url;
@@ -41,9 +36,7 @@ pub async fn run_moq_subscriber(
     let (track_writer, track_reader) =
         serve::Track::new(track_namespace.clone(), TRACK_VIDEO.to_string()).produce();
 
-    let recv_loop = async {
-        recv_video_track(track_reader, packet_tx).await
-    };
+    let recv_loop = async { recv_video_track(track_reader, packet_tx).await };
 
     tokio::select! {
         res = moq_session.run() => res.context("moq session")?,
@@ -93,8 +86,7 @@ async fn recv_video_track(
 
 /// Build relay URL for a Lumina host MoQT sidecar on `host:port`.
 pub fn relay_url_for_host(host: std::net::IpAddr, port: u16) -> anyhow::Result<Url> {
-    Url::parse(&format!("https://{host}:{port}/"))
-        .context("parse relay url")
+    Url::parse(&format!("https://{host}:{port}/")).context("parse relay url")
 }
 
 /// Subscriber TLS trusting Lumina `host-cert.der`.
@@ -112,8 +104,8 @@ mod tests {
 
     #[test]
     fn relay_url_for_host_builds_https_with_trailing_slash() {
-        let url = relay_url_for_host(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)), 4443)
-            .expect("url");
+        let url =
+            relay_url_for_host(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10)), 4443).expect("url");
         assert_eq!(url.as_str(), "https://192.168.1.10:4443/");
     }
 }

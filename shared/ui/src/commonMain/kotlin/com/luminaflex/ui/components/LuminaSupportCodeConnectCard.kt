@@ -21,10 +21,7 @@ import androidx.compose.ui.unit.dp
 
 /** One-time 6-digit code from the person sharing their screen (CRD-style remote support). */
 @Composable
-fun LuminaSupportCodeConnectCard(
-    onConnect: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun LuminaSupportCodeConnectCard(onConnect: (String) -> Unit, modifier: Modifier = Modifier) {
     var code by rememberSaveable { mutableStateOf("") }
     LuminaExpressiveSurface(modifier = modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -45,11 +42,13 @@ fun LuminaSupportCodeConnectCard(
                 singleLine = true,
                 label = { Text("Support code") },
                 placeholder = { Text("123456") },
-                keyboardOptions = KeyboardOptions(
+                keyboardOptions =
+                KeyboardOptions(
                     keyboardType = KeyboardType.Number,
                     imeAction = ImeAction.Go,
                 ),
-                keyboardActions = KeyboardActions(
+                keyboardActions =
+                KeyboardActions(
                     onGo = { if (code.length == 6) onConnect(code) },
                 ),
             )

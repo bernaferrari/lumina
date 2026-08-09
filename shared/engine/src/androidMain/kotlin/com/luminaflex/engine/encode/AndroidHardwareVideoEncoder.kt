@@ -31,31 +31,35 @@ class AndroidHardwareVideoEncoder(
 
     fun start() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && activeCodec == VideoCodec.AV1) return
-        val format = AndroidMediaCodecSupport.createLowLatencyEncodeFormat(
-            mimeType = mimeType,
-            width = width,
-            height = height,
-            fps = fps,
-            bitrateBps = bitrateBps,
-        )
-        codec = AndroidMediaCodecSupport.openEncoder(
-            mimeType = mimeType,
-            width = width,
-            height = height,
-            fps = fps,
-            bitrateBps = bitrateBps,
-        ).apply {
-            configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            start()
-        }
+        val format =
+            AndroidMediaCodecSupport.createLowLatencyEncodeFormat(
+                mimeType = mimeType,
+                width = width,
+                height = height,
+                fps = fps,
+                bitrateBps = bitrateBps,
+            )
+        codec =
+            AndroidMediaCodecSupport
+                .openEncoder(
+                    mimeType = mimeType,
+                    width = width,
+                    height = height,
+                    fps = fps,
+                    bitrateBps = bitrateBps,
+                ).apply {
+                    configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                    start()
+                }
     }
 
     fun updateBitrate(bitrateBps: Int) {
         val mediaCodec = codec ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-            val bundle = android.os.Bundle().apply {
-                putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrateBps)
-            }
+            val bundle =
+                android.os.Bundle().apply {
+                    putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitrateBps)
+                }
             mediaCodec.setParameters(bundle)
         }
     }
@@ -74,11 +78,7 @@ class AndroidHardwareVideoEncoder(
         return encodeYuv(yuvBuffer)
     }
 
-    fun encodeRgba(
-        rgba: java.nio.ByteBuffer,
-        rowStride: Int,
-        pixelStride: Int,
-    ): List<LuminaEncodedPacket> {
+    fun encodeRgba(rgba: java.nio.ByteBuffer, rowStride: Int, pixelStride: Int): List<LuminaEncodedPacket> {
         if (codec == null) return emptyList()
         imageRgbaToYuv420(rgba, rowStride, pixelStride, yuvBuffer)
         return encodeYuv(yuvBuffer)
@@ -112,13 +112,14 @@ class AndroidHardwareVideoEncoder(
             val outputBuffer = mediaCodec.getOutputBuffer(outputIndex) ?: continue
             val payload = ByteArray(bufferInfo.size)
             outputBuffer.get(payload)
-            packets += LuminaEncodedPacket(
-                width = width.toUInt(),
-                height = height.toUInt(),
-                timestampUs = bufferInfo.presentationTimeUs.toULong(),
-                keyframe = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0,
-                payload = payload,
-            )
+            packets +=
+                LuminaEncodedPacket(
+                    width = width.toUInt(),
+                    height = height.toUInt(),
+                    timestampUs = bufferInfo.presentationTimeUs.toULong(),
+                    keyframe = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0,
+                    payload = payload,
+                )
             mediaCodec.releaseOutputBuffer(outputIndex, false)
         }
         return packets
@@ -134,12 +135,7 @@ class AndroidHardwareVideoEncoder(
         }
     }
 
-    private fun imageRgbaToYuv420(
-        rgba: java.nio.ByteBuffer,
-        rowStride: Int,
-        pixelStride: Int,
-        out: ByteArray,
-    ) {
+    private fun imageRgbaToYuv420(rgba: java.nio.ByteBuffer, rowStride: Int, pixelStride: Int, out: ByteArray) {
         var yIndex = 0
         var uvIndex = width * height
         for (row in 0 until height) {
@@ -169,8 +165,7 @@ class AndroidHardwareVideoEncoder(
             fps: Int,
             bitrateBps: Int,
             preferredCodec: VideoCodec = VideoCodec.AV1,
-        ): AndroidHardwareVideoEncoder =
-            AndroidHardwareVideoEncoder(width, height, fps, bitrateBps, preferredCodec)
+        ): AndroidHardwareVideoEncoder = AndroidHardwareVideoEncoder(width, height, fps, bitrateBps, preferredCodec)
     }
 }
 

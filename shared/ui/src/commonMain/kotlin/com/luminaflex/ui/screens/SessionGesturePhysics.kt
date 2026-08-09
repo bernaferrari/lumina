@@ -39,8 +39,7 @@ private const val MOMENTUM_VELOCITY_SCALE = 32f
 /** Caps the fling velocity so a hard flick can't send the viewport flying. */
 private const val MAX_MOMENTUM_VELOCITY = 6000f
 
-private fun nearestSnap(value: Float): Float =
-    ZoomSnapPoints.minByOrNull { abs(it - value) } ?: value
+private fun nearestSnap(value: Float): Float = ZoomSnapPoints.minByOrNull { abs(it - value) } ?: value
 
 /**
  * Spring-damped pinch-zoom + momentum pan for the tablet remote-desktop viewport.
@@ -110,56 +109,60 @@ fun Modifier.luminaSpringViewportGestures(
             val releaseVy =
                 (lastPanY * MOMENTUM_VELOCITY_SCALE).coerceIn(-MAX_MOMENTUM_VELOCITY, MAX_MOMENTUM_VELOCITY)
 
-            settleJob = scope.launch {
-                coroutineScope {
-                    if (abs(snapTarget - fromZoom) > SNAP_EPSILON) {
-                        haptics.perform(LuminaHapticType.ZoomSnap)
-                        launch {
-                            val a = Animatable(fromZoom)
-                            a.animateTo(
-                                targetValue = snapTarget,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioLowBouncy,
-                                    stiffness = Spring.StiffnessMediumLow,
-                                ),
-                            ) { zoom = value }
+            settleJob =
+                scope.launch {
+                    coroutineScope {
+                        if (abs(snapTarget - fromZoom) > SNAP_EPSILON) {
+                            haptics.perform(LuminaHapticType.ZoomSnap)
+                            launch {
+                                val a = Animatable(fromZoom)
+                                a.animateTo(
+                                    targetValue = snapTarget,
+                                    animationSpec =
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioLowBouncy,
+                                        stiffness = Spring.StiffnessMediumLow,
+                                    ),
+                                ) { zoom = value }
+                            }
                         }
-                    }
-                    if (snapTarget > MIN_ZOOM) {
-                        // Zoomed in: let the pan drift with exponential momentum.
-                        launch {
-                            val a = Animatable(fromPanX)
-                            a.animateDecay(releaseVx, exponentialDecay()) { panX = value }
-                        }
-                        launch {
-                            val a = Animatable(fromPanY)
-                            a.animateDecay(releaseVy, exponentialDecay()) { panY = value }
-                        }
-                    } else {
-                        // Snapped to 1x: bring the pan back to the origin.
-                        launch {
-                            val a = Animatable(fromPanX)
-                            a.animateTo(
-                                targetValue = 0f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMedium,
-                                ),
-                            ) { panX = value }
-                        }
-                        launch {
-                            val a = Animatable(fromPanY)
-                            a.animateTo(
-                                targetValue = 0f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMedium,
-                                ),
-                            ) { panY = value }
+                        if (snapTarget > MIN_ZOOM) {
+                            // Zoomed in: let the pan drift with exponential momentum.
+                            launch {
+                                val a = Animatable(fromPanX)
+                                a.animateDecay(releaseVx, exponentialDecay()) { panX = value }
+                            }
+                            launch {
+                                val a = Animatable(fromPanY)
+                                a.animateDecay(releaseVy, exponentialDecay()) { panY = value }
+                            }
+                        } else {
+                            // Snapped to 1x: bring the pan back to the origin.
+                            launch {
+                                val a = Animatable(fromPanX)
+                                a.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec =
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium,
+                                    ),
+                                ) { panX = value }
+                            }
+                            launch {
+                                val a = Animatable(fromPanY)
+                                a.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec =
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium,
+                                    ),
+                                ) { panY = value }
+                            }
                         }
                     }
                 }
-            }
         }
     }
 }

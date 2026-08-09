@@ -13,9 +13,11 @@ use tracing::info;
 use lumina_relay::routes::build_router;
 use lumina_relay::sso::{required_groups_from_env, OidcConfig, OidcProvider};
 use lumina_relay::sso_store::SsoStore;
-use lumina_relay::state::{AppState, MAX_QUEUE_SIZE_DEFAULT, RelayEphemeralState};
+use lumina_relay::state::{AppState, RelayEphemeralState, MAX_QUEUE_SIZE_DEFAULT};
 use lumina_relay::store::RelayStore;
-use lumina_relay::util::{devices_file_path, hydrate_open_sessions, relay_db_path, run_eviction_loop};
+use lumina_relay::util::{
+    devices_file_path, hydrate_open_sessions, relay_db_path, run_eviction_loop,
+};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -80,9 +82,12 @@ async fn main() -> anyhow::Result<()> {
 
     match (tls_cert, tls_key) {
         (Some(cert_path), Some(key_path)) => {
-            let tls = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert_path, key_path).await?;
+            let tls =
+                axum_server::tls_rustls::RustlsConfig::from_pem_file(cert_path, key_path).await?;
             info!("lumina-relay listening on https://{addr}");
-            axum_server::bind_rustls(addr, tls).serve(make_service).await?;
+            axum_server::bind_rustls(addr, tls)
+                .serve(make_service)
+                .await?;
         }
         _ => {
             info!("lumina-relay listening on http://{addr}");

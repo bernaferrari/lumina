@@ -17,6 +17,7 @@ interface ProtocolEngine {
     val isConnected: Boolean
 
     suspend fun connect(session: NegotiatedSession): Result<Unit>
+
     suspend fun disconnect(): Result<Unit>
 
     /** Incoming decoded video frames (RGBA or GPU texture handle per platform). */
@@ -45,6 +46,7 @@ interface ProtocolEngine {
 
     /** Chat messages received from the remote host (text, fromHost, epoch millis). */
     fun observeChat(): Flow<ChatMessage> = emptyFlow()
+
     /** Permission requests received from the peer (viewer asks host to elevate a
      * denied action, or the host pushes an elevation prompt). */
     fun observePermissionRequests(): Flow<PermissionRequest> = emptyFlow()
@@ -54,39 +56,31 @@ interface ProtocolEngine {
 
     suspend fun selectDisplay(index: Int): Result<Unit> = Result.success(Unit)
 
-    suspend fun sendCollaboratorCursor(
-        participantId: String,
-        name: String,
-        x: Float,
-        y: Float,
-        active: Boolean,
-    ): Result<Unit> = Result.success(Unit)
+    suspend fun sendCollaboratorCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean): Result<Unit> =
+        Result.success(Unit)
 
     suspend fun sendInputEvent(event: InputEvent): Result<Unit>
+
     suspend fun sendTextInput(text: String): Result<Unit> = sendInputEvent(InputEvent.Text(text))
 
     suspend fun sendPasteText(text: String): Result<Unit> = sendInputEvent(InputEvent.PasteText(text))
+
     suspend fun sendCurtain(enabled: Boolean): Result<Unit> = Result.success(Unit)
+
     suspend fun sendPowerAction(action: PowerAction): Result<Unit> =
         Result.failure(UnsupportedOperationException("Power actions are not available for this transport"))
-    suspend fun sendStreamConfig(
-        maxWidth: Int,
-        maxHeight: Int,
-        bitrateKbps: Int,
-        maxFps: Int,
-        colorSpace: String,
-    ): Result<Unit> = Result.success(Unit)
-    /** Ask the peer to grant an action the local profile currently denies. */
-    suspend fun sendPermissionRequest(action: String, reason: String): Result<Unit> =
+
+    suspend fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String): Result<Unit> =
         Result.success(Unit)
 
+    /** Ask the peer to grant an action the local profile currently denies. */
+    suspend fun sendPermissionRequest(action: String, reason: String): Result<Unit> = Result.success(Unit)
+
     /** Reply to a permission request: grant (once/always) or deny. */
-    suspend fun sendPermissionResponse(
-        action: String,
-        granted: Boolean,
-        scope: PermissionScope,
-    ): Result<Unit> = Result.success(Unit)
+    suspend fun sendPermissionResponse(action: String, granted: Boolean, scope: PermissionScope): Result<Unit> = Result.success(Unit)
+
     suspend fun sendClipboard(data: ClipboardPayload): Result<Unit>
+
     suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle>
 
     suspend fun listRemoteDirectory(path: String = ""): Result<RemoteDirectoryListing> =
@@ -99,12 +93,15 @@ interface ProtocolEngine {
         requestFileTransfer(FileTransferRequest(localPath, TransferDirection.UPLOAD))
 
     suspend fun startAudio(): Result<Unit>
+
     suspend fun stopAudio(): Result<Unit>
+
     suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit>
 }
 
 interface ProtocolEngineFactory {
     fun create(transport: TransportType, capabilities: Capability): ProtocolEngine
+
     fun supportedTransports(): List<TransportType>
 }
 
@@ -127,12 +124,7 @@ data class VideoFrame(
 
 enum class PixelFormat { RGBA, NV12, BGRA }
 
-data class AudioFrame(
-    val samples: ByteArray,
-    val sampleRate: Int,
-    val channels: Int,
-    val timestampUs: Long,
-)
+data class AudioFrame(val samples: ByteArray, val sampleRate: Int, val channels: Int, val timestampUs: Long)
 
 /** A chat message exchanged over the session control channel. */
 data class ChatMessage(
@@ -155,11 +147,7 @@ data class PermissionRequest(
 enum class PermissionScope { ONCE, ALWAYS }
 
 /** The host's decision on a viewer's permission request. */
-data class PermissionResponse(
-    val action: String,
-    val granted: Boolean,
-    val scope: PermissionScope,
-)
+data class PermissionResponse(val action: String, val granted: Boolean, val scope: PermissionScope)
 
 /** A remote power action the viewer can request the host perform (reboot,
  * shutdown, lock, logoff). [wireName] is the value sent over the control channel. */
@@ -172,9 +160,13 @@ enum class PowerAction(val wireName: String) {
 
 sealed interface InputEvent {
     data class MouseMove(val x: Int, val y: Int) : InputEvent
+
     data class MouseButton(val button: Int, val pressed: Boolean) : InputEvent
+
     data class MouseScroll(val deltaX: Int, val deltaY: Int) : InputEvent
+
     data class Key(val keyCode: Int, val pressed: Boolean, val modifiers: Int = 0) : InputEvent
+
     /** Unicode text typed on the remote host (virtual keyboard / IME). */
     data class Text(val text: String) : InputEvent
 
@@ -183,15 +175,11 @@ sealed interface InputEvent {
      * Preserves newlines — ideal for terminals and multi-line snippets.
      */
     data class PasteText(val text: String) : InputEvent
+
     data class Touch(val pointerId: Int, val x: Float, val y: Float, val action: TouchAction) : InputEvent
-    data class Stylus(
-        val x: Float,
-        val y: Float,
-        val pressure: Float,
-        val tiltX: Float,
-        val tiltY: Float,
-        val action: TouchAction,
-    ) : InputEvent
+
+    data class Stylus(val x: Float, val y: Float, val pressure: Float, val tiltX: Float, val tiltY: Float, val action: TouchAction) :
+        InputEvent
 }
 
 enum class TouchAction { DOWN, MOVE, UP, CANCEL }
@@ -222,20 +210,10 @@ data class ClipboardPayload(
     }
 }
 
-data class FileTransferRequest(
-    val path: String,
-    val direction: TransferDirection,
-)
+data class FileTransferRequest(val path: String, val direction: TransferDirection)
 
 enum class TransferDirection { UPLOAD, DOWNLOAD }
 
-data class FileTransferHandle(
-    val id: String,
-    val totalBytes: Long,
-)
+data class FileTransferHandle(val id: String, val totalBytes: Long)
 
-data class FileTransferProgress(
-    val transferId: String,
-    val bytesTransferred: Long,
-    val totalBytes: Long,
-)
+data class FileTransferProgress(val transferId: String, val bytesTransferred: Long, val totalBytes: Long)

@@ -70,8 +70,8 @@ pub fn tcp_tunnel_open(local_port: u16) -> Result<String, LuminaFfiError> {
     std_listener
         .set_nonblocking(true)
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let listener = TcpListener::from_std(std_listener)
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let listener =
+        TcpListener::from_std(std_listener).map_err(|_| LuminaFfiError::ConnectionFailed)?;
 
     let id = tunnel_id(local_port);
     let shutdown = Arc::new(AtomicBool::new(false));

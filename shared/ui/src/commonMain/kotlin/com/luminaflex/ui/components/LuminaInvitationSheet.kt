@@ -17,8 +17,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,14 +45,15 @@ fun LuminaInvitationSheet(
     onDismiss: () -> Unit,
 ) {
     if (!visible) return
-    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+    val sheetState = rememberModalBottomSheetState()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
     ) {
         Column(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
@@ -61,7 +61,8 @@ fun LuminaInvitationSheet(
         ) {
             Text("Share invitation", style = MaterialTheme.typography.headlineSmall)
             Text(
-                text = "Send this link to someone with Lumina. It opens a connect form " +
+                text =
+                "Send this link to someone with Lumina. It opens a connect form " +
                     "pre-filled with this device's ID — they just enter their side and connect.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -118,7 +119,8 @@ private fun InvitationLinkRow(label: String, value: String, onCopy: (String) -> 
             style = MaterialTheme.typography.bodySmall,
             fontFamily = FontFamily.Monospace,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier
+            modifier =
+            Modifier
                 .horizontalScroll(rememberScrollState())
                 .widthIn(max = 480.dp),
         )

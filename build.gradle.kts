@@ -9,6 +9,26 @@ plugins {
     alias(libs.plugins.sqldelight) apply false
     alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.koin.compiler) apply false
+    alias(libs.plugins.ktlint)
+}
+
+subprojects {
+    apply(plugin = "org.jlleitschuh.gradle.ktlint")
+    extensions.configure<org.jlleitschuh.gradle.ktlint.KtlintExtension> {
+        filter {
+            exclude("**/generated/**")
+            exclude("**/build/generated/**")
+            exclude("build/generated/**")
+            exclude { treeElement ->
+                val path = treeElement.file.invariantSeparatorsPath
+                "/generated/" in path || "/build/" in path
+            }
+        }
+    }
+}
+
+tasks.named("ktlintCheck") {
+    dependsOn(project.subprojects.map { "${it.path}:ktlintCheck" })
 }
 
 tasks.register("clean", Delete::class) {

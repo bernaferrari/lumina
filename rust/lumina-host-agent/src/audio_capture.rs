@@ -189,10 +189,7 @@ fn select_loopback_device(host: &cpal::Host) -> Option<cpal::Device> {
                 .map(|description| description.to_string())
                 .unwrap_or_default()
                 .to_lowercase();
-            if name.contains("monitor")
-                || name.contains("loopback")
-                || name.contains(".monitor")
-            {
+            if name.contains("monitor") || name.contains("loopback") || name.contains(".monitor") {
                 return Some(device.clone());
             }
         }

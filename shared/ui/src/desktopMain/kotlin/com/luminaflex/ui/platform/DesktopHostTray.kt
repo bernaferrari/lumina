@@ -13,10 +13,7 @@ import androidx.compose.ui.window.rememberTrayState
 import org.jetbrains.skia.Image
 
 @Composable
-fun ApplicationScope.DesktopHostTray(
-    onOpenApp: () -> Unit,
-    onQuit: () -> Unit,
-) {
+fun ApplicationScope.DesktopHostTray(onOpenApp: () -> Unit, onQuit: () -> Unit) {
     val running by DesktopHostLauncher.isRunning.collectAsState()
     val trayState = rememberTrayState()
     val icon = remember { loadTrayIcon() }

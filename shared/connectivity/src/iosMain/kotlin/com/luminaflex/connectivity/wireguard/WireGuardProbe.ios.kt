@@ -6,7 +6,6 @@ import org.koin.core.annotation.Singleton
 
 @Singleton
 actual class WireGuardProbe actual constructor() {
-
     actual suspend fun status(): WireGuardStatus = withContext(Dispatchers.Default) {
         WireGuardStatus(available = false)
     }

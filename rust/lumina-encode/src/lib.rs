@@ -2,9 +2,9 @@
 pub mod audio;
 pub mod diff;
 pub mod fast_av1;
+pub mod motion;
 #[cfg(feature = "svt-av1-encode")]
 pub mod svt_av1;
-pub mod motion;
 pub mod video;
 pub mod yuv;
 
@@ -24,8 +24,8 @@ pub use audio::{pcm_i16_to_le_bytes, AudioDecoder, AudioEncoder, EncodedAudioFra
 pub use diff::FrameDiff;
 pub use fast_av1::FastAv1Tuning;
 pub use motion::{compute_motion_diff, MotionMetrics};
-pub use video::{EncodedVideoFrame, VideoEncoder, VideoEncoderBackend, VideoEncoderConfig};
 #[cfg(feature = "svt-av1-encode")]
 pub use svt_av1::SvtAv1Encoder;
 #[cfg(all(target_os = "linux", feature = "vaapi-encode"))]
 pub use vaapi::VaapiEncoder;
+pub use video::{EncodedVideoFrame, VideoEncoder, VideoEncoderBackend, VideoEncoderConfig};

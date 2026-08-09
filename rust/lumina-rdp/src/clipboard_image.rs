@@ -18,11 +18,8 @@ pub fn encode_image_as_dib(bytes: &[u8], mime: Option<&str>) -> Result<Vec<u8>> 
 pub fn decode_dib_to_png(dib: &[u8]) -> Result<Vec<u8>> {
     let img = dib_to_rgba(dib)?;
     let mut out = Vec::new();
-    img.write_to(
-        &mut std::io::Cursor::new(&mut out),
-        ImageFormat::Png,
-    )
-    .map_err(|e| LuminaError::Other(e.to_string()))?;
+    img.write_to(&mut std::io::Cursor::new(&mut out), ImageFormat::Png)
+        .map_err(|e| LuminaError::Other(e.to_string()))?;
     Ok(out)
 }
 

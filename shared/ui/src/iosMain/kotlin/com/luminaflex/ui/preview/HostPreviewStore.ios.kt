@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
+
 package com.luminaflex.ui.preview
 
 import androidx.compose.ui.graphics.ImageBitmap
@@ -52,7 +54,7 @@ internal actual suspend fun decodePreviewFromFile(path: String): ImageBitmap? {
     val url = NSURL.fileURLWithPath(path)
     val data = NSData.dataWithContentsOfURL(url) ?: return null
     val bytes = data.toByteArray()
-    return Image.makeFromEncoded(bytes)?.toComposeImageBitmap()
+    return Image.makeFromEncoded(bytes).toComposeImageBitmap()
 }
 
 internal actual suspend fun readStoredPath(hostId: String): String? {

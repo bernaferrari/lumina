@@ -69,7 +69,9 @@ mod tests {
 
     #[test]
     fn from_serde_error_maps_to_parse_variant() {
-        let err: LuminaError = serde_json::from_str::<u32>("not a number").unwrap_err().into();
+        let err: LuminaError = serde_json::from_str::<u32>("not a number")
+            .unwrap_err()
+            .into();
         assert!(matches!(err, LuminaError::Parse(_)));
         assert!(err.to_string().contains("parse error"));
     }
@@ -98,7 +100,9 @@ mod tests {
         let _: Result<()> = Err::<(), _>(LuminaError::Other("default".into()));
 
         // Override path — a different error type is admitted without pain.
-        let precise: Result<(), &str> = Err("precise");
-        assert_eq!(precise.unwrap_err(), "precise");
+        fn precise_error() -> Result<(), &'static str> {
+            Err("precise")
+        }
+        assert_eq!(precise_error(), Err("precise"));
     }
 }

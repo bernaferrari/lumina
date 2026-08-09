@@ -217,7 +217,12 @@ fn tile_run_rect(start_tile_x: u32, end_tile_x: u32, tile_y: u32, grid: &TileGri
     let width = (end_tile_x * TILE_SIZE).min(grid.width) - x;
     let y = tile_y * TILE_SIZE;
     let height = ((tile_y + 1) * TILE_SIZE).min(grid.height) - y;
-    DirtyRect { x, y, width, height }
+    DirtyRect {
+        x,
+        y,
+        width,
+        height,
+    }
 }
 
 #[cfg(test)]

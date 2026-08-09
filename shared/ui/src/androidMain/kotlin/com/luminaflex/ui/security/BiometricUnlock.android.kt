@@ -27,24 +27,26 @@ actual fun requestBiometricUnlock(title: String): Boolean {
     val success = AtomicBoolean(false)
     val latch = CountDownLatch(1)
     val executor = ContextCompat.getMainExecutor(activity)
-    val prompt = BiometricPrompt(
-        activity,
-        executor,
-        object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                success.set(true)
-                latch.countDown()
-            }
+    val prompt =
+        BiometricPrompt(
+            activity,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    success.set(true)
+                    latch.countDown()
+                }
 
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                latch.countDown()
-            }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    latch.countDown()
+                }
 
-            override fun onAuthenticationFailed() = Unit
-        },
-    )
+                override fun onAuthenticationFailed() = Unit
+            },
+        )
     prompt.authenticate(
-        BiometricPrompt.PromptInfo.Builder()
+        BiometricPrompt.PromptInfo
+            .Builder()
             .setTitle(title)
             .setSubtitle("Confirm your identity to open LuminaFlex")
             .setNegativeButtonText("Use PIN")

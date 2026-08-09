@@ -13,13 +13,14 @@ object TransportNegotiation {
      * Higher-priority transports win among mutually-supported options.
      * Mirrors the Rust `pick_transport` preference order.
      */
-    private val priority = listOf(
-        TransportType.MOQ,
-        TransportType.QUIC,
-        TransportType.RELAY,
-        TransportType.WEBRTC,
-        TransportType.WEBTRANSPORT,
-    )
+    private val priority =
+        listOf(
+            TransportType.MOQ,
+            TransportType.QUIC,
+            TransportType.RELAY,
+            TransportType.WEBRTC,
+            TransportType.WEBTRANSPORT,
+        )
 
     /**
      * Picks a transport that BOTH sides can actually speak.
@@ -31,11 +32,8 @@ object TransportNegotiation {
      *   mutually-supported transport (the caller MUST treat this as a hard failure — never
      *   invent a third option).
      */
-    fun pickTransport(
-        host: TransportType,
-        client: TransportType,
-        preference: TransportPreference,
-    ): TransportType? = pickTransport(setOf(host), setOf(client), preference)
+    fun pickTransport(host: TransportType, client: TransportType, preference: TransportPreference): TransportType? =
+        pickTransport(setOf(host), setOf(client), preference)
 
     /**
      * True intersection negotiation: the result is ALWAYS in `hostSupported ∩ clientSupported`.

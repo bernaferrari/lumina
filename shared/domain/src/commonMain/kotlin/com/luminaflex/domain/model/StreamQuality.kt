@@ -7,12 +7,16 @@ import kotlinx.serialization.Serializable
 enum class StreamQualityPreset {
     /** Smart default: 1080p on most networks, adapts when possible. */
     AUTO,
+
     /** Best for everyday use — fast, sharp, works everywhere. */
     BALANCED_1080P,
+
     /** Full 4K for LAN and powerful machines. */
     SHARP_4K,
+
     /** Apple 5K / ultrawide retina displays. */
     RETINA_5K,
+
     /** Wide Display P3 color on supported Mac displays. */
     WIDE_P3,
 }
@@ -31,63 +35,70 @@ data class StreamQualityProfile(
     val targetFps: Int,
     val colorSpace: ColorSpace,
 ) {
-    val label: String get() = when (preset) {
-        StreamQualityPreset.AUTO -> "Smart"
-        StreamQualityPreset.BALANCED_1080P -> "1080p"
-        StreamQualityPreset.SHARP_4K -> "4K"
-        StreamQualityPreset.RETINA_5K -> "5K"
-        StreamQualityPreset.WIDE_P3 -> "P3 Wide Color"
-    }
+    val label: String get() =
+        when (preset) {
+            StreamQualityPreset.AUTO -> "Smart"
+            StreamQualityPreset.BALANCED_1080P -> "1080p"
+            StreamQualityPreset.SHARP_4K -> "4K"
+            StreamQualityPreset.RETINA_5K -> "5K"
+            StreamQualityPreset.WIDE_P3 -> "P3 Wide Color"
+        }
 
     val detailLine: String
-        get() = buildString {
-            append("${resolution.width}×${resolution.height}")
-            append(" · ${targetBitrateKbps / 1000} Mbps")
-            append(" · ${targetFps} fps")
-            if (colorSpace == ColorSpace.DISPLAY_P3) append(" · P3")
-        }
+        get() =
+            buildString {
+                append("${resolution.width}×${resolution.height}")
+                append(" · ${targetBitrateKbps / 1000} Mbps")
+                append(" · $targetFps fps")
+                if (colorSpace == ColorSpace.DISPLAY_P3) append(" · P3")
+            }
 }
 
 object StreamQualityProfiles {
-    val Auto = StreamQualityProfile(
-        preset = StreamQualityPreset.AUTO,
-        resolution = Resolution.HD_1080P,
-        targetBitrateKbps = 12_000,
-        targetFps = 60,
-        colorSpace = ColorSpace.SRGB,
-    )
+    val Auto =
+        StreamQualityProfile(
+            preset = StreamQualityPreset.AUTO,
+            resolution = Resolution.HD_1080P,
+            targetBitrateKbps = 12_000,
+            targetFps = 60,
+            colorSpace = ColorSpace.SRGB,
+        )
 
-    val Balanced1080p = StreamQualityProfile(
-        preset = StreamQualityPreset.BALANCED_1080P,
-        resolution = Resolution.HD_1080P,
-        targetBitrateKbps = 12_000,
-        targetFps = 60,
-        colorSpace = ColorSpace.SRGB,
-    )
+    val Balanced1080p =
+        StreamQualityProfile(
+            preset = StreamQualityPreset.BALANCED_1080P,
+            resolution = Resolution.HD_1080P,
+            targetBitrateKbps = 12_000,
+            targetFps = 60,
+            colorSpace = ColorSpace.SRGB,
+        )
 
-    val Sharp4K = StreamQualityProfile(
-        preset = StreamQualityPreset.SHARP_4K,
-        resolution = Resolution.UHD_4K,
-        targetBitrateKbps = 25_000,
-        targetFps = 60,
-        colorSpace = ColorSpace.SRGB,
-    )
+    val Sharp4K =
+        StreamQualityProfile(
+            preset = StreamQualityPreset.SHARP_4K,
+            resolution = Resolution.UHD_4K,
+            targetBitrateKbps = 25_000,
+            targetFps = 60,
+            colorSpace = ColorSpace.SRGB,
+        )
 
-    val Retina5K = StreamQualityProfile(
-        preset = StreamQualityPreset.RETINA_5K,
-        resolution = Resolution.UHD_5K,
-        targetBitrateKbps = 40_000,
-        targetFps = 60,
-        colorSpace = ColorSpace.SRGB,
-    )
+    val Retina5K =
+        StreamQualityProfile(
+            preset = StreamQualityPreset.RETINA_5K,
+            resolution = Resolution.UHD_5K,
+            targetBitrateKbps = 40_000,
+            targetFps = 60,
+            colorSpace = ColorSpace.SRGB,
+        )
 
-    val WideP3 = StreamQualityProfile(
-        preset = StreamQualityPreset.WIDE_P3,
-        resolution = Resolution.UHD_4K,
-        targetBitrateKbps = 30_000,
-        targetFps = 60,
-        colorSpace = ColorSpace.DISPLAY_P3,
-    )
+    val WideP3 =
+        StreamQualityProfile(
+            preset = StreamQualityPreset.WIDE_P3,
+            resolution = Resolution.UHD_4K,
+            targetBitrateKbps = 30_000,
+            targetFps = 60,
+            colorSpace = ColorSpace.DISPLAY_P3,
+        )
 
     fun forPreset(preset: StreamQualityPreset): StreamQualityProfile = when (preset) {
         StreamQualityPreset.AUTO -> Auto
@@ -98,13 +109,14 @@ object StreamQualityProfiles {
     }
 
     fun resolve(settings: StreamingSettings): StreamQualityProfile {
-        val base = when (settings.qualityPreset) {
-            StreamQualityPreset.AUTO -> Auto
-            StreamQualityPreset.BALANCED_1080P -> Balanced1080p
-            StreamQualityPreset.SHARP_4K -> Sharp4K
-            StreamQualityPreset.RETINA_5K -> Retina5K
-            StreamQualityPreset.WIDE_P3 -> if (settings.wideColorEnabled) WideP3 else Balanced1080p
-        }
+        val base =
+            when (settings.qualityPreset) {
+                StreamQualityPreset.AUTO -> Auto
+                StreamQualityPreset.BALANCED_1080P -> Balanced1080p
+                StreamQualityPreset.SHARP_4K -> Sharp4K
+                StreamQualityPreset.RETINA_5K -> Retina5K
+                StreamQualityPreset.WIDE_P3 -> if (settings.wideColorEnabled) WideP3 else Balanced1080p
+            }
         return if (settings.wideColorEnabled && base.colorSpace != ColorSpace.DISPLAY_P3) {
             base.withHighQualityColor()
         } else {
@@ -117,10 +129,7 @@ object StreamQualityProfiles {
         targetBitrateKbps = (targetBitrateKbps * 1.2).toInt().coerceAtMost(45_000),
     )
 
-    fun clientCapability(
-        settings: StreamingSettings,
-        preferredTransport: TransportType = TransportType.QUIC,
-    ): Capability {
+    fun clientCapability(settings: StreamingSettings, preferredTransport: TransportType = TransportType.QUIC): Capability {
         val profile = resolve(settings)
         return Capability(
             transport = preferredTransport,

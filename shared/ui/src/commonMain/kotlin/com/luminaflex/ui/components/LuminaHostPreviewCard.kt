@@ -17,20 +17,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PhoneIphone
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Tablet
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,9 +48,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.TransportPreference
 import com.luminaflex.domain.model.userLabel
-import com.luminaflex.domain.model.Platform
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.ui.theme.LocalLuminaExpressiveTokens
 
@@ -82,14 +82,16 @@ fun LuminaHostPreviewCard(
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(
+        colors =
+        CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
         Column {
             Box(
-                modifier = Modifier
+                modifier =
+                Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 10f)
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)),
@@ -102,11 +104,13 @@ fun LuminaHostPreviewCard(
                         contentScale = ContentScale.Crop,
                     )
                     Box(
-                        modifier = Modifier
+                        modifier =
+                        Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    colors = listOf(
+                                    colors =
+                                    listOf(
                                         Color.Transparent,
                                         Color.Black.copy(alpha = 0.55f),
                                     ),
@@ -116,7 +120,8 @@ fun LuminaHostPreviewCard(
                     )
                 } else {
                     Box(
-                        modifier = Modifier
+                        modifier =
+                        Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.linearGradient(
@@ -139,7 +144,8 @@ fun LuminaHostPreviewCard(
                 }
 
                 Row(
-                    modifier = Modifier
+                    modifier =
+                    Modifier
                         .align(Alignment.BottomStart)
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -156,7 +162,8 @@ fun LuminaHostPreviewCard(
                         Text(
                             text = statusLine,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (preview != null) {
+                            color =
+                            if (preview != null) {
                                 Color.White.copy(alpha = 0.85f)
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -168,7 +175,8 @@ fun LuminaHostPreviewCard(
                 LuminaPathChip(
                     label = pathLabel,
                     highlighted = true,
-                    modifier = Modifier
+                    modifier =
+                    Modifier
                         .align(Alignment.TopEnd)
                         .padding(12.dp),
                 )
@@ -185,20 +193,29 @@ fun LuminaHostPreviewCard(
                             onRename?.let {
                                 DropdownMenuItem(
                                     text = { Text("Rename") },
-                                    onClick = { menuOpen = false; it() },
+                                    onClick = {
+                                        menuOpen = false
+                                        it()
+                                    },
                                 )
                             }
                             onRemove?.let {
                                 DropdownMenuItem(
                                     text = { Text("Remove from My computers") },
-                                    onClick = { menuOpen = false; it() },
+                                    onClick = {
+                                        menuOpen = false
+                                        it()
+                                    },
                                 )
                             }
                             onSetTransport?.let { setTransport ->
                                 TransportPreference.entries.forEach { pref ->
                                     DropdownMenuItem(
                                         text = { Text("Transport: ${pref.userLabel()}") },
-                                        onClick = { menuOpen = false; setTransport(pref) },
+                                        onClick = {
+                                            menuOpen = false
+                                            setTransport(pref)
+                                        },
                                     )
                                 }
                             }
@@ -230,7 +247,8 @@ fun LuminaHostPreviewCard(
                             onClick = onConnect,
                             modifier = Modifier.weight(1f),
                             shape = MaterialTheme.shapes.large,
-                            colors = ButtonDefaults.buttonColors(
+                            colors =
+                            ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
                             ),
@@ -243,7 +261,8 @@ fun LuminaHostPreviewCard(
                         onClick = onConnect,
                         modifier = Modifier.fillMaxWidth(),
                         shape = MaterialTheme.shapes.large,
-                        colors = ButtonDefaults.buttonColors(
+                        colors =
+                        ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                         ),
@@ -267,7 +286,8 @@ private fun platformIcon(platform: Platform): ImageVector = when (platform) {
 @Composable
 private fun OnlineStatusDot(online: Boolean) {
     Box(
-        modifier = Modifier
+        modifier =
+        Modifier
             .size(8.dp)
             .clip(CircleShape)
             .background(if (online) OnlineColor else OfflineColor),

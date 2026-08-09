@@ -14,7 +14,8 @@ class RustMdnsDiscovery : MdnsDiscovery {
                 name = host.name,
                 address = host.address,
                 port = host.port,
-                platform = runCatching { Platform.valueOf(host.platform.uppercase()) }
+                platform =
+                runCatching { Platform.valueOf(host.platform.uppercase()) }
                     .getOrDefault(Platform.LINUX),
             )
         }

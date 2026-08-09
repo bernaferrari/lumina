@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.eventlog.InteractionLogger
+import com.luminaflex.ui.bootstrap.RelayBootstrapOnLaunch
 import com.luminaflex.ui.image.ConfigureLuminaImageLoading
 import com.luminaflex.ui.navigation.LuminaNavHost
 import com.luminaflex.ui.platform.LocalSessionWindowHost
@@ -17,17 +18,13 @@ import com.luminaflex.ui.platform.NoOpSessionWindowHost
 import com.luminaflex.ui.platform.PlatformChrome
 import com.luminaflex.ui.platform.SessionWindowHost
 import com.luminaflex.ui.platform.interactionLogPlatformId
-import com.luminaflex.ui.bootstrap.RelayBootstrapOnLaunch
 import com.luminaflex.ui.security.AppLockGate
 import com.luminaflex.ui.theme.LuminaTheme
 import com.luminaflex.ui.theme.rememberLuminaDynamicColorScheme
 import org.koin.compose.koinInject
 
 @Composable
-fun LuminaApp(
-    sessionWindowHost: SessionWindowHost = NoOpSessionWindowHost,
-    logAppClose: Boolean = false,
-) {
+fun LuminaApp(sessionWindowHost: SessionWindowHost = NoOpSessionWindowHost, logAppClose: Boolean = false) {
     ConfigureLuminaImageLoading()
 
     val configRepository: ConfigRepository = koinInject()
@@ -53,11 +50,12 @@ fun LuminaApp(
             }
         }
     }
-    val darkTheme = when (config.app.theme) {
-        "dark" -> true
-        "light" -> false
-        else -> isSystemInDarkTheme()
-    }
+    val darkTheme =
+        when (config.app.theme) {
+            "dark" -> true
+            "light" -> false
+            else -> isSystemInDarkTheme()
+        }
     val dynamicScheme = rememberLuminaDynamicColorScheme(darkTheme)
 
     CompositionLocalProvider(LocalSessionWindowHost provides sessionWindowHost) {

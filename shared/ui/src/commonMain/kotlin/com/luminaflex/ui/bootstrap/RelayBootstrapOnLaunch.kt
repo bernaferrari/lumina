@@ -14,8 +14,12 @@ fun RelayBootstrapOnLaunch() {
     val bootstrapClient: RelayBootstrapClient = koinInject()
     LaunchedEffect(Unit) {
         val config = configRepository.getConfig()
-        val url = config.connectivity.relayUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
-            ?: return@LaunchedEffect
+        val url =
+            config.connectivity.relayUrl
+                ?.trim()
+                ?.trimEnd('/')
+                ?.takeIf { it.isNotEmpty() }
+                ?: return@LaunchedEffect
         runCatching { syncRelayBootstrap(url, bootstrapClient, configRepository) }
     }
 }

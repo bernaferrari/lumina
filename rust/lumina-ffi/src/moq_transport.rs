@@ -6,12 +6,10 @@ use std::sync::Arc;
 use std::thread;
 
 use lumina_core::capabilities::TransportKind;
-use lumina_core::control::{
-    ControlMessage, MSG_DISPLAY_LIST, StreamConfigPayload,
-};
+use lumina_core::control::{ControlMessage, StreamConfigPayload, MSG_DISPLAY_LIST};
 use lumina_core::protocol::VideoPacket;
-use lumina_crypto::{Decryptor, password_video_key};
 use lumina_core::session::SessionState;
+use lumina_crypto::{password_video_key, Decryptor};
 use lumina_moq::{
     client_tls_trust_host_cert, relay_url_for_host, run_moq_subscriber, DEFAULT_NAMESPACE,
     DEFAULT_RELAY_PORT,
@@ -21,10 +19,11 @@ use lumina_transport::tls;
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
+#[cfg(feature = "software-decode")]
+use crate::viewer_pump;
 use crate::{
-    send_control_message, to_lumina_display, viewer_pump, EncodedPacketCallback,
-    LuminaDisplay, LuminaEncodedPacket, LuminaFfiError, LuminaStreamMetrics, MetricsCallback,
-    ENGINE,
+    to_lumina_display, EncodedPacketCallback, LuminaDisplay, LuminaEncodedPacket, LuminaFfiError,
+    LuminaStreamMetrics, MetricsCallback, ENGINE,
 };
 
 pub(crate) fn clear_moq_flag() {
@@ -58,13 +57,12 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
 
     let relay_url = relay_url_for_host(host_addr.ip(), DEFAULT_RELAY_PORT)
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let tls = client_tls_trust_host_cert(&cert_path)
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let tls =
+        client_tls_trust_host_cert(&cert_path).map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let bind: SocketAddr = SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 0);
 
-    let runtime = Arc::new(
-        tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?,
-    );
+    let runtime =
+        Arc::new(tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
 
     let (packet_tx, packet_rx) = mpsc::channel::<VideoPacket>(32);
     let packet_rx = Arc::new(Mutex::new(packet_rx));
@@ -96,10 +94,9 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
     let _video_stream = runtime
         .block_on(quic_connection.open_video_stream())
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let control_stream = runtime
+    let mut control_stream = runtime
         .block_on(quic_connection.open_control_stream())
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let control = Arc::new(Mutex::new(control_stream));
 
     let stream_config = StreamConfigPayload {
         max_width: negotiated_caps.max_width,
@@ -108,15 +105,13 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
         max_fps: negotiated_caps.max_fps,
         color_space: negotiated_caps.color_space,
     };
-    send_control_message(
-        &runtime,
-        &control,
-        ControlMessage::stream_config(&stream_config),
-    )?;
+    runtime
+        .block_on(control_stream.send_message(&ControlMessage::stream_config(&stream_config)))
+        .map_err(|_| LuminaFfiError::Transport)?;
 
     let displays = runtime
         .block_on(async {
-            let message = control.lock().recv_message().await.ok()?;
+            let message = control_stream.recv_message().await.ok()?;
             if message.kind == MSG_DISPLAY_LIST {
                 message.parse_display_list().ok()
             } else {
@@ -127,6 +122,8 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
         .iter()
         .map(to_lumina_display)
         .collect::<Vec<_>>();
+    let (control_sender, control_receiver) = control_stream.into_split();
+    let control = Arc::new(Mutex::new(control_sender));
 
     let mut state = ENGINE.lock();
     state
@@ -136,6 +133,7 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
     state.runtime = Some(runtime);
     state.video_stream = None;
     state.control_stream = Some(control);
+    state.control_receiver = Some(control_receiver);
     state.quic_connection = Some(quic_connection);
     state.moq_packet_rx = Some(packet_rx);
     state.displays = if displays.is_empty() {
@@ -150,12 +148,14 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
         displays
     };
     state.latency_ms = latency_ms;
-        let moq_credential = state.viewer_credential.clone().unwrap_or_default();
-        state.decryptor = if moq_credential.is_empty() {
-            None
-        } else {
-            Some(Arc::new(Mutex::new(Decryptor::new(&password_video_key(&moq_credential)))))
-        };
+    let moq_credential = state.viewer_credential.clone().unwrap_or_default();
+    state.decryptor = if moq_credential.is_empty() {
+        None
+    } else {
+        Some(Arc::new(Mutex::new(Decryptor::new(&password_video_key(
+            &moq_credential,
+        )))))
+    };
     state.moq_active = true;
     state.connected = true;
     tracing::info!(
@@ -180,8 +180,10 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
 
     thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Runtime::new() else {
+            latest.close();
             return;
         };
+        let producer = Arc::clone(&latest);
         runtime.block_on(async move {
             loop {
                 let packet = {
@@ -204,16 +206,16 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
                         None => continue,
                     }
                 }
-                latest.publish(packet);
+                producer.publish(packet);
             }
         });
+        latest.close();
     });
 
     thread::spawn(move || {
         let mut sampler = StreamMetricsSampler::new(latency_ms);
         let mut last_timestamp = 0u64;
-        loop {
-            let packet = latest_reader.wait_take();
+        while let Some(packet) = latest_reader.wait_take_or_closed() {
             if packet.timestamp_us <= last_timestamp {
                 continue;
             }
@@ -248,7 +250,7 @@ pub(crate) fn spawn_moq_frame_pump(
     metrics_callback: Option<Arc<dyn MetricsCallback>>,
     latency_ms: f64,
 ) {
-    #[cfg(any(feature = "software-decode", feature = "mobile-vpx-decode"))]
+    #[cfg(feature = "software-decode")]
     {
         use lumina_decode::VideoDecoder;
         let negotiated_codec = ENGINE.lock().negotiated_caps.video_codec;
@@ -273,7 +275,8 @@ pub(crate) fn spawn_moq_frame_pump(
                     if packet.encrypted {
                         let decryptor = ENGINE.lock().decryptor.clone();
                         match decryptor.as_ref() {
-                            Some(dec) => match dec.lock().decrypt_packet_unchecked(&packet.payload) {
+                            Some(dec) => match dec.lock().decrypt_packet_unchecked(&packet.payload)
+                            {
                                 Ok(plain) => {
                                     packet.payload = plain;
                                     packet.encrypted = false;
@@ -296,7 +299,7 @@ pub(crate) fn spawn_moq_frame_pump(
             });
         });
     }
-    #[cfg(not(any(feature = "software-decode", feature = "mobile-vpx-decode")))]
+    #[cfg(not(feature = "software-decode"))]
     {
         let _ = (packet_rx, frame_callback, metrics_callback, latency_ms);
         tracing::warn!("MOQ frame pump requires software-decode feature");

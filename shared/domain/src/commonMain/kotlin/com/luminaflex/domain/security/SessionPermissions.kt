@@ -42,8 +42,7 @@ data class SessionPermissions(
 
     /** Return a copy reflecting a just-granted permission. A one-time grant does
      * not persist (the caller retries next time); an "always" grant is recorded. */
-    fun withGrant(action: String, always: Boolean): SessionPermissions =
-        if (always) copy(dynamicGrants = dynamicGrants + action) else this
+    fun withGrant(action: String, always: Boolean): SessionPermissions = if (always) copy(dynamicGrants = dynamicGrants + action) else this
 
     companion object {
         /** Full-control profile (the default). */
@@ -54,12 +53,13 @@ data class SessionPermissions(
          * clipboard sync. Chat and tunneling remain at their defaults (chat on,
          * tunnel off).
          */
-        val WatchOnly = SessionPermissions(
-            canInput = false,
-            canFileTransfer = false,
-            canClipboard = false,
-            watchOnly = true,
-        )
+        val WatchOnly =
+            SessionPermissions(
+                canInput = false,
+                canFileTransfer = false,
+                canClipboard = false,
+                watchOnly = true,
+            )
     }
 }
 

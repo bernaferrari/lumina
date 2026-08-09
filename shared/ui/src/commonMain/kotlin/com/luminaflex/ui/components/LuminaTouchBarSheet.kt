@@ -17,8 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -38,7 +37,7 @@ fun LuminaTouchBarSheet(
 ) {
     if (!visible) return
 
-    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+    val sheetState = rememberModalBottomSheetState()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -47,7 +46,8 @@ fun LuminaTouchBarSheet(
         modifier = modifier,
     ) {
         Column(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .luminaSafeDrawingPadding()
@@ -81,7 +81,8 @@ fun LuminaTouchBarSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(
-                    modifier = Modifier
+                    modifier =
+                    Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -114,15 +115,13 @@ fun LuminaTouchBarSheet(
 }
 
 @Composable
-private fun TouchBarChip(
-    key: RemoteSpecialKey,
-    onSendSpecialKey: (RemoteSpecialKey) -> Unit,
-) {
+private fun TouchBarChip(key: RemoteSpecialKey, onSendSpecialKey: (RemoteSpecialKey) -> Unit) {
     FilterChip(
         selected = false,
         onClick = { onSendSpecialKey(key) },
         label = { Text(key.label) },
-        leadingIcon = key.icon?.let { icon ->
+        leadingIcon =
+        key.icon?.let { icon ->
             {
                 Icon(
                     imageVector = icon,

@@ -8,7 +8,4 @@ import androidx.compose.ui.Modifier
  * Desktop uses [SessionWindowHost.setFileDropHandler]; mobile uses this modifier.
  */
 @Composable
-expect fun rememberSessionFileDropModifier(
-    enabled: Boolean,
-    onFilesDropped: (List<String>) -> Unit,
-): Modifier
+expect fun rememberSessionFileDropModifier(enabled: Boolean, onFilesDropped: (List<String>) -> Unit): Modifier

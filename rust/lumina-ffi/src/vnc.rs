@@ -1,10 +1,10 @@
 use std::sync::Mutex;
 
-use lumina_vnc::{
-    VncAuthMode, VncClient, VncConnectOptions, VncDisplay, SshTunnelOptions, VncEndpoint,
-};
 #[cfg(feature = "vnc-sftp")]
 use lumina_vnc::{SshPortForward, SshTunnelConfig};
+use lumina_vnc::{
+    SshTunnelOptions, VncAuthMode, VncClient, VncConnectOptions, VncDisplay, VncEndpoint,
+};
 
 use crate::{LuminaFfiError, LuminaVideoFrame};
 
@@ -19,9 +19,8 @@ static VNC: Mutex<Option<VncSessionState>> = Mutex::new(None);
 /// Open SSH local forwards (`ssh -L`) keyed by id. Gated behind `vnc-sftp`
 /// (same feature as SFTP — both pull in `ssh2`).
 #[cfg(feature = "vnc-sftp")]
-static SSH_TUNNELS: std::sync::LazyLock<
-    Mutex<std::collections::HashMap<u32, SshPortForward>>,
-> = std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+static SSH_TUNNELS: std::sync::LazyLock<Mutex<std::collections::HashMap<u32, SshPortForward>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 
 #[cfg(feature = "vnc-sftp")]
 static SSH_TUNNEL_NEXT_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
@@ -69,7 +68,8 @@ pub fn vnc_connect(endpoint: String, password: Option<String>) -> Result<(), Lum
 #[uniffi::export]
 pub fn vnc_connect_config(config: LuminaVncConnectConfig) -> Result<(), LuminaFfiError> {
     let options = build_connect_options(&config)?;
-    let client = VncClient::connect_options(&options).map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let client =
+        VncClient::connect_options(&options).map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let state = VncSessionState {
         width: client.width(),
         height: client.height(),
@@ -229,7 +229,10 @@ pub fn vnc_send_clipboard(text: String) -> Result<(), LuminaFfiError> {
 }
 
 #[uniffi::export]
-pub fn vnc_send_clipboard_image(data: Vec<u8>, mime_type: Option<String>) -> Result<(), LuminaFfiError> {
+pub fn vnc_send_clipboard_image(
+    data: Vec<u8>,
+    mime_type: Option<String>,
+) -> Result<(), LuminaFfiError> {
     with_vnc_mut(|state| {
         state
             .client
@@ -288,13 +291,12 @@ pub fn ssh_tunnel_close(id: u32) -> Result<(), LuminaFfiError> {
     Ok(())
 }
 
-fn build_connect_options(config: &LuminaVncConnectConfig) -> Result<VncConnectOptions, LuminaFfiError> {
+fn build_connect_options(
+    config: &LuminaVncConnectConfig,
+) -> Result<VncConnectOptions, LuminaFfiError> {
     let endpoint = lumina_vnc::parse_vnc_endpoint(&config.endpoint, lumina_vnc::DEFAULT_PORT)
         .ok_or(LuminaFfiError::ConnectionFailed)?;
-    let password = config
-        .password
-        .clone()
-        .or(endpoint.password.clone());
+    let password = config.password.clone().or(endpoint.password.clone());
     Ok(VncConnectOptions {
         endpoint: VncEndpoint {
             host: endpoint.host,
@@ -336,7 +338,9 @@ fn to_lumina_display(index: usize, display: &VncDisplay) -> crate::LuminaDisplay
     }
 }
 
-fn with_vnc<T>(operation: impl FnOnce(&VncSessionState) -> Result<T, LuminaFfiError>) -> Result<T, LuminaFfiError> {
+fn with_vnc<T>(
+    operation: impl FnOnce(&VncSessionState) -> Result<T, LuminaFfiError>,
+) -> Result<T, LuminaFfiError> {
     let guard = VNC.lock().map_err(|_| LuminaFfiError::Transport)?;
     let state = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
     operation(state)

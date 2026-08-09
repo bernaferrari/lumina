@@ -39,60 +39,78 @@ class ConnectToHostUseCase(
 
         val vncSession = isVncSession(profile, resolved.hostAddress)
         val rdpSession = !vncSession && isRdpSession(profile, resolved.hostAddress ?: profile.hostId)
-        val relayOnly = !vncSession && !rdpSession &&
-            resolved.path == ConnectivityPath.RELAY &&
-            resolved.hostAddress.isNullOrBlank()
+        val relayOnly =
+            !vncSession &&
+                !rdpSession &&
+                resolved.path == ConnectivityPath.RELAY &&
+                resolved.hostAddress.isNullOrBlank()
         val relayTransport = SessionTransportPolicy.relayTransportType(config, profile)
-        val effectiveHostCaps = when {
-            vncSession -> com.luminaflex.domain.model.StreamQualityProfiles.vncHostCapability()
-            rdpSession -> com.luminaflex.domain.model.StreamQualityProfiles.rdpHostCapability()
-            relayOnly -> hostCaps.copy(transport = relayTransport)
-            else -> hostCaps
-        }
-        val effectiveClientCaps = when {
-            vncSession -> com.luminaflex.domain.model.StreamQualityProfiles.vncClientCapability()
-            rdpSession -> com.luminaflex.domain.model.StreamQualityProfiles.rdpClientCapability()
-            relayOnly -> clientCaps.copy(transport = relayTransport)
-            else -> clientCaps
-        }
+        val effectiveHostCaps =
+            when {
+                vncSession ->
+                    com.luminaflex.domain.model.StreamQualityProfiles
+                        .vncHostCapability()
+                rdpSession ->
+                    com.luminaflex.domain.model.StreamQualityProfiles
+                        .rdpHostCapability()
+                relayOnly -> hostCaps.copy(transport = relayTransport)
+                else -> hostCaps
+            }
+        val effectiveClientCaps =
+            when {
+                vncSession ->
+                    com.luminaflex.domain.model.StreamQualityProfiles
+                        .vncClientCapability()
+                rdpSession ->
+                    com.luminaflex.domain.model.StreamQualityProfiles
+                        .rdpClientCapability()
+                relayOnly -> clientCaps.copy(transport = relayTransport)
+                else -> clientCaps
+            }
         val negotiated = negotiateCapabilities(effectiveHostCaps, effectiveClientCaps)
-        val agreed = when {
-            vncSession -> negotiated.copy(transport = TransportType.VNC, e2ee = false)
-            rdpSession -> negotiated.copy(transport = TransportType.RDP, e2ee = false)
-            else -> negotiated
-        }
+        val agreed =
+            when {
+                vncSession -> negotiated.copy(transport = TransportType.VNC, e2ee = false)
+                rdpSession -> negotiated.copy(transport = TransportType.RDP, e2ee = false)
+                else -> negotiated
+            }
 
-        val relayEndpoint = when {
-            resolved.path == ConnectivityPath.RELAY -> resolved.relayEndpoint
-                ?: profile.relayUrl
-                ?: config.connectivity.relayUrl
-            else -> resolved.relayEndpoint
-        }
+        val relayEndpoint =
+            when {
+                resolved.path == ConnectivityPath.RELAY ->
+                    resolved.relayEndpoint
+                        ?: profile.relayUrl
+                        ?: config.connectivity.relayUrl
+                else -> resolved.relayEndpoint
+            }
 
         val sessionId = resolved.relaySessionId?.takeIf { it.isNotBlank() } ?: generateSessionId()
 
-        val hostAddress = when {
-            relayOnly -> null
-            vncSession -> {
-                val raw = resolved.hostAddress ?: config.viewer.hostAddress
-                val port = resolveVncPort(profile, raw)
-                val host = raw
-                    .removePrefix("vnc://")
-                    .substringAfterLast('@')
-                    .substringBeforeLast(':')
-                formatVncHostAddress(host, port)
+        val hostAddress =
+            when {
+                relayOnly -> null
+                vncSession -> {
+                    val raw = resolved.hostAddress ?: config.viewer.hostAddress
+                    val port = resolveVncPort(profile, raw)
+                    val host =
+                        raw
+                            .removePrefix("vnc://")
+                            .substringAfterLast('@')
+                            .substringBeforeLast(':')
+                    formatVncHostAddress(host, port)
+                }
+                rdpSession -> {
+                    val raw = resolved.hostAddress ?: profile.hostId
+                    val port = resolveRdpPort(profile, raw)
+                    val host =
+                        raw
+                            .removePrefix("rdp://")
+                            .substringAfterLast('@')
+                            .substringBeforeLast(':')
+                    formatRdpHostAddress(host, port)
+                }
+                else -> resolved.hostAddress ?: config.viewer.hostAddress
             }
-            rdpSession -> {
-                val raw = resolved.hostAddress ?: profile.hostId
-                val port = resolveRdpPort(profile, raw)
-                val host = raw
-                    .removePrefix("rdp://")
-                    .substringAfterLast('@')
-                    .substringBeforeLast(':')
-                formatRdpHostAddress(host, port)
-            }
-            else -> resolved.hostAddress ?: config.viewer.hostAddress
-        }
 
         val iceServers = resolved.iceServers.ifEmpty { config.connectivity.iceServersFromConfig() }
 
@@ -121,6 +139,5 @@ class ConnectToHostUseCase(
         )
     }
 
-    private fun generateSessionId(): String =
-        "sess_${kotlin.random.Random.nextLong()}_${(1000..9999).random()}"
+    private fun generateSessionId(): String = "sess_${kotlin.random.Random.nextLong()}_${(1000..9999).random()}"
 }

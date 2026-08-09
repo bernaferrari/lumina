@@ -26,10 +26,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import com.luminaflex.ui.security.SetPinDialog
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -42,12 +38,13 @@ import com.luminaflex.engine.host.AndroidHostService
 import com.luminaflex.engine.host.HostSessionManager
 import com.luminaflex.engine.host.isRemoteControlAccessibilityEnabled
 import com.luminaflex.engine.host.openAccessibilitySettings
+import com.luminaflex.ui.res.*
+import com.luminaflex.ui.security.SetPinDialog
 import com.luminaflex.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import org.koin.java.KoinJavaComponent.getKoin
-import com.luminaflex.ui.res.*
-import org.jetbrains.compose.resources.stringResource
 
 @Composable
 actual fun HostModeButton(modifier: Modifier) {
@@ -72,21 +69,23 @@ actual fun HostModeButton(modifier: Modifier) {
         liveNotification = configRepository.getConfig().app.hostLiveNotification
     }
 
-    val screenCaptureLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            scope.launch {
-                startAndroidHost(context, result.resultCode, result.data!!, liveNotification, configRepository)
+    val screenCaptureLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.StartActivityForResult(),
+        ) { result ->
+            if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+                scope.launch {
+                    startAndroidHost(context, result.resultCode, result.data!!, liveNotification, configRepository)
+                }
             }
         }
-    }
 
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) {
-        launchScreenCapture(context, screenCaptureLauncher)
-    }
+    val notificationPermissionLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission(),
+        ) {
+            launchScreenCapture(context, screenCaptureLauncher)
+        }
 
     fun beginScreenCapture() {
         scope.launch {
@@ -138,7 +137,8 @@ actual fun HostModeButton(modifier: Modifier) {
         onSetPinRequested = { showHostPinDialog = true },
         onCreateSupportCode = { homeViewModel.createHostSupportCode() },
         onRotatePassword = { homeViewModel.rotateHostPassword() },
-        remoteControlHint = if (remoteControlEnabled) {
+        remoteControlHint =
+        if (remoteControlEnabled) {
             "Accessibility control is enabled — viewers can tap and scroll on this device."
         } else {
             "Enable LuminaFlex Remote Control in Accessibility so viewers can control this phone while you host."
@@ -191,10 +191,7 @@ actual fun HostModeButton(modifier: Modifier) {
     }
 }
 
-private fun launchScreenCapture(
-    context: Context,
-    launcher: ActivityResultLauncher<Intent>,
-) {
+private fun launchScreenCapture(context: Context, launcher: ActivityResultLauncher<Intent>) {
     val manager = context.getSystemService(MediaProjectionManager::class.java)
     launcher.launch(manager.createScreenCaptureIntent())
 }
@@ -209,18 +206,19 @@ private suspend fun startAndroidHost(
     val config = configRepository.getConfig()
     val profile = StreamQualityProfiles.resolve(config.streaming)
     val connectivity = config.connectivity
-    val intent = AndroidHostService.startIntent(
-        context = context,
-        resultCode = resultCode,
-        resultData = resultData,
-        fps = profile.targetFps,
-        maxWidth = profile.resolution.width,
-        maxHeight = profile.resolution.height,
-        bitrateKbps = profile.targetBitrateKbps,
-        liveNotification = liveNotification,
-        mdnsAdvertise = connectivity.mdnsDiscovery,
-        advertiseHostId = connectivity.relayDeviceId?.takeIf { it.isNotBlank() } ?: "lumina-android",
-        advertiseHostName = connectivity.relayDeviceName?.takeIf { it.isNotBlank() } ?: "Android device",
-    )
+    val intent =
+        AndroidHostService.startIntent(
+            context = context,
+            resultCode = resultCode,
+            resultData = resultData,
+            fps = profile.targetFps,
+            maxWidth = profile.resolution.width,
+            maxHeight = profile.resolution.height,
+            bitrateKbps = profile.targetBitrateKbps,
+            liveNotification = liveNotification,
+            mdnsAdvertise = connectivity.mdnsDiscovery,
+            advertiseHostId = connectivity.relayDeviceId?.takeIf { it.isNotBlank() } ?: "lumina-android",
+            advertiseHostName = connectivity.relayDeviceName?.takeIf { it.isNotBlank() } ?: "Android device",
+        )
     context.startForegroundService(intent)
 }

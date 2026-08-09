@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
-use crate::capabilities::{CapabilitySet, NegotiatedCapabilities, negotiate};
+use crate::capabilities::{negotiate, CapabilitySet, NegotiatedCapabilities};
 use crate::error::{LuminaError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

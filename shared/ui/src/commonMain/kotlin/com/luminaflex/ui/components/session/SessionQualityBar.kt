@@ -8,25 +8,25 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.Canvas
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -68,7 +68,8 @@ internal fun SessionQualityBar(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         ) {
             Row(
-                modifier = Modifier
+                modifier =
+                Modifier
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -84,7 +85,8 @@ internal fun SessionQualityBar(
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         },
-                        colors = FilterChipDefaults.filterChipColors(
+                        colors =
+                        FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
@@ -134,10 +136,7 @@ private fun AdaptiveQualityLevel.signalBars(): Int = when (this) {
 
 /** Wi-Fi-style signal glyph: four rising bars, the first [bars] lit, rest dimmed. */
 @Composable
-private fun SignalStrengthIcon(
-    bars: Int,
-    modifier: Modifier = Modifier,
-) {
+private fun SignalStrengthIcon(bars: Int, modifier: Modifier = Modifier) {
     val active = LocalContentColor.current
     val inactive = active.copy(alpha = 0.3f)
     Canvas(modifier = modifier) {
@@ -158,12 +157,13 @@ private fun SignalStrengthIcon(
 }
 
 /** Display order for the selector: Auto, Quality, Balanced, Data Saver. */
-private val QUALITY_PRESETS = listOf(
-    QualityPreset.AUTO,
-    QualityPreset.QUALITY,
-    QualityPreset.BALANCED,
-    QualityPreset.LOW_BANDWIDTH,
-)
+private val QUALITY_PRESETS =
+    listOf(
+        QualityPreset.AUTO,
+        QualityPreset.QUALITY,
+        QualityPreset.BALANCED,
+        QualityPreset.LOW_BANDWIDTH,
+    )
 
 internal fun QualityPreset.displayLabel(): String = when (this) {
     QualityPreset.AUTO -> "Auto"

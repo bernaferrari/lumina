@@ -1,0 +1,23 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+indent_style = space
+indent_size = 4
+
+[*.{kt,kts}]
+max_line_length = 140
+ktlint_code_style = intellij_idea
+ktlint_standard_filename = disabled
+ktlint_standard_backing-property-naming = disabled
+
+# Compose functions intentionally use PascalCase and resource accessor imports
+# are intentionally grouped. Keep those exceptions local to the UI module.
+[shared/ui/**.kt]
+ktlint_standard_function-naming = disabled
+ktlint_standard_no-wildcard-imports = disabled
+
+[**/build/generated/**.kt]
+ktlint_standard = disabled

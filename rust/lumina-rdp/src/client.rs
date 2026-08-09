@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ironrdp::cliprdr::CliprdrClient;
-use ironrdp::rdpdr::Rdpdr;
 use ironrdp::connector::{self, ClientConnector, ConnectionResult, Credentials};
 use ironrdp::graphics::image_processing::PixelFormat;
 use ironrdp::pdu::gcc::KeyboardType;
@@ -13,6 +12,7 @@ use ironrdp::pdu::input::mouse::PointerFlags;
 use ironrdp::pdu::input::MousePdu;
 use ironrdp::pdu::rdp::capability_sets::MajorPlatformType;
 use ironrdp::pdu::rdp::client_info::{CompressionType, PerformanceFlags, TimezoneInfo};
+use ironrdp::rdpdr::Rdpdr;
 use ironrdp::session::image::DecodedImage;
 use ironrdp::session::{ActiveStage, ActiveStageOutput};
 use ironrdp_blocking::Framed;
@@ -27,7 +27,7 @@ use crate::channels::{
     RdpClipboardState,
 };
 use crate::display_control::{
-    LuminaDisplayControl, RdpDisplayControlState, new_display_control_state, populate_displays,
+    new_display_control_state, populate_displays, LuminaDisplayControl, RdpDisplayControlState,
 };
 use crate::rdpdr_backend::LuminaRdpdrBackend;
 use crate::tls::{self, TlsStream};
@@ -200,11 +200,10 @@ impl RdpClient {
             guard.local_text = Some(text);
             guard.local_image_dib = None;
         }
-        let Some(cliprdr) = self
-            .active_stage
-            .get_svc_processor_mut::<CliprdrClient>()
-        else {
-            return Err(LuminaError::Other("RDP clipboard channel unavailable".into()));
+        let Some(cliprdr) = self.active_stage.get_svc_processor_mut::<CliprdrClient>() else {
+            return Err(LuminaError::Other(
+                "RDP clipboard channel unavailable".into(),
+            ));
         };
         let messages = cliprdr
             .initiate_copy(&[unicode_text_format()])
@@ -223,11 +222,10 @@ impl RdpClient {
             guard.local_image_dib = Some(dib);
             guard.local_text = None;
         }
-        let Some(cliprdr) = self
-            .active_stage
-            .get_svc_processor_mut::<CliprdrClient>()
-        else {
-            return Err(LuminaError::Other("RDP clipboard channel unavailable".into()));
+        let Some(cliprdr) = self.active_stage.get_svc_processor_mut::<CliprdrClient>() else {
+            return Err(LuminaError::Other(
+                "RDP clipboard channel unavailable".into(),
+            ));
         };
         let messages = cliprdr
             .initiate_copy(&[dib_image_format()])
@@ -251,11 +249,10 @@ impl RdpClient {
         };
         let mut pending = Vec::new();
         {
-            let Some(cliprdr) = self
-                .active_stage
-                .get_svc_processor_mut::<CliprdrClient>()
-            else {
-                return Err(LuminaError::Other("RDP clipboard channel unavailable".into()));
+            let Some(cliprdr) = self.active_stage.get_svc_processor_mut::<CliprdrClient>() else {
+                return Err(LuminaError::Other(
+                    "RDP clipboard channel unavailable".into(),
+                ));
             };
             if let Some(format) = text_format {
                 pending.push(
@@ -308,10 +305,7 @@ impl RdpClient {
         let Some(response) = pending else {
             return Ok(());
         };
-        let Some(cliprdr) = self
-            .active_stage
-            .get_svc_processor_mut::<CliprdrClient>()
-        else {
+        let Some(cliprdr) = self.active_stage.get_svc_processor_mut::<CliprdrClient>() else {
             return Ok(());
         };
         let messages = cliprdr
@@ -530,8 +524,8 @@ fn connect_session(
     let client_addr = tcp_stream.local_addr()?;
 
     let mut framed = Framed::new(tcp_stream);
-    let drdynvc = DrdynvcClient::new()
-        .with_dynamic_channel(LuminaDisplayControl::new(display_control));
+    let drdynvc =
+        DrdynvcClient::new().with_dynamic_channel(LuminaDisplayControl::new(display_control));
     let connector = ClientConnector::new(config, client_addr)
         .with_static_channel(build_cliprdr(clipboard))
         .with_static_channel(build_rdpdr())

@@ -10,10 +10,10 @@ import com.luminaflex.domain.model.VncAuthMode
 import com.luminaflex.engine.platform.PlatformRust
 import com.luminaflex.engine.platform.RustVncDisplay
 import com.luminaflex.engine.platform.VncConnectOptions
+import com.luminaflex.engine.platform.resolveIncomingDirectory
 import com.luminaflex.engine.platform.toRemoteDisplay
 import com.luminaflex.engine.protocol.AudioFrame
 import com.luminaflex.engine.protocol.ClipboardPayload
-import com.luminaflex.engine.platform.resolveIncomingDirectory
 import com.luminaflex.engine.protocol.FileTransferHandle
 import com.luminaflex.engine.protocol.FileTransferProgress
 import com.luminaflex.engine.protocol.FileTransferRequest
@@ -73,9 +73,13 @@ class VncProtocolEngine(
     private var curtainDisplaySleep = false
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
+
     override fun observeFileTransferProgress(): Flow<FileTransferProgress> = fileChannel.progress
+
     override fun observeClipboard(): Flow<ClipboardPayload> = _clipboard.asSharedFlow()
+
     override fun observeMetrics(): Flow<StreamMetrics> = _metrics.asStateFlow()
+
     override fun observeDisplays(): Flow<List<RemoteDisplay>> = _displays.asStateFlow()
 
     override suspend fun connect(session: NegotiatedSession): Result<Unit> = runCatching {
@@ -86,8 +90,9 @@ class VncProtocolEngine(
     }
 
     private suspend fun openSession(session: NegotiatedSession) {
-        val endpoint = parseVncEndpoint(session.hostAddress)
-            ?: error("VNC host address missing (expected vnc://host:5900 or host:5900)")
+        val endpoint =
+            parseVncEndpoint(session.hostAddress)
+                ?: error("VNC host address missing (expected vnc://host:5900 or host:5900)")
         vncHostAddress = session.hostAddress
         sshTunnel = session.sshTunnel
         sshSidecarOnly = session.sshTunnel?.sidecarOnly == true
@@ -153,12 +158,13 @@ class VncProtocolEngine(
                 PlatformRust.vncSendPointer(pointerX, pointerY, buttonMask)
             }
             is InputEvent.MouseButton -> {
-                val bit = when (event.button) {
-                    0 -> 1
-                    1 -> 4
-                    2 -> 2
-                    else -> 1 shl event.button.coerceAtMost(7)
-                }
+                val bit =
+                    when (event.button) {
+                        0 -> 1
+                        1 -> 4
+                        2 -> 2
+                        else -> 1 shl event.button.coerceAtMost(7)
+                    }
                 buttonMask = if (event.pressed) buttonMask or bit else buttonMask and bit.inv()
                 PlatformRust.vncSendPointer(pointerX, pointerY, buttonMask)
             }
@@ -168,10 +174,11 @@ class VncProtocolEngine(
                 PlatformRust.vncSendPointer(pointerX, pointerY, buttonMask)
             }
             is InputEvent.Key -> PlatformRust.vncSendKey(event.keyCode, event.pressed)
-            is InputEvent.Text -> event.text.forEach { ch ->
-                PlatformRust.vncSendKey(ch.code, true)
-                PlatformRust.vncSendKey(ch.code, false)
-            }
+            is InputEvent.Text ->
+                event.text.forEach { ch ->
+                    PlatformRust.vncSendKey(ch.code, true)
+                    PlatformRust.vncSendKey(ch.code, false)
+                }
             is InputEvent.PasteText -> pasteViaClipboard(event.text)
             is InputEvent.Touch -> {
                 when (event.action) {
@@ -197,8 +204,9 @@ class VncProtocolEngine(
             is InputEvent.Stylus -> {
                 pointerX = event.x.toInt()
                 pointerY = event.y.toInt()
-                val pressed = event.action != com.luminaflex.engine.protocol.TouchAction.UP &&
-                    event.action != com.luminaflex.engine.protocol.TouchAction.CANCEL
+                val pressed =
+                    event.action != com.luminaflex.engine.protocol.TouchAction.UP &&
+                        event.action != com.luminaflex.engine.protocol.TouchAction.CANCEL
                 buttonMask = if (pressed) 1 else 0
                 PlatformRust.vncSendPointer(pointerX, pointerY, buttonMask)
             }
@@ -212,30 +220,34 @@ class VncProtocolEngine(
         }
         val imageBytes = data.imageBytes
         if (imageBytes != null && imageBytes.isNotEmpty()) {
-            val sentNatively = runCatching {
-                PlatformRust.vncSendClipboardImage(imageBytes, data.imageMimeType)
-            }.isSuccess
+            val sentNatively =
+                runCatching {
+                    PlatformRust.vncSendClipboardImage(imageBytes, data.imageMimeType)
+                }.isSuccess
             if (!sentNatively) {
                 openSftpIfConfigured()
             }
             if (!sentNatively && PlatformRust.vncSftpIsOpen()) {
-                val ext = when {
-                    data.imageMimeType?.contains("png", ignoreCase = true) == true -> "png"
-                    data.imageMimeType?.contains("jpeg", ignoreCase = true) == true ||
-                        data.imageMimeType?.contains("jpg", ignoreCase = true) == true -> "jpg"
-                    else -> "png"
-                }
-                val remotePath = if (useMacClipboardScripts) {
-                    "/tmp/lumina-clipboard-${Clock.System.now().toEpochMilliseconds()}.$ext"
-                } else {
-                    "C:/Windows/Temp/lumina-clipboard-${Clock.System.now().toEpochMilliseconds()}.$ext"
-                }
+                val ext =
+                    when {
+                        data.imageMimeType?.contains("png", ignoreCase = true) == true -> "png"
+                        data.imageMimeType?.contains("jpeg", ignoreCase = true) == true ||
+                            data.imageMimeType?.contains("jpg", ignoreCase = true) == true -> "jpg"
+                        else -> "png"
+                    }
+                val remotePath =
+                    if (useMacClipboardScripts) {
+                        "/tmp/lumina-clipboard-${Clock.System.now().toEpochMilliseconds()}.$ext"
+                    } else {
+                        "C:/Windows/Temp/lumina-clipboard-${Clock.System.now().toEpochMilliseconds()}.$ext"
+                    }
                 PlatformRust.vncSftpUploadBytes(imageBytes, remotePath)
-                val script = if (useMacClipboardScripts) {
-                    VncSshClipboardImage.sendScript(remotePath, ext)
-                } else {
-                    VncWindowsClipboardImage.sendScript(remotePath)
-                }
+                val script =
+                    if (useMacClipboardScripts) {
+                        VncSshClipboardImage.sendScript(remotePath, ext)
+                    } else {
+                        VncWindowsClipboardImage.sendScript(remotePath)
+                    }
                 PlatformRust.vncSshExec(script)
             } else if (!sentNatively) {
                 error(
@@ -254,9 +266,10 @@ class VncProtocolEngine(
         if (!PlatformRust.vncSftpIsOpen()) {
             openSftp(tunnel)
         }
-        val result = PlatformRust.vncSshExec(
-            VncSshCurtain.script(enabled = enabled, displaySleep = curtainDisplaySleep),
-        )
+        val result =
+            PlatformRust.vncSshExec(
+                VncSshCurtain.script(enabled = enabled, displaySleep = curtainDisplaySleep),
+            )
         check(result.exitCode == 0) {
             result.output.ifBlank {
                 if (enabled) {
@@ -268,69 +281,65 @@ class VncProtocolEngine(
         }
     }
 
-    override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> =
-        runCatching {
-            ensureSftpOpen()
-            val listing = PlatformRust.vncSftpList(path)
-            RemoteDirectoryListing(
-                currentPath = listing.currentPath,
-                parentPath = listing.parentPath,
-                entries = listing.entries.map { entry ->
-                    RemoteFileEntry(
-                        name = entry.name,
-                        path = entry.path,
-                        isDirectory = entry.isDirectory,
-                        sizeBytes = entry.sizeBytes,
-                    )
-                },
-            )
-        }
+    override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = runCatching {
+        ensureSftpOpen()
+        val listing = PlatformRust.vncSftpList(path)
+        RemoteDirectoryListing(
+            currentPath = listing.currentPath,
+            parentPath = listing.parentPath,
+            entries =
+            listing.entries.map { entry ->
+                RemoteFileEntry(
+                    name = entry.name,
+                    path = entry.path,
+                    isDirectory = entry.isDirectory,
+                    sizeBytes = entry.sizeBytes,
+                )
+            },
+        )
+    }
 
-    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> =
-        runCatching {
-            if (sshTunnel != null) {
-                val fileName = request.path.substringAfterLast('/').substringAfterLast('\\')
-                val remotePath = fileName
-                val bytes = PlatformRust.vncSftpUpload(request.path, remotePath)
-                return@runCatching FileTransferHandle(id = "sftp-upload-$remotePath", totalBytes = bytes)
-            }
-            if (!fileChannel.isOpen()) {
-                fileChannel.open(vncHostAddress)
-            }
-            check(fileChannel.isOpen()) {
-                "File transfer requires a Lumina QUIC service on the same host (port $LUMINA_DEFAULT_PORT)."
-            }
-            val id = fileChannel.startTransfer(request.path, request.direction)
-            FileTransferHandle(id = id, totalBytes = 0)
+    override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = runCatching {
+        if (sshTunnel != null) {
+            val fileName = request.path.substringAfterLast('/').substringAfterLast('\\')
+            val remotePath = fileName
+            val bytes = PlatformRust.vncSftpUpload(request.path, remotePath)
+            return@runCatching FileTransferHandle(id = "sftp-upload-$remotePath", totalBytes = bytes)
         }
-
-    override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> =
-        runCatching {
-            if (sshTunnel != null) {
-                val fileName = remotePath.substringAfterLast('/')
-                val localPath = "${resolveIncomingDirectory()}/$fileName"
-                val bytes = PlatformRust.vncSftpDownload(remotePath, localPath)
-                return@runCatching FileTransferHandle(id = "sftp-download-$remotePath", totalBytes = bytes)
-            }
-            if (!fileChannel.isOpen()) {
-                fileChannel.open(vncHostAddress)
-            }
-            val id = fileChannel.requestDownload(remotePath)
-            FileTransferHandle(id = id, totalBytes = 0)
+        if (!fileChannel.isOpen()) {
+            fileChannel.open(vncHostAddress)
         }
+        check(fileChannel.isOpen()) {
+            "File transfer requires a Lumina QUIC service on the same host (port $LUMINA_DEFAULT_PORT)."
+        }
+        val id = fileChannel.startTransfer(request.path, request.direction)
+        FileTransferHandle(id = id, totalBytes = 0)
+    }
 
-    override suspend fun uploadFileToRemote(
-        localPath: String,
-        remoteDirectory: String,
-    ): Result<FileTransferHandle> = runCatching {
+    override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = runCatching {
+        if (sshTunnel != null) {
+            val fileName = remotePath.substringAfterLast('/')
+            val localPath = "${resolveIncomingDirectory()}/$fileName"
+            val bytes = PlatformRust.vncSftpDownload(remotePath, localPath)
+            return@runCatching FileTransferHandle(id = "sftp-download-$remotePath", totalBytes = bytes)
+        }
+        if (!fileChannel.isOpen()) {
+            fileChannel.open(vncHostAddress)
+        }
+        val id = fileChannel.requestDownload(remotePath)
+        FileTransferHandle(id = id, totalBytes = 0)
+    }
+
+    override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> = runCatching {
         if (sshTunnel != null) {
             ensureSftpOpen()
             val fileName = localPath.substringAfterLast('/').substringAfterLast('\\')
-            val remotePath = if (remoteDirectory.isBlank()) {
-                fileName
-            } else {
-                "${remoteDirectory.trimEnd('/')}/$fileName"
-            }
+            val remotePath =
+                if (remoteDirectory.isBlank()) {
+                    fileName
+                } else {
+                    "${remoteDirectory.trimEnd('/')}/$fileName"
+                }
             val bytes = PlatformRust.vncSftpUpload(localPath, remotePath)
             FileTransferHandle(id = "sftp-upload-$remotePath", totalBytes = bytes)
         } else {
@@ -340,8 +349,7 @@ class VncProtocolEngine(
         }
     }
 
-    override suspend fun startAudio(): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Audio is not available over VNC"))
+    override suspend fun startAudio(): Result<Unit> = Result.failure(UnsupportedOperationException("Audio is not available over VNC"))
 
     override suspend fun stopAudio(): Result<Unit> = Result.success(Unit)
 
@@ -374,21 +382,24 @@ class VncProtocolEngine(
     private fun pollRemoteClipboardImage() {
         openSftpIfConfigured()
         if (!PlatformRust.vncSftpIsOpen()) return
-        val exportScript = if (useMacClipboardScripts) {
-            VncSshClipboardImage.exportToRemoteScript
-        } else {
-            VncWindowsClipboardImage.exportToRemoteScript
-        }
-        val remotePath = if (useMacClipboardScripts) {
-            VncSshClipboardImage.REMOTE_CLIP_PATH
-        } else {
-            VncWindowsClipboardImage.REMOTE_CLIP_PATH
-        }
-        val maxBytes = if (useMacClipboardScripts) {
-            VncSshClipboardImage.MAX_BYTES
-        } else {
-            VncWindowsClipboardImage.MAX_BYTES
-        }
+        val exportScript =
+            if (useMacClipboardScripts) {
+                VncSshClipboardImage.exportToRemoteScript
+            } else {
+                VncWindowsClipboardImage.exportToRemoteScript
+            }
+        val remotePath =
+            if (useMacClipboardScripts) {
+                VncSshClipboardImage.REMOTE_CLIP_PATH
+            } else {
+                VncWindowsClipboardImage.REMOTE_CLIP_PATH
+            }
+        val maxBytes =
+            if (useMacClipboardScripts) {
+                VncSshClipboardImage.MAX_BYTES
+            } else {
+                VncWindowsClipboardImage.MAX_BYTES
+            }
         val sizeText = PlatformRust.vncSshExec(exportScript).output.trim()
         val size = sizeText.toIntOrNull() ?: 0
         if (size <= 0 || size == lastRemoteClipImageSize) return
@@ -414,23 +425,25 @@ class VncProtocolEngine(
         if (displays.isNotEmpty()) {
             _displays.value = displays.map { it.toRemoteDisplay() }
             val primary = displays.firstOrNull { it.primary } ?: displays.first()
-            _metrics.value = _metrics.value.copy(
-                resolution = Resolution(primary.width, primary.height),
-            )
+            _metrics.value =
+                _metrics.value.copy(
+                    resolution = Resolution(primary.width, primary.height),
+                )
             return
         }
         val width = PlatformRust.vncWidth()
         val height = PlatformRust.vncHeight()
         val name = PlatformRust.vncDesktopName()
-        _displays.value = listOf(
-            RemoteDisplay(
-                index = 0,
-                width = width,
-                height = height,
-                name = name.ifBlank { "VNC Display" },
-                primary = true,
-            ),
-        )
+        _displays.value =
+            listOf(
+                RemoteDisplay(
+                    index = 0,
+                    width = width,
+                    height = height,
+                    name = name.ifBlank { "VNC Display" },
+                    primary = true,
+                ),
+            )
         _metrics.value = _metrics.value.copy(resolution = Resolution(width, height))
     }
 
@@ -440,21 +453,22 @@ class VncProtocolEngine(
         try {
             while (scope.isActive && isConnected) {
                 PlatformRust.vncRequestFrame()
-                val frame = PlatformRust.vncPoll(
-                    onClipboard = { text ->
-                        val trimmed = text.trim()
-                        if (trimmed.isNotEmpty()) {
-                            _clipboard.tryEmit(ClipboardPayload(text = trimmed))
-                        }
-                    },
-                    onClipboardImage = { png ->
-                        if (png.isNotEmpty()) {
-                            _clipboard.tryEmit(
-                                ClipboardPayload(imageBytes = png, imageMimeType = "image/png"),
-                            )
-                        }
-                    },
-                )
+                val frame =
+                    PlatformRust.vncPoll(
+                        onClipboard = { text ->
+                            val trimmed = text.trim()
+                            if (trimmed.isNotEmpty()) {
+                                _clipboard.tryEmit(ClipboardPayload(text = trimmed))
+                            }
+                        },
+                        onClipboardImage = { png ->
+                            if (png.isNotEmpty()) {
+                                _clipboard.tryEmit(
+                                    ClipboardPayload(imageBytes = png, imageMimeType = "image/png"),
+                                )
+                            }
+                        },
+                    )
                 if (frame != null) {
                     val timestampUs = Clock.System.now().toEpochMilliseconds() * 1_000
                     val composited = blendVncCursor(frame, pointerX, pointerY)
@@ -462,10 +476,11 @@ class VncProtocolEngine(
                     frames++
                     val now = Clock.System.now().toEpochMilliseconds()
                     if (now - windowStart >= 1_000) {
-                        _metrics.value = _metrics.value.copy(
-                            fps = frames.toDouble(),
-                            resolution = Resolution(frame.width, frame.height),
-                        )
+                        _metrics.value =
+                            _metrics.value.copy(
+                                fps = frames.toDouble(),
+                                resolution = Resolution(frame.width, frame.height),
+                            )
                         frames = 0
                         windowStart = now
                     }
@@ -556,11 +571,11 @@ private fun blendVncCursor(frame: VideoFrame, pointerX: Int, pointerY: Int): Vid
 }
 
 private fun SshTunnelConfig.toRust() = com.luminaflex.engine.platform.VncSshConfig(
-        host = host,
-        port = port,
-        username = username,
-        password = password,
-        privateKeyPath = privateKeyPath,
-        remoteHost = remoteHost,
-        remotePort = remotePort,
-    )
+    host = host,
+    port = port,
+    username = username,
+    password = password,
+    privateKeyPath = privateKeyPath,
+    remoteHost = remoteHost,
+    remotePort = remotePort,
+)

@@ -14,7 +14,6 @@ import kotlin.test.assertTrue
  * (which only ships `kotlin-test`).
  */
 class HostStatusCheckerTest {
-
     @Test
     fun parse_maps_online_devices_and_converts_last_seen_to_millis() {
         val json = """{"devices":[
@@ -43,9 +42,10 @@ class HostStatusCheckerTest {
 
     @Test
     fun parse_zero_last_seen_is_treated_as_unknown() {
-        val map = parseRelayDevices(
-            """{"devices":[{"id":"111111111","online":true,"lastSeen":0}]}""",
-        )
+        val map =
+            parseRelayDevices(
+                """{"devices":[{"id":"111111111","online":true,"lastSeen":0}]}""",
+            )
         assertNull(map.getValue("111111111").lastSeenEpochMs)
     }
 
@@ -56,9 +56,10 @@ class HostStatusCheckerTest {
 
     @Test
     fun resolve_reports_absent_hosts_as_offline() {
-        val deviceMap = mapOf(
-            "111111111" to HostOnlineStatus("111111111", online = true, lastSeenEpochMs = 1L),
-        )
+        val deviceMap =
+            mapOf(
+                "111111111" to HostOnlineStatus("111111111", online = true, lastSeenEpochMs = 1L),
+            )
         val result = resolveStatuses(deviceMap, listOf("111111111", "999999999"))
 
         assertTrue(result.getValue("111111111").online)
@@ -69,9 +70,10 @@ class HostStatusCheckerTest {
 
     @Test
     fun resolve_preserves_request_order() {
-        val deviceMap = mapOf(
-            "111111111" to HostOnlineStatus("111111111", online = true, lastSeenEpochMs = null),
-        )
+        val deviceMap =
+            mapOf(
+                "111111111" to HostOnlineStatus("111111111", online = true, lastSeenEpochMs = null),
+            )
         val result = resolveStatuses(deviceMap, listOf("999999999", "111111111"))
         assertEquals(listOf("999999999", "111111111"), result.keys.toList())
     }

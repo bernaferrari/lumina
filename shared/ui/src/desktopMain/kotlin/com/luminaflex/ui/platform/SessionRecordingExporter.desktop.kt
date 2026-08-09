@@ -53,10 +53,14 @@ object SessionRecordingExporter {
             addAll(listOf("-y", "-framerate", fps.toString()))
             addAll(
                 listOf(
-                    "-f", "rawvideo",
-                    "-pix_fmt", "rgba",
-                    "-s", "${width}x$height",
-                    "-i", "${framesDir.absolutePath}/%06d.rgba",
+                    "-f",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "rgba",
+                    "-s",
+                    "${width}x$height",
+                    "-i",
+                    "${framesDir.absolutePath}/%06d.rgba",
                 ),
             )
             if (wavFile.exists()) {

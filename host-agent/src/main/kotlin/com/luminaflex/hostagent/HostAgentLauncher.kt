@@ -1,7 +1,6 @@
 package com.luminaflex.hostagent
 
 import com.luminaflex.domain.model.HostPowerAction
-import com.luminaflex.domain.model.StreamQualityProfile
 import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.model.StreamingSettings
 import java.io.File
@@ -54,15 +53,17 @@ object HostAgentLauncher {
     fun binaryPath(): File {
         val os = System.getProperty("os.name").lowercase()
         val arch = System.getProperty("os.arch").lowercase()
-        val suffix = when {
-            os.contains("win") -> ".exe"
-            else -> ""
-        }
-        val platform = when {
-            os.contains("mac") -> "macos-$arch"
-            os.contains("win") -> "windows-$arch"
-            else -> "linux-$arch"
-        }
+        val suffix =
+            when {
+                os.contains("win") -> ".exe"
+                else -> ""
+            }
+        val platform =
+            when {
+                os.contains("mac") -> "macos-$arch"
+                os.contains("win") -> "windows-$arch"
+                else -> "linux-$arch"
+            }
         val name = "lumina-host-agent-$platform$suffix"
         val plain = "lumina-host-agent$suffix"
         val candidates = mutableListOf<File>()
@@ -145,10 +146,9 @@ object HostAgentLauncher {
         }
     }
 
-    fun start(config: Config): ProcessBuilder =
-        ProcessBuilder(buildCommand(config))
-            .redirectErrorStream(true)
-            .directory(File("."))
+    fun start(config: Config): ProcessBuilder = ProcessBuilder(buildCommand(config))
+        .redirectErrorStream(true)
+        .directory(File("."))
 }
 
 private fun defaultHostCodec(): String {

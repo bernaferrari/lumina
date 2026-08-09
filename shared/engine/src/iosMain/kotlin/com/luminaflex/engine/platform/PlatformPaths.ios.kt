@@ -1,17 +1,9 @@
 package com.luminaflex.engine.platform
 
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.addressOf
-import kotlinx.cinterop.usePinned
 import platform.Foundation.NSBundle
-import platform.Foundation.NSData
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSHomeDirectory
-import platform.Foundation.NSString
-import platform.Foundation.NSUTF8StringEncoding
-import platform.Foundation.create
-import platform.Foundation.dataWithContentsOfFile
-import platform.Foundation.writeToFile
 
 @OptIn(ExperimentalForeignApi::class)
 actual fun resolveHostCertPath(configPath: String): String {
@@ -21,10 +13,11 @@ actual fun resolveHostCertPath(configPath: String): String {
         return targetPath
     }
 
-    val bundlePath = NSBundle.mainBundle.pathForResource(
-        fileName.substringBeforeLast('.'),
-        fileName.substringAfterLast('.', ""),
-    )
+    val bundlePath =
+        NSBundle.mainBundle.pathForResource(
+            fileName.substringBeforeLast('.'),
+            fileName.substringAfterLast('.', ""),
+        )
     if (bundlePath != null) {
         NSFileManager.defaultManager.copyItemAtPath(bundlePath, targetPath, null)
         return targetPath

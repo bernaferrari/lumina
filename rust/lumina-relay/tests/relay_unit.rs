@@ -28,10 +28,21 @@ async fn register_and_connect_device() {
         .expect("request");
     let register_response = app.clone().oneshot(register).await.expect("oneshot");
     assert_eq!(register_response.status(), StatusCode::OK);
-    let register_body = register_response.into_body().collect().await.expect("body").to_bytes();
+    let register_body = register_response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
     let register_json: Value = serde_json::from_slice(&register_body).expect("json");
-    let device_id = register_json["deviceId"].as_str().expect("deviceId").to_string();
-    let password = register_json["password"].as_str().expect("password").to_string();
+    let device_id = register_json["deviceId"]
+        .as_str()
+        .expect("deviceId")
+        .to_string();
+    let password = register_json["password"]
+        .as_str()
+        .expect("password")
+        .to_string();
     let token = register_json["token"].as_str().expect("token").to_string();
     assert!(!device_id.is_empty());
     assert!(!password.is_empty());
@@ -58,7 +69,12 @@ async fn register_and_connect_device() {
         .expect("request");
     let connect_response = app.clone().oneshot(connect).await.expect("oneshot");
     assert_eq!(connect_response.status(), StatusCode::OK);
-    let connect_body = connect_response.into_body().collect().await.expect("body").to_bytes();
+    let connect_body = connect_response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
     let connect_json: Value = serde_json::from_slice(&connect_body).expect("json");
     assert!(connect_json["sessionId"].as_str().is_some());
     assert!(connect_json["token"].as_str().is_some());
@@ -70,15 +86,19 @@ async fn register_and_connect_device() {
 
     let pending = Request::builder()
         .method("GET")
-        .uri(format!(
-            "/v1/devices/pending?deviceId={device_id}&token={token}"
-        ))
+        .uri(format!("/v1/devices/pending?deviceId={device_id}"))
+        .header("authorization", format!("Bearer {token}"))
         .header("host", "relay.test:8080")
         .body(Body::empty())
         .expect("request");
     let pending_response = app.clone().oneshot(pending).await.expect("oneshot");
     assert_eq!(pending_response.status(), StatusCode::OK);
-    let pending_body = pending_response.into_body().collect().await.expect("body").to_bytes();
+    let pending_body = pending_response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
     let pending_json: Value = serde_json::from_slice(&pending_body).expect("json");
     assert_eq!(
         pending_json["relayEndpoint"].as_str(),
@@ -103,10 +123,21 @@ async fn connect_with_rotate_password_returns_new_and_invalidates_old() {
         .expect("request");
     let register_response = app.clone().oneshot(register).await.expect("oneshot");
     assert_eq!(register_response.status(), StatusCode::OK);
-    let register_body = register_response.into_body().collect().await.expect("body").to_bytes();
+    let register_body = register_response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
     let register_json: Value = serde_json::from_slice(&register_body).expect("json");
-    let device_id = register_json["deviceId"].as_str().expect("deviceId").to_string();
-    let old_password = register_json["password"].as_str().expect("password").to_string();
+    let device_id = register_json["deviceId"]
+        .as_str()
+        .expect("deviceId")
+        .to_string();
+    let old_password = register_json["password"]
+        .as_str()
+        .expect("password")
+        .to_string();
     let token = register_json["token"].as_str().expect("token").to_string();
 
     let heartbeat = Request::builder()
@@ -118,7 +149,11 @@ async fn connect_with_rotate_password_returns_new_and_invalidates_old() {
         )))
         .expect("request");
     assert_eq!(
-        app.clone().oneshot(heartbeat).await.expect("oneshot").status(),
+        app.clone()
+            .oneshot(heartbeat)
+            .await
+            .expect("oneshot")
+            .status(),
         StatusCode::OK
     );
 
@@ -134,7 +169,12 @@ async fn connect_with_rotate_password_returns_new_and_invalidates_old() {
         .expect("request");
     let connect_response = app.clone().oneshot(connect).await.expect("oneshot");
     assert_eq!(connect_response.status(), StatusCode::OK);
-    let connect_body = connect_response.into_body().collect().await.expect("body").to_bytes();
+    let connect_body = connect_response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
     let connect_json: Value = serde_json::from_slice(&connect_body).expect("json");
     let new_password = connect_json["newPassword"]
         .as_str()
@@ -174,7 +214,12 @@ async fn connect_with_rotate_password_returns_new_and_invalidates_old() {
         .expect("request");
     let refreshed_response = app.clone().oneshot(refreshed).await.expect("oneshot");
     assert_eq!(refreshed_response.status(), StatusCode::OK);
-    let refreshed_body = refreshed_response.into_body().collect().await.expect("body").to_bytes();
+    let refreshed_body = refreshed_response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
     let refreshed_json: Value = serde_json::from_slice(&refreshed_body).expect("json");
     assert!(refreshed_json.get("newPassword").is_none());
 }
@@ -192,10 +237,21 @@ async fn connect_device_with_transport_moq_pending_returns_agreed() {
         .expect("request");
     let register_response = app.clone().oneshot(register).await.expect("oneshot");
     assert_eq!(register_response.status(), StatusCode::OK);
-    let register_body = register_response.into_body().collect().await.expect("body").to_bytes();
+    let register_body = register_response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
     let register_json: Value = serde_json::from_slice(&register_body).expect("json");
-    let device_id = register_json["deviceId"].as_str().expect("deviceId").to_string();
-    let password = register_json["password"].as_str().expect("password").to_string();
+    let device_id = register_json["deviceId"]
+        .as_str()
+        .expect("deviceId")
+        .to_string();
+    let password = register_json["password"]
+        .as_str()
+        .expect("password")
+        .to_string();
     let token = register_json["token"].as_str().expect("token").to_string();
 
     let heartbeat = Request::builder()
@@ -220,21 +276,30 @@ async fn connect_device_with_transport_moq_pending_returns_agreed() {
         .expect("request");
     let connect_response = app.clone().oneshot(connect).await.expect("oneshot");
     assert_eq!(connect_response.status(), StatusCode::OK);
-    let connect_body = connect_response.into_body().collect().await.expect("body").to_bytes();
+    let connect_body = connect_response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
     let connect_json: Value = serde_json::from_slice(&connect_body).expect("json");
     assert_eq!(connect_json["agreedTransport"].as_str(), Some("MOQ"));
 
     let pending = Request::builder()
         .method("GET")
-        .uri(format!(
-            "/v1/devices/pending?deviceId={device_id}&token={token}"
-        ))
+        .uri(format!("/v1/devices/pending?deviceId={device_id}"))
+        .header("authorization", format!("Bearer {token}"))
         .header("host", "relay.test:8080")
         .body(Body::empty())
         .expect("request");
     let pending_response = app.oneshot(pending).await.expect("oneshot");
     assert_eq!(pending_response.status(), StatusCode::OK);
-    let pending_body = pending_response.into_body().collect().await.expect("body").to_bytes();
+    let pending_body = pending_response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
     let pending_json: Value = serde_json::from_slice(&pending_body).expect("json");
     assert_eq!(pending_json["agreedTransport"].as_str(), Some("MOQ"));
 }
@@ -253,10 +318,21 @@ async fn pending_all_returns_every_session_for_multi_viewer() {
         .expect("request");
     let register_response = app.clone().oneshot(register).await.expect("oneshot");
     assert_eq!(register_response.status(), StatusCode::OK);
-    let register_body = register_response.into_body().collect().await.expect("body").to_bytes();
+    let register_body = register_response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
     let register_json: Value = serde_json::from_slice(&register_body).expect("json");
-    let device_id = register_json["deviceId"].as_str().expect("deviceId").to_string();
-    let password = register_json["password"].as_str().expect("password").to_string();
+    let device_id = register_json["deviceId"]
+        .as_str()
+        .expect("deviceId")
+        .to_string();
+    let password = register_json["password"]
+        .as_str()
+        .expect("password")
+        .to_string();
     let token = register_json["token"].as_str().expect("token").to_string();
 
     let heartbeat = Request::builder()
@@ -268,7 +344,11 @@ async fn pending_all_returns_every_session_for_multi_viewer() {
         )))
         .expect("request");
     assert_eq!(
-        app.clone().oneshot(heartbeat).await.expect("oneshot").status(),
+        app.clone()
+            .oneshot(heartbeat)
+            .await
+            .expect("oneshot")
+            .status(),
         StatusCode::OK
     );
 
@@ -290,15 +370,19 @@ async fn pending_all_returns_every_session_for_multi_viewer() {
     // all=true fans out the full pending set as {"sessions": [...]}.
     let pending = Request::builder()
         .method("GET")
-        .uri(format!(
-            "/v1/devices/pending?deviceId={device_id}&token={token}&all=true"
-        ))
+        .uri(format!("/v1/devices/pending?deviceId={device_id}&all=true"))
+        .header("authorization", format!("Bearer {token}"))
         .header("host", "relay.test:8080")
         .body(Body::empty())
         .expect("request");
     let pending_response = app.clone().oneshot(pending).await.expect("oneshot");
     assert_eq!(pending_response.status(), StatusCode::OK);
-    let pending_body = pending_response.into_body().collect().await.expect("body").to_bytes();
+    let pending_body = pending_response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
     let pending_json: Value = serde_json::from_slice(&pending_body).expect("json");
     let sessions = pending_json["sessions"].as_array().expect("sessions array");
     assert_eq!(sessions.len(), 2, "both concurrent sessions are returned");
@@ -306,7 +390,10 @@ async fn pending_all_returns_every_session_for_multi_viewer() {
     for entry in sessions {
         assert!(entry["sessionId"].as_str().is_some());
         assert!(entry["sessionToken"].as_str().is_some());
-        assert_eq!(entry["relayEndpoint"].as_str(), Some("http://relay.test:8080"));
+        assert_eq!(
+            entry["relayEndpoint"].as_str(),
+            Some("http://relay.test:8080")
+        );
         assert!(entry["iceServers"].as_array().is_some());
         ids.insert(entry["sessionId"].as_str().unwrap().to_string());
     }
@@ -316,16 +403,25 @@ async fn pending_all_returns_every_session_for_multi_viewer() {
     // returned (a bare object, not wrapped in "sessions").
     let single = Request::builder()
         .method("GET")
-        .uri(format!("/v1/devices/pending?deviceId={device_id}&token={token}"))
+        .uri(format!("/v1/devices/pending?deviceId={device_id}"))
+        .header("authorization", format!("Bearer {token}"))
         .header("host", "relay.test:8080")
         .body(Body::empty())
         .expect("request");
     let single_response = app.oneshot(single).await.expect("oneshot");
     assert_eq!(single_response.status(), StatusCode::OK);
-    let single_body = single_response.into_body().collect().await.expect("body").to_bytes();
+    let single_body = single_response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
     let single_json: Value = serde_json::from_slice(&single_body).expect("json");
     assert!(single_json["sessionId"].as_str().is_some());
-    assert!(single_json.get("sessions").is_none(), "no wrapping without all=true");
+    assert!(
+        single_json.get("sessions").is_none(),
+        "no wrapping without all=true"
+    );
 }
 
 #[test]
@@ -342,7 +438,11 @@ fn split_ice_urls_parses_comma_separated_entries() {
 #[tokio::test]
 async fn webrtc_signal_requires_session_token() {
     let state = test_state();
-    state.ephemeral.write().session_tokens.insert("sess_1".into(), "tok_1".into());
+    state
+        .ephemeral
+        .write()
+        .session_tokens
+        .insert("sess_1".into(), "tok_1".into());
     let app = build_router(state, false);
 
     let unauthorized = Request::builder()
@@ -372,8 +472,14 @@ async fn webrtc_signal_requires_session_token() {
 fn password_hash_roundtrip() {
     let plain = "test-password-123";
     let stored = hash_password(plain);
-    assert!(stored.starts_with("scrypt$"), "hash must use scrypt prefix: {stored}");
-    assert!(!stored.contains(plain), "hash must not embed plaintext password");
+    assert!(
+        stored.starts_with("scrypt$"),
+        "hash must use scrypt prefix: {stored}"
+    );
+    assert!(
+        !stored.contains(plain),
+        "hash must not embed plaintext password"
+    );
     assert!(verify_password(plain, &stored));
     assert!(!verify_password("wrong", &stored));
 }
@@ -435,7 +541,11 @@ async fn unauthenticated_get_session_does_not_leak_token() {
         )))
         .expect("request");
     assert_eq!(
-        app.clone().oneshot(heartbeat).await.expect("oneshot").status(),
+        app.clone()
+            .oneshot(heartbeat)
+            .await
+            .expect("oneshot")
+            .status(),
         StatusCode::OK
     );
 
@@ -466,7 +576,12 @@ async fn unauthenticated_get_session_does_not_leak_token() {
         .expect("request");
     let leak_resp = app.clone().oneshot(leak).await.expect("oneshot");
     assert_eq!(leak_resp.status(), StatusCode::UNAUTHORIZED);
-    let leak_body = leak_resp.into_body().collect().await.expect("body").to_bytes();
+    let leak_body = leak_resp
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
     let leak_text = String::from_utf8_lossy(&leak_body);
     assert!(
         !leak_text.contains(&session_token),
@@ -476,14 +591,23 @@ async fn unauthenticated_get_session_does_not_leak_token() {
     // Authenticated metadata fetch still works and still omits the token.
     let ok = Request::builder()
         .method("GET")
-        .uri(format!("/v1/sessions/{session_id}?token={session_token}"))
+        .uri(format!("/v1/sessions/{session_id}"))
+        .header("authorization", format!("Bearer {session_token}"))
         .body(Body::empty())
         .expect("request");
     let ok_resp = app.oneshot(ok).await.expect("oneshot");
     assert_eq!(ok_resp.status(), StatusCode::OK);
-    let ok_body = ok_resp.into_body().collect().await.expect("body").to_bytes();
+    let ok_body = ok_resp
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
     let ok_json: Value = serde_json::from_slice(&ok_body).expect("json");
-    assert!(ok_json.get("token").is_none(), "metadata must omit token: {ok_json}");
+    assert!(
+        ok_json.get("token").is_none(),
+        "metadata must omit token: {ok_json}"
+    );
     assert_eq!(ok_json["active"], true);
 }
 
@@ -552,7 +676,12 @@ async fn register_device_existing_id_requires_token() {
     let app = build_router(state.clone(), false);
 
     // Initial registration of a brand-new device.
-    let json = register_json(app.clone(), r#"{"name":"alice","platform":"macos"}"#, "/v1/devices/register").await;
+    let json = register_json(
+        app.clone(),
+        r#"{"name":"alice","platform":"macos"}"#,
+        "/v1/devices/register",
+    )
+    .await;
     let device_id = json["deviceId"].as_str().expect("deviceId").to_string();
     let token = json["token"].as_str().expect("token").to_string();
 
@@ -628,14 +757,20 @@ async fn list_devices_requires_auth_and_scopes_results() {
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 
     // Register a device, then authenticate as it: only the caller's own device is returned.
-    let json = register_json(app.clone(), r#"{"name":"owner","platform":"macos"}"#, "/v1/devices/register").await;
+    let json = register_json(
+        app.clone(),
+        r#"{"name":"owner","platform":"macos"}"#,
+        "/v1/devices/register",
+    )
+    .await;
     let device_id = json["deviceId"].as_str().expect("deviceId").to_string();
     let token = json["token"].as_str().expect("token").to_string();
 
     // A bogus token must still be 401.
     let req = Request::builder()
         .method("GET")
-        .uri(format!("/v1/devices?deviceId={device_id}&token=wrong"))
+        .uri(format!("/v1/devices?deviceId={device_id}"))
+        .header("authorization", "Bearer wrong")
         .body(Body::empty())
         .expect("request");
     let resp = app.clone().oneshot(req).await.expect("oneshot");
@@ -644,7 +779,8 @@ async fn list_devices_requires_auth_and_scopes_results() {
     // The correct device token authorizes and scopes to the caller's device.
     let req = Request::builder()
         .method("GET")
-        .uri(format!("/v1/devices?deviceId={device_id}&token={token}"))
+        .uri(format!("/v1/devices?deviceId={device_id}"))
+        .header("authorization", format!("Bearer {token}"))
         .body(Body::empty())
         .expect("request");
     let resp = app.oneshot(req).await.expect("oneshot");
@@ -678,13 +814,31 @@ fn trusted_proxy_cidr_matching() {
     use std::net::{IpAddr, Ipv4Addr};
 
     let entries = parse_trusted_proxies("10.0.0.0/24, 192.168.1.1, 2001:db8::/32");
-    assert!(ip_trusted_by(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 255)), &entries));
-    assert!(ip_trusted_by(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)), &entries));
-    assert!(ip_trusted_by("2001:db8::1".parse::<IpAddr>().unwrap(), &entries));
+    assert!(ip_trusted_by(
+        IpAddr::V4(Ipv4Addr::new(10, 0, 0, 255)),
+        &entries
+    ));
+    assert!(ip_trusted_by(
+        IpAddr::V4(Ipv4Addr::new(192, 168, 1, 1)),
+        &entries
+    ));
+    assert!(ip_trusted_by(
+        "2001:db8::1".parse::<IpAddr>().unwrap(),
+        &entries
+    ));
     // Outside the CIDR / not exact -> not trusted.
-    assert!(!ip_trusted_by(IpAddr::V4(Ipv4Addr::new(10, 0, 1, 1)), &entries));
-    assert!(!ip_trusted_by(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 2)), &entries));
-    assert!(!ip_trusted_by("8.8.8.8".parse::<IpAddr>().unwrap(), &entries));
+    assert!(!ip_trusted_by(
+        IpAddr::V4(Ipv4Addr::new(10, 0, 1, 1)),
+        &entries
+    ));
+    assert!(!ip_trusted_by(
+        IpAddr::V4(Ipv4Addr::new(192, 168, 1, 2)),
+        &entries
+    ));
+    assert!(!ip_trusted_by(
+        "8.8.8.8".parse::<IpAddr>().unwrap(),
+        &entries
+    ));
     // Garbage entries are skipped, valid ones kept.
     let clean = parse_trusted_proxies("not-an-ip, , 1.2.3.4");
     assert_eq!(clean.len(), 1);
@@ -692,32 +846,68 @@ fn trusted_proxy_cidr_matching() {
 
 #[tokio::test]
 async fn eviction_drops_expired_state() {
-    use lumina_relay::state::{ONLINE_TIMEOUT_SEC, SUPPORT_CODE_TTL_SEC, WebRtcRoom};
+    use lumina_relay::state::{WebRtcRoom, ONLINE_TIMEOUT_SEC, SUPPORT_CODE_TTL_SEC};
     use lumina_relay::util::{evict_state, now_epoch};
 
     let state = test_state();
 
     // Expired support code is dropped, fresh one is kept.
-    state.store.insert_support_code("OLD", "dev", "hash", now_epoch() - 1.0);
+    state
+        .store
+        .insert_support_code("OLD", "dev", "hash", now_epoch() - 1.0);
     state
         .store
         .insert_support_code("OK", "dev", "hash", now_epoch() + SUPPORT_CODE_TTL_SEC);
 
     // Stale session (no activity within the online window) is pruned everywhere;
     // a freshly active session survives.
-    state.ephemeral.write().sessions.insert("stale".into(), "deviceA".into());
-    state.ephemeral.write().session_tokens.insert("stale".into(), "tok".into());
-    state.ephemeral.write().session_activity.insert("stale".into(), now_epoch() - (ONLINE_TIMEOUT_SEC + 10.0));
+    state
+        .ephemeral
+        .write()
+        .sessions
+        .insert("stale".into(), "deviceA".into());
+    state
+        .ephemeral
+        .write()
+        .session_tokens
+        .insert("stale".into(), "tok".into());
+    state
+        .ephemeral
+        .write()
+        .session_activity
+        .insert("stale".into(), now_epoch() - (ONLINE_TIMEOUT_SEC + 10.0));
 
-    state.ephemeral.write().sessions.insert("fresh".into(), "deviceB".into());
-    state.ephemeral.write().session_tokens.insert("fresh".into(), "tok".into());
-    state.ephemeral.write().session_activity.insert("fresh".into(), now_epoch());
+    state
+        .ephemeral
+        .write()
+        .sessions
+        .insert("fresh".into(), "deviceB".into());
+    state
+        .ephemeral
+        .write()
+        .session_tokens
+        .insert("fresh".into(), "tok".into());
+    state
+        .ephemeral
+        .write()
+        .session_activity
+        .insert("fresh".into(), now_epoch());
 
     // Idle WebRTC room (never written to) is collected.
-    state.ephemeral.write().webrtc_signals.insert("room".into(), WebRtcRoom { last_activity: 0.0, ..Default::default() });
+    state.ephemeral.write().webrtc_signals.insert(
+        "room".into(),
+        WebRtcRoom {
+            last_activity: 0.0,
+            ..Default::default()
+        },
+    );
 
     // Empty rate-limit bucket is pruned.
-    state.ephemeral.write().rate_hits.insert("ip".into(), Vec::new());
+    state
+        .ephemeral
+        .write()
+        .rate_hits
+        .insert("ip".into(), Vec::new());
 
     evict_state(&state);
 
@@ -779,13 +969,18 @@ async fn session_history_requires_auth_and_logs_connects() {
         )))
         .expect("request");
     assert_eq!(
-        app.clone().oneshot(connect).await.expect("oneshot").status(),
+        app.clone()
+            .oneshot(connect)
+            .await
+            .expect("oneshot")
+            .status(),
         StatusCode::OK
     );
 
     let req = Request::builder()
         .method("GET")
-        .uri(format!("/v1/sessions/history?deviceId={device_id}&token={token}"))
+        .uri(format!("/v1/sessions/history?deviceId={device_id}"))
+        .header("authorization", format!("Bearer {token}"))
         .body(Body::empty())
         .expect("request");
     let resp = app.clone().oneshot(req).await.expect("oneshot");
@@ -799,7 +994,9 @@ async fn session_history_requires_auth_and_logs_connects() {
     assert!(!ip_hash.is_empty());
     assert!(!ip_hash.contains('.'), "raw IP must not leak into history");
     assert_eq!(sessions[0]["active"].as_bool(), Some(true));
-    assert!(sessions[0]["durationSec"].as_f64().is_some_and(|d| d >= 0.0));
+    assert!(sessions[0]["durationSec"]
+        .as_f64()
+        .is_some_and(|d| d >= 0.0));
 }
 
 #[tokio::test]
@@ -843,7 +1040,8 @@ async fn rest_api_devices_session_create_and_status() {
     // Authed list returns the registered device.
     let req = Request::builder()
         .method("GET")
-        .uri(format!("/v1/api/devices?deviceId={device_id}&token={token}"))
+        .uri(format!("/v1/api/devices?deviceId={device_id}"))
+        .header("authorization", format!("Bearer {token}"))
         .body(Body::empty())
         .expect("request");
     let resp = app.clone().oneshot(req).await.expect("oneshot");
@@ -851,7 +1049,9 @@ async fn rest_api_devices_session_create_and_status() {
     let body = resp.into_body().collect().await.expect("body").to_bytes();
     let json: Value = serde_json::from_slice(&body).expect("json");
     let devices = json["devices"].as_array().expect("devices");
-    assert!(devices.iter().any(|d| d["id"].as_str() == Some(device_id.as_str())));
+    assert!(devices
+        .iter()
+        .any(|d| d["id"].as_str() == Some(device_id.as_str())));
 
     // Wrong bearer token -> 401.
     let req = Request::builder()
@@ -888,8 +1088,9 @@ async fn rest_api_devices_session_create_and_status() {
     let req = Request::builder()
         .method("GET")
         .uri(format!(
-            "/v1/api/sessions/{session_id}/status?deviceId={device_id}&token={token}"
+            "/v1/api/sessions/{session_id}/status?deviceId={device_id}"
         ))
+        .header("authorization", format!("Bearer {token}"))
         .body(Body::empty())
         .expect("request");
     let resp = app.clone().oneshot(req).await.expect("oneshot");
@@ -904,9 +1105,8 @@ async fn rest_api_devices_session_create_and_status() {
     // Unknown session -> 404.
     let req = Request::builder()
         .method("GET")
-        .uri(format!(
-            "/v1/api/sessions/nope/status?deviceId={device_id}&token={token}"
-        ))
+        .uri(format!("/v1/api/sessions/nope/status?deviceId={device_id}"))
+        .header("authorization", format!("Bearer {token}"))
         .body(Body::empty())
         .expect("request");
     assert_eq!(
@@ -917,7 +1117,7 @@ async fn rest_api_devices_session_create_and_status() {
 
 #[tokio::test]
 async fn eviction_finalizes_session_history() {
-    use lumina_relay::state::{ONLINE_TIMEOUT_SEC, SessionLogEntry};
+    use lumina_relay::state::{SessionLogEntry, ONLINE_TIMEOUT_SEC};
     use lumina_relay::util::{evict_state, now_epoch};
 
     let state = test_state();
@@ -933,8 +1133,16 @@ async fn eviction_finalizes_session_history() {
         tags: Vec::new(),
     });
     // Same id in the live registry but stale activity -> evicted.
-    state.ephemeral.write().sessions.insert("stale".into(), "dev".into());
-    state.ephemeral.write().session_activity.insert("stale".into(), now_epoch() - (ONLINE_TIMEOUT_SEC + 10.0));
+    state
+        .ephemeral
+        .write()
+        .sessions
+        .insert("stale".into(), "dev".into());
+    state
+        .ephemeral
+        .write()
+        .session_activity
+        .insert("stale".into(), now_epoch() - (ONLINE_TIMEOUT_SEC + 10.0));
 
     evict_state(&state);
 
@@ -948,7 +1156,14 @@ async fn eviction_finalizes_session_history() {
 #[test]
 fn base32_roundtrip_and_rejects_invalid() {
     use lumina_relay::auth::{base32_decode, base32_encode};
-    let cases: &[&[u8]] = &[b"", b"x", b"ab", b"abc", b"12345678901234567890", &[0xff; 20]];
+    let cases: &[&[u8]] = &[
+        b"",
+        b"x",
+        b"ab",
+        b"abc",
+        b"12345678901234567890",
+        &[0xff; 20],
+    ];
     for bytes in cases {
         let encoded = base32_encode(bytes);
         let decoded = base32_decode(&encoded).expect("round-trip decode");
@@ -980,9 +1195,15 @@ fn totp_matches_rfc6238_vectors_and_verifies() {
     for (time, expected) in cases {
         let code = totp_code(&secret, time).expect("code computed");
         assert_eq!(code, expected, "RFC 6238 vector at t={time}");
-        assert!(verify_totp(&secret, expected, time), "verify own code at t={time}");
+        assert!(
+            verify_totp(&secret, expected, time),
+            "verify own code at t={time}"
+        );
         // None of the published vectors equals "000000", so it is always wrong.
-        assert!(!verify_totp(&secret, "000000", time), "wrong code rejected at t={time}");
+        assert!(
+            !verify_totp(&secret, "000000", time),
+            "wrong code rejected at t={time}"
+        );
     }
 }
 
@@ -993,7 +1214,11 @@ fn totp_generation_and_verification_roundtrip() {
 
     let secret = generate_totp_secret();
     // 20 random bytes -> 32 unpadded base32 chars over A–Z, 2–7.
-    assert_eq!(secret.len(), 32, "20-byte secret encodes to 32 base32 chars");
+    assert_eq!(
+        secret.len(),
+        32,
+        "20-byte secret encodes to 32 base32 chars"
+    );
     assert!(secret
         .bytes()
         .all(|b| b.is_ascii_uppercase() || (b'2'..=b'7').contains(&b)));
@@ -1013,7 +1238,9 @@ fn totp_generation_and_verification_roundtrip() {
     let url = totp_provisioning_url(&secret, "LuminaFlex", "my-host");
     assert!(url.starts_with("otpauth://totp/LuminaFlex%3Amy-host?"));
     assert!(url.contains(&format!("secret={secret}")));
-    assert!(url.contains("digits=6") && url.contains("period=30") && url.contains("algorithm=SHA1"));
+    assert!(
+        url.contains("digits=6") && url.contains("period=30") && url.contains("algorithm=SHA1")
+    );
 }
 
 #[tokio::test]
@@ -1067,13 +1294,21 @@ async fn connect_device_requires_valid_totp_when_2fa_enabled() {
 
     // The secret is persisted on the device record (presence => enforced).
     assert_eq!(
-        state.store.get_device(&device_id).unwrap().totp_secret.as_deref(),
+        state
+            .store
+            .get_device(&device_id)
+            .unwrap()
+            .totp_secret
+            .as_deref(),
         Some(secret.as_str())
     );
 
     // Derive a guaranteed-correct and a guaranteed-wrong code now.
     let real_code = totp_code(&secret, now_epoch() as u64).expect("totp");
-    let wrong_code = format!("{:0>6}", (real_code.parse::<u32>().unwrap_or(0) + 7) % 1_000_000);
+    let wrong_code = format!(
+        "{:0>6}",
+        (real_code.parse::<u32>().unwrap_or(0) + 7) % 1_000_000
+    );
     assert_ne!(wrong_code, real_code);
 
     let connect = "/v1/devices/connect";
@@ -1147,7 +1382,10 @@ async fn connect_device_requires_valid_totp_when_2fa_enabled() {
             r#"{{"deviceId":"{device_id}","password":"{password}"}}"#
         )))
         .expect("request");
-    assert_eq!(app.oneshot(req).await.expect("oneshot").status(), StatusCode::OK);
+    assert_eq!(
+        app.oneshot(req).await.expect("oneshot").status(),
+        StatusCode::OK
+    );
 }
 
 #[tokio::test]
@@ -1258,7 +1496,8 @@ async fn session_notes_endpoint_persists_notes_and_tags() {
     // History reflects notes + tags on the row.
     let hist = Request::builder()
         .method("GET")
-        .uri(format!("/v1/sessions/history?deviceId={device_id}&token={token}"))
+        .uri(format!("/v1/sessions/history?deviceId={device_id}"))
+        .header("authorization", format!("Bearer {token}"))
         .body(Body::empty())
         .unwrap();
     let resp = app.clone().oneshot(hist).await.unwrap();
@@ -1328,7 +1567,10 @@ async fn connection_queue_queues_and_promotes() {
             r#"{{"deviceId":"{device_id}","password":"{password}"}}"#
         )))
         .unwrap();
-    assert_eq!(app.clone().oneshot(connect).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        app.clone().oneshot(connect).await.unwrap().status(),
+        StatusCode::OK
+    );
 
     // Second viewer asks to queue -> queued at position 1.
     let connect = Request::builder()
@@ -1352,7 +1594,8 @@ async fn connection_queue_queues_and_promotes() {
     // Host view of the queue.
     let q = Request::builder()
         .method("GET")
-        .uri(format!("/v1/devices/{device_id}/queue?token={token}"))
+        .uri(format!("/v1/devices/{device_id}/queue"))
+        .header("authorization", format!("Bearer {token}"))
         .body(Body::empty())
         .unwrap();
     let resp = app.clone().oneshot(q).await.unwrap();
@@ -1360,15 +1603,19 @@ async fn connection_queue_queues_and_promotes() {
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     let json: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["count"].as_i64(), Some(1));
-    assert_eq!(json["queue"][0]["viewerId"].as_str(), Some(viewer_id.as_str()));
+    assert_eq!(
+        json["queue"][0]["viewerId"].as_str(),
+        Some(viewer_id.as_str())
+    );
     assert_eq!(json["queue"][0]["position"].as_i64(), Some(1));
 
     // Viewer view: still queued.
     let q = Request::builder()
         .method("GET")
         .uri(format!(
-            "/v1/devices/{device_id}/queue?token={viewer_token}&viewerId={viewer_id}"
+            "/v1/devices/{device_id}/queue?viewerId={viewer_id}"
         ))
+        .header("authorization", format!("Bearer {viewer_token}"))
         .body(Body::empty())
         .unwrap();
     let resp = app.clone().oneshot(q).await.unwrap();
@@ -1384,8 +1631,9 @@ async fn connection_queue_queues_and_promotes() {
     let q = Request::builder()
         .method("GET")
         .uri(format!(
-            "/v1/devices/{device_id}/queue?token={viewer_token}&viewerId={viewer_id}"
+            "/v1/devices/{device_id}/queue?viewerId={viewer_id}"
         ))
+        .header("authorization", format!("Bearer {viewer_token}"))
         .body(Body::empty())
         .unwrap();
     let resp = app.clone().oneshot(q).await.unwrap();
@@ -1400,8 +1648,9 @@ async fn connection_queue_queues_and_promotes() {
     let q = Request::builder()
         .method("GET")
         .uri(format!(
-            "/v1/devices/{device_id}/queue?token={viewer_token}&viewerId={viewer_id}"
+            "/v1/devices/{device_id}/queue?viewerId={viewer_id}"
         ))
+        .header("authorization", format!("Bearer {viewer_token}"))
         .body(Body::empty())
         .unwrap();
     assert_eq!(
@@ -1438,7 +1687,10 @@ async fn connection_queue_rejects_when_full() {
             r#"{{"deviceId":"{device_id}","password":"{password}"}}"#
         )))
         .unwrap();
-    assert_eq!(app.clone().oneshot(connect).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(
+        app.clone().oneshot(connect).await.unwrap().status(),
+        StatusCode::OK
+    );
 
     // One queued viewer fits (cap = 1).
     let connect = Request::builder()
@@ -1488,10 +1740,11 @@ async fn post_json(app: axum::Router, uri: &str, body: String) -> (StatusCode, V
     (status, json)
 }
 
-async fn get_json(app: axum::Router, uri: &str) -> (StatusCode, Value) {
+async fn get_json(app: axum::Router, uri: &str, token: &str) -> (StatusCode, Value) {
     let req = Request::builder()
         .method("GET")
         .uri(uri)
+        .header("authorization", format!("Bearer {token}"))
         .header("host", "relay.test:8080")
         .body(Body::empty())
         .unwrap();
@@ -1568,21 +1821,33 @@ async fn session_transfer_handoff_accept_and_decline() {
     assert_eq!(json["status"].as_str(), Some("pending"));
     let transfer_id = json["transferId"].as_str().unwrap().to_string();
     let new_session_id = json["newSessionId"].as_str().unwrap().to_string();
-    assert!(json["newSessionToken"].as_str().is_some());
+    let new_session_token = json["newSessionToken"].as_str().unwrap().to_string();
 
     // The original session is still alive; the new session is registered.
     assert!(state.ephemeral.read().sessions.contains_key(&session_id));
-    assert!(state.ephemeral.read().sessions.contains_key(&new_session_id));
+    assert!(state
+        .ephemeral
+        .read()
+        .sessions
+        .contains_key(&new_session_id));
+
+    // Simulate a relay restart/ephemeral-cache loss. The durable handoff row
+    // must retain the replacement session credentials.
+    state.ephemeral.write().pending_transfers.clear();
 
     // 3. Target polls for incoming transfers.
     let (status, json) = get_json(
         app.clone(),
-        &format!("/v1/sessions/transfer/incoming?deviceId={target_id}&token={target_token}"),
+        &format!("/v1/sessions/transfer/incoming?deviceId={target_id}"),
+        &target_token,
     )
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["count"].as_u64(), Some(1));
-    assert_eq!(json["transfers"][0]["transferId"].as_str(), Some(transfer_id.as_str()));
+    assert_eq!(
+        json["transfers"][0]["transferId"].as_str(),
+        Some(transfer_id.as_str())
+    );
     assert_eq!(json["transfers"][0]["message"].as_str(), Some("Escalating"));
 
     // 4. Wrong device token cannot accept.
@@ -1604,6 +1869,7 @@ async fn session_transfer_handoff_accept_and_decline() {
     assert_eq!(status, StatusCode::OK, "accept failed: {json}");
     assert_eq!(json["status"].as_str(), Some("accepted"));
     assert_eq!(json["sessionId"].as_str(), Some(new_session_id.as_str()));
+    assert_eq!(json["token"].as_str(), Some(new_session_token.as_str()));
 
     // 6. Double-accept is rejected (transfer no longer pending).
     let (status, _j) = post_json(
@@ -1635,7 +1901,11 @@ async fn session_transfer_handoff_accept_and_decline() {
     assert_eq!(status, StatusCode::OK, "decline failed: {json}");
     assert_eq!(json["status"].as_str(), Some("declined"));
     // The phantom session for the declined transfer was torn down.
-    assert!(!state.ephemeral.read().sessions.contains_key(&decline_session));
+    assert!(!state
+        .ephemeral
+        .read()
+        .sessions
+        .contains_key(&decline_session));
 
     // 8. Transfer to a non-existent device is 404.
     let (status, _j) = post_json(

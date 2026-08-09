@@ -18,12 +18,7 @@ import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun LuminaRenameHostDialog(
-    visible: Boolean,
-    currentName: String,
-    onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
-) {
+fun LuminaRenameHostDialog(visible: Boolean, currentName: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
     var name by remember(visible, currentName) { mutableStateOf(currentName) }
 
     LuminaExpressiveDialog(

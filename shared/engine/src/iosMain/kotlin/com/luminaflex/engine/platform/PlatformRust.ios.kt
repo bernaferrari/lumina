@@ -4,11 +4,9 @@ import com.luminaflex.engine.protocol.VideoFrame
 import com.luminaflex.engine.rust.IosPlatformRustBridge
 
 actual object PlatformRust {
-    actual fun mdnsDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> =
-        IosPlatformRustBridge.mdnsDiscoverHosts(timeoutMs)
+    actual fun mdnsDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> = IosPlatformRustBridge.mdnsDiscoverHosts(timeoutMs)
 
-    actual fun vncDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> =
-        IosPlatformRustBridge.vncDiscoverHosts(timeoutMs)
+    actual fun vncDiscoverHosts(timeoutMs: Long): List<RustDiscoveredHost> = IosPlatformRustBridge.vncDiscoverHosts(timeoutMs)
 
     actual fun mdnsAdvertise(hostId: String, name: String, port: Int, platform: String) {
         IosPlatformRustBridge.mdnsAdvertise(hostId, name, port, platform)
@@ -46,13 +44,10 @@ actual object PlatformRust {
         IosPlatformRustBridge.vncRequestFrame()
     }
 
-    actual fun vncPoll(
-        onClipboard: (String) -> Unit,
-        onClipboardImage: (ByteArray) -> Unit,
-    ): VideoFrame? = IosPlatformRustBridge.vncPoll(onClipboard, onClipboardImage)
+    actual fun vncPoll(onClipboard: (String) -> Unit, onClipboardImage: (ByteArray) -> Unit): VideoFrame? =
+        IosPlatformRustBridge.vncPoll(onClipboard, onClipboardImage)
 
-    actual fun vncCursorRgba(): RustVncCursor? =
-        IosPlatformRustBridge.vncCursorRgba()
+    actual fun vncCursorRgba(): RustVncCursor? = IosPlatformRustBridge.vncCursorRgba()
 
     actual fun vncSendPointer(x: Int, y: Int, buttonMask: Int) {
         IosPlatformRustBridge.vncSendPointer(x, y, buttonMask)
@@ -64,6 +59,10 @@ actual object PlatformRust {
 
     actual fun vncSendClipboard(text: String) {
         IosPlatformRustBridge.vncSendClipboard(text)
+    }
+
+    actual fun vncSendClipboardImage(data: ByteArray, mimeType: String?) {
+        IosPlatformRustBridge.vncSendClipboardImage(data, mimeType)
     }
 
     actual fun vncFileChannelOpen(hostAddr: String, certPath: String) {
@@ -87,8 +86,7 @@ actual object PlatformRust {
     actual fun vncFileChannelStartTransfer(path: String, direction: String): String =
         IosPlatformRustBridge.vncFileChannelStartTransfer(path, direction)
 
-    actual fun vncFileChannelRequestDownload(remotePath: String): String =
-        IosPlatformRustBridge.vncFileChannelRequestDownload(remotePath)
+    actual fun vncFileChannelRequestDownload(remotePath: String): String = IosPlatformRustBridge.vncFileChannelRequestDownload(remotePath)
 
     actual fun vncSftpOpen(config: VncSshConfig) {
         IosPlatformRustBridge.vncSftpOpen(config)
@@ -100,23 +98,18 @@ actual object PlatformRust {
 
     actual fun vncSftpIsOpen(): Boolean = IosPlatformRustBridge.vncSftpIsOpen()
 
-    actual fun vncSftpList(path: String): RustSftpListing =
-        IosPlatformRustBridge.vncSftpList(path)
+    actual fun vncSftpList(path: String): RustSftpListing = IosPlatformRustBridge.vncSftpList(path)
 
-    actual fun vncSftpDownload(remotePath: String, localPath: String): Long =
-        IosPlatformRustBridge.vncSftpDownload(remotePath, localPath)
+    actual fun vncSftpDownload(remotePath: String, localPath: String): Long = IosPlatformRustBridge.vncSftpDownload(remotePath, localPath)
 
-    actual fun vncSftpUpload(localPath: String, remotePath: String): Long =
-        IosPlatformRustBridge.vncSftpUpload(localPath, remotePath)
+    actual fun vncSftpUpload(localPath: String, remotePath: String): Long = IosPlatformRustBridge.vncSftpUpload(localPath, remotePath)
 
-    actual fun vncSftpUploadBytes(data: ByteArray, remotePath: String): Long =
-        IosPlatformRustBridge.vncSftpUploadBytes(data, remotePath)
+    actual fun vncSftpUploadBytes(data: ByteArray, remotePath: String): Long = IosPlatformRustBridge.vncSftpUploadBytes(data, remotePath)
 
     actual fun vncSftpReadBytes(remotePath: String, maxBytes: Long): ByteArray? =
         IosPlatformRustBridge.vncSftpReadBytes(remotePath, maxBytes)
 
-    actual fun vncSshExec(command: String): RustSshExecResult =
-        IosPlatformRustBridge.vncSshExec(command)
+    actual fun vncSshExec(command: String): RustSshExecResult = IosPlatformRustBridge.vncSshExec(command)
 
     actual fun rdpConnectConfig(options: RdpConnectOptions) {
         IosPlatformRustBridge.rdpConnectConfig(options)
@@ -174,20 +167,17 @@ actual object PlatformRust {
 
     actual fun rdpPollAudioPcm(): List<ByteArray> = IosPlatformRustBridge.rdpPollAudioPcm()
 
-    actual fun rdpShareListDirectory(path: String): RustSftpListing =
-        IosPlatformRustBridge.rdpShareListDirectory(path)
+    actual fun rdpShareListDirectory(path: String): RustSftpListing = IosPlatformRustBridge.rdpShareListDirectory(path)
 
     actual fun rdpShareReadBytes(remotePath: String, maxBytes: Long): ByteArray =
         IosPlatformRustBridge.rdpShareReadBytes(remotePath, maxBytes)
 
-    actual fun rdpShareWriteBytes(data: ByteArray, remotePath: String): Long =
-        IosPlatformRustBridge.rdpShareWriteBytes(data, remotePath)
+    actual fun rdpShareWriteBytes(data: ByteArray, remotePath: String): Long = IosPlatformRustBridge.rdpShareWriteBytes(data, remotePath)
 
     actual fun rdpShareUploadLocal(localPath: String, remotePath: String): Long =
         IosPlatformRustBridge.rdpShareUploadLocal(localPath, remotePath)
 
-    actual fun rdpShareDownload(remotePath: String, localPath: String): Long =
-        IosPlatformRustBridge.rdpShareDownload(remotePath, localPath)
+    actual fun rdpShareDownload(remotePath: String, localPath: String): Long = IosPlatformRustBridge.rdpShareDownload(remotePath, localPath)
 
     actual fun rdpSftpOpen(config: VncSshConfig) {
         IosPlatformRustBridge.rdpSftpOpen(config)
@@ -199,12 +189,9 @@ actual object PlatformRust {
 
     actual fun rdpSftpIsOpen(): Boolean = IosPlatformRustBridge.rdpSftpIsOpen()
 
-    actual fun rdpSftpList(path: String): RustSftpListing =
-        IosPlatformRustBridge.rdpSftpList(path)
+    actual fun rdpSftpList(path: String): RustSftpListing = IosPlatformRustBridge.rdpSftpList(path)
 
-    actual fun rdpSftpDownload(remotePath: String, localPath: String): Long =
-        IosPlatformRustBridge.rdpSftpDownload(remotePath, localPath)
+    actual fun rdpSftpDownload(remotePath: String, localPath: String): Long = IosPlatformRustBridge.rdpSftpDownload(remotePath, localPath)
 
-    actual fun rdpSftpUpload(localPath: String, remotePath: String): Long =
-        IosPlatformRustBridge.rdpSftpUpload(localPath, remotePath)
+    actual fun rdpSftpUpload(localPath: String, remotePath: String): Long = IosPlatformRustBridge.rdpSftpUpload(localPath, remotePath)
 }

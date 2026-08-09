@@ -1,21 +1,8 @@
 package com.luminaflex.ui.screens
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.ArrowDropUp
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import com.luminaflex.domain.model.CodecPreference
-import com.luminaflex.domain.model.FrameRateCap
-import com.luminaflex.domain.model.ResolutionCap
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,27 +13,43 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.ArrowDropUp
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import com.luminaflex.domain.model.CodecPreference
+import com.luminaflex.domain.model.FrameRateCap
 import com.luminaflex.domain.model.FrameRateOption
 import com.luminaflex.domain.model.HostPowerAction
+import com.luminaflex.domain.model.ResolutionCap
 import com.luminaflex.domain.model.StreamQualityPreset
 import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.ui.platform.HostModeButton
@@ -57,15 +60,15 @@ import com.luminaflex.ui.platform.homeShareLinkLabel
 import com.luminaflex.ui.platform.menuBarIconSettingDescription
 import com.luminaflex.ui.platform.menuBarIconSettingTitle
 import com.luminaflex.ui.platform.prefersHostInTray
-import com.luminaflex.ui.platform.supportsHideDockWhenBackgrounded
-import com.luminaflex.ui.platform.supportsMenuBarIconSetting
 import com.luminaflex.ui.platform.prefersSettingsDialog
 import com.luminaflex.ui.platform.showHostProminentOnHome
+import com.luminaflex.ui.platform.supportsHideDockWhenBackgrounded
 import com.luminaflex.ui.platform.supportsHostMode
 import com.luminaflex.ui.platform.supportsMdnsDiscovery
+import com.luminaflex.ui.platform.supportsMenuBarIconSetting
 import com.luminaflex.ui.platform.supportsPhoneViewportSetting
-import com.luminaflex.ui.viewmodel.HomeSettingsState
 import com.luminaflex.ui.res.*
+import com.luminaflex.ui.viewmodel.HomeSettingsState
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
@@ -115,7 +118,6 @@ fun SettingsSheet(
     onMaxSessionMinutesChanged: (Int) -> Unit = {},
     onIdleTimeoutMinutesChanged: (Int) -> Unit = {},
 ) {
-
     TrackInteractionSurface(surface = "sheet.settings")
 
     if (prefersSettingsDialog) {
@@ -164,7 +166,8 @@ fun SettingsSheet(
                     onAllowCidrListChanged = onAllowCidrListChanged,
                     onMaxSessionMinutesChanged = onMaxSessionMinutesChanged,
                     onIdleTimeoutMinutesChanged = onIdleTimeoutMinutesChanged,
-                    modifier = Modifier
+                    modifier =
+                    Modifier
                         .widthIn(max = 480.dp)
                         .heightIn(max = 560.dp),
                 )
@@ -176,7 +179,7 @@ fun SettingsSheet(
             },
         )
     } else {
-        val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden)
+        val sheetState = rememberModalBottomSheetState()
 
         ModalBottomSheet(
             onDismissRequest = onDismiss,
@@ -274,7 +277,8 @@ private fun SettingsBody(
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier
+        modifier =
+        modifier
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -295,7 +299,8 @@ private fun SettingsBody(
 
         SettingsToggle(
             title = stringResource(Res.string.settings_auto_find),
-            description = if (supportsMdnsDiscovery) {
+            description =
+            if (supportsMdnsDiscovery) {
                 stringResource(Res.string.settings_auto_find_desc)
             } else {
                 stringResource(Res.string.settings_auto_find_soon)
@@ -352,7 +357,8 @@ private fun SettingsBody(
         )
         SettingsToggle(
             title = stringResource(Res.string.settings_high_color),
-            description = if (supportsPhoneViewportSetting) {
+            description =
+            if (supportsPhoneViewportSetting) {
                 "Full color depth and wide P3 when supported. Uses more bandwidth."
             } else {
                 "Full color depth and wide P3 on supported displays. Uses more bandwidth."
@@ -514,7 +520,8 @@ private fun SettingsBody(
             modifier = Modifier.padding(bottom = 4.dp),
         )
         Text(
-            text = "Your screen and input are encrypted between your devices. The relay only helps them find each other " +
+            text =
+            "Your screen and input are encrypted between your devices. The relay only helps them find each other " +
                 "and carries WebRTC signaling — it cannot decrypt the session. On first connect you verify the host " +
                 "certificate (trust on first use). Web and native viewers use the same session key derived from that certificate.",
             style = MaterialTheme.typography.bodySmall,
@@ -522,7 +529,8 @@ private fun SettingsBody(
         )
         SettingsToggle(
             title = stringResource(Res.string.settings_lock_pin),
-            description = if (settings.hasPinSet) {
+            description =
+            if (settings.hasPinSet) {
                 "Ask for your PIN when you open LuminaFlex."
             } else {
                 "Set a PIN below first."
@@ -550,7 +558,8 @@ private fun SettingsBody(
             modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
         )
         Text(
-            text = "Sessions use encrypted transport (TLS on the relay; QUIC, WebRTC, or future MOQ between devices). " +
+            text =
+            "Sessions use encrypted transport (TLS on the relay; QUIC, WebRTC, or future MOQ between devices). " +
                 "The relay routes traffic but does not read your screen. Trust certificates on first connect " +
                 "under Trusted devices below.",
             style = MaterialTheme.typography.bodySmall,
@@ -563,7 +572,8 @@ private fun SettingsBody(
             modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
         )
         Text(
-            text = if (settings.trustedHosts.isEmpty()) {
+            text =
+            if (settings.trustedHosts.isEmpty()) {
                 "When empty, any device can connect. Add devices to restrict sessions."
             } else {
                 "Only these devices can start a session with you."
@@ -573,7 +583,8 @@ private fun SettingsBody(
         )
         settings.trustedHosts.forEach { hostId ->
             Row(
-                modifier = Modifier
+                modifier =
+                Modifier
                     .fillMaxWidth()
                     .padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -737,10 +748,7 @@ private fun SettingsBody(
 }
 
 @Composable
-private fun HostPowerActionPicker(
-    selected: HostPowerAction,
-    onSelected: (HostPowerAction) -> Unit,
-) {
+private fun HostPowerActionPicker(selected: HostPowerAction, onSelected: (HostPowerAction) -> Unit) {
     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
         HostPowerAction.entries.forEachIndexed { index, action ->
             SegmentedButton(
@@ -778,7 +786,8 @@ private fun SettingsToggle(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier
+        modifier =
+        Modifier
             .fillMaxWidth()
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -806,17 +815,15 @@ private fun SettingsToggle(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun StreamQualityPicker(
-    selected: StreamQualityPreset,
-    onSelected: (StreamQualityPreset) -> Unit,
-) {
-    val options = listOf(
-        StreamQualityPreset.AUTO to "Smart",
-        StreamQualityPreset.BALANCED_1080P to "1080p",
-        StreamQualityPreset.SHARP_4K to "4K",
-        StreamQualityPreset.RETINA_5K to "5K",
-        StreamQualityPreset.WIDE_P3 to "P3",
-    )
+private fun StreamQualityPicker(selected: StreamQualityPreset, onSelected: (StreamQualityPreset) -> Unit) {
+    val options =
+        listOf(
+            StreamQualityPreset.AUTO to "Smart",
+            StreamQualityPreset.BALANCED_1080P to "1080p",
+            StreamQualityPreset.SHARP_4K to "4K",
+            StreamQualityPreset.RETINA_5K to "5K",
+            StreamQualityPreset.WIDE_P3 to "P3",
+        )
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             options.take(3).forEachIndexed { index, (value, label) ->
@@ -846,11 +853,7 @@ private fun StreamQualityPicker(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FrameRatePicker(
-    selectedFps: Int,
-    enabled: Boolean,
-    onSelected: (Int) -> Unit,
-) {
+private fun FrameRatePicker(selectedFps: Int, enabled: Boolean, onSelected: (Int) -> Unit) {
     val options = FrameRateOption.entries
     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
         options.forEachIndexed { index, option ->
@@ -893,12 +896,7 @@ private fun idleTimeoutOptions(): List<Pair<Int, String>> = listOf(
 )
 
 @Composable
-private fun <T> SettingsDropdown(
-    label: String,
-    selected: T,
-    options: List<Pair<T, String>>,
-    onSelected: (T) -> Unit,
-) {
+private fun <T> SettingsDropdown(label: String, selected: T, options: List<Pair<T, String>>, onSelected: (T) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val selectedLabel = options.firstOrNull { it.first == selected }?.second.orEmpty()
     Box {
@@ -914,7 +912,8 @@ private fun <T> SettingsDropdown(
                     contentDescription = null,
                 )
             },
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxWidth()
                 .padding(vertical = 4.dp),
         )
@@ -933,16 +932,21 @@ private fun <T> SettingsDropdown(
             }
         }
         // Tap target over the read-only field; idempotent open avoids reopening on outside-dismiss.
-        Box(modifier = Modifier.matchParentSize().clickable { expanded = true })
+        Box(
+            modifier =
+            Modifier
+                .matchParentSize()
+                .semantics {
+                    contentDescription = label
+                    stateDescription = selectedLabel
+                }.clickable(role = Role.Button) { expanded = true },
+        )
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ThemePicker(
-    selected: String,
-    onSelected: (String) -> Unit,
-) {
+private fun ThemePicker(selected: String, onSelected: (String) -> Unit) {
     val options = listOf("system" to "Auto", "light" to "Light", "dark" to "Dark")
     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
         options.forEachIndexed { index, (value, label) ->
@@ -958,22 +962,19 @@ private fun ThemePicker(
 }
 
 @Composable
-private fun SettingsTextField(
-    value: String,
-    label: String,
-    placeholder: String = "",
-    onValueChange: (String) -> Unit,
-) {
+private fun SettingsTextField(value: String, label: String, placeholder: String = "", onValueChange: (String) -> Unit) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
-        placeholder = if (placeholder.isNotBlank()) {
+        placeholder =
+        if (placeholder.isNotBlank()) {
             { Text(placeholder) }
         } else {
             null
         },
-        modifier = Modifier
+        modifier =
+        Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
         singleLine = true,

@@ -21,9 +21,7 @@ import java.util.ServiceLoader
  *                 so a misconfigured loader refuses everything rather than
  *                 executing untrusted code.
  */
-class JvmDynamicPluginLoader(
-    private val verifier: PluginSignatureVerifier = DenyAllSignatureVerifier,
-) : PluginLoader {
+class JvmDynamicPluginLoader(private val verifier: PluginSignatureVerifier = DenyAllSignatureVerifier) : PluginLoader {
     private val loaded = mutableMapOf<String, LoadedPlugin>()
 
     override suspend fun load(metadata: PluginMetadata, bytes: ByteArray): LuminaPlugin {
@@ -44,8 +42,9 @@ class JvmDynamicPluginLoader(
         val jarFile = writeTempJar(metadata.id, jarBytes)
         val parent = LuminaPlugin::class.java.classLoader
         val loader = URLClassLoader(arrayOf<URL>(jarFile.toURI().toURL()), parent)
-        val plugin = ServiceLoader.load(LuminaPlugin::class.java, loader).firstOrNull()
-            ?: throw IllegalStateException("Plugin JAR missing ${LuminaPlugin::class.java.name} service provider")
+        val plugin =
+            ServiceLoader.load(LuminaPlugin::class.java, loader).firstOrNull()
+                ?: throw IllegalStateException("Plugin JAR missing ${LuminaPlugin::class.java.name} service provider")
 
         loaded[metadata.id] = LoadedPlugin(plugin, loader, jarFile)
         return plugin
@@ -58,8 +57,7 @@ class JvmDynamicPluginLoader(
         entry.jarFile.delete()
     }
 
-    override fun loadedPlugins(): List<PluginMetadata> =
-        loaded.values.map { it.plugin.metadata }
+    override fun loadedPlugins(): List<PluginMetadata> = loaded.values.map { it.plugin.metadata }
 
     private fun extractJarBytes(bytes: ByteArray): ByteArray {
         require(bytes.size <= MAX_PLUGIN_BUNDLE_BYTES) {
@@ -83,11 +81,7 @@ class JvmDynamicPluginLoader(
         return jar
     }
 
-    private data class LoadedPlugin(
-        val plugin: LuminaPlugin,
-        val loader: URLClassLoader,
-        val jarFile: File,
-    )
+    private data class LoadedPlugin(val plugin: LuminaPlugin, val loader: URLClassLoader, val jarFile: File)
 
     companion object {
         private const val MAX_PLUGIN_JAR_BYTES = 32 * 1024 * 1024

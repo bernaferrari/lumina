@@ -2,23 +2,22 @@ package com.luminaflex.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.serialization.Serializable
@@ -54,7 +53,8 @@ fun WhiteboardOverlay(
         val height = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
         Canvas(
-            modifier = Modifier
+            modifier =
+            Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {
                     detectDragGestures(
@@ -92,22 +92,19 @@ private fun serializePaths(
     width: Float,
     clear: Boolean,
 ): String {
-    val mapped = paths.map { points ->
-        WhiteboardPathJson(
-            points = points.map { listOf(it.x / canvasWidth, it.y / canvasHeight) },
-            color = color,
-            width = width,
-            clear = clear,
-        )
-    }
+    val mapped =
+        paths.map { points ->
+            WhiteboardPathJson(
+                points = points.map { listOf(it.x / canvasWidth, it.y / canvasHeight) },
+                color = color,
+                width = width,
+                clear = clear,
+            )
+        }
     return Json.encodeToString(mapped)
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStroke(
-    points: List<Offset>,
-    color: Color,
-    width: Float,
-) {
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStroke(points: List<Offset>, color: Color, width: Float) {
     if (points.size < 2) return
     val path = Path()
     path.moveTo(points.first().x, points.first().y)
@@ -120,9 +117,4 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawStroke(
 }
 
 @Serializable
-private data class WhiteboardPathJson(
-    val points: List<List<Float>>,
-    val color: Long,
-    val width: Float,
-    val clear: Boolean,
-)
+private data class WhiteboardPathJson(val points: List<List<Float>>, val color: Long, val width: Float, val clear: Boolean)

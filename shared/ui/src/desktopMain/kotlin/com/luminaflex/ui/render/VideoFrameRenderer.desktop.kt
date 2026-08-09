@@ -58,8 +58,10 @@ actual class VideoFrameRenderer {
         }
         val info = ImageInfo(width, height, colorType, ColorAlphaType.UNPREMUL)
         val skiaBitmap = if (
-            cachedWidth == width && cachedHeight == height &&
-            cachedColorType == colorType && this.skiaBitmap != null
+            cachedWidth == width &&
+            cachedHeight == height &&
+            cachedColorType == colorType &&
+            this.skiaBitmap != null
         ) {
             this.skiaBitmap!!
         } else {
@@ -93,10 +95,13 @@ actual class VideoFrameRenderer {
 
     /** Test hook: the instance-owned Skia backing store (distinct per renderer). */
     internal val backingBitmapForTest: Bitmap? get() = skiaBitmap
+
     /** Test hook: width last allocated into the backing store. */
     internal val backingWidthForTest: Int get() = cachedWidth
+
     /** Test hook: height last allocated into the backing store. */
     internal val backingHeightForTest: Int get() = cachedHeight
+
     /** Test hook: Skia color type last allocated into the backing store. */
     internal val backingColorTypeForTest: ColorType get() = cachedColorType
 }

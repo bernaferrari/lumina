@@ -4,12 +4,7 @@ import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
 
-actual fun saveScreenshotPng(
-    width: Int,
-    height: Int,
-    rgba: ByteArray,
-    stride: Int,
-): String? {
+actual fun saveScreenshotPng(width: Int, height: Int, rgba: ByteArray, stride: Int): String? {
     if (width <= 0 || height <= 0 || stride < width * 4) return null
     val image = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
     val rowPixels = IntArray(width)

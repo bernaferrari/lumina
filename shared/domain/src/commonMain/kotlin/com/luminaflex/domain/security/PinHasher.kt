@@ -12,12 +12,13 @@ object PinHasher {
     fun hash(pin: String): String {
         val normalized = normalize(pin)
         val salt = PinHasherPlatform.randomSalt()
-        val derived = PinHasherPlatform.pbkdf2Sha256(
-            password = normalized.encodeToByteArray(),
-            salt = salt,
-            iterations = ITERATIONS,
-            keyLength = KEY_BYTES,
-        )
+        val derived =
+            PinHasherPlatform.pbkdf2Sha256(
+                password = normalized.encodeToByteArray(),
+                salt = salt,
+                iterations = ITERATIONS,
+                keyLength = KEY_BYTES,
+            )
         return "$ALGORITHM$$ITERATIONS$${encode(salt)}$${encode(derived)}"
     }
 
@@ -29,12 +30,13 @@ object PinHasher {
         val iterations = parts[1].toInt()
         val salt = decode(parts[2])
         val expected = decode(parts[3])
-        val actual = PinHasherPlatform.pbkdf2Sha256(
-            password = normalized.encodeToByteArray(),
-            salt = salt,
-            iterations = iterations,
-            keyLength = expected.size,
-        )
+        val actual =
+            PinHasherPlatform.pbkdf2Sha256(
+                password = normalized.encodeToByteArray(),
+                salt = salt,
+                iterations = iterations,
+                keyLength = expected.size,
+            )
         constantTimeEquals(actual, expected)
     }.getOrDefault(false)
 
@@ -61,5 +63,6 @@ object PinHasher {
 
 internal expect object PinHasherPlatform {
     fun randomSalt(): ByteArray
+
     fun pbkdf2Sha256(password: ByteArray, salt: ByteArray, iterations: Int, keyLength: Int): ByteArray
 }

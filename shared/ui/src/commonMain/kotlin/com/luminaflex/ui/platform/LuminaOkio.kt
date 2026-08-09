@@ -2,7 +2,6 @@ package com.luminaflex.ui.platform
 
 import okio.FileSystem
 import okio.Path
-import okio.buffer
 
 /** Okio helpers for staging uploads before QUIC file transfer. */
 internal object LuminaOkio {
@@ -19,12 +18,11 @@ internal object LuminaOkio {
         }
     }
 
-    fun sanitizeFileName(name: String): String =
-        name.substringAfterLast('/')
-            .substringAfterLast('\\')
-            .ifBlank { "upload.bin" }
-            .map { ch ->
-                if (ch.isLetterOrDigit() || ch == '.' || ch == '-' || ch == '_') ch else '_'
-            }
-            .joinToString("")
+    fun sanitizeFileName(name: String): String = name
+        .substringAfterLast('/')
+        .substringAfterLast('\\')
+        .ifBlank { "upload.bin" }
+        .map { ch ->
+            if (ch.isLetterOrDigit() || ch == '.' || ch == '-' || ch == '_') ch else '_'
+        }.joinToString("")
 }

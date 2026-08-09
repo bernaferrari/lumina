@@ -17,10 +17,7 @@ expect fun resolveRecordingsDirectory(): String
  * @param dir Absolute path to the recording directory.
  * @param name Human-readable label (the session directory name).
  */
-data class SessionRecording(
-    val dir: String,
-    val name: String,
-)
+data class SessionRecording(val dir: String, val name: String)
 
 /**
  * Lists session recordings under [resolveRecordingsDirectory], most-recent first.
@@ -32,12 +29,12 @@ fun listSessionRecordings(): List<SessionRecording> {
     val base = resolveRecordingsDirectory().toPath()
     val fs = FileSystem.SYSTEM
     if (!fs.exists(base)) return emptyList()
-    return fs.list(base)
+    return fs
+        .list(base)
         .filter { fs.metadata(it).isDirectory }
         .mapNotNull { dir ->
             val video = dir / "video.lrec"
             if (!fs.exists(video)) return@mapNotNull null
             SessionRecording(dir = dir.toString(), name = dir.name)
-        }
-        .sortedByDescending { name -> name.name }
+        }.sortedByDescending { name -> name.name }
 }

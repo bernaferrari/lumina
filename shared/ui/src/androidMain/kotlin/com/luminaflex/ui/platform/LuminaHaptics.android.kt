@@ -24,10 +24,16 @@ private class AndroidLuminaHaptics(private val view: View) : LuminaHapticFeedbac
         // GESTURE_END / CONFIRM land on Android 11+; fall back to the pre-R
         // constants so older devices still emit a sensible tick.
         LuminaHapticType.EdgePan ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.GESTURE_END
-            else HapticFeedbackConstants.CONTEXT_CLICK
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                HapticFeedbackConstants.GESTURE_END
+            } else {
+                HapticFeedbackConstants.CONTEXT_CLICK
+            }
         LuminaHapticType.ZoomSnap ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
-            else HapticFeedbackConstants.KEYBOARD_TAP
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                HapticFeedbackConstants.CONFIRM
+            } else {
+                HapticFeedbackConstants.KEYBOARD_TAP
+            }
     }
 }

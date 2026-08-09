@@ -1,1 +1,0 @@
-// MOQ uses LuminaProtocolEngine with TransportType.MOQ — see DefaultProtocolEngineFactory.

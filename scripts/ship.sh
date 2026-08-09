@@ -38,32 +38,41 @@ if [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
 fi
 
 echo "==> Web tests"
-node app/web/test/protocol.test.mjs
-node app/web/test/crypto.test.mjs
-node app/web/test/relay.test.mjs
-node app/web/test/control.test.mjs
+for test_file in app/web/test/*.test.mjs; do
+  node "$test_file"
+done
 
 echo "==> Rust build + bindgen"
 chmod +x scripts/*.sh
 ./scripts/build-rust.sh
 
 echo "==> Rust clippy + test"
+cargo fmt --all --manifest-path rust/Cargo.toml -- --check
 cargo clippy --workspace --manifest-path rust/Cargo.toml -- -D warnings
+cargo deny --manifest-path rust/Cargo.toml check
 cargo test --workspace --manifest-path rust/Cargo.toml
 
-echo "==> Kotlin style (ktlint when plugin present; otherwise spotless-free compile gate)"
+echo "==> Kotlin style"
 if ./gradlew tasks --all --no-daemon 2>/dev/null | grep -q ktlintCheck; then
   ./gradlew ktlintCheck --no-daemon
 else
-  echo "    (ktlint not configured; skipping — compile/tests below enforce basics)"
+  echo "ktlintCheck is not configured; refusing an incomplete release gate" >&2
+  exit 1
 fi
 
 echo "==> Kotlin desktop tests + compile"
 ./gradlew :shared:domain:desktopTest \
   :shared:connectivity:desktopTest \
   :shared:engine:desktopTest \
+  :shared:network:desktopTest \
   :shared:ui:desktopTest \
   :shared:plugins:desktopTest \
+  :shared:domain:testAndroidHostTest \
+  :shared:connectivity:testAndroidHostTest \
+  :shared:engine:testAndroidHostTest \
+  :shared:network:testAndroidHostTest \
+  :shared:ui:testAndroidHostTest \
+  :shared:plugins:testAndroidHostTest \
   :app:desktop:compileKotlinDesktop \
   :app:android:assembleDebug \
   --no-daemon

@@ -9,14 +9,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.luminaflex.engine.decode.VideoDecoderSurface
 
 @Composable
-actual fun GpuVideoSurface(
-    width: Int,
-    height: Int,
-    modifier: Modifier,
-    viewportZoom: Float,
-    viewportPanX: Float,
-    viewportPanY: Float,
-) {
+actual fun GpuVideoSurface(width: Int, height: Int, modifier: Modifier, viewportZoom: Float, viewportPanX: Float, viewportPanY: Float) {
     DisposableEffect(Unit) {
         onDispose { VideoDecoderSurface.detach() }
     }
@@ -36,12 +29,7 @@ actual fun GpuVideoSurface(
                             )
                         }
 
-                        override fun surfaceChanged(
-                            holder: SurfaceHolder,
-                            format: Int,
-                            viewWidth: Int,
-                            viewHeight: Int,
-                        ) {
+                        override fun surfaceChanged(holder: SurfaceHolder, format: Int, viewWidth: Int, viewHeight: Int) {
                             VideoDecoderSurface.attach(
                                 holder.surface,
                                 width.coerceAtLeast(1),

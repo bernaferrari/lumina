@@ -1,9 +1,9 @@
 use lumina_core::capabilities::VideoCodec;
 use lumina_core::error::{LuminaError, Result};
 
-use crate::{DecodedFrame, DecodedPixelBuffer};
 #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
 use crate::RetainedPixelBuffer;
+use crate::{DecodedFrame, DecodedPixelBuffer};
 
 #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
 mod ffi {
@@ -13,7 +13,11 @@ mod ffi {
         pub fn vt_decode_codec_available(codec: i32) -> c_int;
         pub fn vt_decode_create(codec: i32, width: i32, height: i32) -> *mut std::ffi::c_void;
         pub fn vt_decode_destroy(session: *mut std::ffi::c_void);
-        pub fn vt_decode_ensure_dimensions(session: *mut std::ffi::c_void, width: i32, height: i32) -> c_int;
+        pub fn vt_decode_ensure_dimensions(
+            session: *mut std::ffi::c_void,
+            width: i32,
+            height: i32,
+        ) -> c_int;
         pub fn vt_decode_frame(
             session: *mut std::ffi::c_void,
             data: *const u8,

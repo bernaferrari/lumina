@@ -1,55 +1,54 @@
 package com.luminaflex.ui.viewmodel
 
 import com.luminaflex.connectivity.ConnectivityManager
-import com.luminaflex.domain.model.ConnectionProfile
-import com.luminaflex.domain.model.ConnectionStatus
-import com.luminaflex.domain.model.RemotePointerMode
-import com.luminaflex.domain.model.StreamQualityProfiles
-import com.luminaflex.domain.model.ViewportPreset
-import com.luminaflex.domain.repository.ConfigRepository
-import com.luminaflex.eventlog.InteractionLogger
-import com.luminaflex.ui.components.RemoteSpecialKey
-import com.luminaflex.ui.components.RemoteTextDeliveryMode
-import com.luminaflex.ui.components.resolvedKeyCode
-import com.luminaflex.ui.platform.isSessionRecordingExportSupported
-import com.luminaflex.ui.preview.HostPreviewStore
-import com.luminaflex.ui.viewmodel.session.SessionConnectCoordinator
-import com.luminaflex.ui.viewmodel.session.SessionInputActions
-import com.luminaflex.ui.viewmodel.session.SessionMediaServices
-import com.luminaflex.ui.viewmodel.session.SessionRemoteIo
-import com.luminaflex.ui.viewmodel.session.SessionChatController
-import com.luminaflex.ui.viewmodel.session.SessionDisplayController
-import com.luminaflex.ui.viewmodel.session.SessionFeatureController
-import com.luminaflex.ui.viewmodel.session.SessionFinderController
-import com.luminaflex.ui.viewmodel.session.SessionTunnelController
-import com.luminaflex.ui.viewmodel.session.SessionViewportController
-import com.luminaflex.ui.viewmodel.session.CertTrustDecision
-import com.luminaflex.ui.viewmodel.session.SessionLifecyclePolicy
 import com.luminaflex.connectivity.rdp.isRdpSession
 import com.luminaflex.connectivity.vnc.isMacOsVncTarget
 import com.luminaflex.connectivity.vnc.isVncSession
+import com.luminaflex.domain.model.ConnectionProfile
+import com.luminaflex.domain.model.ConnectionStatus
+import com.luminaflex.domain.model.NegotiatedSession
+import com.luminaflex.domain.model.RemotePointerMode
+import com.luminaflex.domain.model.StreamQualityProfile
+import com.luminaflex.domain.model.StreamQualityProfiles
+import com.luminaflex.domain.model.StreamingSettings
 import com.luminaflex.domain.model.TransportType
+import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.domain.model.VncAuthMode
+import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.security.CredentialVault
 import com.luminaflex.domain.security.SessionPermissions
-import com.luminaflex.engine.rust.FfiException
+import com.luminaflex.engine.platform.resolveHostCertPath
+import com.luminaflex.engine.platform.stageRelayHostCert
 import com.luminaflex.engine.protocol.ClipboardPayload
-import com.luminaflex.engine.protocol.RemoteFileEntry
 import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.PowerAction
 import com.luminaflex.engine.protocol.ProtocolEngine
 import com.luminaflex.engine.protocol.ProtocolEngineFactory
+import com.luminaflex.engine.protocol.RemoteFileEntry
 import com.luminaflex.engine.protocol.VideoFrame
-import com.luminaflex.domain.model.NegotiatedSession
-import com.luminaflex.domain.model.StreamQualityProfile
-import com.luminaflex.domain.model.StreamingSettings
-import com.luminaflex.engine.platform.resolveHostCertPath
-import com.luminaflex.engine.platform.stageRelayHostCert
 import com.luminaflex.engine.quality.AdaptiveQualityController
 import com.luminaflex.engine.quality.AdaptiveQualityLevel
 import com.luminaflex.engine.quality.QualityPreset
+import com.luminaflex.engine.rust.FfiException
 import com.luminaflex.engine.rust.RustEngineBridge
+import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.plugins.SessionPluginCoordinator
+import com.luminaflex.ui.components.RemoteSpecialKey
+import com.luminaflex.ui.components.RemoteTextDeliveryMode
+import com.luminaflex.ui.platform.isSessionRecordingExportSupported
+import com.luminaflex.ui.preview.HostPreviewStore
+import com.luminaflex.ui.viewmodel.session.CertTrustDecision
+import com.luminaflex.ui.viewmodel.session.SessionChatController
+import com.luminaflex.ui.viewmodel.session.SessionConnectCoordinator
+import com.luminaflex.ui.viewmodel.session.SessionDisplayController
+import com.luminaflex.ui.viewmodel.session.SessionFeatureController
+import com.luminaflex.ui.viewmodel.session.SessionFinderController
+import com.luminaflex.ui.viewmodel.session.SessionInputActions
+import com.luminaflex.ui.viewmodel.session.SessionLifecyclePolicy
+import com.luminaflex.ui.viewmodel.session.SessionMediaServices
+import com.luminaflex.ui.viewmodel.session.SessionRemoteIo
+import com.luminaflex.ui.viewmodel.session.SessionTunnelController
+import com.luminaflex.ui.viewmodel.session.SessionViewportController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,10 +56,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import org.orbitmvi.orbit.Container
-import org.orbitmvi.orbit.ContainerHost
 import org.koin.core.annotation.Factory
 import org.koin.core.annotation.Named
+import org.orbitmvi.orbit.Container
+import org.orbitmvi.orbit.ContainerHost
 import org.orbitmvi.orbit.container
 
 @Factory
@@ -79,7 +78,6 @@ class SessionViewModel(
     private val credentialVault: CredentialVault,
     @Named("main") private val scope: CoroutineScope,
 ) : ContainerHost<SessionUiState, SessionSideEffect> {
-
     override val container: Container<SessionUiState, SessionSideEffect> =
         scope.container(SessionUiState())
 
@@ -110,147 +108,159 @@ class SessionViewModel(
 
     private var engine: ProtocolEngine? = null
     private var lastProfile: ConnectionProfile? = null
+
     /** 0-based count of auto-reconnect attempts used this session. */
     private var autoReconnectAttempts = 0
     private var adaptiveQuality: AdaptiveQualityController? = null
     private var adaptiveQualityLevelJob: Job? = null
     private val _adaptiveQualityLevel = MutableStateFlow(AdaptiveQualityLevel.EXCELLENT)
+
     /** Current adaptive quality rung (EXCELLENT→CRITICAL), driven by [AdaptiveQualityController]. */
     val adaptiveQualityLevel: StateFlow<AdaptiveQualityLevel> = _adaptiveQualityLevel.asStateFlow()
     private val _qualityPreset = MutableStateFlow(QualityPreset.AUTO)
+
     /** User-selected preset. AUTO adapts to the network; the others freeze the level. */
     val qualityPreset: StateFlow<QualityPreset> = _qualityPreset.asStateFlow()
     private var pendingNegotiated: NegotiatedSession? = null
     private var pendingVncNegotiated: NegotiatedSession? = null
-    private val engineObserver = SessionEngineObserver(
-        scope = scope,
-        pluginCoordinator = pluginCoordinator,
-        onMetrics = { metrics ->
-            adaptiveQuality?.updateMetrics(metrics)
-            intent { reduce { state.copy(metrics = metrics) } }
-        },
-        onFrame = { frame, presets, resolved ->
-            sessionMedia.maybeRecordVideoFrame(frame)
-            // Frames bypass the Orbit intent queue: they're high-frequency (up to 60fps)
-            // and must not contend with input intents. Only RemoteDesktopCanvas observes
-            // frameFlow, so chrome (toolbar/status) never recomposes on a new frame.
-            frameSink.value = frame
-            // Viewport/display presets change rarely (only on a resolution change), so only
-            // enqueue a reduce when they actually differ — keeps frames off the intent queue.
-            if (presets != lastFramePresets || resolved != lastFrameViewport) {
-                lastFramePresets = presets
-                lastFrameViewport = resolved
+    private val engineObserver =
+        SessionEngineObserver(
+            scope = scope,
+            onFrameCaptured = pluginCoordinator::onFrameCaptured,
+            onMetrics = { metrics ->
+                adaptiveQuality?.updateMetrics(metrics)
+                intent { reduce { state.copy(metrics = metrics) } }
+            },
+            onFrame = { frame, presets, resolved ->
+                sessionMedia.maybeRecordVideoFrame(frame)
+                // Frames bypass the Orbit intent queue: they're high-frequency (up to 60fps)
+                // and must not contend with input intents. Only RemoteDesktopCanvas observes
+                // frameFlow, so chrome (toolbar/status) never recomposes on a new frame.
+                frameSink.value = frame
+                // Viewport/display presets change rarely (only on a resolution change), so only
+                // enqueue a reduce when they actually differ — keeps frames off the intent queue.
+                if (presets != lastFramePresets || resolved != lastFrameViewport) {
+                    lastFramePresets = presets
+                    lastFrameViewport = resolved
+                    intent {
+                        reduce {
+                            state.copy(
+                                availableViewportPresets = presets,
+                                viewportPreset = resolved,
+                            )
+                        }
+                    }
+                }
+            },
+            onDisplays = { displays ->
                 intent {
                     reduce {
+                        val keepSelection = displays.any { it.index == state.selectedDisplayIndex }
                         state.copy(
-                            availableViewportPresets = presets,
-                            viewportPreset = resolved,
+                            displays = displays,
+                            selectedDisplayIndex =
+                            when {
+                                keepSelection -> state.selectedDisplayIndex
+                                else -> displays.firstOrNull()?.index ?: 0
+                            },
                         )
                     }
                 }
-            }
-        },
-        onDisplays = { displays ->
-            intent {
-                reduce {
-                    val keepSelection = displays.any { it.index == state.selectedDisplayIndex }
-                    state.copy(
-                        displays = displays,
-                        selectedDisplayIndex = when {
-                            keepSelection -> state.selectedDisplayIndex
-                            else -> displays.firstOrNull()?.index ?: 0
-                        },
-                    )
-                }
-            }
-        },
-        onClipboardPreview = { preview, showToast ->
-            intent {
-                reduce { state.copy(clipboardPreview = preview) }
-                if (showToast) {
-                    postSideEffect(SessionSideEffect.ShowToast("Clipboard synced from remote"))
-                }
-            }
-        },
-        onFileTransfer = { status, progress ->
-            intent {
-                reduce {
-                    state.copy(
-                        fileTransferStatus = status,
-                        fileTransferProgress = progress,
-                    )
-                }
-            }
-        },
-        onCollabCursor = { cursor ->
-            intent {
-                reduce {
-                    val updated = if (cursor.active) {
-                        state.collaboratorCursors + (cursor.participantId to cursor)
-                    } else {
-                        state.collaboratorCursors - cursor.participantId
+            },
+            onClipboardPreview = { preview, showToast ->
+                intent {
+                    reduce { state.copy(clipboardPreview = preview) }
+                    if (showToast) {
+                        postSideEffect(SessionSideEffect.ShowToast("Clipboard synced from remote"))
                     }
-                    state.copy(collaboratorCursors = updated)
                 }
-            }
-        },
-        onClipboardSyncActive = { active ->
-            intent { reduce { state.copy(clipboardSyncActive = active) } }
-        },
-        onRemoteAudio = { frame ->
-            sessionMedia.maybeRecordAudioFrame(frame)
-            sessionMedia.playRemoteAudio(frame)
-        },
-        onChat = { message ->
-            intent {
-                reduce {
-                    state.copy(chatMessages = state.chatMessages + message)
+            },
+            onFileTransfer = { status, progress ->
+                intent {
+                    reduce {
+                        state.copy(
+                            fileTransferStatus = status,
+                            fileTransferProgress = progress,
+                        )
+                    }
                 }
-            }
-        },
-    )
+            },
+            onCollabCursor = { cursor ->
+                intent {
+                    reduce {
+                        val updated =
+                            if (cursor.active) {
+                                state.collaboratorCursors + (cursor.participantId to cursor)
+                            } else {
+                                state.collaboratorCursors - cursor.participantId
+                            }
+                        state.copy(collaboratorCursors = updated)
+                    }
+                }
+            },
+            onClipboardSyncActive = { active ->
+                intent { reduce { state.copy(clipboardSyncActive = active) } }
+            },
+            onRemoteAudio = { frame ->
+                sessionMedia.maybeRecordAudioFrame(frame)
+                sessionMedia.playRemoteAudio(frame)
+            },
+            onChat = { message ->
+                intent {
+                    reduce {
+                        state.copy(chatMessages = state.chatMessages + message)
+                    }
+                }
+            },
+        )
 
     // ── Domain delegates ───────────────────────────────────────────────────────
     // Each controller owns one feature slice (viewport, features, tunnels, chat,
     // display picker, finder) and mutates this VM's Orbit state through the shared
     // ContainerHost (this). Public methods below delegate to them.
-    private val viewportController = SessionViewportController(
-        host = this,
-        scope = scope,
-        configRepository = configRepository,
-        interactionLogger = interactionLogger,
-        frameProvider = { frameSink.value },
-    )
-    private val featureController = SessionFeatureController(
-        host = this,
-        scope = scope,
-        sessionMedia = sessionMedia,
-        interactionLogger = interactionLogger,
-        rustBridge = rustBridge,
-        engineProvider = { engine },
-    )
-    private val tunnelController = SessionTunnelController(
-        host = this,
-        scope = scope,
-        rustBridge = rustBridge,
-    )
-    private val chatController = SessionChatController(
-        host = this,
-        scope = scope,
-        rustBridge = rustBridge,
-    )
-    private val displayController = SessionDisplayController(
-        host = this,
-        scope = scope,
-        engineProvider = { engine },
-    )
-    private val finderController = SessionFinderController(
-        host = this,
-        scope = scope,
-        sessionRemoteIo = sessionRemoteIo,
-        interactionLogger = interactionLogger,
-        engineProvider = { engine },
-    )
+    private val viewportController =
+        SessionViewportController(
+            host = this,
+            scope = scope,
+            configRepository = configRepository,
+            interactionLogger = interactionLogger,
+            frameProvider = { frameSink.value },
+        )
+    private val featureController =
+        SessionFeatureController(
+            host = this,
+            scope = scope,
+            sessionMedia = sessionMedia,
+            interactionLogger = interactionLogger,
+            rustBridge = rustBridge,
+            engineProvider = { engine },
+        )
+    private val tunnelController =
+        SessionTunnelController(
+            host = this,
+            scope = scope,
+            rustBridge = rustBridge,
+        )
+    private val chatController =
+        SessionChatController(
+            host = this,
+            scope = scope,
+            rustBridge = rustBridge,
+        )
+    private val displayController =
+        SessionDisplayController(
+            host = this,
+            scope = scope,
+            engineProvider = { engine },
+        )
+    private val finderController =
+        SessionFinderController(
+            host = this,
+            scope = scope,
+            sessionRemoteIo = sessionRemoteIo,
+            interactionLogger = interactionLogger,
+            engineProvider = { engine },
+        )
 
     fun connect(hostId: String, profile: ConnectionProfile? = null) = intent {
         // Manual connect / first connect resets the auto-reconnect budget.
@@ -273,13 +283,14 @@ class SessionViewModel(
         val viewerConfig = config.viewer
         val savedPresetId = viewerConfig.lastViewportPresetId
         val pointerMode = RemotePointerMode.fromId(viewerConfig.lastPointerMode)
-        val displayName = when {
-            viewerConfig.lastConnectedHostId == hostId &&
-                !viewerConfig.lastConnectedHostName.isNullOrBlank() ->
-                viewerConfig.lastConnectedHostName!!
-            resolvedProfile.name.isNotBlank() && resolvedProfile.name != "Default" -> resolvedProfile.name
-            else -> hostId
-        }
+        val displayName =
+            when {
+                viewerConfig.lastConnectedHostId == hostId &&
+                    !viewerConfig.lastConnectedHostName.isNullOrBlank() ->
+                    viewerConfig.lastConnectedHostName!!
+                resolvedProfile.name.isNotBlank() && resolvedProfile.name != "Default" -> resolvedProfile.name
+                else -> hostId
+            }
         val vncCandidate = isVncSession(resolvedProfile, hostId)
         val rdpCandidate = !vncCandidate && isRdpSession(resolvedProfile, hostId)
         val macVncTarget = vncCandidate && isMacOsVncTarget(resolvedProfile)
@@ -313,7 +324,8 @@ class SessionViewModel(
             reduce {
                 state.copy(
                     connectionStatus = ConnectionStatus.NEGOTIATING,
-                    pendingVncAuth = PendingVncAuth(
+                    pendingVncAuth =
+                    PendingVncAuth(
                         hostId = hostId,
                         displayName = displayName,
                         authMode = resolvedProfile.vncAuthMode,
@@ -327,7 +339,8 @@ class SessionViewModel(
             reduce {
                 state.copy(
                     connectionStatus = ConnectionStatus.NEGOTIATING,
-                    pendingRdpAuth = PendingRdpAuth(
+                    pendingRdpAuth =
+                    PendingRdpAuth(
                         hostId = hostId,
                         displayName = displayName,
                         username = resolvedProfile.rdpUsername,
@@ -337,50 +350,55 @@ class SessionViewModel(
             }
             return@intent
         }
-        val negotiated = try {
-            sessionConnect.negotiateConnect(
-                profile = resolvedProfile,
-                config = config,
-                vncPassword = vncPassword,
-                rdpPassword = rdpPassword,
-            )
-        } catch (error: Exception) {
-            val message = classifyConnectionError(error)
-            interactionLogger.state(
-                "screen.session",
-                "connection_status",
-                mapOf("status" to ConnectionStatus.ERROR.name, "error" to message),
-            )
-            reduce {
-                state.copy(
-                    connectionStatus = ConnectionStatus.ERROR,
-                    errorMessage = message,
+        val negotiated =
+            try {
+                sessionConnect.negotiateConnect(
+                    profile = resolvedProfile,
+                    config = config,
+                    vncPassword = vncPassword,
+                    rdpPassword = rdpPassword,
                 )
+            } catch (error: Exception) {
+                val message = classifyConnectionError(error)
+                interactionLogger.state(
+                    "screen.session",
+                    "connection_status",
+                    mapOf("status" to ConnectionStatus.ERROR.name, "error" to message),
+                )
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.ERROR,
+                        errorMessage = message,
+                    )
+                }
+                postSideEffect(SessionSideEffect.ShowToast(message))
+                return@intent
             }
-            postSideEffect(SessionSideEffect.ShowToast(message))
-            return@intent
-        }
 
         reduce {
             state.copy(
                 connectionPath = negotiated.connectionPath,
                 resolvedEndpoint = negotiated.hostAddress ?: negotiated.relayEndpoint,
-                streamQualityLabel = "${qualityProfile.label} · ${negotiated.agreed.maxResolution.width}×${negotiated.agreed.maxResolution.height}",
+                streamQualityLabel =
+                "${qualityProfile.label} · " +
+                    "${negotiated.agreed.maxResolution.width}×${negotiated.agreed.maxResolution.height}",
             )
         }
 
         if (negotiated.agreed.e2ee && negotiated.agreed.transport != TransportType.VNC) {
-            val certPath = negotiated.hostCertB64?.let(::stageRelayHostCert)?.let(::resolveHostCertPath)
-                ?: negotiated.certPath?.let(::resolveHostCertPath)
-                ?: resolveHostCertPath(config.viewer.hostCertPath)
-            val fingerprint = runCatching { rustBridge.certFingerprint(certPath) }.getOrElse {
-                val message = "Couldn't verify host certificate."
-                reduce {
-                    state.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = message)
+            val certPath =
+                negotiated.hostCertB64?.let(::stageRelayHostCert)?.let(::resolveHostCertPath)
+                    ?: negotiated.certPath?.let(::resolveHostCertPath)
+                    ?: resolveHostCertPath(config.viewer.hostCertPath)
+            val fingerprint =
+                runCatching { rustBridge.certFingerprint(certPath) }.getOrElse {
+                    val message = "Couldn't verify host certificate."
+                    reduce {
+                        state.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = message)
+                    }
+                    postSideEffect(SessionSideEffect.ShowToast(message))
+                    return@intent
                 }
-                postSideEffect(SessionSideEffect.ShowToast(message))
-                return@intent
-            }
             when (
                 SessionLifecyclePolicy.certTrustDecision(
                     hostId = hostId,
@@ -401,7 +419,8 @@ class SessionViewModel(
                     reduce {
                         state.copy(
                             connectionStatus = ConnectionStatus.NEGOTIATING,
-                            pendingCertTrust = PendingCertTrust(
+                            pendingCertTrust =
+                            PendingCertTrust(
                                 hostId = hostId,
                                 displayName = state.hostDisplayName,
                                 fingerprint = fingerprint,
@@ -437,26 +456,28 @@ class SessionViewModel(
                 errorMessage = null,
             )
         }
-        val negotiated = try {
-            sessionConnect.negotiateConnect(
-                profile = profile.copy(
-                    vncUsername = username ?: profile.vncUsername,
-                ),
-                config = config,
-                vncPassword = password,
-            )
-        } catch (error: Exception) {
-            val message = classifyConnectionError(error)
-            reduce {
-                state.copy(
-                    connectionStatus = ConnectionStatus.ERROR,
-                    errorMessage = message,
-                    pendingVncAuth = pending,
+        val negotiated =
+            try {
+                sessionConnect.negotiateConnect(
+                    profile =
+                    profile.copy(
+                        vncUsername = username ?: profile.vncUsername,
+                    ),
+                    config = config,
+                    vncPassword = password,
                 )
+            } catch (error: Exception) {
+                val message = classifyConnectionError(error)
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.ERROR,
+                        errorMessage = message,
+                        pendingVncAuth = pending,
+                    )
+                }
+                postSideEffect(SessionSideEffect.ShowToast(message))
+                return@intent
             }
-            postSideEffect(SessionSideEffect.ShowToast(message))
-            return@intent
-        }
         pendingVncNegotiated = negotiated
         openProtocolConnection(
             hostId = pending.hostId,
@@ -489,11 +510,12 @@ class SessionViewModel(
     fun respondToPermissionRequest(granted: Boolean, always: Boolean) = intent {
         val pending = state.pendingPermissionRequest
         reduce {
-            val perms = if (pending != null && granted && always) {
-                state.permissions.withGrant(pending.action, always = true)
-            } else {
-                state.permissions
-            }
+            val perms =
+                if (pending != null && granted && always) {
+                    state.permissions.withGrant(pending.action, always = true)
+                } else {
+                    state.permissions
+                }
             state.copy(permissions = perms, pendingPermissionRequest = null)
         }
         if (pending != null) {
@@ -503,7 +525,8 @@ class SessionViewModel(
                     engine?.sendPermissionResponse(
                         action = action,
                         granted = granted,
-                        scope = if (always) {
+                        scope =
+                        if (always) {
                             com.luminaflex.engine.protocol.PermissionScope.ALWAYS
                         } else {
                             com.luminaflex.engine.protocol.PermissionScope.ONCE
@@ -548,27 +571,29 @@ class SessionViewModel(
                 errorMessage = null,
             )
         }
-        val negotiated = try {
-            sessionConnect.negotiateConnect(
-                profile = profile.copy(
-                    rdpUsername = username,
-                    rdpDomain = domain,
-                ),
-                config = config,
-                rdpPassword = password,
-            )
-        } catch (error: Exception) {
-            val message = classifyConnectionError(error)
-            reduce {
-                state.copy(
-                    connectionStatus = ConnectionStatus.ERROR,
-                    errorMessage = message,
-                    pendingRdpAuth = pending,
+        val negotiated =
+            try {
+                sessionConnect.negotiateConnect(
+                    profile =
+                    profile.copy(
+                        rdpUsername = username,
+                        rdpDomain = domain,
+                    ),
+                    config = config,
+                    rdpPassword = password,
                 )
+            } catch (error: Exception) {
+                val message = classifyConnectionError(error)
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.ERROR,
+                        errorMessage = message,
+                        pendingRdpAuth = pending,
+                    )
+                }
+                postSideEffect(SessionSideEffect.ShowToast(message))
+                return@intent
             }
-            postSideEffect(SessionSideEffect.ShowToast(message))
-            return@intent
-        }
         scope.launch {
             credentialVault.saveRdpPassword(pending.hostId, pending.displayName, password)
         }
@@ -598,8 +623,10 @@ class SessionViewModel(
         val profile = lastProfile ?: return@intent
         configRepository.updateConfig { current ->
             current.copy(
-                security = current.security.copy(
-                    trustedCertFingerprints = current.security.trustedCertFingerprints +
+                security =
+                current.security.copy(
+                    trustedCertFingerprints =
+                    current.security.trustedCertFingerprints +
                         (pending.hostId to pending.fingerprint),
                 ),
             )
@@ -642,10 +669,11 @@ class SessionViewModel(
             connectivity.connectP2P(profile.hostId)
         }
 
-        val protocolEngine = engineFactory.create(
-            transport = negotiated.agreed.transport,
-            capabilities = negotiated.agreed,
-        )
+        val protocolEngine =
+            engineFactory.create(
+                transport = negotiated.agreed.transport,
+                capabilities = negotiated.agreed,
+            )
         engine = protocolEngine
 
         val vncSession = negotiated.agreed.transport == TransportType.VNC
@@ -660,114 +688,121 @@ class SessionViewModel(
             )
         }
         val colorSpace = qualityProfile.colorSpace.name
-        val adaptiveActive = setupAdaptiveQuality(
-            protocolEngine = protocolEngine,
-            colorSpace = colorSpace,
-            adaptiveEnabled = streaming.adaptiveQuality && !protocolBridgeSession,
-        )
+        val adaptiveActive =
+            setupAdaptiveQuality(
+                protocolEngine = protocolEngine,
+                colorSpace = colorSpace,
+                adaptiveEnabled = streaming.adaptiveQuality && !protocolBridgeSession,
+            )
         reduce { state.copy(adaptiveQualityActive = adaptiveActive) }
 
-        protocolEngine.connect(negotiated).onSuccess {
-            interactionLogger.setSessionContext(sessionId = negotiated.sessionId, hostId = hostId)
-            interactionLogger.state(
-                "screen.session",
-                "connection_status",
-                mapOf(
-                    "status" to ConnectionStatus.CONNECTED.name,
-                    "session_id" to negotiated.sessionId,
-                    "transport" to negotiated.agreed.transport.name,
-                ),
-            )
-            configRepository.updateConfig { config ->
-                config.copy(
-                    viewer = config.viewer.copy(
-                        lastConnectedHostId = hostId,
-                        lastConnectedHostName = config.viewer.lastConnectedHostName ?: hostId,
+        protocolEngine
+            .connect(negotiated)
+            .onSuccess {
+                interactionLogger.setSessionContext(sessionId = negotiated.sessionId, hostId = hostId)
+                interactionLogger.state(
+                    "screen.session",
+                    "connection_status",
+                    mapOf(
+                        "status" to ConnectionStatus.CONNECTED.name,
+                        "session_id" to negotiated.sessionId,
+                        "transport" to negotiated.agreed.transport.name,
                     ),
                 )
-            }
-            negotiated.vncPassword?.let { savedPassword ->
-                scope.launch {
-                    credentialVault.saveVncPassword(
-                        hostId = hostId,
-                        displayName = state.hostDisplayName,
-                        password = savedPassword,
-                    )
-                }
-            }
-            val bridgeRecording = protocolBridgeSession && isSessionRecordingExportSupported()
-            autoReconnectAttempts = 0
-            reduce {
-                state.copy(
-                    connectionStatus = ConnectionStatus.CONNECTED,
-                    collaborationSupported = negotiated.agreed.collaboration && !protocolBridgeSession,
-                    collaborationEnabled = false,
-                    audioSupported = (negotiated.agreed.bidirectionalAudio && !protocolBridgeSession) ||
-                        rdpSession,
-                    audioEnabled = false,
-                    recordingSupported = if (protocolBridgeSession) {
-                        bridgeRecording
-                    } else {
-                        negotiated.agreed.recording
-                    },
-                    partialRecording = protocolBridgeSession,
-                    recordingEnabled = false,
-                    curtainMode = false,
-                )
-            }
-            pluginCoordinator.onSessionConnected(negotiated.sessionId)
-            engineObserver.observe(
-                protocolEngine = protocolEngine,
-                currentViewportPreset = { state.viewportPreset },
-            )
-            // A manual preset freezes the stream at its fixed level; apply it on connect so
-            // it takes effect immediately. AUTO adapts up/down from the negotiated config.
-            adaptiveQuality?.let { controller ->
-                if (controller.currentPreset() != QualityPreset.AUTO) {
-                    val level = controller.level.value
-                    scope.launch {
-                        protocolEngine.sendStreamConfig(
-                            maxWidth = level.width,
-                            maxHeight = level.height,
-                            bitrateKbps = level.bitrateKbps,
-                            maxFps = level.maxFps,
-                            colorSpace = colorSpace,
-                        )
-                    }
-                }
-            }
-        }.onFailure { error ->
-            if (vncSession && isVncAuthFailure(error)) {
-                reduce {
-                    state.copy(
-                        connectionStatus = ConnectionStatus.NEGOTIATING,
-                        errorMessage = null,
-                        pendingVncAuth = PendingVncAuth(
-                            hostId = hostId,
-                            displayName = state.hostDisplayName,
-                            authMode = profile.vncAuthMode,
-                            username = profile.vncUsername,
+                configRepository.updateConfig { config ->
+                    config.copy(
+                        viewer =
+                        config.viewer.copy(
+                            lastConnectedHostId = hostId,
+                            lastConnectedHostName = config.viewer.lastConnectedHostName ?: hostId,
                         ),
                     )
                 }
-                pendingVncNegotiated = negotiated
-                return@intent
-            }
-            val message = classifyConnectionError(error)
-            interactionLogger.state(
-                "screen.session",
-                "connection_status",
-                mapOf("status" to ConnectionStatus.ERROR.name, "error" to message),
-            )
-            reduce {
-                state.copy(
-                    connectionStatus = ConnectionStatus.ERROR,
-                    errorMessage = message,
+                negotiated.vncPassword?.let { savedPassword ->
+                    scope.launch {
+                        credentialVault.saveVncPassword(
+                            hostId = hostId,
+                            displayName = state.hostDisplayName,
+                            password = savedPassword,
+                        )
+                    }
+                }
+                val bridgeRecording = protocolBridgeSession && isSessionRecordingExportSupported()
+                autoReconnectAttempts = 0
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.CONNECTED,
+                        collaborationSupported = negotiated.agreed.collaboration && !protocolBridgeSession,
+                        collaborationEnabled = false,
+                        audioSupported =
+                        (negotiated.agreed.bidirectionalAudio && !protocolBridgeSession) ||
+                            rdpSession,
+                        audioEnabled = false,
+                        recordingSupported =
+                        if (protocolBridgeSession) {
+                            bridgeRecording
+                        } else {
+                            negotiated.agreed.recording
+                        },
+                        partialRecording = protocolBridgeSession,
+                        recordingEnabled = false,
+                        curtainMode = false,
+                    )
+                }
+                pluginCoordinator.onSessionConnected(negotiated.sessionId)
+                engineObserver.observe(
+                    protocolEngine = protocolEngine,
+                    currentViewportPreset = { state.viewportPreset },
                 )
+                // A manual preset freezes the stream at its fixed level; apply it on connect so
+                // it takes effect immediately. AUTO adapts up/down from the negotiated config.
+                adaptiveQuality?.let { controller ->
+                    if (controller.currentPreset() != QualityPreset.AUTO) {
+                        val level = controller.level.value
+                        scope.launch {
+                            protocolEngine.sendStreamConfig(
+                                maxWidth = level.width,
+                                maxHeight = level.height,
+                                bitrateKbps = level.bitrateKbps,
+                                maxFps = level.maxFps,
+                                colorSpace = colorSpace,
+                            )
+                        }
+                    }
+                }
+            }.onFailure { error ->
+                if (vncSession && isVncAuthFailure(error)) {
+                    reduce {
+                        state.copy(
+                            connectionStatus = ConnectionStatus.NEGOTIATING,
+                            errorMessage = null,
+                            pendingVncAuth =
+                            PendingVncAuth(
+                                hostId = hostId,
+                                displayName = state.hostDisplayName,
+                                authMode = profile.vncAuthMode,
+                                username = profile.vncUsername,
+                            ),
+                        )
+                    }
+                    pendingVncNegotiated = negotiated
+                    return@intent
+                }
+                val message = classifyConnectionError(error)
+                interactionLogger.state(
+                    "screen.session",
+                    "connection_status",
+                    mapOf("status" to ConnectionStatus.ERROR.name, "error" to message),
+                )
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.ERROR,
+                        errorMessage = message,
+                    )
+                }
+                postSideEffect(SessionSideEffect.ShowToast(message))
+                scheduleAutoReconnect(message)
             }
-            postSideEffect(SessionSideEffect.ShowToast(message))
-            scheduleAutoReconnect(message)
-        }
         pendingNegotiated = null
         pendingVncNegotiated = null
     }
@@ -784,74 +819,75 @@ class SessionViewModel(
      * publishes the level for the UI. Bridge sessions, or sessions with adaptive quality
      * disabled, get no controller and keep the default level.
      */
-    private fun setupAdaptiveQuality(
-        protocolEngine: ProtocolEngine,
-        colorSpace: String,
-        adaptiveEnabled: Boolean,
-    ): Boolean {
+    private fun setupAdaptiveQuality(protocolEngine: ProtocolEngine, colorSpace: String, adaptiveEnabled: Boolean): Boolean {
         adaptiveQualityLevelJob?.cancel()
         adaptiveQuality = null
         if (!adaptiveEnabled) return false
-        val controller = AdaptiveQualityController(
-            initialPreset = _qualityPreset.value,
-            onConfigChange = { bitrateKbps, maxFps, maxWidth, maxHeight ->
-                scope.launch {
-                    protocolEngine.sendStreamConfig(
-                        maxWidth = maxWidth,
-                        maxHeight = maxHeight,
-                        bitrateKbps = bitrateKbps,
-                        maxFps = maxFps,
-                        colorSpace = colorSpace,
-                    )
-                }
-            },
-        )
+        val controller =
+            AdaptiveQualityController(
+                initialPreset = _qualityPreset.value,
+                onConfigChange = { bitrateKbps, maxFps, maxWidth, maxHeight ->
+                    scope.launch {
+                        protocolEngine.sendStreamConfig(
+                            maxWidth = maxWidth,
+                            maxHeight = maxHeight,
+                            bitrateKbps = bitrateKbps,
+                            maxFps = maxFps,
+                            colorSpace = colorSpace,
+                        )
+                    }
+                },
+            )
         adaptiveQuality = controller
-        adaptiveQualityLevelJob = scope.launch {
-            controller.level.collect { level ->
-                _adaptiveQualityLevel.value = level
-                intent {
-                    reduce { state.copy(streamQualityLabel = qualityLabel(controller.currentPreset(), level)) }
+        adaptiveQualityLevelJob =
+            scope.launch {
+                controller.level.collect { level ->
+                    _adaptiveQualityLevel.value = level
+                    intent {
+                        reduce { state.copy(streamQualityLabel = qualityLabel(controller.currentPreset(), level)) }
+                    }
                 }
             }
-        }
         return true
     }
 
     private fun qualityLabel(preset: QualityPreset, level: AdaptiveQualityLevel): String {
         val dims = "${level.width}×${level.height}"
-        val mode = when (preset) {
-            QualityPreset.AUTO -> "Auto"
-            QualityPreset.QUALITY -> "Quality"
-            QualityPreset.BALANCED -> "Balanced"
-            QualityPreset.LOW_BANDWIDTH -> "Data Saver"
-        }
+        val mode =
+            when (preset) {
+                QualityPreset.AUTO -> "Auto"
+                QualityPreset.QUALITY -> "Quality"
+                QualityPreset.BALANCED -> "Balanced"
+                QualityPreset.LOW_BANDWIDTH -> "Data Saver"
+            }
         return if (preset == QualityPreset.AUTO) "$mode · ${level.name} ($dims)" else "$mode · $dims"
     }
-
-
 
     private fun scheduleAutoReconnect(message: String) {
         scope.launch {
             val config = configRepository.getConfig()
             if (!sessionConnect.shouldAutoReconnect(config, message)) return@launch
             val attempt = autoReconnectAttempts
-            val delayMs = SessionLifecyclePolicy.nextReconnectDelayMs(attempt) ?: run {
-                intent {
-                    reduce {
-                        state.copy(
-                            connectionStatus = ConnectionStatus.ERROR,
-                            errorMessage = "Couldn't reconnect after ${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries. Tap Retry.",
+            val exhaustedMessage =
+                "Couldn't reconnect after " +
+                    "${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries. Tap Retry."
+            val delayMs =
+                SessionLifecyclePolicy.nextReconnectDelayMs(attempt) ?: run {
+                    intent {
+                        reduce {
+                            state.copy(
+                                connectionStatus = ConnectionStatus.ERROR,
+                                errorMessage = exhaustedMessage,
+                            )
+                        }
+                        postSideEffect(
+                            SessionSideEffect.ShowToast(
+                                "Couldn't reconnect after ${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries",
+                            ),
                         )
                     }
-                    postSideEffect(
-                        SessionSideEffect.ShowToast(
-                            "Couldn't reconnect after ${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries",
-                        ),
-                    )
+                    return@launch
                 }
-                return@launch
-            }
             autoReconnectAttempts = attempt + 1
             intent {
                 frameSink.value = null
@@ -860,7 +896,11 @@ class SessionViewModel(
                 reduce {
                     state.copy(
                         connectionStatus = ConnectionStatus.RECONNECTING,
-                        errorMessage = SessionLifecyclePolicy.reconnectingStatusMessage(attempt, delayMs),
+                        errorMessage =
+                        SessionLifecyclePolicy.reconnectingStatusMessage(
+                            attempt,
+                            delayMs,
+                        ),
                     )
                 }
             }
@@ -869,6 +909,7 @@ class SessionViewModel(
             val profile = lastProfile ?: return@launch
             // Bail if the user disconnected while we were waiting.
             if (container.stateFlow.value.connectionStatus != ConnectionStatus.RECONNECTING) return@launch
+            engineObserver.stopObserving()
             engine?.disconnect()
             engine = null
             connect(hostId, profile)
@@ -887,6 +928,7 @@ class SessionViewModel(
         autoReconnectAttempts = 0
         val hostId = state.hostId
         val profile = lastProfile ?: return@intent
+        engineObserver.stopObserving()
         engine?.disconnect()
         engine = null
         frameSink.value = null
@@ -908,7 +950,7 @@ class SessionViewModel(
         lastFramePresets = null
         lastFrameViewport = null
         interactionLogger.action("screen.session", "session.disconnect", mapOf("host_id" to hostId))
-        engineObserver.stopClipboardSync()
+        engineObserver.stopObserving()
         if (sessionMedia.sessionRecordingActive) {
             val stop = sessionMedia.stopRecording()
             when {
@@ -1010,8 +1052,7 @@ class SessionViewModel(
     fun switchSides() = featureController.switchSides()
 
     // ── Session transfer ───────────────────────────────────────────────────────
-    fun transferSession(targetDeviceId: String, message: String?) =
-        featureController.transferSession(targetDeviceId, message)
+    fun transferSession(targetDeviceId: String, message: String?) = featureController.transferSession(targetDeviceId, message)
 
     // ── VPN tunnel ──────────────────────────────────────────────────────────────
     fun toggleVpn() = featureController.toggleVpn()
@@ -1045,23 +1086,19 @@ class SessionViewModel(
         sessionInput.sendTrackpadTap(engine, frame, state.trackpadCursorX, state.trackpadCursorY, state.permissions)
     }
 
-    fun sendTrackpadDrag(
-        deltaX: Float,
-        deltaY: Float,
-        canvasWidth: Float,
-        canvasHeight: Float,
-    ) = intent {
+    fun sendTrackpadDrag(deltaX: Float, deltaY: Float, canvasWidth: Float, canvasHeight: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = frameSink.value ?: return@intent
-        val drag = sessionInput.trackpadDragResult(
-            cursorX = state.trackpadCursorX,
-            cursorY = state.trackpadCursorY,
-            deltaX = deltaX,
-            deltaY = deltaY,
-            canvasWidth = canvasWidth,
-            canvasHeight = canvasHeight,
-            frame = frame,
-        ) ?: return@intent
+        val drag =
+            sessionInput.trackpadDragResult(
+                cursorX = state.trackpadCursorX,
+                cursorY = state.trackpadCursorY,
+                deltaX = deltaX,
+                deltaY = deltaY,
+                canvasWidth = canvasWidth,
+                canvasHeight = canvasHeight,
+                frame = frame,
+            ) ?: return@intent
         val (point, norm) = drag
         reduce {
             state.copy(
@@ -1105,28 +1142,27 @@ class SessionViewModel(
         reduce { state.copy(touchBarSheetVisible = false) }
     }
 
-    fun sendRemoteText(
-        text: String,
-        mode: RemoteTextDeliveryMode = RemoteTextDeliveryMode.PASTE,
-    ) = intent {
+    fun sendRemoteText(text: String, mode: RemoteTextDeliveryMode = RemoteTextDeliveryMode.PASTE) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED ||
             state.watchOnlyMode ||
             text.isEmpty()
         ) {
             return@intent
         }
-        sessionInput.sendText(engine, text, mode, state.permissions)?.onSuccess {
-            postSideEffect(
-                SessionSideEffect.ShowToast(
-                    when (mode) {
-                        RemoteTextDeliveryMode.PASTE -> "Pasted to remote"
-                        RemoteTextDeliveryMode.TYPE -> "Sent to remote"
-                    },
-                ),
-            )
-        }?.onFailure { error ->
-            postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't send text"))
-        }
+        sessionInput
+            .sendText(engine, text, mode, state.permissions)
+            ?.onSuccess {
+                postSideEffect(
+                    SessionSideEffect.ShowToast(
+                        when (mode) {
+                            RemoteTextDeliveryMode.PASTE -> "Pasted to remote"
+                            RemoteTextDeliveryMode.TYPE -> "Sent to remote"
+                        },
+                    ),
+                )
+            }?.onFailure { error ->
+                postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't send text"))
+            }
     }
 
     fun sendAbsoluteMove(normalizedX: Float, normalizedY: Float) = intent {
@@ -1157,8 +1193,7 @@ class SessionViewModel(
         sessionInput.sendScroll(engine, deltaX, deltaY, state.permissions)
     }
 
-    fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) =
-        viewportController.updateViewportTransform(zoom, panX, panY)
+    fun updateViewportTransform(zoom: Float, panX: Float, panY: Float) = viewportController.updateViewportTransform(zoom, panX, panY)
 
     fun resetViewportTransform() = viewportController.resetViewportTransform()
 
@@ -1171,11 +1206,11 @@ class SessionViewModel(
     fun cycleDisplay() = displayController.cycleDisplay()
 
     fun syncClipboardToHost(text: String) = intent {
-        engine?.sendClipboard(ClipboardPayload(text = text))
+        engine
+            ?.sendClipboard(ClipboardPayload(text = text))
             ?.onSuccess {
                 postSideEffect(SessionSideEffect.ShowToast("Pasted to remote clipboard"))
-            }
-            ?.onFailure { error ->
+            }?.onFailure { error ->
                 postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Clipboard failed"))
             }
     }
@@ -1194,8 +1229,7 @@ class SessionViewModel(
                 outcome.result
                     ?.onSuccess {
                         postSideEffect(SessionSideEffect.ShowToast("Sending ${outcome.fileName}…"))
-                    }
-                    ?.onFailure { error ->
+                    }?.onFailure { error ->
                         postSideEffect(
                             SessionSideEffect.ShowToast(error.message ?: "Couldn't send photo"),
                         )
@@ -1245,11 +1279,11 @@ class SessionViewModel(
             return@intent
         }
         val fileName = sessionRemoteIo.fileNameOf(path)
-        sessionRemoteIo.uploadFile(engine, path, state.permissions)
+        sessionRemoteIo
+            .uploadFile(engine, path, state.permissions)
             ?.onSuccess {
                 postSideEffect(SessionSideEffect.ShowToast("Sending $fileName…"))
-            }
-            ?.onFailure { error ->
+            }?.onFailure { error ->
                 postSideEffect(SessionSideEffect.ShowToast(error.message ?: "Couldn't send file"))
             }
     }
@@ -1263,21 +1297,29 @@ internal fun classifyConnectionError(error: Throwable): String {
     val text = error.message?.lowercase().orEmpty()
     // Auth/credential failures first — they read like "couldn't connect" but the
     // fix is the password, not the network.
-    if (text.contains("auth") || text.contains("password") || text.contains("credential") ||
-        text.contains("unauthorized") || text.contains("forbidden")
+    if (text.contains("auth") ||
+        text.contains("password") ||
+        text.contains("credential") ||
+        text.contains("unauthorized") ||
+        text.contains("forbidden")
     ) {
         return ConnectionErrorMessages.AUTH_FAILED
     }
     return when {
         text.contains("relay") || text.contains("502") || text.contains("503") || text.contains("504") ->
             ConnectionErrorMessages.RELAY_ERROR
-        text.contains("timeout") || text.contains("timed out") || text.contains("deadline") ||
+        text.contains("timeout") ||
+            text.contains("timed out") ||
+            text.contains("deadline") ||
             text.contains("expired") ->
             ConnectionErrorMessages.NETWORK_TIMEOUT
         text.contains("refused") || text.contains("reset by peer") || text.contains("connection reset") ->
             ConnectionErrorMessages.CONNECTION_REFUSED
-        text.contains("not found") || text.contains("no such host") || text.contains("unknown host") ||
-            text.contains("name resolution") || text.contains("unable to resolve") ->
+        text.contains("not found") ||
+            text.contains("no such host") ||
+            text.contains("unknown host") ||
+            text.contains("name resolution") ||
+            text.contains("unable to resolve") ->
             ConnectionErrorMessages.HOST_NOT_FOUND
         else -> ConnectionErrorMessages.GENERIC
     }

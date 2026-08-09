@@ -2,11 +2,11 @@ package com.luminaflex.domain.model
 
 fun ConnectivitySettings.iceServersFromConfig(): List<IceServerConfig> {
     // Prefer the full bootstrap list (udp+tcp+tls TURN) when present.
-    val stored = iceServers
-        .map { server ->
-            server.copy(urls = server.urls.map { it.trim() }.filter { it.isNotEmpty() })
-        }
-        .filter { it.urls.isNotEmpty() }
+    val stored =
+        iceServers
+            .map { server ->
+                server.copy(urls = server.urls.map { it.trim() }.filter { it.isNotEmpty() })
+            }.filter { it.urls.isNotEmpty() }
     if (stored.isNotEmpty()) return stored
 
     val servers = mutableListOf<IceServerConfig>()

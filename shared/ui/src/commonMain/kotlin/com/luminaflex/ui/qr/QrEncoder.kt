@@ -16,7 +16,10 @@ package com.luminaflex.ui.qr
 
 /** Error-correction levels, indexed 0-3 in the block-configuration table. */
 enum class QrEcLevel(val bits: Int) {
-    L(0b01), M(0b00), Q(0b11), H(0b10),
+    L(0b01),
+    M(0b00),
+    Q(0b11),
+    H(0b10),
 }
 
 /** A rendered QR: [size] modules per side, [matrix] holds 1 = dark, 0 = light. */
@@ -30,24 +33,64 @@ private object QrCodec {
      * Per-version RS block configuration, flat-indexed `(version-1)*4 + ecIndex`.
      * `intArrayOf(ecPerBlock, g1Blocks, g1Data, g2Blocks, g2Data)`.
      */
-    private val EC_BLOCKS: Array<IntArray> = arrayOf(
-        intArrayOf(7, 1, 19, 0, 0), intArrayOf(10, 1, 16, 0, 0), intArrayOf(13, 1, 13, 0, 0), intArrayOf(17, 1, 9, 0, 0),
-        intArrayOf(10, 1, 34, 0, 0), intArrayOf(16, 1, 28, 0, 0), intArrayOf(22, 1, 22, 0, 0), intArrayOf(28, 1, 16, 0, 0),
-        intArrayOf(15, 1, 55, 0, 0), intArrayOf(26, 1, 44, 0, 0), intArrayOf(18, 2, 17, 0, 0), intArrayOf(22, 2, 13, 0, 0),
-        intArrayOf(20, 1, 80, 0, 0), intArrayOf(18, 2, 32, 0, 0), intArrayOf(26, 2, 24, 0, 0), intArrayOf(16, 4, 9, 0, 0),
-        intArrayOf(26, 1, 108, 0, 0), intArrayOf(24, 2, 43, 0, 0), intArrayOf(18, 2, 15, 2, 16), intArrayOf(22, 2, 11, 2, 12),
-        intArrayOf(18, 2, 68, 0, 0), intArrayOf(16, 4, 27, 0, 0), intArrayOf(24, 4, 19, 0, 0), intArrayOf(28, 4, 15, 0, 0),
-        intArrayOf(20, 2, 78, 0, 0), intArrayOf(18, 4, 31, 0, 0), intArrayOf(18, 2, 14, 4, 15), intArrayOf(26, 4, 13, 1, 14),
-        intArrayOf(24, 2, 97, 0, 0), intArrayOf(22, 2, 38, 2, 39), intArrayOf(22, 4, 18, 2, 19), intArrayOf(26, 4, 14, 2, 15),
-        intArrayOf(30, 2, 116, 0, 0), intArrayOf(22, 3, 36, 2, 37), intArrayOf(20, 4, 16, 4, 17), intArrayOf(24, 4, 12, 4, 13),
-        intArrayOf(18, 2, 68, 2, 69), intArrayOf(26, 4, 43, 1, 44), intArrayOf(24, 6, 19, 2, 20), intArrayOf(28, 6, 15, 2, 16),
-    )
+    private val EC_BLOCKS: Array<IntArray> =
+        arrayOf(
+            intArrayOf(7, 1, 19, 0, 0),
+            intArrayOf(10, 1, 16, 0, 0),
+            intArrayOf(13, 1, 13, 0, 0),
+            intArrayOf(17, 1, 9, 0, 0),
+            intArrayOf(10, 1, 34, 0, 0),
+            intArrayOf(16, 1, 28, 0, 0),
+            intArrayOf(22, 1, 22, 0, 0),
+            intArrayOf(28, 1, 16, 0, 0),
+            intArrayOf(15, 1, 55, 0, 0),
+            intArrayOf(26, 1, 44, 0, 0),
+            intArrayOf(18, 2, 17, 0, 0),
+            intArrayOf(22, 2, 13, 0, 0),
+            intArrayOf(20, 1, 80, 0, 0),
+            intArrayOf(18, 2, 32, 0, 0),
+            intArrayOf(26, 2, 24, 0, 0),
+            intArrayOf(16, 4, 9, 0, 0),
+            intArrayOf(26, 1, 108, 0, 0),
+            intArrayOf(24, 2, 43, 0, 0),
+            intArrayOf(18, 2, 15, 2, 16),
+            intArrayOf(22, 2, 11, 2, 12),
+            intArrayOf(18, 2, 68, 0, 0),
+            intArrayOf(16, 4, 27, 0, 0),
+            intArrayOf(24, 4, 19, 0, 0),
+            intArrayOf(28, 4, 15, 0, 0),
+            intArrayOf(20, 2, 78, 0, 0),
+            intArrayOf(18, 4, 31, 0, 0),
+            intArrayOf(18, 2, 14, 4, 15),
+            intArrayOf(26, 4, 13, 1, 14),
+            intArrayOf(24, 2, 97, 0, 0),
+            intArrayOf(22, 2, 38, 2, 39),
+            intArrayOf(22, 4, 18, 2, 19),
+            intArrayOf(26, 4, 14, 2, 15),
+            intArrayOf(30, 2, 116, 0, 0),
+            intArrayOf(22, 3, 36, 2, 37),
+            intArrayOf(20, 4, 16, 4, 17),
+            intArrayOf(24, 4, 12, 4, 13),
+            intArrayOf(18, 2, 68, 2, 69),
+            intArrayOf(26, 4, 43, 1, 44),
+            intArrayOf(24, 6, 19, 2, 20),
+            intArrayOf(28, 6, 15, 2, 16),
+        )
 
     /** Alignment-pattern center coordinates per version (v1 has none). */
-    private val ALIGNMENT: Array<IntArray> = arrayOf(
-        intArrayOf(), intArrayOf(6, 18), intArrayOf(6, 22), intArrayOf(6, 26), intArrayOf(6, 30),
-        intArrayOf(6, 34), intArrayOf(6, 22, 38), intArrayOf(6, 24, 42), intArrayOf(6, 26, 46), intArrayOf(6, 28, 50),
-    )
+    private val ALIGNMENT: Array<IntArray> =
+        arrayOf(
+            intArrayOf(),
+            intArrayOf(6, 18),
+            intArrayOf(6, 22),
+            intArrayOf(6, 26),
+            intArrayOf(6, 30),
+            intArrayOf(6, 34),
+            intArrayOf(6, 22, 38),
+            intArrayOf(6, 24, 42),
+            intArrayOf(6, 26, 46),
+            intArrayOf(6, 28, 50),
+        )
 
     // Galois field GF(256), primitive polynomial 0x11D.
     private val GF_EXP = IntArray(512)
@@ -114,7 +157,10 @@ private object QrCodec {
         val cfg = EC_BLOCKS[(version - 1) * 4 + ecIndex]
         val dataCodewords = cfg[1] * cfg[2] + cfg[3] * cfg[4]
         val ecPerBlock = cfg[0]
-        val g1Blocks = cfg[1]; val g1Data = cfg[2]; val g2Blocks = cfg[3]; val g2Data = cfg[4]
+        val g1Blocks = cfg[1]
+        val g1Data = cfg[2]
+        val g2Blocks = cfg[3]
+        val g2Data = cfg[4]
 
         val bits = ArrayList<Int>(dataCodewords * 8)
         val put = { value: Int, length: Int ->
@@ -126,7 +172,10 @@ private object QrCodec {
 
         val capacity = dataCodewords * 8
         var term = 0
-        while (term < 4 && bits.size < capacity) { bits.add(0); term++ }
+        while (term < 4 && bits.size < capacity) {
+            bits.add(0)
+            term++
+        }
         while (bits.size % 8 != 0) bits.add(0)
 
         val bytes = ArrayList<Int>(dataCodewords)
@@ -136,11 +185,15 @@ private object QrCodec {
             bytes.add(b)
         }
         var pad = 0
-        while (bytes.size < dataCodewords) { bytes.add(PAD_BYTES[pad % 2]); pad++ }
+        while (bytes.size < dataCodewords) {
+            bytes.add(PAD_BYTES[pad % 2])
+            pad++
+        }
 
         val dataBlocks = ArrayList<IntArray>()
         val ecBlocks = ArrayList<IntArray>()
         var offset = 0
+
         fun build(count: Int, size: Int) {
             repeat(count) {
                 val block = IntArray(size) { bytes[offset + it] }
@@ -164,23 +217,31 @@ private object QrCodec {
     }
 
     private fun placeFinder(matrix: IntArray, reserved: IntArray, size: Int, r0: Int, c0: Int) {
-        for (dr in -1..7) for (dc in -1..7) {
-            val r = r0 + dr; val c = c0 + dc
-            if (r < 0 || r >= size || c < 0 || c >= size) continue
-            reserved[r * size + c] = 1
-            val border = dr == 0 || dr == 6 || dc == 0 || dc == 6
-            val core = dr in 2..4 && dc in 2..4
-            matrix[r * size + c] = if (border || core) 1 else 0
+        for (dr in -1..7) {
+            for (dc in -1..7) {
+                val r = r0 + dr
+                val c = c0 + dc
+                if (r < 0 || r >= size || c < 0 || c >= size) continue
+                reserved[r * size + c] = 1
+                val border = dr == 0 || dr == 6 || dc == 0 || dc == 6
+                val core = dr in 2..4 && dc in 2..4
+                matrix[r * size + c] = if (border || core) 1 else 0
+            }
         }
     }
 
     private fun placeAlignment(matrix: IntArray, reserved: IntArray, size: Int, centers: IntArray) {
-        for (r in centers) for (c in centers) {
-            if ((r == 6 && c == 6) || (r == 6 && c == size - 7) || (c == 6 && r == size - 7)) continue
-            for (dr in -2..2) for (dc in -2..2) {
-                val rr = r + dr; val cc = c + dc
-                reserved[rr * size + cc] = 1
-                matrix[rr * size + cc] = if (maxOf(kotlin.math.abs(dr), kotlin.math.abs(dc)) != 1) 1 else 0
+        for (r in centers) {
+            for (c in centers) {
+                if ((r == 6 && c == 6) || (r == 6 && c == size - 7) || (c == 6 && r == size - 7)) continue
+                for (dr in -2..2) {
+                    for (dc in -2..2) {
+                        val rr = r + dr
+                        val cc = c + dc
+                        reserved[rr * size + cc] = 1
+                        matrix[rr * size + cc] = if (maxOf(kotlin.math.abs(dr), kotlin.math.abs(dc)) != 1) 1 else 0
+                    }
+                }
             }
         }
     }
@@ -191,15 +252,23 @@ private object QrCodec {
             matrix[6 * size + i] = v
             matrix[i * size + 6] = v
         }
-        for (i in 0 until size) { reserved[6 * size + i] = 1; reserved[i * size + 6] = 1 }
+        for (i in 0 until size) {
+            reserved[6 * size + i] = 1
+            reserved[i * size + 6] = 1
+        }
         reserved[(size - 8) * size + 8] = 1
-        for (i in 0..8) { reserved[8 * size + i] = 1; reserved[i * size + 8] = 1 }
+        for (i in 0..8) {
+            reserved[8 * size + i] = 1
+            reserved[i * size + 8] = 1
+        }
         for (i in 0 until 8) reserved[8 * size + (size - 1 - i)] = 1
         for (i in 0 until 7) reserved[(size - 1 - i) * size + 8] = 1
         if (version < 7) return
-        for (i in 0 until 6) for (j in 0 until 3) {
-            reserved[i * size + (size - 11 + j)] = 1
-            reserved[(size - 11 + j) * size + i] = 1
+        for (i in 0 until 6) {
+            for (j in 0 until 3) {
+                reserved[i * size + (size - 11 + j)] = 1
+                reserved[(size - 11 + j) * size + i] = 1
+            }
         }
     }
 
@@ -225,23 +294,26 @@ private object QrCodec {
         }
     }
 
-    private val MASKS: List<(Int, Int) -> Boolean> = listOf(
-        { r, c -> (r + c) % 2 == 0 },
-        { r, _ -> r % 2 == 0 },
-        { _, c -> c % 3 == 0 },
-        { r, c -> (r + c) % 3 == 0 },
-        { r, c -> (r / 2 + c / 3) % 2 == 0 },
-        { r, c -> (r * c % 2) + (r * c % 3) == 0 },
-        { r, c -> ((r * c % 2) + (r * c % 3)) % 2 == 0 },
-        { r, c -> ((r + c) % 2) + (r * c % 3) % 2 == 0 },
-    )
+    private val MASKS: List<(Int, Int) -> Boolean> =
+        listOf(
+            { r, c -> (r + c) % 2 == 0 },
+            { r, _ -> r % 2 == 0 },
+            { _, c -> c % 3 == 0 },
+            { r, c -> (r + c) % 3 == 0 },
+            { r, c -> (r / 2 + c / 3) % 2 == 0 },
+            { r, c -> (r * c % 2) + (r * c % 3) == 0 },
+            { r, c -> ((r * c % 2) + (r * c % 3)) % 2 == 0 },
+            { r, c -> ((r + c) % 2) + (r * c % 3) % 2 == 0 },
+        )
 
     private fun applyMask(matrix: IntArray, reserved: IntArray, size: Int, maskIdx: Int): IntArray {
         val fn = MASKS[maskIdx]
         val out = matrix.copyOf()
-        for (r in 0 until size) for (c in 0 until size) {
-            if (reserved[r * size + c] == 1) continue
-            if (fn(r, c)) out[r * size + c] = out[r * size + c] xor 1
+        for (r in 0 until size) {
+            for (c in 0 until size) {
+                if (reserved[r * size + c] == 1) continue
+                if (fn(r, c)) out[r * size + c] = out[r * size + c] xor 1
+            }
         }
         return out
     }
@@ -285,18 +357,24 @@ private object QrCodec {
         var total = 0
         for (pass in 0..1) {
             for (a in 0 until size) {
-                var runColour = -1; var runLen = 0
+                var runColour = -1
+                var runLen = 0
                 for (b in 0 until size) {
                     val m = matrix[if (pass == 0) a * size + b else b * size + a]
                     if (m == runColour) {
                         if (++runLen >= 5) total += if (runLen == 5) 3 else 1
-                    } else { runColour = m; runLen = 1 }
+                    } else {
+                        runColour = m
+                        runLen = 1
+                    }
                 }
             }
         }
-        for (r in 0 until size - 1) for (c in 0 until size - 1) {
-            val m = matrix[r * size + c]
-            if (m == matrix[r * size + c + 1] && m == matrix[(r + 1) * size + c] && m == matrix[(r + 1) * size + c + 1]) total += 3
+        for (r in 0 until size - 1) {
+            for (c in 0 until size - 1) {
+                val m = matrix[r * size + c]
+                if (m == matrix[r * size + c + 1] && m == matrix[(r + 1) * size + c] && m == matrix[(r + 1) * size + c + 1]) total += 3
+            }
         }
         val pattern = intArrayOf(1, 0, 1, 1, 1, 0, 1)
         var n3 = 0
@@ -304,13 +382,28 @@ private object QrCodec {
             var found = 0
             for (i in 0..len - 7) {
                 var match = true
-                for (k in 0 until 7) if (get(i + k) != pattern[k]) { match = false; break }
+                for (k in 0 until 7) {
+                    if (get(i + k) != pattern[k]) {
+                        match = false
+                        break
+                    }
+                }
                 if (!match) continue
                 found++
                 var lightBefore = true
-                for (k in i - 4 until i) { if (k < 0 || get(k) != 0) { lightBefore = false; break } }
+                for (k in i - 4 until i) {
+                    if (k < 0 || get(k) != 0) {
+                        lightBefore = false
+                        break
+                    }
+                }
                 var lightAfter = true
-                for (k in i + 7 until i + 11) { if (k >= len || get(k) != 0) { lightAfter = false; break } }
+                for (k in i + 7 until i + 11) {
+                    if (k >= len || get(k) != 0) {
+                        lightAfter = false
+                        break
+                    }
+                }
                 if (lightBefore || lightAfter) found++
             }
             found
@@ -349,7 +442,11 @@ private object QrCodec {
         for (m in 0 until 8) {
             val masked = applyMask(matrix, reserved, size, m)
             val p = totalPenalty(masked, size)
-            if (p < bestPenalty) { bestPenalty = p; bestMask = m; bestMatrix = masked }
+            if (p < bestPenalty) {
+                bestPenalty = p
+                bestMask = m
+                bestMatrix = masked
+            }
         }
 
         placeFormat(bestMatrix, size, formatBits(level.bits, bestMask))

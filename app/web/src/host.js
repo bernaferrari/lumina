@@ -123,6 +123,7 @@ export class WebHost {
     this.signalPollTimer = null;
     this.frameLoopActive = false;
     this.currentSessionId = null;
+    this.currentSessionToken = null;
     this.codecChoice = null;
     this.bitrate = DEFAULT_BITRATE;
     this.fps = DEFAULT_FPS;
@@ -291,6 +292,9 @@ export class WebHost {
    */
   async acceptSession(session) {
     const sessionId = session.sessionId || session.session_id;
+    const sessionToken = session.sessionToken || session.session_token;
+    if (!sessionToken) throw new Error("Relay did not provide a session credential");
+    this.currentSessionToken = sessionToken;
     const iceServers = session.iceServers || session.ice_servers || [];
     const iceConfig = iceServers.length > 0
       ? iceServers.map((s) => ({ urls: s.urls || s }))
@@ -339,7 +343,7 @@ export class WebHost {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sessionId,
-          token: this.token,
+          token: sessionToken,
           role: "ice",
           candidate: event.candidate.candidate,
           sdpMid: event.candidate.sdpMid,
@@ -372,8 +376,9 @@ export class WebHost {
       const url = new URL(`${this.relayBaseUrl}/v1/webrtc/signal`);
       url.searchParams.set("sessionId", sessionId);
       url.searchParams.set("role", "offer");
-      url.searchParams.set("token", this.token);
-      const response = await fetch(url);
+      const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${this.currentSessionToken}` },
+      });
       if (response.status === 204 || response.status === 404) return;
       if (!response.ok) {
         console.warn(`offer poll: ${url} returned ${response.status}`);
@@ -389,7 +394,7 @@ export class WebHost {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             sessionId,
-            token: this.token,
+            token: this.currentSessionToken,
             role: "answer",
             sdp: answer.sdp,
           }),
@@ -413,8 +418,9 @@ export class WebHost {
       url = new URL(`${this.relayBaseUrl}/v1/webrtc/signal`);
       url.searchParams.set("sessionId", sessionId);
       url.searchParams.set("role", "ice");
-      url.searchParams.set("token", this.token);
-      const response = await fetch(url);
+      const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${this.currentSessionToken}` },
+      });
       if (response.status === 204 || response.status === 404) return;
       if (!response.ok) {
         console.warn(`ice poll: ${url} returned ${response.status}`);
@@ -647,6 +653,7 @@ export class WebHost {
     this.displayStream = null;
     this.capturing = false;
     this.currentSessionId = null;
+    this.currentSessionToken = null;
     this.onState("stopped");
     this.onStatus("Stopped");
   }

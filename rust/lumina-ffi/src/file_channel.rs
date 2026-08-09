@@ -7,14 +7,15 @@ use std::sync::Arc;
 use std::thread;
 
 use lumina_core::control::{
-    ControlMessage, FileStartPayload, MSG_CLIPBOARD, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START,
-    MSG_VIEWER_VIDEO, FILE_CHUNK_SIZE,
+    ControlMessage, FileStartPayload, FILE_CHUNK_SIZE, MSG_CLIPBOARD, MSG_FILE_ACK, MSG_FILE_CHUNK,
+    MSG_FILE_START, MSG_VIEWER_VIDEO,
 };
 use lumina_core::file_transfer::{
-    finish_transfer, register_incoming_transfer, set_incoming_directory as configure_incoming_directory,
-    transfer_total_bytes, write_incoming_chunk,
+    finish_transfer, register_incoming_transfer,
+    set_incoming_directory as configure_incoming_directory, transfer_total_bytes,
+    write_incoming_chunk,
 };
-use lumina_transport::quic::{ControlStream, QuicClient, QuicConfig};
+use lumina_transport::quic::{ControlRecvHalf, ControlSendHalf, QuicClient, QuicConfig};
 use lumina_transport::tls;
 use parking_lot::Mutex;
 
@@ -22,7 +23,7 @@ use crate::{send_control_message, FileTransferCallback, LuminaFfiError};
 
 struct FileChannelState {
     runtime: Option<Arc<tokio::runtime::Runtime>>,
-    control: Option<Arc<Mutex<ControlStream>>>,
+    control: Option<Arc<Mutex<ControlSendHalf>>>,
     file_callback: Option<Arc<dyn FileTransferCallback>>,
     next_transfer_id: u64,
     upload_totals: HashMap<String, u64>,
@@ -45,7 +46,10 @@ impl Default for FileChannelState {
 static FILE_CHANNEL: std::sync::LazyLock<Mutex<FileChannelState>> =
     std::sync::LazyLock::new(|| Mutex::new(FileChannelState::default()));
 
-fn spawn_file_channel_control_loop(control: Arc<Mutex<ControlStream>>, file: Option<Arc<dyn FileTransferCallback>>) {
+fn spawn_file_channel_control_loop(
+    mut control: ControlRecvHalf,
+    file: Option<Arc<dyn FileTransferCallback>>,
+) {
     thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Runtime::new() else {
             tracing::error!("failed to create VNC file-channel runtime");
@@ -53,7 +57,7 @@ fn spawn_file_channel_control_loop(control: Arc<Mutex<ControlStream>>, file: Opt
         };
         runtime.block_on(async move {
             loop {
-                let message = match control.lock().recv_message().await {
+                let message = match control.recv_message().await {
                     Ok(message) => message,
                     Err(_) => break,
                 };
@@ -124,9 +128,8 @@ pub fn vnc_file_channel_open(host_addr: String, cert_path: String) -> Result<(),
     let cert_path = PathBuf::from(cert_path);
     let cert = tls::load_certificate(&cert_path).map_err(|_| LuminaFfiError::ConnectionFailed)?;
 
-    let runtime = Arc::new(
-        tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?,
-    );
+    let runtime =
+        Arc::new(tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
     let client = QuicClient::with_trusted_cert(QuicConfig::default(), &cert)
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let connection = runtime
@@ -140,10 +143,11 @@ pub fn vnc_file_channel_open(host_addr: String, cert_path: String) -> Result<(),
     let control_stream = runtime
         .block_on(connection.accept_control_stream())
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let control = Arc::new(Mutex::new(control_stream));
+    let (control_sender, control_receiver) = control_stream.into_split();
+    let control = Arc::new(Mutex::new(control_sender));
 
     let file_callback = FILE_CHANNEL.lock().file_callback.clone();
-    spawn_file_channel_control_loop(control.clone(), file_callback);
+    spawn_file_channel_control_loop(control_receiver, file_callback);
 
     let mut state = FILE_CHANNEL.lock();
     state.runtime = Some(runtime);
@@ -178,7 +182,10 @@ pub fn vnc_file_channel_start_progress_pump(callback: Box<dyn FileTransferCallba
 }
 
 #[uniffi::export]
-pub fn vnc_file_channel_start_transfer(path: String, direction: String) -> Result<String, LuminaFfiError> {
+pub fn vnc_file_channel_start_transfer(
+    path: String,
+    direction: String,
+) -> Result<String, LuminaFfiError> {
     vnc_file_channel_start_transfer_to(path, direction, None)
 }
 
@@ -215,9 +222,7 @@ pub fn vnc_file_channel_start_transfer_to(
         let total_bytes = fs::metadata(&path)
             .map_err(|_| LuminaFfiError::FileTransfer)?
             .len();
-        state
-            .upload_totals
-            .insert(transfer_id.clone(), total_bytes);
+        state.upload_totals.insert(transfer_id.clone(), total_bytes);
         (runtime, control, transfer_id, file_name, total_bytes)
     };
 
@@ -246,7 +251,9 @@ pub fn vnc_file_channel_start_transfer_to(
 
                 let mut offset = 0u64;
                 loop {
-                    let read_len = file.read(&mut buffer).map_err(|_| LuminaFfiError::FileTransfer)?;
+                    let read_len = file
+                        .read(&mut buffer)
+                        .map_err(|_| LuminaFfiError::FileTransfer)?;
                     if read_len == 0 {
                         break;
                     }

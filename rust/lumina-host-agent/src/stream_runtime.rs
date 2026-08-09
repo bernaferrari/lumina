@@ -12,7 +12,13 @@ pub struct StreamRuntimeConfig {
 }
 
 impl StreamRuntimeConfig {
-    pub fn new(max_width: u32, max_height: u32, bitrate_kbps: u32, max_fps: u32, color_space: &str) -> Self {
+    pub fn new(
+        max_width: u32,
+        max_height: u32,
+        bitrate_kbps: u32,
+        max_fps: u32,
+        color_space: &str,
+    ) -> Self {
         let matrix = if color_space.eq_ignore_ascii_case("DISPLAY_P3") {
             1u8
         } else {
@@ -37,7 +43,8 @@ impl StreamRuntimeConfig {
     ) {
         self.max_width.store(max_width.max(320), Ordering::SeqCst);
         self.max_height.store(max_height.max(240), Ordering::SeqCst);
-        self.bitrate_kbps.store(bitrate_kbps.max(1_000), Ordering::SeqCst);
+        self.bitrate_kbps
+            .store(bitrate_kbps.max(1_000), Ordering::SeqCst);
         self.max_fps.store(max_fps.max(1), Ordering::SeqCst);
         let matrix = if color_space.eq_ignore_ascii_case("DISPLAY_P3") {
             1u8

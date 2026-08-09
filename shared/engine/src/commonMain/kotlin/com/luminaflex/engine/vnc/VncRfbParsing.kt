@@ -7,11 +7,7 @@ internal const val LUMINA_DEFAULT_PORT = 4433
 internal const val SECURITY_NONE = 1
 internal const val SECURITY_VNC_AUTH = 2
 
-data class VncEndpoint(
-    val host: String,
-    val port: Int = VNC_DEFAULT_PORT,
-    val password: String? = null,
-)
+data class VncEndpoint(val host: String, val port: Int = VNC_DEFAULT_PORT, val password: String? = null)
 
 internal data class RfbPixelFormat(
     val bitsPerPixel: Int,
@@ -26,27 +22,23 @@ internal data class RfbPixelFormat(
     val blueShift: Int,
 ) {
     companion object {
-        val RGBA_32 = RfbPixelFormat(
-            bitsPerPixel = 32,
-            depth = 24,
-            bigEndian = false,
-            trueColor = true,
-            redMax = 255,
-            greenMax = 255,
-            blueMax = 255,
-            redShift = 16,
-            greenShift = 8,
-            blueShift = 0,
-        )
+        val RGBA_32 =
+            RfbPixelFormat(
+                bitsPerPixel = 32,
+                depth = 24,
+                bigEndian = false,
+                trueColor = true,
+                redMax = 255,
+                greenMax = 255,
+                blueMax = 255,
+                redShift = 16,
+                greenShift = 8,
+                blueShift = 0,
+            )
     }
 }
 
-internal data class RfbServerInfo(
-    val width: Int,
-    val height: Int,
-    val pixelFormat: RfbPixelFormat,
-    val name: String,
-)
+internal data class RfbServerInfo(val width: Int, val height: Int, val pixelFormat: RfbPixelFormat, val name: String)
 
 /** Parses `vnc://host:5900`, `password@host`, or `host:5900` (default port 5900). */
 internal fun parseVncEndpoint(raw: String?, defaultPort: Int = VNC_DEFAULT_PORT): VncEndpoint? {
@@ -111,22 +103,19 @@ internal fun parseServerInit(payload: ByteArray): RfbServerInfo {
 internal fun readUInt16BE(bytes: ByteArray, offset: Int): Int =
     ((bytes[offset].toInt() and 0xFF) shl 8) or (bytes[offset + 1].toInt() and 0xFF)
 
-internal fun readUInt32BE(bytes: ByteArray, offset: Int): Int =
-    ((bytes[offset].toInt() and 0xFF) shl 24) or
-        ((bytes[offset + 1].toInt() and 0xFF) shl 16) or
-        ((bytes[offset + 2].toInt() and 0xFF) shl 8) or
-        (bytes[offset + 3].toInt() and 0xFF)
+internal fun readUInt32BE(bytes: ByteArray, offset: Int): Int = ((bytes[offset].toInt() and 0xFF) shl 24) or
+    ((bytes[offset + 1].toInt() and 0xFF) shl 16) or
+    ((bytes[offset + 2].toInt() and 0xFF) shl 8) or
+    (bytes[offset + 3].toInt() and 0xFF)
 
-internal fun writeUInt16BE(value: Int): ByteArray =
-    byteArrayOf((value shr 8).toByte(), value.toByte())
+internal fun writeUInt16BE(value: Int): ByteArray = byteArrayOf((value shr 8).toByte(), value.toByte())
 
-internal fun writeUInt32BE(value: Int): ByteArray =
-    byteArrayOf(
-        (value shr 24).toByte(),
-        (value shr 16).toByte(),
-        (value shr 8).toByte(),
-        value.toByte(),
-    )
+internal fun writeUInt32BE(value: Int): ByteArray = byteArrayOf(
+    (value shr 24).toByte(),
+    (value shr 16).toByte(),
+    (value shr 8).toByte(),
+    value.toByte(),
+)
 
 /** RFB ClientCutText (type 6) — viewer sends clipboard to server. */
 internal fun encodeClientCutText(text: String): ByteArray {

@@ -12,8 +12,7 @@ pub const SECURITY_ARD: u8 = 30;
 
 /// Fixed 128-bit prime used by macOS Screen Sharing / ARD.
 const DH_PRIME: [u8; 16] = [
-    0xd4, 0x1c, 0xb4, 0x0e, 0x93, 0xbd, 0x0e, 0xb8, 0x46, 0xec, 0x9e, 0x59, 0x09, 0x70, 0x8d,
-    0x31,
+    0xd4, 0x1c, 0xb4, 0x0e, 0x93, 0xbd, 0x0e, 0xb8, 0x46, 0xec, 0x9e, 0x59, 0x09, 0x70, 0x8d, 0x31,
 ];
 
 /// macOS Screen Sharing / Apple Remote Desktop authentication (RFB security type 30).
@@ -67,7 +66,9 @@ pub fn authenticate_ard(
         .map_err(|error| LuminaError::Transport(error.to_string()))?;
     if read_u32_be(&result, 0) != 0 {
         let reason = read_ard_reason(stream)?;
-        return Err(LuminaError::Other(format!("ARD authentication failed: {reason}")));
+        return Err(LuminaError::Other(format!(
+            "ARD authentication failed: {reason}"
+        )));
     }
     Ok(())
 }
@@ -82,8 +83,8 @@ fn send_encrypted_credential(
         payload.push(0);
     }
     let mut encrypted = Vec::with_capacity(payload.len());
-    let cipher = Des::new_from_slice(session_key)
-        .map_err(|error| LuminaError::Crypto(error.to_string()))?;
+    let cipher =
+        Des::new_from_slice(session_key).map_err(|error| LuminaError::Crypto(error.to_string()))?;
     for chunk in payload.chunks(8) {
         let mut block = GenericArray::clone_from_slice(chunk);
         cipher.encrypt_block(&mut block);

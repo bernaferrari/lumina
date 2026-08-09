@@ -23,21 +23,11 @@ class SessionInputActions {
         engine?.sendInputEvent(InputEvent.Key(keyCode = keyCode, pressed = false))
     }
 
-    suspend fun sendSpecialKey(
-        engine: ProtocolEngine?,
-        key: RemoteSpecialKey,
-        isVncSession: Boolean,
-        permissions: SessionPermissions,
-    ) {
+    suspend fun sendSpecialKey(engine: ProtocolEngine?, key: RemoteSpecialKey, isVncSession: Boolean, permissions: SessionPermissions) {
         sendKeyTap(engine, key.resolvedKeyCode(isVncSession), permissions)
     }
 
-    suspend fun sendKeyCode(
-        engine: ProtocolEngine?,
-        keyCode: Int,
-        isVncSession: Boolean,
-        permissions: SessionPermissions,
-    ) {
+    suspend fun sendKeyCode(engine: ProtocolEngine?, keyCode: Int, isVncSession: Boolean, permissions: SessionPermissions) {
         val code = RemoteSpecialKey(label = "", keyCode = keyCode).resolvedKeyCode(isVncSession)
         sendKeyTap(engine, code, permissions)
     }

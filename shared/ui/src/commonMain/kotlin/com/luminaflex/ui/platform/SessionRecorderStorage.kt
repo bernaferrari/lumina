@@ -6,9 +6,7 @@ import okio.Buffer
 import okio.FileSystem
 import okio.Path.Companion.toPath
 
-internal class SessionRecorderStorage(
-    private val baseDirectory: String,
-) {
+internal class SessionRecorderStorage(private val baseDirectory: String) {
     private var sessionDir: String? = null
     private var videoBuffer: Buffer? = null
     private var audioBuffer: Buffer? = null

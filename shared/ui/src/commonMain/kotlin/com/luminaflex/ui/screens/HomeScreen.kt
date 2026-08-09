@@ -19,8 +19,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -42,10 +42,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import com.luminaflex.ui.security.SetPinDialog
+import com.luminaflex.ui.components.LuminaAddRdpMachineSheet
+import com.luminaflex.ui.components.LuminaAddVncMachineSheet
+import com.luminaflex.ui.components.LuminaAmbientBackground
+import com.luminaflex.ui.components.LuminaInvitationSheet
+import com.luminaflex.ui.components.LuminaLoadingIndicator
+import com.luminaflex.ui.components.LuminaQuickStartGuide
 import com.luminaflex.ui.components.LuminaRenameHostDialog
 import com.luminaflex.ui.components.NoDevicesFoundIllustration
 import com.luminaflex.ui.components.home.HomeFloatingActions
@@ -57,29 +59,26 @@ import com.luminaflex.ui.components.home.rdpMachineGridItems
 import com.luminaflex.ui.components.home.rdpMachineListItems
 import com.luminaflex.ui.components.home.vncMachineGridItems
 import com.luminaflex.ui.components.home.vncMachineListItems
-import com.luminaflex.ui.components.LuminaAddRdpMachineSheet
-import com.luminaflex.ui.components.LuminaAddVncMachineSheet
-import com.luminaflex.ui.components.LuminaAmbientBackground
-import com.luminaflex.ui.components.LuminaInvitationSheet
-import com.luminaflex.ui.components.LuminaLoadingIndicator
-import com.luminaflex.ui.components.LuminaQuickStartGuide
 import com.luminaflex.ui.components.homeFooterConnectItems
 import com.luminaflex.ui.components.homeSavedHostsItems
 import com.luminaflex.ui.components.session.RecordingsHomeEntry
 import com.luminaflex.ui.components.session.SessionRecordingPlayer
 import com.luminaflex.ui.components.session.SessionRecordingsSheet
-
+import com.luminaflex.ui.platform.SessionRecording
+import com.luminaflex.ui.platform.TrackInteractionSurface
+import com.luminaflex.ui.platform.listSessionRecordings
 import com.luminaflex.ui.platform.rememberLuminaSafePadding
 import com.luminaflex.ui.platform.supportsHostNotificationSetting
-import com.luminaflex.ui.platform.SessionRecording
-import com.luminaflex.ui.platform.listSessionRecordings
+import com.luminaflex.ui.platform.writeClipboardText
+import com.luminaflex.ui.res.*
+import com.luminaflex.ui.security.SetPinDialog
 import com.luminaflex.ui.theme.LuminaExpressiveMotion
 import com.luminaflex.ui.viewmodel.HomeViewModel
-import com.luminaflex.ui.platform.TrackInteractionSurface
-import com.luminaflex.ui.platform.writeClipboardText
-import org.koin.compose.koinInject
-import com.luminaflex.ui.res.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -118,7 +117,7 @@ fun HomeScreen(
     // Load saved recordings on first show and refresh whenever a session ends
     // (homeResumeToken bumps on return), since a session may have produced a new capture.
     LaunchedEffect(Unit, homeResumeToken) {
-        recordings = withContext(Dispatchers.IO) { listSessionRecordings() }
+        recordings = withContext(Dispatchers.Default) { listSessionRecordings() }
     }
 
     LaunchedEffect(viewModel) {
@@ -238,252 +237,90 @@ fun HomeScreen(
     )
 
     Box(Modifier.fillMaxSize()) {
-    LuminaAmbientBackground {
-        Scaffold(
-            modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-            containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0f),
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            topBar = {
-                HomeTopAppBar(
-                    statusMessage = state.statusMessage,
-                    onOpenAddressBook = onOpenAddressBook,
-                    onOpenSettings = { viewModel.openSettings() },
-                    scrollBehavior = scrollBehavior,
-                )
-            },
-            floatingActionButton = {
-                HomeFloatingActions(
-                    isDiscovering = state.isDiscovering,
-                    onAddRdp = { viewModel.openAddRdpMachineSheet() },
-                    onAddVnc = { viewModel.openAddVncMachineSheet() },
-                    onDiscover = { viewModel.discoverHosts() },
-                )
-            },
-        ) { padding ->
-            val safePadding = rememberLuminaSafePadding()
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(safePadding),
-                contentAlignment = Alignment.TopCenter,
-            ) {
-                val wideLayout = maxWidth >= 720.dp
-                val contentMaxWidth = if (wideLayout) 840.dp else maxWidth
+        LuminaAmbientBackground {
+            Scaffold(
+                modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+                containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0f),
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                topBar = {
+                    HomeTopAppBar(
+                        statusMessage = state.statusMessage,
+                        onOpenAddressBook = onOpenAddressBook,
+                        onOpenSettings = { viewModel.openSettings() },
+                        scrollBehavior = scrollBehavior,
+                    )
+                },
+                floatingActionButton = {
+                    HomeFloatingActions(
+                        isDiscovering = state.isDiscovering,
+                        onAddRdp = { viewModel.openAddRdpMachineSheet() },
+                        onAddVnc = { viewModel.openAddVncMachineSheet() },
+                        onDiscover = { viewModel.discoverHosts() },
+                    )
+                },
+            ) { padding ->
+                val safePadding = rememberLuminaSafePadding()
+                BoxWithConstraints(
+                    modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .padding(safePadding),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    val wideLayout = maxWidth >= 720.dp
+                    val contentMaxWidth = if (wideLayout) 840.dp else 560.dp
 
-                if (wideLayout && state.hosts.isNotEmpty() && !state.isAutoConnecting) {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
-                        modifier = Modifier
-                            .widthIn(max = contentMaxWidth)
-                            .fillMaxHeight()
-                            .padding(horizontal = 20.dp),
-                        contentPadding = PaddingValues(bottom = 112.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        homeHeaderItems(
-                            state = state,
-                            wideLayout = true,
-                            onDiscover = { viewModel.discoverHosts() },
-                            onRetry = { viewModel.discoverHosts() },
-                            onDismissError = { viewModel.clearError() },
-                            onTailscale = { viewModel.enableTailscale() },
-                            onManualConnect = { viewModel.connectToAddress(it) },
-                            onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
-                            onContinueLastDevice = { viewModel.connectToHost(it) },
-                            onShareInvitation = { viewModel.openInvitationDialog() },
-                        )
-                        if (recordings.isNotEmpty()) {
-                            item(span = { GridItemSpan(2) }) {
-                                RecordingsHomeEntry(
-                                    recordings = recordings,
-                                    onOpen = { showRecordings = true },
-                                )
-                            }
-                        }
-
-                        vncMachineGridItems(
-                            machines = state.vncMachines,
-                            previewStore = previewStore,
-                            onConnect = { viewModel.connectToVncMachine(it) },
-                            onWake = { viewModel.wakeVncMachine(it) },
-                        )
-
-                        rdpMachineGridItems(
-                            machines = state.rdpMachines,
-                            previewStore = previewStore,
-                            onConnect = { viewModel.connectToRdpMachine(it) },
-                            onWake = { viewModel.wakeRdpMachine(it) },
-                        )
-
-                        homeSavedHostsItems(
-                            isAutoConnecting = state.isAutoConnecting,
-                            savedHosts = state.savedHosts,
-                        ) { host ->
-                            HomeSavedHostPreviewItem(
-                                host = host,
-                                previewStore = previewStore,
-                                onConnect = { viewModel.connectToHost(host.id) },
-                                onRename = {
-                                    renameHostId = host.id
-                                    renameHostName = host.displayName
-                                },
-                                onRemove = { viewModel.removeSavedHost(host.id) },
-                                onSetTransport = { viewModel.setSavedHostTransport(host.id, it) },
-                                online = hostStatuses[host.id],
-                            )
-                        }
-
-                        if (!state.isAutoConnecting && state.hosts.isNotEmpty()) {
-                            item(span = { GridItemSpan(2) }) {
-                                Text(
-                                    text = stringResource(Res.string.home_nearby),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
-                                )
-                            }
-                        }
-
-                        if (state.isDiscovering) {
-                            item(span = { GridItemSpan(2) }) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 8.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    LuminaLoadingIndicator(
-                                        size = 40.dp,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
-                        }
-
-                        items(state.hosts, key = { it.id }) { host ->
-                            HostPreviewItem(
-                                host = host,
-                                previewStore = previewStore,
-                                onConnect = { viewModel.connectToHost(host.id) },
-                                online = hostStatuses[host.id],
-                            )
-                        }
-
-                        homeFooterConnectItems(
-                            state = state,
-                            onTailscale = { viewModel.enableTailscale() },
-                            onManualConnect = { viewModel.connectToAddress(it) },
-                            onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
-                            onSupportCodeConnect = { viewModel.connectToRelayWithSupportCode(it) },
-                            onRelayUrlDraftChange = { relayUrlDraft = it },
-                            onApplyRelayUrl = { viewModel.configureRelayUrl(relayUrlDraft) },
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .widthIn(max = contentMaxWidth)
-                            .fillMaxHeight()
-                            .padding(horizontal = 20.dp),
-                        contentPadding = PaddingValues(bottom = 112.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        homeHeaderItems(
-                            state = state,
-                            wideLayout = false,
-                            onDiscover = { viewModel.discoverHosts() },
-                            onRetry = { viewModel.discoverHosts() },
-                            onDismissError = { viewModel.clearError() },
-                            onTailscale = { viewModel.enableTailscale() },
-                            onManualConnect = { viewModel.connectToAddress(it) },
-                            onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
-                            onContinueLastDevice = { viewModel.connectToHost(it) },
-                            onShareInvitation = { viewModel.openInvitationDialog() },
-                        )
-                        if (recordings.isNotEmpty()) {
-                            item {
-                                RecordingsHomeEntry(
-                                    recordings = recordings,
-                                    onOpen = { showRecordings = true },
-                                )
-                            }
-                        }
-
-                        vncMachineListItems(
-                            machines = state.vncMachines,
-                            previewStore = previewStore,
-                            onConnect = { viewModel.connectToVncMachine(it) },
-                            onWake = { viewModel.wakeVncMachine(it) },
-                        )
-
-                        rdpMachineListItems(
-                            machines = state.rdpMachines,
-                            previewStore = previewStore,
-                            onConnect = { viewModel.connectToRdpMachine(it) },
-                            onWake = { viewModel.wakeRdpMachine(it) },
-                        )
-
-                        if (state.isAutoConnecting) {
-                            item {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 24.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        LuminaLoadingIndicator(
-                                            size = 48.dp,
-                                            color = MaterialTheme.colorScheme.primary,
-                                        )
-                                        Text(
-                                            text = state.statusMessage,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(top = 12.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        } else if (
-                            state.hosts.isEmpty() &&
-                            state.savedHosts.isEmpty() &&
-                            !state.isDiscovering
+                    if (wideLayout && state.hosts.isNotEmpty() && !state.isAutoConnecting) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            modifier =
+                            Modifier
+                                .widthIn(max = contentMaxWidth)
+                                .fillMaxHeight()
+                                .padding(horizontal = 20.dp),
+                            contentPadding = PaddingValues(bottom = 112.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            item {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    NoDevicesFoundIllustration()
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    Text(
-                                        text = stringResource(Res.string.home_no_devices),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        text = stringResource(Res.string.home_no_devices_desc),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        textAlign = TextAlign.Center,
+                            homeHeaderItems(
+                                state = state,
+                                wideLayout = true,
+                                onDiscover = { viewModel.discoverHosts() },
+                                onRetry = { viewModel.discoverHosts() },
+                                onDismissError = { viewModel.clearError() },
+                                onTailscale = { viewModel.enableTailscale() },
+                                onManualConnect = { viewModel.connectToAddress(it) },
+                                onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
+                                onContinueLastDevice = { viewModel.connectToHost(it) },
+                                onShareInvitation = { viewModel.openInvitationDialog() },
+                            )
+                            if (recordings.isNotEmpty()) {
+                                item(span = { GridItemSpan(2) }) {
+                                    RecordingsHomeEntry(
+                                        recordings = recordings,
+                                        onOpen = { showRecordings = true },
                                     )
                                 }
                             }
-                            item {
-                                LuminaQuickStartGuide(
-                                    onFindDevices = { viewModel.discoverHosts() },
-                                )
-                            }
-                        } else {
+
+                            vncMachineGridItems(
+                                machines = state.vncMachines,
+                                previewStore = previewStore,
+                                onConnect = { viewModel.connectToVncMachine(it) },
+                                onWake = { viewModel.wakeVncMachine(it) },
+                            )
+
+                            rdpMachineGridItems(
+                                machines = state.rdpMachines,
+                                previewStore = previewStore,
+                                onConnect = { viewModel.connectToRdpMachine(it) },
+                                onWake = { viewModel.wakeRdpMachine(it) },
+                            )
+
                             homeSavedHostsItems(
                                 isAutoConnecting = state.isAutoConnecting,
                                 savedHosts = state.savedHosts,
-                                forceOfflineDisplay = true,
                             ) { host ->
                                 HomeSavedHostPreviewItem(
                                     host = host,
@@ -498,23 +335,23 @@ fun HomeScreen(
                                     online = hostStatuses[host.id],
                                 )
                             }
-                            item {
-                                Text(
-                                    text = stringResource(Res.string.home_nearby),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
-                                )
+
+                            if (!state.isAutoConnecting && state.hosts.isNotEmpty()) {
+                                item(span = { GridItemSpan(2) }) {
+                                    Text(
+                                        text = stringResource(Res.string.home_nearby),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                                    )
+                                }
                             }
 
-                            item {
-                                AnimatedVisibility(
-                                    visible = state.isDiscovering,
-                                    enter = fadeIn(effectsSpec),
-                                    exit = fadeOut(effectsSpec),
-                                ) {
+                            if (state.isDiscovering) {
+                                item(span = { GridItemSpan(2) }) {
                                     Box(
-                                        modifier = Modifier
+                                        modifier =
+                                        Modifier
                                             .fillMaxWidth()
                                             .padding(vertical = 8.dp),
                                         contentAlignment = Alignment.Center,
@@ -535,22 +372,191 @@ fun HomeScreen(
                                     online = hostStatuses[host.id],
                                 )
                             }
-                        }
 
-                        homeFooterConnectItems(
-                            state = state,
-                            onTailscale = { viewModel.enableTailscale() },
-                            onManualConnect = { viewModel.connectToAddress(it) },
-                            onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
-                            onSupportCodeConnect = { viewModel.connectToRelayWithSupportCode(it) },
-                            onRelayUrlDraftChange = { relayUrlDraft = it },
-                            onApplyRelayUrl = { viewModel.configureRelayUrl(relayUrlDraft) },
-                        )
+                            homeFooterConnectItems(
+                                state = state,
+                                onTailscale = { viewModel.enableTailscale() },
+                                onManualConnect = { viewModel.connectToAddress(it) },
+                                onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
+                                onSupportCodeConnect = { viewModel.connectToRelayWithSupportCode(it) },
+                                onRelayUrlDraftChange = { relayUrlDraft = it },
+                                onApplyRelayUrl = { viewModel.configureRelayUrl(relayUrlDraft) },
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier =
+                            Modifier
+                                .widthIn(max = contentMaxWidth)
+                                .fillMaxHeight()
+                                .padding(horizontal = 20.dp),
+                            contentPadding = PaddingValues(bottom = 112.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            homeHeaderItems(
+                                state = state,
+                                wideLayout = false,
+                                onDiscover = { viewModel.discoverHosts() },
+                                onRetry = { viewModel.discoverHosts() },
+                                onDismissError = { viewModel.clearError() },
+                                onTailscale = { viewModel.enableTailscale() },
+                                onManualConnect = { viewModel.connectToAddress(it) },
+                                onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
+                                onContinueLastDevice = { viewModel.connectToHost(it) },
+                                onShareInvitation = { viewModel.openInvitationDialog() },
+                            )
+                            if (recordings.isNotEmpty()) {
+                                item {
+                                    RecordingsHomeEntry(
+                                        recordings = recordings,
+                                        onOpen = { showRecordings = true },
+                                    )
+                                }
+                            }
+
+                            vncMachineListItems(
+                                machines = state.vncMachines,
+                                previewStore = previewStore,
+                                onConnect = { viewModel.connectToVncMachine(it) },
+                                onWake = { viewModel.wakeVncMachine(it) },
+                            )
+
+                            rdpMachineListItems(
+                                machines = state.rdpMachines,
+                                previewStore = previewStore,
+                                onConnect = { viewModel.connectToRdpMachine(it) },
+                                onWake = { viewModel.wakeRdpMachine(it) },
+                            )
+
+                            if (state.isAutoConnecting) {
+                                item {
+                                    Box(
+                                        modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 24.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            LuminaLoadingIndicator(
+                                                size = 48.dp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                            Text(
+                                                text = state.statusMessage,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(top = 12.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (
+                                state.hosts.isEmpty() &&
+                                state.savedHosts.isEmpty() &&
+                                !state.isDiscovering
+                            ) {
+                                item {
+                                    Column(
+                                        modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        NoDevicesFoundIllustration()
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Text(
+                                            text = stringResource(Res.string.home_no_devices),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = stringResource(Res.string.home_no_devices_desc),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                }
+                                item {
+                                    LuminaQuickStartGuide(
+                                        onFindDevices = { viewModel.discoverHosts() },
+                                    )
+                                }
+                            } else {
+                                homeSavedHostsItems(
+                                    isAutoConnecting = state.isAutoConnecting,
+                                    savedHosts = state.savedHosts,
+                                    forceOfflineDisplay = true,
+                                ) { host ->
+                                    HomeSavedHostPreviewItem(
+                                        host = host,
+                                        previewStore = previewStore,
+                                        onConnect = { viewModel.connectToHost(host.id) },
+                                        onRename = {
+                                            renameHostId = host.id
+                                            renameHostName = host.displayName
+                                        },
+                                        onRemove = { viewModel.removeSavedHost(host.id) },
+                                        onSetTransport = { viewModel.setSavedHostTransport(host.id, it) },
+                                        online = hostStatuses[host.id],
+                                    )
+                                }
+                                item {
+                                    Text(
+                                        text = stringResource(Res.string.home_nearby),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onBackground,
+                                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                                    )
+                                }
+
+                                item {
+                                    AnimatedVisibility(
+                                        visible = state.isDiscovering,
+                                        enter = fadeIn(effectsSpec),
+                                        exit = fadeOut(effectsSpec),
+                                    ) {
+                                        Box(
+                                            modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 8.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            LuminaLoadingIndicator(
+                                                size = 40.dp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                items(state.hosts, key = { it.id }) { host ->
+                                    HostPreviewItem(
+                                        host = host,
+                                        previewStore = previewStore,
+                                        onConnect = { viewModel.connectToHost(host.id) },
+                                        online = hostStatuses[host.id],
+                                    )
+                                }
+                            }
+
+                            homeFooterConnectItems(
+                                state = state,
+                                onTailscale = { viewModel.enableTailscale() },
+                                onManualConnect = { viewModel.connectToAddress(it) },
+                                onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
+                                onSupportCodeConnect = { viewModel.connectToRelayWithSupportCode(it) },
+                                onRelayUrlDraftChange = { relayUrlDraft = it },
+                                onApplyRelayUrl = { viewModel.configureRelayUrl(relayUrlDraft) },
+                            )
+                        }
                     }
                 }
             }
         }
-    }
 
         // First-run onboarding wizard — only after config has hydrated (so returning
         // users don't see a flash), never completed, and with no hosts yet saved.

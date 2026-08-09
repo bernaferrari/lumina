@@ -13,34 +13,38 @@ actual class LocalAudioCapture actual constructor() {
     actual fun start(sampleRate: Int, channels: Int, onPcm: (ByteArray) -> Unit) {
         stop()
         val channelMask = if (channels >= 2) AudioFormat.CHANNEL_IN_STEREO else AudioFormat.CHANNEL_IN_MONO
-        val minBuffer = AudioRecord.getMinBufferSize(
-            sampleRate,
-            channelMask,
-            AudioFormat.ENCODING_PCM_16BIT,
-        ).coerceAtLeast(sampleRate)
-        recorder = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-            sampleRate,
-            channelMask,
-            AudioFormat.ENCODING_PCM_16BIT,
-            minBuffer * 2,
-        )
+        val minBuffer =
+            AudioRecord
+                .getMinBufferSize(
+                    sampleRate,
+                    channelMask,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                ).coerceAtLeast(sampleRate)
+        recorder =
+            AudioRecord(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                sampleRate,
+                channelMask,
+                AudioFormat.ENCODING_PCM_16BIT,
+                minBuffer * 2,
+            )
         running.set(true)
         recorder?.startRecording()
         val capture = recorder ?: return
-        thread = Thread {
-            val buffer = ByteArray(minBuffer)
-            while (running.get()) {
-                val read = capture.read(buffer, 0, buffer.size)
-                if (read > 0) {
-                    onPcm(buffer.copyOf(read))
+        thread =
+            Thread {
+                val buffer = ByteArray(minBuffer)
+                while (running.get()) {
+                    val read = capture.read(buffer, 0, buffer.size)
+                    if (read > 0) {
+                        onPcm(buffer.copyOf(read))
+                    }
                 }
+            }.apply {
+                name = "lumina-mic-capture"
+                isDaemon = true
+                start()
             }
-        }.apply {
-            name = "lumina-mic-capture"
-            isDaemon = true
-            start()
-        }
     }
 
     actual fun stop() {

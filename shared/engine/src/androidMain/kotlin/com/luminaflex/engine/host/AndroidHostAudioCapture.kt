@@ -21,39 +21,48 @@ class AndroidHostAudioCapture {
 
         val sampleRate = 48_000
         val channelMask = AudioFormat.CHANNEL_IN_STEREO
-        val playbackConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
-            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-            .addMatchingUsage(AudioAttributes.USAGE_GAME)
-            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-            .build()
-        val format = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setSampleRate(sampleRate)
-            .setChannelMask(channelMask)
-            .build()
-        val minBuffer = AudioRecord.getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
-            .coerceAtLeast(sampleRate)
-        val capture = AudioRecord.Builder()
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(minBuffer * 2)
-            .setAudioPlaybackCaptureConfig(playbackConfig)
-            .build()
+        val playbackConfig =
+            AudioPlaybackCaptureConfiguration
+                .Builder(projection)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .build()
+        val format =
+            AudioFormat
+                .Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRate)
+                .setChannelMask(channelMask)
+                .build()
+        val minBuffer =
+            AudioRecord
+                .getMinBufferSize(sampleRate, channelMask, AudioFormat.ENCODING_PCM_16BIT)
+                .coerceAtLeast(sampleRate)
+        val capture =
+            AudioRecord
+                .Builder()
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(minBuffer * 2)
+                .setAudioPlaybackCaptureConfig(playbackConfig)
+                .build()
         recorder = capture
         running.set(true)
         capture.startRecording()
-        thread = Thread {
-            val buffer = ByteArray(minBuffer)
-            while (running.get()) {
-                val read = capture.read(buffer, 0, buffer.size)
-                if (read > 0) {
-                    onPcm(buffer.copyOf(read))
+        thread =
+            Thread {
+                val buffer = ByteArray(minBuffer)
+                while (running.get()) {
+                    val read = capture.read(buffer, 0, buffer.size)
+                    if (read > 0) {
+                        onPcm(buffer.copyOf(read))
+                    }
                 }
+            }.apply {
+                name = "lumina-host-audio"
+                isDaemon = true
+                start()
             }
-        }.apply {
-            name = "lumina-host-audio"
-            isDaemon = true
-            start()
-        }
     }
 
     fun stop() {

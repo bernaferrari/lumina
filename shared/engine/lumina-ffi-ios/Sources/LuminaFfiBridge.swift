@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 @objc public protocol LuminaFrameDelegate {
     func onFrame(width: UInt32, height: UInt32, timestampUs: UInt64, rgba: Data, stride: UInt32)
@@ -26,12 +27,17 @@ import Foundation
     func onAudioFrame(timestampUs: UInt64, sampleRate: UInt32, channels: UInt8, samples: Data)
 }
 
+@objc public protocol LuminaChatDelegate {
+    func onChat(text: String, fromHost: Bool, timestampUs: UInt64)
+}
+
 @objc public protocol LuminaMicCaptureDelegate {
     func onMicPcm(samples: Data)
 }
 
 @objc public protocol LuminaVncClipboardDelegate {
     func onClipboard(text: String)
+    func onClipboardImage(mimeType: String, data: Data)
 }
 
 @objc public class LuminaFfiBridge: NSObject {
@@ -41,6 +47,64 @@ import Foundation
     private let micCapture = LuminaMicCapture()
     private var micCaptureDelegate: LuminaMicCaptureDelegate?
     private var frameDelegate: LuminaFrameDelegate?
+
+    /// Returns the stable 256-bit credential key for this installation, creating
+    /// it in the device-only Keychain on first use.
+    @objc public func deviceSecretKeyAndReturnError(_ error: NSErrorPointer) -> NSData? {
+        let service = "com.luminaflex.credential-key"
+        let account = "device-key-v1"
+        let lookup: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var existing: CFTypeRef?
+        let lookupStatus = SecItemCopyMatching(lookup as CFDictionary, &existing)
+        if lookupStatus == errSecSuccess, let data = existing as? Data, data.count == 32 {
+            return data as NSData
+        }
+        guard lookupStatus == errSecItemNotFound || lookupStatus == errSecSuccess else {
+            error?.pointee = NSError(
+                domain: NSOSStatusErrorDomain,
+                code: Int(lookupStatus),
+                userInfo: [NSLocalizedDescriptionKey: "Unable to read the credential key from Keychain."]
+            )
+            return nil
+        }
+
+        var key = Data(count: 32)
+        let randomStatus = key.withUnsafeMutableBytes { bytes in
+            SecRandomCopyBytes(kSecRandomDefault, bytes.count, bytes.baseAddress!)
+        }
+        guard randomStatus == errSecSuccess else {
+            error?.pointee = NSError(
+                domain: NSOSStatusErrorDomain,
+                code: Int(randomStatus),
+                userInfo: [NSLocalizedDescriptionKey: "Unable to generate a credential key."]
+            )
+            return nil
+        }
+
+        let insert: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+            kSecValueData as String: key,
+        ]
+        let insertStatus = SecItemAdd(insert as CFDictionary, nil)
+        guard insertStatus == errSecSuccess else {
+            error?.pointee = NSError(
+                domain: NSOSStatusErrorDomain,
+                code: Int(insertStatus),
+                userInfo: [NSLocalizedDescriptionKey: "Unable to store the credential key in Keychain."]
+            )
+            return nil
+        }
+        return key as NSData
+    }
 
     @objc public func initializeWithSessionId(
         _ sessionId: String,
@@ -77,13 +141,15 @@ import Foundation
         clipboardDelegate: LuminaClipboardDelegate,
         fileDelegate: LuminaFileTransferDelegate,
         collabDelegate: LuminaCollabDelegate,
-        audioDelegate: LuminaAudioDelegate
+        audioDelegate: LuminaAudioDelegate,
+        chatDelegate: LuminaChatDelegate
     ) {
         LuminaFfi.startControlPump(
             clipboardCallback: BridgeClipboardCallback(delegate: clipboardDelegate),
             fileCallback: BridgeFileCallback(delegate: fileDelegate),
             collabCallback: BridgeCollabCallback(delegate: collabDelegate),
-            audioCallback: BridgeAudioCallback(delegate: audioDelegate)
+            audioCallback: BridgeAudioCallback(delegate: audioDelegate),
+            chatCallback: BridgeChatCallback(delegate: chatDelegate)
         )
     }
 
@@ -388,13 +454,15 @@ import Foundation
         clipboardDelegate: LuminaClipboardDelegate,
         fileDelegate: LuminaFileTransferDelegate,
         collabDelegate: LuminaCollabDelegate,
-        audioDelegate: LuminaAudioDelegate
+        audioDelegate: LuminaAudioDelegate,
+        chatDelegate: LuminaChatDelegate
     ) {
         LuminaFfi.webrtcStartControlPump(
             clipboardCallback: BridgeClipboardCallback(delegate: clipboardDelegate),
             fileCallback: BridgeFileCallback(delegate: fileDelegate),
             collabCallback: BridgeCollabCallback(delegate: collabDelegate),
-            audioCallback: BridgeAudioCallback(delegate: audioDelegate)
+            audioCallback: BridgeAudioCallback(delegate: audioDelegate),
+            chatCallback: BridgeChatCallback(delegate: chatDelegate)
         )
     }
 
@@ -1427,6 +1495,158 @@ import Foundation
         }
     }
 
+    @objc public func vncSendClipboardImageWithData(
+        _ data: Data,
+        mimeType: String?,
+        error: NSErrorPointer
+    ) -> Bool {
+        do {
+            try LuminaFfi.vncSendClipboardImage(data: data, mimeType: mimeType)
+            return true
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func sendWhiteboardWithPathsJson(_ pathsJson: String, error: NSErrorPointer) -> Bool {
+        do {
+            try LuminaFfi.sendWhiteboard(pathsJson: pathsJson)
+            return true
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func sendChatWithText(_ text: String, error: NSErrorPointer) -> Bool {
+        do {
+            try LuminaFfi.sendChat(text: text)
+            return true
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func captureScreenshotAndReturnError(_ error: NSErrorPointer) -> NSDictionary? {
+        do {
+            let frame = try LuminaFfi.captureScreenshot()
+            return [
+                "width": frame.width,
+                "height": frame.height,
+                "timestampUs": frame.timestampUs,
+                "data": frame.data,
+                "stride": frame.stride,
+            ] as NSDictionary
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func secretSealKey(_ key: Data, plaintext: Data, error: NSErrorPointer) -> Data? {
+        do {
+            return try LuminaFfi.secretSeal(key: key, plaintext: plaintext)
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func secretOpenKey(_ key: Data, ciphertext: Data, error: NSErrorPointer) -> Data? {
+        do {
+            return try LuminaFfi.secretOpen(key: key, ciphertext: ciphertext)
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func requestSwitchSidesAndReturnError(_ error: NSErrorPointer) -> Bool {
+        do {
+            try LuminaFfi.requestSwitchSides()
+            return true
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func sendSessionTransferWithTransferId(
+        _ transferId: String,
+        fromDevice: String,
+        toDevice: String,
+        message: String?,
+        error: NSErrorPointer
+    ) -> Bool {
+        do {
+            try LuminaFfi.sendSessionTransfer(
+                transferId: transferId,
+                fromDevice: fromDevice,
+                toDevice: toDevice,
+                message: message
+            )
+            return true
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func startVpnTunnelWithConfigJson(_ configJson: String, error: NSErrorPointer) -> Bool {
+        do {
+            try LuminaFfi.startVpnTunnel(configJson: configJson)
+            return true
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func stopVpnTunnelAndReturnError(_ error: NSErrorPointer) -> Bool {
+        LuminaFfi.stopVpnTunnel()
+        return true
+    }
+
+    @objc public func setReverseScrollWithEnabled(_ enabled: Bool, error: NSErrorPointer) -> Bool {
+        do {
+            try LuminaFfi.setReverseScroll(enabled: enabled)
+            return true
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
+    @objc public func tcpTunnelOpenWithLocalPort(_ localPort: UInt16, error: NSErrorPointer) -> String? {
+        do {
+            return try LuminaFfi.tcpTunnelOpen(localPort: localPort)
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
+    }
+
+    @objc public func tcpTunnelCloseWithTunnelId(_ tunnelId: String, error: NSErrorPointer) -> Bool {
+        LuminaFfi.tcpTunnelClose(tunnelId: tunnelId)
+        return true
+    }
+
+    @objc public func tcpTunnelListAndReturnError(_ error: NSErrorPointer) -> [String] {
+        LuminaFfi.tcpTunnelList()
+    }
+
+    @objc public func sendPowerActionWithAction(_ action: String, error: NSErrorPointer) -> Bool {
+        do {
+            try LuminaFfi.sendPowerAction(action: action)
+            return true
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return false
+        }
+    }
+
     fileprivate func emitDecodedFrame(_ packet: LuminaEncodedPacket) {
         guard let decoded = decoder.decode(
             payload: packet.payload,
@@ -1592,7 +1812,7 @@ private final class BridgeVncClipboardCallback: LuminaVncClipboardCallback {
     }
 
     func onClipboardImage(mimeType: String, data: Data) {
-        // VNC delegate only exposes text today; image is handled by the Kotlin pump.
+        delegate.onClipboardImage(mimeType: mimeType, data: data)
     }
 }
 
@@ -1610,5 +1830,17 @@ private final class BridgeAudioCallback: AudioCallback {
             channels: channels,
             samples: samples
         )
+    }
+}
+
+private final class BridgeChatCallback: ChatCallback {
+    private let delegate: LuminaChatDelegate
+
+    init(delegate: LuminaChatDelegate) {
+        self.delegate = delegate
+    }
+
+    func onChat(text: String, fromHost: Bool, timestampUs: UInt64) {
+        delegate.onChat(text: text, fromHost: fromHost, timestampUs: timestampUs)
     }
 }

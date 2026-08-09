@@ -3,26 +3,18 @@ package com.luminaflex.engine.host
 import com.luminaflex.engine.file.configureFileTransfer
 import com.luminaflex.engine.platform.PlatformRust
 import com.luminaflex.engine.rust.RustEngineBridge
-import kotlin.time.Clock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-
 import org.koin.core.annotation.Singleton
+import kotlin.time.Clock
 
 @Singleton
-class HostSessionManager(
-    private val bridge: RustEngineBridge,
-) {
+class HostSessionManager(private val bridge: RustEngineBridge) {
     private val _state = MutableStateFlow(HostSessionState())
     val state: StateFlow<HostSessionState> = _state.asStateFlow()
 
-    fun start(
-        bindAddr: String,
-        certPath: String,
-        fps: Int = 30,
-        advertise: HostAdvertiseInfo? = null,
-    ) {
+    fun start(bindAddr: String, certPath: String, fps: Int = 30, advertise: HostAdvertiseInfo? = null) {
         bridge.configureFileTransfer()
         bridge.startHost(bindAddr, certPath, fps)
         advertise?.let { info ->
@@ -35,13 +27,14 @@ class HostSessionManager(
                 )
             }
         }
-        _state.value = HostSessionState(
-            running = true,
-            bindAddress = bindAddr,
-            certPath = certPath,
-            viewerConnected = bridge.hostIsViewerConnected(),
-            startedAtEpochMs = Clock.System.now().toEpochMilliseconds(),
-        )
+        _state.value =
+            HostSessionState(
+                running = true,
+                bindAddress = bindAddr,
+                certPath = certPath,
+                viewerConnected = bridge.hostIsViewerConnected(),
+                startedAtEpochMs = Clock.System.now().toEpochMilliseconds(),
+            )
     }
 
     fun stop() {
@@ -50,19 +43,14 @@ class HostSessionManager(
         _state.value = HostSessionState()
     }
 
-    fun sendEncodedFrame(
-        width: Int,
-        height: Int,
-        timestampUs: Long,
-        keyframe: Boolean,
-        payload: ByteArray,
-    ) {
+    fun sendEncodedFrame(width: Int, height: Int, timestampUs: Long, keyframe: Boolean, payload: ByteArray) {
         if (!_state.value.running) return
         bridge.hostSendEncodedPacket(width, height, timestampUs, keyframe, payload)
-        _state.value = _state.value.copy(
-            viewerConnected = bridge.hostIsViewerConnected(),
-            framesSent = _state.value.framesSent + 1,
-        )
+        _state.value =
+            _state.value.copy(
+                viewerConnected = bridge.hostIsViewerConnected(),
+                framesSent = _state.value.framesSent + 1,
+            )
     }
 
     fun sendHostAudio(samples: ByteArray) {

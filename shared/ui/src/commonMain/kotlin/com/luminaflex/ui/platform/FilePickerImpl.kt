@@ -11,17 +11,18 @@ import kotlinx.coroutines.launch
 @Composable
 fun rememberFilePickerLauncher(onFilePicked: (String) -> Unit): () -> Unit {
     val scope = rememberCoroutineScope()
-    val picker = rememberFilePickerLauncher(
-        type = luminaFilePickerType(),
-        dialogSettings = FileKitDialogSettings.createDefault(),
-    ) { file ->
-        if (file == null) return@rememberFilePickerLauncher
-        scope.launch {
-            stagePlatformFileForTransfer(file).fold(
-                onSuccess = onFilePicked,
-                onFailure = { onFilePicked(FILE_STAGING_FAILED) },
-            )
+    val picker =
+        rememberFilePickerLauncher(
+            type = luminaFilePickerType(),
+            dialogSettings = FileKitDialogSettings.createDefault(),
+        ) { file ->
+            if (file == null) return@rememberFilePickerLauncher
+            scope.launch {
+                stagePlatformFileForTransfer(file).fold(
+                    onSuccess = onFilePicked,
+                    onFailure = { onFilePicked(FILE_STAGING_FAILED) },
+                )
+            }
         }
-    }
     return remember(picker) { { picker.launch() } }
 }

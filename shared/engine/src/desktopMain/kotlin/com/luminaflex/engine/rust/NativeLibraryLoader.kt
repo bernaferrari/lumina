@@ -27,11 +27,12 @@ object NativeLibraryLoader {
     }
 
     private fun resolveNativeLibDir(projectRoot: Path?): String? {
-        val libNames = listOf(
-            "liblumina_ffi.dylib",
-            "liblumina_ffi.so",
-            "lumina_ffi.dll",
-        )
+        val libNames =
+            listOf(
+                "liblumina_ffi.dylib",
+                "liblumina_ffi.so",
+                "lumina_ffi.dll",
+            )
 
         // 1) Compose packaged resources (jpackage sets this).
         System.getProperty("compose.application.resources.dir")?.let { res ->

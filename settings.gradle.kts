@@ -22,12 +22,13 @@ include(":shared:network")
 include(":shared:connectivity")
 include(":shared:plugins")
 include(":shared:ui")
+include(":shared:eventlog")
+project(":shared:eventlog").projectDir = file("app/eventlog")
 
 // ── App entry points ────────────────────────────────────────────────────────
 include(":app:android")
 include(":app:desktop")
 include(":app:ios")
-include(":app:eventlog")
 // app/web — static browser viewer (served by rust/lumina-relay)
 
 // ── Headless host agent ─────────────────────────────────────────────────────
