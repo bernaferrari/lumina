@@ -60,22 +60,19 @@ when ECDHE is unavailable.
 - `CredentialVault` persists per-host VNC/RDP/relay passwords in a SQLDelight
   `host_credential` table, sealed with `SecretCipher`.
 - `SecretCipher` prefers a Rust ChaCha20-Poly1305 backend registered by the
-  engine. Platform AES-GCM (JVM) and AES-CBC+HMAC (iOS) remain compatibility
-  readers for records created before the engine starts.
+  engine. JVM keeps an AES-GCM implementation for isolated domain operation;
+  iOS uses only the engine backend so key custody remains in Keychain.
 - **Desktop key custody:** a random 32-byte key is stored at
   `~/.luminaflex/credential.key` (POSIX mode `0600` when supported). Offline
-  theft of the DB alone is not enough; the key file is also required. Blobs
-  sealed under the older PBKDF2-from-machine-fingerprint scheme still decrypt
-  and are re-sealed on the next vault/config rewrite.
+  theft of the DB alone is not enough; the key file is also required.
 - **Android key custody:** a random 32-byte data key is encrypted by a
   non-exportable AES-GCM key in Android Keystore; only the wrapped blob is stored
   in app-private files.
 - **iOS key custody:** a random 32-byte key is stored in the iOS Keychain
-  (`kSecClassGenericPassword`, this-device-only). Legacy PBKDF2-sealed blobs still
-  open and re-seal on rewrite.
+  (`kSecClassGenericPassword`, this-device-only).
 - Config credential fields are sealed at the storage boundary; config files are
-  `chmod 0600` on POSIX. Legacy Base64 plaintext values are migrated one-shot on
-  next read.
+  `chmod 0600` on POSIX. Unsealed or invalid values are rejected and must be
+  entered again.
 
 ## Relay security
 

@@ -3,12 +3,11 @@ package com.luminaflex.domain.security
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
 import java.security.SecureRandom
 import javax.crypto.Cipher
-import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -21,16 +20,11 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  * filesystem supports POSIX permissions). Copying the SQLDelight DB alone is
  * insufficient without that key file.
  *
- * Legacy blobs sealed with the old PBKDF2-from-machine-fingerprint key still
- * decrypt; callers that rewrite on read (CredentialVault / config secrets)
- * gradually re-seal under the random key.
- *
  * When the engine registers a Rust AEAD via [SecretCipherBackend], that path is
  * preferred for seal/open (same `lfc1:` prefix contract).
  */
 @OptIn(ExperimentalEncodingApi::class)
 internal actual object SecretCipher {
-    private const val KEY_BITS = 256
     private const val KEY_BYTES = 32
     private const val IV_BYTES = 12
     private const val TAG_BITS = 128
@@ -38,7 +32,6 @@ internal actual object SecretCipher {
 
     private val secureRandom = SecureRandom()
     private val key: SecretKeySpec by lazy { loadOrCreateKey() }
-    private val legacyKey: SecretKeySpec by lazy { deriveLegacyPbkdf2Key() }
 
     actual fun encrypt(plaintext: String): String {
         val backend = SecretCipherBackend.seal
@@ -58,9 +51,7 @@ internal actual object SecretCipher {
         if (backend != null) {
             runCatching { backend(blob) }.getOrNull()?.let { return it.decodeToString() }
         }
-        // Prefer the random local key; fall back to legacy PBKDF2 for migration.
-        platformDecrypt(blob, key)?.let { return it }
-        return platformDecrypt(blob, legacyKey)
+        return platformDecrypt(blob, key)
     }
 
     private fun sealWithKey(secret: SecretKeySpec, plaintext: String): String {
@@ -84,23 +75,20 @@ internal actual object SecretCipher {
 
     private fun loadOrCreateKey(): SecretKeySpec {
         val path = credentialKeyPath()
-        return try {
-            if (Files.isRegularFile(path)) {
-                val bytes = Files.readAllBytes(path)
-                if (bytes.size == KEY_BYTES) {
-                    return SecretKeySpec(bytes, "AES")
-                }
+        if (Files.isRegularFile(path)) {
+            val bytes = Files.readAllBytes(path)
+            if (bytes.size == KEY_BYTES) {
+                return SecretKeySpec(bytes, "AES")
             }
-            val fresh = ByteArray(KEY_BYTES).also { secureRandom.nextBytes(it) }
-            Files.createDirectories(path.parent)
-            Files.write(path, fresh)
-            restrictOwnerOnly(path)
-            SecretKeySpec(fresh, "AES")
-        } catch (_: Exception) {
-            // Headless CI / read-only home: fall back to legacy deterministic key
-            // so unit tests and degraded environments still round-trip.
-            deriveLegacyPbkdf2Key()
         }
+        val fresh = ByteArray(KEY_BYTES).also { secureRandom.nextBytes(it) }
+        Files.createDirectories(path.parent)
+        val temporary = Files.createTempFile(path.parent, "credential-key-", ".tmp")
+        Files.write(temporary, fresh)
+        restrictOwnerOnly(temporary)
+        Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        restrictOwnerOnly(path)
+        return SecretKeySpec(fresh, "AES")
     }
 
     private fun credentialKeyPath(): Path {
@@ -117,25 +105,5 @@ internal actual object SecretCipher {
                 )
             Files.setPosixFilePermissions(path, perms)
         }
-    }
-
-    /**
-     * Pre-2026-07 key derivation (PBKDF2 over OS/user/home fingerprint). Kept
-     * solely so existing sealed blobs still open after the random-key upgrade.
-     */
-    private fun deriveLegacyPbkdf2Key(): SecretKeySpec {
-        val fingerprint =
-            buildString {
-                append("luminaflex-credential-key/v1")
-                append('|').append(System.getProperty("os.name").orEmpty())
-                append('|').append(System.getProperty("os.arch").orEmpty())
-                append('|').append(System.getProperty("user.name").orEmpty())
-                append('|').append(System.getProperty("user.home").orEmpty())
-            }
-        val salt = "luminaflex.secret.salt.v1".encodeToByteArray()
-        val spec = PBEKeySpec(fingerprint.toCharArray(), salt, 210_000, KEY_BITS)
-        val derived = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-        spec.clearPassword()
-        return SecretKeySpec(derived, "AES")
     }
 }

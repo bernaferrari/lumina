@@ -9,23 +9,17 @@ import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
-import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.PBEKeySpec
 
 /** Android key custody: random data key wrapped by a non-exportable Android Keystore key. */
 internal actual object DeviceKey {
     private const val KEY_BYTES = 32
     private const val IV_BYTES = 12
     private const val KEY_ALIAS = "luminaflex-credential-wrapping-key-v1"
-    private const val PBKDF2_ROUNDS = 210_000
 
     private val key: ByteArray by lazy { loadOrCreateKey() }
-    private val legacyKey: ByteArray by lazy { deriveLegacyKey() }
 
     actual fun get(): ByteArray = key.copyOf()
-
-    actual fun decryptionKeys(): List<ByteArray> = listOf(get(), legacyKey.copyOf()).distinctBy { it.contentHashCode() }
 
     private fun loadOrCreateKey(): ByteArray {
         val file = File(requirePlatformContext().filesDir, "credential-key.enc")
@@ -64,28 +58,5 @@ internal actual object DeviceKey {
                         .build(),
                 )
             }.generateKey()
-    }
-
-    private fun deriveLegacyKey(): ByteArray {
-        val fingerprint =
-            buildString {
-                append("luminaflex.engine.device-key/v1")
-                append('|').append(System.getProperty("os.name").orEmpty())
-                append('|').append(System.getProperty("os.arch").orEmpty())
-                append('|').append(System.getProperty("user.name").orEmpty())
-                append('|').append(System.getProperty("user.home").orEmpty())
-            }
-        val spec =
-            PBEKeySpec(
-                fingerprint.toCharArray(),
-                "luminaflex.engine.device-key.salt.v1".toByteArray(),
-                PBKDF2_ROUNDS,
-                KEY_BYTES * 8,
-            )
-        return try {
-            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
-        } finally {
-            spec.clearPassword()
-        }
     }
 }

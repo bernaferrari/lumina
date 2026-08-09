@@ -10,8 +10,8 @@ instead of duplicated Kotlin platform crypto. That path already lands as:
 | Rust AEAD | `rust/lumina-ffi/src/secret.rs` | `secret_seal` / `secret_open` — ChaCha20-Poly1305, random nonce, `nonce\|\|ct+tag` |
 | UniFFI export | same + generated bindings | JVM/Android/iOS bridge entry points |
 | Engine binder | `shared/engine/.../SecretCipherBackendBinder.kt` | Registers seal/open with `DeviceKey` |
-| Domain seam | `shared/domain/.../SecretCipherBackend.kt` | Optional callbacks; platform AEAD fallback |
-| Platform SecretCipher | `SecretCipher.jvm.kt` / `SecretCipher.ios.kt` | Prefer backend when registered; else platform AES |
+| Domain seam | `shared/domain/.../SecretCipherBackend.kt` | Engine AEAD callback boundary |
+| Platform SecretCipher | `SecretCipher.jvm.kt` / `SecretCipher.ios.kt` | JVM AES-GCM fallback; iOS requires engine AEAD |
 
 ### Startup wiring (already)
 
@@ -27,12 +27,14 @@ instead of duplicated Kotlin platform crypto. That path already lands as:
 cd rust && cargo test -p lumina-ffi secret_
 ```
 
-### Remaining work (small, not a rewrite)
+### Current policy
 
-1. **Assert engine bind on desktop main** — if config is read before bridge init, first seal still uses platform AES; ensure `Main.kt` load order is load native → start bridge/Koin → then config. (Current `Main.kt` loads native then Koin — OK if bridge constructs during Koin.)
-2. **Migration note** — values sealed with platform AES still decrypt via fallback; new seals after engine up use Rust. Document for support.
-3. **Optional:** mark platform AEAD as deprecated in comments only; do **not** remove fallback (offline/tests/legacy rows).
-4. Close bead `remote-88f.1` once CI includes the tests above in the default gate (domain+engine desktopTest already in `make test`).
+1. Desktop/Android/iOS bind the Rust backend during `RustEngineBridge` initialization.
+2. Device keys are random and protected by platform storage; no deterministic
+   PBKDF2 credential key is derived.
+3. Old, plaintext, or otherwise unsealed credential values are rejected. Users
+   re-enter them instead of paying migration complexity and startup cost.
+4. JVM retains a random-key AES-GCM fallback for domain-only execution and tests.
 
 ### Non-goals
 

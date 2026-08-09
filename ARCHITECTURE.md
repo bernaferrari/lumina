@@ -130,12 +130,10 @@ experimental and not native-handshake parity.
   `host_credential` table, sealed with `SecretCipher`.
 - `SecretCipher` prefers the engine's Rust ChaCha20-Poly1305 backend. Its random
   256-bit data key is stored in an owner-only desktop file, wrapped by Android
-  Keystore, or stored as a device-only iOS Keychain item. Legacy PBKDF2 keys are
-  accepted for reads during migration; platform AES implementations remain the
-  compatibility path for records created before the engine starts.
+  Keystore, or stored as a device-only iOS Keychain item. There is no deterministic
+  or compatibility key path: invalid and unsealed records are rejected.
 - Config credential fields (relay/TURN/viewer tokens) are sealed at the storage boundary;
-  config files are chmod **0600** on POSIX. Legacy Base64 plaintext values are migrated
-  one-shot on next read.
+  config files are chmod **0600** on POSIX. Plaintext credential fields are discarded.
 
 ## 5. Codec Pipeline
 

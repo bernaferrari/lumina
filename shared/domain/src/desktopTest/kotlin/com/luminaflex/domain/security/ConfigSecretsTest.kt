@@ -10,6 +10,7 @@ import java.nio.file.attribute.PosixFilePermission
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ConfigSecretsTest {
@@ -43,17 +44,12 @@ class ConfigSecretsTest {
     }
 
     @Test
-    fun unsealPassesLegacyPlaintextThroughThenSealsOnWrite() {
-        // Pre-sealing config held plaintext; loading must keep it usable unchanged…
-        val legacy =
+    fun unsealRejectsPlaintextCredentialFields() {
+        val unsealed =
             LuminaConfig().copy(
                 connectivity = LuminaConfig().connectivity.copy(turnCredential = "plain-turn-secret"),
             )
-        assertEquals("plain-turn-secret", legacy.unsealedForRuntime().connectivity.turnCredential)
-        // …and the next write seals it in place (one-shot config migration).
-        val stored = legacy.sealedForStorage()
-        assertTrue(SecretCipher.isSealed(stored.connectivity.turnCredential!!))
-        assertEquals("plain-turn-secret", SecretCipher.decrypt(stored.connectivity.turnCredential))
+        assertNull(unsealed.unsealedForRuntime().connectivity.turnCredential)
     }
 
     @Test

@@ -4,7 +4,7 @@ Automated loopback numbers from `./scripts/latency-bakeoff.sh`.
 
 | Field | Value |
 |-------|-------|
-| **When (UTC)** | 2026-07-18T15:30:08Z |
+| **When (UTC)** | 2026-08-09T21:46:17Z |
 | **Host** | Darwin 25.5.0 arm64 |
 | **Path** | In-process QUIC loopback + X25519 E2EE handshake |
 | **Samples** | 20 |
@@ -13,8 +13,8 @@ Automated loopback numbers from `./scripts/latency-bakeoff.sh`.
 
 | Metric | p50 (ms) | p95 (ms) |
 |--------|----------|----------|
-| Connect + E2EE handshake | 3.778 | 10.861 |
-| QUIC transport RTT (`rtt_ms`) | 0.522 | 1.379 |
+| Connect + E2EE handshake | 6.470 | 30.966 |
+| QUIC transport RTT (`rtt_ms`) | 0.933 | 5.228 |
 
 > Handshake includes QUIC setup + authenticated X25519 ECDHE (one-time session
 > cost). Transport RTT is quinn's smoothed RTT after the handshake — the floor
@@ -49,25 +49,25 @@ EXTERNAL_NAME=CRD EXTERNAL_CMD='echo 22' ./scripts/latency-bakeoff.sh
 ## Raw probe output
 
 ```
-sample=0 handshake_ms=9.691 quic_rtt_ms=1.324
-sample=1 handshake_ms=7.502 quic_rtt_ms=0.484
-sample=2 handshake_ms=7.225 quic_rtt_ms=1.255
-sample=3 handshake_ms=7.031 quic_rtt_ms=0.629
-sample=4 handshake_ms=3.103 quic_rtt_ms=0.431
-sample=5 handshake_ms=3.778 quic_rtt_ms=0.404
-sample=6 handshake_ms=3.776 quic_rtt_ms=0.398
-sample=7 handshake_ms=3.665 quic_rtt_ms=0.633
-sample=8 handshake_ms=1.643 quic_rtt_ms=0.246
-sample=9 handshake_ms=4.592 quic_rtt_ms=0.518
-sample=10 handshake_ms=1.876 quic_rtt_ms=0.391
-sample=11 handshake_ms=6.267 quic_rtt_ms=0.660
-sample=12 handshake_ms=2.738 quic_rtt_ms=0.522
-sample=13 handshake_ms=10.861 quic_rtt_ms=1.815
-sample=14 handshake_ms=3.108 quic_rtt_ms=0.738
-sample=15 handshake_ms=2.012 quic_rtt_ms=0.345
-sample=16 handshake_ms=1.700 quic_rtt_ms=0.304
-sample=17 handshake_ms=3.993 quic_rtt_ms=1.156
-sample=18 handshake_ms=2.169 quic_rtt_ms=0.320
-sample=19 handshake_ms=26.145 quic_rtt_ms=1.379
-SUMMARY handshake_p50=3.778 handshake_p95=10.861 rtt_p50=0.522 rtt_p95=1.379
+sample=0 handshake_ms=5.837 quic_rtt_ms=0.657
+sample=1 handshake_ms=3.366 quic_rtt_ms=0.260
+sample=2 handshake_ms=30.966 quic_rtt_ms=4.744
+sample=3 handshake_ms=9.506 quic_rtt_ms=1.904
+sample=4 handshake_ms=4.718 quic_rtt_ms=0.648
+sample=5 handshake_ms=6.196 quic_rtt_ms=1.012
+sample=6 handshake_ms=39.105 quic_rtt_ms=9.556
+sample=7 handshake_ms=24.317 quic_rtt_ms=2.005
+sample=8 handshake_ms=28.914 quic_rtt_ms=5.228
+sample=9 handshake_ms=14.475 quic_rtt_ms=3.581
+sample=10 handshake_ms=6.470 quic_rtt_ms=0.739
+sample=11 handshake_ms=3.991 quic_rtt_ms=0.510
+sample=12 handshake_ms=6.118 quic_rtt_ms=0.933
+sample=13 handshake_ms=12.195 quic_rtt_ms=4.300
+sample=14 handshake_ms=3.271 quic_rtt_ms=0.589
+sample=15 handshake_ms=4.163 quic_rtt_ms=0.778
+sample=16 handshake_ms=2.987 quic_rtt_ms=0.332
+sample=17 handshake_ms=2.649 quic_rtt_ms=0.304
+sample=18 handshake_ms=9.542 quic_rtt_ms=1.340
+sample=19 handshake_ms=14.184 quic_rtt_ms=0.379
+SUMMARY handshake_p50=6.470 handshake_p95=30.966 rtt_p50=0.933 rtt_p95=5.228
 ```

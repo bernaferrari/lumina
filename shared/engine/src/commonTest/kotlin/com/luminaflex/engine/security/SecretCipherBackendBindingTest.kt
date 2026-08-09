@@ -10,10 +10,12 @@ import kotlin.test.assertNull
 
 /**
  * Verifies [bindSecretCipherBackend] wires the Rust AEAD into the domain's
- * [SecretCipherBackend] with the engine's device key, and converts open-failures
- * to null so the domain can fall back. Uses stand-in lambdas (no native lib).
+ * [SecretCipherBackend] with the engine's device key, and converts open failures
+ * to null. Uses stand-in lambdas (no native lib).
  */
 class SecretCipherBackendBindingTest {
+    private val deviceKey = ByteArray(32) { index -> (index + 1).toByte() }
+
     @AfterTest
     fun clearBackend() {
         SecretCipherBackend.seal = null
@@ -32,7 +34,7 @@ class SecretCipherBackendBindingTest {
             ciphertext.reversedArray()
         }
 
-        bindSecretCipherBackend(seal, open)
+        bindSecretCipherBackend(seal, open) { deviceKey.copyOf() }
 
         val registeredSeal = SecretCipherBackend.seal
         val registeredOpen = SecretCipherBackend.open
@@ -50,7 +52,7 @@ class SecretCipherBackendBindingTest {
 
     @Test
     fun bindingUsesTheEngineDeviceKey() {
-        bindSecretCipherBackend({ _, pt -> pt }, { _, ct -> ct })
+        bindSecretCipherBackend({ _, pt -> pt }, { _, ct -> ct }) { deviceKey.copyOf() }
         val seal = SecretCipherBackend.seal!!
         val captured = seal("probe".encodeToByteArray())
         // The registered seal forwarded plaintext unchanged; the device key was the
@@ -59,9 +61,9 @@ class SecretCipherBackendBindingTest {
     }
 
     @Test
-    fun bindingConvertsOpenFailureToNullSoDomainCanFallBack() {
+    fun bindingConvertsOpenFailureToNull() {
         val open: (ByteArray, ByteArray) -> ByteArray = { _, _ -> error("authentication failed") }
-        bindSecretCipherBackend({ _, pt -> pt }, open)
+        bindSecretCipherBackend({ _, pt -> pt }, open) { deviceKey.copyOf() }
 
         val registeredOpen = SecretCipherBackend.open
         assertNotNull(registeredOpen)
@@ -71,9 +73,12 @@ class SecretCipherBackendBindingTest {
 
     @Test
     fun bindingIsIdempotent() {
-        bindSecretCipherBackend({ _, pt -> pt }, { _, ct -> ct })
+        bindSecretCipherBackend({ _, pt -> pt }, { _, ct -> ct }) { deviceKey.copyOf() }
         val firstSeal = SecretCipherBackend.seal
-        bindSecretCipherBackend({ _, pt -> pt.reversedArray() }, { _, ct -> ct.reversedArray() })
+        bindSecretCipherBackend(
+            { _, pt -> pt.reversedArray() },
+            { _, ct -> ct.reversedArray() },
+        ) { deviceKey.copyOf() }
         // Re-binding replaces the callbacks (last write wins); no duplicate state.
         val secondSeal = SecretCipherBackend.seal
         assertNotNull(firstSeal)
