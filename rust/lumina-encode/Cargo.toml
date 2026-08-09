@@ -26,6 +26,7 @@ cc = "1.2"
 lumina-core = { path = "../lumina-core" }
 lumina-capture = { path = "../lumina-capture" }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 rav1e = { workspace = true }

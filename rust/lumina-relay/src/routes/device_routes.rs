@@ -9,7 +9,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth::{
-    generate_device_id, generate_password, hash_password, verify_password, verify_totp,
+    generate_device_id, generate_password, hash_password_off_thread, verify_password_off_thread,
+    verify_totp,
 };
 use crate::sso::{groups_allow_access, OidcClaims};
 use crate::state::{
@@ -76,29 +77,35 @@ pub(in crate::routes) async fn register_device(
     // concurrent request cannot race the check against the update (the TOCTOU
     // guarantee the old HashMap lock gave). A non-existent requested id falls
     // through to a fresh registration (which assigns a new random id).
-    let (device_id, generated_password) =
-        if let Some(rid) = body.device_id.as_deref().filter(|s| !s.is_empty()) {
-            match state.store.reregister_device(
-                rid,
-                &body.name,
-                &body.platform,
-                body.host_cert_b64.as_deref(),
-                body.token.as_deref().unwrap_or(""),
-                now_epoch(),
-            ) {
-                ReregisterResult::InvalidToken => {
-                    return (
+    let created = if let Some(rid) = body.device_id.as_deref().filter(|s| !s.is_empty()) {
+        match state.store.reregister_device(
+            rid,
+            &body.name,
+            &body.platform,
+            body.host_cert_b64.as_deref(),
+            body.token.as_deref().unwrap_or(""),
+            now_epoch(),
+        ) {
+            ReregisterResult::InvalidToken => {
+                return (
                     StatusCode::UNAUTHORIZED,
                     Json(json!({ "error": "device token required to update an existing device" })),
                 )
                     .into_response();
-                }
-                ReregisterResult::Ok => (rid.to_string(), None),
-                ReregisterResult::NotFound => create_new_device(&state, &body),
             }
-        } else {
-            create_new_device(&state, &body)
-        };
+            ReregisterResult::Ok => Some((rid.to_string(), None)),
+            ReregisterResult::NotFound => create_new_device(&state, &body).await,
+        }
+    } else {
+        create_new_device(&state, &body).await
+    };
+    let Some((device_id, generated_password)) = created else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "password hashing worker failed" })),
+        )
+            .into_response();
+    };
     let Some(device) = state.store.get_device(&device_id) else {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -180,7 +187,9 @@ pub(in crate::routes) async fn connect_device(
         )
             .into_response();
     };
-    if device.password_hash.is_empty() || !verify_password(&body.password, &device.password_hash) {
+    if device.password_hash.is_empty()
+        || !verify_password_off_thread(body.password.clone(), device.password_hash.clone()).await
+    {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid device credentials" })),
@@ -313,7 +322,13 @@ pub(in crate::routes) async fn connect_device(
     // current credential can rotate it.
     let rotated_password = if query.rotate_password.unwrap_or(false) {
         let fresh = generate_password();
-        let fresh_hash = hash_password(&fresh);
+        let Some(fresh_hash) = hash_password_off_thread(fresh.clone()).await else {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "password hashing worker failed" })),
+            )
+                .into_response();
+        };
         if state
             .store
             .set_device_password_hash(&device.id, &fresh_hash)
@@ -576,16 +591,20 @@ pub(in crate::routes) async fn pin_device(
 
 /// Insert a brand-new device record (the requested id is known to be free).
 /// Returns its id and the one-time generated password.
-fn create_new_device(state: &AppState, body: &RegisterDeviceRequest) -> (String, Option<String>) {
+async fn create_new_device(
+    state: &AppState,
+    body: &RegisterDeviceRequest,
+) -> Option<(String, Option<String>)> {
     let id = generate_device_id(|candidate| state.store.device_exists(candidate));
     let password = generate_password();
     let token = uuid::Uuid::new_v4().to_string();
+    let password_hash = hash_password_off_thread(password.clone()).await?;
     state.store.upsert_device(&DeviceRecord {
         id: id.clone(),
         name: body.name.clone(),
         platform: body.platform.clone(),
         public_key: String::new(),
-        password_hash: hash_password(&password),
+        password_hash,
         token,
         agreed_transport: String::new(),
         host_cert_b64: body.host_cert_b64.clone(),
@@ -593,7 +612,7 @@ fn create_new_device(state: &AppState, body: &RegisterDeviceRequest) -> (String,
         pinned: false,
         totp_secret: None,
     });
-    (id, Some(password))
+    Some((id, Some(password)))
 }
 
 /// Resolve a viewer's SSO identity from the credential on the connect request.

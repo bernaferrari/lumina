@@ -39,3 +39,7 @@ tun = { version = "0.7", default-features = false, features = ["async"], optiona
 [[example]]
 name = "rtt_probe"
 path = "examples/rtt_probe.rs"
+
+[[example]]
+name = "reconnect_soak"
+path = "examples/reconnect_soak.rs"

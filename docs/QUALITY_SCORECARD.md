@@ -1,0 +1,53 @@
+# Evidence-backed quality bar
+
+LuminaFlex does not call itself “9/10 everywhere” because it compiled or looked
+good in one screenshot. The claim gate is `make quality-9` and covers the full
+test/security gate, release-mode latency, repeated authenticated reconnects,
+runtime codec activation, privacy-safe diagnostics, real-device UX,
+accessibility, and a controlled competitor bakeoff.
+
+Run the engineering gate:
+
+```bash
+make quality-9
+```
+
+Run the final claim gate after placing physical evidence in
+`build/quality/device/`:
+
+```bash
+REQUIRE_DEVICE_EVIDENCE=1 make quality-9
+```
+
+The final gate requires these files. Each uses
+`{"schema":1,"passed":true,"score":8.5,"summary":"…"}` as its base schema:
+
+- `mobile.json`: Android and iOS connect, permission, session, keyboard,
+  rotation, background/foreground, reconnect, and thermal tests.
+- `desktop.json`: macOS, Windows, and Linux host/viewer session tests including
+  multi-monitor, clipboard, file transfer, and sleep/wake.
+- `accessibility.json`: touch target, Dynamic Type/font scaling, keyboard-only,
+  focus order, screen-reader labels, contrast, and reduced-motion results.
+- `competitor.json`: the same devices, network profile, resolution, codec,
+  workload, and measurement method for LuminaFlex, RustDesk, and AnyDesk.
+
+The scorecard refuses to infer device quality from compile-only CI. Until all
+required evidence exists and every score is at least 8.5, its top-level
+`nine_everywhere` field remains `false`.
+
+## Controlled competitor procedure
+
+Use a 10-minute static-workload segment and a 10-minute high-motion segment at
+the same resolution and refresh rate. Record glass-to-glass p50/p95/p99 with a
+high-frame-rate camera, input-to-photon p50/p95/p99, host CPU/GPU, viewer CPU,
+memory, bandwidth, dropped frames, reconnect time after a 5-second outage, and
+battery/thermal change on mobile. Repeat at LAN, 40 ms/1% loss, and 100 ms/3%
+loss. Randomize product order and run at least three trials. A superiority claim
+requires the raw results, not subjective impressions.
+
+## Privacy-safe diagnostics
+
+`scripts/support-bundle.sh` uses an explicit allowlist. It includes only build
+metadata and generated quality JSON. It excludes logs, environment variables,
+credentials, identities, IP addresses, hostnames, clipboard data, screenshots,
+remote endpoints, and user files.

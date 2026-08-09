@@ -1,4 +1,4 @@
-.PHONY: rust rust-release desktop android relay test demo-m2 demo-m3 demo-m4 init-repo ship demo-relay smoke latency-bakeoff wan-soak package-desktop
+.PHONY: rust rust-release desktop android relay test demo-m2 demo-m3 demo-m4 init-repo ship demo-relay smoke latency-bakeoff reconnect-soak codec-readiness support-bundle quality-9 wan-soak package-desktop
 
 rust:
 	./scripts/build-rust.sh
@@ -69,6 +69,19 @@ demo-relay:
 
 latency-bakeoff:
 	chmod +x scripts/latency-bakeoff.sh && ./scripts/latency-bakeoff.sh
+
+reconnect-soak:
+	chmod +x scripts/reconnect-soak.sh && ./scripts/reconnect-soak.sh
+
+codec-readiness:
+	chmod +x scripts/codec-readiness.sh && ./scripts/codec-readiness.sh
+
+support-bundle:
+	chmod +x scripts/support-bundle.sh && ./scripts/support-bundle.sh
+
+quality-9:
+	chmod +x scripts/quality-9.sh scripts/support-bundle.sh scripts/codec-readiness.sh scripts/reconnect-soak.sh
+	./scripts/quality-9.sh
 
 wan-soak:
 	chmod +x scripts/wan-soak.sh && ./scripts/wan-soak.sh

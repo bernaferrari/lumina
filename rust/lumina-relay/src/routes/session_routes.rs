@@ -6,7 +6,7 @@ use axum::response::IntoResponse;
 use axum::Json;
 use serde_json::{json, Value};
 
-use crate::auth::verify_password;
+use crate::auth::verify_password_off_thread;
 use crate::state::{
     AppState, CreateSessionRequest, HistoryQuery, NotesUpdateRequest, TransferActionRequest,
     TransferIncomingQuery, TransferRequest, TransferSessionRequest, RATE_MAX_CONNECT,
@@ -53,7 +53,9 @@ pub(in crate::routes) async fn create_session(
         )
             .into_response();
     };
-    if device.password_hash.is_empty() || !verify_password(password, &device.password_hash) {
+    if device.password_hash.is_empty()
+        || !verify_password_off_thread(password.to_owned(), device.password_hash.clone()).await
+    {
         return (
             StatusCode::UNAUTHORIZED,
             Json(json!({ "error": "invalid device credentials" })),

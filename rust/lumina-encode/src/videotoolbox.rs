@@ -142,6 +142,14 @@ impl VideoToolboxEncoder {
         })
     }
 
+    /// True only when this instance owns a live VideoToolbox compression
+    /// session. AV1 may open successfully with its rav1e fallback, so callers
+    /// must use this signal instead of treating construction as proof of
+    /// hardware acceleration.
+    pub fn hardware_active(&self) -> bool {
+        !self.handle.is_null()
+    }
+
     pub fn encode(
         &mut self,
         frame: &CapturedFrame,
