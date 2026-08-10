@@ -85,13 +85,14 @@ kotlin {
         val jvmShared by creating {
             dependsOn(commonMain.get())
             dependencies {
-                implementation(libs.jna)
+                compileOnly(libs.jna)
                 implementation(libs.okio)
             }
         }
         androidMain {
             dependsOn(jvmShared)
             dependencies {
+                implementation("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
                 implementation(libs.androidx.core.ktx)
                 implementation(libs.ktor.client.okhttp)
             }
@@ -99,6 +100,7 @@ kotlin {
         val desktopMain by getting {
             dependsOn(jvmShared)
             dependencies {
+                implementation(libs.jna)
                 implementation(libs.ktor.client.cio)
             }
         }

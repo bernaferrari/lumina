@@ -75,7 +75,7 @@
     <string name="settings_auto_connect">Open last computer automatically</string>
     <string name="settings_auto_connect_desc_off">Connect to a computer once — then you can turn this on.</string>
     <string name="settings_tailscale">Use Tailscale</string>
-    <string name="settings_tailscale_desc">Connect through your private tailnet when you\'re away from home.</string>
+    <string name="settings_tailscale_desc">Connect through your private tailnet when you're away from home.</string>
     <string name="settings_phone_viewport">Phone-sized viewer window</string>
     <string name="settings_phone_viewport_desc">Shrinks the window to feel like a phone screen — great for testing apps.</string>
     <string name="settings_host_notif">Notification while sharing</string>
@@ -108,6 +108,7 @@
     <string name="settings_quick_corners_desc">During a session, tap a corner for menu, privacy mode, watch-only, or disconnect.</string>
     <string name="settings_background">Background</string>
     <string name="settings_advanced">Advanced</string>
+    <string name="settings_advanced_desc">Power-user controls and diagnostics.</string>
     <string name="settings_dev_mode">Developer mode</string>
     <string name="settings_dev_mode_desc">Interaction logs, verbose host output, and other debug tools.</string>
     <string name="settings_save_history">Save interaction history</string>
@@ -150,7 +151,7 @@
     <string name="session_connect_help">Confirm the host is sharing, awake, and reachable on your network or relay.</string>
     <string name="session_go_back">Go back</string>
     <string name="session_try_again">Try again</string>
-    <string name="session_controls_hint">Controls appear at the bottom once you\'re in</string>
+    <string name="session_controls_hint">Controls appear at the bottom once you're in</string>
     <string name="session_done_drawing">Done drawing</string>
     <string name="session_annotate">Annotate</string>
     <string name="session_permissions">Permissions</string>
@@ -174,7 +175,7 @@
     <string name="status_not_connected">Not connected</string>
     <string name="connecting_decoding">Almost there — bringing your screen in…</string>
     <string name="connecting_reconnecting">Connection dropped — restoring your session…</string>
-    <string name="connecting_error">Check that the other device is awake, Lumina is open, and you\'re on the same network (or using a relay code).</string>
+    <string name="connecting_error">Check that the other device is awake, Lumina is open, and you're on the same network (or using a relay code).</string>
     <string name="connecting_setup">Setting up a secure connection…</string>
 
     <!-- Host mode / sharing -->
@@ -185,7 +186,7 @@
     <string name="onb_step_of">Step %1$d of %2$d</string>
     <string name="onb_welcome_title">Share this computer</string>
     <string name="onb_relay_title">Relay for remote access</string>
-    <string name="onb_relay_body">Add your relay URL so friends can reach you with a 9-digit ID when you\'re away from home Wi‑Fi.</string>
+    <string name="onb_relay_body">Add your relay URL so friends can reach you with a 9-digit ID when you're away from home Wi‑Fi.</string>
     <string name="onb_pin_title">Protect this device</string>
     <string name="onb_pin_body">Set a PIN so only you can open LuminaFlex on this computer while screen sharing is enabled.</string>
     <string name="onb_pin_set_continue">PIN set — continue</string>

@@ -50,18 +50,48 @@ export ANDROID_NDK_HOME
 export NDK_HOME="$ANDROID_NDK_HOME"
 chmod +x "$ROOT/scripts/build-opus-mobile.sh"
 "$ROOT/scripts/build-opus-mobile.sh"
+chmod +x "$ROOT/scripts/build-libvpx-mobile.sh"
+"$ROOT/scripts/build-libvpx-mobile.sh"
 
 for abi in arm64-v8a x86_64; do
+  case "$abi" in
+    arm64-v8a) rust_triple="aarch64-linux-android" ;;
+    x86_64) rust_triple="x86_64-linux-android" ;;
+  esac
+  # audiopus_sys does not declare its custom OPUS_* variables as Cargo rerun
+  # inputs. Remove only its cached build-script output so a prior host/dynamic
+  # configuration cannot silently produce an Android library with unresolved
+  # Opus symbols.
+  find "target/$rust_triple/$TARGET/build" -maxdepth 1 \( -name 'audiopus_sys-*' -o -name 'env-libvpx-sys-*' \) -exec rm -rf {} + 2>/dev/null || true
   export OPUS_LIB_DIR="$ROOT/rust/vendor/opus/$abi"
   export OPUS_STATIC=1
   export OPUS_NO_PKG=1
+  export VPX_VERSION
+  export VPX_LIB_DIR="$ROOT/rust/vendor/libvpx/$abi/lib"
+  export VPX_INCLUDE_DIR="$ROOT/rust/vendor/libvpx/$abi/include"
+  export VPX_STATIC=1
+  export PKG_CONFIG_ALLOW_CROSS=1
   cargo ndk -t "$abi" -o "$JNI_OUT" "${CARGO_BUILD_ARGS[@]}" "${ANDROID_BASE[@]}"
-done
-unset OPUS_LIB_DIR OPUS_STATIC OPUS_NO_PKG
 
-echo "==> libvpx (iOS device + simulator)..."
-chmod +x "$ROOT/scripts/build-libvpx-mobile.sh"
-"$ROOT/scripts/build-libvpx-mobile.sh"
+  android_readelf="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -path '*/bin/llvm-readelf' -type f -print -quit)"
+  android_strip="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -path '*/bin/llvm-strip' -type f -print -quit)"
+  if [[ -z "$android_readelf" ]]; then
+    echo "error: llvm-readelf not found under $ANDROID_NDK_HOME" >&2
+    exit 1
+  fi
+  if [[ "$TARGET" == "release" ]]; then
+    if [[ -z "$android_strip" ]]; then
+      echo "error: llvm-strip not found under $ANDROID_NDK_HOME" >&2
+      exit 1
+    fi
+    "$android_strip" --strip-unneeded "$JNI_OUT/$abi/liblumina_ffi.so"
+  fi
+  if "$android_readelf" --dyn-syms "$JNI_OUT/$abi/liblumina_ffi.so" | grep -qE 'UND[[:space:]]+(opus_|vpx_)'; then
+    echo "error: $abi liblumina_ffi.so contains unresolved codec symbols" >&2
+    exit 1
+  fi
+done
+unset OPUS_LIB_DIR OPUS_STATIC OPUS_NO_PKG VPX_LIB_DIR VPX_INCLUDE_DIR VPX_STATIC PKG_CONFIG_ALLOW_CROSS
 
 echo "==> iOS static libraries (arm64 device + arm64 simulator)..."
 export IPHONEOS_DEPLOYMENT_TARGET=14.0

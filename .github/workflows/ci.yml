@@ -152,7 +152,8 @@ jobs:
 
       - name: Run desktop tests
         run: |
-          ./gradlew :shared:domain:desktopTest \
+          ./gradlew :app:desktop:desktopTest \
+            :shared:domain:desktopTest \
             :shared:connectivity:desktopTest \
             :shared:engine:desktopTest \
             :shared:network:desktopTest \
@@ -193,6 +194,7 @@ jobs:
 
       - name: Assemble and test Android
         run: |
+          ./scripts/check-android-jni.sh
           ./gradlew :app:android:assembleDebug \
             :app:android:testDebugUnitTest \
             :shared:domain:testAndroidHostTest \
@@ -202,6 +204,7 @@ jobs:
             :shared:ui:testAndroidHostTest \
             :shared:plugins:testAndroidHostTest \
             --no-daemon
+          ./scripts/check-android-apk.sh
 
   relay:
     name: Relay server smoke (Rust lumina-relay)

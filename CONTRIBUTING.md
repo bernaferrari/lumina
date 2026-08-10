@@ -52,7 +52,7 @@ docker compose up --build                  # relay (HTTP :8080 · QUIC :4433)
 cd rust && cargo test --workspace
 
 # Kotlin (desktopTest suites — same set as CI / `make test`)
-./gradlew :shared:domain:desktopTest :shared:connectivity:desktopTest \
+./gradlew :app:desktop:desktopTest :shared:domain:desktopTest :shared:connectivity:desktopTest \
   :shared:engine:desktopTest :shared:network:desktopTest \
   :shared:ui:desktopTest :shared:plugins:desktopTest
 
@@ -60,6 +60,12 @@ cd rust && cargo test --workspace
 for f in app/web/test/*.test.mjs; do node "$f"; done
 
 make test     # full local gate (Rust workspace + Kotlin desktopTest modules above)
+
+# Validate the committed Android JNI artifacts before packaging
+./scripts/check-android-jni.sh
+
+# After assembling, verify the APK contains the Lumina and JNA runtimes
+./scripts/check-android-apk.sh
 ```
 
 ## Code style
@@ -72,7 +78,7 @@ make test     # full local gate (Rust workspace + Kotlin desktopTest modules abo
 
 ## Pull requests
 
-1. Branch from `develop` (or `nmb` for active work); keep PRs focused — one concern each.
+1. Branch from `main`; keep PRs focused — one concern each.
 2. Imperative title; link the issue in the body.
 3. CI must pass: Rust build/clippy/test, Kotlin desktop tests + Android assemble, web tests, relay smoke, cargo-deny (advisories/bans/licenses). Transitive advisories that cannot be bumped are listed with reasons in `deny.toml`.
 4. Local pre-flight: `./scripts/ship.sh` (web + clippy + tests). **Don't run `ship.sh --publish` in a PR** — CI is the gate.

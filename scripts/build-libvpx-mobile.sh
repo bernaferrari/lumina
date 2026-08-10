@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build static libvpx for iOS device + simulator (used by env-libvpx-sys cross-compile).
+# Build static libvpx for Android and iOS (used by env-libvpx-sys cross-compile).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,6 +25,86 @@ if [[ ! -f "$PATCH_STAMP" ]]; then
   patch -p1 -d "$SRC_DIR" < "$PATCH_FILE"
   touch "$PATCH_STAMP"
 fi
+
+build_for_android_abi() {
+  local abi="$1"
+  local vpx_target
+  case "$abi" in
+    arm64-v8a) vpx_target=arm64-android-gcc ;;
+    x86_64) vpx_target=x86_64-android-gcc ;;
+    *)
+      echo "unsupported Android libvpx ABI: $abi" >&2
+      return 1
+      ;;
+  esac
+
+  local android_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+  local ndk="${ANDROID_NDK_HOME:-${NDK_HOME:-}}"
+  if [[ -z "$ndk" && -d "$android_home/ndk" ]]; then
+    ndk="$(find "$android_home/ndk" -mindepth 1 -maxdepth 1 -type d -print | sort -V | tail -1)"
+  fi
+  if [[ -z "$ndk" || ! -d "$ndk" ]]; then
+    echo "error: ANDROID_NDK_HOME not found" >&2
+    return 1
+  fi
+
+  local prefix="$INSTALL_ROOT/$abi"
+  if [[ -f "$prefix/lib/libvpx.a" ]]; then
+    echo "==> libvpx already built for Android $abi"
+    return 0
+  fi
+
+  echo "==> Building libvpx ${VPX_VERSION} for Android $abi ($vpx_target)..."
+  local build_dir="$ROOT/rust/target/libvpx-build/$abi"
+  local llvm_root
+  llvm_root="$(find "$ndk/toolchains/llvm/prebuilt" -mindepth 1 -maxdepth 1 -type d -print -quit)"
+  local tool_bin="$llvm_root/bin"
+  local clang_prefix
+  local assembler
+  case "$abi" in
+    arm64-v8a)
+      clang_prefix=aarch64-linux-android
+      assembler="$tool_bin/aarch64-linux-android21-clang"
+      ;;
+    x86_64)
+      clang_prefix=x86_64-linux-android
+      assembler="$(command -v nasm || true)"
+      ;;
+  esac
+  if [[ "$abi" == "x86_64" && -z "$assembler" ]]; then
+    echo "error: nasm is required to build Android x86_64 libvpx" >&2
+    return 1
+  fi
+  rm -rf "$build_dir"
+  mkdir -p "$build_dir/tool-shims"
+  ln -sf "$tool_bin/llvm-readelf" "$build_dir/tool-shims/readelf"
+  pushd "$build_dir" >/dev/null
+  PATH="$build_dir/tool-shims:$PATH" \
+  CC="$tool_bin/${clang_prefix}21-clang" \
+  CXX="$tool_bin/${clang_prefix}21-clang++" \
+  LD="$tool_bin/${clang_prefix}21-clang++" \
+  AR="$tool_bin/llvm-ar" \
+  AS="$assembler" \
+  NM="$tool_bin/llvm-nm" \
+  RANLIB="$tool_bin/llvm-ranlib" \
+  STRIP="$tool_bin/llvm-strip" \
+  "$SRC_DIR/configure" \
+    --target="$vpx_target" \
+    --prefix="$prefix" \
+    --disable-examples \
+    --disable-unit-tests \
+    --disable-tools \
+    --disable-docs \
+    --disable-install-bins \
+    --enable-vp8 \
+    --enable-vp9 \
+    --enable-static \
+    --disable-shared \
+    --size-limit=16384x16384
+  make -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+  make install
+  popd >/dev/null
+}
 
 build_for_target() {
   local rust_target="$1"
@@ -81,6 +161,8 @@ build_for_target() {
   popd >/dev/null
 }
 
+build_for_android_abi arm64-v8a
+build_for_android_abi x86_64
 build_for_target aarch64-apple-ios
 build_for_target aarch64-apple-ios-sim
 echo "==> libvpx mobile artifacts ready under $INSTALL_ROOT"
