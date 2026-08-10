@@ -17,13 +17,18 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -62,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.luminaflex.ui.components.LuminaAmbientBackground
 import com.luminaflex.ui.platform.rememberLuminaSafePadding
 import com.luminaflex.ui.theme.LocalLuminaExpressiveTokens
 
@@ -96,12 +102,42 @@ fun OnboardingWizard(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val safePadding = rememberLuminaSafePadding()
 
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
-    ) {
+    LuminaAmbientBackground(modifier = modifier.fillMaxSize()) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val desktopLayout = maxWidth >= 900.dp && maxHeight >= 640.dp
             val compactHeight = maxHeight < 600.dp
+            if (desktopLayout) {
+                DesktopOnboardingWizard(
+                    step = step,
+                    choice = choice,
+                    onChoice = { picked ->
+                        choice = picked
+                        step = 2
+                    },
+                    onSkip = onDismiss,
+                    onBack = { if (step > 0) step-- },
+                    onNext = {
+                        when (step) {
+                            0 -> step = 1
+                            1 -> {
+                                if (choice == null) choice = OnboardingChoice.CONNECT
+                                step = 2
+                            }
+                            else -> {
+                                val picked = choice
+                                onDismiss()
+                                when (picked) {
+                                    OnboardingChoice.CONNECT -> onConnectToComputer()
+                                    OnboardingChoice.SHARE -> onShareComputer()
+                                    null -> {}
+                                }
+                            }
+                        }
+                    },
+                )
+                return@BoxWithConstraints
+            }
+
             Scaffold(
                 modifier =
                 Modifier
@@ -204,6 +240,320 @@ fun OnboardingWizard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DesktopOnboardingWizard(
+    step: Int,
+    choice: OnboardingChoice?,
+    onChoice: (OnboardingChoice) -> Unit,
+    onSkip: () -> Unit,
+    onBack: () -> Unit,
+    onNext: () -> Unit,
+) {
+    Box(
+        modifier = Modifier.fillMaxSize().padding(32.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            modifier =
+            Modifier
+                .fillMaxWidth()
+                .fillMaxHeight()
+                .widthIn(max = 1120.dp)
+                .heightIn(max = 700.dp),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = 3.dp,
+            shadowElevation = 10.dp,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                DesktopOnboardingHero(
+                    step = step,
+                    modifier = Modifier.weight(0.42f).fillMaxHeight(),
+                )
+                Column(
+                    modifier =
+                    Modifier
+                        .weight(0.58f)
+                        .fillMaxHeight()
+                        .padding(horizontal = 32.dp, vertical = 24.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        DesktopStepProgress(current = step, count = STEP_COUNT)
+                        TextButton(onClick = onSkip) { Text("Skip setup") }
+                    }
+                    AnimatedContent(
+                        targetState = step,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        transitionSpec = { stepTransition(initialState, targetState) },
+                        label = "desktop-onboarding-step",
+                    ) { current ->
+                        Box(
+                            modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState()),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when (current) {
+                                0 -> DesktopWelcomeStep()
+                                1 -> SetupStep(selected = choice, compact = false, onSelect = onChoice)
+                                else -> ReadyStep(choice = choice, compact = false)
+                            }
+                        }
+                    }
+                    DesktopWizardFooter(
+                        step = step,
+                        choice = choice,
+                        onBack = onBack,
+                        onNext = onNext,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopOnboardingHero(step: Int, modifier: Modifier = Modifier) {
+    val tokens = LocalLuminaExpressiveTokens.current
+    val title =
+        when (step) {
+            0 -> "Your computers, wherever you are."
+            1 -> "One app. Both sides of the connection."
+            else -> "Ready when you are."
+        }
+    val body =
+        when (step) {
+            0 -> "A fast, private remote desktop built to feel local—even when you're not."
+            1 -> "Connect to another computer or securely share this one. You can switch roles anytime."
+            else -> "Your preferred path is set. LuminaFlex will keep the other option one click away."
+        }
+    Box(
+        modifier =
+        modifier
+            .background(
+                brush =
+                Brush.linearGradient(
+                    colors =
+                    listOf(
+                        tokens.gradientPrimary,
+                        tokens.gradientSecondary,
+                        tokens.gradientTertiary,
+                    ),
+                ),
+                shape = RoundedCornerShape(topStart = 48.dp, topEnd = 24.dp, bottomEnd = 48.dp, bottomStart = 24.dp),
+            ),
+    ) {
+        Box(
+            modifier =
+            Modifier
+                .fillMaxSize()
+                .background(
+                    brush =
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f)),
+                    ),
+                    shape = RoundedCornerShape(topStart = 48.dp, topEnd = 24.dp, bottomEnd = 48.dp, bottomStart = 24.dp),
+                ),
+        )
+        Column(
+            modifier = Modifier.fillMaxSize().padding(40.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = Color.White.copy(alpha = 0.2f),
+                    modifier = Modifier.size(72.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Cast,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.padding(17.dp),
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "LUMINAFLEX",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White.copy(alpha = 0.82f),
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = body,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Color.White.copy(alpha = 0.88f),
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.18f),
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.padding(8.dp),
+                    )
+                }
+                Text(
+                    text = "End-to-end encrypted by default",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopWelcomeStep() {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "Remote access without the friction",
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "Open a computer from across the room or across the world, with controls that stay out of your way.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        DesktopBenefit(
+            icon = Icons.Rounded.Computer,
+            title = "Fast by design",
+            body = "Low-latency streaming, responsive input, and hardware codecs when available.",
+        )
+        DesktopBenefit(
+            icon = Icons.Rounded.Cast,
+            title = "Connect your way",
+            body = "Use a nearby device, a private network, or a secure 9-digit code.",
+        )
+        DesktopBenefit(
+            icon = Icons.Rounded.Check,
+            title = "Private by default",
+            body = "Sessions are encrypted end to end; relays cannot read your screen or input.",
+        )
+    }
+}
+
+@Composable
+private fun DesktopBenefit(icon: ImageVector, title: String, body: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.size(52.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.padding(13.dp),
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(text = title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DesktopStepProgress(current: Int, count: Int) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        repeat(count) { index ->
+            Box(
+                modifier =
+                Modifier
+                    .width(if (index == current) 44.dp else 24.dp)
+                    .height(6.dp)
+                    .background(
+                        color =
+                        if (index <= current) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHighest
+                        },
+                        shape = CircleShape,
+                    ),
+            )
+        }
+        Text(
+            text = "${current + 1} of $count",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun DesktopWizardFooter(step: Int, choice: OnboardingChoice?, onBack: () -> Unit, onNext: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (step > 0) {
+            TextButton(onClick = onBack, modifier = Modifier.padding(end = 8.dp)) {
+                Icon(imageVector = Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+                Spacer(modifier = Modifier.size(8.dp))
+                Text("Back")
+            }
+        }
+        Button(
+            onClick = onNext,
+            modifier = Modifier.widthIn(min = 156.dp).height(52.dp),
+        ) {
+            Text(
+                text =
+                when {
+                    step == 0 -> "Continue"
+                    step == 1 && choice == null -> "Choose a path"
+                    step >= STEP_COUNT - 1 -> "Open LuminaFlex"
+                    else -> "Continue"
+                },
+            )
         }
     }
 }

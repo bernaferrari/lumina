@@ -50,6 +50,7 @@ import com.luminaflex.ui.components.LuminaLoadingIndicator
 import com.luminaflex.ui.components.LuminaQuickStartGuide
 import com.luminaflex.ui.components.LuminaRenameHostDialog
 import com.luminaflex.ui.components.NoDevicesFoundIllustration
+import com.luminaflex.ui.components.home.DesktopEmptyHome
 import com.luminaflex.ui.components.home.HomeFloatingActions
 import com.luminaflex.ui.components.home.HomeSavedHostPreviewItem
 import com.luminaflex.ui.components.home.HomeTopAppBar
@@ -67,7 +68,9 @@ import com.luminaflex.ui.components.session.SessionRecordingsSheet
 import com.luminaflex.ui.platform.SessionRecording
 import com.luminaflex.ui.platform.TrackInteractionSurface
 import com.luminaflex.ui.platform.listSessionRecordings
+import com.luminaflex.ui.platform.prefersSettingsDialog
 import com.luminaflex.ui.platform.rememberLuminaSafePadding
+import com.luminaflex.ui.platform.requestHostOnboarding
 import com.luminaflex.ui.platform.supportsHostNotificationSetting
 import com.luminaflex.ui.platform.writeClipboardText
 import com.luminaflex.ui.res.*
@@ -103,6 +106,13 @@ fun HomeScreen(
     var recordings by remember { mutableStateOf<List<SessionRecording>>(emptyList()) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
+    val hasNoComputers =
+        state.hosts.isEmpty() &&
+            state.savedHosts.isEmpty() &&
+            state.vncMachines.isEmpty() &&
+            state.rdpMachines.isEmpty() &&
+            !state.isAutoConnecting
+    val useDesktopEmptyHome = prefersSettingsDialog && hasNoComputers
 
     LaunchedEffect(state.relayUrl) {
         relayUrlDraft = state.relayUrl.orEmpty()
@@ -244,19 +254,21 @@ fun HomeScreen(
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 topBar = {
                     HomeTopAppBar(
-                        statusMessage = state.statusMessage,
+                        statusMessage = if (useDesktopEmptyHome) "Ready to connect" else state.statusMessage,
                         onOpenAddressBook = onOpenAddressBook,
                         onOpenSettings = { viewModel.openSettings() },
                         scrollBehavior = scrollBehavior,
                     )
                 },
                 floatingActionButton = {
-                    HomeFloatingActions(
-                        isDiscovering = state.isDiscovering,
-                        onAddRdp = { viewModel.openAddRdpMachineSheet() },
-                        onAddVnc = { viewModel.openAddVncMachineSheet() },
-                        onDiscover = { viewModel.discoverHosts() },
-                    )
+                    if (!useDesktopEmptyHome) {
+                        HomeFloatingActions(
+                            isDiscovering = state.isDiscovering,
+                            onAddRdp = { viewModel.openAddRdpMachineSheet() },
+                            onAddVnc = { viewModel.openAddVncMachineSheet() },
+                            onDiscover = { viewModel.discoverHosts() },
+                        )
+                    }
                 },
             ) { padding ->
                 val safePadding = rememberLuminaSafePadding()
@@ -269,16 +281,39 @@ fun HomeScreen(
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     val wideLayout = maxWidth >= 720.dp
-                    val contentMaxWidth = if (wideLayout) 840.dp else 560.dp
+                    val desktopLayout = prefersSettingsDialog && maxWidth >= 900.dp
+                    val contentMaxWidth =
+                        when {
+                            desktopLayout -> 1080.dp
+                            wideLayout -> 840.dp
+                            else -> 560.dp
+                        }
+                    val horizontalContentPadding = if (desktopLayout) 32.dp else 20.dp
 
-                    if (wideLayout && state.hosts.isNotEmpty() && !state.isAutoConnecting) {
+                    if (desktopLayout && useDesktopEmptyHome) {
+                        DesktopEmptyHome(
+                            relayEnabled = !state.relayUrl.isNullOrBlank(),
+                            isDiscovering = state.isDiscovering,
+                            onDiscover = { viewModel.discoverHosts() },
+                            onConnectToAddress = { viewModel.connectToAddress(it) },
+                            onConnectWithCode = { id, password -> viewModel.connectToRelayDevice(id, password) },
+                            onShareComputer = { requestHostOnboarding() },
+                            onAddWindowsPc = { viewModel.openAddRdpMachineSheet() },
+                            onAddVncComputer = { viewModel.openAddVncMachineSheet() },
+                            modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .height(488.dp)
+                                .padding(horizontal = horizontalContentPadding, vertical = 24.dp),
+                        )
+                    } else if (wideLayout && state.hosts.isNotEmpty() && !state.isAutoConnecting) {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(2),
                             modifier =
                             Modifier
                                 .widthIn(max = contentMaxWidth)
                                 .fillMaxHeight()
-                                .padding(horizontal = 20.dp),
+                                .padding(horizontal = horizontalContentPadding),
                             contentPadding = PaddingValues(bottom = 112.dp),
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -389,7 +424,7 @@ fun HomeScreen(
                             Modifier
                                 .widthIn(max = contentMaxWidth)
                                 .fillMaxHeight()
-                                .padding(horizontal = 20.dp),
+                                .padding(horizontal = horizontalContentPadding),
                             contentPadding = PaddingValues(bottom = 112.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {

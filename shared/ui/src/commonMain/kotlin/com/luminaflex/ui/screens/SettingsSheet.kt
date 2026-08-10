@@ -16,11 +16,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ArrowDropUp
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -29,6 +29,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +46,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.luminaflex.domain.model.CodecPreference
 import com.luminaflex.domain.model.FrameRateCap
 import com.luminaflex.domain.model.FrameRateOption
@@ -123,63 +126,94 @@ fun SettingsSheet(
     TrackInteractionSurface(surface = "sheet.settings")
 
     if (prefersSettingsDialog) {
-        AlertDialog(
+        Dialog(
             onDismissRequest = onDismiss,
-            title = { Text(stringResource(Res.string.settings_title)) },
-            text = {
-                SettingsBody(
-                    settings = settings,
-                    showHostNotificationToggle = showHostNotificationToggle,
-                    onAutoFindDevicesChanged = onAutoFindDevicesChanged,
-                    onAutoConnectChanged = onAutoConnectChanged,
-                    onTailscaleChanged = onTailscaleChanged,
-                    onPhoneViewportChanged = onPhoneViewportChanged,
-                    onHostNotificationChanged = onHostNotificationChanged,
-                    onThemeChanged = onThemeChanged,
-                    onStreamQualityChanged = onStreamQualityChanged,
-                    onHighQualityColorChanged = onHighQualityColorChanged,
-                    onSmoothScalingChanged = onSmoothScalingChanged,
-                    onFrameRateLockChanged = onFrameRateLockChanged,
-                    onTargetFpsChanged = onTargetFpsChanged,
-                    onRequirePinChanged = onRequirePinChanged,
-                    onSetPinRequested = onSetPinRequested,
-                    onBiometricUnlockChanged = onBiometricUnlockChanged,
-                    onAuditLoggingChanged = onAuditLoggingChanged,
-                    onDeveloperModeChanged = onDeveloperModeChanged,
-                    onMenuBarIconChanged = onMenuBarIconChanged,
-                    onHideDockWhenBackgroundedChanged = onHideDockWhenBackgroundedChanged,
-                    onTurnUrlChanged = onTurnUrlChanged,
-                    onTurnUsernameChanged = onTurnUsernameChanged,
-                    onTurnCredentialChanged = onTurnCredentialChanged,
-                    onCollaborationChanged = onCollaborationChanged,
-                    onAiAssistChanged = onAiAssistChanged,
-                    onPrintingChanged = onPrintingChanged,
-                    onHotCornersChanged = onHotCornersChanged,
-                    onOnDisconnectActionChanged = onOnDisconnectActionChanged,
-                    onTrustLastConnectedHost = onTrustLastConnectedHost,
-                    onRemoveTrustedHost = onRemoveTrustedHost,
-                    onRelayUrlChanged = onRelayUrlChanged,
-                    onAutoReconnectSessionsChanged = onAutoReconnectSessionsChanged,
-                    onTransportPreferenceChanged = onTransportPreferenceChanged,
-                    onExportConfigYaml = onExportConfigYaml,
-                    onCodecPreferenceChanged = onCodecPreferenceChanged,
-                    onResolutionCapChanged = onResolutionCapChanged,
-                    onFrameRateCapChanged = onFrameRateCapChanged,
-                    onAllowCidrListChanged = onAllowCidrListChanged,
-                    onMaxSessionMinutesChanged = onMaxSessionMinutesChanged,
-                    onIdleTimeoutMinutesChanged = onIdleTimeoutMinutesChanged,
-                    modifier =
-                    Modifier
-                        .widthIn(max = 480.dp)
-                        .heightIn(max = 560.dp),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = onDismiss) {
-                    Text(stringResource(Res.string.settings_done))
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier =
+                Modifier
+                    .fillMaxWidth(0.86f)
+                    .widthIn(max = 780.dp)
+                    .heightIn(max = 700.dp),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 6.dp,
+                shadowElevation = 12.dp,
+            ) {
+                Column {
+                    Row(
+                        modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 32.dp, end = 24.dp, top = 24.dp, bottom = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(Res.string.settings_title),
+                                style = MaterialTheme.typography.headlineMedium,
+                            )
+                            Text(
+                                text = stringResource(Res.string.settings_intro),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FilledTonalButton(onClick = onDismiss) {
+                            Text(stringResource(Res.string.settings_done))
+                        }
+                    }
+                    SettingsBody(
+                        settings = settings,
+                        showHostNotificationToggle = showHostNotificationToggle,
+                        onAutoFindDevicesChanged = onAutoFindDevicesChanged,
+                        onAutoConnectChanged = onAutoConnectChanged,
+                        onTailscaleChanged = onTailscaleChanged,
+                        onPhoneViewportChanged = onPhoneViewportChanged,
+                        onHostNotificationChanged = onHostNotificationChanged,
+                        onThemeChanged = onThemeChanged,
+                        onStreamQualityChanged = onStreamQualityChanged,
+                        onHighQualityColorChanged = onHighQualityColorChanged,
+                        onSmoothScalingChanged = onSmoothScalingChanged,
+                        onFrameRateLockChanged = onFrameRateLockChanged,
+                        onTargetFpsChanged = onTargetFpsChanged,
+                        onRequirePinChanged = onRequirePinChanged,
+                        onSetPinRequested = onSetPinRequested,
+                        onBiometricUnlockChanged = onBiometricUnlockChanged,
+                        onAuditLoggingChanged = onAuditLoggingChanged,
+                        onDeveloperModeChanged = onDeveloperModeChanged,
+                        onMenuBarIconChanged = onMenuBarIconChanged,
+                        onHideDockWhenBackgroundedChanged = onHideDockWhenBackgroundedChanged,
+                        onTurnUrlChanged = onTurnUrlChanged,
+                        onTurnUsernameChanged = onTurnUsernameChanged,
+                        onTurnCredentialChanged = onTurnCredentialChanged,
+                        onCollaborationChanged = onCollaborationChanged,
+                        onAiAssistChanged = onAiAssistChanged,
+                        onPrintingChanged = onPrintingChanged,
+                        onHotCornersChanged = onHotCornersChanged,
+                        onOnDisconnectActionChanged = onOnDisconnectActionChanged,
+                        onTrustLastConnectedHost = onTrustLastConnectedHost,
+                        onRemoveTrustedHost = onRemoveTrustedHost,
+                        onRelayUrlChanged = onRelayUrlChanged,
+                        onAutoReconnectSessionsChanged = onAutoReconnectSessionsChanged,
+                        onTransportPreferenceChanged = onTransportPreferenceChanged,
+                        onExportConfigYaml = onExportConfigYaml,
+                        onCodecPreferenceChanged = onCodecPreferenceChanged,
+                        onResolutionCapChanged = onResolutionCapChanged,
+                        onFrameRateCapChanged = onFrameRateCapChanged,
+                        onAllowCidrListChanged = onAllowCidrListChanged,
+                        onMaxSessionMinutesChanged = onMaxSessionMinutesChanged,
+                        onIdleTimeoutMinutesChanged = onIdleTimeoutMinutesChanged,
+                        modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    )
                 }
-            },
-        )
+            }
+        }
     } else {
         val sheetState = rememberModalBottomSheetState()
 
@@ -294,12 +328,14 @@ private fun SettingsBody(
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
-        Text(
-            text = stringResource(Res.string.settings_intro),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
+        if (!prefersSettingsDialog) {
+            Text(
+                text = stringResource(Res.string.settings_intro),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+        }
 
         SettingsToggle(
             title = stringResource(Res.string.settings_auto_find),
