@@ -25,6 +25,12 @@ kotlin {
                 implementation(compose.desktop.currentOs)
                 implementation(libs.koin.core)
                 implementation(libs.koin.annotations)
+                implementation(libs.kotlinx.coroutines.swing)
+            }
+        }
+        val desktopTest by getting {
+            dependencies {
+                implementation(kotlin("test"))
             }
         }
     }

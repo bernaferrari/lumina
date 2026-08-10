@@ -13,6 +13,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,7 +22,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Cast
@@ -41,6 +44,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -96,86 +100,109 @@ fun OnboardingWizard(
         modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
-        Scaffold(
-            modifier =
-            Modifier
-                .fillMaxSize()
-                .padding(safePadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
-            containerColor = MaterialTheme.colorScheme.background,
-            topBar = {
-                LargeTopAppBar(
-                    title = { Text(stepTitle(step)) },
-                    actions = {
-                        TextButton(onClick = onDismiss) { Text("Skip") }
-                    },
-                    scrollBehavior = scrollBehavior,
-                    colors =
-                    TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ),
-                )
-            },
-        ) { padding ->
-            Column(
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val compactHeight = maxHeight < 600.dp
+            Scaffold(
                 modifier =
                 Modifier
                     .fillMaxSize()
-                    .padding(padding)
-                    .padding(horizontal = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                StepProgress(current = step, count = STEP_COUNT)
-                AnimatedContent(
-                    targetState = step,
-                    modifier = Modifier.fillMaxWidth(),
-                    transitionSpec = { stepTransition(initialState, targetState) },
-                    label = "onboarding-step",
-                ) { current ->
+                    .padding(safePadding)
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                containerColor = MaterialTheme.colorScheme.background,
+                topBar = {
+                    if (compactHeight) {
+                        TopAppBar(
+                            title = { Text(stepTitle(step)) },
+                            actions = { TextButton(onClick = onDismiss) { Text("Skip") } },
+                            scrollBehavior = scrollBehavior,
+                            colors =
+                            TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.background,
+                                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ),
+                        )
+                    } else {
+                        LargeTopAppBar(
+                            title = { Text(stepTitle(step)) },
+                            actions = { TextButton(onClick = onDismiss) { Text("Skip") } },
+                            scrollBehavior = scrollBehavior,
+                            colors =
+                            TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.background,
+                                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            ),
+                        )
+                    }
+                },
+            ) { padding ->
+                Column(
+                    modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .padding(horizontal = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    StepProgress(current = step, count = STEP_COUNT)
                     Box(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
                         contentAlignment = Alignment.TopCenter,
                     ) {
-                        when (current) {
-                            0 -> WelcomeStep()
-                            1 ->
-                                SetupStep(
-                                    selected = choice,
-                                    onSelect = { picked ->
-                                        choice = picked
-                                        step = 2
-                                    },
-                                )
-                            else -> ReadyStep(choice = choice)
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Spacer(modifier = Modifier.weight(1f))
-                WizardFooter(
-                    step = step,
-                    choice = choice,
-                    onBack = { if (step > 0) step-- },
-                    onNext = {
-                        when (step) {
-                            0 -> step = 1
-                            1 -> {
-                                if (choice == null) choice = OnboardingChoice.CONNECT
-                                step = 2
-                            }
-                            else -> {
-                                val picked = choice
-                                onDismiss()
-                                when (picked) {
-                                    OnboardingChoice.CONNECT -> onConnectToComputer()
-                                    OnboardingChoice.SHARE -> onShareComputer()
-                                    null -> {}
+                        AnimatedContent(
+                            targetState = step,
+                            modifier = Modifier.fillMaxWidth(),
+                            transitionSpec = { stepTransition(initialState, targetState) },
+                            label = "onboarding-step",
+                        ) { current ->
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.TopCenter,
+                            ) {
+                                when (current) {
+                                    0 -> WelcomeStep(compact = compactHeight)
+                                    1 ->
+                                        SetupStep(
+                                            selected = choice,
+                                            compact = compactHeight,
+                                            onSelect = { picked ->
+                                                choice = picked
+                                                step = 2
+                                            },
+                                        )
+                                    else -> ReadyStep(choice = choice, compact = compactHeight)
                                 }
                             }
                         }
-                    },
-                )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    WizardFooter(
+                        step = step,
+                        choice = choice,
+                        onBack = { if (step > 0) step-- },
+                        onNext = {
+                            when (step) {
+                                0 -> step = 1
+                                1 -> {
+                                    if (choice == null) choice = OnboardingChoice.CONNECT
+                                    step = 2
+                                }
+                                else -> {
+                                    val picked = choice
+                                    onDismiss()
+                                    when (picked) {
+                                        OnboardingChoice.CONNECT -> onConnectToComputer()
+                                        OnboardingChoice.SHARE -> onShareComputer()
+                                        null -> {}
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
             }
         }
     }
@@ -238,7 +265,33 @@ private fun StepProgress(current: Int, count: Int) {
 }
 
 @Composable
-private fun WelcomeStep() {
+private fun WelcomeStep(compact: Boolean) {
+    if (compact) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GradientHero()
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Control any computer from anywhere",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text =
+                    "Stream the screen, type, click, and transfer files " +
+                        "as if you were sitting in front of it.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        return
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -302,7 +355,7 @@ private fun GradientHero() {
 }
 
 @Composable
-private fun SetupStep(selected: OnboardingChoice?, onSelect: (OnboardingChoice) -> Unit) {
+private fun SetupStep(selected: OnboardingChoice?, compact: Boolean, onSelect: (OnboardingChoice) -> Unit) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -320,30 +373,61 @@ private fun SetupStep(selected: OnboardingChoice?, onSelect: (OnboardingChoice) 
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(modifier = Modifier.height(20.dp))
-        SetupCard(
-            icon = Icons.Rounded.Computer,
-            title = "Connect to a computer",
-            description = "Enter an address or pick a nearby device to control it remotely.",
-            selected = selected == OnboardingChoice.CONNECT,
-            onClick = { onSelect(OnboardingChoice.CONNECT) },
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        SetupCard(
-            icon = Icons.Rounded.DesktopWindows,
-            title = "Share this computer",
-            description = "Let others view and control this machine from another device.",
-            selected = selected == OnboardingChoice.SHARE,
-            onClick = { onSelect(OnboardingChoice.SHARE) },
-        )
+        Spacer(modifier = Modifier.height(if (compact) 12.dp else 20.dp))
+        if (compact) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SetupCard(
+                    icon = Icons.Rounded.Computer,
+                    title = "Connect to a computer",
+                    description = "Enter an address or pick a nearby device to control it remotely.",
+                    selected = selected == OnboardingChoice.CONNECT,
+                    onClick = { onSelect(OnboardingChoice.CONNECT) },
+                    modifier = Modifier.weight(1f),
+                )
+                SetupCard(
+                    icon = Icons.Rounded.DesktopWindows,
+                    title = "Share this computer",
+                    description = "Let others view and control this machine from another device.",
+                    selected = selected == OnboardingChoice.SHARE,
+                    onClick = { onSelect(OnboardingChoice.SHARE) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        } else {
+            SetupCard(
+                icon = Icons.Rounded.Computer,
+                title = "Connect to a computer",
+                description = "Enter an address or pick a nearby device to control it remotely.",
+                selected = selected == OnboardingChoice.CONNECT,
+                onClick = { onSelect(OnboardingChoice.CONNECT) },
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            SetupCard(
+                icon = Icons.Rounded.DesktopWindows,
+                title = "Share this computer",
+                description = "Let others view and control this machine from another device.",
+                selected = selected == OnboardingChoice.SHARE,
+                onClick = { onSelect(OnboardingChoice.SHARE) },
+            )
+        }
     }
 }
 
 @Composable
-private fun SetupCard(icon: ImageVector, title: String, description: String, selected: Boolean, onClick: () -> Unit) {
+private fun SetupCard(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+) {
     Card(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
         colors =
         CardDefaults.cardColors(
             containerColor =
@@ -409,35 +493,70 @@ private fun SetupCard(icon: ImageVector, title: String, description: String, sel
 }
 
 @Composable
-private fun ReadyStep(choice: OnboardingChoice?) {
+private fun ReadyStep(choice: OnboardingChoice?, compact: Boolean) {
     val connect = choice != OnboardingChoice.SHARE
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            modifier = Modifier.size(64.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(36.dp),
+        if (compact) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ReadyCheckmark(size = 48)
+                Text(
+                    text = if (connect) "Ready to connect" else "Ready to share",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
+            Spacer(modifier = Modifier.height(8.dp))
+        } else {
+            ReadyCheckmark(size = 64)
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = if (connect) "Ready to connect" else "Ready to share",
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
         }
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = if (connect) "Ready to connect" else "Ready to share",
-            style = MaterialTheme.typography.headlineSmall,
-            textAlign = TextAlign.Center,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        if (connect) {
+        if (compact) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (connect) {
+                    NextStepRow(
+                        icon = Icons.Rounded.Computer,
+                        title = "Connect with a 9-digit code",
+                        description = "Enter the ID and password from the host, or paste a share link.",
+                        modifier = Modifier.weight(1f),
+                    )
+                    NextStepRow(
+                        icon = Icons.Rounded.Cast,
+                        title = "Or share this computer",
+                        description = "Start hosting so someone else gets a 9-digit ID.",
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    NextStepRow(
+                        icon = Icons.Rounded.DesktopWindows,
+                        title = "Share this computer",
+                        description = "Allow screen capture, then share the 9-digit ID and password.",
+                        modifier = Modifier.weight(1f),
+                    )
+                    NextStepRow(
+                        icon = Icons.Rounded.Computer,
+                        title = "Viewers connect in one step",
+                        description = "They enter the code or open your share link — no scripts.",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        } else if (connect) {
             NextStepRow(
                 icon = Icons.Rounded.Computer,
                 title = "Connect with a 9-digit code",
@@ -468,9 +587,27 @@ private fun ReadyStep(choice: OnboardingChoice?) {
 }
 
 @Composable
-private fun NextStepRow(icon: ImageVector, title: String, description: String) {
+private fun ReadyCheckmark(size: Int) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier.size(size.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size((size * 0.56f).dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NextStepRow(icon: ImageVector, title: String, description: String, modifier: Modifier = Modifier.fillMaxWidth()) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
         colors =
         CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,

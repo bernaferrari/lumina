@@ -61,7 +61,9 @@ else
 fi
 
 echo "==> Kotlin desktop tests + compile"
+./scripts/check-android-jni.sh
 ./gradlew :shared:domain:desktopTest \
+	:app:desktop:desktopTest \
   :shared:connectivity:desktopTest \
   :shared:engine:desktopTest \
   :shared:network:desktopTest \
@@ -76,6 +78,7 @@ echo "==> Kotlin desktop tests + compile"
   :app:desktop:compileKotlinDesktop \
   :app:android:assembleDebug \
   --no-daemon
+./scripts/check-android-apk.sh
 
 echo "==> Quality gate passed."
 

@@ -118,6 +118,8 @@ fun SettingsSheet(
     onMaxSessionMinutesChanged: (Int) -> Unit = {},
     onIdleTimeoutMinutesChanged: (Int) -> Unit = {},
 ) {
+    if (!visible) return
+
     TrackInteractionSurface(surface = "sheet.settings")
 
     if (prefersSettingsDialog) {
@@ -276,6 +278,8 @@ private fun SettingsBody(
     onIdleTimeoutMinutesChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    var advancedExpanded by remember(settings.developerMode) { mutableStateOf(settings.developerMode) }
+
     Column(
         modifier =
         modifier
@@ -671,78 +675,97 @@ private fun SettingsBody(
             HostModeButton(modifier = Modifier.padding(bottom = 8.dp))
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = stringResource(Res.string.settings_advanced),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        SettingsToggle(
-            title = stringResource(Res.string.settings_dev_mode),
-            description = stringResource(Res.string.settings_dev_mode_desc),
-            checked = settings.developerMode,
-            onCheckedChange = onDeveloperModeChanged,
-        )
-        if (settings.developerMode) {
-            SettingsToggle(
-                title = stringResource(Res.string.settings_save_history),
-                description = stringResource(Res.string.settings_save_history_desc),
-                checked = settings.auditLogging,
-                onCheckedChange = onAuditLoggingChanged,
-            )
-            OutlinedButton(
-                onClick = onExportConfigYaml,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        OutlinedButton(
+            onClick = { advancedExpanded = !advancedExpanded },
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                horizontalAlignment = Alignment.Start,
             ) {
-                Text(stringResource(Res.string.settings_copy_yaml))
+                Text(
+                    text = stringResource(Res.string.settings_advanced),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    text = stringResource(Res.string.settings_advanced_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            DeveloperLogPath()
-            Text(
-                text = stringResource(Res.string.settings_turn_server),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+            Icon(
+                imageVector = if (advancedExpanded) Icons.Rounded.ArrowDropUp else Icons.Rounded.ArrowDropDown,
+                contentDescription = null,
             )
-            SettingsTextField(
-                value = settings.turnUrl,
-                label = stringResource(Res.string.settings_turn_url),
-                placeholder = "turn:turn.example.com:3478",
-                onValueChange = onTurnUrlChanged,
-            )
-            SettingsTextField(
-                value = settings.turnUsername,
-                label = stringResource(Res.string.settings_turn_user),
-                onValueChange = onTurnUsernameChanged,
-            )
-            SettingsTextField(
-                value = settings.turnCredential,
-                label = stringResource(Res.string.settings_turn_pass),
-                onValueChange = onTurnCredentialChanged,
-            )
-            Text(
-                text = stringResource(Res.string.settings_experimental),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-            )
+        }
+        if (advancedExpanded) {
             SettingsToggle(
-                title = stringResource(Res.string.settings_collab),
-                description = stringResource(Res.string.settings_collab_desc),
-                checked = settings.collaboration,
-                onCheckedChange = onCollaborationChanged,
+                title = stringResource(Res.string.settings_dev_mode),
+                description = stringResource(Res.string.settings_dev_mode_desc),
+                checked = settings.developerMode,
+                onCheckedChange = onDeveloperModeChanged,
             )
-            SettingsToggle(
-                title = stringResource(Res.string.settings_ai),
-                description = stringResource(Res.string.settings_ai_desc),
-                checked = settings.aiAssist,
-                onCheckedChange = onAiAssistChanged,
-            )
-            SettingsToggle(
-                title = stringResource(Res.string.settings_printing),
-                description = stringResource(Res.string.settings_printing_desc),
-                checked = settings.printing,
-                onCheckedChange = onPrintingChanged,
-            )
+            if (settings.developerMode) {
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_save_history),
+                    description = stringResource(Res.string.settings_save_history_desc),
+                    checked = settings.auditLogging,
+                    onCheckedChange = onAuditLoggingChanged,
+                )
+                OutlinedButton(
+                    onClick = onExportConfigYaml,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                ) {
+                    Text(stringResource(Res.string.settings_copy_yaml))
+                }
+                DeveloperLogPath()
+                Text(
+                    text = stringResource(Res.string.settings_turn_server),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                )
+                SettingsTextField(
+                    value = settings.turnUrl,
+                    label = stringResource(Res.string.settings_turn_url),
+                    placeholder = "turn:turn.example.com:3478",
+                    onValueChange = onTurnUrlChanged,
+                )
+                SettingsTextField(
+                    value = settings.turnUsername,
+                    label = stringResource(Res.string.settings_turn_user),
+                    onValueChange = onTurnUsernameChanged,
+                )
+                SettingsTextField(
+                    value = settings.turnCredential,
+                    label = stringResource(Res.string.settings_turn_pass),
+                    onValueChange = onTurnCredentialChanged,
+                )
+                Text(
+                    text = stringResource(Res.string.settings_experimental),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                )
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_collab),
+                    description = stringResource(Res.string.settings_collab_desc),
+                    checked = settings.collaboration,
+                    onCheckedChange = onCollaborationChanged,
+                )
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_ai),
+                    description = stringResource(Res.string.settings_ai_desc),
+                    checked = settings.aiAssist,
+                    onCheckedChange = onAiAssistChanged,
+                )
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_printing),
+                    description = stringResource(Res.string.settings_printing_desc),
+                    checked = settings.printing,
+                    onCheckedChange = onPrintingChanged,
+                )
+            }
         }
     }
 }
@@ -809,6 +832,11 @@ private fun SettingsToggle(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
+            modifier =
+            Modifier.semantics {
+                contentDescription = title
+                stateDescription = if (checked) "On" else "Off"
+            },
         )
     }
 }
