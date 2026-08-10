@@ -1,84 +1,183 @@
 # LuminaFlex
 
-[![CI](https://github.com/luminaflex/lumina-flex/actions/workflows/ci.yml/badge.svg)](https://github.com/luminaflex/lumina-flex/actions/workflows/ci.yml)
-[![License: MIT/Apache-2.0](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue.svg)](#license)
-[![Rust 1.96](https://img.shields.io/badge/Rust-1.96-orange.svg)](#quick-start)
-[![Kotlin Multiplatform](https://img.shields.io/badge/Kotlin-Multiplatform-7F52FF.svg)](#source--build-support)
-[![Status: Beta](https://img.shields.io/badge/status-beta-yellow.svg)](#roadmap)
+[![CI](https://github.com/bernaferrari/luminaflex/actions/workflows/ci.yml/badge.svg)](https://github.com/bernaferrari/luminaflex/actions/workflows/ci.yml)
+[![Rust 1.96](https://img.shields.io/badge/Rust-1.96-000000?logo=rust)](rust-toolchain.toml)
+[![Kotlin Multiplatform](https://img.shields.io/badge/Kotlin-Multiplatform-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org/docs/multiplatform.html)
+[![Status: Beta](https://img.shields.io/badge/status-beta-F4B400)](#project-status)
 
-High-performance, cross-platform remote desktop built with **Kotlin Multiplatform + Compose** (UI/orchestration) on a **Rust** core (capture, AV1 encode, QUIC transport, E2EE crypto). The native pipeline is optimized for low LAN latency; the included benchmark currently measures LuminaFlex's transport floor, not a verified competitor comparison.
+**A fast, secure remote desktop for native, mobile, and web clients.**
 
-## Features
+LuminaFlex combines a Kotlin Multiplatform + Compose application layer with a
+Rust media and networking core. It supports direct QUIC sessions, relay-backed
+WebRTC, VNC, RDP, browser viewing, screen sharing, file transfer, clipboard
+sync, audio, and multiple displays behind one connection model.
 
-- **AV1-first pipeline** — VideoToolbox / MediaCodec / rav1e encode, dav1d + WebCodecs decode, Opus audio, adaptive bitrate/fps
-- **End-to-end encryption** — Native: X25519 ECDHE + HKDF + ChaCha20-Poly1305 (forward secrecy). Web LAN: gateway + `--device-password` runs the same native handshake. Web WAN/relay: X25519 over the WebRTC control data channel when supported; otherwise password-derived video key (no FS) with JS ChaCha fallback
-- **Multi-transport sessions** — QUIC P2P (quinn), relay WebRTC (**webrtc-rs** default; optional incomplete `str0m-webrtc`), VNC, RDP, Media-over-QUIC behind one capability-negotiated connection
-- **Discovery & connectivity** — mDNS (`_lumina._tcp`), Tailscale, WireGuard, pinned hosts, relay fallback
-- **Remote control** — clipboard sync, file transfer, multi-display, bidirectional audio, collaboration cursors
-- **Enterprise (self-host)** — SSO/OIDC group ACL, session transfer/handoff, optional VPN tunnel (feature-gated), TOTP 2FA, support codes
-- **Plugin system** — signed, permission-gated session plugins (metrics overlay, collaboration; AI/printing stubs gated)
-- **Self-hostable relay** — 9-digit device IDs, WebRTC signaling, TURN bootstrap, device registry, automation API
-- **Web viewer** — WebCodecs AV1 in the browser, installable PWA + developer Chrome extension source
-- **Tuned defaults** — 60 fps, 12 Mbps, 1080p cap, frame-diff skip on static UIs
+> [!IMPORTANT]
+> LuminaFlex is an engineering beta. The implementations are available in
+> source, but signed desktop installers, app-store releases, and a hosted public
+> relay are not published yet. See [Distribution](docs/DISTRIBUTION.md).
 
-## Source / Build Support
-| Platform | Host | Viewer | Encode | Decode | Client |
-|----------|:----:|:------:|--------|--------|--------|
-| **macOS** | ✅ | ✅ | VideoToolbox AV1 | VideoToolbox / dav1d | Compose Desktop |
-| **Windows** | ✅ | ✅ | Media Foundation H264 | dav1d | Compose Desktop |
-| **Linux** | ✅ | ✅ | rav1e / SVT-AV1 | dav1d | Compose Desktop |
-| **Android** | ✅ | ✅ | MediaCodec AV1 | MediaCodec | Native (minSdk 26) |
-| **iOS** | — | ✅ | — | VideoToolbox / dav1d | Native (iOS 14+) |
-| **Web** | — | ✅ | — | WebCodecs AV1 | Browser / PWA / Chrome ext |
+## Why LuminaFlex
 
-VNC & RDP backends run wherever a Compose/JVM viewer exists.
+| | |
+|---|---|
+| **Native media pipeline** | AV1-first capture, encoding, transport, decoding, and rendering, with hardware paths where the platform supports them. |
+| **Private by design** | Authenticated key exchange, per-stream encryption, protected credential storage, and a relay that does not receive session plaintext. |
+| **Connection flexibility** | Local discovery, direct QUIC, relay/WebRTC, Tailscale, WireGuard, VNC, RDP, and Media over QUIC. |
+| **Shared product surface** | Compose-based desktop, Android, and iOS clients backed by common session, settings, persistence, and policy code. |
 
-This matrix describes implementations present in source. Signed store/consumer distribution is not published yet; see [distribution status](docs/DISTRIBUTION.md).
+The project targets excellent latency and resource use, but does not claim to
+outperform another product without controlled device measurements. The
+[quality scorecard](docs/QUALITY_SCORECARD.md) documents the evidence required
+for those claims.
 
-## Quick Start
+## What is included
 
-**Prerequisites:** JDK 17 · Gradle 9.5.1 (wrapper) + AGP 9.2.1 · Rust 1.96 · Android SDK + NDK (mobile) · Xcode (iOS/macOS).
+- Remote viewing and control with adaptive bitrate and frame rate
+- Screen sharing with local discovery and 9-digit relay device IDs
+- Clipboard synchronization, file transfer, audio, multi-display, and session recording
+- Desktop VNC and RDP connections
+- Android viewer and MediaProjection host
+- iOS viewer
+- Browser/PWA viewer using WebCodecs, plus Chrome extension source
+- Self-hosted signaling relay, device registry, and TURN bootstrap
+- Sandboxed, permission-gated session plugins
+- Enterprise foundations including OIDC/SSO policy, TOTP, support codes, and session handoff
+
+## Platform support
+
+This table describes implementations present in the repository, not published
+consumer releases.
+
+| Platform | Host | Viewer | Primary capture / encode path | Client |
+|---|:---:|:---:|---|---|
+| **macOS** | ✓ | ✓ | ScreenCaptureKit · VideoToolbox AV1 | Compose Desktop |
+| **Windows** | ✓ | ✓ | DXGI · Media Foundation H.264 | Compose Desktop |
+| **Linux** | ✓ | ✓ | X11/scrap · rav1e or SVT-AV1 | Compose Desktop |
+| **Android** | ✓ | ✓ | MediaProjection · MediaCodec AV1 | Native, minSdk 26 |
+| **iOS** | — | ✓ | VideoToolbox / dav1d decode | Native, iOS 14+ |
+| **Web** | — | ✓ | WebCodecs AV1 decode | Browser / PWA |
+
+VNC and RDP viewers run on the Compose/JVM desktop targets. For the complete
+codec and transport matrix, see [Architecture](ARCHITECTURE.md#6-platform-matrix).
+
+## Quick start
+
+### Requirements
+
+- JDK 17
+- Rust 1.96, installed automatically through `rust-toolchain.toml`
+- The checked-in Gradle wrapper; no system Gradle installation is needed
+- Android SDK + NDK for Android builds
+- Xcode for Apple targets
+- Docker for the self-hosted relay
+
+On Linux, install the native capture and codec development packages listed in
+[Contributing](CONTRIBUTING.md#development-environment).
+
+### Run the desktop app
 
 ```bash
-./scripts/build-rust.sh     # build Rust core + generate UniFFI Kotlin bindings
-./gradlew :app:desktop:run  # launch the Compose Desktop viewer
+git clone https://github.com/bernaferrari/luminaflex.git
+cd luminaflex
+
+./scripts/build-rust.sh
+./gradlew :app:desktop:run
 ```
 
-### Build per platform
+The first command builds the Rust core and generates the UniFFI Kotlin
+bindings. On systems without `cargo-ndk`, it skips Android native libraries.
 
-```bash
-./gradlew :app:desktop:packageDmg          # desktop installer (also packageMsi, packageDeb)
-./scripts/build-rust-mobile.sh             # Android JNI + iOS XCFramework + Swift bindings
-./gradlew :app:android:assembleDebug       # Android APK
-./scripts/demo-web.sh                      # web viewer → http://127.0.0.1:8080
-docker compose up --build                  # relay (HTTP :8080 · QUIC :4433)
-```
+### Common workflows
 
-More demos in `scripts/` — `make demo-m2 demo-m3 demo-m4 demo-relay`.
+| Goal | Command |
+|---|---|
+| Run the desktop client | `make desktop` |
+| Build the Android debug app | `make android` |
+| Start the local relay | `make relay` |
+| Run the browser viewer | `./scripts/demo-web.sh` |
+| Build platform installers | `make package-desktop` |
+| Build Android and iOS native libraries | `./scripts/build-rust-mobile.sh` |
+| Run the complete local test gate | `make test` |
+
+The development relay listens on HTTP `:8080` and QUIC `:4433` by default.
+Production self-hosting requires HTTPS, TURN configuration, and operator-owned
+secrets; follow [Distribution](docs/DISTRIBUTION.md#self-host-relay-operators).
 
 ## Architecture
 
-Compose UI / Orbit ViewModels layer over a Rust core bridged via UniFFI:
-
+```mermaid
+flowchart LR
+    Apps["Desktop · Android · iOS · Web"] --> UI["Compose UI and Orbit ViewModels"]
+    UI --> Domain["Domain · persistence · policy"]
+    UI --> Engine["Protocol engine"]
+    Engine --> FFI["UniFFI bridge"]
+    FFI --> Rust["Rust capture · codecs · crypto · transport"]
+    Engine --> Backends["QUIC · WebRTC · VNC · RDP · MoQ"]
+    Rust <--> Relay["Self-hosted relay"]
 ```
-Compose UI (:shared:ui, :app:*) → Domain (:shared:domain)
-  → Protocol Engine (:shared:engine, UniFFI) → Connectivity (:shared:connectivity)
-  → Rust Core (rust/lumina-*) — capture, AV1 encode, quinn transport, E2EE
+
+The repository is organized into three main layers:
+
+- `app/` contains the desktop, Android, iOS, web, and event-log entry points.
+- `shared/` contains the KMP domain, engine, connectivity, plugins, and Compose UI.
+- `rust/` contains the native capture, codec, crypto, transport, relay, and FFI crates.
+
+Read [ARCHITECTURE.md](ARCHITECTURE.md) for the module map, session flow,
+security protocol, codec pipeline, and platform-specific implementations.
+
+## Security model
+
+Native LuminaFlex sessions use authenticated ephemeral X25519 key exchange,
+HKDF-SHA256 key derivation, and independent ChaCha20-Poly1305 keys for control,
+video, and audio streams. Credentials are sealed at rest using platform-backed
+key custody where available.
+
+Browser paths have different forward-secrecy properties depending on whether
+they use the native local gateway, WebRTC data-channel key exchange, or the
+password-derived fallback. Review [Security](docs/SECURITY.md) before deploying
+the web viewer or a public relay.
+
+To report a vulnerability, use GitHub's private
+[security advisory form](https://github.com/bernaferrari/luminaflex/security/advisories/new).
+Do not open a public issue.
+
+## Quality and performance
+
+```bash
+make test       # formatting, dependency policy, Rust/Kotlin/web tests
+make quality-9  # engineering gate plus runtime and evidence checks
 ```
 
-For the module map, codec pipeline, full security model, and platform matrix, see **[ARCHITECTURE.md](ARCHITECTURE.md)**.
+CI additionally compiles the Windows Media Foundation path, macOS hardware
+capture/encoding, iOS source sets, Android host tests, the relay, and the web
+viewer. Physical-device and competitor claims require explicit evidence; a
+successful compile is not treated as proof of product quality.
 
-## Roadmap
+Useful references:
 
-- ✅ **M1–M4** — scaffold, AV1 speed core, parity (clipboard/files/display), Android host + collab/plugins
-- ✅ **M5 web + relay** — browser WebCodecs viewer, PWA, Chrome extension, relay E2EE
-- ✅ **Enterprise foundations** — SSO/OIDC, session transfer, VPN tunnel plumbing, TOTP, support codes
-- 🔜 **Release polish** — one-click host onboarding, hosted default relay, store distribution, full Compose Web parity, AI/printing plugins beyond stubs
+- [Quality scorecard](docs/QUALITY_SCORECARD.md)
+- [Latency bakeoff methodology](docs/LATENCY_BAKEOFF.md)
+- [WAN soak testing](docs/WAN_SOAK.md)
+- [MoQ smoke testing](docs/MOQ_SMOKE.md)
 
-## Contributing & Security
+## Project status
 
-See **[CONTRIBUTING.md](CONTRIBUTING.md)** and **[docs/SECURITY.md](docs/SECURITY.md)**.
+LuminaFlex is under active development. The core product, native clients,
+self-hosted relay, browser viewer, and major remote-session capabilities exist
+in source. The remaining release work is primarily distribution, signing,
+notarization, hosted infrastructure, real-device validation, and store delivery.
+
+## Contributing
+
+Start with [CONTRIBUTING.md](CONTRIBUTING.md). It contains exact setup commands,
+the full test matrix, UniFFI regeneration instructions, code-style rules, and
+the pull-request checklist.
+
+For major changes, read [ARCHITECTURE.md](ARCHITECTURE.md) and the relevant
+security documentation before editing protocol, crypto, credential, or relay
+code.
 
 ## License
 
-MIT OR Apache-2.0 (Rust). Open-core model planned for the cloud relay + pro plugins.
+Rust workspace crates declare `MIT OR Apache-2.0` in their package metadata.
