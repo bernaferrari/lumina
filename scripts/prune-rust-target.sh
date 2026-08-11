@@ -17,6 +17,54 @@ if [[ ! -d "$TARGET_DIR" ]]; then
   exit 0
 fi
 
+ensure_no_active_rust_builds() {
+  # Deleting Cargo's output tree during a build corrupts that build. Refuse the
+  # prune when Cargo holds one of its build-directory locks. The lsof check is
+  # a fallback for the brief interval before a new Cargo process takes a lock.
+  local locked=""
+  if command -v python3 >/dev/null 2>&1; then
+    if ! locked="$(python3 - "$TARGET_DIR" <<'PY'
+import fcntl
+import os
+import pathlib
+import sys
+
+for path in pathlib.Path(sys.argv[1]).rglob(".cargo-lock"):
+    descriptor = os.open(path, os.O_RDWR)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print(path)
+        sys.exit(2)
+    finally:
+        os.close(descriptor)
+PY
+)"; then
+      echo "Refusing to prune rust/target while Cargo holds a build lock:" >&2
+      echo "$locked" >&2
+      echo "Wait for Cargo to finish, then run this command again." >&2
+      exit 2
+    fi
+  fi
+
+  if ! command -v lsof >/dev/null 2>&1; then
+    return
+  fi
+
+  local active=""
+  active="$({ lsof -a -d cwd -c cargo -c rustc 2>/dev/null || true; } \
+    | awk -v root="$ROOT" 'NR > 1 && index($NF, root) == 1 { print $1 " (pid " $2 ")" }' \
+    | sort -u)"
+  if [[ -n "$active" ]]; then
+    echo "Refusing to prune rust/target while a Rust build is active:" >&2
+    echo "$active" >&2
+    echo "Wait for Cargo to finish, then run this command again." >&2
+    exit 2
+  fi
+}
+
+ensure_no_active_rust_builds
+
 before="$(du -sh "$TARGET_DIR" 2>/dev/null | cut -f1 || echo "?")"
 
 prune_mobile_cross_targets() {
