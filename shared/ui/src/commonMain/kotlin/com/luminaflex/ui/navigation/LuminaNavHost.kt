@@ -1,5 +1,10 @@
 package com.luminaflex.ui.navigation
 
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -35,6 +40,41 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null) {
     val deepLinkHostId = remember(initialDeepLinkHost) { initialDeepLinkHost?.let(::parseVncDeepLinkHost) }
     val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val detailTransitionMetadata =
+        remember {
+            val enterEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+            val exitEasing = CubicBezierEasing(0.4f, 0f, 1f, 1f)
+            NavDisplay.transitionSpec {
+                ContentTransform(
+                    targetContentEnter =
+                    slideInHorizontally(
+                        animationSpec = tween(durationMillis = 220, easing = enterEasing),
+                        initialOffsetX = { width -> width },
+                    ),
+                    initialContentExit = ExitTransition.None,
+                )
+            } +
+                NavDisplay.popTransitionSpec {
+                    ContentTransform(
+                        targetContentEnter = EnterTransition.None,
+                        initialContentExit =
+                        slideOutHorizontally(
+                            animationSpec = tween(durationMillis = 170, easing = exitEasing),
+                            targetOffsetX = { width -> width },
+                        ),
+                    )
+                } +
+                NavDisplay.predictivePopTransitionSpec {
+                    ContentTransform(
+                        targetContentEnter = EnterTransition.None,
+                        initialContentExit =
+                        slideOutHorizontally(
+                            animationSpec = tween(durationMillis = 170, easing = exitEasing),
+                            targetOffsetX = { width -> width },
+                        ),
+                    )
+                }
+        }
 
     val navigateBack: () -> Unit = {
         if (backStack.size > 1) {
@@ -84,7 +124,7 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null) {
                         homeResumeToken = homeResumeToken,
                     )
                 }
-                entry<LuminaAddressBookRoute> {
+                entry<LuminaAddressBookRoute>(metadata = detailTransitionMetadata) {
                     AddressBookScreen(
                         onBack = navigateBack,
                         onHostSelected = { hostId ->
