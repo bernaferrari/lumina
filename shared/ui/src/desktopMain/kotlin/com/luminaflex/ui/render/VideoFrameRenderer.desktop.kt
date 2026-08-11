@@ -22,10 +22,11 @@ import org.jetbrains.skia.ImageInfo
  * natively, so the upstream pipeline can hand us VideoToolbox's BGRA bytes directly and skip the
  * CPU `BGRA→RGBA` permutation that a format-blind renderer would force.
  *
- * On macOS, [renderFromPixelBuffer] is the hardware (IOSurface) entry: a retained `CVPixelBuffer`
- * from VideoToolbox is adopted as a Metal texture via [MetalVideoRenderer]. It is inactive until a
- * native Metal bridge loads (see [MetalTextureBridge]); until then it returns `null` and callers
- * use this software [render] path, which remains the universal fallback.
+ * Compose/skiko does not expose the Metal context required to safely adopt an
+ * IOSurface into the same GPU context. The product therefore uses this active,
+ * allocation-stable upload path instead of carrying an unavailable "zero-copy"
+ * facade. BGRA sampling and backing-store reuse remove the avoidable CPU work;
+ * the remaining native upload is measured by the normal frame/latency gates.
  *
  * Scoping the bitmap to the instance (rather than a process-global mutable) keeps
  * concurrent sessions and multi-window viewers from aliasing the same buffer.
@@ -35,12 +36,6 @@ actual class VideoFrameRenderer {
     private var cachedWidth: Int = 0
     private var cachedHeight: Int = 0
     private var cachedColorType: ColorType = ColorType.RGBA_8888
-
-    /**
-     * Zero-copy Metal presentation backend. Lazily wraps the Metal/Skia path; inactive until a
-     * native Metal bridge is available (see [MetalVideoRenderer]).
-     */
-    private val metalRenderer: MetalVideoRenderer = MetalVideoRenderer()
 
     actual fun render(frame: VideoFrame): ImageBitmap? {
         val width = frame.width
@@ -77,21 +72,6 @@ actual class VideoFrameRenderer {
         skiaBitmap.installPixels(info, frame.data, frame.stride)
         return Image.makeFromBitmap(skiaBitmap).toComposeImageBitmap()
     }
-
-    /**
-     * Zero-copy Metal presentation path. Renders a retained `CVPixelBuffer` ([pixelBufferPtr], a
-     * `CVImageBufferRef`) directly through Skia's Metal backend via [MetalVideoRenderer] — no CPU
-     * BGRA→RGBA copy. Returns `null` when Metal is unavailable or the texture cannot be created;
-     * the caller must then fall back to the software [render] path.
-     *
-     * This entry is desktop-only (the hardware pointer reaches the JVM through the FFI, see
-     * [MetalTextureBridge] for the remaining wiring). The software [render] path is unchanged.
-     */
-    fun renderFromPixelBuffer(pixelBufferPtr: Long, width: Int, height: Int, timestampUs: Long): ImageBitmap? =
-        metalRenderer.render(pixelBufferPtr, width, height, timestampUs)
-
-    /** True when [renderFromPixelBuffer] can present frames zero-copy on this host. */
-    val metalPresentationAvailable: Boolean get() = metalRenderer.available
 
     /** Test hook: the instance-owned Skia backing store (distinct per renderer). */
     internal val backingBitmapForTest: Bitmap? get() = skiaBitmap

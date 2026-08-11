@@ -71,6 +71,32 @@ pub(in crate::routes) async fn register_device(
         )
             .into_response();
     }
+    // Authentication must complete before any durable mutation. In
+    // particular, a bad/unsupported OIDC credential must never leave behind a
+    // newly-created device or modify an existing one.
+    let verified_claims = match (&body.oidc_token, &state.oidc) {
+        (Some(token), Some(provider)) => match provider.verify_token(token.clone()).await {
+            Ok(claims) => Some(claims),
+            Err(error) => {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({
+                        "error": "OIDC token verification failed",
+                        "detail": error,
+                    })),
+                )
+                    .into_response();
+            }
+        },
+        (Some(_), None) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "SSO is not enabled on this relay" })),
+            )
+                .into_response();
+        }
+        (None, _) => None,
+    };
     // Re-registering an EXISTING device_id requires owner proof (the device
     // token), compared in constant time. `reregister_device` performs the token
     // check and the profile update under a single connection hold so a
@@ -113,35 +139,15 @@ pub(in crate::routes) async fn register_device(
         )
             .into_response();
     };
-    // SSO: when an OIDC ID token accompanies registration, bind the device to
-    // the verified identity (it becomes "enterprise-managed"). When no token is
-    // supplied any existing binding is left intact, so an enterprise device is
-    // never silently downgraded to legacy mode by a bare re-register.
-    match (&body.oidc_token, &state.oidc) {
-        (Some(tok), Some(provider)) => match provider.verify_token(tok.clone()).await {
-            Ok(claims) => {
-                state.sso_store.link_device(&device_id, &claims);
-                tracing::info!(
-                    "linked device {device_id} to SSO subject {}",
-                    claims.subject
-                );
-            }
-            Err(e) => {
-                return (
-                    StatusCode::UNAUTHORIZED,
-                    Json(json!({ "error": "OIDC token verification failed", "detail": e })),
-                )
-                    .into_response();
-            }
-        },
-        (Some(_), None) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({ "error": "SSO is not enabled on this relay" })),
-            )
-                .into_response();
-        }
-        (None, _) => {}
+    // Bind only the identity verified above. When no token is supplied any
+    // existing binding is left intact, so a bare re-registration cannot
+    // silently downgrade an enterprise-managed device.
+    if let Some(claims) = verified_claims {
+        state.sso_store.link_device(&device_id, &claims);
+        tracing::info!(
+            "linked device {device_id} to SSO subject {}",
+            claims.subject
+        );
     }
     (
         StatusCode::OK,

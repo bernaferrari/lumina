@@ -112,7 +112,7 @@ fun SessionScreen(hostId: String, onDisconnect: () -> Unit, viewModel: SessionVi
     )
 
     DisposableEffect(hostId) {
-        onDispose { viewModel.disconnect() }
+        onDispose(viewModel::close)
     }
 
     LaunchedEffect(state.viewportPreset) {

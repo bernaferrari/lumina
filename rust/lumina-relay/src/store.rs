@@ -8,18 +8,178 @@
 //! remains in memory — only durable registry data lives here.
 
 use std::collections::HashMap;
+use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use parking_lot::Mutex;
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use base64::Engine as _;
+use chacha20poly1305::{
+    aead::{Aead, AeadCore, KeyInit, OsRng},
+    ChaCha20Poly1305, Key, Nonce,
+};
+use r2d2::{Pool, PooledConnection};
+use r2d2_sqlite::SqliteConnectionManager;
+use rusqlite::{params, types::Type, Connection, OptionalExtension, Row};
 
 use crate::state::{DeviceRecord, SessionLogEntry, MAX_SESSION_HISTORY};
 use crate::util::constant_time_eq;
 
-/// Durable relay registry backed by a single SQLite connection.
+/// Durable relay registry backed by a bounded SQLite connection pool.
 pub struct RelayStore {
-    conn: Mutex<Connection>,
+    conn: SqlitePool,
+    secrets: SecretCipher,
+}
+
+/// Bounded SQLite pool. WAL allows concurrent readers while SQLite itself
+/// serializes the short write transactions; unlike the old process-wide mutex,
+/// an idle/read request does not block every other relay handler.
+struct SqlitePool(Pool<SqliteConnectionManager>);
+
+impl SqlitePool {
+    fn file(path: &Path) -> Result<Self> {
+        let manager = SqliteConnectionManager::file(path).with_init(configure_connection);
+        let pool = Pool::builder()
+            .max_size(8)
+            .connection_timeout(std::time::Duration::from_secs(5))
+            .build(manager)?;
+        Ok(Self(pool))
+    }
+
+    fn memory() -> Result<Self> {
+        // A normal `:memory:` database belongs to one connection, so tests use
+        // a single pooled connection while production file stores use eight.
+        let manager = SqliteConnectionManager::memory().with_init(configure_connection);
+        Ok(Self(Pool::builder().max_size(1).build(manager)?))
+    }
+
+    fn lock(&self) -> PooledConnection<SqliteConnectionManager> {
+        self.0
+            .get()
+            .expect("relay SQLite pool exhausted or unavailable")
+    }
+}
+
+fn configure_connection(connection: &mut Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA busy_timeout = 5000;",
+    )
+}
+
+const SEALED_PREFIX: &str = "lfsec:v1:";
+const SECRET_KEY_LEN: usize = 32;
+const SECRET_NONCE_LEN: usize = 12;
+
+/// AEAD wrapper for credentials that must survive relay restarts. The key is
+/// deliberately kept outside SQLite, supplied by `RELAY_STATE_KEY` or stored in
+/// an owner-only sidecar file.
+struct SecretCipher {
+    cipher: ChaCha20Poly1305,
+}
+
+impl SecretCipher {
+    fn random() -> Self {
+        let key = ChaCha20Poly1305::generate_key(&mut OsRng);
+        Self {
+            cipher: ChaCha20Poly1305::new(&key),
+        }
+    }
+
+    fn for_store(path: &Path) -> Result<Self> {
+        if let Ok(encoded) = std::env::var("RELAY_STATE_KEY") {
+            return Self::from_encoded(encoded.trim())
+                .context("RELAY_STATE_KEY must be base64-encoded 32-byte key material");
+        }
+
+        let key_path = std::env::var_os("RELAY_STATE_KEY_FILE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| path.with_extension("key"));
+        match std::fs::read_to_string(&key_path) {
+            Ok(encoded) => Self::from_encoded(encoded.trim())
+                .with_context(|| format!("reading relay state key at {}", key_path.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let key = ChaCha20Poly1305::generate_key(&mut OsRng);
+                let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(key);
+                let mut options = OpenOptions::new();
+                options.write(true).create_new(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
+                }
+                match options.open(&key_path) {
+                    Ok(mut file) => {
+                        file.write_all(encoded.as_bytes()).with_context(|| {
+                            format!("writing relay state key at {}", key_path.display())
+                        })?;
+                        file.sync_all()?;
+                        Self::from_encoded(&encoded)
+                    }
+                    Err(race) if race.kind() == std::io::ErrorKind::AlreadyExists => {
+                        let encoded = std::fs::read_to_string(&key_path)?;
+                        Self::from_encoded(encoded.trim())
+                    }
+                    Err(error) => Err(error).with_context(|| {
+                        format!("creating relay state key at {}", key_path.display())
+                    }),
+                }
+            }
+            Err(error) => Err(error)
+                .with_context(|| format!("reading relay state key at {}", key_path.display())),
+        }
+    }
+
+    fn from_encoded(encoded: &str) -> Result<Self> {
+        let key = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(encoded)
+            .or_else(|_| base64::engine::general_purpose::STANDARD.decode(encoded))?;
+        anyhow::ensure!(
+            key.len() == SECRET_KEY_LEN,
+            "relay state key decoded to {} bytes, expected {SECRET_KEY_LEN}",
+            key.len()
+        );
+        Ok(Self {
+            cipher: ChaCha20Poly1305::new(Key::from_slice(&key)),
+        })
+    }
+
+    fn seal(&self, plaintext: &str) -> Result<String> {
+        let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng);
+        let ciphertext = self
+            .cipher
+            .encrypt(&nonce, plaintext.as_bytes())
+            .map_err(|_| anyhow::anyhow!("failed to seal relay secret"))?;
+        let mut record = Vec::with_capacity(SECRET_NONCE_LEN + ciphertext.len());
+        record.extend_from_slice(&nonce);
+        record.extend_from_slice(&ciphertext);
+        Ok(format!(
+            "{SEALED_PREFIX}{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(record)
+        ))
+    }
+
+    fn open(&self, value: &str) -> Result<String> {
+        let Some(encoded) = value.strip_prefix(SEALED_PREFIX) else {
+            // Legacy plaintext is accepted only long enough for the startup
+            // migration to rewrite it under AEAD.
+            return Ok(value.to_string());
+        };
+        let record = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(encoded)?;
+        anyhow::ensure!(
+            record.len() > SECRET_NONCE_LEN,
+            "sealed relay secret is truncated"
+        );
+        let plaintext = self
+            .cipher
+            .decrypt(
+                Nonce::from_slice(&record[..SECRET_NONCE_LEN]),
+                &record[SECRET_NONCE_LEN..],
+            )
+            .map_err(|_| anyhow::anyhow!("relay secret authentication failed"))?;
+        String::from_utf8(plaintext).context("relay secret is not UTF-8")
+    }
 }
 
 /// Outcome of an atomic re-register: the owner-token check and the profile
@@ -65,30 +225,90 @@ impl RelayStore {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let conn = Connection::open(path)
+        let secrets = SecretCipher::for_store(path)?;
+        let conn = SqlitePool::file(path)
             .with_context(|| format!("opening relay store at {}", path.display()))?;
-        Self::init(&conn)?;
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+        let initial = conn.lock();
+        Self::init(&initial)?;
+        drop(initial);
+        let store = Self { conn, secrets };
+        store.migrate_plaintext_secrets()?;
+        Ok(store)
     }
 
     /// Isolated in-memory store for tests (also used by the integration tests in
     /// `tests/relay_unit.rs`, so it is not gated to `cfg(test)`).
     pub fn in_memory() -> Result<Self> {
-        let conn = Connection::open_in_memory()?;
-        Self::init(&conn)?;
+        let conn = SqlitePool::memory()?;
+        let initial = conn.lock();
+        Self::init(&initial)?;
+        drop(initial);
         Ok(Self {
-            conn: Mutex::new(conn),
+            conn,
+            secrets: SecretCipher::random(),
         })
+    }
+
+    /// Encrypt secret columns created by relay versions that predate the AEAD
+    /// store. The transaction is idempotent and runs before the store is made
+    /// available to request handlers.
+    fn migrate_plaintext_secrets(&self) -> Result<()> {
+        let mut conn = self.conn.lock();
+        let transaction = conn.transaction()?;
+
+        {
+            let mut statement =
+                transaction.prepare("SELECT id, token, totp_secret FROM devices")?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            drop(statement);
+            for (id, token, totp) in rows {
+                let sealed_token = if token.starts_with(SEALED_PREFIX) {
+                    token
+                } else {
+                    self.secrets.seal(&token)?
+                };
+                let sealed_totp = match totp {
+                    Some(value) if !value.starts_with(SEALED_PREFIX) => {
+                        Some(self.secrets.seal(&value)?)
+                    }
+                    value => value,
+                };
+                transaction.execute(
+                    "UPDATE devices SET token = ?2, totp_secret = ?3 WHERE id = ?1",
+                    params![id, sealed_token, sealed_totp],
+                )?;
+            }
+        }
+
+        migrate_column(
+            &transaction,
+            &self.secrets,
+            "sessions",
+            "session_id",
+            "token",
+        )?;
+        migrate_column(
+            &transaction,
+            &self.secrets,
+            "session_transfers",
+            "transfer_id",
+            "new_session_token",
+        )?;
+        transaction.commit()?;
+        Ok(())
     }
 
     fn init(conn: &Connection) -> Result<()> {
         conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
-             PRAGMA busy_timeout = 5000;
-             CREATE TABLE IF NOT EXISTS devices (
+            "CREATE TABLE IF NOT EXISTS devices (
                  id               TEXT PRIMARY KEY,
                  name             TEXT NOT NULL,
                  platform         TEXT NOT NULL,
@@ -195,6 +415,18 @@ impl RelayStore {
 
     /// Insert or fully replace a device record. Returns `true` on success.
     pub fn upsert_device(&self, device: &DeviceRecord) -> bool {
+        let Ok(token) = self.secrets.seal(&device.token) else {
+            return false;
+        };
+        let totp_secret = match device
+            .totp_secret
+            .as_deref()
+            .map(|secret| self.secrets.seal(secret))
+            .transpose()
+        {
+            Ok(secret) => secret,
+            Err(_) => return false,
+        };
         let conn = self.conn.lock();
         conn.execute(
             "INSERT OR REPLACE INTO devices
@@ -207,10 +439,10 @@ impl RelayStore {
                 device.platform,
                 device.public_key,
                 device.password_hash,
-                device.token,
+                token,
                 device.agreed_transport,
                 device.host_cert_b64,
-                device.totp_secret,
+                totp_secret,
                 device.pinned as i64,
                 device.last_seen,
             ],
@@ -225,7 +457,7 @@ impl RelayStore {
                     agreed_transport, host_cert_b64, totp_secret, pinned, last_seen
              FROM devices WHERE id = ?1",
             params![id],
-            row_to_device,
+            |row| row_to_device(row, &self.secrets),
         )
         .optional()
         .ok()
@@ -250,7 +482,7 @@ impl RelayStore {
         ) else {
             return Vec::new();
         };
-        stmt.query_map([], row_to_device)
+        stmt.query_map([], |row| row_to_device(row, &self.secrets))
             .map(|rows| rows.filter_map(|item| item.ok()).collect())
             .unwrap_or_default()
     }
@@ -288,10 +520,14 @@ impl RelayStore {
 
     /// `secret = None` clears 2FA. Returns `true` if a row was updated.
     pub fn set_device_totp(&self, id: &str, secret: Option<&str>) -> bool {
+        let sealed = match secret.map(|value| self.secrets.seal(value)).transpose() {
+            Ok(value) => value,
+            Err(_) => return false,
+        };
         let conn = self.conn.lock();
         conn.execute(
             "UPDATE devices SET totp_secret = ?2 WHERE id = ?1",
-            params![id, secret],
+            params![id, sealed],
         )
         .is_ok_and(|n| n == 1)
     }
@@ -334,6 +570,9 @@ impl RelayStore {
         let Some(stored) = stored else {
             return ReregisterResult::NotFound;
         };
+        let Ok(stored) = self.secrets.open(&stored) else {
+            return ReregisterResult::InvalidToken;
+        };
         let supplied = expected_token.trim();
         if supplied.is_empty() || !constant_time_eq(stored.as_bytes(), supplied.as_bytes()) {
             return ReregisterResult::InvalidToken;
@@ -360,6 +599,10 @@ impl RelayStore {
         transport: &str,
         started_at: f64,
     ) {
+        let Ok(token) = self.secrets.seal(token) else {
+            tracing::error!(session_id, "failed to seal durable session token");
+            return;
+        };
         let conn = self.conn.lock();
         let _ = conn.execute(
             "INSERT INTO sessions (session_id, device_id, token, transport, started_at, ended_at)
@@ -381,7 +624,7 @@ impl RelayStore {
                 Ok(SessionRecord {
                     session_id: row.get(0)?,
                     device_id: row.get(1)?,
-                    token: row.get(2)?,
+                    token: decode_secret(row, 2, &self.secrets)?,
                     transport: row.get(3)?,
                     started_at: row.get(4)?,
                     ended_at: row.get(5)?,
@@ -408,7 +651,7 @@ impl RelayStore {
             Ok(SessionRecord {
                 session_id: row.get(0)?,
                 device_id: row.get(1)?,
-                token: row.get(2)?,
+                token: decode_secret(row, 2, &self.secrets)?,
                 transport: row.get(3)?,
                 started_at: row.get(4)?,
                 ended_at: row.get(5)?,
@@ -625,6 +868,13 @@ impl RelayStore {
     /// Record a new session transfer as `pending`. Idempotent per `transfer_id`
     /// (a re-insert replaces the row). Returns the persisted record's id.
     pub fn record_transfer(&self, record: &TransferRecord) {
+        let Ok(new_session_token) = self.secrets.seal(&record.new_session_token) else {
+            tracing::error!(
+                transfer_id = record.transfer_id,
+                "failed to seal transfer token"
+            );
+            return;
+        };
         let conn = self.conn.lock();
         let _ = conn.execute(
             "INSERT OR REPLACE INTO session_transfers
@@ -640,7 +890,7 @@ impl RelayStore {
                 record.status,
                 record.created_at,
                 record.new_session_id,
-                record.new_session_token
+                new_session_token
             ],
         );
     }
@@ -653,7 +903,7 @@ impl RelayStore {
                     new_session_id, new_session_token
              FROM session_transfers WHERE transfer_id = ?1",
             params![transfer_id],
-            row_to_transfer,
+            |row| row_to_transfer(row, &self.secrets),
         )
         .optional()
         .ok()
@@ -672,9 +922,11 @@ impl RelayStore {
         ) else {
             return Vec::new();
         };
-        stmt.query_map(params![to_device], row_to_transfer)
-            .map(|rows| rows.filter_map(|item| item.ok()).collect())
-            .unwrap_or_default()
+        stmt.query_map(params![to_device], |row| {
+            row_to_transfer(row, &self.secrets)
+        })
+        .map(|rows| rows.filter_map(|item| item.ok()).collect())
+        .unwrap_or_default()
     }
 
     /// Advance a transfer's status. Only the first caller wins (the row must
@@ -714,23 +966,25 @@ impl RelayStore {
         ) else {
             return Vec::new();
         };
-        stmt.query_map(params![session_id], row_to_transfer)
-            .map(|rows| rows.filter_map(|item| item.ok()).collect())
-            .unwrap_or_default()
+        stmt.query_map(params![session_id], |row| {
+            row_to_transfer(row, &self.secrets)
+        })
+        .map(|rows| rows.filter_map(|item| item.ok()).collect())
+        .unwrap_or_default()
     }
 }
 
-fn row_to_device(row: &Row<'_>) -> rusqlite::Result<DeviceRecord> {
+fn row_to_device(row: &Row<'_>, secrets: &SecretCipher) -> rusqlite::Result<DeviceRecord> {
     Ok(DeviceRecord {
         id: row.get(0)?,
         name: row.get(1)?,
         platform: row.get(2)?,
         public_key: row.get(3)?,
         password_hash: row.get(4)?,
-        token: row.get(5)?,
+        token: decode_secret(row, 5, secrets)?,
         agreed_transport: row.get(6)?,
         host_cert_b64: row.get(7)?,
-        totp_secret: row.get(8)?,
+        totp_secret: decode_optional_secret(row, 8, secrets)?,
         pinned: row.get::<_, i64>(9)? != 0,
         last_seen: row.get(10)?,
     })
@@ -752,7 +1006,7 @@ fn row_to_log(row: &Row<'_>) -> rusqlite::Result<SessionLogEntry> {
     })
 }
 
-fn row_to_transfer(row: &Row<'_>) -> rusqlite::Result<TransferRecord> {
+fn row_to_transfer(row: &Row<'_>, secrets: &SecretCipher) -> rusqlite::Result<TransferRecord> {
     Ok(TransferRecord {
         transfer_id: row.get(0)?,
         session_id: row.get(1)?,
@@ -762,8 +1016,54 @@ fn row_to_transfer(row: &Row<'_>) -> rusqlite::Result<TransferRecord> {
         status: row.get(5)?,
         created_at: row.get(6)?,
         new_session_id: row.get(7)?,
-        new_session_token: row.get(8)?,
+        new_session_token: decode_secret(row, 8, secrets)?,
     })
+}
+
+fn decode_secret(row: &Row<'_>, column: usize, secrets: &SecretCipher) -> rusqlite::Result<String> {
+    let value: String = row.get(column)?;
+    secrets.open(&value).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(column, Type::Text, error.into())
+    })
+}
+
+fn decode_optional_secret(
+    row: &Row<'_>,
+    column: usize,
+    secrets: &SecretCipher,
+) -> rusqlite::Result<Option<String>> {
+    let value: Option<String> = row.get(column)?;
+    value
+        .map(|secret| {
+            secrets.open(&secret).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(column, Type::Text, error.into())
+            })
+        })
+        .transpose()
+}
+
+fn migrate_column(
+    transaction: &rusqlite::Transaction<'_>,
+    secrets: &SecretCipher,
+    table: &str,
+    id_column: &str,
+    secret_column: &str,
+) -> Result<()> {
+    let sql = format!("SELECT {id_column}, {secret_column} FROM {table}");
+    let mut statement = transaction.prepare(&sql)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(statement);
+    let update = format!("UPDATE {table} SET {secret_column} = ?2 WHERE {id_column} = ?1");
+    for (id, value) in rows {
+        if !value.is_empty() && !value.starts_with(SEALED_PREFIX) {
+            transaction.execute(&update, params![id, secrets.seal(&value)?])?;
+        }
+    }
+    Ok(())
 }
 
 /// Add a column to an existing table if it is absent (idempotent migration so a
@@ -801,6 +1101,45 @@ mod tests {
             pinned,
             totp_secret: totp.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn durable_credentials_are_aead_sealed_and_open_transparently() {
+        let store = RelayStore::in_memory().unwrap();
+        let device = rec("123456789", "sealed", false, Some("JBSWY3DPEHPK3PXP"));
+        assert!(store.upsert_device(&device));
+        store.insert_session("session-1", &device.id, "session-token", "quic", 1.0);
+
+        let conn = store.conn.lock();
+        let (raw_token, raw_totp): (String, String) = conn
+            .query_row(
+                "SELECT token, totp_secret FROM devices WHERE id = ?1",
+                params![device.id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let raw_session: String = conn
+            .query_row(
+                "SELECT token FROM sessions WHERE session_id = 'session-1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        drop(conn);
+
+        assert!(raw_token.starts_with(SEALED_PREFIX));
+        assert!(raw_totp.starts_with(SEALED_PREFIX));
+        assert!(raw_session.starts_with(SEALED_PREFIX));
+        assert!(!raw_token.contains(&device.token));
+        assert_eq!(store.get_device(&device.id).unwrap().token, device.token);
+        assert_eq!(
+            store.get_device(&device.id).unwrap().totp_secret,
+            device.totp_secret
+        );
+        assert_eq!(
+            store.get_session("session-1").unwrap().token,
+            "session-token"
+        );
     }
 
     #[test]

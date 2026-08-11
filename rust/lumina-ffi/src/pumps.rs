@@ -25,8 +25,7 @@ use crate::types::{
     FileTransferCallback, FrameCallback, LuminaEncodedPacket, LuminaStreamMetrics, MetricsCallback,
 };
 
-pub(crate) fn spawn_quic_rtt_poller() {
-    let alive = ENGINE.lock().rtt_poller_alive.clone();
+pub(crate) fn spawn_quic_rtt_poller(alive: Arc<std::sync::atomic::AtomicBool>) {
     // Only one poller at a time; the previous one reset the flag when it exited
     // (it terminates as soon as `connected` becomes false), so reconnects no
     // longer leak a permanent thread each.

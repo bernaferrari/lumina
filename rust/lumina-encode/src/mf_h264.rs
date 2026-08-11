@@ -218,7 +218,7 @@ mod imp {
                     let _ = activate.ShutdownObject();
                 }
             }
-            CoTaskMemFree(Some(activates.cast_const()));
+            CoTaskMemFree(Some(activates.cast::<core::ffi::c_void>().cast_const()));
         }
 
         result
@@ -305,13 +305,17 @@ mod imp {
             media_type
                 .SetGUID(&MF_MT_SUBTYPE, subtype)
                 .map_err(|error| LuminaError::Codec(format!("SetGUID subtype failed: {error}")))?;
-            MFSetAttributeSize(&media_type, &MF_MT_FRAME_SIZE, width, height)
+            media_type
+                .SetUINT64(&MF_MT_FRAME_SIZE, pack_u32_pair(width, height))
                 .map_err(|error| LuminaError::Codec(format!("MF_MT_FRAME_SIZE failed: {error}")))?;
-            MFSetAttributeRatio(&media_type, &MF_MT_FRAME_RATE, fps, 1)
+            media_type
+                .SetUINT64(&MF_MT_FRAME_RATE, pack_u32_pair(fps, 1))
                 .map_err(|error| LuminaError::Codec(format!("MF_MT_FRAME_RATE failed: {error}")))?;
-            MFSetAttributeRatio(&media_type, &MF_MT_PIXEL_ASPECT_RATIO, 1, 1).map_err(|error| {
-                LuminaError::Codec(format!("MF_MT_PIXEL_ASPECT_RATIO failed: {error}"))
-            })?;
+            media_type
+                .SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack_u32_pair(1, 1))
+                .map_err(|error| {
+                    LuminaError::Codec(format!("MF_MT_PIXEL_ASPECT_RATIO failed: {error}"))
+                })?;
             media_type
                 .SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
                 .map_err(|error| {
@@ -402,12 +406,7 @@ mod imp {
         let mut packets = Vec::new();
         loop {
             let mut status = 0u32;
-            let mut output_buffer = MFT_OUTPUT_DATA_BUFFER {
-                dwStreamID: 0,
-                pSample: None,
-                dwStatus: 0,
-                pEvents: None,
-            };
+            let mut output_buffer = MFT_OUTPUT_DATA_BUFFER::default();
 
             let result = unsafe {
                 transform.ProcessOutput(0, std::slice::from_mut(&mut output_buffer), &mut status)
@@ -415,7 +414,7 @@ mod imp {
 
             match result {
                 Ok(()) => {
-                    if let Some(sample) = output_buffer.pSample {
+                    if let Some(sample) = output_buffer.pSample.as_ref() {
                         if let Ok(packet) = sample_to_frame(&sample, width, height) {
                             packets.push(packet);
                         }
@@ -437,15 +436,11 @@ mod imp {
     }
 
     fn sample_to_frame(sample: &IMFSample, width: u32, height: u32) -> Result<EncodedVideoFrame> {
-        let mut buffer: Option<IMFMediaBuffer> = None;
-        unsafe {
-            sample
-                .ConvertToContiguousBuffer(&mut buffer)
-                .map_err(|error| {
-                    LuminaError::Codec(format!("ConvertToContiguousBuffer failed: {error}"))
-                })?;
-        }
-        let buffer = buffer.ok_or_else(|| LuminaError::Codec("MF sample missing buffer".into()))?;
+        let buffer = unsafe {
+            sample.ConvertToContiguousBuffer().map_err(|error| {
+                LuminaError::Codec(format!("ConvertToContiguousBuffer failed: {error}"))
+            })?
+        };
         let mut lock = std::ptr::null_mut();
         let mut max_len = 0u32;
         let mut current_len = 0u32;
@@ -471,6 +466,10 @@ mod imp {
                 codec: VideoCodec::H264,
             })
         }
+    }
+
+    const fn pack_u32_pair(high: u32, low: u32) -> u64 {
+        ((high as u64) << 32) | low as u64
     }
 
     fn is_h264_keyframe(data: &[u8]) -> bool {

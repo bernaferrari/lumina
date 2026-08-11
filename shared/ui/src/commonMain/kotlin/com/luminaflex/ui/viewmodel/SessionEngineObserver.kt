@@ -160,7 +160,7 @@ internal class SessionEngineObserver(
                     }
                 }
             }
-        scope.launch { onClipboardSyncActive(true) }
+        observationScope.launch { onClipboardSyncActive(true) }
     }
 
     private suspend fun applyRemoteClipboard(

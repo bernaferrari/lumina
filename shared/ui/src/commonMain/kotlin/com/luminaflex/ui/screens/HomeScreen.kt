@@ -30,6 +30,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -113,6 +114,10 @@ fun HomeScreen(
             state.rdpMachines.isEmpty() &&
             !state.isAutoConnecting
     val useDesktopEmptyHome = prefersSettingsDialog && hasNoComputers
+
+    DisposableEffect(viewModel) {
+        onDispose(viewModel::close)
+    }
 
     LaunchedEffect(state.relayUrl) {
         relayUrlDraft = state.relayUrl.orEmpty()
@@ -254,7 +259,7 @@ fun HomeScreen(
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 topBar = {
                     HomeTopAppBar(
-                        statusMessage = if (useDesktopEmptyHome) "Ready to connect" else state.statusMessage,
+                        statusMessage = if (useDesktopEmptyHome) "" else state.statusMessage,
                         onOpenAddressBook = onOpenAddressBook,
                         onOpenSettings = { viewModel.openSettings() },
                         scrollBehavior = scrollBehavior,
@@ -302,9 +307,8 @@ fun HomeScreen(
                             onAddVncComputer = { viewModel.openAddVncMachineSheet() },
                             modifier =
                             Modifier
-                                .fillMaxWidth()
-                                .height(488.dp)
-                                .padding(horizontal = horizontalContentPadding, vertical = 24.dp),
+                                .fillMaxSize()
+                                .padding(horizontal = horizontalContentPadding, vertical = 20.dp),
                         )
                     } else if (wideLayout && state.hosts.isNotEmpty() && !state.isAutoConnecting) {
                         LazyVerticalGrid(

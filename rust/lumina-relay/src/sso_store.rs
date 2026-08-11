@@ -2,8 +2,8 @@
 //! verified OIDC identities that own them.
 //!
 //! Backed by the same SQLite file as the device registry ([`crate::store`]),
-//! but via its own connection so SSO ownership is decoupled from the core
-//! registry (SQLite WAL handles the concurrency). The single table is:
+//! but via its own small connection pool so SSO ownership is decoupled from the
+//! core registry (SQLite WAL handles the concurrency). The single table is:
 //!
 //! ```sql
 //! CREATE TABLE sso_subjects (
@@ -21,7 +21,8 @@
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use parking_lot::Mutex;
+use r2d2::{Pool, PooledConnection};
+use r2d2_sqlite::SqliteConnectionManager;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::sso::OidcClaims;
@@ -39,7 +40,33 @@ pub struct SsoSubject {
 
 /// SQLite-backed SSO ownership store.
 pub struct SsoStore {
-    conn: Mutex<Connection>,
+    conn: SsoPool,
+}
+
+struct SsoPool(Pool<SqliteConnectionManager>);
+
+impl SsoPool {
+    fn file(path: &Path) -> Result<Self> {
+        let manager = SqliteConnectionManager::file(path).with_init(configure_connection);
+        Ok(Self(Pool::builder().max_size(4).build(manager)?))
+    }
+
+    fn memory() -> Result<Self> {
+        let manager = SqliteConnectionManager::memory().with_init(configure_connection);
+        Ok(Self(Pool::builder().max_size(1).build(manager)?))
+    }
+
+    fn lock(&self) -> PooledConnection<SqliteConnectionManager> {
+        self.0.get().expect("relay SSO SQLite pool unavailable")
+    }
+}
+
+fn configure_connection(connection: &mut Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA busy_timeout = 5000;",
+    )
 }
 
 impl SsoStore {
@@ -48,29 +75,26 @@ impl SsoStore {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let conn = Connection::open(path)
+        let conn = SsoPool::file(path)
             .with_context(|| format!("opening SSO store at {}", path.display()))?;
-        Self::init(&conn)?;
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+        let initial = conn.lock();
+        Self::init(&initial)?;
+        drop(initial);
+        Ok(Self { conn })
     }
 
     /// Isolated in-memory store for tests.
     pub fn in_memory() -> Result<Self> {
-        let conn = Connection::open_in_memory()?;
-        Self::init(&conn)?;
-        Ok(Self {
-            conn: Mutex::new(conn),
-        })
+        let conn = SsoPool::memory()?;
+        let initial = conn.lock();
+        Self::init(&initial)?;
+        drop(initial);
+        Ok(Self { conn })
     }
 
     fn init(conn: &Connection) -> Result<()> {
         conn.execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
-             PRAGMA busy_timeout = 5000;
-             CREATE TABLE IF NOT EXISTS sso_subjects (
+            "CREATE TABLE IF NOT EXISTS sso_subjects (
                  device_id  TEXT PRIMARY KEY,
                  subject    TEXT NOT NULL,
                  email      TEXT,

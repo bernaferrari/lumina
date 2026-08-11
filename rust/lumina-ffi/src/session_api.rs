@@ -156,21 +156,28 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     let (control_sender, control_receiver) = control_stream.into_split();
     let control = Arc::new(Mutex::new(control_sender));
 
-    let mut state = ENGINE.lock();
-    state
-        .session_manager
-        .set_state(&session_id, SessionState::Connected)
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    state.runtime = Some(runtime);
-    state.video_stream = Some(video_stream);
-    state.control_stream = Some(control);
-    state.control_receiver = Some(control_receiver);
-    state.quic_connection = Some(quic_connection);
-    state.displays = displays;
-    state.latency_ms = latency_ms;
-    crate::pumps::spawn_quic_rtt_poller();
-    state.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&video_key))));
-    state.connected = true;
+    // Publish the complete connected state atomically, then release the global
+    // engine lock before starting any worker that may read it. `ENGINE` uses a
+    // non-reentrant mutex: starting the RTT poller while this guard was alive
+    // used to re-lock it synchronously and hang every direct QUIC connection.
+    let rtt_poller_alive = {
+        let mut state = ENGINE.lock();
+        state
+            .session_manager
+            .set_state(&session_id, SessionState::Connected)
+            .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+        state.runtime = Some(runtime);
+        state.video_stream = Some(video_stream);
+        state.control_stream = Some(control);
+        state.control_receiver = Some(control_receiver);
+        state.quic_connection = Some(quic_connection);
+        state.displays = displays;
+        state.latency_ms = latency_ms;
+        state.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&video_key))));
+        state.connected = true;
+        state.rtt_poller_alive.clone()
+    };
+    crate::pumps::spawn_quic_rtt_poller(rtt_poller_alive);
     Ok(())
 }
 

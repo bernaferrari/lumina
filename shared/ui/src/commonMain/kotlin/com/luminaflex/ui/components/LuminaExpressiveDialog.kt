@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -53,8 +54,8 @@ fun LuminaExpressiveDialog(
             exit = fadeOut(effectsSpec) + scaleOut(spatialSpec, targetScale = 0.92f),
         ) {
             Surface(
-                modifier = modifier.fillMaxWidth(0.92f),
-                shape = MaterialTheme.shapes.extraLarge,
+                modifier = modifier.fillMaxWidth(0.92f).widthIn(max = 560.dp),
+                shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 tonalElevation = 6.dp,
             ) {

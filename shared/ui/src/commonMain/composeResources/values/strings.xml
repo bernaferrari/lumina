@@ -68,7 +68,7 @@
     <!-- Settings -->
     <string name="settings_title">Settings</string>
     <string name="settings_done">Done</string>
-    <string name="settings_intro">Only change these if you want to — defaults work for most people.</string>
+    <string name="settings_intro">Personalize discovery, streaming, and privacy.</string>
     <string name="settings_auto_find">Find devices automatically</string>
     <string name="settings_auto_find_desc">Looks for computers on your Wi‑Fi when you open the app.</string>
     <string name="settings_auto_find_soon">Coming soon on this device — enter an address or use a saved computer for now.</string>

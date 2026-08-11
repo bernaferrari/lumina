@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, develop, nmb]
+    branches: [main, develop]
   pull_request:
     branches: [main, develop]
 
@@ -96,6 +96,9 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Install native codec dependencies
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install dav1d libvpx opus pkg-config
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@1.96.0
@@ -286,6 +289,7 @@ jobs:
           workspaces: rust
 
       - name: cargo-deny (advisories, bans, licenses)
-        uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          arguments: --manifest-path rust/Cargo.toml check advisories bans licenses
+        uses: taiki-e/install-action@cargo-deny
+
+      - name: Enforce dependency policy
+        run: cargo deny --manifest-path rust/Cargo.toml check advisories bans licenses

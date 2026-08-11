@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDropDown
@@ -42,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -134,35 +136,40 @@ fun SettingsSheet(
                 modifier =
                 Modifier
                     .fillMaxWidth(0.86f)
-                    .widthIn(max = 780.dp)
+                    .widthIn(max = 720.dp)
                     .heightIn(max = 700.dp),
-                shape = MaterialTheme.shapes.extraLarge,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 tonalElevation = 6.dp,
                 shadowElevation = 12.dp,
             ) {
                 Column {
-                    Row(
-                        modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(start = 32.dp, end = 24.dp, top = 24.dp, bottom = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(Res.string.settings_title),
-                                style = MaterialTheme.typography.headlineMedium,
-                            )
-                            Text(
-                                text = stringResource(Res.string.settings_intro),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        FilledTonalButton(onClick = onDismiss) {
-                            Text(stringResource(Res.string.settings_done))
+                        Row(
+                            modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 20.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(Res.string.settings_title),
+                                    style = MaterialTheme.typography.headlineMedium,
+                                )
+                                Text(
+                                    text = stringResource(Res.string.settings_intro),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                )
+                            }
+                            FilledTonalButton(onClick = onDismiss) {
+                                Text(stringResource(Res.string.settings_done))
+                            }
                         }
                     }
                     SettingsBody(
@@ -318,8 +325,8 @@ private fun SettingsBody(
         modifier =
         modifier
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (!prefersSettingsDialog) {
             Text(
@@ -337,86 +344,85 @@ private fun SettingsBody(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        SettingsToggle(
-            title = stringResource(Res.string.settings_auto_find),
-            description =
-            if (supportsMdnsDiscovery) {
-                stringResource(Res.string.settings_auto_find_desc)
-            } else {
-                stringResource(Res.string.settings_auto_find_soon)
-            },
-            checked = settings.autoFindDevices,
-            enabled = supportsMdnsDiscovery,
-            onCheckedChange = onAutoFindDevicesChanged,
-        )
-        SettingsToggle(
-            title = stringResource(Res.string.settings_auto_connect),
-            description = autoConnectDescription(settings),
-            checked = settings.autoConnectEnabled,
-            enabled = settings.lastConnectedHostName != null,
-            onCheckedChange = onAutoConnectChanged,
-        )
-        SettingsToggle(
-            title = stringResource(Res.string.settings_tailscale),
-            description = stringResource(Res.string.settings_tailscale_desc),
-            checked = settings.tailscaleEnabled,
-            onCheckedChange = onTailscaleChanged,
-        )
-        if (supportsPhoneViewportSetting) {
+        SettingsSectionCard(
+            title = "Connections",
+            subtitle = "Discovery and startup behavior",
+        ) {
             SettingsToggle(
-                title = stringResource(Res.string.settings_phone_viewport),
-                description = stringResource(Res.string.settings_phone_viewport_desc),
-                checked = settings.phoneViewportDefault,
-                onCheckedChange = onPhoneViewportChanged,
+                title = stringResource(Res.string.settings_auto_find),
+                description =
+                if (supportsMdnsDiscovery) {
+                    stringResource(Res.string.settings_auto_find_desc)
+                } else {
+                    stringResource(Res.string.settings_auto_find_soon)
+                },
+                checked = settings.autoFindDevices,
+                enabled = supportsMdnsDiscovery,
+                onCheckedChange = onAutoFindDevicesChanged,
             )
-        }
-        if (showHostNotificationToggle) {
             SettingsToggle(
-                title = stringResource(Res.string.settings_host_notif),
-                description = stringResource(Res.string.settings_host_notif_desc),
-                checked = settings.hostLiveNotification,
-                onCheckedChange = onHostNotificationChanged,
+                title = stringResource(Res.string.settings_auto_connect),
+                description = autoConnectDescription(settings),
+                checked = settings.autoConnectEnabled,
+                enabled = settings.lastConnectedHostName != null,
+                onCheckedChange = onAutoConnectChanged,
             )
+            SettingsToggle(
+                title = stringResource(Res.string.settings_tailscale),
+                description = stringResource(Res.string.settings_tailscale_desc),
+                checked = settings.tailscaleEnabled,
+                onCheckedChange = onTailscaleChanged,
+            )
+            if (supportsPhoneViewportSetting) {
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_phone_viewport),
+                    description = stringResource(Res.string.settings_phone_viewport_desc),
+                    checked = settings.phoneViewportDefault,
+                    onCheckedChange = onPhoneViewportChanged,
+                )
+            }
+            if (showHostNotificationToggle) {
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_host_notif),
+                    description = stringResource(Res.string.settings_host_notif_desc),
+                    checked = settings.hostLiveNotification,
+                    onCheckedChange = onHostNotificationChanged,
+                )
+            }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = stringResource(Res.string.settings_picture_quality),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = settings.streamQualitySummary,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
-        StreamQualityPicker(
-            selected = settings.streamQualityPreset,
-            onSelected = onStreamQualityChanged,
-        )
-        SettingsToggle(
-            title = stringResource(Res.string.settings_high_color),
-            description =
-            if (supportsPhoneViewportSetting) {
-                "Full color depth and wide P3 when supported. Uses more bandwidth."
-            } else {
-                "Full color depth and wide P3 on supported displays. Uses more bandwidth."
-            },
-            checked = settings.highQualityColor,
-            onCheckedChange = onHighQualityColorChanged,
-        )
-        SettingsToggle(
-            title = stringResource(Res.string.settings_lock_fps),
-            description = stringResource(Res.string.settings_lock_fps_desc, settings.targetFps),
-            checked = settings.frameRateLock,
-            onCheckedChange = onFrameRateLockChanged,
-        )
-        FrameRatePicker(
-            selectedFps = settings.targetFps,
-            enabled = settings.frameRateLock,
-            onSelected = onTargetFpsChanged,
-        )
+        SettingsSectionCard(
+            title = stringResource(Res.string.settings_picture_quality),
+            subtitle = settings.streamQualitySummary,
+            emphasized = true,
+        ) {
+            StreamQualityPicker(
+                selected = settings.streamQualityPreset,
+                onSelected = onStreamQualityChanged,
+            )
+            SettingsToggle(
+                title = stringResource(Res.string.settings_high_color),
+                description =
+                if (supportsPhoneViewportSetting) {
+                    "Full color depth and wide P3 when supported. Uses more bandwidth."
+                } else {
+                    "Full color depth and wide P3 on supported displays. Uses more bandwidth."
+                },
+                checked = settings.highQualityColor,
+                onCheckedChange = onHighQualityColorChanged,
+            )
+            SettingsToggle(
+                title = stringResource(Res.string.settings_lock_fps),
+                description = stringResource(Res.string.settings_lock_fps_desc, settings.targetFps),
+                checked = settings.frameRateLock,
+                onCheckedChange = onFrameRateLockChanged,
+            )
+            FrameRatePicker(
+                selectedFps = settings.targetFps,
+                enabled = settings.frameRateLock,
+                onSelected = onTargetFpsChanged,
+            )
+        }
         Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = stringResource(Res.string.settings_codec_caps),
@@ -711,28 +717,35 @@ private fun SettingsBody(
             HostModeButton(modifier = Modifier.padding(bottom = 8.dp))
         }
 
-        OutlinedButton(
+        Surface(
             onClick = { advancedExpanded = !advancedExpanded },
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = if (advancedExpanded) 2.dp else 0.dp,
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.Start,
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = stringResource(Res.string.settings_advanced),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    text = stringResource(Res.string.settings_advanced_desc),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(Res.string.settings_advanced),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Text(
+                        text = stringResource(Res.string.settings_advanced_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(
+                    imageVector = if (advancedExpanded) Icons.Rounded.ArrowDropUp else Icons.Rounded.ArrowDropDown,
+                    contentDescription = if (advancedExpanded) "Collapse advanced settings" else "Expand advanced settings",
+                    tint = MaterialTheme.colorScheme.primary,
                 )
             }
-            Icon(
-                imageVector = if (advancedExpanded) Icons.Rounded.ArrowDropUp else Icons.Rounded.ArrowDropDown,
-                contentDescription = null,
-            )
         }
         if (advancedExpanded) {
             SettingsToggle(
@@ -837,6 +850,44 @@ private fun autoConnectDescription(settings: HomeSettingsState): String {
 }
 
 @Composable
+private fun SettingsSectionCard(title: String, subtitle: String, emphasized: Boolean = false, content: @Composable () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color =
+        if (emphasized) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.58f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        tonalElevation = if (emphasized) 2.dp else 0.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (emphasized) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color =
+                if (emphasized) {
+                    MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.76f)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+            content()
+        }
+    }
+}
+
+@Composable
 private fun SettingsToggle(
     title: String,
     description: String,
@@ -848,7 +899,15 @@ private fun SettingsToggle(
         modifier =
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 10.dp),
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            ).semantics(mergeDescendants = true) {
+                contentDescription = title
+                stateDescription = if (checked) "On" else "Off"
+            }.padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -866,13 +925,9 @@ private fun SettingsToggle(
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             enabled = enabled,
-            modifier =
-            Modifier.semantics {
-                contentDescription = title
-                stateDescription = if (checked) "On" else "Off"
-            },
+            modifier = Modifier.clearAndSetSemantics {},
         )
     }
 }

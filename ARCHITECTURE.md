@@ -165,7 +165,7 @@ VNC and RDP backends run wherever a Compose/JVM viewer exists, bridged through
 
 ## 7. Build & Test
 
-**Prerequisites:** JDK 17 · Gradle 9.5.1 (wrapper) · AGP 9.2.1 · Rust 1.87+ · Android SDK · Xcode (iOS, macOS only).
+**Prerequisites:** JDK 17 · Gradle 9.6.1 (wrapper) · AGP 9.2.1 · Rust 1.96+ · Android SDK · Xcode (iOS, macOS only).
 
 ```bash
 # Rust core (desktop dylib + UniFFI bindings)

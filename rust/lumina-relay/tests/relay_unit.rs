@@ -743,6 +743,28 @@ async fn register_device_existing_id_requires_token() {
 }
 
 #[tokio::test]
+async fn rejected_sso_registration_does_not_create_a_device() {
+    let state = test_state();
+    let app = build_router(state.clone(), false);
+    let request = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/register")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            r#"{"name":"managed-host","platform":"linux","oidcToken":"unverified"}"#,
+        ))
+        .expect("request");
+
+    let response = app.oneshot(request).await.expect("oneshot");
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        state.store.list_devices().is_empty(),
+        "authentication failure must happen before durable registration"
+    );
+}
+
+#[tokio::test]
 async fn list_devices_requires_auth_and_scopes_results() {
     let state = test_state();
     let app = build_router(state.clone(), false);

@@ -9,6 +9,8 @@ import com.luminaflex.engine.protocol.VideoFrame
 import com.luminaflex.ui.platform.SessionRecorder
 import com.luminaflex.ui.platform.exportSessionRecording
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.koin.core.annotation.Factory
 import org.koin.core.annotation.Named
@@ -18,7 +20,9 @@ import org.koin.core.annotation.Named
  * so the VM only orchestrates Orbit intents/state.
  */
 @Factory
-class SessionMediaServices(@Named("main") private val scope: CoroutineScope) {
+class SessionMediaServices(@Named("main") parentScope: CoroutineScope) {
+    private val lifecycleJob = SupervisorJob(parentScope.coroutineContext[Job])
+    private val scope = CoroutineScope(parentScope.coroutineContext + lifecycleJob)
     private val remoteAudioPlayer = RemoteAudioPlayer()
     private val localAudioCapture = LocalAudioCapture()
     private val sessionRecorder = SessionRecorder()
@@ -64,6 +68,12 @@ class SessionMediaServices(@Named("main") private val scope: CoroutineScope) {
             sessionRecordingActive = false
             sessionRecorder.stop()
         }
+    }
+
+    fun close() {
+        remoteAudioPlayer.stop()
+        localAudioCapture.stop()
+        lifecycleJob.cancel()
     }
 
     fun startRecording(hostId: String) {

@@ -59,7 +59,7 @@ fun LuminaAmbientBackground(modifier: Modifier = Modifier, content: @Composable 
                     Brush.radialGradient(
                         colors =
                         listOf(
-                            tokens.gradientPrimary.copy(alpha = 0.18f),
+                            tokens.gradientPrimary.copy(alpha = 0.07f),
                             Color.Transparent,
                         ),
                         radius = 900f,
@@ -74,7 +74,7 @@ fun LuminaAmbientBackground(modifier: Modifier = Modifier, content: @Composable 
                     Brush.radialGradient(
                         colors =
                         listOf(
-                            tokens.gradientSecondary.copy(alpha = 0.14f),
+                            tokens.gradientSecondary.copy(alpha = 0.05f),
                             Color.Transparent,
                         ),
                         center =
@@ -92,7 +92,7 @@ fun LuminaAmbientBackground(modifier: Modifier = Modifier, content: @Composable 
                     Brush.radialGradient(
                         colors =
                         listOf(
-                            tokens.gradientTertiary.copy(alpha = 0.1f),
+                            tokens.gradientTertiary.copy(alpha = 0.035f),
                             Color.Transparent,
                         ),
                         center =

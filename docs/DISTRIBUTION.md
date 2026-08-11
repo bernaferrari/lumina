@@ -15,7 +15,7 @@ End users cannot complete the CRD experience without installable artifacts. Engi
 
 ```bash
 cp infra/relay/prod.env.example infra/relay/prod.env
-# edit DOMAIN, TURN_SECRET, EXTERNAL_IP, TLS paths
+# edit DOMAIN, TURN_SECRET, RELAY_STATE_KEY, EXTERNAL_IP, TLS paths
 ./scripts/onboard-relay-prod.sh
 ```
 
@@ -27,6 +27,13 @@ connectivity:
 ```
 
 Clients call `GET /v1/bootstrap` on discover to pull STUN/TURN automatically.
+
+`RELAY_STATE_KEY` protects durable device, session, transfer, and TOTP secrets
+with ChaCha20-Poly1305. It must decode to 32 bytes and should be stored in your
+secret manager, outside the relay data volume. Back it up securely: rotating or
+losing the key without migrating the database invalidates encrypted relay
+credentials. Development installs that omit it create an owner-only
+`relay.key` sidecar next to the SQLite file.
 
 **Packaged default relay:** set `LUMINA_DEFAULT_RELAY_URL=https://relay.example.com` at app launch (`LuminaConfigDefaults` in domain). Dev `config/default.yaml` ships `relayUrl: http://127.0.0.1:8080` for local `docker compose` / `demo-relay`.
 

@@ -59,7 +59,7 @@ kotlin {
     cocoapods {
         name = "LuminaEngine"
         summary = "LuminaFlex Rust engine bindings"
-        homepage = "https://github.com/luminaflex/lumina-flex"
+        homepage = "https://github.com/bernaferrari/luminaflex"
         version = "0.1.0"
         ios.deploymentTarget = "15.0"
         pod("LuminaFfi") {
