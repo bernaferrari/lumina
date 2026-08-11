@@ -99,6 +99,7 @@ bindings. On systems without `cargo-ndk`, it skips Android native libraries.
 | Build platform installers | `make package-desktop` |
 | Build Android and iOS native libraries | `./scripts/build-rust-mobile.sh` |
 | Run the complete local test gate | `make test` |
+| Reclaim Rust build disk (keeps release artifacts) | `make rust-prune` |
 
 The development relay listens on HTTP `:8080` and QUIC `:4433` by default.
 Production self-hosting requires HTTPS, TURN configuration, and operator-owned

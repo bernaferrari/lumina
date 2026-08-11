@@ -1,10 +1,18 @@
-.PHONY: rust rust-release desktop android relay test demo-m2 demo-m3 demo-m4 init-repo ship demo-relay smoke latency-bakeoff reconnect-soak codec-readiness support-bundle quality-9 wan-soak package-desktop
+.PHONY: rust rust-release rust-prune rust-prune-light desktop android relay test demo-m2 demo-m3 demo-m4 init-repo ship demo-relay smoke latency-bakeoff reconnect-soak codec-readiness support-bundle quality-9 wan-soak package-desktop
 
 rust:
 	./scripts/build-rust.sh
 
 rust-release:
 	./scripts/build-rust.sh release
+
+# Keep release artifacts, but remove regenerable desktop debug and copied mobile build trees.
+rust-prune:
+	./scripts/prune-rust-target.sh all
+
+# Fast maintenance pass that keeps compiled dependencies and binaries.
+rust-prune-light:
+	./scripts/prune-rust-target.sh light
 
 desktop:
 	./gradlew :app:desktop:run
