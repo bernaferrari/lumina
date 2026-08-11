@@ -1,22 +1,45 @@
 package com.luminaflex.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.ArrowDropUp
+import androidx.compose.material.icons.rounded.AutoMode
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,7 +57,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,11 +68,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -73,9 +108,43 @@ import com.luminaflex.ui.platform.supportsMdnsDiscovery
 import com.luminaflex.ui.platform.supportsMenuBarIconSetting
 import com.luminaflex.ui.platform.supportsPhoneViewportSetting
 import com.luminaflex.ui.res.*
+import com.luminaflex.ui.theme.luminaAccentSeed
 import com.luminaflex.ui.viewmodel.HomeSettingsState
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
+
+private enum class SettingsPage(val title: String, val summary: String, val icon: ImageVector) {
+    Overview(
+        title = "Settings",
+        summary = "Make LuminaFlex work the way you do.",
+        icon = Icons.Rounded.Tune,
+    ),
+    Streaming(
+        title = "Streaming",
+        summary = "Picture quality, frame rate, codecs, and viewer rendering.",
+        icon = Icons.Rounded.Speed,
+    ),
+    Network(
+        title = "Network & relay",
+        summary = "Remote access, reconnect behavior, and transport selection.",
+        icon = Icons.Rounded.Cloud,
+    ),
+    Security(
+        title = "Security & privacy",
+        summary = "Access rules, app lock, trusted devices, and session limits.",
+        icon = Icons.Rounded.Lock,
+    ),
+    App(
+        title = "App & appearance",
+        summary = "Theme, background behavior, and host controls.",
+        icon = Icons.Rounded.Palette,
+    ),
+    Advanced(
+        title = "Advanced",
+        summary = "Diagnostics, TURN credentials, and experimental features.",
+        icon = Icons.Rounded.Tune,
+    ),
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -90,6 +159,7 @@ fun SettingsSheet(
     onPhoneViewportChanged: (Boolean) -> Unit,
     onHostNotificationChanged: (Boolean) -> Unit,
     onThemeChanged: (String) -> Unit,
+    onAccentChanged: (String) -> Unit,
     onStreamQualityChanged: (StreamQualityPreset) -> Unit,
     onHighQualityColorChanged: (Boolean) -> Unit,
     onSmoothScalingChanged: (Boolean) -> Unit,
@@ -145,8 +215,8 @@ fun SettingsSheet(
             ) {
                 Column {
                     Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                     ) {
                         Row(
                             modifier =
@@ -164,7 +234,7 @@ fun SettingsSheet(
                                 Text(
                                     text = stringResource(Res.string.settings_intro),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             FilledTonalButton(onClick = onDismiss) {
@@ -181,6 +251,7 @@ fun SettingsSheet(
                         onPhoneViewportChanged = onPhoneViewportChanged,
                         onHostNotificationChanged = onHostNotificationChanged,
                         onThemeChanged = onThemeChanged,
+                        onAccentChanged = onAccentChanged,
                         onStreamQualityChanged = onStreamQualityChanged,
                         onHighQualityColorChanged = onHighQualityColorChanged,
                         onSmoothScalingChanged = onSmoothScalingChanged,
@@ -238,6 +309,7 @@ fun SettingsSheet(
                 onPhoneViewportChanged = onPhoneViewportChanged,
                 onHostNotificationChanged = onHostNotificationChanged,
                 onThemeChanged = onThemeChanged,
+                onAccentChanged = onAccentChanged,
                 onStreamQualityChanged = onStreamQualityChanged,
                 onHighQualityColorChanged = onHighQualityColorChanged,
                 onSmoothScalingChanged = onSmoothScalingChanged,
@@ -285,6 +357,7 @@ private fun SettingsBody(
     onPhoneViewportChanged: (Boolean) -> Unit,
     onHostNotificationChanged: (Boolean) -> Unit,
     onThemeChanged: (String) -> Unit,
+    onAccentChanged: (String) -> Unit,
     onStreamQualityChanged: (StreamQualityPreset) -> Unit,
     onHighQualityColorChanged: (Boolean) -> Unit,
     onSmoothScalingChanged: (Boolean) -> Unit,
@@ -320,6 +393,7 @@ private fun SettingsBody(
     modifier: Modifier = Modifier,
 ) {
     var advancedExpanded by remember(settings.developerMode) { mutableStateOf(settings.developerMode) }
+    var page by remember { mutableStateOf(SettingsPage.Overview) }
 
     Column(
         modifier =
@@ -328,493 +402,637 @@ private fun SettingsBody(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (!prefersSettingsDialog) {
+        if (!prefersSettingsDialog && page == SettingsPage.Overview) {
             Text(
-                text = stringResource(Res.string.settings_title),
+                text = page.title,
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
-        if (!prefersSettingsDialog) {
+        if (!prefersSettingsDialog && page == SettingsPage.Overview) {
             Text(
-                text = stringResource(Res.string.settings_intro),
+                text = page.summary,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        SettingsSectionCard(
-            title = "Connections",
-            subtitle = "Discovery and startup behavior",
-        ) {
-            SettingsToggle(
-                title = stringResource(Res.string.settings_auto_find),
-                description =
-                if (supportsMdnsDiscovery) {
-                    stringResource(Res.string.settings_auto_find_desc)
-                } else {
-                    stringResource(Res.string.settings_auto_find_soon)
-                },
-                checked = settings.autoFindDevices,
-                enabled = supportsMdnsDiscovery,
-                onCheckedChange = onAutoFindDevicesChanged,
-            )
-            SettingsToggle(
-                title = stringResource(Res.string.settings_auto_connect),
-                description = autoConnectDescription(settings),
-                checked = settings.autoConnectEnabled,
-                enabled = settings.lastConnectedHostName != null,
-                onCheckedChange = onAutoConnectChanged,
-            )
-            SettingsToggle(
-                title = stringResource(Res.string.settings_tailscale),
-                description = stringResource(Res.string.settings_tailscale_desc),
-                checked = settings.tailscaleEnabled,
-                onCheckedChange = onTailscaleChanged,
-            )
-            if (supportsPhoneViewportSetting) {
-                SettingsToggle(
-                    title = stringResource(Res.string.settings_phone_viewport),
-                    description = stringResource(Res.string.settings_phone_viewport_desc),
-                    checked = settings.phoneViewportDefault,
-                    onCheckedChange = onPhoneViewportChanged,
-                )
-            }
-            if (showHostNotificationToggle) {
-                SettingsToggle(
-                    title = stringResource(Res.string.settings_host_notif),
-                    description = stringResource(Res.string.settings_host_notif_desc),
-                    checked = settings.hostLiveNotification,
-                    onCheckedChange = onHostNotificationChanged,
-                )
-            }
-        }
-
-        SettingsSectionCard(
-            title = stringResource(Res.string.settings_picture_quality),
-            subtitle = settings.streamQualitySummary,
-            emphasized = true,
-        ) {
-            StreamQualityPicker(
-                selected = settings.streamQualityPreset,
-                onSelected = onStreamQualityChanged,
-            )
-            SettingsToggle(
-                title = stringResource(Res.string.settings_high_color),
-                description =
-                if (supportsPhoneViewportSetting) {
-                    "Full color depth and wide P3 when supported. Uses more bandwidth."
-                } else {
-                    "Full color depth and wide P3 on supported displays. Uses more bandwidth."
-                },
-                checked = settings.highQualityColor,
-                onCheckedChange = onHighQualityColorChanged,
-            )
-            SettingsToggle(
-                title = stringResource(Res.string.settings_lock_fps),
-                description = stringResource(Res.string.settings_lock_fps_desc, settings.targetFps),
-                checked = settings.frameRateLock,
-                onCheckedChange = onFrameRateLockChanged,
-            )
-            FrameRatePicker(
-                selectedFps = settings.targetFps,
-                enabled = settings.frameRateLock,
-                onSelected = onTargetFpsChanged,
+        if (page != SettingsPage.Overview) {
+            SettingsSubpageHeader(
+                page = page,
+                onBack = { page = SettingsPage.Overview },
             )
         }
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = stringResource(Res.string.settings_codec_caps),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = stringResource(Res.string.settings_codec_caps_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
-        SettingsDropdown(
-            label = stringResource(Res.string.settings_codec),
-            selected = settings.codecPreference,
-            options = codecPreferenceOptions(),
-            onSelected = onCodecPreferenceChanged,
-        )
-        SettingsDropdown(
-            label = stringResource(Res.string.settings_resolution_cap),
-            selected = settings.resolutionCap,
-            options = ResolutionCap.entries.map { it to it.label },
-            onSelected = onResolutionCapChanged,
-        )
-        SettingsDropdown(
-            label = stringResource(Res.string.settings_frame_rate_cap),
-            selected = settings.frameRateCap,
-            options = FrameRateCap.entries.map { it to it.label },
-            onSelected = onFrameRateCapChanged,
-        )
 
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = "Security",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        SettingsTextField(
-            value = settings.allowCidrList,
-            label = "Allowed IP ranges (CIDR)",
-            placeholder = "192.168.1.0/24, 10.0.0.0/8",
-            onValueChange = onAllowCidrListChanged,
-        )
-        Text(
-            text = "Leave empty to allow all connections",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.outline,
-            modifier = Modifier.padding(bottom = 4.dp),
-        )
-        SettingsDropdown(
-            label = "Maximum session duration",
-            selected = settings.maxSessionMinutes,
-            options = sessionDurationOptions(),
-            onSelected = onMaxSessionMinutesChanged,
-        )
-        SettingsDropdown(
-            label = "Auto-disconnect when idle",
-            selected = settings.idleTimeoutMinutes,
-            options = idleTimeoutOptions(),
-            onSelected = onIdleTimeoutMinutesChanged,
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = stringResource(Res.string.settings_anywhere),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = stringResource(Res.string.settings_relay_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 8.dp),
-        )
-        SettingsTextField(
-            value = settings.relayUrl,
-            label = stringResource(Res.string.settings_relay_url),
-            placeholder = stringResource(Res.string.settings_relay_placeholder),
-            onValueChange = onRelayUrlChanged,
-        )
-        if (settings.relayOnboardingHint.isNotBlank()) {
-            Text(
-                text = settings.relayOnboardingHint,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
-            )
-        }
-        SettingsToggle(
-            title = stringResource(Res.string.settings_reconnect),
-            description = stringResource(Res.string.settings_reconnect_desc),
-            checked = settings.autoReconnectSessions,
-            onCheckedChange = onAutoReconnectSessionsChanged,
-        )
-        Text(
-            text = stringResource(Res.string.settings_transport),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
-        )
-        com.luminaflex.ui.components.LuminaTransportPreferencePicker(
-            selected = settings.transportPreference,
-            onSelected = onTransportPreferenceChanged,
-            relaySessionContext = !settings.relayUrl.isNullOrBlank(),
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = stringResource(Res.string.settings_viewer),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        SettingsToggle(
-            title = stringResource(Res.string.settings_smooth),
-            description = stringResource(Res.string.settings_smooth_desc),
-            checked = settings.smoothScaling,
-            onCheckedChange = onSmoothScalingChanged,
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = stringResource(Res.string.settings_appearance),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        ThemePicker(
-            selected = settings.theme,
-            onSelected = onThemeChanged,
-        )
-
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = stringResource(Res.string.settings_privacy),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = stringResource(Res.string.settings_e2e),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 4.dp),
-        )
-        Text(
-            text =
-            "Your screen and input are encrypted between your devices. The relay only helps them find each other " +
-                "and carries WebRTC signaling — it cannot decrypt the session. On first connect you verify the host " +
-                "certificate (trust on first use). Web and native viewers use the same session key derived from that certificate.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.outline,
-        )
-        SettingsToggle(
-            title = stringResource(Res.string.settings_lock_pin),
-            description =
-            if (settings.hasPinSet) {
-                "Ask for your PIN when you open LuminaFlex."
-            } else {
-                "Set a PIN below first."
-            },
-            checked = settings.requirePin,
-            enabled = settings.hasPinSet,
-            onCheckedChange = onRequirePinChanged,
-        )
-        TextButton(
-            onClick = onSetPinRequested,
-            modifier = Modifier.padding(vertical = 4.dp),
-        ) {
-            Text(if (settings.hasPinSet) stringResource(Res.string.settings_change_pin) else stringResource(Res.string.settings_set_pin))
-        }
-        SettingsToggle(
-            title = stringResource(Res.string.settings_biometric),
-            description = stringResource(Res.string.settings_biometric_desc),
-            checked = settings.biometricUnlock,
-            onCheckedChange = onBiometricUnlockChanged,
-        )
-        Text(
-            text = stringResource(Res.string.settings_conn_security),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-        )
-        Text(
-            text =
-            "Sessions use encrypted transport (TLS on the relay; QUIC, WebRTC, or future MOQ between devices). " +
-                "The relay routes traffic but does not read your screen. Trust certificates on first connect " +
-                "under Trusted devices below.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.outline,
-        )
-        Text(
-            text = stringResource(Res.string.settings_trusted_devices),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-        )
-        Text(
-            text =
-            if (settings.trustedHosts.isEmpty()) {
-                "When empty, any device can connect. Add devices to restrict sessions."
-            } else {
-                "Only these devices can start a session with you."
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.outline,
-        )
-        settings.trustedHosts.forEach { hostId ->
-            Row(
-                modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+        if (page == SettingsPage.Overview) {
+            SettingsSectionCard(
+                title = "Connections",
+                subtitle = "Discovery and startup behavior",
             ) {
-                Text(
-                    text = hostId,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_auto_find),
+                    description =
+                    if (supportsMdnsDiscovery) {
+                        stringResource(Res.string.settings_auto_find_desc)
+                    } else {
+                        stringResource(Res.string.settings_auto_find_soon)
+                    },
+                    checked = settings.autoFindDevices,
+                    enabled = supportsMdnsDiscovery,
+                    onCheckedChange = onAutoFindDevicesChanged,
                 )
-                TextButton(onClick = { onRemoveTrustedHost(hostId) }) {
-                    Text(stringResource(Res.string.remove))
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_auto_connect),
+                    description = autoConnectDescription(settings),
+                    checked = settings.autoConnectEnabled,
+                    enabled = settings.lastConnectedHostName != null,
+                    onCheckedChange = onAutoConnectChanged,
+                )
+            }
+        }
+
+        if (page == SettingsPage.Overview || page == SettingsPage.Streaming) {
+            SettingsSectionCard(
+                title = stringResource(Res.string.settings_picture_quality),
+                subtitle = settings.streamQualitySummary,
+                emphasized = true,
+            ) {
+                StreamQualityPicker(
+                    selected = settings.streamQualityPreset,
+                    onSelected = onStreamQualityChanged,
+                )
+                if (page == SettingsPage.Streaming) {
+                    SettingsToggle(
+                        title = stringResource(Res.string.settings_high_color),
+                        description =
+                        if (supportsPhoneViewportSetting) {
+                            "Full color depth and wide P3 when supported. Uses more bandwidth."
+                        } else {
+                            "Full color depth and wide P3 on supported displays. Uses more bandwidth."
+                        },
+                        checked = settings.highQualityColor,
+                        onCheckedChange = onHighQualityColorChanged,
+                    )
+                    SettingsToggle(
+                        title = stringResource(Res.string.settings_lock_fps),
+                        description = stringResource(Res.string.settings_lock_fps_desc, settings.targetFps),
+                        checked = settings.frameRateLock,
+                        onCheckedChange = onFrameRateLockChanged,
+                    )
+                    FrameRatePicker(
+                        selectedFps = settings.targetFps,
+                        enabled = settings.frameRateLock,
+                        onSelected = onTargetFpsChanged,
+                    )
                 }
             }
         }
-        TextButton(
-            onClick = onTrustLastConnectedHost,
-            modifier = Modifier.padding(vertical = 4.dp),
-        ) {
-            Text(
-                if (settings.lastConnectedHostId.isNullOrBlank()) {
-                    stringResource(Res.string.settings_trust_last)
-                } else {
-                    "Trust ${settings.lastConnectedHostId}"
-                },
-            )
-        }
-        SettingsToggle(
-            title = stringResource(Res.string.settings_quick_corners),
-            description = stringResource(Res.string.settings_quick_corners_desc),
-            checked = settings.hotCorners,
-            onCheckedChange = onHotCornersChanged,
-        )
-        Text(
-            text = "When someone disconnects from this device",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-        )
-        HostPowerActionPicker(
-            selected = settings.onDisconnectAction,
-            onSelected = onOnDisconnectActionChanged,
-        )
 
-        if (supportsMenuBarIconSetting) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = stringResource(Res.string.settings_background),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            SettingsToggle(
-                title = menuBarIconSettingTitle(),
-                description = menuBarIconSettingDescription(),
-                checked = settings.menuBarIconEnabled,
-                onCheckedChange = onMenuBarIconChanged,
-            )
-            if (supportsHideDockWhenBackgrounded) {
-                SettingsToggle(
-                    title = "Hide Dock icon when in background",
-                    description = hideDockWhenBackgroundedDescription(),
-                    checked = settings.hideDockWhenBackgrounded,
-                    enabled = settings.menuBarIconEnabled,
-                    onCheckedChange = onHideDockWhenBackgroundedChanged,
+        if (page == SettingsPage.Overview) {
+            SettingsDirectory(onOpenPage = { page = it })
+        }
+
+        if (page == SettingsPage.Streaming) {
+            SettingsSectionCard(
+                title = stringResource(Res.string.settings_codec_caps),
+                subtitle = stringResource(Res.string.settings_codec_caps_desc),
+            ) {
+                SettingsDropdown(
+                    label = stringResource(Res.string.settings_codec),
+                    selected = settings.codecPreference,
+                    options = codecPreferenceOptions(),
+                    onSelected = onCodecPreferenceChanged,
+                )
+                SettingsDropdown(
+                    label = stringResource(Res.string.settings_resolution_cap),
+                    selected = settings.resolutionCap,
+                    options = ResolutionCap.entries.map { it to it.label },
+                    onSelected = onResolutionCapChanged,
+                )
+                SettingsDropdown(
+                    label = stringResource(Res.string.settings_frame_rate_cap),
+                    selected = settings.frameRateCap,
+                    options = FrameRateCap.entries.map { it to it.label },
+                    onSelected = onFrameRateCapChanged,
                 )
             }
         }
 
-        if (supportsHostMode && !showHostProminentOnHome) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = homeShareLinkLabel().removeSuffix("…"),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            if (prefersHostInTray) {
+        if (page == SettingsPage.Security) {
+            SettingsSectionCard(
+                title = "Session access",
+                subtitle = "Choose who can connect and for how long.",
+            ) {
+                SettingsTextField(
+                    value = settings.allowCidrList,
+                    label = "Allowed IP ranges (CIDR)",
+                    placeholder = "192.168.1.0/24, 10.0.0.0/8",
+                    onValueChange = onAllowCidrListChanged,
+                )
                 Text(
-                    text = desktopHostEntryHint(),
+                    text = "Leave empty to allow all connections",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+                SettingsDropdown(
+                    label = "Maximum session duration",
+                    selected = settings.maxSessionMinutes,
+                    options = sessionDurationOptions(),
+                    onSelected = onMaxSessionMinutesChanged,
+                )
+                SettingsDropdown(
+                    label = "Auto-disconnect when idle",
+                    selected = settings.idleTimeoutMinutes,
+                    options = idleTimeoutOptions(),
+                    onSelected = onIdleTimeoutMinutesChanged,
+                )
+            }
+        }
+
+        if (page == SettingsPage.Network) {
+            SettingsSectionCard(
+                title = stringResource(Res.string.settings_anywhere),
+                subtitle = stringResource(Res.string.settings_relay_desc),
+            ) {
+                SettingsTextField(
+                    value = settings.relayUrl,
+                    label = stringResource(Res.string.settings_relay_url),
+                    placeholder = stringResource(Res.string.settings_relay_placeholder),
+                    onValueChange = onRelayUrlChanged,
+                )
+                if (settings.relayOnboardingHint.isNotBlank()) {
+                    Text(
+                        text = settings.relayOnboardingHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+                    )
+                }
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_tailscale),
+                    description = stringResource(Res.string.settings_tailscale_desc),
+                    checked = settings.tailscaleEnabled,
+                    onCheckedChange = onTailscaleChanged,
+                )
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_reconnect),
+                    description = stringResource(Res.string.settings_reconnect_desc),
+                    checked = settings.autoReconnectSessions,
+                    onCheckedChange = onAutoReconnectSessionsChanged,
+                )
+                Text(
+                    text = stringResource(Res.string.settings_transport),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                )
+                com.luminaflex.ui.components.LuminaTransportPreferencePicker(
+                    selected = settings.transportPreference,
+                    onSelected = onTransportPreferenceChanged,
+                    relaySessionContext = !settings.relayUrl.isNullOrBlank(),
                 )
             }
-            HostModeButton(modifier = Modifier.padding(bottom = 8.dp))
         }
 
-        Surface(
-            onClick = { advancedExpanded = !advancedExpanded },
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = if (advancedExpanded) 2.dp else 0.dp,
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+        if (page == SettingsPage.Streaming) {
+            SettingsSectionCard(
+                title = stringResource(Res.string.settings_viewer),
+                subtitle = "How the remote picture is rendered on this device.",
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_smooth),
+                    description = stringResource(Res.string.settings_smooth_desc),
+                    checked = settings.smoothScaling,
+                    onCheckedChange = onSmoothScalingChanged,
+                )
+            }
+        }
+
+        if (page == SettingsPage.Overview || page == SettingsPage.App) {
+            SettingsSectionCard(
+                title = stringResource(Res.string.settings_appearance),
+                subtitle = null,
+            ) {
+                ThemePicker(
+                    selected = settings.theme,
+                    selectedAccent = settings.accent,
+                    onSelected = onThemeChanged,
+                    onAccentSelected = onAccentChanged,
+                )
+            }
+        }
+
+        if (page == SettingsPage.Security) {
+            SettingsSectionCard(
+                title = stringResource(Res.string.settings_privacy),
+                subtitle = stringResource(Res.string.settings_e2e),
+            ) {
+                Text(
+                    text =
+                    "Your screen and input are encrypted between your devices. The relay only helps them find each other " +
+                        "and carries WebRTC signaling — it cannot decrypt the session. On first connect you verify the host " +
+                        "certificate (trust on first use). Web and native viewers use the same session key derived from that certificate.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_lock_pin),
+                    description =
+                    if (settings.hasPinSet) {
+                        "Ask for your PIN when you open LuminaFlex."
+                    } else {
+                        "Set a PIN below first."
+                    },
+                    checked = settings.requirePin,
+                    enabled = settings.hasPinSet,
+                    onCheckedChange = onRequirePinChanged,
+                )
+                TextButton(
+                    onClick = onSetPinRequested,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                ) {
                     Text(
-                        text = stringResource(Res.string.settings_advanced),
-                        style = MaterialTheme.typography.titleSmall,
+                        if (settings.hasPinSet) {
+                            stringResource(
+                                Res.string.settings_change_pin,
+                            )
+                        } else {
+                            stringResource(Res.string.settings_set_pin)
+                        },
                     )
+                }
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_biometric),
+                    description = stringResource(Res.string.settings_biometric_desc),
+                    checked = settings.biometricUnlock,
+                    onCheckedChange = onBiometricUnlockChanged,
+                )
+                Text(
+                    text = stringResource(Res.string.settings_conn_security),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                )
+                Text(
+                    text =
+                    "Sessions use encrypted transport (TLS on the relay; QUIC, WebRTC, or future MOQ between devices). " +
+                        "The relay routes traffic but does not read your screen. Trust certificates on first connect " +
+                        "under Trusted devices below.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+                Text(
+                    text = stringResource(Res.string.settings_trusted_devices),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                )
+                Text(
+                    text =
+                    if (settings.trustedHosts.isEmpty()) {
+                        "When empty, any device can connect. Add devices to restrict sessions."
+                    } else {
+                        "Only these devices can start a session with you."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+                settings.trustedHosts.forEach { hostId ->
+                    Row(
+                        modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = hostId,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        TextButton(onClick = { onRemoveTrustedHost(hostId) }) {
+                            Text(stringResource(Res.string.remove))
+                        }
+                    }
+                }
+                TextButton(
+                    onClick = onTrustLastConnectedHost,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                ) {
                     Text(
-                        text = stringResource(Res.string.settings_advanced_desc),
+                        if (settings.lastConnectedHostId.isNullOrBlank()) {
+                            stringResource(Res.string.settings_trust_last)
+                        } else {
+                            "Trust ${settings.lastConnectedHostId}"
+                        },
+                    )
+                }
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_quick_corners),
+                    description = stringResource(Res.string.settings_quick_corners_desc),
+                    checked = settings.hotCorners,
+                    onCheckedChange = onHotCornersChanged,
+                )
+                Text(
+                    text = "When someone disconnects from this device",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                )
+                HostPowerActionPicker(
+                    selected = settings.onDisconnectAction,
+                    onSelected = onOnDisconnectActionChanged,
+                )
+            }
+        }
+
+        if (page == SettingsPage.App && supportsMenuBarIconSetting) {
+            SettingsSectionCard(
+                title = stringResource(Res.string.settings_background),
+                subtitle = "Keep LuminaFlex available without cluttering your desktop.",
+            ) {
+                SettingsToggle(
+                    title = menuBarIconSettingTitle(),
+                    description = menuBarIconSettingDescription(),
+                    checked = settings.menuBarIconEnabled,
+                    onCheckedChange = onMenuBarIconChanged,
+                )
+                if (supportsHideDockWhenBackgrounded) {
+                    SettingsToggle(
+                        title = "Hide Dock icon when in background",
+                        description = hideDockWhenBackgroundedDescription(),
+                        checked = settings.hideDockWhenBackgrounded,
+                        enabled = settings.menuBarIconEnabled,
+                        onCheckedChange = onHideDockWhenBackgroundedChanged,
+                    )
+                }
+            }
+        }
+
+        if (page == SettingsPage.App && (supportsPhoneViewportSetting || showHostNotificationToggle)) {
+            SettingsSectionCard(
+                title = "App behavior",
+                subtitle = "Choose how LuminaFlex behaves on this device.",
+            ) {
+                if (supportsPhoneViewportSetting) {
+                    SettingsToggle(
+                        title = stringResource(Res.string.settings_phone_viewport),
+                        description = stringResource(Res.string.settings_phone_viewport_desc),
+                        checked = settings.phoneViewportDefault,
+                        onCheckedChange = onPhoneViewportChanged,
+                    )
+                }
+                if (showHostNotificationToggle) {
+                    SettingsToggle(
+                        title = stringResource(Res.string.settings_host_notif),
+                        description = stringResource(Res.string.settings_host_notif_desc),
+                        checked = settings.hostLiveNotification,
+                        onCheckedChange = onHostNotificationChanged,
+                    )
+                }
+            }
+        }
+
+        if (page == SettingsPage.App && supportsHostMode && !showHostProminentOnHome) {
+            SettingsSectionCard(
+                title = homeShareLinkLabel().removeSuffix("…"),
+                subtitle = "Let a trusted person connect to this device.",
+            ) {
+                if (prefersHostInTray) {
+                    Text(
+                        text = desktopHostEntryHint(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
                     )
                 }
+                HostModeButton(modifier = Modifier.padding(bottom = 8.dp))
+            }
+        }
+
+        if (page == SettingsPage.Advanced) {
+            Surface(
+                onClick = { advancedExpanded = !advancedExpanded },
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = if (advancedExpanded) 2.dp else 0.dp,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(Res.string.settings_advanced),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            text = stringResource(Res.string.settings_advanced_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = if (advancedExpanded) Icons.Rounded.ArrowDropUp else Icons.Rounded.ArrowDropDown,
+                        contentDescription = if (advancedExpanded) "Collapse advanced settings" else "Expand advanced settings",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            if (advancedExpanded) {
+                SettingsToggle(
+                    title = stringResource(Res.string.settings_dev_mode),
+                    description = stringResource(Res.string.settings_dev_mode_desc),
+                    checked = settings.developerMode,
+                    onCheckedChange = onDeveloperModeChanged,
+                )
+                if (settings.developerMode) {
+                    SettingsToggle(
+                        title = stringResource(Res.string.settings_save_history),
+                        description = stringResource(Res.string.settings_save_history_desc),
+                        checked = settings.auditLogging,
+                        onCheckedChange = onAuditLoggingChanged,
+                    )
+                    OutlinedButton(
+                        onClick = onExportConfigYaml,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    ) {
+                        Text(stringResource(Res.string.settings_copy_yaml))
+                    }
+                    DeveloperLogPath()
+                    Text(
+                        text = stringResource(Res.string.settings_turn_server),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                    )
+                    SettingsTextField(
+                        value = settings.turnUrl,
+                        label = stringResource(Res.string.settings_turn_url),
+                        placeholder = "turn:turn.example.com:3478",
+                        onValueChange = onTurnUrlChanged,
+                    )
+                    SettingsTextField(
+                        value = settings.turnUsername,
+                        label = stringResource(Res.string.settings_turn_user),
+                        onValueChange = onTurnUsernameChanged,
+                    )
+                    SettingsTextField(
+                        value = settings.turnCredential,
+                        label = stringResource(Res.string.settings_turn_pass),
+                        onValueChange = onTurnCredentialChanged,
+                    )
+                    Text(
+                        text = stringResource(Res.string.settings_experimental),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                    )
+                    SettingsToggle(
+                        title = stringResource(Res.string.settings_collab),
+                        description = stringResource(Res.string.settings_collab_desc),
+                        checked = settings.collaboration,
+                        onCheckedChange = onCollaborationChanged,
+                    )
+                    SettingsToggle(
+                        title = stringResource(Res.string.settings_ai),
+                        description = stringResource(Res.string.settings_ai_desc),
+                        checked = settings.aiAssist,
+                        onCheckedChange = onAiAssistChanged,
+                    )
+                    SettingsToggle(
+                        title = stringResource(Res.string.settings_printing),
+                        description = stringResource(Res.string.settings_printing_desc),
+                        checked = settings.printing,
+                        onCheckedChange = onPrintingChanged,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSubpageHeader(page: SettingsPage, onBack: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Surface(
+            onClick = onBack,
+            modifier = Modifier.size(48.dp),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = if (advancedExpanded) Icons.Rounded.ArrowDropUp else Icons.Rounded.ArrowDropDown,
-                    contentDescription = if (advancedExpanded) "Collapse advanced settings" else "Expand advanced settings",
-                    tint = MaterialTheme.colorScheme.primary,
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back to settings",
                 )
             }
         }
-        if (advancedExpanded) {
-            SettingsToggle(
-                title = stringResource(Res.string.settings_dev_mode),
-                description = stringResource(Res.string.settings_dev_mode_desc),
-                checked = settings.developerMode,
-                onCheckedChange = onDeveloperModeChanged,
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = page.title,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
             )
-            if (settings.developerMode) {
-                SettingsToggle(
-                    title = stringResource(Res.string.settings_save_history),
-                    description = stringResource(Res.string.settings_save_history_desc),
-                    checked = settings.auditLogging,
-                    onCheckedChange = onAuditLoggingChanged,
-                )
-                OutlinedButton(
-                    onClick = onExportConfigYaml,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                ) {
-                    Text(stringResource(Res.string.settings_copy_yaml))
-                }
-                DeveloperLogPath()
-                Text(
-                    text = stringResource(Res.string.settings_turn_server),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-                )
-                SettingsTextField(
-                    value = settings.turnUrl,
-                    label = stringResource(Res.string.settings_turn_url),
-                    placeholder = "turn:turn.example.com:3478",
-                    onValueChange = onTurnUrlChanged,
-                )
-                SettingsTextField(
-                    value = settings.turnUsername,
-                    label = stringResource(Res.string.settings_turn_user),
-                    onValueChange = onTurnUsernameChanged,
-                )
-                SettingsTextField(
-                    value = settings.turnCredential,
-                    label = stringResource(Res.string.settings_turn_pass),
-                    onValueChange = onTurnCredentialChanged,
-                )
-                Text(
-                    text = stringResource(Res.string.settings_experimental),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-                )
-                SettingsToggle(
-                    title = stringResource(Res.string.settings_collab),
-                    description = stringResource(Res.string.settings_collab_desc),
-                    checked = settings.collaboration,
-                    onCheckedChange = onCollaborationChanged,
-                )
-                SettingsToggle(
-                    title = stringResource(Res.string.settings_ai),
-                    description = stringResource(Res.string.settings_ai_desc),
-                    checked = settings.aiAssist,
-                    onCheckedChange = onAiAssistChanged,
-                )
-                SettingsToggle(
-                    title = stringResource(Res.string.settings_printing),
-                    description = stringResource(Res.string.settings_printing_desc),
-                    checked = settings.printing,
-                    onCheckedChange = onPrintingChanged,
+            Text(
+                text = page.summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "More settings",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "Open a focused section when you need more control.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val destinations = SettingsPage.entries.filter { it != SettingsPage.Overview }
+            destinations.forEachIndexed { index, destination ->
+                SettingsDestinationRow(
+                    page = destination,
+                    isFirst = index == 0,
+                    isLast = index == destinations.lastIndex,
+                    onClick = { onOpenPage(destination) },
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsDestinationRow(page: SettingsPage, isFirst: Boolean, isLast: Boolean, onClick: () -> Unit) {
+    val outerCorner = 24.dp
+    val innerCorner = 6.dp
+    val topCorner = if (isFirst) outerCorner else innerCorner
+    val bottomCorner = if (isLast) outerCorner else innerCorner
+
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp),
+        shape = RoundedCornerShape(topCorner, topCorner, bottomCorner, bottomCorner),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, top = 14.dp, end = 12.dp, bottom = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Surface(
+                modifier = Modifier.size(48.dp),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(page.icon, contentDescription = null)
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = page.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = page.summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -850,7 +1068,7 @@ private fun autoConnectDescription(settings: HomeSettingsState): String {
 }
 
 @Composable
-private fun SettingsSectionCard(title: String, subtitle: String, emphasized: Boolean = false, content: @Composable () -> Unit) {
+private fun SettingsSectionCard(title: String, subtitle: String?, emphasized: Boolean = false, content: @Composable () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -871,17 +1089,19 @@ private fun SettingsSectionCard(title: String, subtitle: String, emphasized: Boo
                 style = MaterialTheme.typography.titleMedium,
                 color = if (emphasized) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color =
-                if (emphasized) {
-                    MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.76f)
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.padding(bottom = 6.dp),
-            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color =
+                    if (emphasized) {
+                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.76f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.padding(bottom = 6.dp),
+                )
+            }
             content()
         }
     }
@@ -895,10 +1115,11 @@ private fun SettingsToggle(
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    Row(
+    Surface(
         modifier =
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 64.dp)
             .toggleable(
                 value = checked,
                 enabled = enabled,
@@ -907,32 +1128,43 @@ private fun SettingsToggle(
             ).semantics(mergeDescendants = true) {
                 contentDescription = title
                 stateDescription = if (checked) "On" else "Off"
-            }.padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            },
+        shape = RoundedCornerShape(18.dp),
+        color =
+        if (checked && enabled) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+        } else {
+            Color.Transparent
+        },
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                enabled = enabled,
+                modifier = Modifier.clearAndSetSemantics {},
             )
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
-            enabled = enabled,
-            modifier = Modifier.clearAndSetSemantics {},
-        )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun StreamQualityPicker(selected: StreamQualityPreset, onSelected: (StreamQualityPreset) -> Unit) {
     val options =
@@ -1065,16 +1297,191 @@ private fun <T> SettingsDropdown(label: String, selected: T, options: List<Pair<
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ThemePicker(selected: String, onSelected: (String) -> Unit) {
-    val options = listOf("system" to "Auto", "light" to "Light", "dark" to "Dark")
-    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-        options.forEachIndexed { index, (value, label) ->
-            SegmentedButton(
-                selected = selected == value,
-                onClick = { onSelected(value) },
-                shape = SegmentedButtonDefaults.itemShape(index, options.size),
+private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (String) -> Unit, onAccentSelected: (String) -> Unit) {
+    val modes =
+        listOf(
+            Triple("light", "Light", Icons.Rounded.LightMode),
+            Triple("dark", "Dark", Icons.Rounded.DarkMode),
+            Triple("system", "Auto", Icons.Rounded.AutoMode),
+        )
+    val accents =
+        listOf(
+            "dynamic",
+            "cobalt",
+            "cyan",
+            "teal",
+            "green",
+            "amber",
+            "orange",
+            "rose",
+            "violet",
+        )
+
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(label)
+                modes.forEachIndexed { index, (value, label, icon) ->
+                    val isSelected = selected == value
+                    ToggleButton(
+                        checked = isSelected,
+                        onCheckedChange = { checked -> if (checked) onSelected(value) },
+                        shapes =
+                        when (index) {
+                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                            modes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                        },
+                        colors =
+                        ToggleButtonDefaults.toggleButtonColors(
+                            checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                        modifier = Modifier.semantics { role = Role.RadioButton },
+                    ) {
+                        Icon(
+                            imageVector = if (isSelected) Icons.Rounded.Check else icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(ToggleButtonDefaults.IconSize),
+                        )
+                        Spacer(modifier = Modifier.size(ToggleButtonDefaults.IconSpacing))
+                        Text(label, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                accents.forEach { accent ->
+                    ThemeSwatch(
+                        theme = accent,
+                        seedColor = if (accent == "dynamic") null else luminaAccentSeed(accent),
+                        isSelected = selectedAccent == accent,
+                        dynamicColor = MaterialTheme.colorScheme.primary,
+                        onClick = { onAccentSelected(accent) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeSwatch(theme: String, seedColor: Color?, isSelected: Boolean, dynamicColor: Color, onClick: () -> Unit) {
+    val isDynamic = theme == "dynamic"
+    val displayColor = seedColor ?: dynamicColor
+    val orbCornerFraction by animateFloatAsState(
+        targetValue = if (isSelected) 0.5f else 0.26f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 520f),
+        label = "accentCorner_$theme",
+    )
+    val orbScale by animateFloatAsState(
+        targetValue = if (isSelected) 1.02f else 0.86f,
+        animationSpec = spring(dampingRatio = 0.56f, stiffness = 600f),
+        label = "accentScale_$theme",
+    )
+    val orbRotation by animateFloatAsState(
+        targetValue = if (isSelected) 8f else 0f,
+        animationSpec = spring(dampingRatio = 0.66f, stiffness = 420f),
+        label = "accentRotation_$theme",
+    )
+    val glowAlpha by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0f,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "accentGlow_$theme",
+    )
+    val iconAlpha by animateFloatAsState(
+        targetValue = if (isSelected || isDynamic) 1f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "accentIcon_$theme",
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Box(
+        modifier =
+        Modifier
+            .size(50.dp)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ).semantics {
+                role = Role.RadioButton
+                contentDescription = "$theme accent: ${if (isSelected) "selected" else "not selected"}"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier =
+            Modifier
+                .size(56.dp)
+                .graphicsLayer { alpha = glowAlpha }
+                .drawBehind {
+                    drawCircle(
+                        color = displayColor.copy(alpha = 0.44f),
+                        radius = size.minDimension * 0.5f,
+                    )
+                },
+        )
+        Box(
+            modifier =
+            Modifier
+                .size(40.dp)
+                .graphicsLayer {
+                    scaleX = orbScale
+                    scaleY = orbScale
+                    rotationZ = orbRotation
+                }.clip(RoundedCornerShape(percent = (orbCornerFraction * 100).toInt()))
+                .indication(
+                    interactionSource = interactionSource,
+                    indication = ripple(bounded = true, radius = 18.dp, color = Color.White.copy(alpha = 0.32f)),
+                ).background(displayColor),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier =
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        brush =
+                        Brush.linearGradient(
+                            colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
+                            start = Offset.Zero,
+                            end = Offset(60f, 60f),
+                        ),
+                    ),
+            )
+            if (isSelected || isDynamic) {
+                Icon(
+                    imageVector = if (isSelected) Icons.Rounded.Check else Icons.Rounded.Palette,
+                    contentDescription = null,
+                    modifier =
+                    Modifier
+                        .size(if (isSelected) 18.dp else 16.dp)
+                        .graphicsLayer {
+                            alpha = iconAlpha
+                            rotationZ = -orbRotation
+                        },
+                    tint = Color.White.copy(alpha = if (isSelected) 1f else 0.9f),
+                )
             }
         }
     }

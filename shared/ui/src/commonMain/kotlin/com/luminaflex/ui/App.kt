@@ -56,7 +56,7 @@ fun LuminaApp(sessionWindowHost: SessionWindowHost = NoOpSessionWindowHost, logA
             "light" -> false
             else -> isSystemInDarkTheme()
         }
-    val dynamicScheme = rememberLuminaDynamicColorScheme(darkTheme)
+    val dynamicScheme = rememberLuminaDynamicColorScheme(darkTheme, config.app.accent)
 
     CompositionLocalProvider(LocalSessionWindowHost provides sessionWindowHost) {
         LuminaTheme(darkTheme = darkTheme, colorSchemeOverride = dynamicScheme) {
