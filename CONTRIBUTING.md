@@ -60,6 +60,8 @@ cd rust && cargo test --workspace
 for f in app/web/test/*.test.mjs; do node "$f"; done
 
 make test     # full local gate (Rust workspace + Kotlin desktopTest modules above)
+make rust-prune       # reclaim Rust debug/mobile build artifacts; keeps release output
+make rust-prune-light # remove only incremental and dSYM caches
 
 # Validate the committed Android JNI artifacts before packaging
 ./scripts/check-android-jni.sh
