@@ -88,8 +88,11 @@ jobs:
           distribution: temurin
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-      - name: Compile iOS simulator source sets
-        run: ./gradlew :shared:engine:compileKotlinIosSimulatorArm64 :shared:ui:compileKotlinIosSimulatorArm64 --no-daemon
+      - name: Link iOS engine tests and app framework
+        run: |
+          ./gradlew :shared:engine:linkDebugTestIosSimulatorArm64 \
+            :app:ios:linkDebugFrameworkIosSimulatorArm64 \
+            --no-daemon
 
   macos-rust:
     name: Rust Build & Test (macOS)

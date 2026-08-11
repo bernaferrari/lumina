@@ -13,22 +13,22 @@ kotlin {
     jvm("desktop")
 
     sourceSets {
-        val desktopMain by getting {
+        getByName("desktopMain") {
             dependencies {
                 // Full module graph — required so Koin compiler can resolve cross-module DSL hints.
-                implementation(project(":shared:eventlog"))
-                implementation(project(":shared:ui"))
-                implementation(project(":shared:engine"))
-                implementation(project(":shared:domain"))
-                implementation(project(":shared:connectivity"))
-                implementation(project(":shared:plugins"))
+                implementation(project.dependencies.project(":shared:eventlog"))
+                implementation(project.dependencies.project(":shared:ui"))
+                implementation(project.dependencies.project(":shared:engine"))
+                implementation(project.dependencies.project(":shared:domain"))
+                implementation(project.dependencies.project(":shared:connectivity"))
+                implementation(project.dependencies.project(":shared:plugins"))
                 implementation(compose.desktop.currentOs)
                 implementation(libs.koin.core)
                 implementation(libs.koin.annotations)
                 implementation(libs.kotlinx.coroutines.swing)
             }
         }
-        val desktopTest by getting {
+        getByName("desktopTest") {
             dependencies {
                 implementation(kotlin("test"))
             }
@@ -43,7 +43,7 @@ koinCompiler {
 
 val luminaResourcesRoot = layout.buildDirectory.dir("compose/resources")
 
-val stageLuminaBinaries by tasks.registering {
+val stageLuminaBinaries = tasks.register("stageLuminaBinaries") {
     group = "distribution"
     description = "Stage lumina-host-agent + liblumina_ffi into Compose app resources"
     val outDir = luminaResourcesRoot.map { it.dir("common") }

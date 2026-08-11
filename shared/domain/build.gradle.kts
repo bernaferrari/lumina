@@ -32,10 +32,10 @@ kotlin {
     iosSimulatorArm64()
 
     sourceSets {
-        val jvmShared by creating {
+        val jvmShared = create("jvmShared") {
             dependsOn(commonMain.get())
         }
-        val androidMain by getting {
+        val androidMain = getByName("androidMain") {
             dependsOn(jvmShared)
         }
         commonMain.dependencies {
@@ -55,7 +55,7 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.sqldelight.android)
         }
-        val desktopMain by getting {
+        getByName("desktopMain") {
             dependsOn(jvmShared)
             dependencies {
                 implementation(libs.sqldelight.jvm)

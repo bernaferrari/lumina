@@ -28,19 +28,19 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            implementation(project(":shared:domain"))
+            implementation(project.dependencies.project(":shared:domain"))
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.koin.core)
             implementation(libs.koin.annotations)
         }
-        val jvmShared by creating {
+        val jvmShared = create("jvmShared") {
             dependsOn(commonMain.get())
         }
         androidMain {
             dependsOn(jvmShared)
         }
-        val desktopMain by getting {
+        getByName("desktopMain") {
             dependsOn(jvmShared)
         }
         commonTest.dependencies {

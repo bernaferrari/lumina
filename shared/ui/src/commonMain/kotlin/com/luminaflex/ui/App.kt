@@ -11,7 +11,6 @@ import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.ui.bootstrap.RelayBootstrapOnLaunch
-import com.luminaflex.ui.image.ConfigureLuminaImageLoading
 import com.luminaflex.ui.navigation.LuminaNavHost
 import com.luminaflex.ui.platform.LocalSessionWindowHost
 import com.luminaflex.ui.platform.NoOpSessionWindowHost
@@ -25,8 +24,6 @@ import org.koin.compose.koinInject
 
 @Composable
 fun LuminaApp(sessionWindowHost: SessionWindowHost = NoOpSessionWindowHost, logAppClose: Boolean = false) {
-    ConfigureLuminaImageLoading()
-
     val configRepository: ConfigRepository = koinInject()
     val interactionLogger: InteractionLogger = koinInject()
     val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())

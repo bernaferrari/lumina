@@ -14,7 +14,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,7 +57,6 @@ fun HostOnboardingSheet(
     onRotatePassword: (suspend () -> String?)? = null,
 ) {
     if (!visible) return
-    val sheetState = rememberModalBottomSheetState()
     var fingerprint by remember { mutableStateOf<String?>(null) }
     var stepIndex by remember { mutableIntStateOf(0) }
 
@@ -94,7 +92,6 @@ fun HostOnboardingSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
     ) {
         Column(
             modifier =

@@ -57,7 +57,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -308,11 +307,8 @@ fun SettingsSheet(
             }
         }
     } else {
-        val sheetState = rememberModalBottomSheetState()
-
         ModalBottomSheet(
             onDismissRequest = onDismiss,
-            sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             SettingsBody(
