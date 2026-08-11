@@ -22,6 +22,7 @@ DOMAIN="${DOMAIN:-relay.example.com}"
 RELAY_PUBLIC_SCHEME="${RELAY_PUBLIC_SCHEME:-https}"
 RELAY_PUBLIC_PORT="${RELAY_PUBLIC_PORT:-443}"
 TURN_SECRET="${TURN_SECRET:-}"
+RELAY_STATE_KEY="${RELAY_STATE_KEY:-}"
 EXTERNAL_IP="${EXTERNAL_IP:-}"
 TURN_USERNAME="${TURN_USERNAME:-lumina}"
 RELAY_TLS_CERT="${RELAY_TLS_CERT:-/certs/relay.crt}"
@@ -29,6 +30,12 @@ RELAY_TLS_KEY="${RELAY_TLS_KEY:-/certs/relay.key}"
 
 if [[ -z "$TURN_SECRET" || "$TURN_SECRET" == REPLACE_WITH_STRONG_SECRET ]]; then
   echo "Set TURN_SECRET in ${ENV_FILE} before deploying."
+  exit 1
+fi
+
+if [[ -z "$RELAY_STATE_KEY" || "$RELAY_STATE_KEY" == REPLACE_WITH_BASE64_32_BYTE_KEY ]]; then
+  echo "Set RELAY_STATE_KEY to a base64-encoded 32-byte key in ${ENV_FILE}."
+  echo "Generate one with: openssl rand -base64 32"
   exit 1
 fi
 

@@ -92,6 +92,6 @@ when ECDHE is unavailable.
 
 ## Responsible disclosure
 
-Found a vulnerability? **Do not open a public issue.** Use GitHub's **Report a vulnerability** (Security → Advisories) on [luminaflex/lumina-flex](https://github.com/luminaflex/lumina-flex/security/advisories/new) with a description and repro. We acknowledge within 72 hours and target a fix + advisory within 90 days, crediting reporters in the advisory.
+Found a vulnerability? **Do not open a public issue.** Use GitHub's **Report a vulnerability** (Security → Advisories) on [bernaferrari/luminaflex](https://github.com/bernaferrari/luminaflex/security/advisories/new) with a description and repro. We acknowledge within 72 hours and target a fix + advisory within 90 days, crediting reporters in the advisory.
 
 Security-relevant code: `rust/lumina-crypto`, `rust/lumina-relay`, `:shared:domain` (`CredentialVault`, `SecretCipher`).

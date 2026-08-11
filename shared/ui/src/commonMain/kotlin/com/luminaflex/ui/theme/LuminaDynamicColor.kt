@@ -8,11 +8,12 @@ import com.materialkolor.rememberDynamicColorScheme
 
 /**
  * Brand seed used for wallpaper-independent Material You generation.
- * Derived from the Lumina "Aurora" cyan so the generated tonal palettes
- * stay on-brand regardless of the host platform.
+ * Derived from Lumina's cobalt-blue anchor. A vibrant tonal palette keeps that
+ * anchor in the primary role while Material Expressive supplies the shape,
+ * typography, motion, and component treatment.
  */
 internal val LuminaBrandSeed: Color
-    get() = LuminaPalette.AuroraCyan
+    get() = LuminaPalette.AuroraBlue
 
 /**
  * A Material 3 [ColorScheme] generated from [LuminaBrandSeed] via material-kolor.
@@ -26,7 +27,7 @@ internal val LuminaBrandSeed: Color
 fun luminaSeedColorScheme(darkTheme: Boolean): ColorScheme = rememberDynamicColorScheme(
     seedColor = LuminaBrandSeed,
     isDark = darkTheme,
-    style = PaletteStyle.TonalSpot,
+    style = PaletteStyle.Vibrant,
 )
 
 /**

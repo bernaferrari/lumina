@@ -2,10 +2,11 @@ package com.luminaflex.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,10 +17,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lan
@@ -40,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -51,6 +56,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.Platform
@@ -63,15 +71,17 @@ import com.luminaflex.ui.viewmodel.friendlyPlatformLabel
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
-/** Accent colors offered when creating/editing an address-book entry. */
+private data class AddressBookColor(val name: String, val hex: String)
+
+/** Balanced tonal accents: distinctive without reading as status or error colors. */
 private val ADDRESS_BOOK_COLORS =
     listOf(
-        "#3B82F6", // blue
-        "#10B981", // green
-        "#F59E0B", // amber
-        "#EF4444", // red
-        "#8B5CF6", // violet
-        "#06B6D4", // cyan
+        AddressBookColor("Cobalt", "#5277E8"),
+        AddressBookColor("Jade", "#2A9D78"),
+        AddressBookColor("Saffron", "#C98820"),
+        AddressBookColor("Coral", "#D8616B"),
+        AddressBookColor("Iris", "#846DD6"),
+        AddressBookColor("Lagoon", "#2796A6"),
     )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -80,6 +90,10 @@ fun AddressBookScreen(onBack: () -> Unit, onHostSelected: (String) -> Unit, view
     val state by viewModel.container.stateFlow.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
+    DisposableEffect(viewModel) {
+        onDispose(viewModel::close)
+    }
 
     var showAddDialog by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<SavedHost?>(null) }
@@ -290,7 +304,7 @@ private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> U
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AddressBookEntryDialog(
     title: String,
@@ -308,7 +322,7 @@ private fun AddressBookEntryDialog(
     var notes by remember(title) { mutableStateOf(initialNotes) }
     var platform by remember(title) { mutableStateOf(initialPlatform) }
     var selectedColor by remember(title) {
-        mutableStateOf(if (initialColorHex != null && initialColorHex in ADDRESS_BOOK_COLORS) initialColorHex else null)
+        mutableStateOf(if (ADDRESS_BOOK_COLORS.any { it.hex == initialColorHex }) initialColorHex else null)
     }
 
     LuminaExpressiveDialog(
@@ -321,7 +335,7 @@ private fun AddressBookEntryDialog(
             onConfirm(hostId.trim(), name.trim(), platform, notes.trim(), selectedColor)
         },
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
             OutlinedTextField(
                 value = hostId,
                 onValueChange = { if (hostIdEditable) hostId = it },
@@ -341,47 +355,76 @@ private fun AddressBookEntryDialog(
                 value = notes,
                 onValueChange = { notes = it },
                 label = { Text(stringResource(Res.string.ab_notes_optional)) },
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Text(stringResource(Res.string.ab_platform), style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Platform.entries.forEach { p ->
-                    FilterChip(
-                        selected = p == platform,
-                        onClick = { platform = p },
-                        label = { Text(friendlyPlatformLabel(p)) },
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(Res.string.ab_platform), style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Platform.entries.forEach { p ->
+                        FilterChip(
+                            selected = p == platform,
+                            onClick = { platform = p },
+                            label = { Text(friendlyPlatformLabel(p)) },
+                        )
+                    }
                 }
             }
-            Text(stringResource(Res.string.ab_accent_color), style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                ADDRESS_BOOK_COLORS.forEach { hex ->
-                    val color = parseHexColor(hex) ?: MaterialTheme.colorScheme.primary
-                    val selected = selectedColor == hex
-                    Box(
-                        modifier =
-                        Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(color)
-                            .then(
-                                if (selected) {
-                                    Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                } else {
-                                    Modifier.clickable { selectedColor = hex }
-                                },
-                            ),
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(Res.string.ab_accent_color), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Used on the saved-computer avatar.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AddressBookColorSwatch(
+                        label = "Automatic",
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        selected = selectedColor == null,
+                        onClick = { selectedColor = null },
                     )
+                    ADDRESS_BOOK_COLORS.forEach { choice ->
+                        AddressBookColorSwatch(
+                            label = choice.name,
+                            color = parseHexColor(choice.hex) ?: MaterialTheme.colorScheme.primary,
+                            contentColor = Color.White,
+                            selected = selectedColor == choice.hex,
+                            onClick = { selectedColor = choice.hex },
+                        )
+                    }
                 }
-                if (selectedColor != null) {
+                if (selectedColor == null) {
                     Text(
-                        "clear",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable { selectedColor = null }.padding(start = 4.dp),
+                        "Automatic follows the LuminaFlex theme.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AddressBookColorSwatch(label: String, color: Color, contentColor: Color, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier =
+        Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(color)
+            .border(
+                width = if (selected) 3.dp else 1.dp,
+                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
+                shape = RoundedCornerShape(14.dp),
+            ).semantics { contentDescription = label }
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Icon(Icons.Rounded.Check, contentDescription = null, tint = contentColor, modifier = Modifier.size(20.dp))
         }
     }
 }

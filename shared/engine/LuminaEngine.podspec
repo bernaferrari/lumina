@@ -1,7 +1,7 @@
 Pod::Spec.new do |spec|
     spec.name                     = 'LuminaEngine'
     spec.version                  = '0.1.0'
-    spec.homepage                 = 'https://github.com/luminaflex/lumina-flex'
+    spec.homepage                 = 'https://github.com/bernaferrari/luminaflex'
     spec.source                   = { :http=> ''}
     spec.authors                  = ''
     spec.license                  = ''

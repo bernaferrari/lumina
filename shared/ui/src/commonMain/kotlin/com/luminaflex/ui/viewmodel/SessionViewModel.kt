@@ -51,6 +51,7 @@ import com.luminaflex.ui.viewmodel.session.SessionTunnelController
 import com.luminaflex.ui.viewmodel.session.SessionViewportController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -76,8 +77,10 @@ class SessionViewModel(
     private val interactionLogger: InteractionLogger,
     private val rustBridge: RustEngineBridge,
     private val credentialVault: CredentialVault,
-    @Named("main") private val scope: CoroutineScope,
+    @Named("main") parentScope: CoroutineScope,
 ) : ContainerHost<SessionUiState, SessionSideEffect> {
+    private val lifecycleJob = SupervisorJob(parentScope.coroutineContext[Job])
+    private val scope = CoroutineScope(parentScope.coroutineContext + lifecycleJob)
     override val container: Container<SessionUiState, SessionSideEffect> =
         scope.container(SessionUiState())
 
@@ -107,6 +110,7 @@ class SessionViewModel(
     }
 
     private var engine: ProtocolEngine? = null
+    private var closed = false
     private var lastProfile: ConnectionProfile? = null
 
     /** 0-based count of auto-reconnect attempts used this session. */
@@ -986,6 +990,27 @@ class SessionViewModel(
         }
         interactionLogger.clearSessionContext()
         postSideEffect(SessionSideEffect.Disconnected)
+    }
+
+    /**
+     * Composition lifecycle cleanup. Unlike [disconnect], this does not emit a
+     * navigation side effect; it closes native/session resources and then
+     * cancels every collector owned by this factory-scoped model.
+     */
+    fun close() {
+        if (closed) return
+        closed = true
+        engineObserver.stopObserving()
+        adaptiveQualityLevelJob?.cancel()
+        adaptiveQualityLevelJob = null
+        val activeEngine = engine
+        engine = null
+        scope.launch {
+            runCatching { sessionMedia.stopAll(activeEngine) }
+            runCatching { activeEngine?.disconnect() }
+            sessionMedia.close()
+            lifecycleJob.cancel()
+        }
     }
 
     fun toggleViewportPresetBar() = viewportController.toggleViewportPresetBar()

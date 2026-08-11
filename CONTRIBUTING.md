@@ -7,7 +7,7 @@ LuminaFlex is Kotlin Multiplatform + Compose over a Rust core. This gets you fro
 | Tool | Version | Notes |
 |------|---------|-------|
 | **JDK** | 17 | Temurin recommended |
-| **Gradle** | 9.5.1 (wrapper) + AGP 9.2.1 | always use `./gradlew`, never a system Gradle |
+| **Gradle** | 9.6.1 (wrapper) + AGP 9.2.1 | always use `./gradlew`, never a system Gradle |
 | **Rust** | 1.96 (pinned) | Installed automatically from `rust-toolchain.toml`; install `cargo-deny` for the full gate |
 | **Android SDK + NDK** | minSdk 26 | set `ANDROID_HOME`; `cargo install cargo-ndk` for mobile |
 | **Xcode** | current | iOS + macOS hardware paths (macOS only) |
@@ -21,7 +21,7 @@ sudo apt-get install -y libpipewire-0.3-dev libvpx-dev libopus-dev libdav1d-dev 
 ## Get the code
 
 ```bash
-git clone https://github.com/luminaflex/lumina-flex && cd lumina-flex
+git clone https://github.com/bernaferrari/luminaflex && cd luminaflex
 ./scripts/build-rust.sh     # Rust core + UniFFI Kotlin bindings
 ./gradlew :app:desktop:run  # launch the desktop viewer
 ```

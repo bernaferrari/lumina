@@ -32,10 +32,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Cast
+import androidx.compose.material.icons.automirrored.rounded.ScreenShare
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.DevicesOther
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.luminaflex.ui.components.LuminaAmbientBackground
+import com.luminaflex.ui.components.LuminaBrandMark
 import com.luminaflex.ui.platform.rememberLuminaSafePadding
 import com.luminaflex.ui.theme.LocalLuminaExpressiveTokens
 
@@ -377,10 +379,8 @@ private fun DesktopOnboardingHero(step: Int, modifier: Modifier = Modifier) {
                     color = Color.White.copy(alpha = 0.2f),
                     modifier = Modifier.size(72.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Cast,
-                        contentDescription = null,
-                        tint = Color.White,
+                    LuminaBrandMark(
+                        color = Color.White,
                         modifier = Modifier.padding(17.dp),
                     )
                 }
@@ -453,7 +453,7 @@ private fun DesktopWelcomeStep() {
             body = "Low-latency streaming, responsive input, and hardware codecs when available.",
         )
         DesktopBenefit(
-            icon = Icons.Rounded.Cast,
+            icon = Icons.Rounded.DevicesOther,
             title = "Connect your way",
             body = "Use a nearby device, a private network, or a secure 9-digit code.",
         )
@@ -694,10 +694,8 @@ private fun GradientHero() {
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Cast,
-                contentDescription = null,
-                tint = Color.White,
+            LuminaBrandMark(
+                color = Color.White,
                 modifier = Modifier.size(48.dp),
             )
         }
@@ -886,7 +884,7 @@ private fun ReadyStep(choice: OnboardingChoice?, compact: Boolean) {
                         modifier = Modifier.weight(1f),
                     )
                     NextStepRow(
-                        icon = Icons.Rounded.Cast,
+                        icon = Icons.AutoMirrored.Rounded.ScreenShare,
                         title = "Or share this computer",
                         description = "Start hosting so someone else gets a 9-digit ID.",
                         modifier = Modifier.weight(1f),
@@ -914,7 +912,7 @@ private fun ReadyStep(choice: OnboardingChoice?, compact: Boolean) {
             )
             Spacer(modifier = Modifier.height(12.dp))
             NextStepRow(
-                icon = Icons.Rounded.Cast,
+                icon = Icons.AutoMirrored.Rounded.ScreenShare,
                 title = "Or share this computer",
                 description = "Start hosting so someone else gets a 9-digit ID — no terminal required.",
             )

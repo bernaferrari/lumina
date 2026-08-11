@@ -121,15 +121,58 @@ fn cors_layer() -> CorsLayer {
         .filter(|s| !s.is_empty())
         .filter_map(|s| s.parse::<HeaderValue>().ok())
         .collect();
+    cors_layer_for_origins(origins)
+}
+
+fn cors_layer_for_origins(origins: Vec<HeaderValue>) -> CorsLayer {
     if origins.is_empty() {
         return CorsLayer::new();
     }
     CorsLayer::new()
         .allow_origin(AllowOrigin::list(origins))
-        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::OPTIONS])
         .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
         .allow_credentials(true)
         .max_age(std::time::Duration::from_secs(600))
+}
+
+#[cfg(test)]
+mod cors_tests {
+    use axum::body::Body;
+    use axum::http::{header, Request, StatusCode};
+    use axum::routing::put;
+    use axum::Router;
+    use tower::ServiceExt;
+
+    use super::cors_layer_for_origins;
+
+    #[tokio::test]
+    async fn preflight_allows_session_notes_put() {
+        let app = Router::new()
+            .route(
+                "/v1/sessions/example/notes",
+                put(|| async { StatusCode::OK }),
+            )
+            .layer(cors_layer_for_origins(vec!["https://viewer.example"
+                .parse()
+                .unwrap()]));
+        let request = Request::builder()
+            .method("OPTIONS")
+            .uri("/v1/sessions/example/notes")
+            .header(header::ORIGIN, "https://viewer.example")
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "PUT")
+            .body(Body::empty())
+            .unwrap();
+
+        let response = app.oneshot(request).await.unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(response
+            .headers()
+            .get(header::ACCESS_CONTROL_ALLOW_METHODS)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|methods| methods.split(',').any(|method| method.trim() == "PUT")));
+    }
 }
 
 /// Append a session-history row. Bounded to `MAX_SESSION_HISTORY` (newest kept)

@@ -43,6 +43,7 @@ import com.luminaflex.ui.viewmodel.home.HomeConnectCoordinator
 import com.luminaflex.ui.viewmodel.home.HomeSettingsCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -75,8 +76,10 @@ class HomeViewModel(
     private val vncMachineStore: VncMachineStore,
     private val rdpMachineStore: RdpMachineStore,
     private val credentialVault: CredentialVault,
-    @Named("main") private val scope: CoroutineScope,
+    @Named("main") parentScope: CoroutineScope,
 ) : ContainerHost<HomeState, HomeSideEffect> {
+    private val lifecycleJob = SupervisorJob(parentScope.coroutineContext[Job])
+    private val scope = CoroutineScope(parentScope.coroutineContext + lifecycleJob)
     override val container: Container<HomeState, HomeSideEffect> =
         scope.container(HomeState())
 
@@ -84,11 +87,21 @@ class HomeViewModel(
     private var relayHeartbeatJob: Job? = null
     private var hostStatusJob: Job? = null
     private var hostStatusCreds: RelayStatusCreds? = null
+    private var closed = false
 
     private val _hostStatuses = MutableStateFlow<Map<String, Boolean>>(emptyMap())
 
     /** Relay-derived online state keyed by host id (only relay device ids are polled). */
     val hostStatuses: StateFlow<Map<String, Boolean>> = _hostStatuses.asStateFlow()
+
+    /** Release every collector and poller owned by this factory-scoped model. */
+    fun close() {
+        if (closed) return
+        closed = true
+        relayHeartbeatJob?.cancel()
+        hostStatusJob?.cancel()
+        lifecycleJob.cancel()
+    }
 
     init {
         scope.launch {

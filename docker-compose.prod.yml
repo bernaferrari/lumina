@@ -8,6 +8,7 @@
 # ── Required environment (set in infra/relay/prod.env) ──────────────────────
 #   DOMAIN        Public hostname clients connect to, e.g. relay.example.com
 #   TURN_SECRET   Shared secret for TURN credential derivation
+#   RELAY_STATE_KEY  Base64-encoded 32-byte key for durable relay credentials
 # ── Optional (with defaults) ────────────────────────────────────────────────
 #   RELAY_PUBLIC_PORT        Public HTTPS port           (default 443)
 #   RELAY_TLS_CERT_HOST      Host path to TLS cert       (default ./infra/certs/relay.crt)
@@ -49,6 +50,7 @@ services:
       TURN_USERNAME: ${TURN_USERNAME:-lumina}
       TURN_SECRET: ${TURN_SECRET}
       TURN_CREDENTIAL: ${TURN_SECRET}
+      RELAY_STATE_KEY: ${RELAY_STATE_KEY}
     # Relay serves HTTPS internally once RELAY_TLS_* is set, so the liveness
     # probe uses https (-k ignores the cert being issued for ${DOMAIN}).
     healthcheck:

@@ -180,4 +180,5 @@ code.
 
 ## License
 
-Rust workspace crates declare `MIT OR Apache-2.0` in their package metadata.
+Licensed, at your option, under the [Apache License 2.0](LICENSE-APACHE) or the
+[MIT License](LICENSE-MIT). Contributions are accepted under the same terms.
