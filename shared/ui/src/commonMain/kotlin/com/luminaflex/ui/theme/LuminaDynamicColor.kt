@@ -15,6 +15,18 @@ import com.materialkolor.rememberDynamicColorScheme
 internal val LuminaBrandSeed: Color
     get() = LuminaPalette.AuroraBlue
 
+internal fun luminaAccentSeed(accent: String): Color = when (accent) {
+    "cobalt" -> Color(0xFF5277E8)
+    "cyan" -> Color(0xFF008FAD)
+    "violet" -> Color(0xFF7259E8)
+    "teal" -> Color(0xFF008A83)
+    "green" -> Color(0xFF3D8B5C)
+    "amber" -> Color(0xFFB67800)
+    "orange" -> Color(0xFFC45B28)
+    "rose" -> Color(0xFFB64A6A)
+    else -> LuminaBrandSeed
+}
+
 /**
  * A Material 3 [ColorScheme] generated from [LuminaBrandSeed] via material-kolor.
  *
@@ -24,8 +36,8 @@ internal val LuminaBrandSeed: Color
  * Android < 12, desktop and iOS.
  */
 @Composable
-fun luminaSeedColorScheme(darkTheme: Boolean): ColorScheme = rememberDynamicColorScheme(
-    seedColor = LuminaBrandSeed,
+fun luminaSeedColorScheme(darkTheme: Boolean, accent: String = "dynamic"): ColorScheme = rememberDynamicColorScheme(
+    seedColor = luminaAccentSeed(accent),
     isDark = darkTheme,
     style = PaletteStyle.Vibrant,
 )
@@ -40,4 +52,4 @@ fun luminaSeedColorScheme(darkTheme: Boolean): ColorScheme = rememberDynamicColo
  * so the app gets consistent dynamic color on every target.
  */
 @Composable
-expect fun rememberLuminaDynamicColorScheme(darkTheme: Boolean): ColorScheme
+expect fun rememberLuminaDynamicColorScheme(darkTheme: Boolean, accent: String = "dynamic"): ColorScheme

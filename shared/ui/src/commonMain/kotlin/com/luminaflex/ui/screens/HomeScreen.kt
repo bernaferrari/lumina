@@ -168,6 +168,7 @@ fun HomeScreen(
         onPhoneViewportChanged = viewModel::setPhoneViewportDefault,
         onHostNotificationChanged = viewModel::setHostLiveNotification,
         onThemeChanged = viewModel::setTheme,
+        onAccentChanged = viewModel::setAccent,
         onStreamQualityChanged = viewModel::setStreamQualityPreset,
         onHighQualityColorChanged = viewModel::setHighQualityColor,
         onSmoothScalingChanged = viewModel::setSmoothScaling,

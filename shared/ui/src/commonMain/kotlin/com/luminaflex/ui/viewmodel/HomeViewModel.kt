@@ -710,6 +710,11 @@ class HomeViewModel(
         reduce { state.copy(settings = state.settings.copy(theme = theme)) }
     }
 
+    fun setAccent(accent: String) = intent {
+        homeSettings.setAccent(accent)
+        reduce { state.copy(settings = state.settings.copy(accent = accent)) }
+    }
+
     fun setStreamQualityPreset(preset: StreamQualityPreset) = intent {
         val enableColor = preset == StreamQualityPreset.WIDE_P3 || state.settings.highQualityColor
         val profile =

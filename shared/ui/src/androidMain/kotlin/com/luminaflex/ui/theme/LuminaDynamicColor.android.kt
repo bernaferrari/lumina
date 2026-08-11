@@ -8,12 +8,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
 @Composable
-actual fun rememberLuminaDynamicColorScheme(darkTheme: Boolean): ColorScheme {
+actual fun rememberLuminaDynamicColorScheme(darkTheme: Boolean, accent: String): ColorScheme {
     // Android 12+: derive from the real system wallpaper colors.
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    if (accent == "dynamic" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val context = LocalContext.current
         return if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     }
     // Below 12: fall back to the brand-seed-derived scheme (material-kolor).
-    return luminaSeedColorScheme(darkTheme)
+    return luminaSeedColorScheme(darkTheme, accent)
 }
