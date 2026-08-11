@@ -34,14 +34,14 @@ fun LuminaBrandMark(color: Color, modifier: Modifier = Modifier, contentDescript
             Path().apply {
                 moveTo(unit * 0.68f, unit * 0.24f)
                 lineTo(unit * 0.4f, unit * 0.24f)
-                quadraticBezierTo(unit * 0.24f, unit * 0.24f, unit * 0.24f, unit * 0.4f)
+                quadraticTo(unit * 0.24f, unit * 0.24f, unit * 0.24f, unit * 0.4f)
                 lineTo(unit * 0.24f, unit * 0.68f)
             }
         val bottomRightFrame =
             Path().apply {
                 moveTo(unit * 0.32f, unit * 0.76f)
                 lineTo(unit * 0.6f, unit * 0.76f)
-                quadraticBezierTo(unit * 0.76f, unit * 0.76f, unit * 0.76f, unit * 0.6f)
+                quadraticTo(unit * 0.76f, unit * 0.76f, unit * 0.76f, unit * 0.6f)
                 lineTo(unit * 0.76f, unit * 0.32f)
             }
         val frameStyle =

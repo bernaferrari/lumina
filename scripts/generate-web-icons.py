@@ -49,13 +49,6 @@ def _inside_polygon(x: float, y: float, points: tuple[tuple[float, float], ...])
     return inside
 
 
-def _polyline_distance(x: float, y: float, points: tuple[tuple[float, float], ...]) -> float:
-    return min(
-        _segment_distance(x, y, start[0], start[1], end[0], end[1])
-        for start, end in zip(points, points[1:])
-    )
-
-
 def _sample(x: float, y: float) -> tuple[float, float, float, float]:
     """Return a single antialiasing sample of the rounded-square brand mark."""
     if _rounded_box_sdf(x, y, 0.46, 0.46, 0.22) > 0:
@@ -73,16 +66,16 @@ def _sample(x: float, y: float) -> tuple[float, float, float, float]:
     green = min(255.0, green + 20.0 * bloom)
     blue = min(255.0, blue + 12.0 * bloom)
 
-    top_left_frame = _polyline_distance(
-        x,
-        y,
-        ((0.68, 0.24), (0.40, 0.24), (0.33, 0.26), (0.27, 0.33), (0.24, 0.40), (0.24, 0.68)),
-    ) < 0.042
-    bottom_right_frame = _polyline_distance(
-        x,
-        y,
-        ((0.32, 0.76), (0.60, 0.76), (0.67, 0.74), (0.73, 0.67), (0.76, 0.60), (0.76, 0.32)),
-    ) < 0.042
+    top_left_frame = (
+        _segment_distance(x, y, 0.40, 0.24, 0.68, 0.24) < 0.042
+        or _segment_distance(x, y, 0.24, 0.40, 0.24, 0.68) < 0.042
+        or (x <= 0.40 and y <= 0.40 and abs(hypot(x - 0.40, y - 0.40) - 0.16) < 0.042)
+    )
+    bottom_right_frame = (
+        _segment_distance(x, y, 0.32, 0.76, 0.60, 0.76) < 0.042
+        or _segment_distance(x, y, 0.76, 0.32, 0.76, 0.60) < 0.042
+        or (x >= 0.60 and y >= 0.60 and abs(hypot(x - 0.60, y - 0.60) - 0.16) < 0.042)
+    )
     spark = _inside_polygon(
         x,
         y,
