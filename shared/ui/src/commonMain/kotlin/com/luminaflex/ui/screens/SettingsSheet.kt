@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
@@ -50,9 +51,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -109,6 +107,7 @@ import com.luminaflex.ui.platform.supportsMenuBarIconSetting
 import com.luminaflex.ui.platform.supportsPhoneViewportSetting
 import com.luminaflex.ui.res.*
 import com.luminaflex.ui.theme.luminaAccentSeed
+import com.luminaflex.ui.theme.supportsDynamicAccent
 import com.luminaflex.ui.viewmodel.HomeSettingsState
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
@@ -131,12 +130,17 @@ private enum class SettingsPage(val title: String, val summary: String, val icon
     ),
     Security(
         title = "Security & privacy",
-        summary = "Access rules, app lock, trusted devices, and session limits.",
+        summary = "Access rules, app lock, privacy, and session limits.",
         icon = Icons.Rounded.Lock,
     ),
+    TrustedDevices(
+        title = "Trusted devices",
+        summary = "Choose which devices may start a session.",
+        icon = Icons.Rounded.Devices,
+    ),
     App(
-        title = "App & appearance",
-        summary = "Theme, background behavior, and host controls.",
+        title = "Appearance & app",
+        summary = "Theme and app behavior.",
         icon = Icons.Rounded.Palette,
     ),
     Advanced(
@@ -194,6 +198,7 @@ fun SettingsSheet(
     onIdleTimeoutMinutesChanged: (Int) -> Unit = {},
 ) {
     if (!visible) return
+    var page by remember(visible) { mutableStateOf(SettingsPage.Overview) }
 
     TrackInteractionSurface(surface = "sheet.settings")
 
@@ -226,15 +231,23 @@ fun SettingsSheet(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(Res.string.settings_title),
-                                    style = MaterialTheme.typography.headlineMedium,
-                                )
-                                Text(
-                                    text = stringResource(Res.string.settings_intro),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            if (page == SettingsPage.Overview) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(Res.string.settings_title),
+                                        style = MaterialTheme.typography.headlineMedium,
+                                    )
+                                    Text(
+                                        text = stringResource(Res.string.settings_intro),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            } else {
+                                SettingsSubpageHeader(
+                                    page = page,
+                                    onBack = { page = SettingsPage.Overview },
+                                    modifier = Modifier.weight(1f),
                                 )
                             }
                             FilledTonalButton(onClick = onDismiss) {
@@ -243,6 +256,8 @@ fun SettingsSheet(
                         }
                     }
                     SettingsBody(
+                        page = page,
+                        onPageChanged = { page = it },
                         settings = settings,
                         showHostNotificationToggle = showHostNotificationToggle,
                         onAutoFindDevicesChanged = onAutoFindDevicesChanged,
@@ -301,6 +316,8 @@ fun SettingsSheet(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             SettingsBody(
+                page = page,
+                onPageChanged = { page = it },
                 settings = settings,
                 showHostNotificationToggle = showHostNotificationToggle,
                 onAutoFindDevicesChanged = onAutoFindDevicesChanged,
@@ -349,6 +366,8 @@ fun SettingsSheet(
 
 @Composable
 private fun SettingsBody(
+    page: SettingsPage,
+    onPageChanged: (SettingsPage) -> Unit,
     settings: HomeSettingsState,
     showHostNotificationToggle: Boolean,
     onAutoFindDevicesChanged: (Boolean) -> Unit,
@@ -393,7 +412,6 @@ private fun SettingsBody(
     modifier: Modifier = Modifier,
 ) {
     var advancedExpanded by remember(settings.developerMode) { mutableStateOf(settings.developerMode) }
-    var page by remember { mutableStateOf(SettingsPage.Overview) }
 
     Column(
         modifier =
@@ -418,10 +436,10 @@ private fun SettingsBody(
             Spacer(modifier = Modifier.height(16.dp))
         }
 
-        if (page != SettingsPage.Overview) {
+        if (!prefersSettingsDialog && page != SettingsPage.Overview) {
             SettingsSubpageHeader(
                 page = page,
-                onBack = { page = SettingsPage.Overview },
+                onBack = { onPageChanged(SettingsPage.Overview) },
             )
         }
 
@@ -487,10 +505,6 @@ private fun SettingsBody(
                     )
                 }
             }
-        }
-
-        if (page == SettingsPage.Overview) {
-            SettingsDirectory(onOpenPage = { page = it })
         }
 
         if (page == SettingsPage.Streaming) {
@@ -611,10 +625,17 @@ private fun SettingsBody(
         }
 
         if (page == SettingsPage.Overview || page == SettingsPage.App) {
-            SettingsSectionCard(
-                title = stringResource(Res.string.settings_appearance),
-                subtitle = null,
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (page == SettingsPage.Overview) {
+                    Text(
+                        text = stringResource(Res.string.settings_appearance),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
                 ThemePicker(
                     selected = settings.theme,
                     selectedAccent = settings.accent,
@@ -622,6 +643,10 @@ private fun SettingsBody(
                     onAccentSelected = onAccentChanged,
                 )
             }
+        }
+
+        if (page == SettingsPage.Overview) {
+            SettingsDirectory(onOpenPage = onPageChanged)
         }
 
         if (page == SettingsPage.Security) {
@@ -670,66 +695,10 @@ private fun SettingsBody(
                     onCheckedChange = onBiometricUnlockChanged,
                 )
                 Text(
-                    text = stringResource(Res.string.settings_conn_security),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-                )
-                Text(
-                    text =
-                    "Sessions use encrypted transport (TLS on the relay; QUIC, WebRTC, or future MOQ between devices). " +
-                        "The relay routes traffic but does not read your screen. Trust certificates on first connect " +
-                        "under Trusted devices below.",
+                    text = "Sessions are encrypted end to end. The relay routes traffic but cannot read the session.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline,
                 )
-                Text(
-                    text = stringResource(Res.string.settings_trusted_devices),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-                )
-                Text(
-                    text =
-                    if (settings.trustedHosts.isEmpty()) {
-                        "When empty, any device can connect. Add devices to restrict sessions."
-                    } else {
-                        "Only these devices can start a session with you."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline,
-                )
-                settings.trustedHosts.forEach { hostId ->
-                    Row(
-                        modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = hostId,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        TextButton(onClick = { onRemoveTrustedHost(hostId) }) {
-                            Text(stringResource(Res.string.remove))
-                        }
-                    }
-                }
-                TextButton(
-                    onClick = onTrustLastConnectedHost,
-                    modifier = Modifier.padding(vertical = 4.dp),
-                ) {
-                    Text(
-                        if (settings.lastConnectedHostId.isNullOrBlank()) {
-                            stringResource(Res.string.settings_trust_last)
-                        } else {
-                            "Trust ${settings.lastConnectedHostId}"
-                        },
-                    )
-                }
                 SettingsToggle(
                     title = stringResource(Res.string.settings_quick_corners),
                     description = stringResource(Res.string.settings_quick_corners_desc),
@@ -747,6 +716,14 @@ private fun SettingsBody(
                     onSelected = onOnDisconnectActionChanged,
                 )
             }
+        }
+
+        if (page == SettingsPage.TrustedDevices) {
+            TrustedDevicesSettings(
+                settings = settings,
+                onTrustLastConnectedHost = onTrustLastConnectedHost,
+                onRemoveTrustedHost = onRemoveTrustedHost,
+            )
         }
 
         if (page == SettingsPage.App && supportsMenuBarIconSetting) {
@@ -918,9 +895,105 @@ private fun SettingsBody(
 }
 
 @Composable
-private fun SettingsSubpageHeader(page: SettingsPage, onBack: () -> Unit) {
+private fun TrustedDevicesSettings(
+    settings: HomeSettingsState,
+    onTrustLastConnectedHost: () -> Unit,
+    onRemoveTrustedHost: (String) -> Unit,
+) {
+    val lastHost = settings.lastConnectedHostId?.trim()?.takeIf { it.isNotEmpty() }
+    val lastHostIsTrusted = lastHost != null && settings.trustedHosts.any { it.equals(lastHost, ignoreCase = true) }
+
+    SettingsSectionCard(
+        title = "Device access",
+        subtitle =
+        if (settings.trustedHosts.isEmpty()) {
+            "Any device can request a session until you add one here."
+        } else {
+            "Only trusted devices can start a session."
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            settings.trustedHosts.forEachIndexed { index, hostId ->
+                val isFirst = index == 0
+                val isLast = index == settings.trustedHosts.lastIndex
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape =
+                    RoundedCornerShape(
+                        topStart = if (isFirst) 20.dp else 6.dp,
+                        topEnd = if (isFirst) 20.dp else 6.dp,
+                        bottomStart = if (isLast) 20.dp else 6.dp,
+                        bottomEnd = if (isLast) 20.dp else 6.dp,
+                    ),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 16.dp, top = 10.dp, end = 8.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Devices,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(hostId, style = MaterialTheme.typography.bodyLarge)
+                        }
+                        TextButton(onClick = { onRemoveTrustedHost(hostId) }) {
+                            Text(stringResource(Res.string.remove))
+                        }
+                    }
+                }
+            }
+        }
+
+        when {
+            lastHost == null ->
+                Text(
+                    text = "Connect to a device first. It will appear here afterward.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                )
+
+            lastHostIsTrusted ->
+                Row(
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "$lastHost is trusted",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+            else ->
+                FilledTonalButton(
+                    onClick = onTrustLastConnectedHost,
+                    modifier = Modifier.padding(top = 8.dp),
+                ) {
+                    Text("Trust $lastHost")
+                }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSubpageHeader(page: SettingsPage, onBack: () -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1037,26 +1110,23 @@ private fun SettingsDestinationRow(page: SettingsPage, isFirst: Boolean, isLast:
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun HostPowerActionPicker(selected: HostPowerAction, onSelected: (HostPowerAction) -> Unit) {
-    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-        HostPowerAction.entries.forEachIndexed { index, action ->
-            SegmentedButton(
-                selected = selected == action,
-                onClick = { onSelected(action) },
-                shape = SegmentedButtonDefaults.itemShape(index = index, count = HostPowerAction.entries.size),
-            ) {
-                Text(
-                    when (action) {
-                        HostPowerAction.NONE -> "None"
-                        HostPowerAction.LOCK -> "Lock"
-                        HostPowerAction.SLEEP -> "Sleep"
-                        HostPowerAction.SHUTDOWN -> "Off"
-                    },
-                )
-            }
-        }
-    }
+    ConnectedChoiceRow(
+        options =
+        HostPowerAction.entries.map { action ->
+            action to
+                when (action) {
+                    HostPowerAction.NONE -> "None"
+                    HostPowerAction.LOCK -> "Lock"
+                    HostPowerAction.SLEEP -> "Sleep"
+                    HostPowerAction.SHUTDOWN -> "Off"
+                }
+        },
+        selected = selected,
+        onSelected = onSelected,
+    )
 }
 
 private fun autoConnectDescription(settings: HomeSettingsState): String {
@@ -1120,6 +1190,7 @@ private fun SettingsToggle(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
+            .clip(RoundedCornerShape(18.dp))
             .toggleable(
                 value = checked,
                 enabled = enabled,
@@ -1175,50 +1246,79 @@ private fun StreamQualityPicker(selected: StreamQualityPreset, onSelected: (Stre
             StreamQualityPreset.RETINA_5K to "5K",
             StreamQualityPreset.WIDE_P3 to "P3",
         )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            options.take(3).forEachIndexed { index, (value, label) ->
-                SegmentedButton(
-                    selected = selected == value,
-                    onClick = { onSelected(value) },
-                    shape = SegmentedButtonDefaults.itemShape(index, 3),
-                ) {
-                    Text(label)
-                }
-            }
-        }
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            options.drop(3).forEachIndexed { index, (value, label) ->
-                SegmentedButton(
-                    selected = selected == value,
-                    onClick = { onSelected(value) },
-                    shape = SegmentedButtonDefaults.itemShape(index, 2),
-                ) {
-                    Text(label)
-                }
-            }
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        StreamQualityOptionRow(
+            options = options.take(3),
+            selected = selected,
+            onSelected = onSelected,
+        )
+        StreamQualityOptionRow(
+            options = options.drop(3),
+            selected = selected,
+            onSelected = onSelected,
+        )
     }
-    Spacer(modifier = Modifier.height(8.dp))
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FrameRatePicker(selectedFps: Int, enabled: Boolean, onSelected: (Int) -> Unit) {
-    val options = FrameRateOption.entries
-    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-        options.forEachIndexed { index, option ->
-            SegmentedButton(
-                selected = selectedFps == option.fps,
-                onClick = { onSelected(option.fps) },
+private fun StreamQualityOptionRow(
+    options: List<Pair<StreamQualityPreset, String>>,
+    selected: StreamQualityPreset,
+    onSelected: (StreamQualityPreset) -> Unit,
+) {
+    ConnectedChoiceRow(
+        options = options,
+        selected = selected,
+        onSelected = onSelected,
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun <T> ConnectedChoiceRow(options: List<Pair<T, String>>, selected: T, enabled: Boolean = true, onSelected: (T) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+    ) {
+        options.forEachIndexed { index, (value, label) ->
+            val isSelected = selected == value
+            ToggleButton(
+                checked = isSelected,
+                onCheckedChange = { checked -> if (checked) onSelected(value) },
                 enabled = enabled,
-                shape = SegmentedButtonDefaults.itemShape(index, options.size),
+                shapes =
+                when (index) {
+                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                },
+                colors =
+                ToggleButtonDefaults.toggleButtonColors(
+                    checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                modifier =
+                Modifier
+                    .weight(1f)
+                    .semantics { role = Role.RadioButton },
             ) {
-                Text("${option.label} fps")
+                Text(label, style = MaterialTheme.typography.labelLarge)
             }
         }
     }
-    Spacer(modifier = Modifier.height(8.dp))
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun FrameRatePicker(selectedFps: Int, enabled: Boolean, onSelected: (Int) -> Unit) {
+    ConnectedChoiceRow(
+        options = FrameRateOption.entries.map { it.fps to "${it.label} fps" },
+        selected = selectedFps,
+        enabled = enabled,
+        onSelected = onSelected,
+    )
 }
 
 private fun codecPreferenceOptions(): List<Pair<CodecPreference, String>> = listOf(
@@ -1287,6 +1387,7 @@ private fun <T> SettingsDropdown(label: String, selected: T, options: List<Pair<
             modifier =
             Modifier
                 .matchParentSize()
+                .clip(RoundedCornerShape(12.dp))
                 .semantics {
                     contentDescription = label
                     stateDescription = selectedLabel
@@ -1304,24 +1405,19 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
             Triple("dark", "Dark", Icons.Rounded.DarkMode),
             Triple("system", "Auto", Icons.Rounded.AutoMode),
         )
+    val dynamicAccentAvailable = supportsDynamicAccent()
     val accents =
-        listOf(
-            "dynamic",
-            "cobalt",
-            "cyan",
-            "teal",
-            "green",
-            "amber",
-            "orange",
-            "rose",
-            "violet",
-        )
+        buildList {
+            if (dynamicAccentAvailable) add("dynamic")
+            addAll(listOf("cobalt", "cyan", "teal", "green", "amber", "orange", "rose", "violet"))
+        }
+    val effectiveSelectedAccent = if (!dynamicAccentAvailable && selectedAccent == "dynamic") "cobalt" else selectedAccent
 
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -1343,7 +1439,7 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
                         ToggleButtonDefaults.toggleButtonColors(
                             checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ),
                         modifier = Modifier.semantics { role = Role.RadioButton },
@@ -1363,7 +1459,7 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -1374,7 +1470,7 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
                     ThemeSwatch(
                         theme = accent,
                         seedColor = if (accent == "dynamic") null else luminaAccentSeed(accent),
-                        isSelected = selectedAccent == accent,
+                        isSelected = effectiveSelectedAccent == accent,
                         dynamicColor = MaterialTheme.colorScheme.primary,
                         onClick = { onAccentSelected(accent) },
                     )

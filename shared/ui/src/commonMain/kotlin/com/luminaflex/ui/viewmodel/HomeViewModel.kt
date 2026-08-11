@@ -895,10 +895,7 @@ class HomeViewModel(
             state.settings.lastConnectedHostId
                 ?.trim()
                 .orEmpty()
-        if (hostId.isBlank()) {
-            postSideEffect(HomeSideEffect.ShowMessage("Connect to a device first, then add it here."))
-            return@intent
-        }
+        if (hostId.isBlank()) return@intent
         updateConfig { config ->
             val hosts = config.security.trustedHosts
             if (hosts.any { it.equals(hostId, ignoreCase = true) }) {
@@ -914,7 +911,6 @@ class HomeViewModel(
             }
             state.copy(settings = state.settings.copy(trustedHosts = updated))
         }
-        postSideEffect(HomeSideEffect.ShowMessage("Added \"$hostId\" to trusted devices."))
     }
 
     fun showCopiedMessage(message: String) = intent {

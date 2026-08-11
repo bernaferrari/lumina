@@ -7,10 +7,12 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 
+internal actual fun supportsDynamicAccent(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
 @Composable
 actual fun rememberLuminaDynamicColorScheme(darkTheme: Boolean, accent: String): ColorScheme {
     // Android 12+: derive from the real system wallpaper colors.
-    if (accent == "dynamic" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    if (accent == "dynamic" && supportsDynamicAccent()) {
         val context = LocalContext.current
         return if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     }
