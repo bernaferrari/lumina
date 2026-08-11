@@ -27,6 +27,9 @@ internal fun luminaAccentSeed(accent: String): Color = when (accent) {
     else -> LuminaBrandSeed
 }
 
+/** Whether this platform can supply a real wallpaper-derived Material color scheme. */
+internal expect fun supportsDynamicAccent(): Boolean
+
 /**
  * A Material 3 [ColorScheme] generated from [LuminaBrandSeed] via material-kolor.
  *
