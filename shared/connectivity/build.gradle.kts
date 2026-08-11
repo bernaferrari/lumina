@@ -31,8 +31,8 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            implementation(project(":shared:domain"))
-            implementation(project(":shared:engine"))
+            implementation(project.dependencies.project(":shared:domain"))
+            implementation(project.dependencies.project(":shared:engine"))
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.ktor.client.core)
@@ -45,7 +45,7 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.ktor.client.okhttp)
         }
-        val desktopMain by getting {
+        getByName("desktopMain") {
             dependencies {
                 implementation(libs.ktor.client.cio)
             }

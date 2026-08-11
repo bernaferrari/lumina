@@ -25,13 +25,13 @@ kotlin {
     iosSimulatorArm64()
 
     sourceSets {
-        val jvmShared by creating {
+        val jvmShared = create("jvmShared") {
             dependsOn(commonMain.get())
         }
         androidMain {
             dependsOn(jvmShared)
         }
-        val desktopMain by getting {
+        getByName("desktopMain") {
             dependsOn(jvmShared)
         }
         commonMain.dependencies {

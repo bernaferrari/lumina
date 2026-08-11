@@ -37,7 +37,7 @@ kotlin {
     targets.withType<org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget>().configureEach {
         compilations.getByName("main") {
             cinterops {
-                val luminaFfi by creating {
+                create("luminaFfi") {
                     defFile(project.file("src/nativeInterop/cinterop/lumina_ffi.def"))
                     val frameworkSubdir =
                         when (name) {
@@ -71,7 +71,7 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            implementation(project(":shared:domain"))
+            implementation(project.dependencies.project(":shared:domain"))
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.datetime)
             implementation(libs.kotlinx.serialization.json)
@@ -82,7 +82,7 @@ kotlin {
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }
-        val jvmShared by creating {
+        val jvmShared = create("jvmShared") {
             dependsOn(commonMain.get())
             dependencies {
                 compileOnly(libs.jna)
@@ -97,7 +97,7 @@ kotlin {
                 implementation(libs.ktor.client.okhttp)
             }
         }
-        val desktopMain by getting {
+        getByName("desktopMain") {
             dependsOn(jvmShared)
             dependencies {
                 implementation(libs.jna)
@@ -105,7 +105,6 @@ kotlin {
             }
         }
         iosMain {
-            resources.srcDir("src/iosMain/resources")
             dependencies {
                 implementation(libs.ktor.client.darwin)
             }
@@ -114,7 +113,7 @@ kotlin {
 }
 
 kotlin.sourceSets {
-    val jvmShared by getting {
+    named("jvmShared") {
         kotlin.srcDir("generated/uniffi/uniffi/lumina_ffi")
     }
 }

@@ -37,21 +37,21 @@ kotlin {
     iosSimulatorArm64()
 
     sourceSets {
-        val desktopMain by getting {
+        getByName("desktopMain") {
             dependencies {
-                implementation(project(":host-agent"))
+                implementation(project.dependencies.project(":host-agent"))
                 implementation(compose.desktop.currentOs)
                 implementation(libs.ktor.client.cio)
             }
         }
 
         commonMain.dependencies {
-            implementation(project(":shared:eventlog"))
-            implementation(project(":shared:domain"))
-            implementation(project(":shared:engine"))
-            implementation(project(":shared:connectivity"))
-            implementation(project(":shared:network"))
-            implementation(project(":shared:plugins"))
+            implementation(project.dependencies.project(":shared:eventlog"))
+            implementation(project.dependencies.project(":shared:domain"))
+            implementation(project.dependencies.project(":shared:engine"))
+            implementation(project.dependencies.project(":shared:connectivity"))
+            implementation(project.dependencies.project(":shared:network"))
+            implementation(project.dependencies.project(":shared:plugins"))
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
             implementation(libs.compose.animation)
@@ -60,8 +60,6 @@ kotlin {
             implementation(libs.compose.material.icons.extended)
             implementation(libs.compose.ui)
             implementation(libs.compose.components.resources)
-            implementation(libs.coil.compose)
-            implementation(libs.coil.network.ktor3)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.koin.core)
@@ -80,10 +78,9 @@ kotlin {
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.biometric)
             implementation(libs.androidx.lifecycle.viewmodel)
-            implementation(libs.coil.network.okhttp)
             implementation(libs.ktor.client.okhttp)
         }
-        val iosMain by getting {
+        getByName("iosMain") {
             dependencies {
                 implementation(libs.ktor.client.darwin)
             }

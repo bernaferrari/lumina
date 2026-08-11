@@ -27,8 +27,8 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
-            implementation(project(":shared:domain"))
-            implementation(project(":shared:plugins"))
+            implementation(project.dependencies.project(":shared:domain"))
+            implementation(project.dependencies.project(":shared:plugins"))
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.koin.core)

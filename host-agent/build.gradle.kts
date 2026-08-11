@@ -7,7 +7,7 @@ version = "0.1.0-SNAPSHOT"
 
 // Thin Kotlin wrapper around the Rust lumina-host-agent binary
 dependencies {
-    implementation(project(":shared:domain"))
+    implementation(project.dependencies.project(":shared:domain"))
     implementation(libs.kotlinx.coroutines.core)
 }
 

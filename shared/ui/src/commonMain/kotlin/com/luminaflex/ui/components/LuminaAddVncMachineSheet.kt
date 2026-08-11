@@ -17,7 +17,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,7 +36,6 @@ import com.luminaflex.domain.model.VncMachine
 fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (VncMachine) -> Unit, existing: VncMachine? = null) {
     if (!visible) return
 
-    val sheetState = rememberModalBottomSheetState()
     var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
     var host by rememberSaveable { mutableStateOf(existing?.host.orEmpty()) }
     var portText by rememberSaveable { mutableStateOf((existing?.port ?: 5900).toString()) }
@@ -55,7 +53,6 @@ fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (V
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
     ) {
         Column(
             modifier =

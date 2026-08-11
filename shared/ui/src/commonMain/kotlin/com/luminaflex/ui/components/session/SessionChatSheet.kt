@@ -21,7 +21,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,9 +41,8 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onSend: (String) -> Unit, onDismiss: () -> Unit) {
     if (!visible) return
-    val sheetState = rememberModalBottomSheetState()
     var draft by remember { mutableStateOf("") }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier =
             Modifier

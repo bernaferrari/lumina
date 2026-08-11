@@ -47,12 +47,12 @@ android {
 }
 
 dependencies {
-    implementation(project(":shared:eventlog"))
-    implementation(project(":shared:ui"))
-    implementation(project(":shared:engine"))
-    implementation(project(":shared:domain"))
-    implementation(project(":shared:connectivity"))
-    implementation(project(":shared:plugins"))
+    implementation(project.dependencies.project(":shared:eventlog"))
+    implementation(project.dependencies.project(":shared:ui"))
+    implementation(project.dependencies.project(":shared:engine"))
+    implementation(project.dependencies.project(":shared:domain"))
+    implementation(project.dependencies.project(":shared:connectivity"))
+    implementation(project.dependencies.project(":shared:plugins"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.fragment.ktx)
     implementation(libs.koin.android)
