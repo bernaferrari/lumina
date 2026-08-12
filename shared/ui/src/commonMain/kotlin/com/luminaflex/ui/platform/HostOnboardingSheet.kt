@@ -1,19 +1,29 @@
 package com.luminaflex.ui.platform
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -24,12 +34,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.ui.components.LuminaLoadingIndicator
-import com.luminaflex.ui.components.LuminaRelayUrlCard
 import com.luminaflex.ui.res.*
+import com.luminaflex.ui.viewmodel.home.HomeConnectValidation
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -39,234 +51,296 @@ fun HostOnboardingSheet(
     visible: Boolean,
     onDismiss: () -> Unit,
     onPrepareSharing: () -> Unit = {},
-    onStartSharing: () -> Unit,
+    onStartSharing: suspend () -> Result<Unit>,
+    onSharingStarted: () -> Unit = onDismiss,
     relayUrl: String? = null,
     relayDeviceId: String? = null,
     relayDevicePassword: String? = null,
     isRegisteringRelay: Boolean = false,
-    onCopied: (String) -> Unit = {},
     remoteControlHint: String? = null,
     onOpenRemoteControlSettings: (() -> Unit)? = null,
     relayUrlDraft: String = "",
     onRelayUrlDraftChange: ((String) -> Unit)? = null,
-    onApplyRelayUrl: (() -> Unit)? = null,
+    onApplyRelayUrl: (suspend (String) -> Result<Unit>)? = null,
     requirePinSet: Boolean = false,
     hasPinSet: Boolean = false,
     onSetPinRequested: (() -> Unit)? = null,
-    onCreateSupportCode: (suspend () -> String?)? = null,
-    onRotatePassword: (suspend () -> String?)? = null,
 ) {
     if (!visible) return
-    var fingerprint by remember { mutableStateOf<String?>(null) }
     var stepIndex by remember { mutableIntStateOf(0) }
+    var relayApplyBusy by remember { mutableStateOf(false) }
+    var relayApplyError by remember { mutableStateOf<String?>(null) }
+    var startBusy by remember { mutableStateOf(false) }
+    var startError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
     val permissionStep = hostOnboardingPermissionStep()
-    val needsRelayUrl = relayUrl.isNullOrBlank() && onApplyRelayUrl != null && onRelayUrlDraftChange != null
+    val needsRelayUrl = remember { relayUrl.isNullOrBlank() && onApplyRelayUrl != null && onRelayUrlDraftChange != null }
+    val needsPin = remember { requirePinSet && !hasPinSet }
     val steps =
-        remember(relayUrl, permissionStep, remoteControlHint, needsRelayUrl, requirePinSet, hasPinSet) {
+        remember {
             buildList {
-                add(HostOnboardingStep.Welcome)
-                if (needsRelayUrl) add(HostOnboardingStep.RelayUrlSetup)
-                if (!relayUrl.isNullOrBlank()) add(HostOnboardingStep.Relay)
-                if (requirePinSet && !hasPinSet) add(HostOnboardingStep.PinSetup)
-                add(HostOnboardingStep.Trust)
-                permissionStep?.let { add(HostOnboardingStep.Permissions) }
-                if (!remoteControlHint.isNullOrBlank()) add(HostOnboardingStep.RemoteControl)
+                if (needsRelayUrl) {
+                    add(HostOnboardingStep.RelayUrlSetup)
+                    add(HostOnboardingStep.Relay)
+                } else if (!relayUrl.isNullOrBlank()) {
+                    add(HostOnboardingStep.Relay)
+                }
+                if (needsPin) add(HostOnboardingStep.PinSetup)
+                if (permissionStep != null || !remoteControlHint.isNullOrBlank()) {
+                    add(HostOnboardingStep.Permissions)
+                }
                 add(HostOnboardingStep.Ready)
             }
         }
     val step = steps[stepIndex.coerceIn(steps.indices)]
     val progress = (stepIndex + 1).toFloat() / steps.size.toFloat()
-    val scope = rememberCoroutineScope()
-    var supportCode by remember { mutableStateOf<String?>(null) }
-    var supportCodeBusy by remember { mutableStateOf(false) }
-    var rotateBusy by remember { mutableStateOf(false) }
+    fun submitRelay(normalizedRelay: String) {
+        val applyRelay = onApplyRelayUrl ?: return
+        scope.launch {
+            relayApplyBusy = true
+            relayApplyError = null
+            applyRelay(normalizedRelay).fold(
+                onSuccess = { stepIndex = (stepIndex + 1).coerceAtMost(steps.lastIndex) },
+                onFailure = { relayApplyError = it.message ?: "Couldn't connect to this relay." },
+            )
+            relayApplyBusy = false
+        }
+    }
 
     LaunchedEffect(visible) {
         if (visible) {
             stepIndex = 0
-            fingerprint = readHostCertFingerprint()
+            relayApplyBusy = false
+            relayApplyError = null
+            startBusy = false
+            startError = null
             onPrepareSharing()
+        }
+    }
+    LaunchedEffect(hasPinSet) {
+        if (hasPinSet && steps.getOrNull(stepIndex) == HostOnboardingStep.PinSetup) {
+            stepIndex = (stepIndex + 1).coerceAtMost(steps.lastIndex)
         }
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!relayApplyBusy && !startBusy) onDismiss() },
     ) {
-        Column(
+        Box(
             modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .navigationBarsPadding()
+                .imePadding(),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-                text = stringResource(Res.string.onb_step_of, stepIndex + 1, steps.size),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(
+                modifier =
+                Modifier
+                    .widthIn(max = 720.dp)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    text = stringResource(Res.string.onb_step_of, stepIndex + 1, steps.size),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
 
-            when (step) {
-                HostOnboardingStep.RelayUrlSetup -> {
-                    Text(stringResource(Res.string.onb_relay_title), style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        text = stringResource(Res.string.onb_relay_body),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (onRelayUrlDraftChange != null && onApplyRelayUrl != null) {
-                        LuminaRelayUrlCard(
-                            relayUrlDraft = relayUrlDraft,
-                            onRelayUrlDraftChange = onRelayUrlDraftChange,
-                            onApply = onApplyRelayUrl,
-                            title = "",
-                            description = "",
+                when (step) {
+                    HostOnboardingStep.RelayUrlSetup -> {
+                        val normalizedRelay = HomeConnectValidation.normalizeRelayUrl(relayUrlDraft)
+                        val relayIsInvalid = relayUrlDraft.isNotBlank() && normalizedRelay == null
+                        val focusManager = LocalFocusManager.current
+                        Text(stringResource(Res.string.onb_relay_title), style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            text = stringResource(Res.string.onb_relay_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (onRelayUrlDraftChange != null && onApplyRelayUrl != null) {
+                            TextField(
+                                value = relayUrlDraft,
+                                onValueChange = onRelayUrlDraftChange,
+                                modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(64.dp),
+                                label = { Text("Relay address") },
+                                placeholder = { Text("https://relay.example.com") },
+                                singleLine = true,
+                                isError = relayIsInvalid,
+                                keyboardOptions =
+                                KeyboardOptions(
+                                    keyboardType = KeyboardType.Uri,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                keyboardActions =
+                                KeyboardActions(
+                                    onDone = {
+                                        if (normalizedRelay != null) {
+                                            focusManager.clearFocus()
+                                            submitRelay(normalizedRelay)
+                                        }
+                                    },
+                                ),
+                                shape = MaterialTheme.shapes.large,
+                                colors =
+                                TextFieldDefaults.colors(
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                                    unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                                    disabledIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                                ),
+                            )
+                            Box(modifier = Modifier.height(20.dp)) {
+                                val fieldError = if (relayIsInvalid) "Enter an http:// or https:// address." else relayApplyError
+                                if (fieldError != null) {
+                                    Text(
+                                        text = fieldError,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    HostOnboardingStep.PinSetup -> {
+                        Text(stringResource(Res.string.onb_pin_title), style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            text = stringResource(Res.string.onb_pin_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    HostOnboardingStep.Relay ->
+                        RelayStepContent(
+                            relayDeviceId = relayDeviceId,
+                            relayDevicePassword = relayDevicePassword,
+                            isRegisteringRelay = isRegisteringRelay,
+                        )
+                    HostOnboardingStep.Permissions ->
+                        PermissionStepContent(
+                            step = permissionStep,
+                            remoteControlHint = remoteControlHint,
+                        )
+                    HostOnboardingStep.Ready -> {
+                        Text(stringResource(Res.string.onb_ready_title), style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            text =
+                            "Start sharing when you're ready. Viewers can find this device on your network" +
+                                if (!relayUrl.isNullOrBlank() && !relayDeviceId.isNullOrBlank()) {
+                                    " or connect with your 9-digit ID and password."
+                                } else {
+                                    "."
+                                } + " You can stop sharing anytime from the home screen.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Box(modifier = Modifier.height(20.dp)) {
+                            startError?.let { message ->
+                                Text(
+                                    text = message,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
                 }
-                HostOnboardingStep.PinSetup -> {
-                    Text(stringResource(Res.string.onb_pin_title), style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        text = stringResource(Res.string.onb_pin_body),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (onSetPinRequested != null) {
-                        FilledTonalButton(
-                            onClick = onSetPinRequested,
-                            modifier = Modifier.fillMaxWidth(),
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (stepIndex > 0) {
+                        TextButton(onClick = { stepIndex -= 1 }) {
+                            Text(stringResource(Res.string.back))
+                        }
+                    }
+                    if (step != HostOnboardingStep.Ready) {
+                        val continueEnabled =
+                            when (step) {
+                                HostOnboardingStep.Relay -> !isRegisteringRelay && !relayDeviceId.isNullOrBlank()
+                                HostOnboardingStep.RelayUrlSetup ->
+                                    HomeConnectValidation.normalizeRelayUrl(relayUrlDraft) != null && !relayApplyBusy
+                                HostOnboardingStep.PinSetup -> onSetPinRequested != null
+                                HostOnboardingStep.Permissions,
+                                HostOnboardingStep.Ready,
+                                -> true
+                            }
+                        Button(
+                            onClick = {
+                                when (step) {
+                                    HostOnboardingStep.RelayUrlSetup -> {
+                                        val normalizedRelay = HomeConnectValidation.normalizeRelayUrl(relayUrlDraft)
+                                        if (normalizedRelay != null) submitRelay(normalizedRelay)
+                                    }
+                                    HostOnboardingStep.PinSetup -> onSetPinRequested?.invoke()
+                                    HostOnboardingStep.Relay -> {
+                                        if (!relayDeviceId.isNullOrBlank()) {
+                                            writeClipboardText(connectionDetails(relayDeviceId, relayDevicePassword))
+                                            stepIndex += 1
+                                        }
+                                    }
+                                    HostOnboardingStep.Permissions -> {
+                                        onOpenRemoteControlSettings?.invoke()
+                                        stepIndex += 1
+                                    }
+                                    HostOnboardingStep.Ready -> Unit
+                                }
+                            },
+                            enabled = continueEnabled,
+                            modifier = Modifier.weight(1f),
                         ) {
                             Text(
-                                if (hasPinSet) {
-                                    stringResource(
-                                        Res.string.onb_pin_set_continue,
-                                    )
-                                } else {
-                                    stringResource(Res.string.settings_set_pin)
+                                when (step) {
+                                    HostOnboardingStep.PinSetup -> stringResource(Res.string.settings_set_pin)
+                                    HostOnboardingStep.Relay -> "Copy details and continue"
+                                    HostOnboardingStep.Permissions ->
+                                        permissionStep?.actionLabel
+                                            ?: if (onOpenRemoteControlSettings != null) {
+                                                stringResource(Res.string.onb_open_accessibility)
+                                            } else {
+                                                stringResource(Res.string.continue_label)
+                                            }
+                                    HostOnboardingStep.RelayUrlSetup,
+                                    HostOnboardingStep.Ready,
+                                    -> stringResource(Res.string.continue_label)
                                 },
                             )
                         }
-                    }
-                }
-                HostOnboardingStep.Welcome -> {
-                    Text(stringResource(Res.string.onb_welcome_title), style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        text =
-                        "In a minute you'll be ready for others to connect to ${hostOnboardingDeviceLabel()}. " +
-                            "We'll set up remote access, a trust certificate, and optional PIN protection.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                HostOnboardingStep.Relay ->
-                    RelayStepContent(
-                        relayDeviceId = relayDeviceId,
-                        relayDevicePassword = relayDevicePassword,
-                        isRegisteringRelay = isRegisteringRelay,
-                        onCopied = onCopied,
-                        supportCode = supportCode,
-                        supportCodeBusy = supportCodeBusy,
-                        onCreateSupportCode =
-                        if (onCreateSupportCode != null) {
-                            {
-                                supportCodeBusy = true
+                    } else {
+                        Button(
+                            onClick = {
                                 scope.launch {
-                                    supportCode = onCreateSupportCode.invoke()
-                                    supportCodeBusy = false
-                                    supportCode?.let {
-                                        writeClipboardText(it)
-                                        onCopied("Support code copied")
-                                    }
+                                    startBusy = true
+                                    startError = null
+                                    onStartSharing().fold(
+                                        onSuccess = { onSharingStarted() },
+                                        onFailure = { startError = it.message ?: "Couldn't start sharing." },
+                                    )
+                                    startBusy = false
                                 }
-                            }
-                        } else {
-                            null
-                        },
-                        onRotatePassword =
-                        if (onRotatePassword != null) {
-                            {
-                                rotateBusy = true
-                                scope.launch {
-                                    val newPassword = onRotatePassword.invoke()
-                                    rotateBusy = false
-                                    newPassword?.let {
-                                        writeClipboardText(it)
-                                        onCopied("Password rotated — new password copied: $it")
-                                    }
-                                }
-                            }
-                        } else {
-                            null
-                        },
-                        rotateBusy = rotateBusy,
-                    )
-                HostOnboardingStep.Trust -> TrustStepContent(fingerprint = fingerprint)
-                HostOnboardingStep.Permissions ->
-                    permissionStep?.let {
-                        PermissionStepContent(
-                            step = it,
-                            onAction = onOpenRemoteControlSettings,
-                        )
-                    }
-                HostOnboardingStep.RemoteControl ->
-                    RemoteControlStepContent(
-                        hint = remoteControlHint.orEmpty(),
-                        onOpenSettings = onOpenRemoteControlSettings,
-                    )
-                HostOnboardingStep.Ready -> {
-                    Text(stringResource(Res.string.onb_ready_title), style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        text =
-                        "Start sharing when you're ready. Viewers can find this device on your network" +
-                            if (!relayUrl.isNullOrBlank() && !relayDeviceId.isNullOrBlank()) {
-                                " or connect with your 9-digit ID and password."
+                            },
+                            enabled = !isRegisteringRelay && !startBusy,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            if (startBusy) {
+                                LuminaLoadingIndicator(size = 20.dp)
                             } else {
-                                "."
-                            } + " You can stop sharing anytime from the home screen.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (stepIndex > 0) {
-                    OutlinedButton(onClick = { stepIndex -= 1 }) {
-                        Text(stringResource(Res.string.back))
-                    }
-                }
-                if (step != HostOnboardingStep.Ready) {
-                    val continueEnabled =
-                        when (step) {
-                            HostOnboardingStep.Relay -> !isRegisteringRelay
-                            HostOnboardingStep.RelayUrlSetup -> !relayUrl.isNullOrBlank()
-                            HostOnboardingStep.PinSetup -> hasPinSet
-                            else -> true
+                                Text(stringResource(Res.string.onb_start_sharing))
+                            }
                         }
-                    Button(
-                        onClick = { stepIndex += 1 },
-                        enabled = continueEnabled,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(stringResource(Res.string.continue_label))
-                    }
-                } else {
-                    Button(
-                        onClick = {
-                            onStartSharing()
-                            onDismiss()
-                        },
-                        enabled = !isRegisteringRelay,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Text(stringResource(Res.string.onb_start_sharing))
                     }
                 }
             }
@@ -275,28 +349,15 @@ fun HostOnboardingSheet(
 }
 
 private enum class HostOnboardingStep {
-    Welcome,
     RelayUrlSetup,
     Relay,
     PinSetup,
-    Trust,
     Permissions,
-    RemoteControl,
     Ready,
 }
 
 @Composable
-private fun RelayStepContent(
-    relayDeviceId: String?,
-    relayDevicePassword: String?,
-    isRegisteringRelay: Boolean,
-    onCopied: (String) -> Unit,
-    supportCode: String? = null,
-    supportCodeBusy: Boolean = false,
-    onCreateSupportCode: (() -> Unit)? = null,
-    onRotatePassword: (() -> Unit)? = null,
-    rotateBusy: Boolean = false,
-) {
+private fun RelayStepContent(relayDeviceId: String?, relayDevicePassword: String?, isRegisteringRelay: Boolean) {
     Text(stringResource(Res.string.settings_anywhere), style = MaterialTheme.typography.headlineSmall)
     Text(
         text = stringResource(Res.string.onb_relay_share_body),
@@ -328,60 +389,6 @@ private fun RelayStepContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            supportCode?.let { code ->
-                Text(
-                    text = "One-time help code: $code",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.tertiary,
-                )
-            }
-            if (onCreateSupportCode != null) {
-                FilledTonalButton(
-                    onClick = onCreateSupportCode,
-                    enabled = !supportCodeBusy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (supportCodeBusy) {
-                        LuminaLoadingIndicator(size = 20.dp)
-                    } else {
-                        Text(stringResource(Res.string.onb_create_help_code))
-                    }
-                }
-            }
-            if (onRotatePassword != null) {
-                FilledTonalButton(
-                    onClick = onRotatePassword,
-                    enabled = !rotateBusy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (rotateBusy) {
-                        LuminaLoadingIndicator(size = 20.dp)
-                    } else {
-                        Text("Rotate password")
-                    }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(
-                    onClick = {
-                        writeClipboardText(relayDeviceId)
-                        onCopied("Device ID copied")
-                    },
-                ) {
-                    Text(stringResource(Res.string.onb_copy_id))
-                }
-                if (!relayDevicePassword.isNullOrBlank()) {
-                    FilledTonalButton(
-                        onClick = {
-                            writeClipboardText(relayDevicePassword)
-                            onCopied("Password copied")
-                        },
-                    ) {
-                        Text(stringResource(Res.string.onb_copy_password))
-                    }
-                }
-            }
         }
         else -> {
             Text(
@@ -394,59 +401,20 @@ private fun RelayStepContent(
 }
 
 @Composable
-private fun TrustStepContent(fingerprint: String?) {
-    Text(stringResource(Res.string.onb_trust_title), style = MaterialTheme.typography.headlineSmall)
+private fun PermissionStepContent(step: HostOnboardingPermissionStep?, remoteControlHint: String?) {
+    Text(step?.title ?: "Device permissions", style = MaterialTheme.typography.headlineSmall)
     Text(
-        text = stringResource(Res.string.onb_trust_body),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    fingerprint?.let { fp ->
-        Text(
-            text = fp,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-        )
-    }
-    Text(
-        text = "Certificate: ${resolveHostCertPath("host-cert.der")}",
+        text = listOfNotNull(step?.body, remoteControlHint).distinct().joinToString("\n\n"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
-@Composable
-private fun PermissionStepContent(step: HostOnboardingPermissionStep, onAction: (() -> Unit)?) {
-    Text(step.title, style = MaterialTheme.typography.headlineSmall)
-    Text(
-        text = step.body,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    if (onAction != null && !step.actionLabel.isNullOrBlank()) {
-        FilledTonalButton(
-            onClick = onAction,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(step.actionLabel)
-        }
-    }
-}
-
-@Composable
-private fun RemoteControlStepContent(hint: String, onOpenSettings: (() -> Unit)?) {
-    Text(stringResource(Res.string.onb_remote_title), style = MaterialTheme.typography.headlineSmall)
-    Text(
-        text = hint,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    if (onOpenSettings != null) {
-        FilledTonalButton(
-            onClick = onOpenSettings,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(stringResource(Res.string.onb_open_accessibility))
-        }
+private fun connectionDetails(deviceId: String, password: String?): String = buildString {
+    append("Device ID: ")
+    append(deviceId)
+    if (!password.isNullOrBlank()) {
+        append("\nPassword: ")
+        append(password)
     }
 }

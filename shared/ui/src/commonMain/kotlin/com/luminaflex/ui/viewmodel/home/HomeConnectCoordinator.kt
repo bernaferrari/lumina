@@ -45,8 +45,8 @@ class HomeConnectCoordinator(
 
     suspend fun applyRelayUrl(url: String): String {
         val normalized = normalizeRelayUrl(url) ?: error("empty relay url")
-        configRepository.updateConfig {
-            it.copy(connectivity = it.connectivity.copy(relayUrl = normalized))
+        configRepository.updateConfig { config ->
+            HomeConnectValidation.withRelayUrl(config, normalized)
         }
         runCatching { syncRelayBootstrap(normalized, relayBootstrapClient, configRepository) }
         return normalized

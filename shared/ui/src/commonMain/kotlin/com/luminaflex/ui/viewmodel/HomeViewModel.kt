@@ -51,6 +51,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.koin.core.annotation.Factory
 import org.koin.core.annotation.Named
 import org.orbitmvi.orbit.Container
@@ -84,6 +86,7 @@ class HomeViewModel(
         scope.container(HomeState())
 
     private var autoConnectAttempted = false
+    private val relayRegistrationMutex = Mutex()
     private var relayHeartbeatJob: Job? = null
     private var hostStatusJob: Job? = null
     private var hostStatusCreds: RelayStatusCreds? = null
@@ -145,7 +148,7 @@ class HomeViewModel(
                         )
                     }
                 }
-                ensureRelayDeviceRegistered(config)
+                ensureRelayDeviceRegistered()
                 startHostStatusPolling(config)
             }
         }
@@ -278,6 +281,28 @@ class HomeViewModel(
             )
         }
         discoverHosts(showErrors = false)
+    }
+
+    /** Saves a relay URL and completes host registration before onboarding advances. */
+    suspend fun configureRelayForHost(url: String): Result<Unit> {
+        val normalized = homeConnect.normalizeRelayUrl(url)
+            ?: return Result.failure(IllegalArgumentException("Enter a valid http:// or https:// relay address."))
+        return runCatching {
+            val applied = homeConnect.applyRelayUrl(normalized)
+            intent {
+                reduce {
+                    state.copy(
+                        relayUrl = applied,
+                        error = null,
+                        settings = state.settings.copy(relayUrl = applied),
+                    )
+                }
+            }
+            ensureRelayDeviceRegistered().getOrThrow()
+            check(!configRepository.getConfig().connectivity.relayDeviceId.isNullOrBlank()) {
+                "The relay didn't register this device. Check the address and try again."
+            }
+        }
     }
 
     fun connectToRelayWithSupportCode(code: String) = intent {
@@ -1016,16 +1041,18 @@ class HomeViewModel(
     }
 
     /** Ensures relay registration and heartbeat before starting desktop host sharing. */
-    suspend fun ensureHostReady() {
-        ensureRelayDeviceRegistered(configRepository.getConfig())
-    }
+    suspend fun ensureHostReady(): Result<Unit> = ensureRelayDeviceRegistered()
 
-    private suspend fun ensureRelayDeviceRegistered(config: LuminaConfig) {
+    private suspend fun ensureRelayDeviceRegistered(): Result<Unit> = relayRegistrationMutex.withLock {
+        // Always read inside the lock. A config observer and the setup flow can
+        // request registration together; using either caller's stale snapshot
+        // could create a second relay identity after the first request succeeds.
+        val config = configRepository.getConfig()
         if (!supportsHostMode) {
             relayHeartbeatJob?.cancel()
             relayHeartbeatJob = null
             relayHostSessionWatcher.stop()
-            return
+            return@withLock Result.success(Unit)
         }
 
         val relayUrl =
@@ -1035,7 +1062,7 @@ class HomeViewModel(
                 relayHeartbeatJob?.cancel()
                 relayHeartbeatJob = null
                 relayHostSessionWatcher.stop()
-                return
+                return@withLock Result.success(Unit)
             }
 
         val existingId = config.connectivity.relayDeviceId
@@ -1055,7 +1082,7 @@ class HomeViewModel(
                 }
             }
             startRelayHeartbeat(relayUrl, existingId, existingToken)
-            return
+            return@withLock Result.success(Unit)
         }
 
         intent { reduce { state.copy(isRegisteringRelayDevice = true) } }
@@ -1092,11 +1119,12 @@ class HomeViewModel(
                 }
             }
             startRelayHeartbeat(relayUrl, registration.deviceId, registration.token)
+            Result.success(Unit)
         } catch (e: Exception) {
             intent {
                 reduce { state.copy(error = e.message) }
-                postSideEffect(HomeSideEffect.ShowMessage(e.message ?: "Couldn't register with relay."))
             }
+            Result.failure(e)
         } finally {
             intent { reduce { state.copy(isRegisteringRelayDevice = false) } }
         }

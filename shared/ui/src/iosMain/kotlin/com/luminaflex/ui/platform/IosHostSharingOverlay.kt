@@ -32,18 +32,18 @@ fun IosHostSharingOverlay() {
             scope.launch { homeViewModel.ensureHostReady() }
         },
         onStartSharing = {
-            scope.launch {
-                homeViewModel.ensureHostReady()
+            runCatching {
+                homeViewModel.ensureHostReady().getOrThrow()
                 IosHostLauncher.startFromSettings(appConfig.streaming)
-                IosHostSharingUi.closeOnboarding()
+                check(IosHostLauncher.isRunning.value) {
+                    IosHostLauncher.lastError.value ?: "Couldn't start screen sharing"
+                }
             }
         },
         relayUrl = appConfig.connectivity.relayUrl,
         relayDeviceId = appConfig.connectivity.relayDeviceId,
         relayDevicePassword = appConfig.connectivity.relayDevicePassword,
         isRegisteringRelay = homeState.isRegisteringRelayDevice,
-        onCopied = { message -> homeViewModel.showCopiedMessage(message) },
-        onRotatePassword = { homeViewModel.rotateHostPassword() },
         remoteControlHint = "iOS can share your screen. Controlling this iPhone from another device is limited by platform policy.",
     )
 }

@@ -10,7 +10,9 @@ import androidx.compose.runtime.setValue
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.ui.viewmodel.HomeViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
 @Composable
@@ -32,21 +34,19 @@ fun DesktopHostSharingOverlay() {
             scope.launch { homeViewModel.ensureHostReady() }
         },
         onStartSharing = {
-            scope.launch {
-                homeViewModel.ensureHostReady()
-                DesktopHostLauncher.startFromSettings(appConfig.streaming)
-                DesktopHostSharingUi.closeOnboarding()
+            runCatching {
+                homeViewModel.ensureHostReady().getOrThrow()
+                withContext(Dispatchers.IO) {
+                    DesktopHostLauncher.startFromSettings(appConfig.streaming)
+                }
             }
         },
         relayUrl = appConfig.connectivity.relayUrl,
         relayDeviceId = appConfig.connectivity.relayDeviceId,
         relayDevicePassword = appConfig.connectivity.relayDevicePassword,
         isRegisteringRelay = homeState.isRegisteringRelayDevice,
-        onCopied = { message -> homeViewModel.showCopiedMessage(message) },
         relayUrlDraft = relayUrlDraft,
         onRelayUrlDraftChange = { relayUrlDraft = it },
-        onApplyRelayUrl = { homeViewModel.configureRelayUrl(relayUrlDraft) },
-        onCreateSupportCode = { homeViewModel.createHostSupportCode() },
-        onRotatePassword = { homeViewModel.rotateHostPassword() },
+        onApplyRelayUrl = { url -> homeViewModel.configureRelayForHost(url) },
     )
 }
