@@ -716,7 +716,7 @@ class HomeViewModel(
     }
 
     fun setStreamQualityPreset(preset: StreamQualityPreset) = intent {
-        val enableColor = preset == StreamQualityPreset.WIDE_P3 || state.settings.highQualityColor
+        val enableColor = state.settings.highQualityColor
         val profile =
             StreamQualityProfiles.resolve(
                 configRepository.getConfig().streaming.copy(

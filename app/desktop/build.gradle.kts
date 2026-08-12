@@ -1,6 +1,4 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -42,61 +40,45 @@ koinCompiler {
 }
 
 val luminaResourcesRoot = layout.buildDirectory.dir("compose/resources")
+val luminaProjectRoot = rootProject.projectDir
+val luminaReleaseDir = luminaProjectRoot.resolve("rust/target/release")
+val luminaStagingDir = layout.buildDirectory.dir("compose/resources/common")
+val luminaOsName = System.getProperty("os.name").lowercase()
+val luminaHostSuffix = if (luminaOsName.contains("win")) ".exe" else ""
+val luminaNativeLibraryName =
+    when {
+        luminaOsName.contains("mac") -> "liblumina_ffi.dylib"
+        luminaOsName.contains("win") -> "lumina_ffi.dll"
+        else -> "liblumina_ffi.so"
+    }
+val luminaHostBinary = luminaReleaseDir.resolve("lumina-host-agent$luminaHostSuffix")
+val luminaNativeLibrary = luminaReleaseDir.resolve(luminaNativeLibraryName)
 
-val stageLuminaBinaries = tasks.register("stageLuminaBinaries") {
+val verifyLuminaBinaries = tasks.register<Exec>("verifyLuminaBinaries") {
+    group = "distribution"
+    description = "Fail when the current platform's release host or FFI library is missing"
+    if (luminaOsName.contains("win")) {
+        commandLine(
+            "cmd",
+            "/c",
+            "if not exist \"$luminaHostBinary\" exit /b 1 & if not exist \"$luminaNativeLibrary\" exit /b 1",
+        )
+    } else {
+        commandLine(
+            "/bin/sh",
+            "-c",
+            "test -f \"$luminaHostBinary\" && test -f \"$luminaNativeLibrary\"",
+        )
+    }
+}
+
+val stageLuminaBinaries = tasks.register<Sync>("stageLuminaBinaries") {
     group = "distribution"
     description = "Stage lumina-host-agent + liblumina_ffi into Compose app resources"
-    val outDir = luminaResourcesRoot.map { it.dir("common") }
-    outputs.dir(outDir)
-    doLast {
-        val root = rootProject.projectDir
-        val releaseDir = root.resolve("rust/target/release")
-        val dest = outDir.get().asFile
-        val binDir = dest.resolve("bin")
-        binDir.mkdirs()
-
-        val os = System.getProperty("os.name").lowercase()
-        val arch = System.getProperty("os.arch").lowercase()
-        val platform =
-            when {
-                os.contains("mac") -> "macos-$arch"
-                os.contains("win") -> "windows-$arch"
-                else -> "linux-$arch"
-            }
-        val hostSuffix = if (os.contains("win")) ".exe" else ""
-        val hostSrc = releaseDir.resolve("lumina-host-agent$hostSuffix")
-        if (!hostSrc.isFile) {
-            throw GradleException(
-                "Missing $hostSrc — run ./scripts/build-rust.sh release or cargo build --release -p lumina-host-agent first",
-            )
-        }
-        val hostNamed = binDir.resolve("lumina-host-agent-$platform$hostSuffix")
-        val hostPlain = binDir.resolve("lumina-host-agent$hostSuffix")
-        Files.copy(hostSrc.toPath(), hostNamed.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        Files.copy(hostSrc.toPath(), hostPlain.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        hostNamed.setExecutable(true)
-        hostPlain.setExecutable(true)
-
-        val libCandidates =
-            listOf(
-                "liblumina_ffi.dylib",
-                "liblumina_ffi.so",
-                "lumina_ffi.dll",
-            )
-        var copiedLib = false
-        for (name in libCandidates) {
-            val src = releaseDir.resolve(name)
-            if (src.isFile) {
-                Files.copy(src.toPath(), dest.resolve(name).toPath(), StandardCopyOption.REPLACE_EXISTING)
-                Files.copy(src.toPath(), binDir.resolve(name).toPath(), StandardCopyOption.REPLACE_EXISTING)
-                copiedLib = true
-            }
-        }
-        if (!copiedLib) {
-            logger.warn("No liblumina_ffi.* in $releaseDir — packaged app may fail to load UniFFI")
-        }
-        logger.lifecycle("Staged host + ffi into ${dest.absolutePath}")
-    }
+    dependsOn(verifyLuminaBinaries)
+    into(luminaStagingDir)
+    from(luminaHostBinary)
+    from(luminaNativeLibrary)
 }
 
 compose.desktop {
@@ -106,7 +88,14 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "LuminaFlex"
-            packageVersion = "1.0.0"
+            // Apple's jpackage backend rejects a leading-zero pre-release version.
+            // The product's semantic version remains in gradle.properties.
+            packageVersion =
+                if (luminaOsName.contains("mac")) {
+                    "1.0.0"
+                } else {
+                    providers.gradleProperty("lumina.version").get().removeSuffix("-SNAPSHOT")
+                }
             description = "LuminaFlex Remote Desktop"
             vendor = "LuminaFlex"
             // jpackage copies this tree into the app resources dir
@@ -122,4 +111,8 @@ compose.desktop {
 // Ensure binaries are staged before any package* task.
 tasks.matching { it.name.startsWith("package") }.configureEach {
     dependsOn(stageLuminaBinaries)
+}
+tasks.matching { it.name == "prepareAppResources" }.configureEach {
+    dependsOn(stageLuminaBinaries)
+    inputs.dir(luminaStagingDir).withPropertyName("luminaNativeResources")
 }

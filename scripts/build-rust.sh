@@ -26,7 +26,9 @@ if ((${#HOST_FEATURES[@]} > 0)); then
 fi
 
 echo "==> Building Android arm64 FFI..."
-if command -v cargo-ndk &>/dev/null; then
+if [[ "${SKIP_MOBILE:-0}" == "1" ]]; then
+  echo "SKIP_MOBILE=1 — skipping Android native libraries"
+elif command -v cargo-ndk &>/dev/null; then
   cargo ndk -t arm64-v8a -t x86_64 \
     -o ../shared/engine/src/androidMain/jniLibs \
     build "${EXTRA_ARGS[@]}" --no-default-features -p lumina-ffi
@@ -38,9 +40,21 @@ if [[ "$TARGET" == "release" ]]; then
   echo "==> Generating UniFFI Kotlin bindings (release)..."
   mkdir -p ../shared/engine/generated/uniffi
   BINDGEN_ARGS=(--features bindgen-cli --bin uniffi-bindgen -- generate --language kotlin --library --out-dir ../shared/engine/generated/uniffi)
-  cargo run "${BINDGEN_ARGS[@]}" target/release/liblumina_ffi.dylib 2>/dev/null \
-    || cargo run "${BINDGEN_ARGS[@]}" target/release/liblumina_ffi.so 2>/dev/null \
-    || cargo run "${BINDGEN_ARGS[@]}" target/debug/liblumina_ffi.dylib
+  FFI_LIBRARY=""
+  for candidate in \
+    target/release/liblumina_ffi.dylib \
+    target/release/liblumina_ffi.so \
+    target/release/lumina_ffi.dll; do
+    if [[ -f "$candidate" ]]; then
+      FFI_LIBRARY="$candidate"
+      break
+    fi
+  done
+  if [[ -z "$FFI_LIBRARY" ]]; then
+    echo "FAIL: release liblumina_ffi library was not produced" >&2
+    exit 1
+  fi
+  cargo run "${BINDGEN_ARGS[@]}" "$FFI_LIBRARY"
 else
   "$ROOT/scripts/bindgen-kotlin.sh"
 fi

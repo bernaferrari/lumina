@@ -4,7 +4,7 @@ End users cannot complete the CRD experience without installable artifacts. Engi
 
 | Channel | Deliverable | Status |
 |---------|-------------|--------|
-| **macOS** | Signed `.dmg` or Mac App Store; notarized host + viewer | Planned |
+| **macOS** | Signed `.dmg` or Mac App Store; notarized host + viewer | Unsigned DMG build verified; signing planned |
 | **Windows** | Signed MSI/MSIX; auto-update channel | Planned |
 | **Android** | Play Store listing; MediaProjection disclosures | Planned |
 | **iOS** | App Store viewer (host optional) | Planned |
@@ -60,9 +60,16 @@ Script `scripts/onboard-host.sh` remains for CI and power users only.
 
 ```bash
 ./scripts/package-desktop.sh
-# artifacts under ./dist/  (DMG/MSI/DEB when Gradle supports the OS,
-# plus dist/lumina-host-bundle/share-screen.sh for LAN host without the full UI)
+# artifacts under ./dist/: exactly one native installer for the current OS,
+# a CLI host bundle, and SHA256SUMS
 ```
+
+The command is intentionally fail-closed. It rebuilds the Rust release workspace,
+requires the current platform's `lumina-host-agent` and `lumina_ffi` library,
+removes stale installer output, runs only the current platform's package task, and
+rejects a missing or implausibly small installer. The packaged app extracts the
+embedded host agent to its managed runtime directory and restores its executable
+permission on Unix platforms.
 
 CLI-only host bundle (no Gradle):
 
@@ -73,11 +80,15 @@ SKIP_GRADLE=1 ./scripts/package-desktop.sh
 DEVICE_PASSWORD=secret ./dist/lumina-host-bundle/share-screen.sh
 ```
 
-For local QA before signing/notarization (Gradle only):
+`SKIP_RUST=1` is only safe when current release binaries already exist. Gradle
+packaging still verifies those binaries and fails when they are absent.
+
+For local QA before signing/notarization:
 
 ```bash
-./scripts/build-rust.sh
-./gradlew :app:desktop:packageDmg :app:desktop:packageMsi :app:desktop:packageDeb --no-daemon
+SKIP_MOBILE=1 ./scripts/build-rust.sh release
+./gradlew :app:desktop:packageDmg --no-daemon # macOS
+# use packageMsi on Windows or packageDeb on Linux
 ```
 
 Artifacts land under `app/desktop/build/compose/binaries/main/` (`dmg`, `msi`, `deb`) and are copied to `./dist/` by `package-desktop.sh`. macOS Gatekeeper will block unsigned builds until you sign and notarize.

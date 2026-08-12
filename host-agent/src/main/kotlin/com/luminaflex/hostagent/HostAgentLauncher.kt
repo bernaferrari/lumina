@@ -4,6 +4,8 @@ import com.luminaflex.domain.model.HostPowerAction
 import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.model.StreamingSettings
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Launches the Rust lumina-host-agent binary bundled with the distribution.
@@ -66,9 +68,10 @@ object HostAgentLauncher {
             }
         val name = "lumina-host-agent-$platform$suffix"
         val plain = "lumina-host-agent$suffix"
+        val packagedResources = System.getProperty("compose.application.resources.dir")?.let(::File)
         val candidates = mutableListOf<File>()
         // Packaged Compose desktop app resources (jpackage).
-        System.getProperty("compose.application.resources.dir")?.let { dir ->
+        packagedResources?.let { dir ->
             candidates += File(dir, "bin/$name")
             candidates += File(dir, "bin/$plain")
             candidates += File(dir, name)
@@ -82,12 +85,35 @@ object HostAgentLauncher {
         // Also check rust release output during development.
         candidates += File("rust/target/release/$plain")
         candidates += File("../rust/target/release/$plain")
-        return candidates.firstOrNull { it.isFile && it.canExecute() }
+        val binary = candidates.firstOrNull(File::isFile)
             ?: throw IllegalStateException(
                 "lumina-host-agent binary not found (looked for $name / $plain under " +
                     "compose resources, bin/, and rust/target/release). " +
                     "Run ./scripts/build-rust.sh release or package-desktop.sh first.",
             )
+        if (packagedResources != null && binary.toPath().startsWith(packagedResources.toPath())) {
+            return installPackagedBinary(binary, plain)
+        }
+        check(binary.canExecute()) {
+            "lumina-host-agent is not executable: ${binary.absolutePath}"
+        }
+        return binary
+    }
+
+    private fun installPackagedBinary(source: File, fileName: String): File {
+        val userHome = System.getProperty("user.home") ?: "."
+        val installDirectory = File(userHome, ".luminaflex/bin").apply { mkdirs() }
+        check(installDirectory.isDirectory) {
+            "Could not create LuminaFlex runtime directory: ${installDirectory.absolutePath}"
+        }
+        val installed = File(installDirectory, fileName)
+        Files.copy(source.toPath(), installed.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        if (!System.getProperty("os.name").lowercase().contains("win")) {
+            check(installed.setExecutable(true, true) && installed.canExecute()) {
+                "Could not make the LuminaFlex host executable: ${installed.absolutePath}"
+            }
+        }
+        return installed
     }
 
     fun buildCommand(config: Config): List<String> = buildList {

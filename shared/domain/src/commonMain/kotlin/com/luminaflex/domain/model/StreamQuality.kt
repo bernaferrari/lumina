@@ -17,7 +17,7 @@ enum class StreamQualityPreset {
     /** Apple 5K / ultrawide retina displays. */
     RETINA_5K,
 
-    /** Wide Display P3 color on supported Mac displays. */
+    /** Kept only so older saved configs migrate to 4K + wide color without losing settings. */
     WIDE_P3,
 }
 
@@ -41,7 +41,7 @@ data class StreamQualityProfile(
             StreamQualityPreset.BALANCED_1080P -> "1080p"
             StreamQualityPreset.SHARP_4K -> "4K"
             StreamQualityPreset.RETINA_5K -> "5K"
-            StreamQualityPreset.WIDE_P3 -> "P3 Wide Color"
+            StreamQualityPreset.WIDE_P3 -> "4K"
         }
 
     val detailLine: String
@@ -91,7 +91,7 @@ object StreamQualityProfiles {
             colorSpace = ColorSpace.SRGB,
         )
 
-    val WideP3 =
+    private val LegacyWideP3 =
         StreamQualityProfile(
             preset = StreamQualityPreset.WIDE_P3,
             resolution = Resolution.UHD_4K,
@@ -105,7 +105,7 @@ object StreamQualityProfiles {
         StreamQualityPreset.BALANCED_1080P -> Balanced1080p
         StreamQualityPreset.SHARP_4K -> Sharp4K
         StreamQualityPreset.RETINA_5K -> Retina5K
-        StreamQualityPreset.WIDE_P3 -> WideP3
+        StreamQualityPreset.WIDE_P3 -> LegacyWideP3
     }
 
     fun resolve(settings: StreamingSettings): StreamQualityProfile {
@@ -115,7 +115,7 @@ object StreamQualityProfiles {
                 StreamQualityPreset.BALANCED_1080P -> Balanced1080p
                 StreamQualityPreset.SHARP_4K -> Sharp4K
                 StreamQualityPreset.RETINA_5K -> Retina5K
-                StreamQualityPreset.WIDE_P3 -> if (settings.wideColorEnabled) WideP3 else Balanced1080p
+                StreamQualityPreset.WIDE_P3 -> LegacyWideP3
             }
         return if (settings.wideColorEnabled && base.colorSpace != ColorSpace.DISPLAY_P3) {
             base.withHighQualityColor()

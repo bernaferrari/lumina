@@ -16,16 +16,15 @@ cd "$ROOT"
 
 DIST="${DIST:-$ROOT/dist}"
 mkdir -p "$DIST"
+CHECKSUMS="$DIST/SHA256SUMS"
+: > "$CHECKSUMS"
 
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
 echo "==> Package desktop (os=${OS})"
 
 if [[ "${SKIP_RUST:-0}" != "1" ]]; then
-  echo "==> Release host agent (+ gateway for LAN web)"
-  cargo build --release \
-    -p lumina-host-agent \
-    -p lumina-web-gateway \
-    --manifest-path rust/Cargo.toml
+  echo "==> Build release workspace, native engine, and host hardware path"
+  SKIP_MOBILE=1 ./scripts/build-rust.sh release
 fi
 
 HOST_BIN="$ROOT/rust/target/release/lumina-host-agent"
@@ -98,45 +97,75 @@ EOF
 
 echo "==> Staged CLI host bundle at $STAGE"
 
+record_checksum() {
+  local artifact="$1" digest
+  if command -v sha256sum >/dev/null 2>&1; then
+    digest="$(sha256sum "$artifact" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    digest="$(shasum -a 256 "$artifact" | awk '{print $1}')"
+  elif command -v openssl >/dev/null 2>&1; then
+    digest="$(openssl dgst -sha256 "$artifact" | awk '{print $NF}')"
+  else
+    echo "FAIL: sha256sum, shasum, or openssl is required to checksum packages" >&2
+    exit 1
+  fi
+  printf '%s  %s\n' "$digest" "$(basename "$artifact")" >> "$CHECKSUMS"
+}
+
+BUNDLE_ARCHIVE="$DIST/lumina-host-bundle-${OS}.tar.gz"
+tar -czf "$BUNDLE_ARCHIVE" -C "$DIST" "$(basename "$STAGE")"
+record_checksum "$BUNDLE_ARCHIVE"
+
 if [[ "${SKIP_GRADLE:-0}" == "1" ]]; then
   echo "SKIP_GRADLE=1 — done (CLI bundle only)"
   exit 0
 fi
 
-echo "==> Build native library for desktop engine"
-if [[ -x scripts/build-rust.sh ]]; then
-  ./scripts/build-rust.sh release || ./scripts/build-rust.sh || true
-fi
-
 echo "==> Compose desktop native distribution"
 case "$OS" in
   darwin*)
-    ./gradlew :app:desktop:packageDmg --no-daemon
-    echo "==> Copy DMG artifacts"
-    find app/desktop/build/compose/binaries -name '*.dmg' -print -exec cp -f {} "$DIST/" \;
+    PACKAGE_TASK=":app:desktop:packageDmg"
+    PACKAGE_EXT="dmg"
+    PACKAGE_OUTPUT_DIR="$ROOT/app/desktop/build/compose/binaries/main/dmg"
     ;;
   linux*)
-    ./gradlew :app:desktop:packageDeb --no-daemon || \
-      ./gradlew :app:desktop:packageDistributionForCurrentOS --no-daemon || true
-    find app/desktop/build/compose/binaries -type f \( -name '*.deb' -o -name '*.raw' \) \
-      -print -exec cp -f {} "$DIST/" \; || true
+    PACKAGE_TASK=":app:desktop:packageDeb"
+    PACKAGE_EXT="deb"
+    PACKAGE_OUTPUT_DIR="$ROOT/app/desktop/build/compose/binaries/main/deb"
     ;;
   mingo* | msys* | cygwin* | windows*)
-    ./gradlew :app:desktop:packageMsi --no-daemon || true
-    find app/desktop/build/compose/binaries -name '*.msi' -print -exec cp -f {} "$DIST/" \; || true
+    PACKAGE_TASK=":app:desktop:packageMsi"
+    PACKAGE_EXT="msi"
+    PACKAGE_OUTPUT_DIR="$ROOT/app/desktop/build/compose/binaries/main/msi"
     ;;
   *)
-    echo "Unknown OS $OS — CLI bundle only"
+    echo "FAIL: unsupported desktop packaging host: $OS" >&2
+    exit 1
     ;;
 esac
 
-# Also run legacy rust-only release stager when present
-if [[ -x scripts/build-release.sh ]]; then
-  echo "==> Stage rust release binaries (build-release.sh)"
-  ./scripts/build-release.sh || true
+rm -rf "$PACKAGE_OUTPUT_DIR"
+./gradlew "$PACKAGE_TASK" --no-daemon
+
+artifact_count=0
+while IFS= read -r -d '' artifact; do
+  artifact_size="$(wc -c < "$artifact" | tr -d '[:space:]')"
+  if ((artifact_size < 1048576)); then
+    echo "FAIL: package is unexpectedly small ($artifact_size bytes): $artifact" >&2
+    exit 1
+  fi
+  destination="$DIST/$(basename "$artifact")"
+  cp -f "$artifact" "$destination"
+  record_checksum "$destination"
+  artifact_count=$((artifact_count + 1))
+done < <(find "$PACKAGE_OUTPUT_DIR" -type f -name "*.${PACKAGE_EXT}" -print0)
+
+if ((artifact_count == 0)); then
+  echo "FAIL: $PACKAGE_TASK completed without producing a .${PACKAGE_EXT} in $PACKAGE_OUTPUT_DIR" >&2
+  exit 1
 fi
 
 echo ""
 echo "Artifacts in $DIST:"
 ls -la "$DIST" | sed -n '1,40p'
-echo "package-desktop OK"
+echo "package-desktop OK ($artifact_count fresh .${PACKAGE_EXT} artifact(s))"

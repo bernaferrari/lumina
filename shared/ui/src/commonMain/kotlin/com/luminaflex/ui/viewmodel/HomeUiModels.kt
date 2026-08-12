@@ -106,7 +106,19 @@ sealed interface HomeSideEffect {
 }
 
 internal fun LuminaConfig.toHomeSettings(): HomeSettingsState {
-    val profile = StreamQualityProfiles.resolve(streaming)
+    val visibleQualityPreset =
+        if (streaming.qualityPreset == StreamQualityPreset.WIDE_P3) {
+            StreamQualityPreset.SHARP_4K
+        } else {
+            streaming.qualityPreset
+        }
+    val profile =
+        StreamQualityProfiles.resolve(
+            streaming.copy(
+                qualityPreset = visibleQualityPreset,
+                wideColorEnabled = streaming.wideColorEnabled || streaming.qualityPreset == StreamQualityPreset.WIDE_P3,
+            ),
+        )
     return HomeSettingsState(
         autoFindDevices = connectivity.mdnsDiscovery,
         autoConnectEnabled = app.autoConnectEnabled,
@@ -116,8 +128,8 @@ internal fun LuminaConfig.toHomeSettings(): HomeSettingsState {
         hostLiveNotification = app.hostLiveNotification,
         theme = app.theme,
         accent = app.accent,
-        streamQualityPreset = streaming.qualityPreset,
-        highQualityColor = streaming.wideColorEnabled,
+        streamQualityPreset = visibleQualityPreset,
+        highQualityColor = streaming.wideColorEnabled || streaming.qualityPreset == StreamQualityPreset.WIDE_P3,
         smoothScaling = viewer.smoothScaling,
         streamQualitySummary = "${profile.label} · ${profile.detailLine}",
         frameRateLock = streaming.frameRateLock,

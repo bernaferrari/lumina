@@ -10,14 +10,13 @@ actual fun menuBarIconSettingTitle(): String {
 actual fun menuBarIconSettingDescription(): String {
     val os = System.getProperty("os.name").orEmpty().lowercase()
     return if (os.contains("mac")) {
-        "Quick access to share this Mac from the top menu bar. The icon still appears while you are sharing, even if this is off."
+        "Keep sharing controls in the menu bar."
     } else {
-        "Quick access to share this PC from the system tray. The icon still appears while you are sharing, even if this is off."
+        "Keep sharing controls in the system tray."
     }
 }
 
-actual fun hideDockWhenBackgroundedDescription(): String =
-    "Hide the Dock icon when the window is closed. Open the app from the menu bar icon."
+actual fun hideDockWhenBackgroundedDescription(): String = "Keep LuminaFlex in the menu bar when its window is closed."
 
 actual val supportsHideDockWhenBackgrounded: Boolean =
     System.getProperty("os.name").orEmpty().lowercase().contains("mac")
