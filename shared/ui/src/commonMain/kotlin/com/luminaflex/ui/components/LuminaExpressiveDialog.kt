@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.luminaflex.ui.theme.LuminaExpressiveMotion
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Material 3 Expressive dialog — elevated surface with expressive motion. */
@@ -67,8 +67,8 @@ fun LuminaExpressiveDialog(
         closing = true
         visibility.targetState = false
         scope.launch {
-            // Keep the dialog mounted long enough for its short exit transition.
-            delay(160)
+            // Follow the actual motion duration (including the system's reduced-motion scale).
+            androidx.compose.runtime.snapshotFlow { visibility.isIdle && !visibility.currentState }.first { it }
             action()
         }
     }

@@ -39,6 +39,20 @@ class CredentialVaultTest {
     }
 
     @Test
+    fun sshPasswordIsEncryptedAndDoesNotReplaceProtocolPassword() = runBlocking {
+        val db = newDatabase()
+        val vault = CredentialVault(db)
+        vault.saveRdpPassword("rdp://pc:3389", "Office PC", "rdp-secret")
+        vault.saveSshPassword("rdp://pc:3389", "Office PC", "ssh-secret")
+
+        assertEquals("rdp-secret", vault.password("rdp://pc:3389"))
+        assertEquals("ssh-secret", vault.sshPassword("rdp://pc:3389"))
+        val raw = db.credentialsQueries.selectByHostId("rdp://pc:3389#ssh").executeAsOne().password_encrypted!!
+        assertTrue(SecretCipher.isSealed(raw))
+        assertFalse(raw.contains("ssh-secret"))
+    }
+
+    @Test
     fun persistedBytesAreNotPlaintextNorBase64OfIt() = runBlocking {
         val db = newDatabase()
         val vault = CredentialVault(db)

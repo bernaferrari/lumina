@@ -107,6 +107,8 @@ internal fun LazyListScope.vncMachineListItems(
     previewStore: HostPreviewStore,
     onConnect: (VncMachine) -> Unit,
     onWake: (VncMachine) -> Unit,
+    onEdit: (VncMachine) -> Unit,
+    onRemove: (VncMachine) -> Unit,
 ) {
     if (machines.isEmpty()) return
     item {
@@ -123,6 +125,8 @@ internal fun LazyListScope.vncMachineListItems(
             previewStore = previewStore,
             onConnect = { onConnect(machine) },
             onWake = machine.wakeMacAddress?.let { { onWake(machine) } },
+            onEdit = { onEdit(machine) },
+            onRemove = { onRemove(machine) },
         )
     }
 }
@@ -132,6 +136,8 @@ internal fun LazyGridScope.vncMachineGridItems(
     previewStore: HostPreviewStore,
     onConnect: (VncMachine) -> Unit,
     onWake: (VncMachine) -> Unit,
+    onEdit: (VncMachine) -> Unit,
+    onRemove: (VncMachine) -> Unit,
 ) {
     if (machines.isEmpty()) return
     item(span = { GridItemSpan(2) }) {
@@ -148,6 +154,8 @@ internal fun LazyGridScope.vncMachineGridItems(
             previewStore = previewStore,
             onConnect = { onConnect(machine) },
             onWake = machine.wakeMacAddress?.let { { onWake(machine) } },
+            onEdit = { onEdit(machine) },
+            onRemove = { onRemove(machine) },
         )
     }
 }
@@ -158,6 +166,8 @@ private fun VncMachinePreviewItem(
     previewStore: HostPreviewStore,
     onConnect: () -> Unit,
     onWake: (() -> Unit)? = null,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit,
 ) {
     val status =
         buildString {
@@ -174,6 +184,9 @@ private fun VncMachinePreviewItem(
         previewStore = previewStore,
         onConnect = onConnect,
         onWake = onWake,
+        onRename = onEdit,
+        editLabel = "Edit connection",
+        onRemove = onRemove,
     )
 }
 
@@ -182,6 +195,8 @@ internal fun LazyListScope.rdpMachineListItems(
     previewStore: HostPreviewStore,
     onConnect: (RdpMachine) -> Unit,
     onWake: (RdpMachine) -> Unit,
+    onEdit: (RdpMachine) -> Unit,
+    onRemove: (RdpMachine) -> Unit,
 ) {
     if (machines.isEmpty()) return
     item {
@@ -198,6 +213,8 @@ internal fun LazyListScope.rdpMachineListItems(
             previewStore = previewStore,
             onConnect = { onConnect(machine) },
             onWake = machine.wakeMacAddress?.let { { onWake(machine) } },
+            onEdit = { onEdit(machine) },
+            onRemove = { onRemove(machine) },
         )
     }
 }
@@ -207,6 +224,8 @@ internal fun LazyGridScope.rdpMachineGridItems(
     previewStore: HostPreviewStore,
     onConnect: (RdpMachine) -> Unit,
     onWake: (RdpMachine) -> Unit,
+    onEdit: (RdpMachine) -> Unit,
+    onRemove: (RdpMachine) -> Unit,
 ) {
     if (machines.isEmpty()) return
     item(span = { GridItemSpan(2) }) {
@@ -223,6 +242,8 @@ internal fun LazyGridScope.rdpMachineGridItems(
             previewStore = previewStore,
             onConnect = { onConnect(machine) },
             onWake = machine.wakeMacAddress?.let { { onWake(machine) } },
+            onEdit = { onEdit(machine) },
+            onRemove = { onRemove(machine) },
         )
     }
 }
@@ -233,6 +254,8 @@ private fun RdpMachinePreviewItem(
     previewStore: HostPreviewStore,
     onConnect: () -> Unit,
     onWake: (() -> Unit)? = null,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit,
 ) {
     val status =
         buildString {
@@ -248,5 +271,8 @@ private fun RdpMachinePreviewItem(
         previewStore = previewStore,
         onConnect = onConnect,
         onWake = onWake,
+        onRename = onEdit,
+        editLabel = "Edit connection",
+        onRemove = onRemove,
     )
 }

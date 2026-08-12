@@ -65,6 +65,7 @@ fun LuminaHostPreviewCard(
     onConnect: () -> Unit,
     onWake: (() -> Unit)? = null,
     onRename: (() -> Unit)? = null,
+    editLabel: String = "Rename",
     onRemove: (() -> Unit)? = null,
     onSetTransport: ((TransportPreference) -> Unit)? = null,
     /** Online status dot: green when online, gray when offline, hidden when null. */
@@ -192,7 +193,7 @@ fun LuminaHostPreviewCard(
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             onRename?.let {
                                 DropdownMenuItem(
-                                    text = { Text("Rename") },
+                                    text = { Text(editLabel) },
                                     onClick = {
                                         menuOpen = false
                                         it()

@@ -552,6 +552,12 @@ class HomeViewModel(
         postSideEffect(HomeSideEffect.ShowMessage("Saved ${machine.name}"))
     }
 
+    fun deleteVncMachine(machine: VncMachine) = intent {
+        homeConnect.deleteVncMachine(machine)
+        refreshVncMachines()
+        postSideEffect(HomeSideEffect.ShowMessage("Removed ${machine.name}"))
+    }
+
     fun connectToVncMachine(machine: VncMachine) = intent {
         interactionLogger.action(
             "screen.home",
@@ -581,6 +587,12 @@ class HomeViewModel(
         refreshRdpMachines()
         reduce { state.copy(addRdpMachineSheetVisible = false) }
         postSideEffect(HomeSideEffect.ShowMessage("Saved ${machine.name}"))
+    }
+
+    fun deleteRdpMachine(machine: RdpMachine) = intent {
+        homeConnect.deleteRdpMachine(machine)
+        refreshRdpMachines()
+        postSideEffect(HomeSideEffect.ShowMessage("Removed ${machine.name}"))
     }
 
     fun wakeVncMachine(machine: VncMachine) = intent {

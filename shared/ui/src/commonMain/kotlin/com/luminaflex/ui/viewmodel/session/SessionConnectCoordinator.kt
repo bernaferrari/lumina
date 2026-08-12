@@ -23,14 +23,31 @@ class SessionConnectCoordinator(
     private val credentialVault: CredentialVault,
 ) {
     suspend fun resolveProfile(hostId: String): ConnectionProfile {
-        vncMachineStore.profileForHostId(hostId)?.let { return it }
+        vncMachineStore.profileForHostId(hostId)?.let { return withVaultSshCredential(it) }
         val saved = sessionRepository.getProfiles().find { it.hostId == hostId || it.id == hostId }
         val config = configRepository.getConfig()
         val displayName =
             config.viewer.lastConnectedHostName?.takeIf {
                 config.viewer.lastConnectedHostId == hostId
             } ?: saved?.name ?: hostId
-        return connectionProfileForHost(hostId, displayName, saved)
+        return withVaultSshCredential(connectionProfileForHost(hostId, displayName, saved))
+    }
+
+    private suspend fun withVaultSshCredential(profile: ConnectionProfile): ConnectionProfile {
+        val sshTunnel = profile.sshTunnel
+        val inlinePassword = sshTunnel?.password
+        val sanitized =
+            if (!inlinePassword.isNullOrBlank()) {
+                // One-time compatibility migration for profiles written before SSH secrets moved to the vault.
+                credentialVault.saveSshPassword(profile.id, profile.name, inlinePassword)
+                profile.copy(sshTunnel = sshTunnel.copy(password = null)).also { sanitizedProfile ->
+                    sessionRepository.saveProfile(sanitizedProfile)
+                }
+            } else {
+                profile
+            }
+        val password = credentialVault.sshPassword(profile.id)
+        return sanitized.copy(sshTunnel = sanitized.sshTunnel?.copy(password = password))
     }
 
     fun buildClientCaps(config: LuminaConfig, profile: ConnectionProfile): Capability {

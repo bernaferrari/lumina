@@ -20,7 +20,7 @@ class RdpMachineStore(private val sessionRepository: SessionRepository, private 
         .sortedBy { it.name.lowercase() }
 
     suspend fun saveMachine(machine: RdpMachine) {
-        val profile = machine.toConnectionProfile()
+        val profile = machine.toConnectionProfile().withoutInlineSshPassword()
         sessionRepository.saveProfile(profile)
         hostRepository.upsertHost(machine.toRemoteHost())
     }
@@ -35,6 +35,8 @@ class RdpMachineStore(private val sessionRepository: SessionRepository, private 
         ?: sessionRepository.getProfiles().find { it.id == hostId }
 }
 
+private fun ConnectionProfile.withoutInlineSshPassword(): ConnectionProfile = copy(sshTunnel = sshTunnel?.copy(password = null))
+
 fun ConnectionProfile.toRdpMachine(): RdpMachine? {
     if (preferredTransport != TransportType.RDP && !isRdpHostId(hostId)) return null
     val endpoint = hostId.removePrefix("rdp://").removePrefix("RDP://")
@@ -47,7 +49,7 @@ fun ConnectionProfile.toRdpMachine(): RdpMachine? {
         username = rdpUsername.orEmpty(),
         domain = rdpDomain,
         wakeMacAddress = wakeMacAddress,
-        sshTunnel = sshTunnel,
+        sshTunnel = sshTunnel?.copy(password = null),
     )
 }
 

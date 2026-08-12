@@ -4,6 +4,8 @@ import com.luminaflex.domain.db.LuminaDatabase
 import kotlin.time.Clock
 
 class CredentialVault(private val database: LuminaDatabase) {
+    private fun sshCredentialId(hostId: String): String = "$hostId#ssh"
+
     suspend fun saveVncPassword(hostId: String, displayName: String, password: String) {
         savePassword(hostId, displayName, "VNC", password, vnc = true)
     }
@@ -14,6 +16,10 @@ class CredentialVault(private val database: LuminaDatabase) {
 
     suspend fun saveRdpPassword(hostId: String, displayName: String, password: String) {
         savePassword(hostId, displayName, "RDP", password, vnc = false)
+    }
+
+    suspend fun saveSshPassword(hostId: String, displayName: String, password: String) {
+        savePassword(sshCredentialId(hostId), displayName, "SSH", password, vnc = false)
     }
 
     private suspend fun savePassword(hostId: String, displayName: String, protocol: String, password: String, vnc: Boolean) {
@@ -38,7 +44,13 @@ class CredentialVault(private val database: LuminaDatabase) {
         return row.vnc_password?.let { SecretCipher.decrypt(it) }
     }
 
+    suspend fun sshPassword(hostId: String): String? = password(sshCredentialId(hostId))
+
     suspend fun remove(hostId: String) {
         database.credentialsQueries.deleteByHostId(hostId)
+    }
+
+    suspend fun removeSshPassword(hostId: String) {
+        remove(sshCredentialId(hostId))
     }
 }
