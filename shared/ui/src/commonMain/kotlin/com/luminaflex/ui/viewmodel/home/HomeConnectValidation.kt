@@ -10,10 +10,34 @@ import com.luminaflex.domain.model.LuminaConfig
  * this logic elsewhere (e.g. in ViewModel copy helpers).
  */
 object HomeConnectValidation {
-    /** Trims and strips a trailing slash; null when the result is empty. */
+    /** Trims a valid HTTP(S) relay base URL and strips its trailing slash. */
     fun normalizeRelayUrl(url: String): String? {
         val trimmed = url.trim().trimEnd('/')
-        return trimmed.takeIf { it.isNotEmpty() }
+        val schemeSeparator = trimmed.indexOf("://")
+        if (schemeSeparator <= 0) return null
+        val scheme = trimmed.substring(0, schemeSeparator).lowercase()
+        if (scheme != "http" && scheme != "https") return null
+        val remainder = trimmed.substring(schemeSeparator + 3)
+        val authority = remainder.substringBefore('/').substringBefore('?').substringBefore('#')
+        if (authority.isBlank() || authority.any(Char::isWhitespace) || '@' in authority) return null
+        return trimmed
+    }
+
+    /**
+     * Applies a relay endpoint without carrying credentials across relay servers.
+     * Device identities and tokens are scoped to the relay that issued them.
+     */
+    fun withRelayUrl(config: LuminaConfig, normalizedRelayUrl: String): LuminaConfig {
+        val relayChanged = config.connectivity.relayUrl?.trimEnd('/') != normalizedRelayUrl
+        return config.copy(
+            connectivity =
+            config.connectivity.copy(
+                relayUrl = normalizedRelayUrl,
+                relayDeviceId = config.connectivity.relayDeviceId.takeUnless { relayChanged },
+                relayDevicePassword = config.connectivity.relayDevicePassword.takeUnless { relayChanged },
+                relayDeviceToken = config.connectivity.relayDeviceToken.takeUnless { relayChanged },
+            ),
+        )
     }
 
     /** Accepts exactly six digits (after trim). */

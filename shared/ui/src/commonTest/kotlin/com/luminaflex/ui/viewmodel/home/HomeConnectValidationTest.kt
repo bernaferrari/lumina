@@ -23,6 +23,51 @@ class HomeConnectValidationTest {
             HomeConnectValidation.normalizeRelayUrl("  https://relay.example.com/  "),
         )
         assertNull(HomeConnectValidation.normalizeRelayUrl("   "))
+        assertNull(HomeConnectValidation.normalizeRelayUrl("relay.example.com"))
+        assertNull(HomeConnectValidation.normalizeRelayUrl("ftp://relay.example.com"))
+        assertNull(HomeConnectValidation.normalizeRelayUrl("https://"))
+        assertNull(HomeConnectValidation.normalizeRelayUrl("https://user:password@relay.example.com"))
+    }
+
+    @Test
+    fun changingRelayUrl_clears_credentials_from_previous_server() {
+        val original =
+            LuminaConfig().copy(
+                connectivity =
+                LuminaConfig().connectivity.copy(
+                    relayUrl = "https://old.example.com",
+                    relayDeviceId = "123456789",
+                    relayDevicePassword = "secret",
+                    relayDeviceToken = "token",
+                ),
+            )
+
+        val updated = HomeConnectValidation.withRelayUrl(original, "https://new.example.com")
+
+        assertEquals("https://new.example.com", updated.connectivity.relayUrl)
+        assertNull(updated.connectivity.relayDeviceId)
+        assertNull(updated.connectivity.relayDevicePassword)
+        assertNull(updated.connectivity.relayDeviceToken)
+    }
+
+    @Test
+    fun equivalentRelayUrl_preserves_existing_identity() {
+        val original =
+            LuminaConfig().copy(
+                connectivity =
+                LuminaConfig().connectivity.copy(
+                    relayUrl = "https://relay.example.com/",
+                    relayDeviceId = "123456789",
+                    relayDevicePassword = "secret",
+                    relayDeviceToken = "token",
+                ),
+            )
+
+        val updated = HomeConnectValidation.withRelayUrl(original, "https://relay.example.com")
+
+        assertEquals("123456789", updated.connectivity.relayDeviceId)
+        assertEquals("secret", updated.connectivity.relayDevicePassword)
+        assertEquals("token", updated.connectivity.relayDeviceToken)
     }
 
     @Test

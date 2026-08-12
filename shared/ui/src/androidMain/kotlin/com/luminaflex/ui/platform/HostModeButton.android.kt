@@ -123,20 +123,23 @@ actual fun HostModeButton(modifier: Modifier) {
         onPrepareSharing = {
             scope.launch { homeViewModel.ensureHostReady() }
         },
-        onStartSharing = { pendingStartAfterOnboarding = true },
+        onStartSharing = {
+            Result.success(Unit)
+        },
+        onSharingStarted = {
+            pendingStartAfterOnboarding = true
+            showOnboarding = false
+        },
         relayUrl = appConfig.connectivity.relayUrl,
         relayDeviceId = appConfig.connectivity.relayDeviceId,
         relayDevicePassword = appConfig.connectivity.relayDevicePassword,
         isRegisteringRelay = homeState.isRegisteringRelayDevice,
-        onCopied = { message -> homeViewModel.showCopiedMessage(message) },
         relayUrlDraft = relayUrlDraft,
         onRelayUrlDraftChange = { relayUrlDraft = it },
-        onApplyRelayUrl = { homeViewModel.configureRelayUrl(relayUrlDraft) },
+        onApplyRelayUrl = { url -> homeViewModel.configureRelayForHost(url) },
         requirePinSet = true,
         hasPinSet = appConfig.security.pinHash != null,
         onSetPinRequested = { showHostPinDialog = true },
-        onCreateSupportCode = { homeViewModel.createHostSupportCode() },
-        onRotatePassword = { homeViewModel.rotateHostPassword() },
         remoteControlHint =
         if (remoteControlEnabled) {
             "Accessibility control is enabled — viewers can tap and scroll on this device."
