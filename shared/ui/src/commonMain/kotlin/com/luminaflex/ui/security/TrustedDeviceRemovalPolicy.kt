@@ -1,10 +1,10 @@
 package com.luminaflex.ui.security
 
-/** Copy policy for the security-sensitive trusted-device removal confirmation. */
+/** Copy policy for the security-sensitive trusted-computer removal confirmation. */
 internal object TrustedDeviceRemovalPolicy {
     fun message(trustedDeviceCount: Int): String = if (trustedDeviceCount <= 1) {
-        "Removing the last trusted device allows any device to request a session."
+        "Removing the last trusted computer lets this app connect to any computer."
     } else {
-        "This device will no longer be allowed to start a session."
+        "This app will no longer connect to this computer automatically."
     }
 }

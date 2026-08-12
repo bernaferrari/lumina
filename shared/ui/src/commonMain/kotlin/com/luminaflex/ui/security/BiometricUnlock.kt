@@ -1,6 +1,6 @@
 package com.luminaflex.ui.security
 
-/** Platform biometric prompt — Android uses BiometricPrompt; desktop/iOS return false. */
+/** Platform biometric prompt. Implementations must never block the UI thread. */
 expect fun isBiometricUnlockAvailable(): Boolean
 
-expect fun requestBiometricUnlock(title: String): Boolean
+expect suspend fun requestBiometricUnlock(title: String): Boolean

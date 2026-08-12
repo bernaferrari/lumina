@@ -4,10 +4,9 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.lang.ref.WeakReference
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
 
 private var activityRef: WeakReference<FragmentActivity>? = null
 
@@ -22,37 +21,35 @@ actual fun isBiometricUnlockAvailable(): Boolean {
         BiometricManager.BIOMETRIC_SUCCESS
 }
 
-actual fun requestBiometricUnlock(title: String): Boolean {
+actual suspend fun requestBiometricUnlock(title: String): Boolean {
     val activity = activityRef?.get() ?: return false
-    val success = AtomicBoolean(false)
-    val latch = CountDownLatch(1)
-    val executor = ContextCompat.getMainExecutor(activity)
-    val prompt =
-        BiometricPrompt(
-            activity,
-            executor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    success.set(true)
-                    latch.countDown()
-                }
+    return suspendCancellableCoroutine { continuation ->
+        val prompt =
+            BiometricPrompt(
+                activity,
+                ContextCompat.getMainExecutor(activity),
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        if (continuation.isActive) continuation.resume(true)
+                    }
 
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    latch.countDown()
-                }
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        if (continuation.isActive) continuation.resume(false)
+                    }
 
-                override fun onAuthenticationFailed() = Unit
-            },
+                    // A failed scan keeps the system prompt open so the user can retry.
+                    override fun onAuthenticationFailed() = Unit
+                },
+            )
+        continuation.invokeOnCancellation { prompt.cancelAuthentication() }
+        prompt.authenticate(
+            BiometricPrompt.PromptInfo
+                .Builder()
+                .setTitle(title)
+                .setSubtitle("Confirm your identity to open LuminaFlex")
+                .setNegativeButtonText("Use PIN")
+                .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                .build(),
         )
-    prompt.authenticate(
-        BiometricPrompt.PromptInfo
-            .Builder()
-            .setTitle(title)
-            .setSubtitle("Confirm your identity to open LuminaFlex")
-            .setNegativeButtonText("Use PIN")
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .build(),
-    )
-    latch.await(30, TimeUnit.SECONDS)
-    return success.get()
+    }
 }

@@ -35,6 +35,8 @@ object HostAgentLauncher {
         val idleTimeoutMinutes: Int = 0,
         /** Hard cap on a single session's duration in minutes; 0 = unlimited (omit flag). */
         val maxSessionMinutes: Int = 0,
+        /** Viewer source ranges accepted by the host. Empty = allow all. */
+        val allowCidrs: List<String> = emptyList(),
         /** When true, host may execute reboot/shutdown/lock/logoff requested by the viewer. */
         val allowPowerActions: Boolean = false,
     ) {
@@ -116,8 +118,9 @@ object HostAgentLauncher {
         return installed
     }
 
-    fun buildCommand(config: Config): List<String> = buildList {
-        add(binaryPath().absolutePath)
+    fun buildCommand(config: Config): List<String> = listOf(binaryPath().absolutePath) + buildArguments(config)
+
+    internal fun buildArguments(config: Config): List<String> = buildList {
         add("--bind")
         add(config.bindAddress)
         add("--host-id")
@@ -166,6 +169,10 @@ object HostAgentLauncher {
         if (config.maxSessionMinutes > 0) {
             add("--max-session-minutes")
             add(config.maxSessionMinutes.toString())
+        }
+        config.allowCidrs.forEach { cidr ->
+            add("--allow-cidr")
+            add(cidr)
         }
         if (config.allowPowerActions) {
             add("--allow-power-actions")

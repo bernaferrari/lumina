@@ -40,6 +40,17 @@ object HomeConnectValidation {
         )
     }
 
+    /** Removes a relay and all credentials scoped to it. */
+    fun withoutRelay(config: LuminaConfig): LuminaConfig = config.copy(
+        connectivity =
+        config.connectivity.copy(
+            relayUrl = null,
+            relayDeviceId = null,
+            relayDevicePassword = null,
+            relayDeviceToken = null,
+        ),
+    )
+
     /** Accepts exactly six digits (after trim). */
     fun validateSupportCode(code: String): String? {
         val trimmed = code.trim()

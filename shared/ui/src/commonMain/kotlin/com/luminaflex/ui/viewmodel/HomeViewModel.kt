@@ -238,17 +238,26 @@ class HomeViewModel(
         connectivity
             .enableTailscale()
             .onSuccess {
+                homeSettings.setTailscaleEnabled(true)
                 val hosts = connectivity.discoverHosts()
                 hostPreviewStore.warmCache(hosts.map { it.id })
                 reduce {
                     state.copy(
                         hosts = hosts,
                         tailscaleActive = true,
+                        settings = state.settings.copy(tailscaleEnabled = true),
                         statusMessage = "Tailscale is on — you can connect from anywhere.",
                     )
                 }
                 postSideEffect(HomeSideEffect.ShowMessage("Tailscale is ready."))
             }.onFailure { error ->
+                homeSettings.setTailscaleEnabled(false)
+                reduce {
+                    state.copy(
+                        tailscaleActive = false,
+                        settings = state.settings.copy(tailscaleEnabled = false),
+                    )
+                }
                 postSideEffect(HomeSideEffect.ShowMessage(error.message ?: "Tailscale isn't available on this device."))
             }
     }
@@ -281,6 +290,21 @@ class HomeViewModel(
             )
         }
         discoverHosts(showErrors = false)
+    }
+
+    fun clearRelayUrl() = intent {
+        homeConnect.clearRelay()
+        relayHeartbeatJob?.cancel()
+        relayHeartbeatJob = null
+        relayHostSessionWatcher.stop()
+        reduce {
+            state.copy(
+                relayUrl = null,
+                settings = state.settings.copy(relayUrl = ""),
+                statusMessage = "Relay removed. Nearby connections still work.",
+            )
+        }
+        postSideEffect(HomeSideEffect.ShowMessage("Relay removed"))
     }
 
     /** Saves a relay URL and completes host registration before onboarding advances. */
@@ -727,9 +751,17 @@ class HomeViewModel(
     }
 
     fun setTailscaleEnabled(enabled: Boolean) = intent {
-        homeSettings.setTailscaleEnabled(enabled)
-        reduce { state.copy(settings = state.settings.copy(tailscaleEnabled = enabled)) }
-        if (enabled) enableTailscale()
+        if (enabled) {
+            enableTailscale()
+        } else {
+            homeSettings.setTailscaleEnabled(false)
+            reduce {
+                state.copy(
+                    tailscaleActive = false,
+                    settings = state.settings.copy(tailscaleEnabled = false),
+                )
+            }
+        }
     }
 
     fun setPhoneViewportDefault(enabled: Boolean) = intent {

@@ -34,6 +34,7 @@ object DesktopHostLauncher : KoinComponent {
             audio = appConfig.features.sessionAudio,
             idleTimeoutMinutes = appConfig.security.idleTimeoutMinutes,
             maxSessionMinutes = appConfig.security.maxSessionMinutes,
+            allowCidrs = appConfig.security.allowCidrList,
             // Host power actions stay off by default; operators opt in via CLI /
             // HostAgentLauncher.Config.allowPowerActions when packaging.
         )

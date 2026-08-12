@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -18,7 +19,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -29,7 +34,35 @@ import com.luminaflex.ui.components.LuminaExpressiveDialog
 fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
     var pin by remember(visible) { mutableStateOf("") }
     var confirm by remember(visible) { mutableStateOf("") }
-    var error by remember(visible) { mutableStateOf<String?>(null) }
+    var validationRequested by remember(visible) { mutableStateOf(false) }
+    val confirmFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val validationError =
+        if (!validationRequested) {
+            null
+        } else {
+            when {
+                pin.length < 4 -> "PIN must be at least 4 digits"
+                confirm.isBlank() -> "Enter the PIN again"
+                pin != confirm -> "PINs do not match"
+                else -> null
+            }
+        }
+
+    fun submit() {
+        validationRequested = true
+        val nextError = when {
+            pin.length < 4 -> "PIN must be at least 4 digits"
+            confirm.isBlank() -> "Enter the PIN again"
+            pin != confirm -> "PINs do not match"
+            else -> null
+        }
+        if (nextError == null) {
+            focusManager.clearFocus()
+            onConfirm(pin)
+            onDismiss()
+        }
+    }
 
     LuminaExpressiveDialog(
         visible = visible,
@@ -37,17 +70,8 @@ fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) ->
         title = "Create a PIN",
         modifier = Modifier.widthIn(max = 420.dp),
         confirmLabel = "Save",
-        confirmEnabled = pin.length >= 4 && pin == confirm,
-        onConfirm = {
-            when {
-                pin.length < 4 -> error = "PIN must be at least 4 digits"
-                pin != confirm -> error = "PINs do not match"
-                else -> {
-                    onConfirm(pin)
-                    onDismiss()
-                }
-            }
-        },
+        confirmEnabled = true,
+        onConfirm = ::submit,
     ) {
         Column {
             Text(
@@ -61,11 +85,11 @@ fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) ->
                     value = pin,
                     onValueChange = {
                         pin = it.filter(Char::isDigit).take(12)
-                        error = null
                     },
                     label = { Text("PIN") },
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { confirmFocus.requestFocus() }),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().height(64.dp),
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
@@ -75,18 +99,18 @@ fun SetPinDialog(visible: Boolean, onDismiss: () -> Unit, onConfirm: (String) ->
                     value = confirm,
                     onValueChange = {
                         confirm = it.filter(Char::isDigit).take(12)
-                        error = null
                     },
                     label = { Text("Confirm PIN") },
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth().height(64.dp),
+                    modifier = Modifier.fillMaxWidth().height(64.dp).focusRequester(confirmFocus),
                     shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
                     colors = pinFieldColors(),
                 )
             }
-            error?.let {
+            validationError?.let {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(text = it, color = MaterialTheme.colorScheme.error)
             }

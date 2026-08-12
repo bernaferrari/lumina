@@ -1,5 +1,6 @@
 package com.luminaflex.ui.viewmodel.home
 
+import com.luminaflex.domain.model.ConnectivitySettings
 import com.luminaflex.domain.model.LuminaConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -16,6 +17,29 @@ import kotlin.test.assertTrue
  * drift in the coordinator's validation surfaces here instead of passing silently.
  */
 class HomeConnectValidationTest {
+    @Test
+    fun removingRelayAlsoRemovesRelayScopedCredentials() {
+        val original =
+            LuminaConfig(
+                connectivity =
+                ConnectivitySettings(
+                    relayUrl = "https://relay.example.com",
+                    relayDeviceId = "123456789",
+                    relayDevicePassword = "password",
+                    relayDeviceToken = "token",
+                    relayDeviceName = "My computer",
+                ),
+            )
+
+        val updated = HomeConnectValidation.withoutRelay(original)
+
+        assertNull(updated.connectivity.relayUrl)
+        assertNull(updated.connectivity.relayDeviceId)
+        assertNull(updated.connectivity.relayDevicePassword)
+        assertNull(updated.connectivity.relayDeviceToken)
+        assertEquals("My computer", updated.connectivity.relayDeviceName)
+    }
+
     @Test
     fun normalizeRelayUrl_trims_and_strips_trailing_slash() {
         assertEquals(

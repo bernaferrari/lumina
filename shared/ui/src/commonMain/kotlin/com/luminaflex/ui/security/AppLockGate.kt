@@ -14,6 +14,10 @@ fun AppLockGate(config: LuminaConfig, content: @Composable () -> Unit) {
     val pinHash = config.security.pinHash
     val lockRequired = config.security.requirePin && !pinHash.isNullOrBlank()
 
+    ObserveAppBackground {
+        if (lockRequired) unlocked = false
+    }
+
     if (!lockRequired || unlocked) {
         content()
         return
@@ -25,7 +29,7 @@ fun AppLockGate(config: LuminaConfig, content: @Composable () -> Unit) {
         onUnlock = { pin -> PinHasher.verify(pin, pinHash) },
         onBiometricUnlock =
         if (config.security.biometricUnlock) {
-            { requestBiometricUnlock("Unlock LuminaFlex") }
+            suspend { requestBiometricUnlock("Unlock LuminaFlex") }
         } else {
             null
         },

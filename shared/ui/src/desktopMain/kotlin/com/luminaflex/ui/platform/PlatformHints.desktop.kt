@@ -14,4 +14,6 @@ actual val prefersSettingsDialog: Boolean = true
 
 actual val supportsPhoneViewportSetting: Boolean = true
 
+actual val supportsHostAccessPolicies: Boolean = true
+
 actual val interactionLogPlatformId: String = "desktop"

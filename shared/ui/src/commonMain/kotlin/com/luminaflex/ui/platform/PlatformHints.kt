@@ -20,5 +20,8 @@ expect val prefersSettingsDialog: Boolean
 /** Phone-sized viewer window preset — meaningful on desktop only. */
 expect val supportsPhoneViewportSetting: Boolean
 
+/** Whether host admission ranges and host session policies are enforced on this platform. */
+expect val supportsHostAccessPolicies: Boolean
+
 /** Platform id written into interaction event logs. */
 expect val interactionLogPlatformId: String

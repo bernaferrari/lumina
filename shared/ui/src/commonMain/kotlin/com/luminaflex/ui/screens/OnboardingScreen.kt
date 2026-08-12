@@ -93,12 +93,7 @@ private const val STEP_COUNT = 3
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OnboardingWizard(
-    onDismiss: () -> Unit,
-    onConnectToComputer: () -> Unit = {},
-    onShareComputer: () -> Unit = {},
-    modifier: Modifier = Modifier,
-) {
+fun OnboardingWizard(onDismiss: () -> Unit, onConnectToComputer: () -> Unit, onShareComputer: () -> Unit, modifier: Modifier = Modifier) {
     var step by remember { mutableIntStateOf(0) }
     var choice by remember { mutableStateOf<OnboardingChoice?>(null) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -121,10 +116,7 @@ fun OnboardingWizard(
                     onNext = {
                         when (step) {
                             0 -> step = 1
-                            1 -> {
-                                if (choice == null) choice = OnboardingChoice.CONNECT
-                                step = 2
-                            }
+                            1 -> if (choice != null) step = 2
                             else -> {
                                 val picked = choice
                                 onDismiss()
@@ -224,10 +216,7 @@ fun OnboardingWizard(
                         onNext = {
                             when (step) {
                                 0 -> step = 1
-                                1 -> {
-                                    if (choice == null) choice = OnboardingChoice.CONNECT
-                                    step = 2
-                                }
+                                1 -> if (choice != null) step = 2
                                 else -> {
                                     val picked = choice
                                     onDismiss()
@@ -543,6 +532,7 @@ private fun DesktopWizardFooter(step: Int, choice: OnboardingChoice?, onBack: ()
         }
         Button(
             onClick = onNext,
+            enabled = step != 1 || choice != null,
             modifier = Modifier.widthIn(min = 156.dp).height(52.dp),
         ) {
             Text(
@@ -1014,13 +1004,14 @@ private fun WizardFooter(step: Int, choice: OnboardingChoice?, onBack: () -> Uni
         }
         Button(
             onClick = onNext,
+            enabled = step != 1 || choice != null,
             modifier = Modifier.weight(1f),
         ) {
             Text(
                 text =
                 when {
                     step == 0 -> "Next"
-                    step == 1 && choice == null -> "Continue"
+                    step == 1 && choice == null -> "Choose a path"
                     step >= STEP_COUNT - 1 -> "Get started"
                     else -> "Next"
                 },

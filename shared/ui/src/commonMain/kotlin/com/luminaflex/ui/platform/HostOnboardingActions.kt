@@ -1,3 +1,3 @@
 package com.luminaflex.ui.platform
 
-expect fun requestHostOnboarding()
+expect fun requestHostOnboarding(): Boolean

@@ -52,6 +52,12 @@ class HomeConnectCoordinator(
         return normalized
     }
 
+    suspend fun clearRelay() {
+        configRepository.updateConfig { config ->
+            HomeConnectValidation.withoutRelay(config)
+        }
+    }
+
     suspend fun connectWithSupportCode(relayUrl: String, code: String): SupportCodeConnectResult {
         val conn = relayDeviceRegistry.connectWithSupportCode(relayUrl, code)
         rememberLastHost(conn.deviceId, conn.deviceId)

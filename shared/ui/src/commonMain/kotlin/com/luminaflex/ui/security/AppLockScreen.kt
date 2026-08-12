@@ -1,5 +1,6 @@
 package com.luminaflex.ui.security
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,11 +26,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 @Composable
 fun AppLockScreen(
@@ -38,16 +48,43 @@ fun AppLockScreen(
     biometricAvailable: Boolean,
     biometricEnabled: Boolean,
     onUnlock: (String) -> Boolean,
-    onBiometricUnlock: (() -> Boolean)?,
+    onBiometricUnlock: (suspend () -> Boolean)?,
     onUnlocked: () -> Unit,
 ) {
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var biometricInProgress by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+
+    fun submitPin() {
+        if (pin.length < 4) return
+        if (onUnlock(pin)) {
+            onUnlocked()
+        } else {
+            error = "Incorrect PIN"
+            pin = ""
+        }
+    }
+
+    fun requestBiometrics(showFailure: Boolean) {
+        val authenticate = onBiometricUnlock ?: return
+        if (biometricInProgress) return
+        scope.launch {
+            biometricInProgress = true
+            val succeeded = authenticate()
+            biometricInProgress = false
+            if (succeeded) {
+                onUnlocked()
+            } else if (showFailure) {
+                error = "Biometric unlock was canceled"
+            }
+        }
+    }
 
     LaunchedEffect(biometricAvailable, biometricEnabled) {
-        if (biometricAvailable && biometricEnabled && onBiometricUnlock?.invoke() == true) {
-            onUnlocked()
-        }
+        focusRequester.requestFocus()
+        if (biometricAvailable && biometricEnabled) requestBiometrics(showFailure = false)
     }
 
     Surface(modifier = Modifier.fillMaxSize()) {
@@ -55,6 +92,29 @@ fun AppLockScreen(
             modifier =
             Modifier
                 .fillMaxSize()
+                .focusRequester(focusRequester)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val digit = event.key.pinDigit()
+                    when {
+                        digit != null -> {
+                            if (pin.length < 12) pin += digit
+                            error = null
+                            true
+                        }
+                        event.key == Key.Backspace || event.key == Key.Delete -> {
+                            if (pin.isNotEmpty()) pin = pin.dropLast(1)
+                            error = null
+                            true
+                        }
+                        event.key == Key.Enter || event.key == Key.NumPadEnter -> {
+                            submitPin()
+                            true
+                        }
+                        else -> false
+                    }
+                }
                 .padding(horizontal = 28.dp, vertical = 48.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
@@ -100,29 +160,37 @@ fun AppLockScreen(
             )
             Spacer(modifier = Modifier.height(20.dp))
             Button(
-                onClick = {
-                    if (onUnlock(pin)) {
-                        onUnlocked()
-                    } else {
-                        error = "Incorrect PIN"
-                        pin = ""
-                    }
-                },
+                onClick = ::submitPin,
                 enabled = pin.length >= 4,
             ) {
                 Text("Unlock")
             }
             if (biometricAvailable && biometricEnabled && onBiometricUnlock != null) {
                 Spacer(modifier = Modifier.height(12.dp))
-                FilledTonalButton(onClick = {
-                    if (onBiometricUnlock()) onUnlocked() else error = "Biometric unlock failed"
-                }) {
+                FilledTonalButton(
+                    onClick = { requestBiometrics(showFailure = true) },
+                    enabled = !biometricInProgress,
+                ) {
                     Icon(Icons.Rounded.Fingerprint, contentDescription = null)
                     Text("Use biometrics", modifier = Modifier.padding(start = 8.dp))
                 }
             }
         }
     }
+}
+
+private fun Key.pinDigit(): String? = when (this) {
+    Key.Zero, Key.NumPad0 -> "0"
+    Key.One, Key.NumPad1 -> "1"
+    Key.Two, Key.NumPad2 -> "2"
+    Key.Three, Key.NumPad3 -> "3"
+    Key.Four, Key.NumPad4 -> "4"
+    Key.Five, Key.NumPad5 -> "5"
+    Key.Six, Key.NumPad6 -> "6"
+    Key.Seven, Key.NumPad7 -> "7"
+    Key.Eight, Key.NumPad8 -> "8"
+    Key.Nine, Key.NumPad9 -> "9"
+    else -> null
 }
 
 @Composable

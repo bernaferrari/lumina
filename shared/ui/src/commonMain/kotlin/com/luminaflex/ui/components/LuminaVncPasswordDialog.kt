@@ -3,6 +3,7 @@ package com.luminaflex.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -14,6 +15,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -35,6 +39,10 @@ fun LuminaVncPasswordDialog(
         authMode == VncAuthMode.MACOS_LOGIN ||
             (authMode == VncAuthMode.AUTO && initialUsername.isNullOrBlank())
     val canSubmit = password.isNotBlank() && (!needsUsername || username.isNotBlank())
+    val passwordFocus = remember { FocusRequester() }
+    fun submit() {
+        if (canSubmit) onSubmit(password, username.takeIf { it.isNotBlank() })
+    }
 
     LuminaExpressiveDialog(
         visible = visible,
@@ -42,9 +50,7 @@ fun LuminaVncPasswordDialog(
         title = "Sign in to $displayName",
         confirmLabel = "Connect",
         confirmEnabled = canSubmit,
-        onConfirm = {
-            onSubmit(password, username.takeIf { it.isNotBlank() })
-        },
+        onConfirm = ::submit,
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -67,6 +73,8 @@ fun LuminaVncPasswordDialog(
                     onValueChange = { username = it },
                     label = { Text("Username") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { passwordFocus.requestFocus() }),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -76,8 +84,9 @@ fun LuminaVncPasswordDialog(
                 label = { Text("Password") },
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                modifier = Modifier.fillMaxWidth().focusRequester(passwordFocus),
             )
         }
     }

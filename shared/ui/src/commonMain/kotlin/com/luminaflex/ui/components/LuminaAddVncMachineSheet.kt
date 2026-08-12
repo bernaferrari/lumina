@@ -53,6 +53,26 @@ fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (V
     var sshKeyPath by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.sshTunnel?.privateKeyPath.orEmpty()) }
     var sshSidecarOnly by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.sshTunnel?.sidecarOnly ?: false) }
     var wakeMacAddress by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.wakeMacAddress.orEmpty()) }
+    var confirmDiscard by remember(existing?.id, visible) { mutableStateOf(false) }
+
+    val isDirty =
+        name != existing?.name.orEmpty() ||
+            host != existing?.host.orEmpty() ||
+            portText != (existing?.port ?: 5900).toString() ||
+            authMode != (existing?.authMode ?: VncAuthMode.AUTO) ||
+            username != existing?.username.orEmpty() ||
+            useTls != (existing?.useTls ?: false) ||
+            sshEnabled != (existing?.sshTunnel != null) ||
+            sshHost != existing?.sshTunnel?.host.orEmpty() ||
+            sshPortText != (existing?.sshTunnel?.port ?: 22).toString() ||
+            sshUsername != existing?.sshTunnel?.username.orEmpty() ||
+            sshPassword != existing?.sshTunnel?.password.orEmpty() ||
+            sshKeyPath != existing?.sshTunnel?.privateKeyPath.orEmpty() ||
+            sshSidecarOnly != (existing?.sshTunnel?.sidecarOnly ?: false) ||
+            wakeMacAddress != existing?.wakeMacAddress.orEmpty()
+    fun requestDismiss() {
+        if (isDirty) confirmDiscard = true else onDismiss()
+    }
 
     val port = MachineEditorValidation.port(portText)
     val sshPort = MachineEditorValidation.port(sshPortText)
@@ -67,7 +87,7 @@ fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (V
         )
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::requestDismiss,
     ) {
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Column(
@@ -291,5 +311,14 @@ fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (V
                 }
             }
         }
+    }
+    LuminaExpressiveDialog(
+        visible = confirmDiscard,
+        onDismiss = { confirmDiscard = false },
+        title = "Discard changes?",
+        confirmLabel = "Discard",
+        onConfirm = onDismiss,
+    ) {
+        Text("Your connection details have not been saved.")
     }
 }

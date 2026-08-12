@@ -58,6 +58,25 @@ fun LuminaAddRdpMachineSheet(
     var sshUsername by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.sshTunnel?.username.orEmpty()) }
     var sshPassword by remember(existing?.id, visible) { mutableStateOf(existing?.sshTunnel?.password.orEmpty()) }
     var sshKeyPath by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.sshTunnel?.privateKeyPath.orEmpty()) }
+    var confirmDiscard by remember(existing?.id, visible) { mutableStateOf(false) }
+
+    val isDirty =
+        name != existing?.name.orEmpty() ||
+            host != existing?.host.orEmpty() ||
+            portText != (existing?.port ?: 3389).toString() ||
+            username != existing?.username.orEmpty() ||
+            domain != existing?.domain.orEmpty() ||
+            password.isNotEmpty() ||
+            wakeMacAddress != existing?.wakeMacAddress.orEmpty() ||
+            sshEnabled != (existing?.sshTunnel != null) ||
+            sshHost != existing?.sshTunnel?.host.orEmpty() ||
+            sshPortText != (existing?.sshTunnel?.port ?: 22).toString() ||
+            sshUsername != existing?.sshTunnel?.username.orEmpty() ||
+            sshPassword != existing?.sshTunnel?.password.orEmpty() ||
+            sshKeyPath != existing?.sshTunnel?.privateKeyPath.orEmpty()
+    fun requestDismiss() {
+        if (isDirty) confirmDiscard = true else onDismiss()
+    }
 
     val port = MachineEditorValidation.port(portText)
     val sshPort = MachineEditorValidation.port(sshPortText)
@@ -73,7 +92,7 @@ fun LuminaAddRdpMachineSheet(
         )
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::requestDismiss,
     ) {
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Column(
@@ -258,5 +277,14 @@ fun LuminaAddRdpMachineSheet(
                 }
             }
         }
+    }
+    LuminaExpressiveDialog(
+        visible = confirmDiscard,
+        onDismiss = { confirmDiscard = false },
+        title = "Discard changes?",
+        confirmLabel = "Discard",
+        onConfirm = onDismiss,
+    ) {
+        Text("Your connection details have not been saved.")
     }
 }

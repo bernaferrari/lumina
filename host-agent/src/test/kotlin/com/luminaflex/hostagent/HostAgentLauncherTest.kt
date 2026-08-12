@@ -9,6 +9,20 @@ import kotlin.test.assertTrue
 
 class HostAgentLauncherTest {
     @Test
+    fun hostAdmissionRangesAreForwardedToTheRustAgent() {
+        val command = HostAgentLauncher.buildArguments(
+            HostAgentLauncher.Config(
+                allowCidrs = listOf("192.168.1.0/24", "10.0.0.0/8"),
+            ),
+        )
+
+        val rangeFlags = command.indices
+            .filter { command[it] == "--allow-cidr" }
+            .map { command[it + 1] }
+        assertEquals(listOf("192.168.1.0/24", "10.0.0.0/8"), rangeFlags)
+    }
+
+    @Test
     fun packagedBinaryIsInstalledIntoWritableRuntimeDirectory() {
         val temporaryRoot = createTempDirectory("lumina-host-launcher-test").toFile()
         val resources = File(temporaryRoot, "resources").apply { mkdirs() }

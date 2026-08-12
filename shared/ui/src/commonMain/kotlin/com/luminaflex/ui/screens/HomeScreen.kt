@@ -67,6 +67,7 @@ import com.luminaflex.ui.components.homeSavedHostsItems
 import com.luminaflex.ui.components.session.RecordingsHomeEntry
 import com.luminaflex.ui.components.session.SessionRecordingPlayer
 import com.luminaflex.ui.components.session.SessionRecordingsSheet
+import com.luminaflex.ui.platform.HostModeButton
 import com.luminaflex.ui.platform.SessionRecording
 import com.luminaflex.ui.platform.TrackInteractionSurface
 import com.luminaflex.ui.platform.listSessionRecordings
@@ -82,6 +83,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
+
+@Composable
+private fun AndroidShareOnboarding(onDismiss: () -> Unit) {
+    LuminaExpressiveDialog(
+        visible = true,
+        onDismiss = onDismiss,
+        title = "Share this device",
+        confirmLabel = "Done",
+        onConfirm = onDismiss,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Grant screen capture and remote-control access, then start sharing.")
+            HostModeButton(modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -107,6 +124,7 @@ fun HomeScreen(
     var showRecordings by remember { mutableStateOf(false) }
     var playingRecording by remember { mutableStateOf<SessionRecording?>(null) }
     var recordings by remember { mutableStateOf<List<SessionRecording>>(emptyList()) }
+    var showAndroidShareOnboarding by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
     val hasNoComputers =
@@ -578,7 +596,17 @@ fun HomeScreen(
             state.savedHosts.isEmpty() &&
             state.hosts.isEmpty()
         ) {
-            OnboardingWizard(onDismiss = { viewModel.completeOnboarding() })
+            OnboardingWizard(
+                onDismiss = { viewModel.completeOnboarding() },
+                onConnectToComputer = { viewModel.discoverHosts() },
+                onShareComputer = {
+                    if (!requestHostOnboarding()) showAndroidShareOnboarding = true
+                },
+            )
+        }
+
+        if (showAndroidShareOnboarding) {
+            AndroidShareOnboarding(onDismiss = { showAndroidShareOnboarding = false })
         }
 
         playingRecording?.let { recording ->
