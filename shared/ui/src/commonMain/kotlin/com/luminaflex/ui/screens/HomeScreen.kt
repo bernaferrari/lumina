@@ -40,9 +40,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.luminaflex.domain.model.RdpMachine
+import com.luminaflex.domain.model.RemoteHost
+import com.luminaflex.domain.model.VncMachine
 import com.luminaflex.ui.components.LuminaAddRdpMachineSheet
 import com.luminaflex.ui.components.LuminaAddVncMachineSheet
 import com.luminaflex.ui.components.LuminaAmbientBackground
+import com.luminaflex.ui.components.LuminaExpressiveDialog
 import com.luminaflex.ui.components.LuminaInvitationSheet
 import com.luminaflex.ui.components.LuminaLoadingIndicator
 import com.luminaflex.ui.components.LuminaQuickStartGuide
@@ -93,9 +97,13 @@ fun HomeScreen(
     val hostStatuses by viewModel.hostStatuses.collectAsState()
     TrackInteractionSurface(surface = "screen.home")
     val scope = rememberCoroutineScope()
-    var relayUrlDraft by remember(state.relayUrl) { mutableStateOf(state.relayUrl.orEmpty()) }
     var renameHostId by remember { mutableStateOf<String?>(null) }
     var renameHostName by remember { mutableStateOf("") }
+    var editingVnc by remember { mutableStateOf<VncMachine?>(null) }
+    var editingRdp by remember { mutableStateOf<RdpMachine?>(null) }
+    var pendingDeleteVnc by remember { mutableStateOf<VncMachine?>(null) }
+    var pendingDeleteRdp by remember { mutableStateOf<RdpMachine?>(null) }
+    var pendingDeleteHost by remember { mutableStateOf<RemoteHost?>(null) }
     var showRecordings by remember { mutableStateOf(false) }
     var playingRecording by remember { mutableStateOf<SessionRecording?>(null) }
     var recordings by remember { mutableStateOf<List<SessionRecording>>(emptyList()) }
@@ -108,10 +116,6 @@ fun HomeScreen(
             state.rdpMachines.isEmpty() &&
             !state.isAutoConnecting
     val useDesktopEmptyHome = prefersSettingsDialog && hasNoComputers
-
-    LaunchedEffect(state.relayUrl) {
-        relayUrlDraft = state.relayUrl.orEmpty()
-    }
 
     LaunchedEffect(homeResumeToken) {
         if (homeResumeToken > 0) {
@@ -136,16 +140,75 @@ fun HomeScreen(
     )
 
     LuminaAddVncMachineSheet(
-        visible = state.addVncMachineSheetVisible,
-        onDismiss = { viewModel.closeAddVncMachineSheet() },
-        onSave = { viewModel.saveVncMachine(it) },
+        visible = state.addVncMachineSheetVisible || editingVnc != null,
+        onDismiss = {
+            editingVnc = null
+            viewModel.closeAddVncMachineSheet()
+        },
+        onSave = {
+            editingVnc = null
+            viewModel.saveVncMachine(it)
+        },
+        existing = editingVnc,
     )
 
     LuminaAddRdpMachineSheet(
-        visible = state.addRdpMachineSheetVisible,
-        onDismiss = { viewModel.closeAddRdpMachineSheet() },
-        onSave = { machine, password -> viewModel.saveRdpMachine(machine, password) },
+        visible = state.addRdpMachineSheetVisible || editingRdp != null,
+        onDismiss = {
+            editingRdp = null
+            viewModel.closeAddRdpMachineSheet()
+        },
+        onSave = { machine, password ->
+            editingRdp = null
+            viewModel.saveRdpMachine(machine, password)
+        },
+        existing = editingRdp,
     )
+
+    pendingDeleteVnc?.let { machine ->
+        LuminaExpressiveDialog(
+            visible = true,
+            onDismiss = { pendingDeleteVnc = null },
+            title = "Remove ${machine.name}?",
+            confirmLabel = "Remove",
+            onConfirm = {
+                viewModel.deleteVncMachine(machine)
+                pendingDeleteVnc = null
+            },
+        ) {
+            Text("This removes the saved VNC connection and its stored credentials.")
+        }
+    }
+
+    pendingDeleteRdp?.let { machine ->
+        LuminaExpressiveDialog(
+            visible = true,
+            onDismiss = { pendingDeleteRdp = null },
+            title = "Remove ${machine.name}?",
+            confirmLabel = "Remove",
+            onConfirm = {
+                viewModel.deleteRdpMachine(machine)
+                pendingDeleteRdp = null
+            },
+        ) {
+            Text("This removes the saved RDP connection and its stored credentials.")
+        }
+    }
+
+    pendingDeleteHost?.let { host ->
+        LuminaExpressiveDialog(
+            visible = true,
+            onDismiss = { pendingDeleteHost = null },
+            title = "Remove ${host.displayName}?",
+            confirmLabel = "Remove",
+            onConfirm = {
+                viewModel.removeSavedHost(host.id)
+                pendingDeleteHost = null
+            },
+        ) {
+            Text("This removes the computer and its stored credentials from this device.")
+        }
+    }
 
     LuminaInvitationSheet(
         visible = state.invitationDialogVisible,
@@ -255,6 +318,8 @@ fun HomeScreen(
                                 previewStore = previewStore,
                                 onConnect = { viewModel.connectToVncMachine(it) },
                                 onWake = { viewModel.wakeVncMachine(it) },
+                                onEdit = { editingVnc = it },
+                                onRemove = { pendingDeleteVnc = it },
                             )
 
                             rdpMachineGridItems(
@@ -262,6 +327,8 @@ fun HomeScreen(
                                 previewStore = previewStore,
                                 onConnect = { viewModel.connectToRdpMachine(it) },
                                 onWake = { viewModel.wakeRdpMachine(it) },
+                                onEdit = { editingRdp = it },
+                                onRemove = { pendingDeleteRdp = it },
                             )
 
                             homeSavedHostsItems(
@@ -276,7 +343,7 @@ fun HomeScreen(
                                         renameHostId = host.id
                                         renameHostName = host.displayName
                                     },
-                                    onRemove = { viewModel.removeSavedHost(host.id) },
+                                    onRemove = { pendingDeleteHost = host },
                                     onSetTransport = { viewModel.setSavedHostTransport(host.id, it) },
                                     online = hostStatuses[host.id],
                                 )
@@ -325,8 +392,6 @@ fun HomeScreen(
                                 onManualConnect = { viewModel.connectToAddress(it) },
                                 onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
                                 onSupportCodeConnect = { viewModel.connectToRelayWithSupportCode(it) },
-                                onRelayUrlDraftChange = { relayUrlDraft = it },
-                                onApplyRelayUrl = { viewModel.configureRelayUrl(relayUrlDraft) },
                             )
                         }
                     } else {
@@ -365,6 +430,8 @@ fun HomeScreen(
                                 previewStore = previewStore,
                                 onConnect = { viewModel.connectToVncMachine(it) },
                                 onWake = { viewModel.wakeVncMachine(it) },
+                                onEdit = { editingVnc = it },
+                                onRemove = { pendingDeleteVnc = it },
                             )
 
                             rdpMachineListItems(
@@ -372,6 +439,8 @@ fun HomeScreen(
                                 previewStore = previewStore,
                                 onConnect = { viewModel.connectToRdpMachine(it) },
                                 onWake = { viewModel.wakeRdpMachine(it) },
+                                onEdit = { editingRdp = it },
+                                onRemove = { pendingDeleteRdp = it },
                             )
 
                             if (state.isAutoConnecting) {
@@ -444,7 +513,7 @@ fun HomeScreen(
                                             renameHostId = host.id
                                             renameHostName = host.displayName
                                         },
-                                        onRemove = { viewModel.removeSavedHost(host.id) },
+                                        onRemove = { pendingDeleteHost = host },
                                         onSetTransport = { viewModel.setSavedHostTransport(host.id, it) },
                                         online = hostStatuses[host.id],
                                     )
@@ -495,8 +564,6 @@ fun HomeScreen(
                                 onManualConnect = { viewModel.connectToAddress(it) },
                                 onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
                                 onSupportCodeConnect = { viewModel.connectToRelayWithSupportCode(it) },
-                                onRelayUrlDraftChange = { relayUrlDraft = it },
-                                onApplyRelayUrl = { viewModel.configureRelayUrl(relayUrlDraft) },
                             )
                         }
                     }

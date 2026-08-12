@@ -91,6 +91,7 @@ class HomeConnectCoordinator(
 
     suspend fun saveVncMachine(machine: VncMachine) {
         vncMachineStore.saveMachine(machine)
+        updateSshCredential(machine.id, machine.name, machine.sshTunnel?.password, machine.sshTunnel != null)
     }
 
     suspend fun saveRdpMachine(machine: RdpMachine, password: String?) {
@@ -98,6 +99,27 @@ class HomeConnectCoordinator(
         if (!password.isNullOrBlank()) {
             credentialVault.saveRdpPassword(machine.hostEndpointId(), machine.name, password)
         }
+        updateSshCredential(machine.id, machine.name, machine.sshTunnel?.password, machine.sshTunnel != null)
+    }
+
+    private suspend fun updateSshCredential(hostId: String, displayName: String, password: String?, enabled: Boolean) {
+        when {
+            !enabled -> credentialVault.removeSshPassword(hostId)
+            !password.isNullOrBlank() -> credentialVault.saveSshPassword(hostId, displayName, password)
+            // A blank edit preserves an existing vault value; it never writes plaintext to the profile.
+        }
+    }
+
+    suspend fun deleteVncMachine(machine: VncMachine) {
+        vncMachineStore.deleteMachine(machine.id)
+        credentialVault.remove(machine.hostEndpointId())
+        credentialVault.removeSshPassword(machine.id)
+    }
+
+    suspend fun deleteRdpMachine(machine: RdpMachine) {
+        rdpMachineStore.deleteMachine(machine.id)
+        credentialVault.remove(machine.hostEndpointId())
+        credentialVault.removeSshPassword(machine.id)
     }
 
     suspend fun setSavedHostTransport(hostId: String, preference: TransportPreference, displayName: String) {

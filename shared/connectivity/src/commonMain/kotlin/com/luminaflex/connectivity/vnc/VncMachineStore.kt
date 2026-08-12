@@ -20,7 +20,7 @@ class VncMachineStore(private val sessionRepository: SessionRepository, private 
         .sortedBy { it.name.lowercase() }
 
     suspend fun saveMachine(machine: VncMachine) {
-        val profile = machine.toConnectionProfile()
+        val profile = machine.toConnectionProfile().withoutInlineSshPassword()
         sessionRepository.saveProfile(profile)
         hostRepository.upsertHost(machine.toRemoteHost())
     }
@@ -35,6 +35,8 @@ class VncMachineStore(private val sessionRepository: SessionRepository, private 
         ?: sessionRepository.getProfiles().find { it.id == hostId }
 }
 
+private fun ConnectionProfile.withoutInlineSshPassword(): ConnectionProfile = copy(sshTunnel = sshTunnel?.copy(password = null))
+
 fun ConnectionProfile.toVncMachine(): VncMachine? {
     if (preferredTransport != TransportType.VNC && !isVncHostId(hostId)) return null
     val endpoint = hostId.removePrefix("vnc://").removePrefix("VNC://")
@@ -47,7 +49,7 @@ fun ConnectionProfile.toVncMachine(): VncMachine? {
         authMode = vncAuthMode,
         username = vncUsername,
         useTls = useTls,
-        sshTunnel = sshTunnel,
+        sshTunnel = sshTunnel?.copy(password = null),
         wakeMacAddress = wakeMacAddress,
     )
 }

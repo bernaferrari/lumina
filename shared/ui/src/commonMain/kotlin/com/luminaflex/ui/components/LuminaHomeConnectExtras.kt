@@ -69,10 +69,6 @@ fun LazyListScope.homeFooterConnectItems(
     onManualConnect: (String) -> Unit,
     onRelayConnect: (String, String) -> Unit,
     onSupportCodeConnect: (String) -> Unit = {},
-    onConfigureRelayUrl: ((String) -> Unit)? = null,
-    relayUrlDraft: String = "",
-    onRelayUrlDraftChange: ((String) -> Unit)? = null,
-    onApplyRelayUrl: (() -> Unit)? = null,
 ) {
     if (state.isAutoConnecting) return
 
@@ -83,16 +79,6 @@ fun LazyListScope.homeFooterConnectItems(
             state.vncMachines.isEmpty() &&
             state.rdpMachines.isEmpty() &&
             !state.isDiscovering
-
-    if (!relayConfigured && onConfigureRelayUrl != null && onRelayUrlDraftChange != null && onApplyRelayUrl != null) {
-        item {
-            HomeFooterRelayUrlCard(
-                relayUrlDraft = relayUrlDraft,
-                onRelayUrlDraftChange = onRelayUrlDraftChange,
-                onApply = onApplyRelayUrl,
-            )
-        }
-    }
 
     if (relayConfigured) {
         item {
@@ -121,10 +107,6 @@ fun LazyGridScope.homeFooterConnectItems(
     onManualConnect: (String) -> Unit,
     onRelayConnect: (String, String) -> Unit,
     onSupportCodeConnect: (String) -> Unit = {},
-    onConfigureRelayUrl: ((String) -> Unit)? = null,
-    relayUrlDraft: String = "",
-    onRelayUrlDraftChange: ((String) -> Unit)? = null,
-    onApplyRelayUrl: (() -> Unit)? = null,
 ) {
     if (state.isAutoConnecting) return
 
@@ -135,16 +117,6 @@ fun LazyGridScope.homeFooterConnectItems(
             state.vncMachines.isEmpty() &&
             state.rdpMachines.isEmpty() &&
             !state.isDiscovering
-
-    if (!relayConfigured && onConfigureRelayUrl != null && onRelayUrlDraftChange != null && onApplyRelayUrl != null) {
-        item {
-            HomeFooterRelayUrlCard(
-                relayUrlDraft = relayUrlDraft,
-                onRelayUrlDraftChange = onRelayUrlDraftChange,
-                onApply = onApplyRelayUrl,
-            )
-        }
-    }
 
     if (relayConfigured) {
         item(span = { GridItemSpan(2) }) {
@@ -165,16 +137,6 @@ fun LazyGridScope.homeFooterConnectItems(
             onRelayConnect = onRelayConnect,
         )
     }
-}
-
-@Composable
-private fun HomeFooterRelayUrlCard(relayUrlDraft: String, onRelayUrlDraftChange: (String) -> Unit, onApply: () -> Unit) {
-    LuminaRelayUrlCard(
-        relayUrlDraft = relayUrlDraft,
-        onRelayUrlDraftChange = onRelayUrlDraftChange,
-        onApply = onApply,
-        modifier = Modifier.padding(top = 8.dp),
-    )
 }
 
 @Composable

@@ -83,7 +83,8 @@ internal fun DesktopEmptyHome(
     var mode by rememberSaveable(relayEnabled) { mutableStateOf(DesktopConnectMode.NEARBY) }
     var address by rememberSaveable { mutableStateOf("") }
     var deviceId by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
+    // Credentials must not enter the platform saved-state bundle.
+    var password by remember { mutableStateOf("") }
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),

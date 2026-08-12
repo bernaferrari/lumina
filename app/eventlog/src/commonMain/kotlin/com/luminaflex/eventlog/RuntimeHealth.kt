@@ -27,7 +27,10 @@ data class RuntimeHealthSnapshot(
 
 class RuntimeHealthRecorder(private val absolutePath: String = resolveRuntimeHealthPath()) {
     private val filePath = absolutePath.toPath()
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
     private val lock = RuntimeHealthLock()
     private var installed = false
     private var crashHookInstalled = false
