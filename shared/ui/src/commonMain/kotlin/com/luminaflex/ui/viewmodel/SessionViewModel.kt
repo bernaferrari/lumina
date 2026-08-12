@@ -500,7 +500,8 @@ class SessionViewModel(
                 errorMessage = "Connection cancelled — credentials were not provided.",
             )
         }
-        postSideEffect(SessionSideEffect.ShowToast("Connection cancelled."))
+        interactionLogger.clearSessionContext()
+        postSideEffect(SessionSideEffect.Disconnected)
     }
 
     // ── Permission requests ────────────────────────────────────────────────────
@@ -618,7 +619,8 @@ class SessionViewModel(
                 errorMessage = "Connection cancelled — credentials were not provided.",
             )
         }
-        postSideEffect(SessionSideEffect.ShowToast("Connection cancelled."))
+        interactionLogger.clearSessionContext()
+        postSideEffect(SessionSideEffect.Disconnected)
     }
 
     fun confirmCertTrust() = intent {
@@ -656,7 +658,8 @@ class SessionViewModel(
                 errorMessage = "Connection cancelled — host certificate was not trusted.",
             )
         }
-        postSideEffect(SessionSideEffect.ShowToast("Connection cancelled."))
+        interactionLogger.clearSessionContext()
+        postSideEffect(SessionSideEffect.Disconnected)
     }
 
     private fun openProtocolConnection(

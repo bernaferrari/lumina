@@ -6,4 +6,7 @@ internal object LuminaNavigationPolicy {
 
     /** Escape belongs to the remote host while a session is active. */
     fun desktopEscapeNavigatesBack(current: Any?): Boolean = current !is LuminaSessionRoute
+
+    /** Only popping a session is a session lifecycle return. */
+    fun returnsFromSession(current: Any?): Boolean = current is LuminaSessionRoute
 }

@@ -44,4 +44,39 @@ class HostOnboardingPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun relayUrlCompletionCannotSkipTheRelayCredentialsStepWhenTheListChanges() {
+        val before =
+            HostOnboardingPolicy.steps(
+                needsRelayUrl = true,
+                hasRelay = false,
+                needsPin = false,
+                needsPermissions = true,
+            )
+        val after =
+            HostOnboardingPolicy.steps(
+                needsRelayUrl = false,
+                hasRelay = true,
+                needsPin = false,
+                needsPermissions = true,
+            )
+
+        assertEquals(HostOnboardingStep.Relay, HostOnboardingPolicy.nextAfter(HostOnboardingStep.RelayUrlSetup, before))
+        assertEquals(HostOnboardingStep.Relay, HostOnboardingPolicy.resolve(HostOnboardingStep.Relay, after))
+    }
+
+    @Test
+    fun removedPinStepResolvesToTheNextAvailableRequirement() {
+        val after =
+            HostOnboardingPolicy.steps(
+                needsRelayUrl = false,
+                hasRelay = false,
+                needsPin = false,
+                needsPermissions = true,
+            )
+
+        assertEquals(HostOnboardingStep.Permissions, HostOnboardingPolicy.resolve(HostOnboardingStep.PinSetup, after))
+        assertEquals(HostOnboardingStep.Permissions, HostOnboardingPolicy.nextAfter(HostOnboardingStep.PinSetup, after))
+    }
 }

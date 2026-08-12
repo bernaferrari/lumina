@@ -102,6 +102,7 @@ import com.luminaflex.domain.model.TransportPreference
 import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.eventlog.RuntimeHealthRecorder
 import com.luminaflex.ui.components.LuminaAmbientBackground
+import com.luminaflex.ui.components.LuminaExpressiveDialog
 import com.luminaflex.ui.components.settings.ConnectedChoiceRow
 import com.luminaflex.ui.components.settings.SettingsActionRow
 import com.luminaflex.ui.components.settings.SettingsGroupItem
@@ -126,6 +127,7 @@ import com.luminaflex.ui.platform.supportsMenuBarIconSetting
 import com.luminaflex.ui.platform.supportsPhoneViewportSetting
 import com.luminaflex.ui.res.*
 import com.luminaflex.ui.security.SetPinDialog
+import com.luminaflex.ui.security.TrustedDeviceRemovalPolicy
 import com.luminaflex.ui.theme.luminaAccentSeed
 import com.luminaflex.ui.theme.supportsDynamicAccent
 import com.luminaflex.ui.viewmodel.HomeSettingsState
@@ -1166,8 +1168,28 @@ private fun TrustedDevicesSettings(
     onTrustLastConnectedHost: () -> Unit,
     onRemoveTrustedHost: (String) -> Unit,
 ) {
+    var pendingRemoval by remember { mutableStateOf<String?>(null) }
     val lastHost = settings.lastConnectedHostId?.trim()?.takeIf { it.isNotEmpty() }
     val lastHostIsTrusted = lastHost != null && settings.trustedHosts.any { it.equals(lastHost, ignoreCase = true) }
+
+    pendingRemoval?.let { hostId ->
+        LuminaExpressiveDialog(
+            visible = true,
+            onDismiss = { pendingRemoval = null },
+            title = "Remove $hostId?",
+            confirmLabel = stringResource(Res.string.remove),
+            onConfirm = {
+                onRemoveTrustedHost(hostId)
+                pendingRemoval = null
+            },
+        ) {
+            Text(
+                text = TrustedDeviceRemovalPolicy.message(settings.trustedHosts.size),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 
     SettingsSectionHeader(
         title = "Device access",
@@ -1229,7 +1251,7 @@ private fun TrustedDevicesSettings(
                             )
                             Text(hostId, style = MaterialTheme.typography.bodyLarge)
                         }
-                        TextButton(onClick = { onRemoveTrustedHost(hostId) }) {
+                        TextButton(onClick = { pendingRemoval = hostId }) {
                             Text(stringResource(Res.string.remove))
                         }
                     }

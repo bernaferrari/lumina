@@ -22,6 +22,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,6 +48,7 @@ import org.koin.compose.koinInject
 @Composable
 fun LuminaNavHost(initialDeepLinkHost: String? = null, homeViewModel: HomeViewModel = koinInject()) {
     var homeResumeToken by remember { mutableIntStateOf(0) }
+    var requestedSessionExit by remember { mutableStateOf<LuminaSessionRoute?>(null) }
     val backStack = rememberNavBackStack(luminaNavSavedStateConfig, LuminaHomeRoute)
     val snackbarHostState = remember { SnackbarHostState() }
     val deepLinkHostId = remember(initialDeepLinkHost) { initialDeepLinkHost?.let(::parseVncDeepLinkHost) }
@@ -88,10 +90,18 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null, homeViewModel: HomeViewMo
                 }
         }
 
-    val navigateBack: () -> Unit = {
+    val popCurrentRoute: () -> Unit = {
         if (backStack.size > 1) {
+            val current = backStack.lastOrNull()
             backStack.removeLastOrNull()
-            homeResumeToken++
+            if (LuminaNavigationPolicy.returnsFromSession(current)) homeResumeToken++
+            if (requestedSessionExit == current) requestedSessionExit = null
+        }
+    }
+    val navigateBack: () -> Unit = {
+        when (val current = backStack.lastOrNull()) {
+            is LuminaSessionRoute -> requestedSessionExit = current
+            else -> popCurrentRoute()
         }
     }
 
@@ -195,7 +205,9 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null, homeViewModel: HomeViewMo
                 entry<LuminaSessionRoute> { route ->
                     SessionScreen(
                         hostId = route.hostId,
-                        onDisconnect = navigateBack,
+                        exitRequested = requestedSessionExit == route,
+                        onExitRequestHandled = { requestedSessionExit = null },
+                        onDisconnect = popCurrentRoute,
                     )
                 }
             },

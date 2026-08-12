@@ -34,4 +34,19 @@ internal object HostOnboardingPolicy {
         HostOnboardingStep.Permissions -> permissionSatisfied || canRequestPermission
         HostOnboardingStep.Ready -> true
     }
+
+    fun resolve(current: HostOnboardingStep, steps: List<HostOnboardingStep>): HostOnboardingStep = when {
+        current in steps -> current
+        else -> nextAfter(current, steps)
+    }
+
+    fun nextAfter(current: HostOnboardingStep, steps: List<HostOnboardingStep>): HostOnboardingStep = steps.firstOrNull {
+        it.ordinal > current.ordinal
+    }
+        ?: steps.lastOrNull { it.ordinal < current.ordinal }
+        ?: HostOnboardingStep.Ready
+
+    fun previousBefore(current: HostOnboardingStep, steps: List<HostOnboardingStep>): HostOnboardingStep = steps.lastOrNull {
+        it.ordinal < current.ordinal
+    } ?: current
 }
