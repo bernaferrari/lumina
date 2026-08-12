@@ -53,6 +53,7 @@ test:
 	  :shared:connectivity:testAndroidHostTest \
 	  :shared:engine:testAndroidHostTest \
 	  :shared:network:testAndroidHostTest \
+	  :shared:eventlog:testAndroidHostTest \
 	  :shared:ui:testAndroidHostTest \
 	  :shared:plugins:testAndroidHostTest \
 	  --no-daemon

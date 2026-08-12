@@ -25,8 +25,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -84,17 +82,16 @@ import org.koin.compose.koinInject
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun HomeScreen(
-    onHostSelected: (String) -> Unit,
     onOpenAddressBook: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     homeResumeToken: Int = 0,
+    onShowMessage: suspend (String) -> Unit = {},
     viewModel: HomeViewModel = koinInject(),
     previewStore: com.luminaflex.ui.preview.HostPreviewStore = koinInject(),
 ) {
     val state by viewModel.container.stateFlow.collectAsState()
     val hostStatuses by viewModel.hostStatuses.collectAsState()
     TrackInteractionSurface(surface = "screen.home")
-    val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var relayUrlDraft by remember(state.relayUrl) { mutableStateOf(state.relayUrl.orEmpty()) }
     var renameHostId by remember { mutableStateOf<String?>(null) }
@@ -128,21 +125,6 @@ fun HomeScreen(
         recordings = withContext(Dispatchers.Default) { listSessionRecordings() }
     }
 
-    LaunchedEffect(viewModel) {
-        viewModel.container.sideEffectFlow.collect { effect ->
-            when (effect) {
-                is com.luminaflex.ui.viewmodel.HomeSideEffect.NavigateToSession -> onHostSelected(effect.hostId)
-                is com.luminaflex.ui.viewmodel.HomeSideEffect.CopyConfigYaml -> {
-                    writeClipboardText(effect.yaml)
-                    snackbarHostState.showSnackbar("Connectivity settings copied (YAML)")
-                }
-                is com.luminaflex.ui.viewmodel.HomeSideEffect.ShowMessage -> {
-                    snackbarHostState.showSnackbar(effect.message)
-                }
-            }
-        }
-    }
-
     LuminaRenameHostDialog(
         visible = renameHostId != null,
         currentName = renameHostName,
@@ -172,7 +154,7 @@ fun HomeScreen(
         isLoading = state.isGeneratingInvitation,
         onCopy = { link ->
             writeClipboardText(link)
-            scope.launch { snackbarHostState.showSnackbar("Invitation link copied") }
+            scope.launch { onShowMessage("Invitation link copied") }
         },
         onDismiss = { viewModel.closeInvitationDialog() },
     )
@@ -182,7 +164,6 @@ fun HomeScreen(
             Scaffold(
                 modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
                 containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0f),
-                snackbarHost = { SnackbarHost(snackbarHostState) },
                 topBar = {
                     HomeTopAppBar(
                         statusMessage = if (useDesktopEmptyHome) "" else state.statusMessage,

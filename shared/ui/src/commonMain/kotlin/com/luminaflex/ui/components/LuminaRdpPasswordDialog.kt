@@ -11,7 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -28,9 +28,9 @@ fun LuminaRdpPasswordDialog(
     onDismiss: () -> Unit,
     onSubmit: (password: String, username: String, domain: String?) -> Unit,
 ) {
-    var password by rememberSaveable { mutableStateOf("") }
-    var username by rememberSaveable(initialUsername) { mutableStateOf(initialUsername.orEmpty()) }
-    var domain by rememberSaveable(initialDomain) { mutableStateOf(initialDomain.orEmpty()) }
+    var password by remember(visible, displayName) { mutableStateOf("") }
+    var username by remember(visible, displayName, initialUsername) { mutableStateOf(initialUsername.orEmpty()) }
+    var domain by remember(visible, displayName, initialDomain) { mutableStateOf(initialDomain.orEmpty()) }
     val canSubmit = password.isNotBlank() && username.isNotBlank()
 
     LuminaExpressiveDialog(

@@ -1,6 +1,7 @@
 package com.luminaflex.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -18,12 +19,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.luminaflex.ui.theme.LuminaExpressiveMotion
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Material 3 Expressive dialog — elevated surface with expressive motion. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -39,17 +48,37 @@ fun LuminaExpressiveDialog(
     onConfirm: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    if (!visible) return
+    val visibility = remember { MutableTransitionState(false) }
+    val scope = rememberCoroutineScope()
+    var closing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(visible) {
+        visibility.targetState = visible
+        if (visible) closing = false
+    }
+
+    if (!visible && visibility.isIdle && !visibility.currentState) return
 
     val spatialSpec = LuminaExpressiveMotion.defaultSpatialSpec<Float>()
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
 
+    fun closeThen(action: () -> Unit) {
+        if (closing) return
+        closing = true
+        visibility.targetState = false
+        scope.launch {
+            // Keep the dialog mounted long enough for its short exit transition.
+            delay(160)
+            action()
+        }
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { closeThen(onDismiss) },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         AnimatedVisibility(
-            visible = true,
+            visibleState = visibility,
             enter = fadeIn(effectsSpec) + scaleIn(spatialSpec, initialScale = 0.92f),
             exit = fadeOut(effectsSpec) + scaleOut(spatialSpec, targetScale = 0.92f),
         ) {
@@ -75,12 +104,12 @@ fun LuminaExpressiveDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (dismissLabel != null) {
-                            TextButton(onClick = onDismiss) {
+                            TextButton(onClick = { closeThen(onDismiss) }) {
                                 Text(dismissLabel)
                             }
                         }
                         Button(
-                            onClick = onConfirm,
+                            onClick = { closeThen(onConfirm) },
                             enabled = confirmEnabled,
                         ) {
                             Text(confirmLabel)

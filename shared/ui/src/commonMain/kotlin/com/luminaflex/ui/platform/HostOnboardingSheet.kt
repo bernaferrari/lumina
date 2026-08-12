@@ -59,6 +59,7 @@ fun HostOnboardingSheet(
     isRegisteringRelay: Boolean = false,
     remoteControlHint: String? = null,
     onOpenRemoteControlSettings: (() -> Unit)? = null,
+    remoteControlPermissionSatisfied: Boolean = true,
     relayUrlDraft: String = "",
     onRelayUrlDraftChange: ((String) -> Unit)? = null,
     onApplyRelayUrl: (suspend (String) -> Result<Unit>)? = null,
@@ -75,24 +76,15 @@ fun HostOnboardingSheet(
     val scope = rememberCoroutineScope()
 
     val permissionStep = hostOnboardingPermissionStep()
-    val needsRelayUrl = remember { relayUrl.isNullOrBlank() && onApplyRelayUrl != null && onRelayUrlDraftChange != null }
-    val needsPin = remember { requirePinSet && !hasPinSet }
+    val needsRelayUrl = relayUrl.isNullOrBlank() && onApplyRelayUrl != null && onRelayUrlDraftChange != null
+    val needsPin = requirePinSet && !hasPinSet
     val steps =
-        remember {
-            buildList {
-                if (needsRelayUrl) {
-                    add(HostOnboardingStep.RelayUrlSetup)
-                    add(HostOnboardingStep.Relay)
-                } else if (!relayUrl.isNullOrBlank()) {
-                    add(HostOnboardingStep.Relay)
-                }
-                if (needsPin) add(HostOnboardingStep.PinSetup)
-                if (permissionStep != null || !remoteControlHint.isNullOrBlank()) {
-                    add(HostOnboardingStep.Permissions)
-                }
-                add(HostOnboardingStep.Ready)
-            }
-        }
+        HostOnboardingPolicy.steps(
+            needsRelayUrl = needsRelayUrl,
+            hasRelay = !relayUrl.isNullOrBlank(),
+            needsPin = needsPin,
+            needsPermissions = permissionStep != null || !remoteControlHint.isNullOrBlank(),
+        )
     val step = steps[stepIndex.coerceIn(steps.indices)]
     val progress = (stepIndex + 1).toFloat() / steps.size.toFloat()
     fun submitRelay(normalizedRelay: String) {
@@ -269,15 +261,15 @@ fun HostOnboardingSheet(
                     }
                     if (step != HostOnboardingStep.Ready) {
                         val continueEnabled =
-                            when (step) {
-                                HostOnboardingStep.Relay -> !isRegisteringRelay && !relayDeviceId.isNullOrBlank()
-                                HostOnboardingStep.RelayUrlSetup ->
-                                    HomeConnectValidation.normalizeRelayUrl(relayUrlDraft) != null && !relayApplyBusy
-                                HostOnboardingStep.PinSetup -> onSetPinRequested != null
-                                HostOnboardingStep.Permissions,
-                                HostOnboardingStep.Ready,
-                                -> true
-                            }
+                            HostOnboardingPolicy.continueEnabled(
+                                step = step,
+                                relayBusy = isRegisteringRelay || relayApplyBusy,
+                                relayDeviceId = relayDeviceId,
+                                relayUrlValid = HomeConnectValidation.normalizeRelayUrl(relayUrlDraft) != null,
+                                canSetPin = onSetPinRequested != null,
+                                permissionSatisfied = remoteControlPermissionSatisfied,
+                                canRequestPermission = onOpenRemoteControlSettings != null,
+                            )
                         Button(
                             onClick = {
                                 when (step) {
@@ -293,8 +285,11 @@ fun HostOnboardingSheet(
                                         }
                                     }
                                     HostOnboardingStep.Permissions -> {
-                                        onOpenRemoteControlSettings?.invoke()
-                                        stepIndex += 1
+                                        if (remoteControlPermissionSatisfied) {
+                                            stepIndex += 1
+                                        } else {
+                                            onOpenRemoteControlSettings?.invoke()
+                                        }
                                     }
                                     HostOnboardingStep.Ready -> Unit
                                 }
@@ -346,14 +341,6 @@ fun HostOnboardingSheet(
             }
         }
     }
-}
-
-private enum class HostOnboardingStep {
-    RelayUrlSetup,
-    Relay,
-    PinSetup,
-    Permissions,
-    Ready,
 }
 
 @Composable

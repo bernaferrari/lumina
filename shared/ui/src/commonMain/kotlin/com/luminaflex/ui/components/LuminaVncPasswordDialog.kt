@@ -11,7 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -29,8 +29,8 @@ fun LuminaVncPasswordDialog(
     onDismiss: () -> Unit,
     onSubmit: (password: String, username: String?) -> Unit,
 ) {
-    var password by rememberSaveable { mutableStateOf("") }
-    var username by rememberSaveable(initialUsername) { mutableStateOf(initialUsername.orEmpty()) }
+    var password by remember(visible, displayName) { mutableStateOf("") }
+    var username by remember(visible, displayName, initialUsername) { mutableStateOf(initialUsername.orEmpty()) }
     val needsUsername =
         authMode == VncAuthMode.MACOS_LOGIN ||
             (authMode == VncAuthMode.AUTO && initialUsername.isNullOrBlank())

@@ -9,4 +9,4 @@ actual fun LuminaBackHandler(enabled: Boolean, onBack: () -> Unit) {
     BackHandler(enabled = enabled, onBack = onBack)
 }
 
-actual fun Modifier.luminaPlatformBackShortcuts(enabled: Boolean, onBack: () -> Unit): Modifier = this
+actual fun Modifier.luminaPlatformBackShortcuts(enabled: Boolean, escapeNavigatesBack: Boolean, onBack: () -> Unit): Modifier = this

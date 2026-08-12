@@ -166,6 +166,13 @@ jobs:
             :shared:eventlog:desktopTest \
             :shared:ui:desktopTest \
             :shared:plugins:desktopTest \
+            :shared:domain:testAndroidHostTest \
+            :shared:connectivity:testAndroidHostTest \
+            :shared:engine:testAndroidHostTest \
+            :shared:network:testAndroidHostTest \
+            :shared:eventlog:testAndroidHostTest \
+            :shared:ui:testAndroidHostTest \
+            :shared:plugins:testAndroidHostTest \
             --no-daemon
 
       - name: Submit Gradle dependency graph

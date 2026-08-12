@@ -38,14 +38,10 @@ import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,7 +61,6 @@ import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.SavedHost
 import com.luminaflex.ui.components.LuminaExpressiveDialog
 import com.luminaflex.ui.res.*
-import com.luminaflex.ui.viewmodel.HomeSideEffect
 import com.luminaflex.ui.viewmodel.HomeViewModel
 import com.luminaflex.ui.viewmodel.friendlyPlatformLabel
 import org.jetbrains.compose.resources.stringResource
@@ -86,28 +81,13 @@ private val ADDRESS_BOOK_COLORS =
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun AddressBookScreen(onBack: () -> Unit, onHostSelected: (String) -> Unit, viewModel: HomeViewModel = koinInject()) {
+fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject()) {
     val state by viewModel.container.stateFlow.collectAsState()
-    val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-
-    DisposableEffect(viewModel) {
-        onDispose(viewModel::close)
-    }
 
     var showAddDialog by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<SavedHost?>(null) }
     var pendingDelete by remember { mutableStateOf<SavedHost?>(null) }
-
-    LaunchedEffect(viewModel) {
-        viewModel.container.sideEffectFlow.collect { effect ->
-            when (effect) {
-                is HomeSideEffect.NavigateToSession -> onHostSelected(effect.hostId)
-                is HomeSideEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.message)
-                is HomeSideEffect.CopyConfigYaml -> Unit
-            }
-        }
-    }
 
     Scaffold(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -122,7 +102,6 @@ fun AddressBookScreen(onBack: () -> Unit, onHostSelected: (String) -> Unit, view
                 scrollBehavior = scrollBehavior,
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { showAddDialog = true },

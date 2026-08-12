@@ -8,4 +8,4 @@ actual fun LuminaBackHandler(enabled: Boolean, onBack: () -> Unit) {
     // iOS back navigation is handled by swipe gestures in the host shell.
 }
 
-actual fun Modifier.luminaPlatformBackShortcuts(enabled: Boolean, onBack: () -> Unit): Modifier = this
+actual fun Modifier.luminaPlatformBackShortcuts(enabled: Boolean, escapeNavigatesBack: Boolean, onBack: () -> Unit): Modifier = this

@@ -12,8 +12,11 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -21,18 +24,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.luminaflex.connectivity.vnc.parseVncDeepLinkHost
 import com.luminaflex.ui.platform.LuminaBackHandler
 import com.luminaflex.ui.platform.luminaPlatformBackShortcuts
+import com.luminaflex.ui.platform.writeClipboardText
 import com.luminaflex.ui.screens.AddressBookScreen
 import com.luminaflex.ui.screens.HomeScreen
 import com.luminaflex.ui.screens.SessionScreen
 import com.luminaflex.ui.screens.SettingsScreen
+import com.luminaflex.ui.viewmodel.HomeSideEffect
 import com.luminaflex.ui.viewmodel.HomeViewModel
 import org.koin.compose.koinInject
 
@@ -41,6 +48,7 @@ import org.koin.compose.koinInject
 fun LuminaNavHost(initialDeepLinkHost: String? = null, homeViewModel: HomeViewModel = koinInject()) {
     var homeResumeToken by remember { mutableIntStateOf(0) }
     val backStack = rememberNavBackStack(luminaNavSavedStateConfig, LuminaHomeRoute)
+    val snackbarHostState = remember { SnackbarHostState() }
     val deepLinkHostId = remember(initialDeepLinkHost) { initialDeepLinkHost?.let(::parseVncDeepLinkHost) }
     val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
@@ -93,6 +101,24 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null, homeViewModel: HomeViewMo
         onDispose(homeViewModel::close)
     }
 
+    LaunchedEffect(homeViewModel) {
+        homeViewModel.container.sideEffectFlow.collect { effect ->
+            when (effect) {
+                is HomeSideEffect.NavigateToSession -> {
+                    val current = backStack.lastOrNull()
+                    if (LuminaNavigationPolicy.shouldOpenSession(current, effect.hostId)) {
+                        backStack.add(LuminaSessionRoute(effect.hostId))
+                    }
+                }
+                is HomeSideEffect.CopyConfigYaml -> {
+                    writeClipboardText(effect.yaml)
+                    snackbarHostState.showSnackbar("Connectivity settings copied")
+                }
+                is HomeSideEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.message)
+            }
+        }
+    }
+
     LaunchedEffect(deepLinkHostId) {
         val hostId = deepLinkHostId ?: return@LaunchedEffect
         if (backStack.none { it is LuminaSessionRoute && it.hostId == hostId }) {
@@ -104,7 +130,11 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null, homeViewModel: HomeViewMo
         modifier =
         Modifier
             .fillMaxSize()
-            .luminaPlatformBackShortcuts(enabled = backStack.size > 1, onBack = navigateBack),
+            .luminaPlatformBackShortcuts(
+                enabled = backStack.size > 1,
+                escapeNavigatesBack = LuminaNavigationPolicy.desktopEscapeNavigatesBack(backStack.lastOrNull()),
+                onBack = navigateBack,
+            ),
     ) {
         NavDisplay(
             backStack = backStack,
@@ -125,21 +155,19 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null, homeViewModel: HomeViewMo
             entryProvider {
                 entry<LuminaHomeRoute> {
                     HomeScreen(
-                        onHostSelected = { hostId ->
-                            backStack.add(LuminaSessionRoute(hostId))
-                        },
                         onOpenAddressBook = { backStack.add(LuminaAddressBookRoute) },
                         onOpenSettings = { backStack.add(LuminaSettingsRoute) },
                         homeResumeToken = homeResumeToken,
+                        onShowMessage = { message ->
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(message)
+                        },
                         viewModel = homeViewModel,
                     )
                 }
                 entry<LuminaAddressBookRoute>(metadata = detailTransitionMetadata) {
                     AddressBookScreen(
                         onBack = navigateBack,
-                        onHostSelected = { hostId ->
-                            backStack.add(LuminaSessionRoute(hostId))
-                        },
                         viewModel = homeViewModel,
                     )
                 }
@@ -171,6 +199,10 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null, homeViewModel: HomeViewMo
                     )
                 }
             },
+        )
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
         )
     }
 }
