@@ -91,9 +91,11 @@ internal fun SettingsActionRow(
     onClick: () -> Unit,
     shape: Shape = RoundedCornerShape(18.dp),
     actionLabel: String? = null,
+    enabled: Boolean = true,
 ) {
     Surface(
         onClick = onClick,
+        enabled = enabled,
         modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,

@@ -31,6 +31,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.repository.ConfigRepository
@@ -49,6 +52,7 @@ import org.koin.java.KoinJavaComponent.getKoin
 @Composable
 actual fun HostModeButton(modifier: Modifier) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val configRepository: ConfigRepository = koinInject()
     val homeViewModel: HomeViewModel = koinInject()
     val homeState by homeViewModel.container.stateFlow.collectAsState()
@@ -100,10 +104,15 @@ actual fun HostModeButton(modifier: Modifier) {
     }
 
     var remoteControlEnabled by remember { mutableStateOf(isRemoteControlAccessibilityEnabled(context)) }
-    LaunchedEffect(showOnboarding) {
-        if (showOnboarding) {
-            remoteControlEnabled = isRemoteControlAccessibilityEnabled(context)
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, showOnboarding) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (showOnboarding && event == Lifecycle.Event.ON_RESUME) {
+                remoteControlEnabled = isRemoteControlAccessibilityEnabled(context)
+            }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (showOnboarding) remoteControlEnabled = isRemoteControlAccessibilityEnabled(context)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     SetPinDialog(
         visible = showHostPinDialog,
@@ -147,6 +156,7 @@ actual fun HostModeButton(modifier: Modifier) {
             "Enable LuminaFlex Remote Control in Accessibility so viewers can control this phone while you host."
         },
         onOpenRemoteControlSettings = { openAccessibilitySettings(context) },
+        remoteControlPermissionSatisfied = remoteControlEnabled,
     )
 
     LaunchedEffect(pendingStartAfterOnboarding, showOnboarding) {

@@ -1,10 +1,12 @@
 package com.luminaflex.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -19,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,194 +45,217 @@ fun LuminaAddRdpMachineSheet(
 ) {
     if (!visible) return
 
-    var name by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
-    var host by rememberSaveable { mutableStateOf(existing?.host.orEmpty()) }
-    var portText by rememberSaveable { mutableStateOf((existing?.port ?: 3389).toString()) }
-    var username by rememberSaveable { mutableStateOf(existing?.username.orEmpty()) }
-    var domain by rememberSaveable { mutableStateOf(existing?.domain.orEmpty()) }
-    var password by rememberSaveable { mutableStateOf("") }
-    var wakeMacAddress by rememberSaveable { mutableStateOf(existing?.wakeMacAddress.orEmpty()) }
-    var sshEnabled by rememberSaveable { mutableStateOf(existing?.sshTunnel != null) }
-    var sshHost by rememberSaveable { mutableStateOf(existing?.sshTunnel?.host.orEmpty()) }
-    var sshPortText by rememberSaveable { mutableStateOf((existing?.sshTunnel?.port ?: 22).toString()) }
-    var sshUsername by rememberSaveable { mutableStateOf(existing?.sshTunnel?.username.orEmpty()) }
-    var sshPassword by rememberSaveable { mutableStateOf(existing?.sshTunnel?.password.orEmpty()) }
-    var sshKeyPath by rememberSaveable { mutableStateOf(existing?.sshTunnel?.privateKeyPath.orEmpty()) }
+    var name by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.name.orEmpty()) }
+    var host by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.host.orEmpty()) }
+    var portText by rememberSaveable(existing?.id, visible) { mutableStateOf((existing?.port ?: 3389).toString()) }
+    var username by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.username.orEmpty()) }
+    var domain by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.domain.orEmpty()) }
+    var password by remember(existing?.id, visible) { mutableStateOf("") }
+    var wakeMacAddress by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.wakeMacAddress.orEmpty()) }
+    var sshEnabled by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.sshTunnel != null) }
+    var sshHost by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.sshTunnel?.host.orEmpty()) }
+    var sshPortText by rememberSaveable(existing?.id, visible) { mutableStateOf((existing?.sshTunnel?.port ?: 22).toString()) }
+    var sshUsername by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.sshTunnel?.username.orEmpty()) }
+    var sshPassword by remember(existing?.id, visible) { mutableStateOf(existing?.sshTunnel?.password.orEmpty()) }
+    var sshKeyPath by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.sshTunnel?.privateKeyPath.orEmpty()) }
+
+    val port = MachineEditorValidation.port(portText)
+    val sshPort = MachineEditorValidation.port(sshPortText)
+    val canSave =
+        MachineEditorValidation.canSaveRdp(
+            host = host,
+            username = username,
+            portText = portText,
+            sshEnabled = sshEnabled,
+            sshHost = sshHost,
+            sshUsername = sshUsername,
+            sshPortText = sshPortText,
+        )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
     ) {
-        Column(
-            modifier =
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = stringResource(if (existing == null) Res.string.rdp_add_title else Res.string.rdp_edit_title),
-                style = MaterialTheme.typography.headlineSmall,
-            )
-            Text(
-                text = stringResource(Res.string.rdp_editor_description),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text(stringResource(Res.string.field_name)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = host,
-                onValueChange = { host = it },
-                label = { Text(stringResource(Res.string.field_host)) },
-                placeholder = { Text("pc.local or 192.168.1.20") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = portText,
-                onValueChange = { portText = it.filter { ch -> ch.isDigit() } },
-                label = { Text(stringResource(Res.string.field_port)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = username,
-                onValueChange = { username = it },
-                label = { Text(stringResource(Res.string.field_username)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = domain,
-                onValueChange = { domain = it },
-                label = { Text(stringResource(Res.string.field_domain_optional)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                label = { Text(stringResource(Res.string.field_password_optional)) },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            Column(
+                modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = stringResource(Res.string.rdp_sftp_title), style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        text = stringResource(Res.string.rdp_sftp_description),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = sshEnabled, onCheckedChange = { sshEnabled = it })
-            }
+                Text(
+                    text = stringResource(if (existing == null) Res.string.rdp_add_title else Res.string.rdp_edit_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Text(
+                    text = stringResource(Res.string.rdp_editor_description),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
 
-            if (sshEnabled) {
                 OutlinedTextField(
-                    value = sshHost,
-                    onValueChange = { sshHost = it },
-                    label = { Text(stringResource(Res.string.rdp_ssh_host)) },
-                    placeholder = { Text(stringResource(Res.string.rdp_ssh_host_hint)) },
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(stringResource(Res.string.field_name)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
-                    value = sshPortText,
-                    onValueChange = { sshPortText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text(stringResource(Res.string.rdp_ssh_port)) },
+                    value = host,
+                    onValueChange = { host = it },
+                    label = { Text(stringResource(Res.string.field_host)) },
+                    placeholder = { Text("pc.local or 192.168.1.20") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = portText,
+                    onValueChange = { portText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text(stringResource(Res.string.field_port)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    isError = portText.isNotEmpty() && port == null,
+                    supportingText = {
+                        if (portText.isNotEmpty() && port == null) Text("Use a port from 1 to 65535")
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
-                    value = sshUsername,
-                    onValueChange = { sshUsername = it },
-                    label = { Text(stringResource(Res.string.rdp_ssh_username)) },
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text(stringResource(Res.string.field_username)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
-                    value = sshPassword,
-                    onValueChange = { sshPassword = it },
-                    label = { Text(stringResource(Res.string.rdp_ssh_password)) },
+                    value = domain,
+                    onValueChange = { domain = it },
+                    label = { Text(stringResource(Res.string.field_domain_optional)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text(stringResource(Res.string.field_password_optional)) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = stringResource(Res.string.rdp_sftp_title), style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = stringResource(Res.string.rdp_sftp_description),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = sshEnabled, onCheckedChange = { sshEnabled = it })
+                }
+
+                if (sshEnabled) {
+                    OutlinedTextField(
+                        value = sshHost,
+                        onValueChange = { sshHost = it },
+                        label = { Text(stringResource(Res.string.rdp_ssh_host)) },
+                        placeholder = { Text(stringResource(Res.string.rdp_ssh_host_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = sshPortText,
+                        onValueChange = { sshPortText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text(stringResource(Res.string.rdp_ssh_port)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        isError = sshPortText.isNotEmpty() && sshPort == null,
+                        supportingText = {
+                            if (sshPortText.isNotEmpty() && sshPort == null) Text("Use a port from 1 to 65535")
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = sshUsername,
+                        onValueChange = { sshUsername = it },
+                        label = { Text(stringResource(Res.string.rdp_ssh_username)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = sshPassword,
+                        onValueChange = { sshPassword = it },
+                        label = { Text(stringResource(Res.string.rdp_ssh_password)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = sshKeyPath,
+                        onValueChange = { sshKeyPath = it },
+                        label = { Text(stringResource(Res.string.rdp_private_key_optional)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
                 OutlinedTextField(
-                    value = sshKeyPath,
-                    onValueChange = { sshKeyPath = it },
-                    label = { Text(stringResource(Res.string.rdp_private_key_optional)) },
+                    value = wakeMacAddress,
+                    onValueChange = { wakeMacAddress = it },
+                    label = { Text(stringResource(Res.string.rdp_wake_mac_optional)) },
+                    placeholder = { Text("aa:bb:cc:dd:ee:ff") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-            }
 
-            OutlinedTextField(
-                value = wakeMacAddress,
-                onValueChange = { wakeMacAddress = it },
-                label = { Text(stringResource(Res.string.rdp_wake_mac_optional)) },
-                placeholder = { Text("aa:bb:cc:dd:ee:ff") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Button(
-                onClick = {
-                    val port = portText.toIntOrNull()?.coerceIn(1, 65535) ?: 3389
-                    val trimmedHost = host.trim()
-                    val sshTunnel =
-                        if (sshEnabled && sshUsername.isNotBlank()) {
-                            val sshTarget = sshHost.trim().ifBlank { trimmedHost }
-                            SshTunnelConfig(
-                                host = sshTarget,
-                                port = sshPortText.toIntOrNull()?.coerceIn(1, 65535) ?: 22,
-                                username = sshUsername.trim(),
-                                password = sshPassword.takeIf { it.isNotBlank() },
-                                privateKeyPath = sshKeyPath.takeIf { it.isNotBlank() },
-                                remoteHost = sshTarget,
-                                remotePort = 22,
-                                sidecarOnly = true,
-                            )
-                        } else {
-                            null
-                        }
-                    onSave(
-                        RdpMachine(
-                            id = existing?.id ?: newRdpMachineId(),
-                            name = name.trim().ifBlank { trimmedHost },
-                            host = trimmedHost,
-                            port = port,
-                            username = username.trim(),
-                            domain = domain.takeIf { it.isNotBlank() },
-                            wakeMacAddress = wakeMacAddress.takeIf { it.isNotBlank() },
-                            sshTunnel = sshTunnel,
-                        ),
-                        password.takeIf { it.isNotBlank() },
-                    )
-                },
-                enabled = name.isNotBlank() && host.isNotBlank() && username.isNotBlank(),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(stringResource(if (existing == null) Res.string.rdp_save else Res.string.rdp_update))
+                Button(
+                    onClick = {
+                        val trimmedHost = host.trim()
+                        val sshTunnel =
+                            if (sshEnabled) {
+                                val sshTarget = sshHost.trim()
+                                SshTunnelConfig(
+                                    host = sshTarget,
+                                    port = checkNotNull(sshPort),
+                                    username = sshUsername.trim(),
+                                    password = sshPassword.takeIf { it.isNotBlank() },
+                                    privateKeyPath = sshKeyPath.takeIf { it.isNotBlank() },
+                                    remoteHost = sshTarget,
+                                    remotePort = 22,
+                                    sidecarOnly = true,
+                                )
+                            } else {
+                                null
+                            }
+                        onSave(
+                            RdpMachine(
+                                id = existing?.id ?: newRdpMachineId(),
+                                name = name.trim().ifBlank { trimmedHost },
+                                host = trimmedHost,
+                                port = checkNotNull(port),
+                                username = username.trim(),
+                                domain = domain.takeIf { it.isNotBlank() },
+                                wakeMacAddress = wakeMacAddress.takeIf { it.isNotBlank() },
+                                sshTunnel = sshTunnel,
+                            ),
+                            password.takeIf { it.isNotBlank() },
+                        )
+                    },
+                    enabled = canSave,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(if (existing == null) Res.string.rdp_save else Res.string.rdp_update))
+                }
             }
         }
     }

@@ -54,7 +54,11 @@ cd rust && cargo test --workspace
 # Kotlin (desktopTest suites — same set as CI / `make test`)
 ./gradlew :app:desktop:desktopTest :shared:domain:desktopTest :shared:connectivity:desktopTest \
   :shared:engine:desktopTest :shared:network:desktopTest \
-  :shared:eventlog:desktopTest :shared:ui:desktopTest :shared:plugins:desktopTest
+  :shared:eventlog:desktopTest :shared:ui:desktopTest :shared:plugins:desktopTest \
+  :shared:domain:testAndroidHostTest :shared:connectivity:testAndroidHostTest \
+  :shared:engine:testAndroidHostTest :shared:network:testAndroidHostTest \
+  :shared:eventlog:testAndroidHostTest :shared:ui:testAndroidHostTest \
+  :shared:plugins:testAndroidHostTest
 
 # Web viewer (plain Node — no framework)
 for f in app/web/test/*.test.mjs; do node "$f"; done

@@ -57,8 +57,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,13 +67,10 @@ import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -129,14 +124,13 @@ import com.luminaflex.ui.platform.supportsHostNotificationSetting
 import com.luminaflex.ui.platform.supportsMdnsDiscovery
 import com.luminaflex.ui.platform.supportsMenuBarIconSetting
 import com.luminaflex.ui.platform.supportsPhoneViewportSetting
-import com.luminaflex.ui.platform.writeClipboardText
 import com.luminaflex.ui.res.*
 import com.luminaflex.ui.security.SetPinDialog
 import com.luminaflex.ui.theme.luminaAccentSeed
 import com.luminaflex.ui.theme.supportsDynamicAccent
 import com.luminaflex.ui.viewmodel.HomeSettingsState
-import com.luminaflex.ui.viewmodel.HomeSideEffect
 import com.luminaflex.ui.viewmodel.HomeViewModel
+import com.luminaflex.ui.viewmodel.home.HomeConnectValidation
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
@@ -202,33 +196,8 @@ fun SettingsScreen(
     val page = SettingsPage.fromRoute(section)
     var relayUrlDraft by remember(state.relayUrl) { mutableStateOf(state.relayUrl.orEmpty()) }
     var showSetPinDialog by remember { mutableStateOf(false) }
-    val snackbarHostState = remember { SnackbarHostState() }
-    val latestRelayUrlDraft by rememberUpdatedState(relayUrlDraft)
-    val latestRelayUrl by rememberUpdatedState(state.relayUrl.orEmpty())
 
     TrackInteractionSurface(surface = "screen.settings")
-
-    DisposableEffect(viewModel) {
-        onDispose {
-            val trimmed = latestRelayUrlDraft.trim().trimEnd('/')
-            if (trimmed.isNotEmpty() && trimmed != latestRelayUrl) {
-                viewModel.configureRelayUrl(trimmed)
-            }
-        }
-    }
-
-    LaunchedEffect(viewModel) {
-        viewModel.container.sideEffectFlow.collect { effect ->
-            when (effect) {
-                is HomeSideEffect.CopyConfigYaml -> {
-                    writeClipboardText(effect.yaml)
-                    snackbarHostState.showSnackbar("Connectivity settings copied")
-                }
-                is HomeSideEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.message)
-                is HomeSideEffect.NavigateToSession -> Unit
-            }
-        }
-    }
 
     SetPinDialog(
         visible = showSetPinDialog,
@@ -242,7 +211,6 @@ fun SettingsScreen(
     LuminaAmbientBackground {
         Scaffold(
             containerColor = Color.Transparent,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
                     title = {
@@ -276,7 +244,8 @@ fun SettingsScreen(
                     onPageChanged = { destination ->
                         if (destination == SettingsPage.Overview) onBack() else onOpenSection(destination.route)
                     },
-                    settings = state.settings,
+                    settings = state.settings.copy(relayUrl = relayUrlDraft),
+                    savedRelayUrl = state.settings.relayUrl,
                     showHostNotificationToggle = supportsHostNotificationSetting,
                     onAutoFindDevicesChanged = viewModel::setAutoFindDevices,
                     onAutoConnectChanged = viewModel::setAutoConnectEnabled,
@@ -314,6 +283,12 @@ fun SettingsScreen(
                     onTrustLastConnectedHost = viewModel::trustLastConnectedHost,
                     onRemoveTrustedHost = viewModel::removeTrustedHost,
                     onRelayUrlChanged = { relayUrlDraft = it },
+                    onRelayUrlApplied = {
+                        val normalized = HomeConnectValidation.normalizeRelayUrl(relayUrlDraft)
+                        if (normalized != null && normalized != state.settings.relayUrl.trimEnd('/')) {
+                            viewModel.configureRelayUrl(normalized)
+                        }
+                    },
                     onAutoReconnectSessionsChanged = viewModel::setAutoReconnectSessions,
                     onTransportPreferenceChanged = viewModel::setTransportPreference,
                     onExportConfigYaml = viewModel::exportSettingsYaml,
@@ -368,6 +343,7 @@ fun SettingsSheet(
     onTrustLastConnectedHost: () -> Unit,
     onRemoveTrustedHost: (String) -> Unit,
     onRelayUrlChanged: (String) -> Unit = {},
+    onRelayUrlApplied: () -> Unit = {},
     onAutoReconnectSessionsChanged: (Boolean) -> Unit = {},
     onTransportPreferenceChanged: (com.luminaflex.domain.model.TransportPreference) -> Unit = {},
     onExportConfigYaml: () -> Unit = {},
@@ -470,6 +446,7 @@ fun SettingsSheet(
                             page = visiblePage,
                             onPageChanged = { page = it },
                             settings = settings,
+                            savedRelayUrl = settings.relayUrl,
                             showHostNotificationToggle = showHostNotificationToggle,
                             onAutoFindDevicesChanged = onAutoFindDevicesChanged,
                             onAutoConnectChanged = onAutoConnectChanged,
@@ -501,6 +478,7 @@ fun SettingsSheet(
                             onTrustLastConnectedHost = onTrustLastConnectedHost,
                             onRemoveTrustedHost = onRemoveTrustedHost,
                             onRelayUrlChanged = onRelayUrlChanged,
+                            onRelayUrlApplied = onRelayUrlApplied,
                             onAutoReconnectSessionsChanged = onAutoReconnectSessionsChanged,
                             onTransportPreferenceChanged = onTransportPreferenceChanged,
                             onExportConfigYaml = onExportConfigYaml,
@@ -555,6 +533,7 @@ fun SettingsSheet(
                     page = visiblePage,
                     onPageChanged = { page = it },
                     settings = settings,
+                    savedRelayUrl = settings.relayUrl,
                     showHostNotificationToggle = showHostNotificationToggle,
                     onAutoFindDevicesChanged = onAutoFindDevicesChanged,
                     onAutoConnectChanged = onAutoConnectChanged,
@@ -586,6 +565,7 @@ fun SettingsSheet(
                     onTrustLastConnectedHost = onTrustLastConnectedHost,
                     onRemoveTrustedHost = onRemoveTrustedHost,
                     onRelayUrlChanged = onRelayUrlChanged,
+                    onRelayUrlApplied = onRelayUrlApplied,
                     onAutoReconnectSessionsChanged = onAutoReconnectSessionsChanged,
                     onTransportPreferenceChanged = onTransportPreferenceChanged,
                     onExportConfigYaml = onExportConfigYaml,
@@ -606,6 +586,7 @@ private fun SettingsBody(
     page: SettingsPage,
     onPageChanged: (SettingsPage) -> Unit,
     settings: HomeSettingsState,
+    savedRelayUrl: String = settings.relayUrl,
     showHostNotificationToggle: Boolean,
     onAutoFindDevicesChanged: (Boolean) -> Unit,
     onAutoConnectChanged: (Boolean) -> Unit,
@@ -637,6 +618,7 @@ private fun SettingsBody(
     onTrustLastConnectedHost: () -> Unit,
     onRemoveTrustedHost: (String) -> Unit,
     onRelayUrlChanged: (String) -> Unit = {},
+    onRelayUrlApplied: () -> Unit = {},
     onAutoReconnectSessionsChanged: (Boolean) -> Unit = {},
     onTransportPreferenceChanged: (com.luminaflex.domain.model.TransportPreference) -> Unit = {},
     onExportConfigYaml: () -> Unit = {},
@@ -805,7 +787,10 @@ private fun SettingsBody(
                     value = settings.relayUrl,
                     label = stringResource(Res.string.settings_relay_url),
                     placeholder = stringResource(Res.string.settings_relay_placeholder),
-                    shape = settingsGroupShape(index = 0, count = 2),
+                    isError = settings.relayUrl.isNotBlank() && HomeConnectValidation.normalizeRelayUrl(settings.relayUrl) == null,
+                    errorText = "Enter an http:// or https:// address.",
+                    reserveSupportingSpace = true,
+                    shape = settingsGroupShape(index = 0, count = 3),
                     onValueChange = onRelayUrlChanged,
                 )
                 SettingsToggle(
@@ -813,7 +798,17 @@ private fun SettingsBody(
                     description = "Reach devices through your private tailnet.",
                     checked = settings.tailscaleEnabled,
                     onCheckedChange = onTailscaleChanged,
-                    shape = settingsGroupShape(index = 1, count = 2),
+                    shape = settingsGroupShape(index = 1, count = 3),
+                )
+                SettingsActionRow(
+                    title = "Apply relay address",
+                    description = "Reconnect discovery using this relay.",
+                    onClick = onRelayUrlApplied,
+                    shape = settingsGroupShape(index = 2, count = 3),
+                    actionLabel = "Apply",
+                    enabled =
+                    HomeConnectValidation.normalizeRelayUrl(settings.relayUrl) != null &&
+                        HomeConnectValidation.normalizeRelayUrl(settings.relayUrl) != savedRelayUrl.trimEnd('/'),
                 )
             }
             SettingsSectionHeader(
@@ -1843,6 +1838,9 @@ private fun SettingsTextField(
     value: String,
     label: String,
     placeholder: String = "",
+    isError: Boolean = false,
+    errorText: String? = null,
+    reserveSupportingSpace: Boolean = false,
     shape: Shape = settingsGroupShape(index = 0, count = 1),
     onValueChange: (String) -> Unit,
 ) {
@@ -1859,9 +1857,16 @@ private fun SettingsTextField(
         modifier =
         Modifier
             .fillMaxWidth()
-            .height(64.dp),
+            .height(if (reserveSupportingSpace) 80.dp else 64.dp),
         shape = shape,
         singleLine = true,
+        isError = isError,
+        supportingText =
+        if (reserveSupportingSpace) {
+            { Text(if (isError) errorText.orEmpty() else " ") }
+        } else {
+            null
+        },
         colors = settingsTextFieldColors(),
     )
 }

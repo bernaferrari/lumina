@@ -14,11 +14,11 @@ actual fun LuminaBackHandler(enabled: Boolean, onBack: () -> Unit) {
     // Keyboard shortcuts are applied via [Modifier.luminaBackShortcuts] on the screen root.
 }
 
-actual fun Modifier.luminaPlatformBackShortcuts(enabled: Boolean, onBack: () -> Unit): Modifier {
+actual fun Modifier.luminaPlatformBackShortcuts(enabled: Boolean, escapeNavigatesBack: Boolean, onBack: () -> Unit): Modifier {
     if (!enabled) return this
     return onPreviewKeyEvent { event ->
         if (event.type == KeyEventType.KeyDown &&
-            (event.key == Key.Escape || (event.key == Key.W && event.isMetaPressed))
+            ((escapeNavigatesBack && event.key == Key.Escape) || (event.key == Key.W && event.isMetaPressed))
         ) {
             onBack()
             true
