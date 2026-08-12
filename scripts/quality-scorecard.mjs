@@ -56,12 +56,22 @@ if (latency && !latency._invalid) {
 const reconnect = readJson('reconnect.json');
 if (reconnect && !reconnect._invalid) {
   const enoughCycles = reconnect.cycles >= 30;
+  const impaired = reconnect.network_impairment?.dropped > 0 && reconnect.network_impairment?.delayed > 0;
+  const boundedResources = reconnect.resources?.rss_growth_bytes <= reconnect.resource_budgets?.rss_growth_bytes
+    && reconnect.resources?.thread_growth <= reconnect.resource_budgets?.thread_growth;
   const firstFrameRatio = reconnect.first_decrypted_frame_ms?.p95 / reconnect.budgets_p95_ms?.first_frame;
   const fullFlowRatio = reconnect.reconnect_and_flow_ms?.p95 / reconnect.budgets_p95_ms?.full_flow;
-  const score = enoughCycles
+  const score = enoughCycles && impaired && boundedResources
     ? budgetScore(Math.max(firstFrameRatio, fullFlowRatio))
     : null;
-  areas.push(area('resilience', 'Reconnect and bidirectional-flow resilience', score, score >= 9 ? 'verified' : 'unverified', 'reconnect.json', enoughCycles ? 'Fresh authenticated sessions, encrypted video, concurrent control, jitter, and clean teardown.' : `Only ${reconnect.cycles} cycles recorded; at least 30 are required.`));
+  const note = !enoughCycles
+    ? `Only ${reconnect.cycles} cycles recorded; at least 30 are required.`
+    : !impaired
+      ? 'No datagram loss/reordering evidence was recorded.'
+      : !boundedResources
+        ? 'Process growth exceeded the reconnect-soak resource budget.'
+        : 'Fresh authenticated sessions under deterministic loss/reordering, encrypted bidirectional flow, and measured bounded teardown.';
+  areas.push(area('resilience', 'Reconnect and bidirectional-flow resilience', score, score >= 9 ? 'verified' : 'unverified', 'reconnect.json', note));
 } else {
   areas.push(area('resilience', 'Reconnect and bidirectional-flow resilience', null, 'unverified', null, 'Run scripts/reconnect-soak.sh with at least 30 cycles.'));
 }

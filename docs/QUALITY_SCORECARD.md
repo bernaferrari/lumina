@@ -2,7 +2,8 @@
 
 LuminaFlex does not call itself “9/10 everywhere” because it compiled or looked
 good in one screenshot. The claim gate is `make quality-9` and covers the full
-test/security gate, release-mode latency, repeated authenticated reconnects,
+test/security gate, release-mode latency, repeated authenticated reconnects
+under deterministic datagram loss/reordering with RSS/thread growth budgets,
 runtime codec activation, privacy-safe diagnostics, real-device UX,
 accessibility, and a controlled competitor bakeoff.
 
