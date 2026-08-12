@@ -38,11 +38,41 @@ for evidence in latency.json reconnect.json codecs.json engineering-gates.json; 
   fi
 done
 
+RUNTIME_HEALTH="${LUMINA_RUNTIME_HEALTH_FILE:-}"
+if [[ -z "$RUNTIME_HEALTH" ]]; then
+  case "$(uname -s)" in
+    Darwin|Linux) RUNTIME_HEALTH="${HOME}/.luminaflex/runtime-health.json" ;;
+  esac
+fi
+if [[ -n "$RUNTIME_HEALTH" && -f "$RUNTIME_HEALTH" ]]; then
+  node - "$RUNTIME_HEALTH" "$STAGING/evidence/runtime-health.json" <<'NODE'
+const fs = require('node:fs');
+const [source, destination] = process.argv.slice(2);
+const health = JSON.parse(fs.readFileSync(source, 'utf8'));
+const keys = Object.keys(health).sort();
+const allowed = [
+  'cleanShutdowns', 'crashes', 'currentRunClean', 'lastCleanShutdownUtc',
+  'lastCrashCategory', 'lastCrashUtc', 'lastLaunchUtc', 'launches',
+  'platform', 'product', 'schema',
+].sort();
+if (keys.length !== allowed.length || keys.some((key, index) => key !== allowed[index])) {
+  throw new Error(`runtime health has non-allowlisted fields: ${keys.join(', ')}`);
+}
+if (health.schema !== 1 || health.product !== 'LuminaFlex') {
+  throw new Error('runtime health schema/product mismatch');
+}
+fs.writeFileSync(destination, `${JSON.stringify(health, null, 2)}\n`);
+NODE
+  INCLUDED+=("runtime-health.json")
+fi
+
 cat > "$STAGING/PRIVACY.txt" <<'EOF'
 This bundle is allowlist-only. It contains product/build metadata and generated
 quality measurements. It does not collect application logs, environment
 variables, credentials, device names, account identifiers, IP addresses,
 hostnames, clipboard contents, remote endpoints, screenshots, or user files.
+If available, runtime-health.json contains only aggregate launch, clean-shutdown,
+and crash counts, timestamps, platform, and a sanitized exception class category.
 EOF
 
 tar -czf "$OUTPUT" -C "$STAGING" .

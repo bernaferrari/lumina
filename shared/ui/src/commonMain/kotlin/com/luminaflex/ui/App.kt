@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.eventlog.InteractionLogger
+import com.luminaflex.eventlog.RuntimeHealthRecorder
 import com.luminaflex.ui.bootstrap.RelayBootstrapOnLaunch
 import com.luminaflex.ui.navigation.LuminaNavHost
 import com.luminaflex.ui.platform.LocalSessionWindowHost
@@ -26,7 +27,13 @@ import org.koin.compose.koinInject
 fun LuminaApp(sessionWindowHost: SessionWindowHost = NoOpSessionWindowHost, logAppClose: Boolean = false) {
     val configRepository: ConfigRepository = koinInject()
     val interactionLogger: InteractionLogger = koinInject()
+    val runtimeHealthRecorder: RuntimeHealthRecorder = koinInject()
     val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
+
+    DisposableEffect(runtimeHealthRecorder) {
+        runtimeHealthRecorder.install(interactionLogPlatformId)
+        onDispose(runtimeHealthRecorder::recordCleanShutdown)
+    }
 
     LaunchedEffect(config.features.developerMode) {
         if (config.features.developerMode) {

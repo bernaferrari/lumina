@@ -52,3 +52,6 @@ requires the raw results, not subjective impressions.
 metadata and generated quality JSON. It excludes logs, environment variables,
 credentials, identities, IP addresses, hostnames, clipboard data, screenshots,
 remote endpoints, and user files.
+When the app has run, the bundle also includes `runtime-health.json`: aggregate
+launch/clean-shutdown/crash counts, timestamps, platform, and a sanitized
+exception-class category. It never includes exception messages or stack traces.

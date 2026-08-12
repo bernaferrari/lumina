@@ -1,6 +1,7 @@
 package com.luminaflex.eventlog.di
 
 import com.luminaflex.eventlog.JsonlEventLogWriter
+import com.luminaflex.eventlog.RuntimeHealthRecorder
 import com.luminaflex.eventlog.resolveInteractionLogPath
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,3 +15,6 @@ fun provideEventLogScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Di
 
 @Single
 fun provideJsonlEventLogWriter(): JsonlEventLogWriter = JsonlEventLogWriter(resolveInteractionLogPath())
+
+@Single
+fun provideRuntimeHealthRecorder(): RuntimeHealthRecorder = RuntimeHealthRecorder()

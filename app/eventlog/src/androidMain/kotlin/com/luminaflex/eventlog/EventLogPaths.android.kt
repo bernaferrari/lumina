@@ -3,7 +3,7 @@ package com.luminaflex.eventlog
 import android.content.Context
 import java.io.File
 
-private var appContext: Context? = null
+internal var appContext: Context? = null
 
 fun initEventLogContext(context: Context) {
     appContext = context.applicationContext
