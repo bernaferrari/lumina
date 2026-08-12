@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -31,10 +32,13 @@ import com.luminaflex.ui.platform.luminaPlatformBackShortcuts
 import com.luminaflex.ui.screens.AddressBookScreen
 import com.luminaflex.ui.screens.HomeScreen
 import com.luminaflex.ui.screens.SessionScreen
+import com.luminaflex.ui.screens.SettingsScreen
+import com.luminaflex.ui.viewmodel.HomeViewModel
+import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun LuminaNavHost(initialDeepLinkHost: String? = null) {
+fun LuminaNavHost(initialDeepLinkHost: String? = null, homeViewModel: HomeViewModel = koinInject()) {
     var homeResumeToken by remember { mutableIntStateOf(0) }
     val backStack = rememberNavBackStack(luminaNavSavedStateConfig, LuminaHomeRoute)
     val deepLinkHostId = remember(initialDeepLinkHost) { initialDeepLinkHost?.let(::parseVncDeepLinkHost) }
@@ -42,8 +46,8 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null) {
     val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val detailTransitionMetadata =
         remember {
-            val enterEasing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
-            val exitEasing = CubicBezierEasing(0.4f, 0f, 1f, 1f)
+            val enterEasing = CubicBezierEasing(0f, 0f, 0f, 1f)
+            val exitEasing = CubicBezierEasing(0.3f, 0f, 1f, 1f)
             NavDisplay.transitionSpec {
                 ContentTransform(
                     targetContentEnter =
@@ -59,7 +63,7 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null) {
                         targetContentEnter = EnterTransition.None,
                         initialContentExit =
                         slideOutHorizontally(
-                            animationSpec = tween(durationMillis = 170, easing = exitEasing),
+                            animationSpec = tween(durationMillis = 180, easing = exitEasing),
                             targetOffsetX = { width -> width },
                         ),
                     )
@@ -69,7 +73,7 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null) {
                         targetContentEnter = EnterTransition.None,
                         initialContentExit =
                         slideOutHorizontally(
-                            animationSpec = tween(durationMillis = 170, easing = exitEasing),
+                            animationSpec = tween(durationMillis = 180, easing = exitEasing),
                             targetOffsetX = { width -> width },
                         ),
                     )
@@ -84,6 +88,10 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null) {
     }
 
     LuminaBackHandler(enabled = backStack.size > 1, onBack = navigateBack)
+
+    DisposableEffect(homeViewModel) {
+        onDispose(homeViewModel::close)
+    }
 
     LaunchedEffect(deepLinkHostId) {
         val hostId = deepLinkHostId ?: return@LaunchedEffect
@@ -121,7 +129,9 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null) {
                             backStack.add(LuminaSessionRoute(hostId))
                         },
                         onOpenAddressBook = { backStack.add(LuminaAddressBookRoute) },
+                        onOpenSettings = { backStack.add(LuminaSettingsRoute) },
                         homeResumeToken = homeResumeToken,
+                        viewModel = homeViewModel,
                     )
                 }
                 entry<LuminaAddressBookRoute>(metadata = detailTransitionMetadata) {
@@ -130,6 +140,28 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null) {
                         onHostSelected = { hostId ->
                             backStack.add(LuminaSessionRoute(hostId))
                         },
+                        viewModel = homeViewModel,
+                    )
+                }
+                entry<LuminaSettingsRoute>(metadata = detailTransitionMetadata) {
+                    SettingsScreen(
+                        onBack = navigateBack,
+                        onOpenSection = { section ->
+                            backStack.add(LuminaSettingsDetailRoute(section))
+                        },
+                        viewModel = homeViewModel,
+                    )
+                }
+                entry<LuminaSettingsDetailRoute>(metadata = detailTransitionMetadata) { route ->
+                    SettingsScreen(
+                        onBack = navigateBack,
+                        section = route.section,
+                        onOpenSection = { section ->
+                            if (route.section != section) {
+                                backStack.add(LuminaSettingsDetailRoute(section))
+                            }
+                        },
+                        viewModel = homeViewModel,
                     )
                 }
                 entry<LuminaSessionRoute> { route ->

@@ -30,7 +30,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -72,10 +71,8 @@ import com.luminaflex.ui.platform.listSessionRecordings
 import com.luminaflex.ui.platform.prefersSettingsDialog
 import com.luminaflex.ui.platform.rememberLuminaSafePadding
 import com.luminaflex.ui.platform.requestHostOnboarding
-import com.luminaflex.ui.platform.supportsHostNotificationSetting
 import com.luminaflex.ui.platform.writeClipboardText
 import com.luminaflex.ui.res.*
-import com.luminaflex.ui.security.SetPinDialog
 import com.luminaflex.ui.theme.LuminaExpressiveMotion
 import com.luminaflex.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +86,7 @@ import org.koin.compose.koinInject
 fun HomeScreen(
     onHostSelected: (String) -> Unit,
     onOpenAddressBook: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     homeResumeToken: Int = 0,
     viewModel: HomeViewModel = koinInject(),
     previewStore: com.luminaflex.ui.preview.HostPreviewStore = koinInject(),
@@ -98,7 +96,6 @@ fun HomeScreen(
     TrackInteractionSurface(surface = "screen.home")
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var showSetPinDialog by remember { mutableStateOf(false) }
     var relayUrlDraft by remember(state.relayUrl) { mutableStateOf(state.relayUrl.orEmpty()) }
     var renameHostId by remember { mutableStateOf<String?>(null) }
     var renameHostName by remember { mutableStateOf("") }
@@ -114,10 +111,6 @@ fun HomeScreen(
             state.rdpMachines.isEmpty() &&
             !state.isAutoConnecting
     val useDesktopEmptyHome = prefersSettingsDialog && hasNoComputers
-
-    DisposableEffect(viewModel) {
-        onDispose(viewModel::close)
-    }
 
     LaunchedEffect(state.relayUrl) {
         relayUrlDraft = state.relayUrl.orEmpty()
@@ -149,74 +142,6 @@ fun HomeScreen(
             }
         }
     }
-
-    SettingsSheet(
-        visible = state.settingsVisible,
-        settings = state.settings,
-        showHostNotificationToggle = supportsHostNotificationSetting,
-        onDismiss = {
-            val trimmed = relayUrlDraft.trim().trimEnd('/')
-            val current = state.relayUrl.orEmpty()
-            if (trimmed.isNotEmpty() && trimmed != current) {
-                viewModel.configureRelayUrl(trimmed)
-            }
-            viewModel.closeSettings()
-        },
-        onAutoFindDevicesChanged = viewModel::setAutoFindDevices,
-        onAutoConnectChanged = viewModel::setAutoConnectEnabled,
-        onTailscaleChanged = viewModel::setTailscaleEnabled,
-        onPhoneViewportChanged = viewModel::setPhoneViewportDefault,
-        onHostNotificationChanged = viewModel::setHostLiveNotification,
-        onThemeChanged = viewModel::setTheme,
-        onAccentChanged = viewModel::setAccent,
-        onStreamQualityChanged = viewModel::setStreamQualityPreset,
-        onHighQualityColorChanged = viewModel::setHighQualityColor,
-        onSmoothScalingChanged = viewModel::setSmoothScaling,
-        onFrameRateLockChanged = viewModel::setFrameRateLock,
-        onTargetFpsChanged = viewModel::setTargetFps,
-        onRequirePinChanged = { enabled ->
-            if (enabled && !state.settings.hasPinSet) {
-                showSetPinDialog = true
-            } else {
-                viewModel.setRequirePin(enabled)
-            }
-        },
-        onSetPinRequested = { showSetPinDialog = true },
-        onBiometricUnlockChanged = viewModel::setBiometricUnlock,
-        onAuditLoggingChanged = viewModel::setAuditLogging,
-        onDeveloperModeChanged = viewModel::setDeveloperMode,
-        onMenuBarIconChanged = viewModel::setMenuBarIconEnabled,
-        onHideDockWhenBackgroundedChanged = viewModel::setHideDockWhenBackgrounded,
-        onTurnUrlChanged = viewModel::setTurnUrl,
-        onTurnUsernameChanged = viewModel::setTurnUsername,
-        onTurnCredentialChanged = viewModel::setTurnCredential,
-        onCollaborationChanged = viewModel::setCollaboration,
-        onAiAssistChanged = viewModel::setAiAssist,
-        onPrintingChanged = viewModel::setPrinting,
-        onHotCornersChanged = viewModel::setHotCorners,
-        onOnDisconnectActionChanged = viewModel::setOnDisconnectAction,
-        onTrustLastConnectedHost = viewModel::trustLastConnectedHost,
-        onRemoveTrustedHost = viewModel::removeTrustedHost,
-        onRelayUrlChanged = { relayUrlDraft = it },
-        onAutoReconnectSessionsChanged = viewModel::setAutoReconnectSessions,
-        onTransportPreferenceChanged = viewModel::setTransportPreference,
-        onExportConfigYaml = viewModel::exportSettingsYaml,
-        onCodecPreferenceChanged = viewModel::setCodecPreference,
-        onResolutionCapChanged = viewModel::setResolutionCap,
-        onFrameRateCapChanged = viewModel::setFrameRateCap,
-        onAllowCidrListChanged = viewModel::setAllowCidrList,
-        onMaxSessionMinutesChanged = viewModel::setMaxSessionMinutes,
-        onIdleTimeoutMinutesChanged = viewModel::setIdleTimeoutMinutes,
-    )
-
-    SetPinDialog(
-        visible = showSetPinDialog,
-        onDismiss = { showSetPinDialog = false },
-        onConfirm = { pin ->
-            viewModel.setAppPin(pin)
-            showSetPinDialog = false
-        },
-    )
 
     LuminaRenameHostDialog(
         visible = renameHostId != null,
@@ -262,7 +187,7 @@ fun HomeScreen(
                     HomeTopAppBar(
                         statusMessage = if (useDesktopEmptyHome) "" else state.statusMessage,
                         onOpenAddressBook = onOpenAddressBook,
-                        onOpenSettings = { viewModel.openSettings() },
+                        onOpenSettings = onOpenSettings,
                         scrollBehavior = scrollBehavior,
                     )
                 },
@@ -296,7 +221,7 @@ fun HomeScreen(
                         }
                     val horizontalContentPadding = if (desktopLayout) 32.dp else 20.dp
 
-                    if (desktopLayout && useDesktopEmptyHome) {
+                    if (useDesktopEmptyHome) {
                         DesktopEmptyHome(
                             relayEnabled = !state.relayUrl.isNullOrBlank(),
                             isDiscovering = state.isDiscovering,

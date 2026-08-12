@@ -9,6 +9,7 @@ version = "0.1.0-SNAPSHOT"
 dependencies {
     implementation(project.dependencies.project(":shared:domain"))
     implementation(libs.kotlinx.coroutines.core)
+    testImplementation(kotlin("test"))
 }
 
 kotlin {

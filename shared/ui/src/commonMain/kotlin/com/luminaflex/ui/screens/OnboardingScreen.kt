@@ -9,7 +9,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
@@ -725,7 +725,7 @@ private fun SetupStep(selected: OnboardingChoice?, compact: Boolean, onSelect: (
         if (compact) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 SetupCard(
                     icon = Icons.Rounded.Computer,
@@ -734,6 +734,7 @@ private fun SetupStep(selected: OnboardingChoice?, compact: Boolean, onSelect: (
                     selected = selected == OnboardingChoice.CONNECT,
                     onClick = { onSelect(OnboardingChoice.CONNECT) },
                     modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 6.dp, bottomEnd = 6.dp),
                 )
                 SetupCard(
                     icon = Icons.Rounded.DesktopWindows,
@@ -742,6 +743,7 @@ private fun SetupStep(selected: OnboardingChoice?, compact: Boolean, onSelect: (
                     selected = selected == OnboardingChoice.SHARE,
                     onClick = { onSelect(OnboardingChoice.SHARE) },
                     modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 24.dp, bottomEnd = 24.dp),
                 )
             }
         } else {
@@ -751,14 +753,16 @@ private fun SetupStep(selected: OnboardingChoice?, compact: Boolean, onSelect: (
                 description = "Enter an address or pick a nearby device to control it remotely.",
                 selected = selected == OnboardingChoice.CONNECT,
                 onClick = { onSelect(OnboardingChoice.CONNECT) },
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp),
             )
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             SetupCard(
                 icon = Icons.Rounded.DesktopWindows,
                 title = "Share this computer",
                 description = "Let others view and control this machine from another device.",
                 selected = selected == OnboardingChoice.SHARE,
                 onClick = { onSelect(OnboardingChoice.SHARE) },
+                shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp),
             )
         }
     }
@@ -772,10 +776,12 @@ private fun SetupCard(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier.fillMaxWidth(),
+    shape: Shape = MaterialTheme.shapes.large,
 ) {
     Card(
         onClick = onClick,
         modifier = modifier,
+        shape = shape,
         colors =
         CardDefaults.cardColors(
             containerColor =
@@ -783,16 +789,6 @@ private fun SetupCard(
                 MaterialTheme.colorScheme.primaryContainer
             } else {
                 MaterialTheme.colorScheme.surfaceContainerHigh
-            },
-        ),
-        border =
-        BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color =
-            if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
             },
         ),
     ) {
@@ -806,14 +802,14 @@ private fun SetupCard(
         ) {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
+                contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.size(48.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
                 }
             }
@@ -954,38 +950,41 @@ private fun ReadyCheckmark(size: Int) {
 
 @Composable
 private fun NextStepRow(icon: ImageVector, title: String, description: String, modifier: Modifier = Modifier.fillMaxWidth()) {
-    Card(
-        modifier = modifier,
-        colors =
-        CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ),
+    Row(
+        modifier =
+        modifier
+            .padding(horizontal = 8.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(
-            modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.size(40.dp),
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
                 )
             }
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

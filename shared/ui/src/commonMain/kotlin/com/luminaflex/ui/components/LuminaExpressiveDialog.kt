@@ -54,7 +54,7 @@ fun LuminaExpressiveDialog(
             exit = fadeOut(effectsSpec) + scaleOut(spatialSpec, targetScale = 0.92f),
         ) {
             Surface(
-                modifier = modifier.fillMaxWidth(0.92f).widthIn(max = 560.dp),
+                modifier = modifier.fillMaxWidth(0.88f).widthIn(max = 480.dp),
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 tonalElevation = 6.dp,
