@@ -105,6 +105,7 @@ import com.luminaflex.domain.model.ResolutionCap
 import com.luminaflex.domain.model.StreamQualityPreset
 import com.luminaflex.domain.model.TransportPreference
 import com.luminaflex.eventlog.InteractionLogger
+import com.luminaflex.eventlog.RuntimeHealthRecorder
 import com.luminaflex.ui.components.LuminaAmbientBackground
 import com.luminaflex.ui.components.settings.ConnectedChoiceRow
 import com.luminaflex.ui.components.settings.SettingsActionRow
@@ -1878,10 +1879,17 @@ private fun settingsTextFieldColors() = TextFieldDefaults.colors(
 @Composable
 private fun DeveloperLogPath(modifier: Modifier = Modifier) {
     val logger: InteractionLogger = koinInject()
-    Text(
-        text = "Log file: ${logger.logFilePath()}",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.outline,
-        modifier = modifier,
-    )
+    val healthRecorder: RuntimeHealthRecorder = koinInject()
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = "Runtime health: ${healthRecorder.healthFilePath()}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.outline,
+        )
+        Text(
+            text = "Interaction log: ${logger.logFilePath()}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.outline,
+        )
+    }
 }

@@ -67,6 +67,7 @@ echo "==> Kotlin desktop tests + compile"
   :shared:connectivity:desktopTest \
   :shared:engine:desktopTest \
   :shared:network:desktopTest \
+  :shared:eventlog:desktopTest \
   :shared:ui:desktopTest \
   :shared:plugins:desktopTest \
   :shared:domain:testAndroidHostTest \
