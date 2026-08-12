@@ -1,3 +1,3 @@
 package com.luminaflex.ui.platform
 
-actual fun requestHostOnboarding() = Unit
+actual fun requestHostOnboarding(): Boolean = false

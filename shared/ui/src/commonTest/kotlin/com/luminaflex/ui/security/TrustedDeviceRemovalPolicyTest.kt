@@ -9,14 +9,14 @@ class TrustedDeviceRemovalPolicyTest {
     fun finalRemovalExplainsThatTheAllowlistBecomesOpen() {
         val message = TrustedDeviceRemovalPolicy.message(trustedDeviceCount = 1)
 
-        assertContains(message, "last trusted device")
-        assertContains(message, "any device")
+        assertContains(message, "last trusted computer")
+        assertContains(message, "any computer")
     }
 
     @Test
     fun ordinaryRemovalExplainsTheDeviceSpecificEffect() {
         assertEquals(
-            "This device will no longer be allowed to start a session.",
+            "This app will no longer connect to this computer automatically.",
             TrustedDeviceRemovalPolicy.message(trustedDeviceCount = 2),
         )
     }

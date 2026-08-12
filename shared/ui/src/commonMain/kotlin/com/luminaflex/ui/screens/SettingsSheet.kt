@@ -1,15 +1,9 @@
 package com.luminaflex.ui.screens
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -51,11 +45,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -75,7 +67,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -90,8 +81,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.luminaflex.domain.model.CodecPreference
 import com.luminaflex.domain.model.FrameRateCap
 import com.luminaflex.domain.model.FrameRateOption
@@ -117,9 +106,9 @@ import com.luminaflex.ui.platform.homeShareLinkLabel
 import com.luminaflex.ui.platform.menuBarIconSettingDescription
 import com.luminaflex.ui.platform.menuBarIconSettingTitle
 import com.luminaflex.ui.platform.prefersHostInTray
-import com.luminaflex.ui.platform.prefersSettingsDialog
 import com.luminaflex.ui.platform.showHostProminentOnHome
 import com.luminaflex.ui.platform.supportsHideDockWhenBackgrounded
+import com.luminaflex.ui.platform.supportsHostAccessPolicies
 import com.luminaflex.ui.platform.supportsHostMode
 import com.luminaflex.ui.platform.supportsHostNotificationSetting
 import com.luminaflex.ui.platform.supportsMdnsDiscovery
@@ -163,8 +152,8 @@ private enum class SettingsPage(val route: String, val title: String, val summar
     ),
     TrustedDevices(
         route = "trusted-devices",
-        title = "Trusted devices",
-        summary = "Choose which devices may start a session.",
+        title = "Trusted computers",
+        summary = "Choose which remote computers this app may connect to.",
         icon = Icons.Rounded.Devices,
     ),
     App(
@@ -197,7 +186,9 @@ fun SettingsScreen(
     val state by viewModel.container.stateFlow.collectAsState()
     val page = SettingsPage.fromRoute(section)
     var relayUrlDraft by remember(state.relayUrl) { mutableStateOf(state.relayUrl.orEmpty()) }
+    var allowCidrDraft by remember(state.settings.allowCidrList) { mutableStateOf(state.settings.allowCidrList) }
     var showSetPinDialog by remember { mutableStateOf(false) }
+    var confirmRelayRemoval by remember { mutableStateOf(false) }
 
     TrackInteractionSurface(surface = "screen.settings")
 
@@ -209,6 +200,19 @@ fun SettingsScreen(
             showSetPinDialog = false
         },
     )
+    LuminaExpressiveDialog(
+        visible = confirmRelayRemoval,
+        onDismiss = { confirmRelayRemoval = false },
+        title = "Remove relay?",
+        confirmLabel = "Remove",
+        onConfirm = {
+            relayUrlDraft = ""
+            viewModel.clearRelayUrl()
+            confirmRelayRemoval = false
+        },
+    ) {
+        Text("Remote secure-code connections will stop until you configure another relay. Nearby connections still work.")
+    }
 
     LuminaAmbientBackground {
         Scaffold(
@@ -246,7 +250,7 @@ fun SettingsScreen(
                     onPageChanged = { destination ->
                         if (destination == SettingsPage.Overview) onBack() else onOpenSection(destination.route)
                     },
-                    settings = state.settings.copy(relayUrl = relayUrlDraft),
+                    settings = state.settings.copy(relayUrl = relayUrlDraft, allowCidrList = allowCidrDraft),
                     savedRelayUrl = state.settings.relayUrl,
                     showHostNotificationToggle = supportsHostNotificationSetting,
                     onAutoFindDevicesChanged = viewModel::setAutoFindDevices,
@@ -291,292 +295,18 @@ fun SettingsScreen(
                             viewModel.configureRelayUrl(normalized)
                         }
                     },
+                    onRelayUrlRemoved = { confirmRelayRemoval = true },
                     onAutoReconnectSessionsChanged = viewModel::setAutoReconnectSessions,
                     onTransportPreferenceChanged = viewModel::setTransportPreference,
                     onExportConfigYaml = viewModel::exportSettingsYaml,
                     onCodecPreferenceChanged = viewModel::setCodecPreference,
                     onResolutionCapChanged = viewModel::setResolutionCap,
                     onFrameRateCapChanged = viewModel::setFrameRateCap,
-                    onAllowCidrListChanged = viewModel::setAllowCidrList,
+                    onAllowCidrListChanged = { allowCidrDraft = it },
+                    onAllowCidrListApplied = { viewModel.setAllowCidrList(allowCidrDraft) },
                     onMaxSessionMinutesChanged = viewModel::setMaxSessionMinutes,
                     onIdleTimeoutMinutesChanged = viewModel::setIdleTimeoutMinutes,
-                    showInlineHeader = false,
                     modifier = Modifier.widthIn(max = 760.dp).fillMaxHeight(),
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun SettingsSheet(
-    visible: Boolean,
-    settings: HomeSettingsState,
-    showHostNotificationToggle: Boolean,
-    onDismiss: () -> Unit,
-    onAutoFindDevicesChanged: (Boolean) -> Unit,
-    onAutoConnectChanged: (Boolean) -> Unit,
-    onTailscaleChanged: (Boolean) -> Unit,
-    onPhoneViewportChanged: (Boolean) -> Unit,
-    onHostNotificationChanged: (Boolean) -> Unit,
-    onThemeChanged: (String) -> Unit,
-    onAccentChanged: (String) -> Unit,
-    onStreamQualityChanged: (StreamQualityPreset) -> Unit,
-    onHighQualityColorChanged: (Boolean) -> Unit,
-    onSmoothScalingChanged: (Boolean) -> Unit,
-    onFrameRateLockChanged: (Boolean) -> Unit,
-    onTargetFpsChanged: (Int) -> Unit,
-    onRequirePinChanged: (Boolean) -> Unit,
-    onSetPinRequested: () -> Unit,
-    onBiometricUnlockChanged: (Boolean) -> Unit,
-    onAuditLoggingChanged: (Boolean) -> Unit,
-    onDeveloperModeChanged: (Boolean) -> Unit,
-    onMenuBarIconChanged: (Boolean) -> Unit,
-    onHideDockWhenBackgroundedChanged: (Boolean) -> Unit,
-    onTurnUrlChanged: (String) -> Unit,
-    onTurnUsernameChanged: (String) -> Unit,
-    onTurnCredentialChanged: (String) -> Unit,
-    onCollaborationChanged: (Boolean) -> Unit,
-    onAiAssistChanged: (Boolean) -> Unit,
-    onPrintingChanged: (Boolean) -> Unit,
-    onHotCornersChanged: (Boolean) -> Unit,
-    onOnDisconnectActionChanged: (HostPowerAction) -> Unit,
-    onTrustLastConnectedHost: () -> Unit,
-    onRemoveTrustedHost: (String) -> Unit,
-    onRelayUrlChanged: (String) -> Unit = {},
-    onRelayUrlApplied: () -> Unit = {},
-    onAutoReconnectSessionsChanged: (Boolean) -> Unit = {},
-    onTransportPreferenceChanged: (com.luminaflex.domain.model.TransportPreference) -> Unit = {},
-    onExportConfigYaml: () -> Unit = {},
-    onCodecPreferenceChanged: (CodecPreference) -> Unit = {},
-    onResolutionCapChanged: (ResolutionCap) -> Unit = {},
-    onFrameRateCapChanged: (FrameRateCap) -> Unit = {},
-    onAllowCidrListChanged: (String) -> Unit = {},
-    onMaxSessionMinutesChanged: (Int) -> Unit = {},
-    onIdleTimeoutMinutesChanged: (Int) -> Unit = {},
-) {
-    if (!visible) return
-    var page by remember(visible) { mutableStateOf(SettingsPage.Overview) }
-
-    TrackInteractionSurface(surface = "sheet.settings")
-
-    if (prefersSettingsDialog) {
-        Dialog(
-            onDismissRequest = {
-                if (page == SettingsPage.Overview) onDismiss() else page = SettingsPage.Overview
-            },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            Surface(
-                modifier =
-                Modifier
-                    .fillMaxWidth(0.86f)
-                    .widthIn(max = 720.dp)
-                    .heightIn(max = 700.dp),
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                tonalElevation = 6.dp,
-                shadowElevation = 12.dp,
-            ) {
-                Column {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ) {
-                        Row(
-                            modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 20.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (page == SettingsPage.Overview) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(Res.string.settings_title),
-                                        style = MaterialTheme.typography.headlineMedium,
-                                    )
-                                    Text(
-                                        text = stringResource(Res.string.settings_intro),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            } else {
-                                SettingsSubpageHeader(
-                                    page = page,
-                                    onBack = { page = SettingsPage.Overview },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            FilledTonalButton(onClick = onDismiss) {
-                                Text(stringResource(Res.string.settings_done))
-                            }
-                        }
-                    }
-                    AnimatedContent(
-                        targetState = page,
-                        modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
-                        transitionSpec = {
-                            if (targetState == SettingsPage.Overview) {
-                                (
-                                    slideInHorizontally(
-                                        animationSpec = tween(180, easing = FastOutSlowInEasing),
-                                        initialOffsetX = { -it / 12 },
-                                    ) + fadeIn(tween(140))
-                                    ) togetherWith
-                                    (
-                                        slideOutHorizontally(
-                                            animationSpec = tween(180, easing = FastOutSlowInEasing),
-                                            targetOffsetX = { it / 8 },
-                                        ) + fadeOut(tween(120))
-                                        )
-                            } else {
-                                (
-                                    slideInHorizontally(
-                                        animationSpec = tween(210, easing = FastOutSlowInEasing),
-                                        initialOffsetX = { it / 10 },
-                                    ) + fadeIn(tween(160))
-                                    ) togetherWith fadeOut(tween(110))
-                            }
-                        },
-                        label = "settingsPage",
-                    ) { visiblePage ->
-                        SettingsBody(
-                            page = visiblePage,
-                            onPageChanged = { page = it },
-                            settings = settings,
-                            savedRelayUrl = settings.relayUrl,
-                            showHostNotificationToggle = showHostNotificationToggle,
-                            onAutoFindDevicesChanged = onAutoFindDevicesChanged,
-                            onAutoConnectChanged = onAutoConnectChanged,
-                            onTailscaleChanged = onTailscaleChanged,
-                            onPhoneViewportChanged = onPhoneViewportChanged,
-                            onHostNotificationChanged = onHostNotificationChanged,
-                            onThemeChanged = onThemeChanged,
-                            onAccentChanged = onAccentChanged,
-                            onStreamQualityChanged = onStreamQualityChanged,
-                            onHighQualityColorChanged = onHighQualityColorChanged,
-                            onSmoothScalingChanged = onSmoothScalingChanged,
-                            onFrameRateLockChanged = onFrameRateLockChanged,
-                            onTargetFpsChanged = onTargetFpsChanged,
-                            onRequirePinChanged = onRequirePinChanged,
-                            onSetPinRequested = onSetPinRequested,
-                            onBiometricUnlockChanged = onBiometricUnlockChanged,
-                            onAuditLoggingChanged = onAuditLoggingChanged,
-                            onDeveloperModeChanged = onDeveloperModeChanged,
-                            onMenuBarIconChanged = onMenuBarIconChanged,
-                            onHideDockWhenBackgroundedChanged = onHideDockWhenBackgroundedChanged,
-                            onTurnUrlChanged = onTurnUrlChanged,
-                            onTurnUsernameChanged = onTurnUsernameChanged,
-                            onTurnCredentialChanged = onTurnCredentialChanged,
-                            onCollaborationChanged = onCollaborationChanged,
-                            onAiAssistChanged = onAiAssistChanged,
-                            onPrintingChanged = onPrintingChanged,
-                            onHotCornersChanged = onHotCornersChanged,
-                            onOnDisconnectActionChanged = onOnDisconnectActionChanged,
-                            onTrustLastConnectedHost = onTrustLastConnectedHost,
-                            onRemoveTrustedHost = onRemoveTrustedHost,
-                            onRelayUrlChanged = onRelayUrlChanged,
-                            onRelayUrlApplied = onRelayUrlApplied,
-                            onAutoReconnectSessionsChanged = onAutoReconnectSessionsChanged,
-                            onTransportPreferenceChanged = onTransportPreferenceChanged,
-                            onExportConfigYaml = onExportConfigYaml,
-                            onCodecPreferenceChanged = onCodecPreferenceChanged,
-                            onResolutionCapChanged = onResolutionCapChanged,
-                            onFrameRateCapChanged = onFrameRateCapChanged,
-                            onAllowCidrListChanged = onAllowCidrListChanged,
-                            onMaxSessionMinutesChanged = onMaxSessionMinutesChanged,
-                            onIdleTimeoutMinutesChanged = onIdleTimeoutMinutesChanged,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
-            }
-        }
-    } else {
-        ModalBottomSheet(
-            onDismissRequest = {
-                if (page == SettingsPage.Overview) onDismiss() else page = SettingsPage.Overview
-            },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) {
-            AnimatedContent(
-                targetState = page,
-                modifier = Modifier.fillMaxWidth().clipToBounds(),
-                transitionSpec = {
-                    if (targetState == SettingsPage.Overview) {
-                        (
-                            slideInHorizontally(
-                                animationSpec = tween(180, easing = FastOutSlowInEasing),
-                                initialOffsetX = { -it / 12 },
-                            ) + fadeIn(tween(140))
-                            ) togetherWith
-                            (
-                                slideOutHorizontally(
-                                    animationSpec = tween(180, easing = FastOutSlowInEasing),
-                                    targetOffsetX = { it / 8 },
-                                ) + fadeOut(tween(120))
-                                )
-                    } else {
-                        (
-                            slideInHorizontally(
-                                animationSpec = tween(210, easing = FastOutSlowInEasing),
-                                initialOffsetX = { it / 10 },
-                            ) + fadeIn(tween(160))
-                            ) togetherWith fadeOut(tween(110))
-                    }
-                },
-                label = "settingsSheetPage",
-            ) { visiblePage ->
-                SettingsBody(
-                    page = visiblePage,
-                    onPageChanged = { page = it },
-                    settings = settings,
-                    savedRelayUrl = settings.relayUrl,
-                    showHostNotificationToggle = showHostNotificationToggle,
-                    onAutoFindDevicesChanged = onAutoFindDevicesChanged,
-                    onAutoConnectChanged = onAutoConnectChanged,
-                    onTailscaleChanged = onTailscaleChanged,
-                    onPhoneViewportChanged = onPhoneViewportChanged,
-                    onHostNotificationChanged = onHostNotificationChanged,
-                    onThemeChanged = onThemeChanged,
-                    onAccentChanged = onAccentChanged,
-                    onStreamQualityChanged = onStreamQualityChanged,
-                    onHighQualityColorChanged = onHighQualityColorChanged,
-                    onSmoothScalingChanged = onSmoothScalingChanged,
-                    onFrameRateLockChanged = onFrameRateLockChanged,
-                    onTargetFpsChanged = onTargetFpsChanged,
-                    onRequirePinChanged = onRequirePinChanged,
-                    onSetPinRequested = onSetPinRequested,
-                    onBiometricUnlockChanged = onBiometricUnlockChanged,
-                    onAuditLoggingChanged = onAuditLoggingChanged,
-                    onDeveloperModeChanged = onDeveloperModeChanged,
-                    onMenuBarIconChanged = onMenuBarIconChanged,
-                    onHideDockWhenBackgroundedChanged = onHideDockWhenBackgroundedChanged,
-                    onTurnUrlChanged = onTurnUrlChanged,
-                    onTurnUsernameChanged = onTurnUsernameChanged,
-                    onTurnCredentialChanged = onTurnCredentialChanged,
-                    onCollaborationChanged = onCollaborationChanged,
-                    onAiAssistChanged = onAiAssistChanged,
-                    onPrintingChanged = onPrintingChanged,
-                    onHotCornersChanged = onHotCornersChanged,
-                    onOnDisconnectActionChanged = onOnDisconnectActionChanged,
-                    onTrustLastConnectedHost = onTrustLastConnectedHost,
-                    onRemoveTrustedHost = onRemoveTrustedHost,
-                    onRelayUrlChanged = onRelayUrlChanged,
-                    onRelayUrlApplied = onRelayUrlApplied,
-                    onAutoReconnectSessionsChanged = onAutoReconnectSessionsChanged,
-                    onTransportPreferenceChanged = onTransportPreferenceChanged,
-                    onExportConfigYaml = onExportConfigYaml,
-                    onCodecPreferenceChanged = onCodecPreferenceChanged,
-                    onResolutionCapChanged = onResolutionCapChanged,
-                    onFrameRateCapChanged = onFrameRateCapChanged,
-                    onAllowCidrListChanged = onAllowCidrListChanged,
-                    onMaxSessionMinutesChanged = onMaxSessionMinutesChanged,
-                    onIdleTimeoutMinutesChanged = onIdleTimeoutMinutesChanged,
                 )
             }
         }
@@ -621,6 +351,7 @@ private fun SettingsBody(
     onRemoveTrustedHost: (String) -> Unit,
     onRelayUrlChanged: (String) -> Unit = {},
     onRelayUrlApplied: () -> Unit = {},
+    onRelayUrlRemoved: () -> Unit = {},
     onAutoReconnectSessionsChanged: (Boolean) -> Unit = {},
     onTransportPreferenceChanged: (com.luminaflex.domain.model.TransportPreference) -> Unit = {},
     onExportConfigYaml: () -> Unit = {},
@@ -628,9 +359,9 @@ private fun SettingsBody(
     onResolutionCapChanged: (ResolutionCap) -> Unit = {},
     onFrameRateCapChanged: (FrameRateCap) -> Unit = {},
     onAllowCidrListChanged: (String) -> Unit = {},
+    onAllowCidrListApplied: () -> Unit = {},
     onMaxSessionMinutesChanged: (Int) -> Unit = {},
     onIdleTimeoutMinutesChanged: (Int) -> Unit = {},
-    showInlineHeader: Boolean = !prefersSettingsDialog,
     modifier: Modifier = Modifier,
 ) {
     val pageScrollState = remember(page) { ScrollState(0) }
@@ -642,29 +373,6 @@ private fun SettingsBody(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (showInlineHeader && page == SettingsPage.Overview) {
-            Text(
-                text = page.title,
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-        if (showInlineHeader && page == SettingsPage.Overview) {
-            Text(
-                text = page.summary,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-
-        if (showInlineHeader && page != SettingsPage.Overview) {
-            SettingsSubpageHeader(
-                page = page,
-                onBack = { onPageChanged(SettingsPage.Overview) },
-            )
-        }
-
         if (page == SettingsPage.Overview) {
             SettingsSectionHeader(
                 title = "Connections",
@@ -749,7 +457,8 @@ private fun SettingsBody(
             }
         }
 
-        if (page == SettingsPage.Security) {
+        if (page == SettingsPage.Security && supportsHostAccessPolicies) {
+            val cidrError = HostAccessPolicyValidation.error(settings.allowCidrList)
             SettingsSectionHeader(
                 title = "Access limits",
                 subtitle = "Restrict where sessions connect from and how long they stay open.",
@@ -759,22 +468,33 @@ private fun SettingsBody(
                     value = settings.allowCidrList,
                     label = "Allowed IP ranges · empty allows all",
                     placeholder = "192.168.1.0/24, 10.0.0.0/8",
-                    shape = settingsGroupShape(index = 0, count = 3),
+                    isError = cidrError != null,
+                    errorText = cidrError.orEmpty(),
+                    reserveSupportingSpace = true,
+                    shape = settingsGroupShape(index = 0, count = 4),
                     onValueChange = onAllowCidrListChanged,
                 )
                 SettingsDropdown(
                     label = "Session duration",
                     selected = settings.maxSessionMinutes,
                     options = sessionDurationOptions(),
-                    shape = settingsGroupShape(index = 1, count = 3),
+                    shape = settingsGroupShape(index = 1, count = 4),
                     onSelected = onMaxSessionMinutesChanged,
                 )
                 SettingsDropdown(
                     label = "Idle timeout",
                     selected = settings.idleTimeoutMinutes,
                     options = idleTimeoutOptions(),
-                    shape = settingsGroupShape(index = 2, count = 3),
+                    shape = settingsGroupShape(index = 2, count = 4),
                     onSelected = onIdleTimeoutMinutesChanged,
+                )
+                SettingsActionRow(
+                    title = "Apply access limits",
+                    description = "Used the next time sharing starts.",
+                    onClick = onAllowCidrListApplied,
+                    shape = settingsGroupShape(index = 3, count = 4),
+                    actionLabel = "Apply",
+                    enabled = cidrError == null,
                 )
             }
         }
@@ -784,6 +504,8 @@ private fun SettingsBody(
                 title = "Remote access",
                 subtitle = "Reach your computers beyond the local network.",
             )
+            val hasSavedRelay = savedRelayUrl.isNotBlank()
+            val remoteAccessItemCount = if (hasSavedRelay) 4 else 3
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 SettingsTextField(
                     value = settings.relayUrl,
@@ -792,7 +514,7 @@ private fun SettingsBody(
                     isError = settings.relayUrl.isNotBlank() && HomeConnectValidation.normalizeRelayUrl(settings.relayUrl) == null,
                     errorText = "Enter an http:// or https:// address.",
                     reserveSupportingSpace = true,
-                    shape = settingsGroupShape(index = 0, count = 3),
+                    shape = settingsGroupShape(index = 0, count = remoteAccessItemCount),
                     onValueChange = onRelayUrlChanged,
                 )
                 SettingsToggle(
@@ -800,18 +522,27 @@ private fun SettingsBody(
                     description = "Reach devices through your private tailnet.",
                     checked = settings.tailscaleEnabled,
                     onCheckedChange = onTailscaleChanged,
-                    shape = settingsGroupShape(index = 1, count = 3),
+                    shape = settingsGroupShape(index = 1, count = remoteAccessItemCount),
                 )
                 SettingsActionRow(
                     title = "Apply relay address",
                     description = "Reconnect discovery using this relay.",
                     onClick = onRelayUrlApplied,
-                    shape = settingsGroupShape(index = 2, count = 3),
+                    shape = settingsGroupShape(index = 2, count = remoteAccessItemCount),
                     actionLabel = "Apply",
                     enabled =
                     HomeConnectValidation.normalizeRelayUrl(settings.relayUrl) != null &&
                         HomeConnectValidation.normalizeRelayUrl(settings.relayUrl) != savedRelayUrl.trimEnd('/'),
                 )
+                if (hasSavedRelay) {
+                    SettingsActionRow(
+                        title = "Remove relay",
+                        description = "Use nearby connections only.",
+                        onClick = onRelayUrlRemoved,
+                        shape = settingsGroupShape(index = 3, count = remoteAccessItemCount),
+                        actionLabel = "Remove",
+                    )
+                }
             }
             SettingsSectionHeader(
                 title = "Reliability",
@@ -1192,12 +923,12 @@ private fun TrustedDevicesSettings(
     }
 
     SettingsSectionHeader(
-        title = "Device access",
+        title = "Remote computer trust",
         subtitle =
         if (settings.trustedHosts.isEmpty()) {
-            "Any device can request a session until you add one here."
+            "This app may connect to any computer until you add one here."
         } else {
-            "Only trusted devices can start a session."
+            "This app may connect only to computers in this list."
         },
     )
     if (settings.trustedHosts.isEmpty()) {
@@ -1217,7 +948,7 @@ private fun TrustedDevicesSettings(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("No trusted devices", style = MaterialTheme.typography.titleSmall)
+                    Text("No trusted computers", style = MaterialTheme.typography.titleSmall)
                     Text(
                         "Connect once, then add that device here.",
                         style = MaterialTheme.typography.bodySmall,
@@ -1289,50 +1020,11 @@ private fun TrustedDevicesSettings(
         else ->
             SettingsActionRow(
                 title = "Trust $lastHost",
-                description = "Allow this device to start future sessions.",
+                description = "Allow this app to connect to this computer.",
                 onClick = onTrustLastConnectedHost,
                 shape = settingsGroupShape(index = 0, count = 1),
                 actionLabel = "Trust",
             )
-    }
-}
-
-@Composable
-private fun SettingsSubpageHeader(page: SettingsPage, onBack: () -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Surface(
-            onClick = onBack,
-            modifier = Modifier.size(48.dp),
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back to settings",
-                )
-            }
-        }
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = page.title,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = page.summary,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
     }
 }
 
