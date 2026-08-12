@@ -67,7 +67,13 @@ import org.koin.compose.koinInject
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SessionScreen(hostId: String, onDisconnect: () -> Unit, viewModel: SessionViewModel = koinInject()) {
+fun SessionScreen(
+    hostId: String,
+    exitRequested: Boolean = false,
+    onExitRequestHandled: () -> Unit = {},
+    onDisconnect: () -> Unit,
+    viewModel: SessionViewModel = koinInject(),
+) {
     val state by viewModel.container.stateFlow.collectAsState()
     val configRepository: ConfigRepository = koinInject()
     val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
@@ -210,6 +216,13 @@ fun SessionScreen(hostId: String, onDisconnect: () -> Unit, viewModel: SessionVi
                     snackbarHostState.showSnackbar(effect.message)
                 }
             }
+        }
+    }
+
+    LaunchedEffect(exitRequested) {
+        if (exitRequested) {
+            onExitRequestHandled()
+            viewModel.disconnect()
         }
     }
 

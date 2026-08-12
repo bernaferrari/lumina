@@ -231,7 +231,7 @@
     <string name="permission_request_title">Permission request</string>
     <string name="permission_viewer_requests">Viewer requests: %1$s</string>
     <string name="permission_reason">Reason: %1$s</string>
-    <string name="permission_always">Always</string>
+    <string name="permission_always">Allow for this session</string>
     <string name="permission_allow_once">Allow once</string>
     <string name="permission_deny">Deny</string>
     <string name="permission_action_input">Input control</string>

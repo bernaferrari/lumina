@@ -27,7 +27,6 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,7 +67,7 @@ fun HostOnboardingSheet(
     onSetPinRequested: (() -> Unit)? = null,
 ) {
     if (!visible) return
-    var stepIndex by remember { mutableIntStateOf(0) }
+    var currentStep by remember { mutableStateOf<HostOnboardingStep?>(null) }
     var relayApplyBusy by remember { mutableStateOf(false) }
     var relayApplyError by remember { mutableStateOf<String?>(null) }
     var startBusy by remember { mutableStateOf(false) }
@@ -85,7 +84,8 @@ fun HostOnboardingSheet(
             needsPin = needsPin,
             needsPermissions = permissionStep != null || !remoteControlHint.isNullOrBlank(),
         )
-    val step = steps[stepIndex.coerceIn(steps.indices)]
+    val step = HostOnboardingPolicy.resolve(currentStep ?: steps.first(), steps)
+    val stepIndex = steps.indexOf(step).coerceAtLeast(0)
     val progress = (stepIndex + 1).toFloat() / steps.size.toFloat()
     fun submitRelay(normalizedRelay: String) {
         val applyRelay = onApplyRelayUrl ?: return
@@ -93,7 +93,9 @@ fun HostOnboardingSheet(
             relayApplyBusy = true
             relayApplyError = null
             applyRelay(normalizedRelay).fold(
-                onSuccess = { stepIndex = (stepIndex + 1).coerceAtMost(steps.lastIndex) },
+                // Applying the URL removes RelayUrlSetup from the dynamic list.
+                // Advance by step identity so that recomposition cannot skip Relay.
+                onSuccess = { currentStep = HostOnboardingStep.Relay },
                 onFailure = { relayApplyError = it.message ?: "Couldn't connect to this relay." },
             )
             relayApplyBusy = false
@@ -102,7 +104,7 @@ fun HostOnboardingSheet(
 
     LaunchedEffect(visible) {
         if (visible) {
-            stepIndex = 0
+            currentStep = steps.first()
             relayApplyBusy = false
             relayApplyError = null
             startBusy = false
@@ -111,9 +113,14 @@ fun HostOnboardingSheet(
         }
     }
     LaunchedEffect(hasPinSet) {
-        if (hasPinSet && steps.getOrNull(stepIndex) == HostOnboardingStep.PinSetup) {
-            stepIndex = (stepIndex + 1).coerceAtMost(steps.lastIndex)
+        if (hasPinSet && currentStep == HostOnboardingStep.PinSetup) {
+            currentStep = HostOnboardingPolicy.nextAfter(HostOnboardingStep.PinSetup, steps)
         }
+    }
+
+    LaunchedEffect(steps, currentStep) {
+        val resolved = HostOnboardingPolicy.resolve(currentStep ?: steps.first(), steps)
+        if (resolved != currentStep) currentStep = resolved
     }
 
     ModalBottomSheet(
@@ -255,7 +262,10 @@ fun HostOnboardingSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (stepIndex > 0) {
-                        TextButton(onClick = { stepIndex -= 1 }) {
+                        TextButton(
+                            onClick = { currentStep = HostOnboardingPolicy.previousBefore(step, steps) },
+                            enabled = !relayApplyBusy && !startBusy && !isRegisteringRelay,
+                        ) {
                             Text(stringResource(Res.string.back))
                         }
                     }
@@ -281,12 +291,12 @@ fun HostOnboardingSheet(
                                     HostOnboardingStep.Relay -> {
                                         if (!relayDeviceId.isNullOrBlank()) {
                                             writeClipboardText(connectionDetails(relayDeviceId, relayDevicePassword))
-                                            stepIndex += 1
+                                            currentStep = HostOnboardingPolicy.nextAfter(step, steps)
                                         }
                                     }
                                     HostOnboardingStep.Permissions -> {
                                         if (remoteControlPermissionSatisfied) {
-                                            stepIndex += 1
+                                            currentStep = HostOnboardingPolicy.nextAfter(step, steps)
                                         } else {
                                             onOpenRemoteControlSettings?.invoke()
                                         }
