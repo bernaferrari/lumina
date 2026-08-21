@@ -76,6 +76,72 @@ pub fn set_session_credential(credential: Option<String>) {
     ENGINE.lock().viewer_credential = credential.map(String::into_bytes);
 }
 
+/// Snapshot of in-process pipeline stage timings. Not glass-to-glass.
+#[uniffi::export]
+pub fn pipeline_latency_snapshot_json() -> String {
+    lumina_core::pipeline_latency::snapshot_json("viewer-session")
+}
+
+#[uniffi::export]
+pub fn attach_present_surface(handle: u64) {
+    #[cfg(feature = "software-decode")]
+    {
+        lumina_decode::present::set_active(handle as *mut std::ffi::c_void);
+    }
+    #[cfg(not(feature = "software-decode"))]
+    {
+        let _ = handle;
+    }
+}
+
+#[uniffi::export]
+pub fn detach_present_surface() {
+    #[cfg(feature = "software-decode")]
+    {
+        lumina_decode::present::clear_active();
+    }
+}
+
+#[uniffi::export]
+pub fn create_present_view() -> u64 {
+    #[cfg(feature = "software-decode")]
+    {
+        lumina_decode::present::create() as u64
+    }
+    #[cfg(not(feature = "software-decode"))]
+    {
+        0
+    }
+}
+
+#[uniffi::export]
+pub fn destroy_present_view(handle: u64) {
+    #[cfg(feature = "software-decode")]
+    {
+        lumina_decode::present::destroy(handle as *mut std::ffi::c_void);
+    }
+    #[cfg(not(feature = "software-decode"))]
+    {
+        let _ = handle;
+    }
+}
+
+#[uniffi::export]
+pub fn attach_present_view_to_parent(view: u64, parent: u64) -> bool {
+    #[cfg(feature = "software-decode")]
+    {
+        lumina_decode::present::attach_to_parent(
+            view as *mut std::ffi::c_void,
+            parent as *mut std::ffi::c_void,
+        )
+    }
+    #[cfg(not(feature = "software-decode"))]
+    {
+        let _ = (view, parent);
+        false
+    }
+}
+
 #[uniffi::export]
 pub fn connect() -> Result<(), LuminaFfiError> {
     let (session_id, host_addr, cert_path, negotiated_caps) = {

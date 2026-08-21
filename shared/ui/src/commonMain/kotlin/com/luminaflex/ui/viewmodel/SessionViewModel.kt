@@ -1046,6 +1046,32 @@ class SessionViewModel(
         sessionInput.sendKeyCode(engine, keyCode, state.isVncSession, state.permissions)
     }
 
+    fun sendRemoteKeyDown(keyCode: Int, nowMs: Long = sessionInput.nowMs()) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        sessionInput.sendKeyDown(engine, keyCode, nowMs, state.permissions)
+    }
+
+    fun sendRemoteKeyUp(keyCode: Int) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        sessionInput.sendKeyUp(engine, keyCode, state.permissions)
+    }
+
+    fun pollRemoteKeyRepeat(nowMs: Long = sessionInput.nowMs()) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
+        sessionInput.pollKeyRepeat(engine, nowMs, state.permissions)
+    }
+
+    fun flushRemoteModifiers() = intent {
+        sessionInput.flushModifiers(engine, state.permissions)
+    }
+
+    fun sendImeCommit(text: String) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode || text.isEmpty()) {
+            return@intent
+        }
+        sessionInput.sendImeCommit(engine, text, state.permissions)
+    }
+
     fun reportCursor(x: Float, y: Float, active: Boolean) = intent {
         if (!state.collaborationEnabled) return@intent
         sessionMedia.sendCollabCursor(engine, x, y, active)
@@ -1170,7 +1196,7 @@ class SessionViewModel(
         reduce { state.copy(touchBarSheetVisible = false) }
     }
 
-    fun sendRemoteText(text: String, mode: RemoteTextDeliveryMode = RemoteTextDeliveryMode.PASTE) = intent {
+    fun sendRemoteText(text: String, mode: RemoteTextDeliveryMode = RemoteTextDeliveryMode.TYPE) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED ||
             state.watchOnlyMode ||
             text.isEmpty()

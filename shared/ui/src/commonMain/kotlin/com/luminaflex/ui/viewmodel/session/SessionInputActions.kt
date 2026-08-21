@@ -17,10 +17,54 @@ import org.koin.core.annotation.Factory
  */
 @Factory
 class SessionInputActions {
+    val keyRepeat = SessionKeyRepeat()
+    val modifiers = SessionModifierTracker()
+    private val clockOrigin = kotlin.time.TimeSource.Monotonic.markNow()
+
+    fun nowMs(): Long = clockOrigin.elapsedNow().inWholeMilliseconds
+
     suspend fun sendKeyTap(engine: ProtocolEngine?, keyCode: Int, permissions: SessionPermissions) {
         if (keyCode == 0 || !permissions.allowsInput()) return
-        engine?.sendInputEvent(InputEvent.Key(keyCode = keyCode, pressed = true))
-        engine?.sendInputEvent(InputEvent.Key(keyCode = keyCode, pressed = false))
+        val mods = modifiers.modifiers
+        engine?.sendInputEvent(InputEvent.Key(keyCode = keyCode, pressed = true, modifiers = mods))
+        engine?.sendInputEvent(InputEvent.Key(keyCode = keyCode, pressed = false, modifiers = mods))
+    }
+
+    suspend fun sendKeyDown(engine: ProtocolEngine?, keyCode: Int, nowMs: Long, permissions: SessionPermissions) {
+        if (keyCode == 0 || !permissions.allowsInput()) return
+        modifiers.onKey(keyCode, pressed = true)
+        if (!keyRepeat.onPress(keyCode, modifiers.modifiers, nowMs)) return
+        engine?.sendInputEvent(InputEvent.Key(keyCode = keyCode, pressed = true, modifiers = modifiers.modifiers))
+    }
+
+    suspend fun sendKeyUp(engine: ProtocolEngine?, keyCode: Int, permissions: SessionPermissions) {
+        if (keyCode == 0 || !permissions.allowsInput()) return
+        keyRepeat.onRelease(keyCode)
+        modifiers.onKey(keyCode, pressed = false)
+        engine?.sendInputEvent(InputEvent.Key(keyCode = keyCode, pressed = false, modifiers = modifiers.modifiers))
+    }
+
+    suspend fun pollKeyRepeat(engine: ProtocolEngine?, nowMs: Long, permissions: SessionPermissions) {
+        if (!permissions.allowsInput()) return
+        keyRepeat.poll(nowMs).forEach { held ->
+            engine?.sendInputEvent(
+                InputEvent.Key(keyCode = held.keyCode, pressed = true, modifiers = held.modifiers),
+            )
+        }
+    }
+
+    suspend fun flushModifiers(engine: ProtocolEngine?, permissions: SessionPermissions) {
+        val released = modifiers.reset()
+        keyRepeat.reset()
+        if (!permissions.allowsInput()) return
+        released.forEach { keyCode ->
+            engine?.sendInputEvent(InputEvent.Key(keyCode = keyCode, pressed = false, modifiers = 0))
+        }
+    }
+
+    suspend fun sendImeCommit(engine: ProtocolEngine?, text: String, permissions: SessionPermissions): Result<Unit>? {
+        if (text.isEmpty() || !permissions.allowsInput()) return null
+        return engine?.sendTextInput(text)
     }
 
     suspend fun sendSpecialKey(engine: ProtocolEngine?, key: RemoteSpecialKey, isVncSession: Boolean, permissions: SessionPermissions) {
@@ -120,7 +164,7 @@ class SessionInputActions {
         if (text.isEmpty() || !permissions.allowsInput()) return null
         return when (mode) {
             RemoteTextDeliveryMode.PASTE -> engine?.sendPasteText(text)
-            RemoteTextDeliveryMode.TYPE -> engine?.sendTextInput(text)
+            RemoteTextDeliveryMode.TYPE -> sendImeCommit(engine, text, permissions)
         }
     }
 

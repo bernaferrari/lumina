@@ -44,6 +44,7 @@ import com.luminaflex.ui.components.LuminaLoadingIndicator
 import com.luminaflex.ui.components.NotSharingIllustration
 import com.luminaflex.ui.platform.LuminaHapticType
 import com.luminaflex.ui.platform.rememberLuminaHaptics
+import com.luminaflex.ui.platform.sessionHardwareInput
 import com.luminaflex.ui.platform.supportsTabletViewportGestures
 import com.luminaflex.ui.platform.usesGpuVideoSurface
 import com.luminaflex.ui.render.GpuVideoSurface
@@ -88,6 +89,7 @@ internal fun RemoteDesktopCanvas(
     onRightClick: (Float, Float) -> Unit = { _, _ -> },
     onMouseScroll: (Int, Int) -> Unit = { _, _ -> },
     onViewportTransform: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    hardwareInput: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
     // Only this composable subscribes to frameFlow, so a new frame (up to 60fps)
@@ -115,7 +117,10 @@ internal fun RemoteDesktopCanvas(
         }
 
     Box(
-        modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerLowest),
+        modifier =
+        modifier
+            .then(hardwareInput)
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest),
         contentAlignment = Alignment.Center,
     ) {
         if ((imageBitmap != null || gpuSurfaceFrame) && frame != null) {
@@ -581,6 +586,12 @@ internal fun SessionVideoRegion(state: SessionUiState, viewModel: SessionViewMod
         onViewportTransform = { zoom, panX, panY ->
             viewModel.updateViewportTransform(zoom, panX, panY)
         },
+        hardwareInput =
+        Modifier.sessionHardwareInput(
+            enabled = remoteInputEnabled,
+            reverseScroll = state.reverseScroll,
+            viewModel = viewModel,
+        ),
         modifier = modifier,
     )
 }

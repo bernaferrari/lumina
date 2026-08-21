@@ -16,6 +16,10 @@ import VideoToolbox
         self.timestampUs = timestampUs
         self.rgba = rgba
     }
+
+    @objc public static func empty(width: UInt32, height: UInt32, timestampUs: UInt64) -> LuminaDecodedFrame {
+        LuminaDecodedFrame(width: width, height: height, timestampUs: timestampUs, rgba: Data())
+    }
 }
 
 private enum LuminaVideoCodecKind: String {
@@ -324,14 +328,33 @@ private enum LuminaVideoCodecKind: String {
     }
 
     private func handleDecodedFrame(_ imageBuffer: CVImageBuffer) {
+        let frameWidth = UInt32(CVPixelBufferGetWidth(imageBuffer))
+        let frameHeight = UInt32(CVPixelBufferGetHeight(imageBuffer))
+        lock.lock()
+        let timestampUs = currentTimestampUs
+        lock.unlock()
+        if LuminaPresentTarget.shared.enqueue(pixelBuffer: imageBuffer, timestampUs: Int64(bitPattern: timestampUs)) {
+            lock.lock()
+            latestFrame = LuminaDecodedFrame.empty(
+                width: frameWidth,
+                height: frameHeight,
+                timestampUs: timestampUs
+            )
+            for semaphore in pending.values {
+                semaphore.signal()
+            }
+            lock.unlock()
+            return
+        }
+
         CVPixelBufferLockBaseAddress(imageBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(imageBuffer, .readOnly) }
 
         guard let base = CVPixelBufferGetBaseAddress(imageBuffer) else { return }
-        let frameWidth = CVPixelBufferGetWidth(imageBuffer)
-        let frameHeight = CVPixelBufferGetHeight(imageBuffer)
+        let rgbaWidth = CVPixelBufferGetWidth(imageBuffer)
+        let rgbaHeight = CVPixelBufferGetHeight(imageBuffer)
         let bytesPerRow = CVPixelBufferGetBytesPerRow(imageBuffer)
-        let rgbaSize = frameWidth * frameHeight * 4
+        let rgbaSize = rgbaWidth * rgbaHeight * 4
 
         if rgbaScratch.count != rgbaSize {
             rgbaScratch.count = rgbaSize
@@ -341,15 +364,15 @@ private enum LuminaVideoCodecKind: String {
             guard let destBase = destRaw.baseAddress else { return }
             var srcBuffer = vImage_Buffer(
                 data: base,
-                height: vImagePixelCount(frameHeight),
-                width: vImagePixelCount(frameWidth),
+                height: vImagePixelCount(rgbaHeight),
+                width: vImagePixelCount(rgbaWidth),
                 rowBytes: bytesPerRow
             )
             var destBuffer = vImage_Buffer(
                 data: destBase,
-                height: vImagePixelCount(frameHeight),
-                width: vImagePixelCount(frameWidth),
-                rowBytes: frameWidth * 4
+                height: vImagePixelCount(rgbaHeight),
+                width: vImagePixelCount(rgbaWidth),
+                rowBytes: rgbaWidth * 4
             )
             var map: [UInt8] = [2, 1, 0, 3]
             map.withUnsafeMutableBufferPointer { pointer in
@@ -363,11 +386,11 @@ private enum LuminaVideoCodecKind: String {
         }
 
         lock.lock()
-        let timestampUs = currentTimestampUs
+        let rgbaTimestampUs = currentTimestampUs
         let frame = LuminaDecodedFrame(
-            width: UInt32(frameWidth),
-            height: UInt32(frameHeight),
-            timestampUs: timestampUs,
+            width: UInt32(rgbaWidth),
+            height: UInt32(rgbaHeight),
+            timestampUs: rgbaTimestampUs,
             rgba: Data(rgbaScratch)
         )
         latestFrame = frame
