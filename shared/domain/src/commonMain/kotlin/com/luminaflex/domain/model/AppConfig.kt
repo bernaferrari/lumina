@@ -200,8 +200,6 @@ data class FeatureFlags(
     val usbPassthrough: Boolean = false,
     /** Enables interaction event logs, verbose host output, and other debug surfaces. */
     val developerMode: Boolean = false,
-    /** When true with [developerMode], unfinished surfaces (MoQ, VPN, tunnels) stay visible. */
-    val advancedSurfaces: Boolean = false,
 )
 
 @Serializable

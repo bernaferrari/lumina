@@ -54,11 +54,19 @@ class SessionInputActions {
     }
 
     suspend fun flushModifiers(engine: ProtocolEngine?, permissions: SessionPermissions) {
-        val released = modifiers.reset()
-        keyRepeat.reset()
+        val releasedModifiers = modifiers.reset()
+        val releasedKeys = keyRepeat.reset()
         if (!permissions.allowsInput()) return
-        released.forEach { keyCode ->
+        val alreadyReleased = releasedModifiers.toHashSet()
+        releasedModifiers.forEach { keyCode ->
             engine?.sendInputEvent(InputEvent.Key(keyCode = keyCode, pressed = false, modifiers = 0))
+        }
+        releasedKeys.forEach { held ->
+            if (held.keyCode !in alreadyReleased) {
+                engine?.sendInputEvent(
+                    InputEvent.Key(keyCode = held.keyCode, pressed = false, modifiers = 0),
+                )
+            }
         }
     }
 

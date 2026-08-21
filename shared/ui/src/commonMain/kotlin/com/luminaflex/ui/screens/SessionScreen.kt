@@ -294,7 +294,7 @@ fun SessionScreen(
                         state = state,
                         viewModel = viewModel,
                         pickFile = pickFile,
-                        advancedSurfaces = config.features.developerMode,
+                        developerMode = config.features.developerMode,
                         modifier =
                         Modifier
                             .align(Alignment.BottomCenter)

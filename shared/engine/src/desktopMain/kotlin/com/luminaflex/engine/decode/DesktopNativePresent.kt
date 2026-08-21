@@ -3,6 +3,7 @@ package com.luminaflex.engine.decode
 import com.luminaflex.engine.rust.NativeLibraryLoader
 import com.sun.jna.Library
 import com.sun.jna.Native
+import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import java.awt.Component
 
@@ -14,7 +15,12 @@ object DesktopNativePresent {
     private val native: LuminaPresentLib? =
         if (isMacOs) {
             NativeLibraryLoader.ensureLoaded()
-            runCatching { Native.load("lumina_ffi", LuminaPresentLib::class.java) }.getOrNull()
+            runCatching {
+                val lib = Native.load("lumina_ffi", LuminaPresentLib::class.java)
+                // JNA binds methods lazily; missing C symbols must not trip later.
+                NativeLibrary.getInstance("lumina_ffi").getFunction("lumina_present_create")
+                lib
+            }.getOrNull()
         } else {
             null
         }
@@ -23,32 +29,38 @@ object DesktopNativePresent {
 
     fun createView(): Long {
         val lib = native ?: return 0L
-        return Pointer.nativeValue(lib.lumina_present_create() ?: return 0L)
+        return runCatching {
+            Pointer.nativeValue(lib.lumina_present_create() ?: return@runCatching 0L)
+        }.getOrDefault(0L)
     }
 
     fun destroyView(handle: Long) {
         if (handle == 0L) return
-        native?.lumina_present_destroy(Pointer(handle))
+        runCatching { native?.lumina_present_destroy(Pointer(handle)) }
     }
 
     fun attachToComponent(viewHandle: Long, component: Component): Boolean {
         if (viewHandle == 0L) return false
         val lib = native ?: return false
         val parent = componentNsView(component) ?: return false
-        return lib.lumina_present_attach_to_parent(Pointer(viewHandle), parent) != 0
+        return runCatching {
+            lib.lumina_present_attach_to_parent(Pointer(viewHandle), parent) != 0
+        }.getOrDefault(false)
     }
 
     fun detachFromParent(viewHandle: Long) {
         if (viewHandle == 0L) return
-        native?.lumina_present_detach_from_parent(Pointer(viewHandle))
+        runCatching { native?.lumina_present_detach_from_parent(Pointer(viewHandle)) }
     }
 
     fun setActive(viewHandle: Long) {
-        native?.lumina_present_set_active(if (viewHandle == 0L) null else Pointer(viewHandle))
+        runCatching {
+            native?.lumina_present_set_active(if (viewHandle == 0L) null else Pointer(viewHandle))
+        }
     }
 
     fun clearActive() {
-        native?.lumina_present_set_active(null)
+        runCatching { native?.lumina_present_set_active(null) }
     }
 
     private fun componentNsView(component: Component): Pointer? {

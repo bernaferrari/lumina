@@ -43,6 +43,13 @@ mod ffi {
             out_pts_us: *mut i64,
         ) -> c_int;
         pub fn vt_decode_release_pixel_buffer(pixel_buffer: *mut std::ffi::c_void);
+        pub fn vt_copy_pixel_buffer_rgba(
+            pixel_buffer: *mut std::ffi::c_void,
+            out_rgba: *mut *mut u8,
+            out_len: *mut usize,
+            out_width: *mut i32,
+            out_height: *mut i32,
+        ) -> c_int;
     }
 }
 
@@ -209,12 +216,9 @@ impl VideoToolboxDecoder {
         }
     }
 
-    /// Hardware zero-copy decode: decodes one access unit and returns the decoded frame as a
-    /// *retained* `CVPixelBuffer` (via [`DecodedPixelBuffer`]), with **no CPU BGRA→RGBA copy** —
-    /// the buffer stays on the GPU for direct Metal presentation. Returns `Ok(None)` when the
-    /// session produced no output; callers should then fall back to [`Self::decode`].
-    ///
-    /// Only available on macOS; returns `Ok(None)` elsewhere.
+    /// Hardware zero-copy decode: submits one access unit and returns a retained
+    /// `CVPixelBuffer` when VT produced a frame. The AU is consumed; do not also
+    /// call [`Self::decode`] for the same payload.
     pub fn decode_zero_copy(
         &mut self,
         payload: &[u8],
@@ -301,4 +305,38 @@ pub(crate) fn release_pixel_buffer(ptr: *mut std::ffi::c_void) {
         // SAFETY: `ptr` is a CVImageBufferRef retained by `vt_decode_frame_zero_copy`.
         unsafe { ffi::vt_decode_release_pixel_buffer(ptr) };
     }
+}
+
+/// CPU readback of a retained `CVPixelBuffer` to a tight RGBA8888 plane.
+#[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+pub(crate) fn copy_pixel_buffer_rgba(ptr: *mut std::ffi::c_void) -> Option<(u32, u32, Vec<u8>)> {
+    if ptr.is_null() {
+        return None;
+    }
+    let mut out_rgba = std::ptr::null_mut();
+    let mut out_len = 0usize;
+    let mut out_width = 0i32;
+    let mut out_height = 0i32;
+    let ok = unsafe {
+        ffi::vt_copy_pixel_buffer_rgba(
+            ptr,
+            &mut out_rgba,
+            &mut out_len,
+            &mut out_width,
+            &mut out_height,
+        )
+    };
+    if ok == 0 || out_rgba.is_null() || out_len == 0 {
+        return None;
+    }
+    let mut rgba = vec![0u8; out_len];
+    unsafe {
+        std::ptr::copy_nonoverlapping(out_rgba, rgba.as_mut_ptr(), out_len);
+        ffi::vt_decode_free_buffer(out_rgba);
+    }
+    Some((
+        u32::try_from(out_width).unwrap_or(0),
+        u32::try_from(out_height).unwrap_or(0),
+        rgba,
+    ))
 }

@@ -8,5 +8,6 @@ mod vpx;
 pub mod videotoolbox;
 
 pub use video::{
-    release_pixel_buffer, DecodedFrame, DecodedPixelBuffer, RetainedPixelBuffer, VideoDecoder,
+    copy_pixel_buffer_rgba, release_pixel_buffer, DecodedFrame, DecodedPixelBuffer,
+    RetainedPixelBuffer, VideoDecoder,
 };

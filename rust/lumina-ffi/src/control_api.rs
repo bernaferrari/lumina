@@ -286,6 +286,9 @@ pub fn capture_screenshot() -> Result<LuminaVideoFrame, LuminaFfiError> {
         .as_ref()
         .map(|arc| (**arc).clone())
         .ok_or(LuminaFfiError::NotInitialized)?;
+    if frame.data.is_empty() || frame.stride == 0 {
+        return Err(LuminaFfiError::NotInitialized);
+    }
     Ok(encode_screenshot_png(frame))
 }
 

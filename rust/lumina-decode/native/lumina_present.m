@@ -69,10 +69,6 @@ static _Atomic(void *) g_active_present = NULL;
     if (layer == nil) {
         return;
     }
-    AVSampleBufferVideoRenderer *renderer = layer.sampleBufferRenderer;
-    if (renderer.status == AVQueuedSampleBufferRenderingStatusFailed) {
-        [renderer flushWithRemovalOfDisplayedImage:YES completionHandler:nil];
-    }
     CMVideoFormatDescriptionRef format = NULL;
     if (CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, buffer, &format) != noErr ||
         format == NULL) {
@@ -94,13 +90,27 @@ static _Atomic(void *) g_active_present = NULL;
     if (status != noErr || sample == NULL) {
         return;
     }
-    [renderer enqueueSampleBuffer:sample];
+    if (@available(macOS 14.0, iOS 17.0, *)) {
+        AVSampleBufferVideoRenderer *renderer = layer.sampleBufferRenderer;
+        if (renderer.status == AVQueuedSampleBufferRenderingStatusFailed) {
+            [renderer flushWithRemovalOfDisplayedImage:YES completionHandler:nil];
+        }
+        [renderer enqueueSampleBuffer:sample];
+    } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        if (layer.status == AVQueuedSampleBufferRenderingStatusFailed) {
+            [layer flushAndRemoveImage];
+        }
+        [layer enqueueSampleBuffer:sample];
+#pragma clang diagnostic pop
+    }
     CFRelease(sample);
 }
 
 @end
 
-void *lumina_present_create(void) {
+void *lumina_present_impl_create(void) {
     __block LuminaPresentView *view = nil;
     void (^create)(void) = ^{
         view = [[LuminaPresentView alloc] init];
@@ -118,7 +128,7 @@ void *lumina_present_create(void) {
     return (__bridge_retained void *)view;
 }
 
-void lumina_present_destroy(void *view_ptr) {
+void lumina_present_impl_destroy(void *view_ptr) {
     if (view_ptr == NULL) {
         return;
     }
@@ -138,7 +148,7 @@ void lumina_present_destroy(void *view_ptr) {
     }
 }
 
-int lumina_present_attach_to_parent(void *view_ptr, void *parent_view) {
+int lumina_present_impl_attach_to_parent(void *view_ptr, void *parent_view) {
     if (view_ptr == NULL || parent_view == NULL) {
         return 0;
     }
@@ -166,7 +176,7 @@ int lumina_present_attach_to_parent(void *view_ptr, void *parent_view) {
     return ok;
 }
 
-void lumina_present_detach_from_parent(void *view_ptr) {
+void lumina_present_impl_detach_from_parent(void *view_ptr) {
     if (view_ptr == NULL) {
         return;
     }
@@ -181,7 +191,7 @@ void lumina_present_detach_from_parent(void *view_ptr) {
     }
 }
 
-void lumina_present_set_bounds(void *view_ptr, double x, double y, double width, double height) {
+void lumina_present_impl_set_bounds(void *view_ptr, double x, double y, double width, double height) {
     if (view_ptr == NULL) {
         return;
     }
@@ -201,15 +211,15 @@ void lumina_present_set_bounds(void *view_ptr, double x, double y, double width,
     }
 }
 
-void lumina_present_set_active(void *view) {
+void lumina_present_impl_set_active(void *view) {
     atomic_store(&g_active_present, view);
 }
 
-int lumina_present_is_active(void) {
+int lumina_present_impl_is_active(void) {
     return atomic_load(&g_active_present) != NULL ? 1 : 0;
 }
 
-int lumina_present_enqueue(void *pixel_buffer, int64_t pts_us) {
+int lumina_present_impl_enqueue(void *pixel_buffer, int64_t pts_us) {
     if (pixel_buffer == NULL) {
         return 0;
     }

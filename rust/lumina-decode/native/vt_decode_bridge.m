@@ -481,3 +481,44 @@ void vt_decode_release_pixel_buffer(void *pixel_buffer) {
         CVBufferRelease((CVImageBufferRef)pixel_buffer);
     }
 }
+
+int vt_copy_pixel_buffer_rgba(
+    void *pixel_buffer,
+    uint8_t **out_rgba,
+    size_t *out_len,
+    int32_t *out_width,
+    int32_t *out_height) {
+    if (pixel_buffer == NULL || out_rgba == NULL || out_len == NULL || out_width == NULL ||
+        out_height == NULL) {
+        return 0;
+    }
+    *out_rgba = NULL;
+    *out_len = 0;
+    CVPixelBufferRef buffer = (CVPixelBufferRef)pixel_buffer;
+    CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddress(buffer);
+    if (base == NULL) {
+        CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+        return 0;
+    }
+    int32_t frame_width = (int32_t)CVPixelBufferGetWidth(buffer);
+    int32_t frame_height = (int32_t)CVPixelBufferGetHeight(buffer);
+    size_t bytes_per_row = CVPixelBufferGetBytesPerRow(buffer);
+    if (frame_width <= 0 || frame_height <= 0) {
+        CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+        return 0;
+    }
+    size_t needed = (size_t)frame_width * (size_t)frame_height * 4;
+    uint8_t *copy = (uint8_t *)malloc(needed);
+    if (copy == NULL) {
+        CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+        return 0;
+    }
+    bgra_to_rgba(base, bytes_per_row, copy, frame_width, frame_height);
+    CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    *out_rgba = copy;
+    *out_len = needed;
+    *out_width = frame_width;
+    *out_height = frame_height;
+    return 1;
+}

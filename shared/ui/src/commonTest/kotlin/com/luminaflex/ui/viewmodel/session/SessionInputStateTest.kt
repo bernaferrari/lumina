@@ -59,6 +59,19 @@ class SessionInputStateTest {
     }
 
     @Test
+    fun flush_releases_held_non_modifier_keys_and_modifiers() {
+        val repeat = SessionKeyRepeat()
+        val modifiers = SessionModifierTracker()
+        assertTrue(modifiers.onKey(16, pressed = true))
+        assertTrue(repeat.onPress(37, modifiers = 0, nowMs = 0))
+        val releasedMods = modifiers.reset()
+        val releasedKeys = repeat.reset()
+        val ups = (releasedMods + releasedKeys.map { it.keyCode }).toSet()
+        assertEquals(setOf(16, 37), ups)
+        assertTrue(repeat.poll(1_000).isEmpty())
+    }
+
+    @Test
     fun mapToFrameWithLetterbox_accounts_for_centered_frame() {
         val mapped = SessionInputMath.mapToFrameWithLetterbox(100f, 50f, 200f, 100f, 100, 100)
         assertNotNull(mapped)

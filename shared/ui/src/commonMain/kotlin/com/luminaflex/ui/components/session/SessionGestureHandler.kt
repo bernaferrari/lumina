@@ -14,14 +14,14 @@ import androidx.compose.ui.geometry.Size
  * for the letterboxed (fit-center) placement of the frame inside the canvas.
  */
 internal fun mapToFrame(x: Float, y: Float, canvasSize: Size, frameWidth: Int, frameHeight: Int): Pair<Float, Float> {
-    val scale = minOf(canvasSize.width / frameWidth, canvasSize.height / frameHeight)
-    val drawWidth = frameWidth * scale
-    val drawHeight = frameHeight * scale
-    val offsetX = (canvasSize.width - drawWidth) / 2f
-    val offsetY = (canvasSize.height - drawHeight) / 2f
-    val normalizedX = ((x - offsetX) / drawWidth).coerceIn(0f, 1f)
-    val normalizedY = ((y - offsetY) / drawHeight).coerceIn(0f, 1f)
-    return normalizedX to normalizedY
+    return com.luminaflex.ui.viewmodel.session.SessionInputMath.mapToFrameWithLetterbox(
+        canvasX = x,
+        canvasY = y,
+        canvasWidth = canvasSize.width,
+        canvasHeight = canvasSize.height,
+        frameWidth = frameWidth,
+        frameHeight = frameHeight,
+    ) ?: (0f to 0f)
 }
 
 /**
