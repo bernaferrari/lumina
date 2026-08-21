@@ -60,7 +60,7 @@ fun LuminaRemoteKeyboardSheet(
     if (!visible) return
 
     var draft by remember(visible) { mutableStateOf("") }
-    var deliveryMode by remember(visible) { mutableStateOf(RemoteTextDeliveryMode.PASTE) }
+    var deliveryMode by remember(visible) { mutableStateOf(RemoteTextDeliveryMode.TYPE) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,

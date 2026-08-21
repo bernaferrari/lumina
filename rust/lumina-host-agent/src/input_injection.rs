@@ -73,9 +73,10 @@ pub fn inject_input(
             inject_mouse_button(button, pressed);
         }
         "mouse_scroll" => {
+            let raw_dx = value.get("dx").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
             let raw_dy = value.get("dy").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
             let dy = resolve_scroll_dy(raw_dy, REVERSE_SCROLL.load(Ordering::Relaxed));
-            inject_mouse_scroll(dy);
+            inject_mouse_scroll_xy(raw_dx, dy);
         }
         "key" => {
             let code = value.get("code").and_then(|v| v.as_i64()).unwrap_or(0) as u32;
@@ -131,9 +132,14 @@ mod platform {
         });
     }
 
-    pub(super) fn inject_mouse_scroll(dy: i32) {
+    pub(super) fn inject_mouse_scroll_xy(dx: i32, dy: i32) {
         with_enigo(|enigo| {
-            let _ = enigo.scroll(dy, Axis::Vertical);
+            if dx != 0 {
+                let _ = enigo.scroll(dx, Axis::Horizontal);
+            }
+            if dy != 0 {
+                let _ = enigo.scroll(dy, Axis::Vertical);
+            }
         });
     }
 
@@ -249,7 +255,7 @@ mod platform {
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-use platform::{inject_key, inject_mouse_button, inject_mouse_move, inject_mouse_scroll};
+use platform::{inject_key, inject_mouse_button, inject_mouse_move, inject_mouse_scroll_xy};
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 fn inject_mouse_move(_x: i32, _y: i32) {}
@@ -258,7 +264,7 @@ fn inject_mouse_move(_x: i32, _y: i32) {}
 fn inject_mouse_button(_button: u32, _pressed: bool) {}
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-fn inject_mouse_scroll(_dy: i32) {}
+fn inject_mouse_scroll_xy(_dx: i32, _dy: i32) {}
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 fn inject_key(_code: u32, _pressed: bool) {}

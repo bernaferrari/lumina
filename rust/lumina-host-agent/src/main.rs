@@ -904,6 +904,7 @@ fn run_capture_encode_loop(
         // broadcast channel, then returned — its capacity is reused across
         // frames instead of allocating a fresh Vec every time.
         let mut packet_buf = std::mem::take(&mut *packet_pool.lock());
+        let encode_started = Instant::now();
         if encoder
             .encode_into(&frame, force_keyframe, &motion, &dirty, &mut packet_buf)
             .is_err()
@@ -917,6 +918,18 @@ fn run_capture_encode_loop(
         if let Ok(extra) = encoder.drain_packets() {
             packet_buf.extend(extra);
         }
+        let encode_us = encode_started.elapsed().as_micros() as u64;
+        lumina_core::pipeline_latency::record_sample(
+            lumina_core::pipeline_latency::PipelineSample {
+                capture_us: 0,
+                encode_us,
+                send_queue_us: 0,
+                transport_us: 0,
+                decode_us: 0,
+                present_us: 0,
+                capture_to_present_us: 0,
+            },
+        );
         force_keyframe = false;
         let frame_timestamp_us = frame.timestamp_us;
         previous = Some(frame);

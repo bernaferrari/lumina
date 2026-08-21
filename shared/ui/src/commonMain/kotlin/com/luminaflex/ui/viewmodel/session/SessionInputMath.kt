@@ -36,4 +36,42 @@ object SessionInputMath {
         val newY = (currentY + deltaFrameY).coerceIn(0, frameHeight - 1)
         return FramePoint(newX, newY) to (newX.toFloat() / frameWidth to newY.toFloat() / frameHeight)
     }
+
+    /**
+     * Map a pixel wheel/trackpad delta to remote scroll units.
+     * [naturalScroll] flips vertical direction (macOS "natural" / iOS default).
+     */
+    fun mapScrollDelta(
+        pixelDeltaX: Float,
+        pixelDeltaY: Float,
+        naturalScroll: Boolean,
+        pixelsPerUnit: Float = 4f,
+    ): Pair<Int, Int> {
+        val scale = pixelsPerUnit.coerceAtLeast(0.001f)
+        val dx = (pixelDeltaX / scale).toInt()
+        val rawDy = (pixelDeltaY / scale).toInt()
+        val dy = if (naturalScroll) -rawDy else rawDy
+        return dx to dy
+    }
+
+    fun mapToFrameWithLetterbox(
+        canvasX: Float,
+        canvasY: Float,
+        canvasWidth: Float,
+        canvasHeight: Float,
+        frameWidth: Int,
+        frameHeight: Int,
+    ): Pair<Float, Float>? {
+        if (frameWidth <= 0 || frameHeight <= 0) return null
+        if (canvasWidth <= 0f || canvasHeight <= 0f) return null
+        val scale = minOf(canvasWidth / frameWidth, canvasHeight / frameHeight)
+        val drawWidth = frameWidth * scale
+        val drawHeight = frameHeight * scale
+        val offsetX = (canvasWidth - drawWidth) / 2f
+        val offsetY = (canvasHeight - drawHeight) / 2f
+        if (drawWidth <= 0f || drawHeight <= 0f) return null
+        val x = ((canvasX - offsetX) / drawWidth).coerceIn(0f, 1f)
+        val y = ((canvasY - offsetY) / drawHeight).coerceIn(0f, 1f)
+        return x to y
+    }
 }

@@ -1,7 +1,6 @@
 package com.luminaflex.ui.components.session
 
 import androidx.compose.ui.geometry.Size
-import kotlin.math.roundToInt
 
 /**
  * Pure, side-effect-free gesture math for the session video canvas. Extracted
@@ -29,8 +28,15 @@ internal fun mapToFrame(x: Float, y: Float, canvasSize: Size, frameWidth: Int, f
  * Convert a trackpad drag delta (px) into integer scroll ticks, using the same
  * ~4px-per-tick mapping as the legacy inline handler. Returns `(scrollX, scrollY)`.
  */
-internal fun computeTrackpadScroll(dragAmountX: Float, dragAmountY: Float): Pair<Int, Int> {
-    val scrollX = (dragAmountX / 4f).roundToInt()
-    val scrollY = (-dragAmountY / 4f).roundToInt()
-    return scrollX to scrollY
+internal fun computeTrackpadScroll(
+    dragAmountX: Float,
+    dragAmountY: Float,
+    naturalScroll: Boolean = true,
+): Pair<Int, Int> {
+    return com.luminaflex.ui.viewmodel.session.SessionInputMath.mapScrollDelta(
+        pixelDeltaX = dragAmountX,
+        pixelDeltaY = dragAmountY,
+        naturalScroll = naturalScroll,
+        pixelsPerUnit = 4f,
+    )
 }

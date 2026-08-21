@@ -24,10 +24,15 @@ fun LuminaTransportPreferencePicker(
     modifier: Modifier = Modifier,
     /** When true, MOQ/QUIC pins are called out as LAN/direct-only (relay WAN uses WebRTC). */
     relaySessionContext: Boolean = false,
+    advancedSurfaces: Boolean = false,
 ) {
+    val options =
+        TransportPreference.entries.filter { pref ->
+            pref != TransportPreference.MOQ || advancedSurfaces
+        }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            TransportPreference.entries.forEachIndexed { index, pref ->
+            options.forEachIndexed { index, pref ->
                 SegmentedButton(
                     selected = selected == pref,
                     onClick = { onSelected(pref) },
@@ -35,7 +40,7 @@ fun LuminaTransportPreferencePicker(
                     shape =
                     SegmentedButtonDefaults.itemShape(
                         index = index,
-                        count = TransportPreference.entries.size,
+                        count = options.size,
                     ),
                 ) {
                     Text(

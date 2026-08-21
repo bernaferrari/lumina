@@ -567,13 +567,20 @@ private fun SettingsBody(
                 Box(modifier = Modifier.padding(14.dp)) {
                     ConnectedChoiceRow(
                         options =
-                        listOf(
-                            TransportPreference.AUTO to "Auto",
-                            TransportPreference.QUIC to "QUIC",
-                            TransportPreference.WEBRTC to "WebRTC",
-                            TransportPreference.MOQ to "MoQ",
-                        ),
-                        selected = settings.transportPreference,
+                        buildList {
+                            add(TransportPreference.AUTO to "Auto")
+                            add(TransportPreference.QUIC to "QUIC")
+                            add(TransportPreference.WEBRTC to "WebRTC")
+                            if (settings.developerMode) {
+                                add(TransportPreference.MOQ to "MoQ")
+                            }
+                        },
+                        selected =
+                        if (!settings.developerMode && settings.transportPreference == TransportPreference.MOQ) {
+                            TransportPreference.AUTO
+                        } else {
+                            settings.transportPreference
+                        },
                         unselectedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                         onSelected = onTransportPreferenceChanged,
                     )

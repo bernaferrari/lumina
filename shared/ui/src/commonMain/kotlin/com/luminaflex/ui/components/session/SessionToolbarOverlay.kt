@@ -187,6 +187,7 @@ internal fun SessionFloatingToolbar(
     state: SessionUiState,
     viewModel: SessionViewModel,
     pickFile: () -> Unit,
+    advancedSurfaces: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val spatialSpec = LuminaExpressiveMotion.defaultSpatialSpec<IntOffset>()
@@ -275,6 +276,7 @@ internal fun SessionFloatingToolbar(
             onTransferSession = { transferDialogVisible = true },
             onToggleVpn = { viewModel.toggleVpn() },
             vpnActive = state.vpnTunnelActive,
+            advancedSurfaces = advancedSurfaces,
         )
     }
 
@@ -314,7 +316,13 @@ internal fun SessionFloatingToolbar(
  * + safe-drawing padding from the session screen.
  */
 @Composable
-internal fun SessionBottomBar(state: SessionUiState, viewModel: SessionViewModel, pickFile: () -> Unit, modifier: Modifier = Modifier) {
+internal fun SessionBottomBar(
+    state: SessionUiState,
+    viewModel: SessionViewModel,
+    pickFile: () -> Unit,
+    advancedSurfaces: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
     val qualityPreset by viewModel.qualityPreset.collectAsState()
     val adaptiveLevel by viewModel.adaptiveQualityLevel.collectAsState()
     val qualityBarVisible =
@@ -353,7 +361,12 @@ internal fun SessionBottomBar(state: SessionUiState, viewModel: SessionViewModel
             )
         }
 
-        SessionFloatingToolbar(state = state, viewModel = viewModel, pickFile = pickFile)
+        SessionFloatingToolbar(
+            state = state,
+            viewModel = viewModel,
+            pickFile = pickFile,
+            advancedSurfaces = advancedSurfaces,
+        )
     }
 }
 

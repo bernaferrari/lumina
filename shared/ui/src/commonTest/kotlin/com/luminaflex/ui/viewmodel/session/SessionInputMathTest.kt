@@ -43,4 +43,11 @@ class SessionInputMathTest {
         assertEquals(540, point.y)
         assertEquals(970f / 1920f, norm.first)
     }
+
+    @Test
+    fun mapScrollDelta_pixel_precise_trackpad() {
+        val (dx, dy) = SessionInputMath.mapScrollDelta(1f, -7f, naturalScroll = false, pixelsPerUnit = 1f)
+        assertEquals(1, dx)
+        assertEquals(-7, dy)
+    }
 }

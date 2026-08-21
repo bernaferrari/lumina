@@ -43,8 +43,23 @@ EXTERNAL_NAME=AnyDesk EXTERNAL_CMD='echo 22' ./scripts/latency-bakeoff.sh
 
 - **RTT p50 ≪ 5 ms on loopback** is expected; WAN is path-dominated.
 - **Handshake p50** is session-setup cost, not steady-state glass-to-glass.
-- For a fair RustDesk/AnyDesk comparison, run every tool on the **same two machines**
-  on LAN and record their in-app latency if exposed.
+- These numbers are **not glass-to-glass** and must **not** be compared to
+  AnyDesk or RustDesk in-app latency.
+- Pipeline stages (`./scripts/pipeline-latency.sh` → `build/quality/pipeline-latency.json`)
+  split capture / encode / send-queue / transport RTT / decode / present. Transport
+  RTT is still QUIC loopback; encode/decode are in-process. Neither is a competitor
+  bakeoff.
+
+## Pipeline stages (honest contract)
+
+`scripts/pipeline-latency.sh` writes `build/quality/pipeline-latency.json` with
+`schema: 1`, `not_glass_to_glass: true`, and `not_competitor_bakeoff: true`.
+Host capture timestamps (`timestamp_us`) and viewer decode/present durations are
+recorded separately from transport RTT. A later two-device camera bakeoff can
+consume the same schema; this script will not invent those numbers.
+
+For a fair RustDesk/AnyDesk comparison, run every tool on the **same two machines**
+on LAN and record their in-app latency if exposed.
 
 ## Raw probe output
 

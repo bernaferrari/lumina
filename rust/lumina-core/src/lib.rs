@@ -3,6 +3,7 @@ pub mod control;
 pub mod error;
 pub mod file_browser;
 pub mod file_transfer;
+pub mod pipeline_latency;
 pub mod protocol;
 pub mod session;
 pub mod tunnel;

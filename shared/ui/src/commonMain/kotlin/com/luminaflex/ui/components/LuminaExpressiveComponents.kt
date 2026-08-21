@@ -126,6 +126,7 @@ fun LuminaSessionFloatingToolbar(
     onTransferSession: (() -> Unit)? = null,
     onToggleVpn: () -> Unit = {},
     vpnActive: Boolean = false,
+    advancedSurfaces: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var overflowOpen by remember { mutableStateOf(false) }
@@ -231,7 +232,9 @@ fun LuminaSessionFloatingToolbar(
                 )
             }
             add(SessionOverflowAction("Switch sides", Icons.Rounded.SwapHoriz, onClick = onSwitchSides))
-            add(SessionOverflowAction("Tunnels", Icons.Rounded.VpnKey, onClick = onTunnels))
+            if (advancedSurfaces) {
+                add(SessionOverflowAction("Tunnels", Icons.Rounded.VpnKey, onClick = onTunnels))
+            }
             if (onTransferSession != null) {
                 add(
                     SessionOverflowAction(
@@ -241,14 +244,16 @@ fun LuminaSessionFloatingToolbar(
                     ),
                 )
             }
-            add(
-                SessionOverflowAction(
-                    label = if (vpnActive) "VPN tunnel on" else "VPN tunnel",
-                    icon = Icons.Rounded.VpnLock,
-                    selected = vpnActive,
-                    onClick = onToggleVpn,
-                ),
-            )
+            if (advancedSurfaces) {
+                add(
+                    SessionOverflowAction(
+                        label = if (vpnActive) "VPN tunnel on" else "VPN tunnel",
+                        icon = Icons.Rounded.VpnLock,
+                        selected = vpnActive,
+                        onClick = onToggleVpn,
+                    ),
+                )
+            }
             add(
                 SessionOverflowAction(
                     label = if (reverseScroll) "Natural scroll on" else "Natural scroll",

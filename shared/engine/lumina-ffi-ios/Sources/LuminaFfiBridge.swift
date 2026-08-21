@@ -128,6 +128,14 @@ import Security
         try LuminaFfi.disconnect()
     }
 
+    @objc public func attachGpuPresentView(_ view: LuminaGpuVideoView) {
+        LuminaPresentTarget.shared.attach(view)
+    }
+
+    @objc public func detachGpuPresentView() {
+        LuminaPresentTarget.shared.detach()
+    }
+
     @objc public func startDecodedFramePump(delegate: LuminaFrameDelegate) {
         frameDelegate = delegate
         LuminaFfi.startEncodedFramePump(callback: BridgeDecodedPacketCallback(bridge: self))
