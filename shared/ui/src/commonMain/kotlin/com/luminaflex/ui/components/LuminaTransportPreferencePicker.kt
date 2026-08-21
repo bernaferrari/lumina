@@ -24,11 +24,11 @@ fun LuminaTransportPreferencePicker(
     modifier: Modifier = Modifier,
     /** When true, MOQ/QUIC pins are called out as LAN/direct-only (relay WAN uses WebRTC). */
     relaySessionContext: Boolean = false,
-    advancedSurfaces: Boolean = false,
+    developerMode: Boolean = false,
 ) {
     val options =
         TransportPreference.entries.filter { pref ->
-            pref != TransportPreference.MOQ || advancedSurfaces
+            pref != TransportPreference.MOQ || developerMode
         }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {

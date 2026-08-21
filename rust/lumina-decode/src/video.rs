@@ -196,10 +196,11 @@ impl VideoDecoder {
         }
     }
 
-    /// Hardware zero-copy decode: on the macOS VideoToolbox path, decodes the access unit and
-    /// returns the retained `CVPixelBuffer` (no CPU RGBA copy) for direct GPU presentation.
-    /// Returns `Ok(None)` on the software path or when no frame was produced — callers should
-    /// then fall back to [`Self::decode`] for the RGBA buffer.
+    /// Hardware zero-copy decode: on the macOS VideoToolbox path, submits the access unit and
+    /// returns the retained `CVPixelBuffer` when VT produced a frame. That AU must not be
+    /// submitted again via [`Self::decode`]. `Ok(None)` means either no VT output this tick
+    /// (AU already consumed) or no VT backend (AU not submitted — software [`Self::decode`] is
+    /// then safe).
     pub fn decode_zero_copy(
         &mut self,
         payload: &[u8],
@@ -525,6 +526,20 @@ pub fn release_pixel_buffer(ptr: *mut std::ffi::c_void) {
     #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
     {
         let _ = ptr;
+    }
+}
+
+/// CPU readback of a retained `CVPixelBuffer` to RGBA. Used for the throttled
+/// screenshot cache; not on the present hot path.
+pub fn copy_pixel_buffer_rgba(ptr: *mut std::ffi::c_void) -> Option<(u32, u32, Vec<u8>)> {
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    {
+        crate::videotoolbox::copy_pixel_buffer_rgba(ptr)
+    }
+    #[cfg(not(all(feature = "videotoolbox", target_os = "macos")))]
+    {
+        let _ = ptr;
+        None
     }
 }
 

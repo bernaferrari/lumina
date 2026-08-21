@@ -31,18 +31,29 @@ actual fun GpuVideoSurface(
     DisposableEffect(Unit) {
         val handle = DesktopNativePresent.createView()
         viewHandle = handle
-        if (handle != 0L) {
-            VideoDecoderSurface.attach(handle, width.coerceAtLeast(1), height.coerceAtLeast(1))
-        }
         onDispose {
             VideoDecoderSurface.detach()
-            DesktopNativePresent.destroyView(handle)
+            if (handle != 0L) {
+                DesktopNativePresent.detachFromParent(handle)
+                DesktopNativePresent.destroyView(handle)
+            }
             viewHandle = 0L
         }
     }
 
     if (viewHandle == 0L) {
         return
+    }
+
+    fun bindCanvas(canvas: Canvas) {
+        val handle = viewHandle
+        if (handle == 0L) return
+        if (canvas.isDisplayable && DesktopNativePresent.attachToComponent(handle, canvas)) {
+            VideoDecoderSurface.attach(handle, width.coerceAtLeast(1), height.coerceAtLeast(1))
+        } else {
+            DesktopNativePresent.detachFromParent(handle)
+            VideoDecoderSurface.detach()
+        }
     }
 
     SwingPanel(
@@ -52,37 +63,19 @@ actual fun GpuVideoSurface(
                 background = Color.BLACK
                 isFocusable = false
                 addHierarchyListener { event ->
-                    if (event.changeFlags and HierarchyEvent.DISPLAYABILITY_CHANGED.toLong() != 0L &&
-                        isDisplayable
-                    ) {
-                        DesktopNativePresent.attachToComponent(viewHandle, this)
-                        VideoDecoderSurface.attach(
-                            viewHandle,
-                            width.coerceAtLeast(1),
-                            height.coerceAtLeast(1),
-                        )
+                    if (event.changeFlags and HierarchyEvent.DISPLAYABILITY_CHANGED.toLong() != 0L) {
+                        bindCanvas(this)
                     }
                 }
                 addComponentListener(
                     object : ComponentAdapter() {
                         override fun componentResized(e: ComponentEvent) {
-                            if (isDisplayable) {
-                                DesktopNativePresent.attachToComponent(viewHandle, this@apply)
-                            }
+                            bindCanvas(this@apply)
                         }
                     },
                 )
             }
         },
-        update = { canvas ->
-            if (canvas.isDisplayable) {
-                DesktopNativePresent.attachToComponent(viewHandle, canvas)
-                VideoDecoderSurface.attach(
-                    viewHandle,
-                    width.coerceAtLeast(1),
-                    height.coerceAtLeast(1),
-                )
-            }
-        },
+        update = { canvas -> bindCanvas(canvas) },
     )
 }

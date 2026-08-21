@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
 package com.luminaflex.engine.decode
 
 import com.luminaflex.domain.model.VideoCodec

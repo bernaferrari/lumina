@@ -13,6 +13,7 @@ mod file_api;
 mod file_channel;
 mod host;
 mod moq_transport;
+mod present_c;
 mod pumps;
 mod rdp;
 #[cfg(feature = "vnc-sftp")]

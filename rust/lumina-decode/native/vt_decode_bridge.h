@@ -53,6 +53,15 @@ int vt_decode_frame_zero_copy(
 /// Releases a `CVImageBufferRef` previously taken via `vt_decode_frame_zero_copy`.
 void vt_decode_release_pixel_buffer(void *pixel_buffer);
 
+/// Copies a CVPixelBuffer to a malloc'd tight RGBA8888 plane. Caller frees via
+/// `vt_decode_free_buffer`. Off the present hot path (screenshot cache).
+int vt_copy_pixel_buffer_rgba(
+    void *pixel_buffer,
+    uint8_t **out_rgba,
+    size_t *out_len,
+    int32_t *out_width,
+    int32_t *out_height);
+
 #ifdef __cplusplus
 }
 #endif

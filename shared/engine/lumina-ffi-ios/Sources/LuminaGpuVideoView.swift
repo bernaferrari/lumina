@@ -85,8 +85,10 @@ import UIKit
         if Thread.isMainThread {
             target.enqueue(pixelBuffer: pixelBuffer, timestampUs: timestampUs)
         } else {
+            let retained = Unmanaged.passRetained(pixelBuffer)
             DispatchQueue.main.async {
-                target.enqueue(pixelBuffer: pixelBuffer, timestampUs: timestampUs)
+                target.enqueue(pixelBuffer: retained.takeUnretainedValue(), timestampUs: timestampUs)
+                retained.release()
             }
         }
         return true

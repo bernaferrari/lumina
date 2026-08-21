@@ -31,12 +31,10 @@ pub(crate) fn maybe_decrypt_packet(packet: &mut VideoPacket, decryptor: &Mutex<D
 pub(crate) struct DecodePumpState {
     pub sampler: StreamMetricsSampler,
     /// Timestamp (µs) of the last frame stored for `capture_screenshot`.
-    /// Throttled so we do not memcpy a full RGBA plane on every decoded frame.
     last_screenshot_store_us: u64,
 }
 
-/// Minimum interval between screenshot-cache updates (~2 Hz). Screenshots may
-/// be up to this stale; decode no longer pays ~8 MiB clone × 60 fps.
+/// Screenshot cache interval (~2 Hz). Readback is off the present hot path.
 #[cfg(feature = "software-decode")]
 const SCREENSHOT_CACHE_MIN_INTERVAL_US: u64 = 500_000;
 
@@ -75,45 +73,57 @@ pub(crate) fn process_video_packet(
     let now_us = unix_now_us();
 
     if lumina_decode::present::is_active() {
-        if let Ok(Some(decoded)) = decoder.decode_zero_copy(
+        match decoder.decode_zero_copy(
             &packet.payload,
             packet.timestamp_us,
             packet.width,
             packet.height,
             packet.keyframe,
         ) {
-            let decode_us = decode_started.elapsed().as_micros() as u64;
-            let present_started = std::time::Instant::now();
-            let width = decoded.width;
-            let height = decoded.height;
-            let timestamp_us = decoded.timestamp_us;
-            let pixel_buffer = decoded.take_pixel_buffer_ptr();
-            let presented = lumina_decode::present::enqueue(
-                pixel_buffer,
-                i64::try_from(timestamp_us).unwrap_or(i64::MAX),
-            );
-            lumina_decode::release_pixel_buffer(pixel_buffer);
-            let present_us = present_started.elapsed().as_micros() as u64;
-            if presented {
-                record_pipeline_sample(
-                    packet.timestamp_us,
-                    now_us,
-                    decode_us,
-                    present_us,
-                    transport_us,
+            Ok(Some(decoded)) => {
+                let decode_us = decode_started.elapsed().as_micros() as u64;
+                let present_started = std::time::Instant::now();
+                let width = decoded.width;
+                let height = decoded.height;
+                let timestamp_us = decoded.timestamp_us;
+                let pixel_buffer = decoded.take_pixel_buffer_ptr();
+                let presented = lumina_decode::present::enqueue(
+                    pixel_buffer,
+                    i64::try_from(timestamp_us).unwrap_or(i64::MAX),
                 );
-                emit_gpu_frame(
-                    width,
-                    height,
-                    timestamp_us,
-                    packet.payload.len(),
-                    latency_ms,
-                    frame_callback,
-                    state,
-                );
-                emit_metrics(metrics_callback, state);
+                if presented {
+                    maybe_cache_gpu_screenshot(width, height, timestamp_us, pixel_buffer, state);
+                    lumina_decode::release_pixel_buffer(pixel_buffer);
+                    let present_us = present_started.elapsed().as_micros() as u64;
+                    record_pipeline_sample(
+                        packet.timestamp_us,
+                        now_us,
+                        decode_us,
+                        present_us,
+                        transport_us,
+                    );
+                    emit_gpu_frame(
+                        width,
+                        height,
+                        timestamp_us,
+                        packet.payload.len(),
+                        latency_ms,
+                        frame_callback,
+                        state,
+                    );
+                    emit_metrics(metrics_callback, state);
+                } else {
+                    lumina_decode::release_pixel_buffer(pixel_buffer);
+                }
+                // VT already consumed this AU — never call decode() on the same packet.
                 return;
             }
+            Ok(None) if decoder.uses_hardware_decode() => {
+                // AU submitted; no output this tick.
+                return;
+            }
+            Err(_) if decoder.uses_hardware_decode() => return,
+            _ => {}
         }
     }
 
@@ -148,8 +158,6 @@ pub(crate) fn process_video_packet(
         data: decoded.rgba,
         stride,
     };
-    // Cache at most ~2 Hz for screenshots. Store Arc so capture_screenshot can
-    // clone the handle without a second full RGBA memcpy of the cached frame.
     if frame
         .timestamp_us
         .saturating_sub(state.last_screenshot_store_us)
@@ -196,21 +204,44 @@ fn emit_gpu_frame(
 ) {
     state.sampler.set_latency_ms(latency_ms);
     state.sampler.record_frame(timestamp_us, payload_len);
-    let frame = LuminaVideoFrame {
+    // Empty RGBA tells Compose to skip Skia; screenshot pixels live in last_frame.
+    frame_callback.on_frame(LuminaVideoFrame {
         width,
         height,
         timestamp_us,
         data: Vec::new(),
         stride: 0,
-    };
-    if timestamp_us.saturating_sub(state.last_screenshot_store_us)
-        >= SCREENSHOT_CACHE_MIN_INTERVAL_US
-        || state.last_screenshot_store_us == 0
+    });
+}
+
+#[cfg(feature = "software-decode")]
+fn maybe_cache_gpu_screenshot(
+    _width: u32,
+    _height: u32,
+    timestamp_us: u64,
+    pixel_buffer: *mut std::ffi::c_void,
+    state: &mut DecodePumpState,
+) {
+    if state.last_screenshot_store_us != 0
+        && timestamp_us.saturating_sub(state.last_screenshot_store_us)
+            < SCREENSHOT_CACHE_MIN_INTERVAL_US
     {
-        crate::ENGINE.lock().last_frame = Some(std::sync::Arc::new(frame.clone()));
-        state.last_screenshot_store_us = timestamp_us;
+        return;
     }
-    frame_callback.on_frame(frame);
+    let Some((copy_w, copy_h, rgba)) = lumina_decode::copy_pixel_buffer_rgba(pixel_buffer) else {
+        return;
+    };
+    let Some(stride) = copy_w.checked_mul(4) else {
+        return;
+    };
+    crate::ENGINE.lock().last_frame = Some(std::sync::Arc::new(LuminaVideoFrame {
+        width: copy_w,
+        height: copy_h,
+        timestamp_us,
+        data: rgba,
+        stride,
+    }));
+    state.last_screenshot_store_us = timestamp_us;
 }
 
 #[cfg(feature = "software-decode")]

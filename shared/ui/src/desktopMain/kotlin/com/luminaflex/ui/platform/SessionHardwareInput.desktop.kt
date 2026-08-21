@@ -3,12 +3,14 @@ package com.luminaflex.ui.platform
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.nativeKeyCode
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -41,6 +43,7 @@ actual fun Modifier.sessionHardwareInput(
     DisposableEffect(enabled) {
         onDispose { viewModel.flushRemoteModifiers() }
     }
+    val imeCommittedKeys = remember { mutableSetOf<Int>() }
     if (!enabled) return this
     return this
         .onPreviewKeyEvent { event ->
@@ -48,6 +51,7 @@ actual fun Modifier.sessionHardwareInput(
             when (event.type) {
                 KeyEventType.KeyDown -> {
                     if (SessionModifierTracker.isModifierKey(keyCode)) {
+                        imeCommittedKeys.remove(keyCode)
                         viewModel.sendRemoteKeyDown(keyCode)
                         return@onPreviewKeyEvent true
                     }
@@ -58,13 +62,18 @@ actual fun Modifier.sessionHardwareInput(
                         !event.isMetaPressed &&
                         !event.isAltPressed
                     ) {
+                        imeCommittedKeys.add(keyCode)
                         viewModel.sendImeCommit(typed.toChar().toString())
                         return@onPreviewKeyEvent true
                     }
+                    imeCommittedKeys.remove(keyCode)
                     viewModel.sendRemoteKeyDown(keyCode)
                     true
                 }
                 KeyEventType.KeyUp -> {
+                    if (imeCommittedKeys.remove(keyCode)) {
+                        return@onPreviewKeyEvent true
+                    }
                     viewModel.sendRemoteKeyUp(keyCode)
                     true
                 }

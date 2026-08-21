@@ -187,7 +187,7 @@ internal fun SessionFloatingToolbar(
     state: SessionUiState,
     viewModel: SessionViewModel,
     pickFile: () -> Unit,
-    advancedSurfaces: Boolean = false,
+    developerMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val spatialSpec = LuminaExpressiveMotion.defaultSpatialSpec<IntOffset>()
@@ -276,7 +276,7 @@ internal fun SessionFloatingToolbar(
             onTransferSession = { transferDialogVisible = true },
             onToggleVpn = { viewModel.toggleVpn() },
             vpnActive = state.vpnTunnelActive,
-            advancedSurfaces = advancedSurfaces,
+            developerMode = developerMode,
         )
     }
 
@@ -320,7 +320,7 @@ internal fun SessionBottomBar(
     state: SessionUiState,
     viewModel: SessionViewModel,
     pickFile: () -> Unit,
-    advancedSurfaces: Boolean = false,
+    developerMode: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val qualityPreset by viewModel.qualityPreset.collectAsState()
@@ -365,7 +365,7 @@ internal fun SessionBottomBar(
             state = state,
             viewModel = viewModel,
             pickFile = pickFile,
-            advancedSurfaces = advancedSurfaces,
+            developerMode = developerMode,
         )
     }
 }
