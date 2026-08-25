@@ -781,6 +781,7 @@ import Security
         sshRemoteHost: String?,
         sshRemotePort: UInt32,
         useTls: Bool,
+        pinnedFingerprint: String?,
         error: NSErrorPointer
     ) -> Bool {
         do {
@@ -802,7 +803,8 @@ import Security
                 username: username,
                 authMode: authMode,
                 ssh: ssh,
-                useTls: useTls
+                useTls: useTls,
+                pinnedFingerprint: pinnedFingerprint
             )
             try LuminaFfi.vncConnectConfig(config: config)
             return true
@@ -1056,6 +1058,7 @@ import Security
         domain: String?,
         width: UInt16,
         height: UInt16,
+        pinnedFingerprint: String?,
         error: NSErrorPointer
     ) -> Bool {
         do {
@@ -1066,7 +1069,8 @@ import Security
                 password: password,
                 domain: domain,
                 width: width,
-                height: height
+                height: height,
+                pinnedFingerprint: pinnedFingerprint
             )
             try LuminaFfi.rdpConnectConfig(config: config)
             return true

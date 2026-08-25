@@ -52,7 +52,8 @@ Browser then connects to `ws://127.0.0.1:8090` and receives decrypted frames (`e
 
 In-app: **Share this computer** → host wizard → optional relay URL step → registration + 9-digit ID.
 
-Script `scripts/onboard-host.sh` remains for CI and power users only.
+Script `scripts/onboard-host.sh` remains for power users / scripted setups only
+(see also [`WAN_SOAK.md`](WAN_SOAK.md), which uses it as a manual soak option).
 
 ## Unsigned desktop builds (P6 engineering)
 

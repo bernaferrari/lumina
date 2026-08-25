@@ -18,14 +18,7 @@ import java.awt.event.HierarchyEvent
 
 @Suppress("UNUSED_PARAMETER")
 @Composable
-actual fun GpuVideoSurface(
-    width: Int,
-    height: Int,
-    modifier: Modifier,
-    viewportZoom: Float,
-    viewportPanX: Float,
-    viewportPanY: Float,
-) {
+actual fun GpuVideoSurface(width: Int, height: Int, modifier: Modifier, viewportZoom: Float, viewportPanX: Float, viewportPanY: Float) {
     var viewHandle by remember { mutableStateOf(0L) }
 
     DisposableEffect(Unit) {

@@ -74,6 +74,13 @@ kotlin {
         commonTest.dependencies {
             implementation(libs.kotlin.test)
         }
+        getByName("desktopTest").dependencies {
+            // Coordinator credential tests run against the real CredentialVault over an
+            // in-memory SQLite database (same pattern as CredentialVaultTest).
+            implementation(project.dependencies.project(":shared:connectivity"))
+            implementation(libs.kotlinx.coroutines.core)
+            implementation(libs.sqldelight.jvm)
+        }
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
             implementation(libs.androidx.biometric)

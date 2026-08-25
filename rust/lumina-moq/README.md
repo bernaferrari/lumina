@@ -36,7 +36,7 @@ Subscriber path:
 **Connect URL examples:**
 - Local relay: `https://localhost:4443` (`./dev/relay`)
 - Interop: `https://interop-relay.cloudflare.mediaoverquic.com:443`
-- Direct host (future): same `moq-native-ietf` client with `https://host:4434/...` + pinned cert
+- Direct host (future): same `moq-native-ietf` client with `https://host:4443/...` + pinned cert
 
 
 | | **[cloudflare/moq-rs](https://github.com/cloudflare/moq-rs)** | **moq-dev / `moq-net`** (crates.io) |
@@ -59,7 +59,7 @@ Lumina still carries **encoded video in our `VideoPacket` framing** on a MoQT tr
 | Path | Port | ALPN / wire |
 |------|------|-------------|
 | Lumina QUIC (legacy) | **4433** | `lumina/1` |
-| MOQ (target) | **4434** (LAN) or **443** via relay | MoQT / WebTransport per `moq-native-ietf` |
+| MOQ (target) | **4443** (LAN) or **443** via relay | MoQT / WebTransport per `moq-native-ietf` |
 
 ## Current repo state
 

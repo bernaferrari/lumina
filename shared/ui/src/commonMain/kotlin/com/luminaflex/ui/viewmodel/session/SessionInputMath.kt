@@ -41,12 +41,7 @@ object SessionInputMath {
      * Map a pixel wheel/trackpad delta to remote scroll units.
      * [naturalScroll] flips vertical direction (macOS "natural" / iOS default).
      */
-    fun mapScrollDelta(
-        pixelDeltaX: Float,
-        pixelDeltaY: Float,
-        naturalScroll: Boolean,
-        pixelsPerUnit: Float = 4f,
-    ): Pair<Int, Int> {
+    fun mapScrollDelta(pixelDeltaX: Float, pixelDeltaY: Float, naturalScroll: Boolean, pixelsPerUnit: Float = 4f): Pair<Int, Int> {
         val scale = pixelsPerUnit.coerceAtLeast(0.001f)
         val dx = (pixelDeltaX / scale).toInt()
         val rawDy = (pixelDeltaY / scale).toInt()

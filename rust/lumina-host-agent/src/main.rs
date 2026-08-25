@@ -585,7 +585,8 @@ async fn stream_to_client(
     }
 
     let (_, _, _, initial_fps, _) = stream_config.snapshot();
-    let frame_interval = Duration::from_micros(1_000_000 / u64::from(initial_fps.max(1)));
+    let mut current_fps = initial_fps;
+    let mut frame_interval = Duration::from_micros(1_000_000 / u64::from(initial_fps.max(1)));
     let mut next_send = Instant::now();
     let mut frames_sent = 0u64;
     let mut encryptor = Encryptor::new(&video_key);
@@ -611,6 +612,10 @@ async fn stream_to_client(
             ) {
                 warn!("disconnecting {session_id}: {reason}");
                 audit::record_session_timeout(&session_id, reason);
+                // Tear down the whole connection, not just the video stream:
+                // closing here makes the control loop's recv and the tunnel
+                // acceptor error out, ending every per-session task.
+                connection.close(0u32, b"session_timeout");
                 break;
             }
         }
@@ -623,6 +628,16 @@ async fn stream_to_client(
             },
             _ = timeout_ticker.tick(), if enforce_timeouts => continue,
         };
+
+        // Mid-session MSG_STREAM_CONFIG fps changes must re-engage the send
+        // pacing: recompute the interval and drop any accumulated deficit so
+        // a burst after lowering the cap cannot fire immediately.
+        let (_, _, _, fps, _) = stream_config.snapshot();
+        if fps != current_fps {
+            current_fps = fps;
+            frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
+            next_send = Instant::now();
+        }
         encoded = lumina_transport::latest::coalesce_latest_broadcast(&mut packet_rx, encoded);
 
         let payload = encrypt_video_payload(&mut encryptor, &encoded.data)?;
@@ -717,7 +732,7 @@ fn run_capture_encode_loop(
     camera_index: usize,
 ) {
     let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
-    let frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
+    let mut frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
     let mut active_display = display_index.load(Ordering::SeqCst);
     let mut active_max_width = max_width;
     let mut active_max_height = max_height;
@@ -835,6 +850,14 @@ fn run_capture_encode_loop(
                 }
             }
         }
+        // The static-frame skip paths below pace off `frame_interval`; keep it
+        // in sync with viewer-driven fps changes even when the pipeline is not
+        // reopened (its internal target_fps only masks the change for real
+        // frames).
+        if fps != active_fps {
+            frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
+            next_frame = Instant::now();
+        }
 
         let Ok(mut raw_frame) = capture.capture_frame() else {
             continue;
@@ -946,6 +969,73 @@ fn run_capture_encode_loop(
 
         next_frame += frame_interval;
         thread::sleep(next_frame.saturating_duration_since(Instant::now()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ip_allowed_empty_list_admits_all() {
+        assert!(ip_allowed("203.0.113.9".parse().unwrap(), &[]));
+        assert!(ip_allowed("2001:db8::1".parse().unwrap(), &[]));
+    }
+
+    #[test]
+    fn ip_allowed_cidr_v4_match_and_mismatch() {
+        let allow: Vec<IpNet> = vec!["203.0.113.0/24".parse().unwrap()];
+        assert!(ip_allowed("203.0.113.7".parse().unwrap(), &allow));
+        assert!(!ip_allowed("198.51.100.1".parse().unwrap(), &allow));
+    }
+
+    #[test]
+    fn ip_allowed_cidr_v6_match_and_mismatch() {
+        let allow: Vec<IpNet> = vec!["2001:db8:1::/48".parse().unwrap()];
+        assert!(ip_allowed("2001:db8:1::a".parse().unwrap(), &allow));
+        assert!(!ip_allowed("2001:db8:2::a".parse().unwrap(), &allow));
+    }
+
+    #[test]
+    fn timeout_none_policies_never_fire() {
+        assert_eq!(
+            check_session_timeouts(0, 0, None, None),
+            None,
+            "disabled policies must not disconnect"
+        );
+    }
+
+    #[test]
+    fn timeout_precedence_max_session_first() {
+        let start = now_millis();
+        // Both windows elapsed: max_session is checked (and reported) first.
+        assert_eq!(
+            check_session_timeouts(
+                start.saturating_sub(10_000),
+                start.saturating_sub(10_000),
+                Some(5_000),
+                Some(5_000)
+            ),
+            Some("max_session_exceeded")
+        );
+    }
+
+    #[test]
+    fn timeout_idle_fires_when_session_within_limit() {
+        let start = now_millis();
+        assert_eq!(
+            check_session_timeouts(start, start.saturating_sub(10_000), None, Some(5_000)),
+            Some("idle_timeout")
+        );
+    }
+
+    #[test]
+    fn timeout_saturates_before_epoch_inputs() {
+        // last_input of 0 with a huge policy must not panic/overflow.
+        assert_eq!(
+            check_session_timeouts(0, 0, Some(u64::MAX), Some(u64::MAX)),
+            None
+        );
     }
 }
 

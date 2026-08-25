@@ -234,6 +234,40 @@ impl VideoDecoder {
         self.decode(payload, timestamp_us, 0, 0, true)
     }
 
+    /// True when a [`Self::swap_to_software_after_stall`] call has a software
+    /// backend to install for this codec.
+    pub fn stall_fallback_supported(&self) -> bool {
+        #[cfg(any(feature = "dav1d", feature = "vpx"))]
+        {
+            matches!(
+                self.codec,
+                VideoCodec::Av1 | VideoCodec::Vp9 | VideoCodec::Vp8
+            )
+        }
+        #[cfg(not(any(feature = "dav1d", feature = "vpx")))]
+        {
+            false
+        }
+    }
+
+    /// Wedged-hardware escape hatch: replaces the VideoToolbox backend with the
+    /// software decoder for this codec. Unlike the keyframe fallback in
+    /// [`Self::decode`], no access unit has been submitted to the outgoing
+    /// hardware backend, so nothing is lost by dropping it mid-stream; decoding
+    /// resumes cleanly at the next keyframe.
+    pub fn swap_to_software_after_stall(&mut self) -> Result<()> {
+        if !self.uses_hardware_decode() {
+            return Ok(());
+        }
+        self.backend = Self::software_backend_for(self.codec)?;
+        self.vt_dimensions = None;
+        tracing::warn!(
+            "VideoToolbox {:?} stalled; switched to software decode",
+            self.codec
+        );
+        Ok(())
+    }
+
     pub fn to_captured(&self, decoded: &DecodedFrame) -> CapturedFrame {
         CapturedFrame {
             width: decoded.width,

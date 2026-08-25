@@ -1,5 +1,6 @@
 //! QUIC control-only session while video is published over MoQT.
 
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,7 +9,7 @@ use tracing::{info, warn};
 
 use crate::audit;
 use crate::control;
-use crate::power_action::DisconnectPowerAction;
+use crate::power_action::{self, DisconnectPowerAction};
 use crate::stream_runtime::StreamRuntimeConfig;
 use crate::{check_session_timeouts, now_millis};
 
@@ -53,9 +54,12 @@ pub async fn stream_moq_control_only(
     let control_last_input = last_input.clone();
     let control_session_id = session_id.clone();
 
+    // Keep a handle for the timeout path below: closing the connection makes
+    // the pinned control future's pending recv fail promptly instead of
+    // hanging until the QUIC idle timeout.
     let control_fut = control::run_control_loop(
         control_stream,
-        connection,
+        connection.clone(),
         display_index,
         stream_config,
         on_disconnect,
@@ -80,6 +84,17 @@ pub async fn stream_moq_control_only(
 
     loop {
         if enforce_timeouts {
+            // Poll-once with a noop waker: drains a control future that just
+            // completed (its recv-error path already ran the disconnect
+            // action) so a simultaneous policy timeout cannot fire it twice.
+            // A Pending result is harmless — the next poll re-registers the
+            // real waker.
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            match Future::poll(control_fut.as_mut(), &mut cx) {
+                std::task::Poll::Ready(result) => return result,
+                std::task::Poll::Pending => {}
+            }
+
             if let Some(reason) = check_session_timeouts(
                 session_start_millis,
                 last_input.load(Ordering::Relaxed),
@@ -88,6 +103,11 @@ pub async fn stream_moq_control_only(
             ) {
                 warn!("disconnecting {session_id}: {reason}");
                 audit::record_session_timeout(&session_id, reason);
+                // Close the connection so the pinned control future's pending
+                // recv fails promptly instead of hanging until the QUIC idle
+                // timeout.
+                connection.close(0, b"session timeout");
+                power_action::execute(on_disconnect);
                 break;
             }
         }

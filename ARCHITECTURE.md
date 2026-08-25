@@ -54,7 +54,7 @@ flowchart TD
 | `:shared:network` | Coroutines-based socket/connection helpers |
 | `:shared:plugins` | Sandboxed session plugins (metrics overlay, collaboration) |
 | `:shared:ui` | Compose screens, theme, navigation, Orbit ViewModels (`Session*`, `Home*`) |
-| `:host-agent` | Kotlin launcher for the headless Rust host agent |
+| `:shared:eventlog` | Shared session-event logging (sources live at `app/eventlog`, wired as `:shared:eventlog` via a `settings.gradle.kts` projectDir override) |
 
 ### App entry points
 
@@ -64,7 +64,7 @@ flowchart TD
 | `:app:android` | Android viewer + MediaProjection host (primary mobile target) |
 | `:app:ios` | iOS Compose viewer |
 | `app/web` | Browser/PWA viewer: AV1 via WebCodecs, WebSocket (LAN) or WebRTC (relay) |
-| `:shared:eventlog` | Shared session-event logging |
+| `host-agent/` (root module `:host-agent`) | Kotlin launcher for the headless Rust host agent |
 
 ### Rust workspace (`rust/`, 16 crates)
 

@@ -71,6 +71,7 @@ internal object IosPlatformRustBridge {
                 sshRemoteHost = options.sshTunnel?.remoteHost,
                 sshRemotePort = options.sshTunnel?.remotePort?.toUInt() ?: 0u,
                 useTls = options.useTls,
+                pinnedFingerprint = options.pinnedFingerprint,
                 errorPtr,
             )
         }
@@ -262,6 +263,7 @@ internal object IosPlatformRustBridge {
                 domain = options.domain,
                 width = options.width.toUShort(),
                 height = options.height.toUShort(),
+                pinnedFingerprint = options.pinnedFingerprint,
                 errorPtr,
             )
         }

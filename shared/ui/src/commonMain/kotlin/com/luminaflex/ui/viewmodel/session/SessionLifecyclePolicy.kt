@@ -1,5 +1,6 @@
 package com.luminaflex.ui.viewmodel.session
 
+import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.engine.rust.RustBridgeErrorMapping
 
@@ -33,6 +34,23 @@ object SessionLifecyclePolicy {
                 else -> 30L
             }
         return seconds * 1_000L
+    }
+
+    /**
+     * Single decision point for the auto-reconnect orchestration in SessionViewModel.
+     * Precedence: config/transient gate → attempt budget exhaustion → user-cancel
+     * bail ([currentStatus] already left RECONNECTING) → wait for the next attempt.
+     */
+    fun autoReconnectDecision(
+        attemptIndex: Int,
+        config: LuminaConfig,
+        message: String,
+        currentStatus: ConnectionStatus,
+    ): AutoReconnectDecision = when {
+        !shouldAutoReconnect(config, message) -> AutoReconnectDecision.SKIP
+        nextReconnectDelayMs(attemptIndex) == null -> AutoReconnectDecision.EXHAUSTED
+        currentStatus != ConnectionStatus.RECONNECTING -> AutoReconnectDecision.SKIP
+        else -> AutoReconnectDecision.WAIT
     }
 
     /** User-facing status while waiting to reconnect. */
@@ -82,4 +100,16 @@ enum class CertTrustDecision {
     TRUSTED,
     NEEDS_PROMPT,
     MISMATCH,
+}
+
+/** Outcome of [SessionLifecyclePolicy.autoReconnectDecision]. */
+enum class AutoReconnectDecision {
+    /** Schedule the next attempt after [SessionLifecyclePolicy.nextReconnectDelayMs]. */
+    WAIT,
+
+    /** Attempt budget spent — surface the exhaustion message and stop. */
+    EXHAUSTED,
+
+    /** Auto-reconnect disabled, non-transient failure, or user already cancelled. */
+    SKIP,
 }

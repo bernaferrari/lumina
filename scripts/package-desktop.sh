@@ -7,7 +7,7 @@
 #
 # Env:
 #   SKIP_RUST=1     skip cargo release host build
-#   SKIP_GRADLE=1   only stage host agent via build-release.sh
+#   SKIP_GRADLE=1   stage host agent via build-rust.sh release; skip gradle packaging
 #   CODESIGN_IDENTITY  optional macOS codesign (passed through)
 set -euo pipefail
 

@@ -594,9 +594,14 @@ pub async fn run_eviction_loop(state: AppState) {
 mod tests {
     use super::*;
 
+    // TURN_* / STUN_* env vars are process-global. Serialize the tests that
+    // mutate them so parallel `cargo test` threads don't race set/remove
+    // against each other's reads (mirrors file_transfer.rs TEST_GUARD).
+    static TEST_GUARD: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
     #[test]
     fn turn_rest_credentials_are_time_limited_and_hmac() {
-        // SAFETY: tests run single-threaded here; set env for REST path.
+        let _guard = TEST_GUARD.lock();
         std::env::set_var("TURN_SECRET", "unit-test-secret");
         std::env::remove_var("TURN_CREDENTIAL");
         let (user, cred, expiry) = issue_turn_rest_credentials("device-abc").expect("rest creds");
@@ -623,6 +628,7 @@ mod tests {
 
     #[test]
     fn ice_servers_for_user_embeds_rest_creds_when_secret_set() {
+        let _guard = TEST_GUARD.lock();
         std::env::set_var("TURN_SECRET", "unit-test-secret");
         std::env::set_var(
             "TURN_URLS",

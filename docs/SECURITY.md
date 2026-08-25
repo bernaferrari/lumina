@@ -31,8 +31,8 @@ Both sides derive a `SessionSecret` via **HKDF-SHA256** over the ECDHE shared se
   local WS hop (gateway is a trusted local bridge, not a public relay).
 - **Web WAN/relay FS:** browser X25519 over the WebRTC control data channel
   (`webrtc-native-fs`) when the host completes `server_handshake_webrtc`.
-  Wormhole/support sessions use a relay-minted per-session `e2eeSecret` (not
-  the device password). Password-derived video remains the fallback when FS
+  Wormhole/support sessions use a relay-minted per-session `sessionSecret`
+  (not the device password). Password-derived video remains the fallback when FS
   handshake is unavailable.
 
 
@@ -51,9 +51,12 @@ require a second TOTP factor on redeem: the code itself is the short-lived secon
 factor (and expires). Device-password connect (`/v1/devices/connect`) still
 enforces TOTP when enabled.
 
-Wormhole sessions receive a relay-minted `e2eeSecret` so helpers never learn the
-device password. Hosts without a device password refuse empty `password_video_key`
-when ECDHE is unavailable.
+Wormhole sessions receive a relay-minted `sessionSecret` so helpers never learn
+the device password. **The relay knows this secret** (it also issues
+`hostCertB64`), so support/wormhole encryption holds only against passive
+observers and other relay clients — not against the relay operator, who can
+MITM the ECDHE handshake. Hosts without a device password refuse empty
+`password_video_key` when ECDHE is unavailable.
 
 ## Credential storage
 

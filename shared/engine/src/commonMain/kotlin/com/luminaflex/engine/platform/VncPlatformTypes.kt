@@ -19,6 +19,8 @@ data class VncConnectOptions(
     val authMode: String = "AUTO",
     val sshTunnel: VncSshConfig? = null,
     val useTls: Boolean = false,
+    /** Trust-on-first-use SHA-256 fingerprint pin; mismatched certs are refused. */
+    val pinnedFingerprint: String? = null,
 )
 
 data class RustSftpEntry(val name: String, val path: String, val isDirectory: Boolean, val sizeBytes: Long)

@@ -3,6 +3,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::thread;
 
 use lumina_core::capabilities::TransportKind;
@@ -17,7 +18,7 @@ use lumina_moq::{
 use lumina_transport::quic::{QuicClient, QuicConfig};
 use lumina_transport::tls;
 use parking_lot::Mutex;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 #[cfg(feature = "software-decode")]
 use crate::viewer_pump;
@@ -32,13 +33,33 @@ pub(crate) fn clear_moq_flag() {
     state.moq_packet_rx = None;
 }
 
+/// Bumped whenever a new MoQ video pump starts; the previous pump's packet
+/// loop selects on this and exits, releasing its `packet_rx` mutex instead of
+/// pinning it across `recv().await` (a second pump would otherwise deadlock
+/// against the first or steal packets).
+static MOQ_PUMP_EPOCH: LazyLock<(watch::Sender<u64>, watch::Receiver<u64>)> =
+    LazyLock::new(|| watch::channel(0));
+
+/// Receive one packet, aborting as soon as a newer MoQ video pump takes over
+/// (the bumped epoch resolves the select arm and drops the mutex guard).
+async fn recv_current_packet(
+    packet_rx: &Arc<Mutex<mpsc::Receiver<VideoPacket>>>,
+    epoch: &mut watch::Receiver<u64>,
+) -> Option<VideoPacket> {
+    let mut guard = packet_rx.lock();
+    tokio::select! {
+        packet = guard.recv() => packet,
+        _ = epoch.changed() => None,
+    }
+}
+
 /// MoQT video + QUIC control (viewer opens video+control streams; host accepts control only when `--moq-relay` is set).
 pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
+    // Shared in-flight gate (same flag `connect()` arms before delegating here)
+    // so concurrent connects cannot race past the `connected` check.
+    let guard = crate::session_api::begin_connect()?;
     let (session_id, host_addr, cert_path, negotiated_caps) = {
         let state = ENGINE.lock();
-        if state.connected {
-            return Err(LuminaFfiError::AlreadyConnected);
-        }
         if state.negotiated_caps.transport != TransportKind::Moq {
             return Err(LuminaFfiError::Transport);
         }
@@ -126,6 +147,11 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
     let control = Arc::new(Mutex::new(control_sender));
 
     let mut state = ENGINE.lock();
+    // A disconnect that raced the handshake must win: never publish into a
+    // torn-down (or restarted) session.
+    if state.disconnect_epoch != guard.disconnect_epoch {
+        return Err(LuminaFfiError::ConnectionFailed);
+    }
     state
         .session_manager
         .set_state(&session_id, SessionState::Connected)
@@ -158,6 +184,8 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
     };
     state.moq_active = true;
     state.connected = true;
+    state.connecting = false; // published: hand off to disconnect-time teardown
+    std::mem::forget(guard);
     tracing::info!(
         "MOQ viewer: video via {} control via QUIC {}",
         relay_url,
@@ -172,6 +200,13 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
     metrics_callback: Option<Arc<dyn MetricsCallback>>,
     callback: Arc<dyn EncodedPacketCallback>,
 ) {
+    // Retire any previous MoQ video pump before this one starts consuming.
+    MOQ_PUMP_EPOCH.0.send_modify(|epoch| *epoch += 1);
+    let mut epoch = MOQ_PUMP_EPOCH.1.clone();
+    // Consume this spawn's own bump so the loop below only wakes on the NEXT
+    // pump taking over.
+    epoch.borrow_and_update();
+
     use lumina_transport::latest::LatestSlot;
     use lumina_transport::StreamMetricsSampler;
 
@@ -186,10 +221,7 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
         let producer = Arc::clone(&latest);
         runtime.block_on(async move {
             loop {
-                let packet = {
-                    let mut guard = packet_rx.lock();
-                    guard.recv().await
-                };
+                let packet = recv_current_packet(&packet_rx, &mut epoch).await;
                 let Some(mut packet) = packet else {
                     break;
                 };
@@ -250,6 +282,13 @@ pub(crate) fn spawn_moq_frame_pump(
     metrics_callback: Option<Arc<dyn MetricsCallback>>,
     latency_ms: f64,
 ) {
+    // Retire any previous MoQ video pump before this one starts consuming.
+    MOQ_PUMP_EPOCH.0.send_modify(|epoch| *epoch += 1);
+    let mut epoch = MOQ_PUMP_EPOCH.1.clone();
+    // Consume this spawn's own bump so the loop below only wakes on the NEXT
+    // pump taking over.
+    epoch.borrow_and_update();
+
     #[cfg(feature = "software-decode")]
     {
         use lumina_decode::VideoDecoder;
@@ -265,10 +304,7 @@ pub(crate) fn spawn_moq_frame_pump(
             let mut pump_state = viewer_pump::DecodePumpState::new();
             runtime.block_on(async move {
                 loop {
-                    let packet = {
-                        let mut guard = packet_rx.lock();
-                        guard.recv().await
-                    };
+                    let packet = recv_current_packet(&packet_rx, &mut epoch).await;
                     let Some(mut packet) = packet else {
                         break;
                     };
@@ -304,4 +340,6 @@ pub(crate) fn spawn_moq_frame_pump(
         let _ = (packet_rx, frame_callback, metrics_callback, latency_ms);
         tracing::warn!("MOQ frame pump requires software-decode feature");
     }
+    #[cfg(not(feature = "software-decode"))]
+    let _ = epoch;
 }

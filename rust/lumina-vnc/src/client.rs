@@ -60,6 +60,9 @@ pub struct VncClient {
     viewport_h: u16,
     cursor: Option<CursorState>,
     extended_clipboard_enabled: bool,
+    /// SHA-256 fingerprint of the TLS peer certificate, set by VeNCrypt TLS
+    /// upgrades so callers can persist it (trust-on-first-use).
+    peer_fingerprint: Option<String>,
 }
 
 // Intentionally kept flat: boxing the TLS stream would add a heap indirection on every transport read/write.
@@ -113,6 +116,7 @@ impl VncClient {
             auth_mode: VncAuthMode::Auto,
             ssh_tunnel: None,
             use_tls: false,
+            pinned_fingerprint: None,
         })
     }
 
@@ -137,6 +141,7 @@ impl VncClient {
             viewport_h: 0,
             cursor: None,
             extended_clipboard_enabled: false,
+            peer_fingerprint: None,
         };
         let password = options.password.as_deref().or(endpoint.password.as_deref());
         client.handshake(
@@ -144,6 +149,7 @@ impl VncClient {
             options.username.as_deref(),
             options.auth_mode,
             options.use_tls,
+            options.pinned_fingerprint.as_deref(),
         )?;
         Ok(client)
     }
@@ -158,6 +164,12 @@ impl VncClient {
 
     pub fn desktop_name(&self) -> &str {
         &self.server.name
+    }
+
+    /// SHA-256 fingerprint of the TLS peer certificate when the connection was
+    /// upgraded via VeNCrypt TLS; `None` for plaintext connections.
+    pub fn peer_fingerprint(&self) -> Option<&str> {
+        self.peer_fingerprint.as_deref()
     }
 
     pub fn displays(&self) -> &[VncDisplay] {
@@ -296,11 +308,12 @@ impl VncClient {
         username: Option<&str>,
         auth_mode: VncAuthMode,
         use_tls: bool,
+        pinned_fingerprint: Option<&str>,
     ) -> Result<()> {
         self.exchange_protocol_version()?;
-        if self.negotiate_security(password, username, auth_mode, use_tls)? {
+        if self.negotiate_security(password, username, auth_mode, use_tls, pinned_fingerprint)? {
             self.exchange_protocol_version()?;
-            self.negotiate_security(password, username, auth_mode, false)?;
+            self.negotiate_security(password, username, auth_mode, false, None)?;
         }
         self.stream
             .write_all(&[1])
@@ -359,6 +372,7 @@ impl VncClient {
         username: Option<&str>,
         auth_mode: VncAuthMode,
         use_tls: bool,
+        pinned_fingerprint: Option<&str>,
     ) -> Result<bool> {
         let mut count_buf = [0u8; 1];
         self.read_fully(&mut count_buf)?;
@@ -377,7 +391,7 @@ impl VncClient {
         match selected {
             SECURITY_VENCRYPT => {
                 negotiate_vencrypt(&mut self.stream)?;
-                self.upgrade_stream_to_tls()?;
+                self.upgrade_stream_to_tls(pinned_fingerprint)?;
                 Ok(true)
             }
             SECURITY_NONE => {
@@ -408,21 +422,29 @@ impl VncClient {
         }
     }
 
-    fn upgrade_stream_to_tls(&mut self) -> Result<()> {
+    fn upgrade_stream_to_tls(&mut self, pinned_fingerprint: Option<&str>) -> Result<()> {
         let host = self.tls_host.clone();
         let transport = std::mem::replace(
             &mut self.stream,
             VncTransport::Tcp(placeholder_tcp_stream()?),
         );
-        self.stream = match transport {
-            VncTransport::Tcp(stream) => VncTransport::Tls(TlsVncStream::connect(&host, stream)?),
-            #[cfg(feature = "ssh-tunnel")]
-            VncTransport::Ssh(tunnel) => VncTransport::Tls(TlsVncStream::connect(&host, tunnel)?),
-            VncTransport::Tls(tls) => {
-                self.stream = VncTransport::Tls(tls);
-                return Ok(());
-            }
-        };
+        self.stream =
+            match transport {
+                VncTransport::Tcp(stream) => VncTransport::Tls(
+                    TlsVncStream::connect_with_fingerprint(&host, stream, pinned_fingerprint)?,
+                ),
+                #[cfg(feature = "ssh-tunnel")]
+                VncTransport::Ssh(tunnel) => VncTransport::Tls(
+                    TlsVncStream::connect_with_fingerprint(&host, tunnel, pinned_fingerprint)?,
+                ),
+                VncTransport::Tls(tls) => {
+                    self.stream = VncTransport::Tls(tls);
+                    return Ok(());
+                }
+            };
+        if let VncTransport::Tls(tls) = &self.stream {
+            self.peer_fingerprint = tls.peer_fingerprint();
+        }
         Ok(())
     }
 

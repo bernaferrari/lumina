@@ -2,7 +2,9 @@ use lumina_core::control::{
     ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
     MSG_COLLAB_PARTICIPANT, MSG_DISPLAY_LIST,
 };
-use lumina_crypto::{password_video_key, Decryptor};
+use lumina_crypto::{password_video_key, Decryptor, Encryptor, LABEL_VIDEO_S2C};
+#[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
+use lumina_transport::server_handshake_webrtc;
 #[cfg(feature = "str0m-webrtc")]
 use lumina_transport::str0m_webrtc::{
     Str0mConfig as WebRtcConfig, Str0mConnection as WebRtcConnection,
@@ -37,8 +39,17 @@ struct WebRtcEngineState {
     connection: Option<Arc<WebRtcConnection>>,
     runtime: Option<Arc<Runtime>>,
     decryptor: Option<Arc<Mutex<Decryptor>>>,
+    /// Host-side video key: set from the authenticated handshake's derived
+    /// secret so relay viewing of an app-host is encrypted, not plaintext.
+    encryptor: Option<Arc<Mutex<Encryptor>>>,
     role: Option<WebRtcRole>,
     displays: Vec<LuminaDisplay>,
+    /// Viewer-side request/reply slot: the control pump completes it when the
+    /// MSG_DISPLAY_LIST reply to a fetch_displays() request arrives.
+    pending_display_response: Option<std::sync::mpsc::Sender<Vec<LuminaDisplay>>>,
+    /// In-flight connect guard: distinguishes "a connect handshake is running"
+    /// from "connected" so concurrent connects cannot both pass the gate below.
+    connecting: bool,
     clipboard_callback: Option<Arc<dyn ClipboardCallback>>,
     file_callback: Option<Arc<dyn FileTransferCallback>>,
     collab_callback: Option<Arc<dyn CollabCallback>>,
@@ -50,8 +61,11 @@ static WEBRTC: Mutex<WebRtcEngineState> = Mutex::new(WebRtcEngineState {
     connection: None,
     runtime: None,
     decryptor: None,
+    encryptor: None,
     role: None,
     displays: Vec::new(),
+    pending_display_response: None,
+    connecting: false,
     clipboard_callback: None,
     file_callback: None,
     collab_callback: None,
@@ -68,23 +82,9 @@ pub(crate) fn get_displays() -> Vec<LuminaDisplay> {
 }
 
 pub(crate) fn send_control(message: ControlMessage) -> Result<(), LuminaFfiError> {
-    let state = WEBRTC.lock();
-    let connection = state
-        .connection
-        .as_ref()
-        .ok_or(LuminaFfiError::NotInitialized)?;
-    let runtime = state
-        .runtime
-        .as_ref()
-        .ok_or(LuminaFfiError::NotInitialized)?;
+    // Clone the Arcs out under a short lock: holding WEBRTC across block_on
+    // serializes every input event and clipboard dispatch behind one send.
     let payload = message.encode();
-    runtime
-        .block_on(connection.send_control(&payload))
-        .map_err(|_| LuminaFfiError::Transport)
-}
-
-pub(crate) fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
-    send_control(ControlMessage::list_displays())?;
     let (connection, runtime) = {
         let state = WEBRTC.lock();
         let connection = state
@@ -97,28 +97,32 @@ pub(crate) fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
             .ok_or(LuminaFfiError::NotInitialized)?;
         (connection, runtime)
     };
-    runtime.block_on(async move {
-        for _ in 0..8 {
-            let payload = connection
-                .recv_control()
-                .await
-                .map_err(|_| LuminaFfiError::Transport)?;
-            let message =
-                ControlMessage::decode(&payload).map_err(|_| LuminaFfiError::Transport)?;
-            if message.kind == MSG_DISPLAY_LIST {
-                let displays = message
-                    .parse_display_list()
-                    .map_err(|_| LuminaFfiError::Transport)?;
-                let converted = displays
-                    .iter()
-                    .map(crate::to_lumina_display)
-                    .collect::<Vec<_>>();
-                WEBRTC.lock().displays = converted.clone();
-                return Ok(converted);
-            }
+    runtime
+        .block_on(connection.send_control(&payload))
+        .map_err(|_| LuminaFfiError::Transport)
+}
+
+/// The control pump is the sole consumer of recv_control(); this registers a
+/// reply slot it fills when the MSG_DISPLAY_LIST response arrives (mirrors
+/// the engine path's pending_display_response design in session_api.rs).
+pub(crate) fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
+    let response = {
+        let mut state = WEBRTC.lock();
+        if state.connection.is_none() {
+            return Err(LuminaFfiError::NotInitialized);
         }
-        Err(LuminaFfiError::Transport)
-    })
+        let (sender, response) = std::sync::mpsc::channel();
+        state.pending_display_response = Some(sender);
+        response
+    };
+    let displays = response
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .map_err(|_| {
+            WEBRTC.lock().pending_display_response.take();
+            LuminaFfiError::Transport
+        })?;
+    WEBRTC.lock().displays = displays.clone();
+    Ok(displays)
 }
 
 #[uniffi::export]
@@ -129,8 +133,12 @@ pub fn webrtc_connect_viewer(
     cert_path: String,
     stun_url: Option<String>,
 ) -> Result<(), LuminaFfiError> {
-    if WEBRTC.lock().connection.is_some() {
-        return Err(LuminaFfiError::AlreadyConnected);
+    {
+        let mut state = WEBRTC.lock();
+        if state.connection.is_some() || state.connecting {
+            return Err(LuminaFfiError::AlreadyConnected);
+        }
+        state.connecting = true;
     }
 
     let _ = cert_path; // host auth comes from the relay session; E2EE key is credential-derived
@@ -157,6 +165,7 @@ pub fn webrtc_connect_viewer(
     state.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&session_key))));
     state.role = Some(WebRtcRole::Viewer);
     state.displays.clear();
+    state.connecting = false; // published: hand off to teardown
     Ok(())
 }
 
@@ -167,8 +176,12 @@ pub fn webrtc_connect_host(
     session_token: Option<String>,
     stun_url: Option<String>,
 ) -> Result<(), LuminaFfiError> {
-    if WEBRTC.lock().connection.is_some() {
-        return Err(LuminaFfiError::AlreadyConnected);
+    {
+        let mut state = WEBRTC.lock();
+        if state.connection.is_some() || state.connecting {
+            return Err(LuminaFfiError::AlreadyConnected);
+        }
+        state.connecting = true;
     }
 
     let runtime = Arc::new(Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
@@ -191,13 +204,44 @@ pub fn webrtc_connect_host(
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
 
     let connection = Arc::new(connection);
-    let mut state = WEBRTC.lock();
-    state.connection = Some(connection.clone());
-    state.runtime = Some(runtime.clone());
-    state.decryptor = None;
-    state.role = Some(WebRtcRole::Host);
-    state.displays.clear();
-    drop(state);
+    {
+        let mut state = WEBRTC.lock();
+        state.connection = Some(connection.clone());
+        state.runtime = Some(runtime.clone());
+        state.decryptor = None;
+        state.encryptor = None;
+        state.role = Some(WebRtcRole::Host);
+        state.displays.clear();
+        state.connecting = false; // published: hand off to teardown
+    }
+
+    // Authenticated E2EE handshake before any control traffic is accepted:
+    // an unauthenticated peer must never reach the input/file/clipboard loop
+    // (mirrors relay_host.rs / the QUIC host in host.rs).
+    let video_key = {
+        #[cfg(feature = "str0m-webrtc")]
+        {
+            // str0m backend has no HandshakeIo adapter yet: fail closed rather
+            // than run the control loop unauthenticated.
+            tracing::warn!("webrtc relay host: handshake unsupported on str0m backend");
+            return Err(LuminaFfiError::AuthFailed);
+        }
+        #[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
+        match runtime.block_on(server_handshake_webrtc(
+            connection.as_ref(),
+            &crate::host::host_session_credential(),
+        )) {
+            Ok(secret) => secret.key(LABEL_VIDEO_S2C),
+            Err(_) => {
+                tracing::warn!("webrtc relay host: E2EE handshake rejected viewer");
+                return Err(LuminaFfiError::AuthFailed);
+            }
+        }
+    };
+
+    // Encrypt outbound video with the per-session derived key so the webrtc
+    // branch of host_send_video_packet actually carries protected frames.
+    WEBRTC.lock().encryptor = Some(Arc::new(Mutex::new(Encryptor::new(&video_key))));
 
     thread::spawn(move || {
         runtime.block_on(run_webrtc_host_control_loop(connection));
@@ -324,18 +368,23 @@ async fn run_webrtc_host_control_loop(connection: Arc<WebRtcConnection>) {
 }
 
 pub(crate) fn host_send_video(encoded: &[u8]) -> Result<(), LuminaFfiError> {
-    let state = WEBRTC.lock();
-    if state.role != Some(WebRtcRole::Host) {
-        return Err(LuminaFfiError::NotInitialized);
-    }
-    let connection = state
-        .connection
-        .as_ref()
-        .ok_or(LuminaFfiError::NotInitialized)?;
-    let runtime = state
-        .runtime
-        .as_ref()
-        .ok_or(LuminaFfiError::NotInitialized)?;
+    // Clone the Arcs out under a short lock: this runs per video frame, and
+    // holding WEBRTC across block_on would stall every control-path caller.
+    let (connection, runtime) = {
+        let state = WEBRTC.lock();
+        if state.role != Some(WebRtcRole::Host) {
+            return Err(LuminaFfiError::NotInitialized);
+        }
+        let connection = state
+            .connection
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        let runtime = state
+            .runtime
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        (connection, runtime)
+    };
     runtime
         .block_on(connection.send_video(encoded))
         .map_err(|_| LuminaFfiError::Transport)
@@ -347,8 +396,12 @@ pub fn webrtc_disconnect() {
     state.connection = None;
     state.runtime = None;
     state.decryptor = None;
+    state.encryptor = None;
     state.role = None;
     state.displays.clear();
+    state.pending_display_response = None;
+    // A connect handshake racing this teardown must fail its late publish.
+    state.connecting = false;
 }
 
 #[uniffi::export]
@@ -564,8 +617,13 @@ pub fn webrtc_start_control_pump(
                     }
                     MSG_DISPLAY_LIST => {
                         if let Ok(displays) = message.parse_display_list() {
-                            WEBRTC.lock().displays =
-                                displays.iter().map(crate::to_lumina_display).collect();
+                            let converted = displays.iter().map(crate::to_lumina_display).collect();
+                            let mut state = WEBRTC.lock();
+                            state.displays = converted;
+                            // Complete a pending fetch_displays() request.
+                            if let Some(sender) = state.pending_display_response.take() {
+                                let _ = sender.send(state.displays.clone());
+                            }
                         }
                     }
                     MSG_COLLAB_CURSOR => {

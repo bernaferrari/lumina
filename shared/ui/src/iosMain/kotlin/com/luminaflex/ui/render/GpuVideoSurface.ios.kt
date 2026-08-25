@@ -13,14 +13,7 @@ import platform.CoreGraphics.CGAffineTransformMakeTranslation
 
 @OptIn(ExperimentalForeignApi::class)
 @Composable
-actual fun GpuVideoSurface(
-    width: Int,
-    height: Int,
-    modifier: Modifier,
-    viewportZoom: Float,
-    viewportPanX: Float,
-    viewportPanY: Float,
-) {
+actual fun GpuVideoSurface(width: Int, height: Int, modifier: Modifier, viewportZoom: Float, viewportPanX: Float, viewportPanY: Float) {
     DisposableEffect(Unit) {
         onDispose { VideoDecoderSurface.detach() }
     }

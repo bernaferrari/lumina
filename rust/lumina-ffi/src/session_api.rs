@@ -82,6 +82,37 @@ pub fn pipeline_latency_snapshot_json() -> String {
     lumina_core::pipeline_latency::snapshot_json("viewer-session")
 }
 
+/// RAII in-flight-connect guard. `connect()` has many `?` early returns between
+/// the gate check and the publish block; dropping this clears
+/// [`EngineState::connecting`] so one failed connect cannot permanently brick
+/// future connects with `AlreadyConnected`.
+pub(crate) struct ConnectGuard {
+    /// Disconnect epoch captured at gate time; if it moved by publish time the
+    /// session was torn down mid-handshake and the state must not be published.
+    pub(crate) disconnect_epoch: u64,
+}
+
+impl Drop for ConnectGuard {
+    fn drop(&mut self) {
+        ENGINE.lock().connecting = false;
+    }
+}
+
+/// Serialize connects: reject while already connected or a connect is already
+/// in flight, then arm the in-flight flag under the same lock hold. Returns the
+/// captured disconnect epoch so the late publish can detect an interleaved
+/// [`disconnect`].
+pub(crate) fn begin_connect() -> Result<ConnectGuard, LuminaFfiError> {
+    let mut state = ENGINE.lock();
+    if state.connected || state.connecting {
+        return Err(LuminaFfiError::AlreadyConnected);
+    }
+    state.connecting = true;
+    Ok(ConnectGuard {
+        disconnect_epoch: state.disconnect_epoch,
+    })
+}
+
 #[uniffi::export]
 pub fn attach_present_surface(handle: u64) {
     #[cfg(feature = "software-decode")]
@@ -144,11 +175,12 @@ pub fn attach_present_view_to_parent(view: u64, parent: u64) -> bool {
 
 #[uniffi::export]
 pub fn connect() -> Result<(), LuminaFfiError> {
+    // Arm the in-flight flag under the lock BEFORE any network work (including
+    // the MoQ delegation, which re-checks via this same flag) so concurrent
+    // connects cannot race past the `connected` check.
+    let guard = begin_connect()?;
     let (session_id, host_addr, cert_path, negotiated_caps) = {
         let state = ENGINE.lock();
-        if state.connected {
-            return Err(LuminaFfiError::AlreadyConnected);
-        }
         let session_id = state
             .session_id
             .clone()
@@ -164,6 +196,12 @@ pub fn connect() -> Result<(), LuminaFfiError> {
 
     if negotiated_caps.transport == TransportKind::Moq {
         return crate::moq_transport::connect_moq_viewer();
+    }
+
+    // A disconnect that raced the handshake must win: never publish into a
+    // torn-down (or restarted) session.
+    if ENGINE.lock().disconnect_epoch != guard.disconnect_epoch {
+        return Err(LuminaFfiError::ConnectionFailed);
     }
 
     let cert = tls::load_certificate(&cert_path).map_err(|_| LuminaFfiError::ConnectionFailed)?;
@@ -228,6 +266,12 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     // used to re-lock it synchronously and hang every direct QUIC connection.
     let rtt_poller_alive = {
         let mut state = ENGINE.lock();
+        // Final re-validation under the same hold that publishes: a disconnect
+        // that raced the handshake must win, so drop the fresh runtime/streams
+        // (locals) instead of resurrecting a torn-down session.
+        if state.disconnect_epoch != guard.disconnect_epoch {
+            return Err(LuminaFfiError::ConnectionFailed);
+        }
         state
             .session_manager
             .set_state(&session_id, SessionState::Connected)
@@ -241,6 +285,8 @@ pub fn connect() -> Result<(), LuminaFfiError> {
         state.latency_ms = latency_ms;
         state.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&video_key))));
         state.connected = true;
+        state.connecting = false; // published: hand off to disconnect-time teardown
+        std::mem::forget(guard);
         state.rtt_poller_alive.clone()
     };
     crate::pumps::spawn_quic_rtt_poller(rtt_poller_alive);
@@ -251,6 +297,9 @@ pub fn connect() -> Result<(), LuminaFfiError> {
 pub fn disconnect() -> Result<(), LuminaFfiError> {
     crate::moq_transport::clear_moq_flag();
     let mut state = ENGINE.lock();
+    // Invalidate any handshake still in flight so its late publish is refused.
+    state.disconnect_epoch += 1;
+    state.connecting = false;
     if let Some(id) = state.session_id.clone() {
         let _ = state
             .session_manager
@@ -266,8 +315,8 @@ pub fn disconnect() -> Result<(), LuminaFfiError> {
     crate::tunnel::clear_all_tunnels();
     crate::vpn::clear_vpn();
     state.runtime = None;
-    state.displays.clear();
     state.decryptor = None;
+    state.viewer_credential = None;
     Ok(())
 }
 
@@ -320,4 +369,110 @@ pub fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
 pub fn select_display(index: u32) -> Result<(), LuminaFfiError> {
     let display_index = usize::try_from(index).map_err(|_| LuminaFfiError::Transport)?;
     dispatch_control_message(ControlMessage::select_display(display_index))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Mirrors the private `build_clipboard_payload` in `control_api.rs`
+    /// (not directly callable here because it lives behind the uniffi surface).
+    fn build_clipboard_payload_from(
+        text: Option<String>,
+        mime_type: Option<String>,
+        image_data: Option<Vec<u8>>,
+    ) -> Result<lumina_core::control::ClipboardPayload, LuminaFfiError> {
+        use lumina_core::control::ClipboardPayload;
+
+        let trimmed_text = text.unwrap_or_default().trim().to_owned();
+        let image_bytes = image_data.filter(|bytes| !bytes.is_empty());
+        let mime = mime_type.filter(|value| !value.is_empty());
+
+        if let Some(bytes) = image_bytes.as_deref() {
+            if let Some(payload) =
+                ClipboardPayload::image(mime.unwrap_or_else(|| "image/png".into()), bytes)
+            {
+                if trimmed_text.is_empty() {
+                    return Ok(payload);
+                }
+                return Ok(ClipboardPayload {
+                    text: trimmed_text,
+                    mime_type: payload.mime_type,
+                    image_base64: payload.image_base64,
+                });
+            }
+            return Err(LuminaFfiError::Transport);
+        }
+
+        if trimmed_text.is_empty() {
+            return Err(LuminaFfiError::Transport);
+        }
+
+        Ok(ClipboardPayload::text_only(trimmed_text))
+    }
+
+    #[test]
+    fn clipboard_payload_text_is_trimmed() {
+        let payload =
+            build_clipboard_payload_from(Some("  hello ".into()), None, None).expect("payload");
+        assert_eq!(payload.text, "hello");
+        assert_eq!(payload.mime_type, None);
+        assert_eq!(payload.image_base64, None);
+    }
+
+    #[test]
+    fn clipboard_payload_rejects_empty_and_oversized_image() {
+        assert!(build_clipboard_payload_from(None, None, None).is_err());
+        assert!(build_clipboard_payload_from(Some("   ".into()), None, None).is_err());
+        let oversized = vec![0u8; lumina_core::control::ClipboardPayload::MAX_IMAGE_BYTES + 1];
+        assert!(
+            build_clipboard_payload_from(None, Some("image/png".into()), Some(oversized)).is_err()
+        );
+    }
+
+    #[test]
+    fn clipboard_payload_image_keeps_text_caption() {
+        let png = vec![0x89u8, b'P', b'N', b'G'];
+        let payload = build_clipboard_payload_from(Some("caption".into()), None, Some(png.clone()))
+            .expect("payload");
+        assert_eq!(payload.text, "caption");
+        assert_eq!(payload.mime_type.as_deref(), Some("image/png"));
+        assert_eq!(payload.image_bytes().as_deref(), Some(png.as_slice()));
+    }
+
+    #[test]
+    fn initialize_parses_capabilities_json_and_ignores_unknown_fields() {
+        initialize(
+            "test-session-parse".into(),
+            None,
+            r#"{"transport":"QUIC","video_codec":"H264","audio_codec":"OPUS","bidirectional_audio":false,"bidirectional_video":false,"file_transfer":true,"clipboard_files":false,"collaboration":false,"recording":false,"printing":false,"max_fps":60,"max_width":1920,"max_height":1080,"e2ee":true,"unknown_field":1}"#
+                .into(),
+        );
+        {
+            let state = ENGINE.lock();
+            assert_eq!(state.session_id.as_deref(), Some("test-session-parse"));
+            assert_eq!(state.negotiated_caps.transport, TransportKind::Quic);
+            assert_eq!(state.negotiated_caps.max_fps, 60);
+            assert_eq!(state.negotiated_caps.max_width, 1920);
+            assert_eq!(state.negotiated_caps.bitrate_kbps, 12_000); // serde default
+        }
+    }
+
+    #[test]
+    fn initialize_falls_back_to_default_caps_on_garbage() {
+        let before = ENGINE.lock().negotiated_caps.clone();
+        initialize("test-session-garbage".into(), None, "not json".into());
+        {
+            let state = ENGINE.lock();
+            assert_eq!(state.session_id.as_deref(), Some("test-session-garbage"));
+            assert_eq!(
+                state.negotiated_caps.transport,
+                CapabilitySet::default().transport
+            );
+        }
+        // Restore shared engine state so other tests start clean.
+        let mut state = ENGINE.lock();
+        state.negotiated_caps = before;
+        state.session_id = None;
+    }
 }

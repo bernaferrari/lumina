@@ -40,6 +40,7 @@ actual object PlatformRust {
                     )
                 },
                 useTls = options.useTls,
+                pinnedFingerprint = options.pinnedFingerprint,
             ),
         )
     }
@@ -140,6 +141,7 @@ actual object PlatformRust {
                 domain = options.domain,
                 width = options.width.toUShort(),
                 height = options.height.toUShort(),
+                pinnedFingerprint = options.pinnedFingerprint,
             ),
         )
     }

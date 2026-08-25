@@ -185,6 +185,11 @@ impl VideoToolboxDecoder {
                     &mut out_pts_us,
                 )
             };
+            if ok < 0 {
+                return Err(LuminaError::Codec(
+                    "VideoToolbox decode submission failed".into(),
+                ));
+            }
             if ok == 0 || out_rgba.is_null() || out_len == 0 {
                 return Ok(None);
             }
@@ -247,6 +252,11 @@ impl VideoToolboxDecoder {
                     &mut out_pts_us,
                 )
             };
+            if ok < 0 {
+                return Err(LuminaError::Codec(
+                    "VideoToolbox zero-copy decode submission failed".into(),
+                ));
+            }
             if ok == 0 || out_pixel_buffer.is_null() {
                 return Ok(None);
             }

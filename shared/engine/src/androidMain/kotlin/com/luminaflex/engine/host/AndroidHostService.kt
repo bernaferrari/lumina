@@ -66,8 +66,22 @@ class AndroidHostService :
                 return START_NOT_STICKY
             }
         }
+        // A re-delivered start intent while already streaming must tear down the
+        // previous capture chain first, or its ImageReader/encoder/HandlerThread
+        // leak (mirrors AndroidHostAudioCapture.start's stop-first pattern).
+        if (projection != null || hostManager.state.value.running) {
+            stopStreaming()
+        }
 
-        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, -1) ?: return START_NOT_STICKY
+        val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, -1) ?: -1
+
+        // Sticky restart after process death: no consent token survives, and
+        // Android 14+ requires fresh MediaProjection consent for the FGS type,
+        // so a restart cannot resume streaming — just shut down cleanly.
+        if (resultCode == -1) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val resultData =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -302,6 +316,18 @@ class AndroidHostService :
 
     private fun stopStreaming() {
         hostAudioCapture.stop()
+        // Quiesce the capture pipeline before releasing it: detach the surface
+        // and listener first, then drain the capture HandlerThread so no
+        // in-flight encode can touch the encoder/reader we release below
+        // (MediaCodec is not thread-safe; a concurrent release during a
+        // blocking dequeue crashes the process).
+        virtualDisplay?.setSurface(null)
+        imageReader?.setOnImageAvailableListener(null, null)
+        val thread = captureThread
+        if (thread != null) {
+            thread.quitSafely()
+            runCatching { thread.join(2_000) }
+        }
         virtualDisplay?.release()
         virtualDisplay = null
         imageReader?.close()
@@ -310,7 +336,6 @@ class AndroidHostService :
         encoder = null
         projection?.stop()
         projection = null
-        captureThread?.quitSafely()
         captureThread = null
         captureHandler = null
         hostManager.stop()

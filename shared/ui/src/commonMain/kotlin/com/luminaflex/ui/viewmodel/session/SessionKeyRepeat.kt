@@ -4,10 +4,7 @@ package com.luminaflex.ui.viewmodel.session
  * Viewer-side key repeat: first event is the physical down, later ticks are
  * repeats until [onRelease] or [reset]. Pure so unit tests can drive [nowMs].
  */
-class SessionKeyRepeat(
-    val initialDelayMs: Long = 400L,
-    val intervalMs: Long = 33L,
-) {
+class SessionKeyRepeat(val initialDelayMs: Long = 400L, val intervalMs: Long = 33L) {
     data class HeldKey(val keyCode: Int, val modifiers: Int, val downAtMs: Long, var nextRepeatAtMs: Long)
 
     private val held = LinkedHashMap<Int, HeldKey>()

@@ -68,7 +68,7 @@
     <!-- Settings -->
     <string name="settings_title">Paramètres</string>
     <string name="settings_done">Terminé</string>
-    <string name="settings_intro">Ne modifiez ces options que si vous le souhaitez — les valeurs par défaut conviennent à la plupart des utilisateurs.</string>
+    <string name="settings_intro">Personnalisez la découverte d\'appareils, le streaming et la confidentialité.</string>
     <string name="settings_auto_find">Rechercher les appareils automatiquement</string>
     <string name="settings_auto_find_desc">Recherche des ordinateurs sur votre Wi‑Fi à l\'ouverture de l\'application.</string>
     <string name="settings_auto_find_soon">Bientôt disponible sur cet appareil — saisissez une adresse ou utilisez un ordinateur enregistré pour l\'instant.</string>
@@ -198,4 +198,44 @@
     <string name="onb_remote_title">Contrôle à distance</string>
     <string name="onb_open_accessibility">Ouvrir les réglages d\'accessibilité</string>
     <string name="onb_start_sharing">Commencer le partage</string>
+
+    <!-- Réglages du codec -->
+    <string name="settings_codec">Codec</string>
+    <string name="settings_resolution_cap">Limite de résolution</string>
+    <string name="settings_frame_rate_cap">Limite de fréquence d\'images</string>
+
+    <!-- Éditeur de machine RDP -->
+    <string name="rdp_add_title">Ajouter un PC Windows</string>
+    <string name="rdp_edit_title">Modifier un PC Windows</string>
+    <string name="rdp_editor_description">Connectez-vous à un ordinateur Windows via Bureau à distance.</string>
+    <string name="field_name">Nom</string>
+    <string name="field_host">Hôte</string>
+    <string name="field_port">Port</string>
+    <string name="field_username">Nom d\'utilisateur</string>
+    <string name="field_domain_optional">Domaine (facultatif)</string>
+    <string name="field_password_optional">Mot de passe (facultatif)</string>
+    <string name="rdp_sftp_title">Accès aux fichiers par OpenSSH</string>
+    <string name="rdp_sftp_description">Parcourez ce PC Windows via SFTP. Le serveur OpenSSH doit être activé.</string>
+    <string name="rdp_ssh_host">Hôte SSH</string>
+    <string name="rdp_ssh_host_hint">Identique à l\'hôte RDP si vide</string>
+    <string name="rdp_ssh_port">Port SSH</string>
+    <string name="rdp_ssh_username">Utilisateur SSH</string>
+    <string name="rdp_ssh_password">Mot de passe SSH</string>
+    <string name="rdp_private_key_optional">Chemin de la clé privée (facultatif)</string>
+    <string name="rdp_wake_mac_optional">MAC de réveil (facultatif)</string>
+    <string name="rdp_save">Enregistrer l\'ordinateur</string>
+    <string name="rdp_update">Mettre à jour l\'ordinateur</string>
+
+    <!-- Demande d\'autorisation contrôlée par l\'hôte -->
+    <string name="permission_request_title">Demande d\'autorisation</string>
+    <string name="permission_viewer_requests">Le visualiseur demande : %1$s</string>
+    <string name="permission_reason">Motif : %1$s</string>
+    <string name="permission_always">Autoriser pour cette session</string>
+    <string name="permission_allow_once">Autoriser une fois</string>
+    <string name="permission_deny">Refuser</string>
+    <string name="permission_action_input">Contrôle de la saisie</string>
+    <string name="permission_action_file">Transfert de fichiers</string>
+    <string name="permission_action_clipboard">Synchronisation du presse-papiers</string>
+    <string name="permission_action_tunnel">Tunnel réseau</string>
+    <string name="permission_action_chat">Chat</string>
 </resources>

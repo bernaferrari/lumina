@@ -32,27 +32,17 @@ import com.luminaflex.domain.repository.SessionRepository
 import com.luminaflex.domain.security.CredentialVault
 import com.luminaflex.domain.security.PinHasher
 import com.luminaflex.domain.usecase.GenerateInvitationUseCase
-import com.luminaflex.engine.host.HostStatusChecker
 import com.luminaflex.eventlog.InteractionLogger
-import com.luminaflex.ui.platform.interactionLogPlatformId
-import com.luminaflex.ui.platform.readHostCertBase64
-import com.luminaflex.ui.platform.supportsHostMode
 import com.luminaflex.ui.preview.HostPreviewStore
-import com.luminaflex.ui.relay.RelayHostSessionWatcher
+import com.luminaflex.ui.relay.RelayDevicePresence
 import com.luminaflex.ui.viewmodel.home.HomeConnectCoordinator
 import com.luminaflex.ui.viewmodel.home.HomeSettingsCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.koin.core.annotation.Factory
 import org.koin.core.annotation.Named
 import org.orbitmvi.orbit.Container
@@ -71,7 +61,7 @@ class HomeViewModel(
     private val relayDeviceRegistry: RelayDeviceRegistry,
     private val generateInvitation: GenerateInvitationUseCase,
     private val relayBootstrapClient: RelayBootstrapClient,
-    private val relayHostSessionWatcher: RelayHostSessionWatcher,
+    private val relayPresence: RelayDevicePresence,
     private val hostPreviewStore: HostPreviewStore,
     private val interactionLogger: InteractionLogger,
     private val sessionRepository: SessionRepository,
@@ -86,23 +76,12 @@ class HomeViewModel(
         scope.container(HomeState())
 
     private var autoConnectAttempted = false
-    private val relayRegistrationMutex = Mutex()
-    private var relayHeartbeatJob: Job? = null
-    private var hostStatusJob: Job? = null
-    private var hostStatusCreds: RelayStatusCreds? = null
     private var closed = false
-
-    private val _hostStatuses = MutableStateFlow<Map<String, Boolean>>(emptyMap())
-
-    /** Relay-derived online state keyed by host id (only relay device ids are polled). */
-    val hostStatuses: StateFlow<Map<String, Boolean>> = _hostStatuses.asStateFlow()
 
     /** Release every collector and poller owned by this factory-scoped model. */
     fun close() {
         if (closed) return
         closed = true
-        relayHeartbeatJob?.cancel()
-        hostStatusJob?.cancel()
         lifecycleJob.cancel()
     }
 
@@ -148,8 +127,12 @@ class HomeViewModel(
                         )
                     }
                 }
-                ensureRelayDeviceRegistered()
-                startHostStatusPolling(config)
+                relayPresence.ensureRegistered()
+                    .onFailure { error ->
+                        intent { reduce { state.copy(error = error.message) } }
+                    }
+                relayPresence.startHostStatusPolling(config)
+                relayPresence.refreshStatusPollHostIds(relayHostIds())
             }
         }
         scope.launch {
@@ -294,9 +277,7 @@ class HomeViewModel(
 
     fun clearRelayUrl() = intent {
         homeConnect.clearRelay()
-        relayHeartbeatJob?.cancel()
-        relayHeartbeatJob = null
-        relayHostSessionWatcher.stop()
+        relayPresence.clearPresence()
         reduce {
             state.copy(
                 relayUrl = null,
@@ -322,7 +303,7 @@ class HomeViewModel(
                     )
                 }
             }
-            ensureRelayDeviceRegistered().getOrThrow()
+            relayPresence.ensureRegistered().getOrThrow()
             check(!configRepository.getConfig().connectivity.relayDeviceId.isNullOrBlank()) {
                 "The relay didn't register this device. Check the address and try again."
             }
@@ -1085,156 +1066,10 @@ class HomeViewModel(
     }
 
     /** Ensures relay registration and heartbeat before starting desktop host sharing. */
-    suspend fun ensureHostReady(): Result<Unit> = ensureRelayDeviceRegistered()
+    suspend fun ensureHostReady(): Result<Unit> = relayPresence.ensureRegistered()
 
-    private suspend fun ensureRelayDeviceRegistered(): Result<Unit> = relayRegistrationMutex.withLock {
-        // Always read inside the lock. A config observer and the setup flow can
-        // request registration together; using either caller's stale snapshot
-        // could create a second relay identity after the first request succeeds.
-        val config = configRepository.getConfig()
-        if (!supportsHostMode) {
-            relayHeartbeatJob?.cancel()
-            relayHeartbeatJob = null
-            relayHostSessionWatcher.stop()
-            return@withLock Result.success(Unit)
-        }
-
-        val relayUrl =
-            config.connectivity.relayUrl
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() } ?: run {
-                relayHeartbeatJob?.cancel()
-                relayHeartbeatJob = null
-                relayHostSessionWatcher.stop()
-                return@withLock Result.success(Unit)
-            }
-
-        val existingId = config.connectivity.relayDeviceId
-        val existingToken = config.connectivity.relayDeviceToken
-        val hostCertB64 = readHostCertBase64(config.viewer.hostCertPath)
-
-        if (!existingId.isNullOrBlank() && !existingToken.isNullOrBlank()) {
-            if (hostCertB64 != null) {
-                runCatching {
-                    relayDeviceRegistry.registerDevice(
-                        relayUrl = relayUrl,
-                        name = config.connectivity.relayDeviceName ?: "Lumina device",
-                        platform = interactionLogPlatformId,
-                        deviceId = existingId,
-                        hostCertB64 = hostCertB64,
-                    )
-                }
-            }
-            startRelayHeartbeat(relayUrl, existingId, existingToken)
-            return@withLock Result.success(Unit)
-        }
-
-        intent { reduce { state.copy(isRegisteringRelayDevice = true) } }
-        try {
-            val registration =
-                relayDeviceRegistry.registerDevice(
-                    relayUrl = relayUrl,
-                    name = config.connectivity.relayDeviceName ?: "Lumina device",
-                    platform = interactionLogPlatformId,
-                    deviceId = existingId,
-                    hostCertB64 = hostCertB64,
-                )
-            configRepository.updateConfig { current ->
-                current.copy(
-                    connectivity =
-                    current.connectivity.copy(
-                        relayDeviceId = registration.deviceId,
-                        relayDevicePassword =
-                        registration.password.takeIf { it.isNotBlank() }
-                            ?: current.connectivity.relayDevicePassword,
-                        relayDeviceToken = registration.token,
-                        relayDeviceName = registration.name,
-                    ),
-                )
-            }
-            if (config.connectivity.pinMyComputerOnRelay) {
-                runCatching {
-                    relayDeviceRegistry.setDevicePinned(
-                        relayUrl,
-                        registration.deviceId,
-                        registration.token,
-                        pinned = true,
-                    )
-                }
-            }
-            startRelayHeartbeat(relayUrl, registration.deviceId, registration.token)
-            Result.success(Unit)
-        } catch (e: Exception) {
-            intent {
-                reduce { state.copy(error = e.message) }
-            }
-            Result.failure(e)
-        } finally {
-            intent { reduce { state.copy(isRegisteringRelayDevice = false) } }
-        }
-    }
-
-    private fun startRelayHeartbeat(relayUrl: String, deviceId: String, token: String) {
-        if (token.isBlank()) return
-        relayHeartbeatJob?.cancel()
-        relayHostSessionWatcher.start(scope)
-        relayHeartbeatJob =
-            scope.launch {
-                while (isActive) {
-                    runCatching {
-                        relayDeviceRegistry.heartbeat(relayUrl, deviceId, token)
-                    }
-                    delay(30_000)
-                }
-            }
-    }
-
-    /**
-     * Starts (or restarts) a background poll that refreshes [hostStatuses] from the
-     * relay every [HOST_STATUS_POLL_MS]. Independent of host mode — a viewer that is
-     * registered with the relay (own device id + token) can still check whether its
-     * saved hosts are online. When the relay is unconfigured the poll stops and the
-     * status map is cleared so stale dots don't linger.
-     */
-    private fun startHostStatusPolling(config: LuminaConfig) {
-        val relayUrl =
-            config.connectivity.relayUrl
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-        val deviceId =
-            config.connectivity.relayDeviceId
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-        val token =
-            config.connectivity.relayDeviceToken
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-        if (relayUrl == null || deviceId == null || token == null) {
-            hostStatusJob?.cancel()
-            hostStatusJob = null
-            hostStatusCreds = null
-            if (_hostStatuses.value.isNotEmpty()) _hostStatuses.value = emptyMap()
-            return
-        }
-        val creds = RelayStatusCreds(relayUrl, deviceId, token)
-        if (creds == hostStatusCreds) return // already polling with these credentials
-        hostStatusCreds = creds
-        hostStatusJob?.cancel()
-        val checker = HostStatusChecker(relayUrl, deviceId, token)
-        hostStatusJob =
-            scope.launch {
-                while (isActive) {
-                    val hostIds = relayHostIds()
-                    if (hostIds.isNotEmpty()) {
-                        runCatching { checker.checkAll(hostIds) }
-                            .onSuccess { result ->
-                                _hostStatuses.value = result.mapValues { it.value.online }
-                            }
-                    }
-                    delay(HOST_STATUS_POLL_MS)
-                }
-            }
-    }
+    /** Relay device online status, owned by the process-wide [RelayDevicePresence] singleton. */
+    val hostStatuses: StateFlow<Map<String, Boolean>> get() = relayPresence.hostStatuses
 
     /** Relay device ids currently shown on the home screen (saved + nearby). */
     private fun relayHostIds(): List<String> {
@@ -1246,9 +1081,3 @@ class HomeViewModel(
             .toList()
     }
 }
-
-/** Credentials used to authenticate the relay status poll; a change restarts the poll. */
-private data class RelayStatusCreds(val relayUrl: String, val deviceId: String, val token: String)
-
-/** How often [HomeViewModel.hostStatuses] is refreshed from the relay. */
-private const val HOST_STATUS_POLL_MS: Long = 15_000L

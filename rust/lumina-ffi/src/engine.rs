@@ -60,7 +60,15 @@ pub(crate) struct EngineState {
     /// Guards a single RTT poller thread across reconnects (fixes the per-connect
     /// thread leak). The poller exits when `connected` becomes false.
     pub(crate) rtt_poller_alive: Arc<AtomicBool>,
-    /// Switch-sides flag: when true the viewer accepts remote input (reverse
+    /// In-flight connect guard: set synchronously under the ENGINE lock by a
+    /// connect entry point before any network work, cleared on teardown/failure
+    /// (see [`crate::session_api::ConnectGuard`]). Prevents concurrent connects
+    /// from racing past the `connected` check.
+    pub(crate) connecting: bool,
+    /// Bumped by every [`disconnect`](crate::session_api::disconnect) so an
+    /// in-flight connect can detect that its session was torn down mid-handshake
+    /// and refuse to publish stale state.
+    pub(crate) disconnect_epoch: u64,
     /// control) instead of originating it. Toggled on send and on receipt of
     /// [`lumina_core::control::MSG_SWITCH_SIDES`].
     pub(crate) switched_sides: bool,
@@ -96,6 +104,8 @@ impl Default for EngineState {
             upload_totals: HashMap::new(),
             negotiated_caps: CapabilitySet::default(),
             moq_packet_rx: None,
+            connecting: false,
+            disconnect_epoch: 0,
             moq_active: false,
             decryptor: None,
             viewer_credential: None,

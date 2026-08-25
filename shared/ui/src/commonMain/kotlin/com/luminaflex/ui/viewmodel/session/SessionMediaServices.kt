@@ -9,8 +9,11 @@ import com.luminaflex.engine.protocol.VideoFrame
 import com.luminaflex.ui.platform.SessionRecorder
 import com.luminaflex.ui.platform.exportSessionRecording
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import org.koin.core.annotation.Factory
 import org.koin.core.annotation.Named
@@ -22,10 +25,12 @@ import org.koin.core.annotation.Named
 @Factory
 class SessionMediaServices(@Named("main") parentScope: CoroutineScope) {
     private val lifecycleJob = SupervisorJob(parentScope.coroutineContext[Job])
-    private val scope = CoroutineScope(parentScope.coroutineContext + lifecycleJob)
+    private val parentContext = parentScope.coroutineContext
     private val remoteAudioPlayer = RemoteAudioPlayer()
     private val localAudioCapture = LocalAudioCapture()
     private val sessionRecorder = SessionRecorder()
+
+    private var micConsumerJob: Job? = null
 
     var audioPlaybackEnabled: Boolean = false
         private set
@@ -54,7 +59,7 @@ class SessionMediaServices(@Named("main") parentScope: CoroutineScope) {
             startMicCapture(engine)
         } else {
             remoteAudioPlayer.stop()
-            localAudioCapture.stop()
+            stopMicCapture()
             engine?.stopAudio()
         }
     }
@@ -62,7 +67,7 @@ class SessionMediaServices(@Named("main") parentScope: CoroutineScope) {
     suspend fun stopAll(engine: ProtocolEngine?) {
         audioPlaybackEnabled = false
         remoteAudioPlayer.stop()
-        localAudioCapture.stop()
+        stopMicCapture()
         engine?.stopAudio()
         if (sessionRecordingActive) {
             sessionRecordingActive = false
@@ -72,7 +77,7 @@ class SessionMediaServices(@Named("main") parentScope: CoroutineScope) {
 
     fun close() {
         remoteAudioPlayer.stop()
-        localAudioCapture.stop()
+        stopMicCapture()
         lifecycleJob.cancel()
     }
 
@@ -112,19 +117,35 @@ class SessionMediaServices(@Named("main") parentScope: CoroutineScope) {
         )
     }
 
-    private fun startMicCapture(engine: ProtocolEngine?) {
+    private fun stopMicCapture() {
         localAudioCapture.stop()
-        localAudioCapture.start(48_000, 1) { pcm ->
-            scope.launch {
-                engine?.sendAudioFrame(
-                    AudioFrame(
-                        samples = pcm,
-                        sampleRate = 48_000,
-                        channels = 1,
-                        timestampUs = 0L,
-                    ),
-                )
+        micConsumerJob?.cancel()
+        micConsumerJob = null
+    }
+
+    private fun startMicCapture(engine: ProtocolEngine?) {
+        stopMicCapture()
+        // The capture callback fires per PCM buffer on an audio thread; bridge
+        // frames into a bounded lossy channel drained by one long-lived
+        // Default-dispatcher coroutine instead of launching per frame on Main.
+        val pcmChannel = Channel<ByteArray>(capacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+        micConsumerJob =
+            CoroutineScope(parentContext + lifecycleJob + Dispatchers.Default).launch {
+                for (pcm in pcmChannel) {
+                    engine?.sendAudioFrame(
+                        AudioFrame(
+                            samples = pcm,
+                            sampleRate = 48_000,
+                            channels = 1,
+                            timestampUs = 0L,
+                        ),
+                    )
+                }
+            }.also { job ->
+                job.invokeOnCompletion { pcmChannel.close() }
             }
+        localAudioCapture.start(48_000, 1) { pcm ->
+            pcmChannel.trySend(pcm)
         }
     }
 }

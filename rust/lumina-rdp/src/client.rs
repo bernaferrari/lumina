@@ -40,6 +40,9 @@ pub struct RdpConnectOptions {
     pub domain: Option<String>,
     pub width: u16,
     pub height: u16,
+    /// Trust-on-first-use pin: when set, the server certificate's SHA-256
+    /// fingerprint must match exactly or the TLS upgrade is refused.
+    pub pinned_fingerprint: Option<String>,
 }
 
 pub struct RdpDisplayInfo {
@@ -60,6 +63,9 @@ pub struct RdpClient {
     display_control: Arc<Mutex<RdpDisplayControlState>>,
     displays: Vec<RdpDisplayInfo>,
     selected_display: u32,
+    /// SHA-256 fingerprint of the TLS peer certificate captured during the
+    /// handshake so callers can persist it (trust-on-first-use).
+    peer_fingerprint: Option<String>,
 }
 
 impl RdpClient {
@@ -69,13 +75,14 @@ impl RdpClient {
         let audio = Arc::new(Mutex::new(RdpAudioState::default()));
         let display_control = new_display_control_state();
 
-        let (connection_result, framed) = connect_session(
+        let (connection_result, framed, peer_fingerprint) = connect_session(
             connector_config,
             options.host.clone(),
             options.port,
             clipboard.clone(),
             audio.clone(),
             display_control.clone(),
+            options.pinned_fingerprint.as_deref(),
         )
         .map_err(|error| LuminaError::Other(error.to_string()))?;
 
@@ -96,10 +103,18 @@ impl RdpClient {
             display_control,
             displays: Vec::new(),
             selected_display: 0,
+            peer_fingerprint: Some(peer_fingerprint),
         };
         client.drain_updates(false)?;
+
         client.query_displays()?;
         Ok(client)
+    }
+
+    /// SHA-256 fingerprint of the TLS peer certificate captured during the
+    /// handshake so callers can persist it (trust-on-first-use).
+    pub fn peer_fingerprint(&self) -> Option<&str> {
+        self.peer_fingerprint.as_deref()
     }
 
     pub fn query_displays(&mut self) -> Result<()> {
@@ -515,7 +530,8 @@ fn connect_session(
     clipboard: Arc<Mutex<RdpClipboardState>>,
     audio: Arc<Mutex<RdpAudioState>>,
     display_control: Arc<Mutex<RdpDisplayControlState>>,
-) -> anyhow::Result<(ConnectionResult, UpgradedFramed)> {
+    pinned_fingerprint: Option<&str>,
+) -> anyhow::Result<(ConnectionResult, UpgradedFramed, String)> {
     let server_addr = lookup_addr(&server_name, port)?;
     debug!(%server_addr, "RDP target resolved");
 
@@ -534,7 +550,8 @@ fn connect_session(
     let mut connector = connector;
     let should_upgrade = ironrdp_blocking::connect_begin(&mut framed, &mut connector)?;
     let initial_stream = framed.into_inner_no_leftover();
-    let (upgraded_stream, server_public_key) = tls::upgrade(initial_stream, server_name.clone())?;
+    let (upgraded_stream, server_public_key, peer_fingerprint) =
+        tls::upgrade_with_fingerprint(initial_stream, server_name.clone(), pinned_fingerprint)?;
     let upgraded = ironrdp_blocking::mark_as_upgraded(should_upgrade, &mut connector);
     let mut upgraded_framed = Framed::new(upgraded_stream);
     let mut network_client = ReqwestNetworkClient;
@@ -547,7 +564,7 @@ fn connect_session(
         server_public_key,
         None,
     )?;
-    Ok((connection_result, upgraded_framed))
+    Ok((connection_result, upgraded_framed, peer_fingerprint))
 }
 
 fn lookup_addr(hostname: &str, port: u16) -> anyhow::Result<std::net::SocketAddr> {

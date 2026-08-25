@@ -19,5 +19,9 @@ ktlint_standard_backing-property-naming = disabled
 ktlint_standard_function-naming = disabled
 ktlint_standard_no-wildcard-imports = disabled
 
+[shared/engine/**/decode/*.kt]
+# JNA native-binding method names must match the C symbols exactly.
+ktlint_standard_function-naming = disabled
+
 [**/build/generated/**.kt]
 ktlint_standard = disabled

@@ -5,6 +5,7 @@ import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.engine.rdp.RdpProtocolEngine
 import com.luminaflex.engine.vnc.VncProtocolEngine
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -18,7 +19,13 @@ class DefaultProtocolEngineFactory(private val rustBridge: com.luminaflex.engine
      * never-cancelled scope. One scope for the lifetime of this singleton factory avoids per-engine
      * scope leaks.
      */
-    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val engineScope =
+        CoroutineScope(
+            SupervisorJob() + Dispatchers.Default +
+                CoroutineExceptionHandler { _, throwable ->
+                    println("lumina-engine: uncaught engine failure: $throwable")
+                },
+        )
 
     override fun create(transport: TransportType, capabilities: Capability): ProtocolEngine =
         when (TransportRegistry.engineKind(transport)) {

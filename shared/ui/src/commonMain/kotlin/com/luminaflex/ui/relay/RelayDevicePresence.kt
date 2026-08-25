@@ -1,0 +1,218 @@
+package com.luminaflex.ui.relay
+
+import com.luminaflex.connectivity.relay.RelayDeviceRegistry
+import com.luminaflex.domain.model.LuminaConfig
+import com.luminaflex.domain.repository.ConfigRepository
+import com.luminaflex.engine.host.HostStatusChecker
+import com.luminaflex.ui.platform.interactionLogPlatformId
+import com.luminaflex.ui.platform.readHostCertBase64
+import com.luminaflex.ui.platform.supportsHostMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.koin.core.annotation.Named
+import org.koin.core.annotation.Singleton
+
+/**
+ * Process-wide owner of this device's relay presence: registration of the
+ * device identity, the 30s heartbeat that keeps it online, and the 15s poll
+ * backing [hostStatuses]. Lives in a singleton because every HomeViewModel is
+ * @Factory-scoped; keeping registration here guarantees one identity and one
+ * poll loop per process regardless of how many view models are alive.
+ */
+@Singleton
+class RelayDevicePresence(
+    private val relayDeviceRegistry: RelayDeviceRegistry,
+    private val configRepository: ConfigRepository,
+    private val relayHostSessionWatcher: RelayHostSessionWatcher,
+    @Named("main") parentScope: CoroutineScope,
+) {
+    private val scope = CoroutineScope(parentScope.coroutineContext + Job(parentScope.coroutineContext[Job]))
+    private val registrationMutex = Mutex()
+    private var heartbeatJob: Job? = null
+    private var statusJob: Job? = null
+    private var statusCreds: StatusCreds? = null
+
+    /** Host ids shown on the home screen, refreshed by [refreshStatusPollHostIds]. */
+    @Volatile
+    private var statusHostIds: List<String> = emptyList()
+
+    private val _hostStatuses = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+
+    /** Relay-derived online state keyed by host id (only relay device ids are polled). */
+    val hostStatuses: StateFlow<Map<String, Boolean>> = _hostStatuses.asStateFlow()
+
+    /**
+     * Ensures this device has a relay identity (registering on first use) and
+     * keeps it alive with heartbeats. The mutex is process-singleton scoped, so
+     * concurrent callers — e.g. two freshly composed HomeViewModel instances —
+     * can never both read an empty `relayDeviceId` and create duplicate
+     * identities on the relay.
+     */
+    suspend fun ensureRegistered(): Result<Unit> = registrationMutex.withLock {
+        // Always read inside the lock. A config observer and the setup flow can
+        // request registration together; using either caller's stale snapshot
+        // could create a second relay identity after the first request succeeds.
+        val config = configRepository.getConfig()
+        if (!supportsHostMode) {
+            stopHeartbeat()
+            return@withLock Result.success(Unit)
+        }
+
+        val relayUrl =
+            config.connectivity.relayUrl
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: run {
+                stopHeartbeat()
+                return@withLock Result.success(Unit)
+            }
+
+        val existingId = config.connectivity.relayDeviceId
+        val existingToken = config.connectivity.relayDeviceToken
+        val hostCertB64 = readHostCertBase64(config.viewer.hostCertPath)
+
+        if (!existingId.isNullOrBlank() && !existingToken.isNullOrBlank()) {
+            if (hostCertB64 != null) {
+                runCatching {
+                    relayDeviceRegistry.registerDevice(
+                        relayUrl = relayUrl,
+                        name = config.connectivity.relayDeviceName ?: "Lumina device",
+                        platform = interactionLogPlatformId,
+                        deviceId = existingId,
+                        hostCertB64 = hostCertB64,
+                    )
+                }
+            }
+            startHeartbeat(relayUrl, existingId, existingToken)
+            return@withLock Result.success(Unit)
+        }
+
+        try {
+            val registration =
+                relayDeviceRegistry.registerDevice(
+                    relayUrl = relayUrl,
+                    name = config.connectivity.relayDeviceName ?: "Lumina device",
+                    platform = interactionLogPlatformId,
+                    deviceId = existingId,
+                    hostCertB64 = hostCertB64,
+                )
+            configRepository.updateConfig { current ->
+                current.copy(
+                    connectivity =
+                    current.connectivity.copy(
+                        relayDeviceId = registration.deviceId,
+                        relayDevicePassword =
+                        registration.password.takeIf { it.isNotBlank() }
+                            ?: current.connectivity.relayDevicePassword,
+                        relayDeviceToken = registration.token,
+                        relayDeviceName = registration.name,
+                    ),
+                )
+            }
+            if (config.connectivity.pinMyComputerOnRelay) {
+                runCatching {
+                    relayDeviceRegistry.setDevicePinned(
+                        relayUrl,
+                        registration.deviceId,
+                        registration.token,
+                        pinned = true,
+                    )
+                }
+            }
+            startHeartbeat(relayUrl, registration.deviceId, registration.token)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Starts (or restarts) a background poll that refreshes [hostStatuses] from
+     * the relay every [HOST_STATUS_POLL_MS]. Independent of host mode — a viewer
+     * that is registered with the relay (own device id + token) can still check
+     * whether its saved hosts are online. When the relay is unconfigured the
+     * poll stops and the status map is cleared so stale dots don't linger.
+     */
+    fun startHostStatusPolling(config: LuminaConfig) {
+        val relayUrl =
+            config.connectivity.relayUrl
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        val deviceId =
+            config.connectivity.relayDeviceId
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        val token =
+            config.connectivity.relayDeviceToken
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        if (relayUrl == null || deviceId == null || token == null) {
+            statusJob?.cancel()
+            statusJob = null
+            statusCreds = null
+            if (_hostStatuses.value.isNotEmpty()) _hostStatuses.value = emptyMap()
+            return
+        }
+        val creds = StatusCreds(relayUrl, deviceId, token)
+        if (creds == statusCreds) return // already polling with these credentials
+        statusCreds = creds
+        statusJob?.cancel()
+        val checker = HostStatusChecker(relayUrl, deviceId, token)
+        statusJob =
+            scope.launch {
+                while (isActive) {
+                    if (statusHostIds.isNotEmpty()) {
+                        runCatching { checker.checkAll(statusHostIds) }
+                            .onSuccess { result ->
+                                _hostStatuses.value = result.mapValues { it.value.online }
+                            }
+                    }
+                    delay(HOST_STATUS_POLL_MS)
+                }
+            }
+    }
+
+    /** Supplies the current home-screen host ids to the status poll. */
+    fun refreshStatusPollHostIds(hostIds: List<String>) {
+        statusHostIds = hostIds
+    }
+
+    /** Stops heartbeat + watcher when the relay is cleared or host mode is off. */
+    fun clearPresence() {
+        stopHeartbeat()
+    }
+
+    private fun stopHeartbeat() {
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+        relayHostSessionWatcher.stop()
+    }
+
+    private fun startHeartbeat(relayUrl: String, deviceId: String, token: String) {
+        if (token.isBlank()) return
+        heartbeatJob?.cancel()
+        relayHostSessionWatcher.start(scope)
+        heartbeatJob =
+            scope.launch {
+                while (isActive) {
+                    runCatching {
+                        relayDeviceRegistry.heartbeat(relayUrl, deviceId, token)
+                    }
+                    delay(30_000)
+                }
+            }
+    }
+}
+
+/** Credentials used to authenticate the relay status poll; a change restarts the poll. */
+private data class StatusCreds(val relayUrl: String, val deviceId: String, val token: String)
+
+/** How often [RelayDevicePresence.hostStatuses] is refreshed from the relay. */
+private const val HOST_STATUS_POLL_MS: Long = 15_000L

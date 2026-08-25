@@ -9,6 +9,17 @@
 #import <stdlib.h>
 #import <string.h>
 
+struct VtDecodeSession;
+
+/// Per-submission context handed to VT as `sourceFrameRefCon` so the output
+/// callback can tell which decode call it belongs to. Freed by the callback
+/// that consumes it; an orphaned context (callback never fired) is freed by
+/// the next submission or by destroy.
+struct VtDecodeFrameContext {
+    struct VtDecodeSession *dec;
+    uint32_t epoch;
+};
+
 struct VtDecodeSession {
     VTDecompressionSessionRef session;
     CMVideoCodecType codec_type;
@@ -21,6 +32,18 @@ struct VtDecodeSession {
     int32_t out_height;
     int64_t out_pts_us;
     int has_frame;
+    /// Incremented whenever the VT session is recreated (resize/init). A decode
+    /// call captures the current epoch before submitting; a callback belonging
+    /// to an older submission (e.g. still in flight across recreate_session)
+    /// must not publish output for the new one.
+    uint32_t epoch;
+    /// Set by vt_decode_frame* before submitting and cleared by the owning
+    /// callback: guards shared out-state so only the callback for THIS
+    /// submission writes it.
+    int submit_live;
+    /// Context of the currently outstanding submission (at most one), so
+    /// destroy can free it when its callback never fires.
+    struct VtDecodeFrameContext *pending_ctx;
     /// Retained decoded `CVImageBufferRef` for the zero-copy (Metal) path; released on the
     /// next frame, transferred to the caller by `vt_decode_frame_zero_copy`, or freed in destroy.
     CVImageBufferRef retained_pixel_buffer;
@@ -72,12 +95,26 @@ static void vt_decode_output_callback(
     CVImageBufferRef image_buffer,
     CMTime presentation_time_stamp,
     CMTime presentation_duration) {
-    (void)source_frame_ref_con;
+    (void)decompression_output_ref_con;
     (void)info_flags;
     (void)presentation_duration;
 
-    struct VtDecodeSession *dec = (struct VtDecodeSession *)decompression_output_ref_con;
-    if (dec == NULL) {
+    struct VtDecodeFrameContext *ctx = (struct VtDecodeFrameContext *)source_frame_ref_con;
+    if (ctx == NULL || ctx->dec == NULL) {
+        return;
+    }
+    struct VtDecodeSession *dec = ctx->dec;
+
+    // The context is always freed here — the callback owns it once DecodeFrame
+    // has been given it. A callback for a submission that is no longer current
+    // (timed-out caller, session recreated/destroyed since) must not touch
+    // shared out-state; it only signals so a future wait can drain it.
+    int is_current = ctx->epoch == dec->epoch && dec->submit_live;
+    dec->submit_live = 0;
+    dec->pending_ctx = NULL;
+    free(ctx);
+    if (!is_current) {
+        dispatch_semaphore_signal(dec->decode_sem);
         return;
     }
 
@@ -144,12 +181,35 @@ static void vt_decode_output_callback(
     dispatch_semaphore_signal(dec->decode_sem);
 }
 
-static int recreate_session(struct VtDecodeSession *dec, int32_t width, int32_t height) {
+/// Drains stale semaphore counts left by callbacks whose caller already timed
+/// out, so a late frame cannot satisfy the NEXT decode's wait.
+static void drain_stale_signals(dispatch_semaphore_t sem) {
+    while (dispatch_semaphore_wait(sem, DISPATCH_TIME_NOW) == 0) {
+    }
+}
+
+/// Blocks until every callback already submitted to the session has fired
+/// (VT guarantees each accepted frame eventually invokes the output callback),
+/// then bumps the epoch so any straggler is treated as stale.
+static void retire_session(struct VtDecodeSession *dec) {
     if (dec->session != NULL) {
+        VTDecompressionSessionWaitForAsynchronousFrames(dec->session);
         VTDecompressionSessionInvalidate(dec->session);
         CFRelease(dec->session);
         dec->session = NULL;
     }
+
+    // Callbacks that already ran consumed their contexts; one whose caller
+    // timed out earlier may still be parked here unfreed only if VT never
+    // invoked it — WaitForAsynchronousFrames rules that out, so nothing is
+    // leaked. The new epoch keeps a late straggler from publishing output.
+    dec->epoch += 1;
+    dec->submit_live = 0;
+    dec->pending_ctx = NULL;
+}
+
+static int recreate_session(struct VtDecodeSession *dec, int32_t width, int32_t height) {
+    retire_session(dec);
 
     int32_t w = even_dim(width);
     int32_t h = even_dim(height);
@@ -277,10 +337,9 @@ void vt_decode_destroy(VtDecodeSession *session) {
     if (session == NULL) {
         return;
     }
-    if (session->session != NULL) {
-        VTDecompressionSessionInvalidate(session->session);
-        CFRelease(session->session);
-    }
+    // Wait for any in-flight callback, then tear the session down; after this
+    // no callback can touch shared out-state, so it is safe to free.
+    retire_session(session);
     free(session->rgba_buffer);
     if (session->retained_pixel_buffer != NULL) {
         CVBufferRelease(session->retained_pixel_buffer);
@@ -381,23 +440,32 @@ int vt_decode_frame(
         return 0;
     }
 
+    // Drain signals from callbacks whose caller already timed out so a late
+    // frame cannot satisfy THIS call's wait.
+    drain_stale_signals(session->decode_sem);
+
+    struct VtDecodeFrameContext ctx = {.dec = session, .epoch = session->epoch};
+
     VTDecodeFrameFlags flags = keyframe ? 0 : kVTDecodeFrame_EnableAsynchronousDecompression;
     OSStatus decode_status = VTDecompressionSessionDecodeFrame(
         session->session,
         sample,
         flags,
-        NULL,
+        &ctx,
         NULL);
     CFRelease(sample);
 
     if (decode_status != noErr) {
-        return 0;
+        return -1;
     }
 
     dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC);
-    dispatch_semaphore_wait(session->decode_sem, timeout);
+    int signaled = dispatch_semaphore_wait(session->decode_sem, timeout) == 0;
 
-    if (!session->has_frame || session->rgba_buffer == NULL || session->rgba_len == 0) {
+    // Only this frame's callback publishes out-state (submit_live/epoch guard),
+    // so a timed-out caller sees no state change instead of racing one.
+    if (!signaled || !session->has_frame || session->rgba_buffer == NULL ||
+        session->rgba_len == 0) {
         return 0;
     }
 
@@ -447,23 +515,31 @@ int vt_decode_frame_zero_copy(
         return 0;
     }
 
+    // Drain signals from callbacks whose caller already timed out so a late
+    // frame cannot satisfy THIS call's wait.
+    drain_stale_signals(session->decode_sem);
+
+    struct VtDecodeFrameContext ctx = {.dec = session, .epoch = session->epoch};
+
     VTDecodeFrameFlags flags = keyframe ? 0 : kVTDecodeFrame_EnableAsynchronousDecompression;
     OSStatus decode_status = VTDecompressionSessionDecodeFrame(
         session->session,
         sample,
         flags,
-        NULL,
+        &ctx,
         NULL);
     CFRelease(sample);
 
     if (decode_status != noErr) {
-        return 0;
+        return -1;
     }
 
     dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC);
-    dispatch_semaphore_wait(session->decode_sem, timeout);
+    int signaled = dispatch_semaphore_wait(session->decode_sem, timeout) == 0;
 
-    if (!session->has_frame || session->retained_pixel_buffer == NULL) {
+    // Only this frame's callback publishes out-state (submit_live/epoch guard),
+    // so a timed-out caller sees no state change instead of racing one.
+    if (!signaled || !session->has_frame || session->retained_pixel_buffer == NULL) {
         return 0;
     }
 

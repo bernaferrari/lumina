@@ -10,9 +10,7 @@ import androidx.compose.runtime.setValue
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.ui.viewmodel.HomeViewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 
 @Composable
@@ -36,9 +34,7 @@ fun DesktopHostSharingOverlay() {
         onStartSharing = {
             runCatching {
                 homeViewModel.ensureHostReady().getOrThrow()
-                withContext(Dispatchers.IO) {
-                    DesktopHostLauncher.startFromSettings(appConfig.streaming)
-                }
+                DesktopHostLauncher.startFromSettings(appConfig.streaming)
             }
         },
         relayUrl = appConfig.connectivity.relayUrl,

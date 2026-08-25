@@ -1,4 +1,4 @@
-.PHONY: rust rust-release rust-prune rust-prune-light desktop android relay test demo-m2 demo-m3 demo-m4 init-repo ship demo-relay smoke latency-bakeoff reconnect-soak codec-readiness support-bundle quality-9 wan-soak package-desktop
+.PHONY: rust rust-release rust-prune rust-prune-light desktop android relay moq-relay moq-smoke test demo-m2 demo-m3 demo-m4 init-repo ship demo-relay smoke latency-bakeoff reconnect-soak codec-readiness support-bundle quality-9 wan-soak package-desktop
 
 rust:
 	./scripts/build-rust.sh
@@ -41,7 +41,8 @@ test:
 	cargo deny --manifest-path rust/Cargo.toml check
 	cargo test --workspace --manifest-path rust/Cargo.toml
 	./gradlew ktlintCheck --no-daemon
-	./gradlew :shared:domain:desktopTest \
+	./gradlew :host-agent:test \
+	  :shared:domain:desktopTest \
 	  :app:desktop:desktopTest \
 	  :shared:connectivity:desktopTest \
 	  :shared:engine:desktopTest \

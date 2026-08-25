@@ -31,8 +31,9 @@ import kotlinx.coroutines.flow.asStateFlow
  * Packet loss is treated as a fraction `[0.0, 1.0]` and latency in milliseconds,
  * matching [StreamMetrics].
  *
- * This controller is **not** thread-safe; callers must confine
- * [updateMetrics] / [setPreset] to a single thread (e.g. the metrics observer).
+ * All mutating entry points are internally synchronized: [updateMetrics] may be
+ * called from the metrics observer while [setPreset] runs inside an intent on
+ * another dispatcher without racing.
  */
 class AdaptiveQualityController(
     private val onConfigChange: (bitrateKbps: Int, maxFps: Int, maxWidth: Int, maxHeight: Int) -> Unit,
@@ -52,6 +53,7 @@ class AdaptiveQualityController(
     val level: StateFlow<AdaptiveQualityLevel> = _level.asStateFlow()
 
     /** The currently active user preset. */
+    @Synchronized
     fun currentPreset(): QualityPreset = preset
 
     /**
@@ -60,6 +62,7 @@ class AdaptiveQualityController(
      * [QualityPreset.AUTO] (re-)enables adaptation; any manual preset freezes
      * the stream at that preset's fixed level immediately.
      */
+    @Synchronized
     fun setPreset(preset: QualityPreset) {
         if (this.preset == preset) return
         this.preset = preset
@@ -80,6 +83,7 @@ class AdaptiveQualityController(
      * No-op beyond metrics bookkeeping while a manual (non-AUTO) preset is
      * active — the stream stays frozen at the preset's level.
      */
+    @Synchronized
     fun updateMetrics(metrics: StreamMetrics) {
         // Rolling window of the last WINDOW_SIZE samples.
         window.addLast(metrics)

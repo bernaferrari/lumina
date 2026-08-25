@@ -26,6 +26,9 @@ pub struct LuminaRdpConnectConfig {
     pub domain: Option<String>,
     pub width: u16,
     pub height: u16,
+    /// Trust-on-first-use SHA-256 fingerprint pinned for this server; a
+    /// mismatched certificate is refused during the TLS upgrade.
+    pub pinned_fingerprint: Option<String>,
 }
 
 #[uniffi::export]
@@ -38,6 +41,7 @@ pub fn rdp_connect_config(config: LuminaRdpConnectConfig) -> Result<(), LuminaFf
         domain: config.domain,
         width: config.width.max(800),
         height: config.height.max(600),
+        pinned_fingerprint: config.pinned_fingerprint.clone(),
     };
     let client = RdpClient::connect(&options).map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let state = RdpSessionState {
@@ -48,6 +52,11 @@ pub fn rdp_connect_config(config: LuminaRdpConnectConfig) -> Result<(), LuminaFf
     };
     *RDP.lock().map_err(|_| LuminaFfiError::Transport)? = Some(state);
     Ok(())
+}
+
+#[uniffi::export]
+pub fn rdp_peer_fingerprint() -> Result<Option<String>, LuminaFfiError> {
+    with_rdp(|state| Ok(state.client.peer_fingerprint().map(str::to_string)))
 }
 
 #[uniffi::export]

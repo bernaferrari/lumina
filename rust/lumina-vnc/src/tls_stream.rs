@@ -16,14 +16,6 @@ trait ReadWriteStream: Read + Write + Send {}
 impl<T: Read + Write + Send> ReadWriteStream for T {}
 
 impl TlsVncStream {
-    /// Connect with trust-on-first-use (no pinned fingerprint enforced).
-    ///
-    /// Prefer [`TlsVncStream::connect_with_fingerprint`] when a previously
-    /// recorded fingerprint is available, so a man-in-the-middle is rejected.
-    pub fn connect<S: Read + Write + Send + 'static>(host: &str, stream: S) -> Result<Self> {
-        Self::connect_with_fingerprint(host, stream, None)
-    }
-
     /// Connect using trust-on-first-use certificate fingerprint pinning.
     ///
     /// See [`tofu_verify`] for the decision rules. TLS handshake signatures are
@@ -48,6 +40,13 @@ impl TlsVncStream {
         Ok(Self {
             inner: StreamOwned::new(connection, Box::new(stream)),
         })
+    }
+
+    /// SHA-256 fingerprint of the peer's end-entity certificate, available
+    /// once the handshake has completed. Returns `None` before that.
+    pub fn peer_fingerprint(&self) -> Option<String> {
+        let cert = self.inner.conn.peer_certificates()?.first()?;
+        Some(cert_fingerprint_hex(cert.as_ref()))
     }
 }
 

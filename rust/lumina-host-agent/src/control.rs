@@ -23,7 +23,7 @@ use lumina_core::control::{
 };
 use lumina_core::file_browser::{list_directory, resolve_upload_directory};
 use lumina_core::file_transfer::{
-    finish_transfer, register_incoming_transfer_to, write_incoming_chunk,
+    finish_transfer, register_incoming_transfer_to, transfer_written_bytes, write_incoming_chunk,
 };
 
 static VIEWER_AUDIO_TX: LazyLock<SyncSender<(u32, u8, Vec<u8>)>> =
@@ -281,24 +281,37 @@ async fn handle_control_message(
             }
             Err(error) => warn!("invalid list dir request: {error}"),
         },
-        MSG_FILE_DOWNLOAD_REQUEST if permissions.files => match message
-            .parse_file_download_request()
-        {
-            Ok(request) => {
-                if let Err(error) =
-                    file_ops::send_file_to_viewer(stream, &request.path, &request.transfer_id).await
-                {
-                    warn!("failed to send file {} to viewer: {error}", request.path);
-                } else {
-                    let size = std::fs::metadata(&request.path)
-                        .map(|meta| meta.len())
-                        .unwrap_or(0);
-                    info!("sent remote file to viewer: {}", request.path);
-                    audit::record_file_transfer(session_id, "download", &request.path, size);
+        MSG_FILE_DOWNLOAD_REQUEST if permissions.files => {
+            match message.parse_file_download_request() {
+                Ok(request) => {
+                    // Downloads stream for potentially a long time; run them in
+                    // their own task owning a split send half so input,
+                    // clipboard and dir-listing responses keep flowing while the
+                    // transfer is in progress. The loop's recv half stays here;
+                    // this task owns only outbound writes for the transfer.
+                    let session_id = session_id.to_string();
+                    let mut download_stream = stream.split_sender();
+                    tokio::spawn(async move {
+                        if let Err(error) = file_ops::send_file_to_viewer(
+                            &mut download_stream,
+                            &request.path,
+                            &request.transfer_id,
+                        )
+                        .await
+                        {
+                            warn!("failed to send file {} to viewer: {error}", request.path);
+                            return;
+                        }
+                        let size = std::fs::metadata(&request.path)
+                            .map(|meta| meta.len())
+                            .unwrap_or(0);
+                        info!("sent remote file to viewer: {}", request.path);
+                        audit::record_file_transfer(&session_id, "download", &request.path, size);
+                    });
                 }
+                Err(error) => warn!("invalid file download request: {error}"),
             }
-            Err(error) => warn!("invalid file download request: {error}"),
-        },
+        }
         MSG_FILE_START if permissions.files => match message.parse_file_start() {
             Ok(start) => {
                 let destination = start
@@ -323,19 +336,28 @@ async fn handle_control_message(
         },
         MSG_FILE_CHUNK if permissions.files => match message.parse_file_chunk() {
             Ok((transfer_id, offset, eof, data)) => {
+                // ACK the durable offset only. On write failure we do NOT
+                // fabricate progress — the sender keeps its real offset and
+                // EOF completeness is enforced by finish_transfer.
                 let bytes_received = match write_incoming_chunk(&transfer_id, offset, &data) {
                     Ok(received) => received,
                     Err(error) => {
                         warn!("failed to write file chunk: {error}");
-                        offset.saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX))
+                        transfer_written_bytes(&transfer_id).unwrap_or(0)
                     }
                 };
                 stream
                     .send_message(&ControlMessage::file_ack(&transfer_id, bytes_received))
                     .await?;
                 if eof {
-                    if let Some(path) = finish_transfer(&transfer_id) {
-                        info!("file transfer {transfer_id} complete -> {}", path.display());
+                    // finish_transfer refuses (returns None) unless every
+                    // byte was durably written, so a truncated transfer is
+                    // never reported as complete.
+                    match finish_transfer(&transfer_id) {
+                        Some(path) => {
+                            info!("file transfer {transfer_id} complete -> {}", path.display())
+                        }
+                        None => warn!("file transfer {transfer_id} incomplete at eof"),
                     }
                 }
             }

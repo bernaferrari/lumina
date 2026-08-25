@@ -132,9 +132,12 @@ flowchart LR
     Native <--> Relay["Self-hosted relay"]
 ```
 
-- [`app/`](app) contains the desktop, Android, iOS, and web entry points.
-- [`shared/`](shared) contains the KMP domain, engine, connectivity, plugins,
-  and Compose UI.
+- [`app/`](app) contains the desktop, Android, iOS, and web entry points, plus
+  `app/eventlog` (shared session-event logging, wired as the Gradle module
+  `:shared:eventlog`).
+- [`host-agent/`](host-agent) — Kotlin launcher for the headless Rust host agent.
+- [`shared/`](shared) contains the KMP domain, engine, connectivity, eventlog,
+  plugins, and Compose UI modules.
 - [`rust/`](rust) contains native capture, codecs, crypto, transports, relay,
   and FFI crates.
 

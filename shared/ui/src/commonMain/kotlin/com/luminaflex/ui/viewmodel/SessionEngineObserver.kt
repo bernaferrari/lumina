@@ -126,6 +126,9 @@ internal class SessionEngineObserver(
         suppressLocalClipboardSyncUntil = kotlin.time.Instant.DISTANT_PAST
     }
 
+    /** True when no engine observation is currently attached. Test-visible on purpose. */
+    fun hasNoActiveObservation(): Boolean = observationJob == null
+
     private fun startLocalClipboardSync(protocolEngine: ProtocolEngine, observationScope: CoroutineScope) {
         clipboardSyncJob?.cancel()
         clipboardSyncJob =

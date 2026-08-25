@@ -15,6 +15,10 @@ struct ActiveTransfer {
     total_bytes: u64,
     path: PathBuf,
     file: File,
+    /// Bytes actually written to disk (write_all + flush succeeded). Unlike
+    /// the file length this never counts holes in a sparse file, so a dropped
+    /// middle chunk cannot masquerade as a complete transfer.
+    written_bytes: u64,
 }
 
 static INCOMING_DIR: LazyLock<Mutex<PathBuf>> =
@@ -103,6 +107,7 @@ pub fn register_incoming_transfer_to(
             total_bytes: start.total_bytes,
             path: path.clone(),
             file,
+            written_bytes: 0,
         },
     );
     Ok(path)
@@ -132,10 +137,25 @@ pub fn write_incoming_chunk(transfer_id: &str, offset: u64, data: &[u8]) -> Resu
         .file
         .seek(SeekFrom::Start(offset))
         .map_err(LuminaError::Io)?;
-    transfer.file.write_all(data).map_err(LuminaError::Io)?;
-    transfer.file.flush().map_err(LuminaError::Io)?;
+    let write_result = transfer
+        .file
+        .write_all(data)
+        .and_then(|()| transfer.file.flush());
+    if let Err(error) = write_result {
+        return Err(LuminaError::Io(error));
+    }
 
+    // Only a successful write_all+flush counts toward the durable total.
+    transfer.written_bytes = transfer.written_bytes.saturating_add(chunk_len);
     Ok(end)
+}
+
+/// Durable (successfully written) byte count for an active transfer.
+pub fn transfer_written_bytes(transfer_id: &str) -> Option<u64> {
+    ACTIVE_TRANSFERS
+        .lock()
+        .get(transfer_id)
+        .map(|transfer| transfer.written_bytes)
 }
 
 pub fn transfer_total_bytes(transfer_id: &str) -> Option<u64> {
@@ -153,10 +173,22 @@ pub fn transfer_file_name(transfer_id: &str) -> Option<String> {
 }
 
 pub fn finish_transfer(transfer_id: &str) -> Option<PathBuf> {
-    ACTIVE_TRANSFERS
-        .lock()
-        .remove(transfer_id)
-        .map(|transfer| transfer.path)
+    let mut transfers = ACTIVE_TRANSFERS.lock();
+    let transfer = transfers.remove(transfer_id)?;
+    if transfer.written_bytes != transfer.total_bytes {
+        // Truncated/incomplete transfer: do not report success. Remove the
+        // partial file so callers cannot mistake a hole-riddled download for
+        // a completed one.
+        tracing::warn!(
+            "transfer {transfer_id} incomplete: {} of {} bytes written; removing partial file {}",
+            transfer.written_bytes,
+            transfer.total_bytes,
+            transfer.path.display()
+        );
+        let _ = fs::remove_file(&transfer.path);
+        return None;
+    }
+    Some(transfer.path)
 }
 
 fn sanitize_file_name(name: &str) -> String {
