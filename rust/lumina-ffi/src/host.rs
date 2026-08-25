@@ -12,7 +12,7 @@ use lumina_core::control::{
     MSG_STREAM_CONFIG, MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
 };
 use lumina_core::file_transfer::{
-    finish_transfer, register_incoming_transfer, write_incoming_chunk,
+    finish_transfer, register_incoming_transfer, transfer_written_bytes, write_incoming_chunk,
 };
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::{encrypt_video_payload, Encryptor, LABEL_VIDEO_S2C};
@@ -318,11 +318,14 @@ async fn run_host_control_loop_inner(
             },
             MSG_FILE_CHUNK => match message.parse_file_chunk() {
                 Ok((transfer_id, offset, eof, data)) => {
+                    // ACK the durable offset only. On write failure we do
+                    // NOT fabricate progress — the sender keeps its real
+                    // offset and EOF completeness is enforced by finish_transfer.
                     let bytes_received = match write_incoming_chunk(&transfer_id, offset, &data) {
                         Ok(received) => received,
                         Err(error) => {
                             tracing::warn!("mobile host file chunk failed: {error}");
-                            offset.saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX))
+                            transfer_written_bytes(&transfer_id).unwrap_or(0)
                         }
                     };
                     stream

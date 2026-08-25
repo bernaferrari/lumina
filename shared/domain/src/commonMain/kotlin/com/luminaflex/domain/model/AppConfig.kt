@@ -19,7 +19,6 @@ data class AppSettings(
     val theme: String = "system",
     /** Material color source: dynamic follows Android wallpaper; named values use a Lumina palette. */
     val accent: String = "dynamic",
-    val language: String = "en",
     val toolbarLayout: String = "default",
     val savedLayouts: Map<String, String> = emptyMap(),
     /** Android: promoted ongoing / live-update style host notification. */

@@ -72,7 +72,10 @@ pub async fn send_file_over_webrtc(
 
     let mut file = File::open(&path).map_err(lumina_core::error::LuminaError::Io)?;
     let mut offset = 0u64;
-    let mut buffer = vec![0u8; FILE_CHUNK_SIZE];
+    // Encoded FILE_CHUNK messages ride the WebRTC data channel, whose SCTP
+    // max message size (64 KiB in webrtc-rs) is below the QUIC-path constant
+    // once the 9-byte frame + id/offset/eof overhead is added.
+    let mut buffer = vec![0u8; 63 * 1024];
     loop {
         let read_len = file
             .read(&mut buffer)

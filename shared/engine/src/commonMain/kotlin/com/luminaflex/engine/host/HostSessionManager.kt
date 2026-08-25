@@ -14,7 +14,19 @@ class HostSessionManager(private val bridge: RustEngineBridge) {
     private val _state = MutableStateFlow(HostSessionState())
     val state: StateFlow<HostSessionState> = _state.asStateFlow()
 
-    fun start(bindAddr: String, certPath: String, fps: Int = 30, advertise: HostAdvertiseInfo? = null) {
+    fun start(
+        bindAddr: String,
+        certPath: String,
+        fps: Int = 30,
+        advertise: HostAdvertiseInfo? = null,
+        /** Expected E2EE credential (relay device password / access code); null => ECDHE-only.
+         * Direct/LAN sessions may omit it (documented fallback), but when set the
+         * handshake enforces it. Must be called before [bridge.startHost] binds. */
+        e2eeCredential: String? = null,
+    ) {
+        // The credential is read at handshake time from Rust-side state, so it
+        // must be installed BEFORE the bind below accepts any viewer.
+        bridge.setHostCredential(e2eeCredential)
         bridge.configureFileTransfer()
         bridge.startHost(bindAddr, certPath, fps)
         advertise?.let { info ->

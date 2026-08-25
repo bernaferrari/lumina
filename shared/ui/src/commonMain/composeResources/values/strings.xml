@@ -108,7 +108,6 @@
     <string name="settings_quick_corners_desc">During a session, tap a corner for menu, privacy mode, watch-only, or disconnect.</string>
     <string name="settings_background">Background</string>
     <string name="settings_advanced">Advanced</string>
-    <string name="settings_advanced_desc">Power-user controls and diagnostics.</string>
     <string name="settings_dev_mode">Developer mode</string>
     <string name="settings_dev_mode_desc">Interaction logs, verbose host output, and other debug tools.</string>
     <string name="settings_save_history">Save interaction history</string>
@@ -126,8 +125,6 @@
     <string name="settings_printing">RDP printing negotiation</string>
     <string name="settings_printing_desc">Advertise printing on compatible Windows RDP hosts.</string>
     <string name="settings_trust_last">Trust last connected device</string>
-    <string name="settings_codec_caps">Codec &amp; limits</string>
-    <string name="settings_codec_caps_desc">Applied when you start your next session.</string>
     <string name="settings_codec">Codec</string>
     <string name="settings_resolution_cap">Resolution cap</string>
     <string name="settings_frame_rate_cap">Frame rate cap</string>

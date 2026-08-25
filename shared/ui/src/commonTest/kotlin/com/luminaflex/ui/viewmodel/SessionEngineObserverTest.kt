@@ -6,6 +6,7 @@ import com.luminaflex.domain.model.TransportType
 import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.engine.protocol.AudioFrame
 import com.luminaflex.engine.protocol.ClipboardPayload
+import com.luminaflex.engine.protocol.ConnectionEvent
 import com.luminaflex.engine.protocol.FileTransferHandle
 import com.luminaflex.engine.protocol.FileTransferRequest
 import com.luminaflex.engine.protocol.InputEvent
@@ -18,6 +19,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
@@ -44,6 +46,7 @@ class SessionEngineObserverTest {
                 onClipboardSyncActive = {},
                 onRemoteAudio = {},
                 onChat = {},
+                onConnectionEvent = {},
             )
 
         try {
@@ -65,13 +68,56 @@ class SessionEngineObserverTest {
         }
     }
 
+    @Test
+    fun observeCollectsConnectionEvents() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob())
+        val engine = FakeProtocolEngine(initialFps = 1.0)
+        val received = Channel<ConnectionEvent>(Channel.UNLIMITED)
+        val observer =
+            SessionEngineObserver(
+                scope = scope,
+                onFrameCaptured = { _, _ -> },
+                onMetrics = {},
+                onFrame = { _, _, _ -> },
+                onDisplays = {},
+                onClipboardPreview = { _, _ -> },
+                onFileTransfer = { _, _ -> },
+                onCollabCursor = {},
+                onClipboardSyncActive = {},
+                onRemoteAudio = {},
+                onChat = {},
+                onConnectionEvent = { received.send(it) },
+            )
+
+        try {
+            observer.observe(engine) { ViewportPreset.Full }
+            // SharedFlow has no replay: wait until the observer's collector is
+            // actually subscribed before emitting, or the event is dropped.
+            engine.connectionEvents.subscriptionCount.first { it > 0 }
+            engine.connectionEvents.tryEmit(ConnectionEvent.Reconnecting(attempt = 2))
+            assertEquals(ConnectionEvent.Reconnecting(attempt = 2), withTimeout(5_000) { received.receive() })
+            val cause = RuntimeException("budget exhausted")
+            engine.connectionEvents.tryEmit(ConnectionEvent.UnrecoverableError(cause))
+            assertEquals(
+                ConnectionEvent.UnrecoverableError(cause),
+                withTimeout(5_000) { received.receive() },
+            )
+        } finally {
+            observer.stopObserving()
+            scope.cancel()
+        }
+    }
+
     private suspend fun awaitMetric(received: Channel<Double>): Double = withTimeout(5_000) { received.receive() }
 
     private class FakeProtocolEngine(initialFps: Double) : ProtocolEngine {
         override val transport: TransportType = TransportType.QUIC
         override val isConnected: Boolean = true
         val metrics = MutableStateFlow(StreamMetrics(fps = initialFps))
+        val connectionEvents = MutableSharedFlow<ConnectionEvent>(extraBufferCapacity = 4)
         private val frames = MutableSharedFlow<VideoFrame>()
+
+        override fun observeConnectionEvents(): Flow<ConnectionEvent> = connectionEvents
 
         override suspend fun connect(session: NegotiatedSession): Result<Unit> = Result.success(Unit)
 

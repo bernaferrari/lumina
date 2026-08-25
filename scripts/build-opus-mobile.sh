@@ -98,6 +98,12 @@ build_for_ios() {
 
 build_for_android_abi arm64-v8a
 build_for_android_abi x86_64
-build_for_ios aarch64-apple-ios
-build_for_ios aarch64-apple-ios-sim
+# iOS targets need Apple's SDK tooling; skip them when xcrun is absent
+# (e.g. the Linux CI Android job) instead of failing under set -e.
+if command -v xcrun >/dev/null 2>&1; then
+  build_for_ios aarch64-apple-ios
+  build_for_ios aarch64-apple-ios-sim
+else
+  echo "==> xcrun not found; skipping iOS opus targets"
+fi
 echo "==> opus mobile artifacts ready under $INSTALL_ROOT"

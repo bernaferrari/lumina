@@ -100,7 +100,7 @@ pub fn send_clipboard_payload(
     dispatch_control_message(ControlMessage::clipboard_payload(&payload))
 }
 
-fn build_clipboard_payload(
+pub(crate) fn build_clipboard_payload(
     text: Option<String>,
     mime_type: Option<String>,
     image_data: Option<Vec<u8>>,
@@ -364,5 +364,32 @@ mod tests {
         let out = encode_screenshot_png(frame.clone());
         assert_eq!(out.stride, 12);
         assert_eq!(out.data, frame.data);
+    }
+
+    #[test]
+    fn clipboard_payload_text_is_trimmed() {
+        let payload =
+            build_clipboard_payload(Some("  hello ".into()), None, None).expect("payload");
+        assert_eq!(payload.text, "hello");
+        assert_eq!(payload.mime_type, None);
+        assert_eq!(payload.image_base64, None);
+    }
+
+    #[test]
+    fn clipboard_payload_rejects_empty_and_oversized_image() {
+        assert!(build_clipboard_payload(None, None, None).is_err());
+        assert!(build_clipboard_payload(Some("   ".into()), None, None).is_err());
+        let oversized = vec![0u8; lumina_core::control::ClipboardPayload::MAX_IMAGE_BYTES + 1];
+        assert!(build_clipboard_payload(None, Some("image/png".into()), Some(oversized)).is_err());
+    }
+
+    #[test]
+    fn clipboard_payload_image_keeps_text_caption() {
+        let png = vec![0x89u8, b'P', b'N', b'G'];
+        let payload = build_clipboard_payload(Some("caption".into()), None, Some(png.clone()))
+            .expect("payload");
+        assert_eq!(payload.text, "caption");
+        assert_eq!(payload.mime_type.as_deref(), Some("image/png"));
+        assert_eq!(payload.image_bytes().as_deref(), Some(png.as_slice()));
     }
 }

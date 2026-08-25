@@ -31,8 +31,11 @@ brew install dav1d libvpx opus pkg-config
 
 - Visual Studio Build Tools with the **C++ workload** for the
   `x86_64-pc-windows-msvc` target (DXGI / Media Foundation headers).
-- CI's windows-rust job only runs `cargo check -p lumina-encode --features windows-mf`
-  because GitHub runners pre-install MSVC; a local full-workspace build may surface
+- CI's windows-rust job runs on `windows-latest` and checks: (1)
+  `cargo check -p lumina-encode --no-default-features --features windows-mf`,
+  (2) a full-workspace `cargo check`, (3) `cargo check -p lumina-host-agent
+  --features windows-hw`, and (4) `cargo clippy --workspace -- -D warnings`.
+  GitHub runners pre-install MSVC, so a local full-workspace build may surface
   additional requirements (e.g. OpenSSL for `openssl-sys`) — follow the
   `cargo build` output if a crate complains about missing native deps.
 
@@ -144,7 +147,7 @@ make rust-prune-light # remove only incremental and dSYM caches
 
 1. Branch from `main`; keep PRs focused — one concern each.
 2. Imperative title; link the issue in the body.
-3. CI must pass: Rust build/clippy/test, Kotlin desktop tests + Android assemble, web tests, relay smoke, cargo-deny (advisories/bans/licenses). Transitive advisories that cannot be bumped are listed with reasons in `deny.toml`.
+3. CI must pass: Rust build/clippy/test, Kotlin desktop tests + Android assemble, web tests, relay smoke, cargo-deny (advisories/bans/licenses). Transitive advisories that cannot be bumped are listed with reasons in `deny.toml`. The Codecov upload step requires a repo **`CODECOV_TOKEN`** Actions secret (`fail_ci_if_error: true`) — without it the `rust` job fails at coverage upload. GitHub withholds secrets from fork-PR runs, so external contributors will see that step red; maintainers re-run coverage on the PR branch or merge and rely on CI on `main`.
 4. Local pre-flight: `./scripts/ship.sh` (web + clippy + tests). **Don't run `ship.sh --publish` in a PR** — CI is the gate.
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) for design context and [docs/SECURITY.md](docs/SECURITY.md) before touching crypto or relay code.

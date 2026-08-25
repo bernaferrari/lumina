@@ -16,6 +16,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.SystemClock
 import com.luminaflex.domain.model.VideoCodec
+import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.engine.encode.AndroidHardwareVideoEncoder
 import com.luminaflex.engine.platform.resolveHostCertPath
 import kotlinx.coroutines.CoroutineScope
@@ -26,8 +27,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
+import org.koin.java.KoinJavaComponent.getKoin
 
 class AndroidHostService :
     Service(),
@@ -101,6 +104,14 @@ class AndroidHostService :
                 .getStringExtra(EXTRA_ADVERTISE_HOST_ID)
                 .orEmpty()
                 .ifBlank { "lumina-android" }
+        // E2EE credential (relay device password / access code): explicit extra
+        // wins, otherwise fall back to the app config so sticky restarts after
+        // process death still present a credential to viewers.
+        val e2eeCredential =
+            intent
+                .getStringExtra(EXTRA_E2EE_CREDENTIAL)
+                ?.takeIf { it.isNotBlank() }
+                ?: hostCredentialFromConfig()
         val advertiseHostName =
             intent
                 .getStringExtra(EXTRA_ADVERTISE_HOST_NAME)
@@ -139,6 +150,7 @@ class AndroidHostService :
             mdnsAdvertise = mdnsAdvertise,
             advertiseHostId = advertiseHostId,
             advertiseHostName = advertiseHostName,
+            e2eeCredential = e2eeCredential,
         )
         return START_STICKY
     }
@@ -230,6 +242,7 @@ class AndroidHostService :
         mdnsAdvertise: Boolean,
         advertiseHostId: String,
         advertiseHostName: String,
+        e2eeCredential: String?,
     ) {
         val manager = getSystemService(MediaProjectionManager::class.java)
         projection = manager.getMediaProjection(resultCode, resultData)
@@ -250,7 +263,9 @@ class AndroidHostService :
             } else {
                 null
             }
-        hostManager.start(bindAddr, certPath, fps, advertise)
+        // Credential must be installed before startHost binds; the Rust-side
+        // handshake then enforces it for every viewer (ECDHE-only when null).
+        hostManager.start(bindAddr, certPath, fps, advertise, e2eeCredential)
 
         encoder =
             AndroidHardwareVideoEncoder
@@ -366,6 +381,18 @@ class AndroidHostService :
 
     private fun immutableFlag(): Int = PendingIntent.FLAG_IMMUTABLE
 
+    /**
+     * Host E2EE credential sourced from the app config: the relay device
+     * password this device registered with (what relay viewers prove) or the
+     * operator's shared connect password. Null => ECDHE-only sessions, which
+     * is acceptable for attended direct/LAN hosting.
+     */
+    private fun hostCredentialFromConfig(): String? = runCatching {
+        val config = runBlocking { getKoin().get<ConfigRepository>().getConfig() }
+        config.viewer.relayConnectPassword?.takeIf { it.isNotBlank() }
+            ?: config.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }
+    }.getOrNull()
+
     companion object {
         const val ACTION_STOP = "com.luminaflex.host.STOP"
         const val EXTRA_RESULT_CODE = "result_code"
@@ -379,6 +406,7 @@ class AndroidHostService :
         const val EXTRA_MDNS_ADVERTISE = "mdns_advertise"
         const val EXTRA_ADVERTISE_HOST_ID = "advertise_host_id"
         const val EXTRA_ADVERTISE_HOST_NAME = "advertise_host_name"
+        const val EXTRA_E2EE_CREDENTIAL = "e2ee_credential"
         private const val NOTIFICATION_ID = 42
 
         fun startIntent(
@@ -394,6 +422,7 @@ class AndroidHostService :
             mdnsAdvertise: Boolean = true,
             advertiseHostId: String = "lumina-android",
             advertiseHostName: String = "Android device",
+            e2eeCredential: String? = null,
         ): Intent = Intent(context, AndroidHostService::class.java).apply {
             putExtra(EXTRA_RESULT_CODE, resultCode)
             putExtra(EXTRA_RESULT_DATA, resultData)
@@ -406,6 +435,7 @@ class AndroidHostService :
             putExtra(EXTRA_MDNS_ADVERTISE, mdnsAdvertise)
             putExtra(EXTRA_ADVERTISE_HOST_ID, advertiseHostId)
             putExtra(EXTRA_ADVERTISE_HOST_NAME, advertiseHostName)
+            e2eeCredential?.takeIf { it.isNotBlank() }?.let { putExtra(EXTRA_E2EE_CREDENTIAL, it) }
         }
 
         fun stopIntent(context: Context): Intent = Intent(context, AndroidHostService::class.java).apply {

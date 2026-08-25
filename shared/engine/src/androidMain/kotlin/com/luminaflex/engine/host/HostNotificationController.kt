@@ -20,7 +20,7 @@ internal class HostNotificationController(private val context: Context) {
                 context.getString(R.string.host_notification_channel_live),
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "Live status while LuminaFlex is sharing your screen"
+                description = context.getString(R.string.host_notification_channel_live_desc)
                 setShowBadge(false)
             }
         val minimal =
@@ -29,7 +29,7 @@ internal class HostNotificationController(private val context: Context) {
                 context.getString(R.string.host_notification_channel_minimal),
                 NotificationManager.IMPORTANCE_MIN,
             ).apply {
-                description = "Required indicator while screen sharing is active"
+                description = context.getString(R.string.host_notification_channel_minimal_desc)
                 setShowBadge(false)
             }
         notificationManager.createNotificationChannel(live)

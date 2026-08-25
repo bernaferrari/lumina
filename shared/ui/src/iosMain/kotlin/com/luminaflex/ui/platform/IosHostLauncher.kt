@@ -32,11 +32,15 @@ object IosHostLauncher : KoinComponent {
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
-    fun startFromSettings(streaming: StreamingSettings) {
+    fun startFromSettings(streaming: StreamingSettings, e2eeCredential: String? = null) {
         val profile = StreamQualityProfiles.resolve(streaming)
         val certPath = resolveHostCertPath("host-cert.der")
         _lastError.value = null
         var failureMessage: String? = null
+        // Install the expected E2EE credential before the bind so viewers are
+        // authenticated from the first handshake (null => ECDHE-only, which is
+        // acceptable for attended direct/LAN hosting).
+        bridge.setHostCredential(e2eeCredential)
         val started = memScoped {
             val error = alloc<ObjCObjectVar<NSError?>>()
             error.value = null

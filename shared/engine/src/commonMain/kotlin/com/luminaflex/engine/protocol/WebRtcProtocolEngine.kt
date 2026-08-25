@@ -56,6 +56,10 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
             session.hostCertB64?.let(::stageRelayHostCert)?.let(::resolveHostCertPath)
                 ?: session.certPath?.let(::resolveHostCertPath)
                 ?: resolveHostCertPath("host-cert.der")
+        // Prove knowledge of the shared E2EE credential during the Rust-side
+        // handshake; null keeps the ECDHE-only fallback. Must be set before
+        // webrtcConnect runs the handshake.
+        bridge.setSessionCredential(session.e2eeCredential)
         bridge.webrtcConnect(
             signalingUrl = signalingUrl,
             sessionId = session.sessionId,

@@ -278,6 +278,11 @@ impl ControlStream {
     /// keeps receiving, and both the stream and the returned sender share one
     /// outbound half behind an async mutex.
     pub fn split_sender(&mut self) -> SharedControlSender {
+        if let Some(shared) = &self.shared_send {
+            // Already split: share the existing encrypted half instead of
+            // rebuilding one (a rebuild would panic on the taken owned sender).
+            return SharedControlSender(std::sync::Arc::clone(shared));
+        }
         let send_half = ControlSendHalf {
             send: self
                 .send

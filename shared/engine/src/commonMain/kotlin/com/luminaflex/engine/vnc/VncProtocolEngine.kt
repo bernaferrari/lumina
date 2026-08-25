@@ -14,6 +14,7 @@ import com.luminaflex.engine.platform.resolveIncomingDirectory
 import com.luminaflex.engine.platform.toRemoteDisplay
 import com.luminaflex.engine.protocol.AudioFrame
 import com.luminaflex.engine.protocol.ClipboardPayload
+import com.luminaflex.engine.protocol.ConnectionEvent
 import com.luminaflex.engine.protocol.FileTransferHandle
 import com.luminaflex.engine.protocol.FileTransferProgress
 import com.luminaflex.engine.protocol.FileTransferRequest
@@ -68,6 +69,11 @@ class VncProtocolEngine(
     private var useMacClipboardScripts = true
     private var reconnectAttempts = 0
     private var lastSession: NegotiatedSession? = null
+
+    // Mid-session transport failures retry openSession like the RDP engine;
+    // exhaustion is reported through connectionEvents instead of crashing into
+    // the scope's CoroutineExceptionHandler (a println) and freezing the UI.
+    private val _connectionEvents = MutableSharedFlow<ConnectionEvent>(extraBufferCapacity = 4)
     private var lastRemoteClipImageSize = 0
     private var clipImagePolls = 0
     private var curtainDisplaySleep = false
@@ -81,6 +87,9 @@ class VncProtocolEngine(
     override fun observeMetrics(): Flow<StreamMetrics> = _metrics.asStateFlow()
 
     override fun observeDisplays(): Flow<List<RemoteDisplay>> = _displays.asStateFlow()
+
+    /** Session lifecycle events (reconnect attempts, unrecoverable failures). */
+    override fun observeConnectionEvents(): Flow<ConnectionEvent> = _connectionEvents.asSharedFlow()
 
     override suspend fun connect(session: NegotiatedSession): Result<Unit> = runCatching {
         disconnect().getOrThrow()
@@ -499,16 +508,25 @@ class VncProtocolEngine(
         }
     }
 
+    /**
+     * Mirrors the RDP engine's recovery, but never rethrows: budget exhaustion,
+     * a missing session, or a failed retry is reported via
+     * [ConnectionEvent.UnrecoverableError] so the ViewModel can surface ERROR
+     * without an unhandled exception being swallowed by the scope handler.
+     */
     private suspend fun attemptReconnect(cause: Throwable) {
-        val session = lastSession ?: throw cause
-        if (reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
-            throw cause
+        val session = lastSession ?: run {
+            _connectionEvents.tryEmit(ConnectionEvent.UnrecoverableError(cause))
+            return
         }
-        reconnectAttempts++
-        val backoffMs = min(30_000L, 1_000L shl (reconnectAttempts - 1))
-        delay(backoffMs)
-        runCatching { openSession(session) }
-            .onFailure { throw cause }
+        while (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+            reconnectAttempts++
+            _connectionEvents.tryEmit(ConnectionEvent.Reconnecting(reconnectAttempts))
+            delay(min(30_000L, 1_000L shl (reconnectAttempts - 1)))
+            if (runCatching { openSession(session) }.isSuccess) return
+        }
+        reconnectAttempts = 0
+        _connectionEvents.tryEmit(ConnectionEvent.UnrecoverableError(cause))
     }
 
     companion object {

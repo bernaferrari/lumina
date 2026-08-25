@@ -41,6 +41,10 @@ expect class RustEngineBridge() {
 
     fun sendWhiteboard(pathsJson: String)
 
+    fun setHostCredential(credential: String?)
+
+    fun setSessionCredential(credential: String?)
+
     fun startHost(bindAddr: String, certPath: String, fps: Int)
 
     fun stopHost()

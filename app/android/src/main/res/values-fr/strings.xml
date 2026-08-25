@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lumina_remote_input_description">Permet aux visualiseurs LuminaFlex de contrôler cet appareil pendant que le partage d\'écran est actif.</string>
+</resources>
