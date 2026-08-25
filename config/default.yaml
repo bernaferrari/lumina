@@ -2,7 +2,6 @@ version: 1
 
 app:
   theme: system
-  language: en
   toolbarLayout: default
   hostLiveNotification: true
 

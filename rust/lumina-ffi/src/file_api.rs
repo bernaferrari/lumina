@@ -21,6 +21,16 @@ pub fn set_incoming_directory(path: String) {
 
 #[uniffi::export]
 pub fn fetch_remote_directory(path: String) -> Result<LuminaRemoteDirListing, LuminaFfiError> {
+    // WebRTC sessions keep their control channel in the separate WEBRTC
+    // static (ENGINE.control_stream is QUIC/MoQ only), so route through the
+    // webrtc-aware path first (mirrors dispatch_control_message).
+    #[cfg(feature = "webrtc")]
+    if crate::webrtc_transport::is_connected() {
+        let listing =
+            crate::webrtc_transport::fetch_remote_directory(path).map(to_remote_listing)?;
+        return Ok(listing);
+    }
+
     let (runtime, control, response) = {
         let mut state = ENGINE.lock();
         let runtime = state
@@ -51,6 +61,24 @@ pub fn fetch_remote_directory(path: String) -> Result<LuminaRemoteDirListing, Lu
 
 #[uniffi::export]
 pub fn request_remote_file_download(path: String) -> Result<String, LuminaFfiError> {
+    // WebRTC sessions keep their control channel in the separate WEBRTC
+    // static (ENGINE.control_stream is QUIC/MoQ only), so route through the
+    // webrtc-aware path first (mirrors dispatch_control_message).
+    #[cfg(feature = "webrtc")]
+    if crate::webrtc_transport::is_connected() {
+        let transfer_id = {
+            let mut state = ENGINE.lock();
+            let transfer_id = format!("xfer_{}", state.next_transfer_id);
+            state.next_transfer_id += 1;
+            transfer_id
+        };
+        crate::webrtc_transport::send_control(ControlMessage::file_download_request(
+            path,
+            transfer_id.clone(),
+        ))?;
+        return Ok(transfer_id);
+    }
+
     let (runtime, control, transfer_id) = {
         let mut state = ENGINE.lock();
         let runtime = state
@@ -89,16 +117,36 @@ pub fn start_file_transfer_to(
         return Err(LuminaFfiError::FileTransfer);
     }
 
+    // WebRTC sessions keep their control channel in the separate WEBRTC
+    // static (ENGINE.control_stream is QUIC/MoQ only), so detect the transport
+    // up front and route every send through the webrtc-aware path
+    // (mirrors dispatch_control_message).
+    #[cfg(feature = "webrtc")]
+    let over_webrtc = crate::webrtc_transport::is_connected();
+    #[cfg(not(feature = "webrtc"))]
+    let over_webrtc = false;
     let (runtime, control, transfer_id, file_name, total_bytes) = {
         let mut state = ENGINE.lock();
-        let runtime = state
-            .runtime
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let control = state
-            .control_stream
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
+        let runtime = if over_webrtc {
+            None
+        } else {
+            Some(
+                state
+                    .runtime
+                    .clone()
+                    .ok_or(LuminaFfiError::NotInitialized)?,
+            )
+        };
+        let control = if over_webrtc {
+            None
+        } else {
+            Some(
+                state
+                    .control_stream
+                    .clone()
+                    .ok_or(LuminaFfiError::NotInitialized)?,
+            )
+        };
         let transfer_id = format!("xfer_{}", state.next_transfer_id);
         state.next_transfer_id += 1;
         let file_name = Path::new(&path)
@@ -121,6 +169,21 @@ pub fn start_file_transfer_to(
         remote_path,
     };
 
+    // Transport-agnostic send: routes through the WebRTC control channel when
+    // connected, otherwise via the QUIC control stream.
+    let send_message = move |message: ControlMessage| -> Result<(), LuminaFfiError> {
+        #[cfg(feature = "webrtc")]
+        if over_webrtc {
+            return crate::webrtc_transport::send_control(message);
+        }
+        match (runtime.as_ref(), control.as_ref()) {
+            (Some(runtime), Some(control)) => {
+                crate::engine::send_control_message(runtime, control, message)
+            }
+            _ => Err(LuminaFfiError::NotInitialized),
+        }
+    };
+
     let upload_path = path;
     let chunk_transfer_id = transfer_id.clone();
     let file_callback = ENGINE.lock().file_callback.clone();
@@ -129,45 +192,35 @@ pub fn start_file_transfer_to(
         let result: Result<(), LuminaFfiError> = (|| {
             let mut file = File::open(&upload_path).map_err(|_| LuminaFfiError::FileTransfer)?;
             let mut buffer = vec![0u8; FILE_CHUNK_SIZE];
-            runtime.block_on(async {
-                control
-                    .lock()
-                    .send_message(&ControlMessage::file_start(&start))
-                    .await
+            send_message(ControlMessage::file_start(&start))?;
+
+            let mut offset = 0u64;
+            loop {
+                let read_len = file
+                    .read(&mut buffer)
                     .map_err(|_| LuminaFfiError::FileTransfer)?;
-
-                let mut offset = 0u64;
-                loop {
-                    let read_len = file
-                        .read(&mut buffer)
-                        .map_err(|_| LuminaFfiError::FileTransfer)?;
-                    if read_len == 0 {
-                        break;
-                    }
-                    let chunk = &buffer[..read_len];
-                    let chunk_len = u64::try_from(read_len).unwrap_or(u64::MAX);
-                    offset = offset.saturating_add(chunk_len);
-                    let eof = offset >= total_bytes;
-                    control
-                        .lock()
-                        .send_message(&ControlMessage::file_chunk(
-                            &chunk_transfer_id,
-                            offset.saturating_sub(chunk_len),
-                            chunk,
-                            eof,
-                        ))
-                        .await
-                        .map_err(|_| LuminaFfiError::FileTransfer)?;
-
-                    if let Some(callback) = file_callback.clone() {
-                        callback.on_progress(chunk_transfer_id.clone(), offset, total_bytes);
-                    }
-                    if eof {
-                        break;
-                    }
+                if read_len == 0 {
+                    break;
                 }
-                Ok(())
-            })
+                let chunk = &buffer[..read_len];
+                let chunk_len = u64::try_from(read_len).unwrap_or(u64::MAX);
+                offset = offset.saturating_add(chunk_len);
+                let eof = offset >= total_bytes;
+                send_message(ControlMessage::file_chunk(
+                    &chunk_transfer_id,
+                    offset.saturating_sub(chunk_len),
+                    chunk,
+                    eof,
+                ))?;
+
+                if let Some(callback) = file_callback.clone() {
+                    callback.on_progress(chunk_transfer_id.clone(), offset, total_bytes);
+                }
+                if eof {
+                    break;
+                }
+            }
+            Ok(())
         })();
         if let Err(error) = result {
             tracing::warn!("background file upload failed: {error}");

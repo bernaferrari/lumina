@@ -634,4 +634,44 @@ mod tests {
             assert!(decoder.uses_hardware_decode());
         }
     }
+
+    #[cfg(any(feature = "dav1d", feature = "vpx"))]
+    #[test]
+    fn stall_fallback_supported_for_software_codecs() {
+        for codec in [VideoCodec::Av1, VideoCodec::Vp9, VideoCodec::Vp8] {
+            let decoder = VideoDecoder::try_new(codec).expect("decoder");
+            assert!(
+                decoder.stall_fallback_supported(),
+                "{codec:?} has a software backend to fall back to"
+            );
+        }
+    }
+
+    #[test]
+    fn swap_to_software_after_stall_is_noop_without_hardware() {
+        // Construct a decoder whose active backend is already software (or the
+        // negotiation fallback): the stall swap must be a GPU-free no-op Ok.
+        #[cfg(any(feature = "dav1d", feature = "vpx"))]
+        {
+            let mut decoder = VideoDecoder::try_new(VideoCodec::Vp9).expect("decoder");
+            assert!(!decoder.uses_hardware_decode());
+            assert!(decoder.swap_to_software_after_stall().is_ok());
+            assert_eq!(decoder.codec(), VideoCodec::Vp9);
+        }
+        #[cfg(not(any(feature = "dav1d", feature = "vpx")))]
+        {
+            // Without any software backend compiled in, try_new itself fails
+            // for every codec; nothing GPU-free is assertable here.
+        }
+    }
+
+    #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
+    #[test]
+    fn stall_fallback_unsupported_for_hardware_only_codecs() {
+        // H.264 has no software backend in this crate: even with VideoToolbox
+        // available the stall fallback must report unsupported.
+        if let Ok(decoder) = VideoDecoder::try_new(VideoCodec::H264) {
+            assert!(!decoder.stall_fallback_supported());
+        }
+    }
 }

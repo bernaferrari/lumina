@@ -64,6 +64,10 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                 certPath = session.certPath?.let(::resolveHostCertPath),
             ),
         )
+        // Prove knowledge of the shared E2EE credential during the Rust-side
+        // handshake; null keeps the ECDHE-only fallback. Must be set before
+        // connect() runs the handshake.
+        bridge.setSessionCredential(session.e2eeCredential)
         bridge.connect()
         try {
             bridge.startControlPump(

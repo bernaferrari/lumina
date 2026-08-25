@@ -18,6 +18,9 @@ struct VtDecodeSession;
 struct VtDecodeFrameContext {
     struct VtDecodeSession *dec;
     uint32_t epoch;
+    /// Submission sequence captured at allocation time; compared against the
+    /// session's currently armed `submit_seq` in the output callback.
+    uint64_t submit_seq;
 };
 
 struct VtDecodeSession {
@@ -37,13 +40,21 @@ struct VtDecodeSession {
     /// to an older submission (e.g. still in flight across recreate_session)
     /// must not publish output for the new one.
     uint32_t epoch;
-    /// Set by vt_decode_frame* before submitting and cleared by the owning
-    /// callback: guards shared out-state so only the callback for THIS
-    /// submission writes it.
+    /// Set by vt_decode_frame* before submitting and cleared when the caller
+    /// times out or the owning callback consumes the submission. Kept for
+    /// retire_session bookkeeping; the authoritative publish guard is the
+    /// submit_seq match below.
     int submit_live;
     /// Context of the currently outstanding submission (at most one), so
     /// destroy can free it when its callback never fires.
     struct VtDecodeFrameContext *pending_ctx;
+    /// Monotonically increasing per-session submission counter. Every decode
+    /// submission takes the next value for its context.
+    uint64_t submit_next;
+    /// Sequence number of the currently armed submission (0 = none armed).
+    /// Set when a submission is armed; cleared when the caller times out or
+    /// the owning callback consumes the submission.
+    uint64_t submit_seq;
     /// Retained decoded `CVImageBufferRef` for the zero-copy (Metal) path; released on the
     /// next frame, transferred to the caller by `vt_decode_frame_zero_copy`, or freed in destroy.
     CVImageBufferRef retained_pixel_buffer;
@@ -104,20 +115,23 @@ static void vt_decode_output_callback(
         return;
     }
     struct VtDecodeSession *dec = ctx->dec;
-
     // The context is always freed here — the callback owns it once DecodeFrame
-    // has been given it. A callback for a submission that is no longer current
-    // (timed-out caller, session recreated/destroyed since) must not touch
-    // shared out-state; it only signals so a future wait can drain it.
-    int is_current = ctx->epoch == dec->epoch && dec->submit_live;
-    dec->submit_live = 0;
-    dec->pending_ctx = NULL;
+    // has been given it. A callback belongs to the current submission only if
+    // its sequence matches the armed one AND its epoch matches (session not
+    // recreated since). A stale callback (timed-out caller, session
+    // recreated/destroyed since) must not touch shared out-state; it only
+    // signals so a future wait can drain it.
+    int is_current = ctx->submit_seq == dec->submit_seq && ctx->epoch == dec->epoch;
+    if (dec->pending_ctx == ctx) {
+        dec->pending_ctx = NULL;
+    }
     free(ctx);
-    if (!is_current) {
+    if (is_current) {
+        dec->submit_live = 0;
+    } else {
         dispatch_semaphore_signal(dec->decode_sem);
         return;
     }
-
     if (status != noErr || image_buffer == NULL) {
         dispatch_semaphore_signal(dec->decode_sem);
         return;
@@ -201,11 +215,18 @@ static void retire_session(struct VtDecodeSession *dec) {
 
     // Callbacks that already ran consumed their contexts; one whose caller
     // timed out earlier may still be parked here unfreed only if VT never
-    // invoked it — WaitForAsynchronousFrames rules that out, so nothing is
-    // leaked. The new epoch keeps a late straggler from publishing output.
+    // invoked it — WaitForAsynchronousFrames normally rules that out, but
+    // free any straggler so that path cannot leak.
+    if (dec->pending_ctx != NULL) {
+        free(dec->pending_ctx);
+        dec->pending_ctx = NULL;
+    }
     dec->epoch += 1;
     dec->submit_live = 0;
-    dec->pending_ctx = NULL;
+    // Disarm any armed submission; a straggler callback's stale sequence can
+    // never match a future one because the counter only moves forward.
+    dec->submit_seq = 0;
+    dec->submit_next += 1;
 }
 
 static int recreate_session(struct VtDecodeSession *dec, int32_t width, int32_t height) {
@@ -444,28 +465,51 @@ int vt_decode_frame(
     // frame cannot satisfy THIS call's wait.
     drain_stale_signals(session->decode_sem);
 
-    struct VtDecodeFrameContext ctx = {.dec = session, .epoch = session->epoch};
+    struct VtDecodeFrameContext *ctx = (struct VtDecodeFrameContext *)malloc(sizeof *ctx);
+    if (ctx == NULL) {
+        CFRelease(sample);
+        return 0;
+    }
+    ctx->dec = session;
+    ctx->epoch = session->epoch;
+    ctx->submit_seq = ++session->submit_next;
+
+    // Arm the handoff only after draining stale signals, so a late callback
+    // from a prior timed-out submission cannot be confused with this one.
+    session->submit_live = 1;
+    session->submit_seq = ctx->submit_seq;
+    session->pending_ctx = ctx;
 
     VTDecodeFrameFlags flags = keyframe ? 0 : kVTDecodeFrame_EnableAsynchronousDecompression;
     OSStatus decode_status = VTDecompressionSessionDecodeFrame(
         session->session,
         sample,
         flags,
-        &ctx,
+        ctx,
         NULL);
     CFRelease(sample);
-
     if (decode_status != noErr) {
+        // Submission rejected: the callback will never fire, so disarm and
+        // free the context here.
+        session->submit_live = 0;
+        session->submit_seq = 0;
+        session->pending_ctx = NULL;
+        free(ctx);
         return -1;
     }
 
     dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC);
     int signaled = dispatch_semaphore_wait(session->decode_sem, timeout) == 0;
 
-    // Only this frame's callback publishes out-state (submit_live/epoch guard),
-    // so a timed-out caller sees no state change instead of racing one.
-    if (!signaled || !session->has_frame || session->rgba_buffer == NULL ||
-        session->rgba_len == 0) {
+    // Only this frame's callback publishes out-state (submit_seq/epoch guard).
+    // A caller that times out disarms the submission so a late old-frame
+    // callback can never publish into a newer submission's slot.
+    if (!signaled) {
+        session->submit_live = 0;
+        session->submit_seq = 0;
+        return 0;
+    }
+    if (!session->has_frame || session->rgba_buffer == NULL || session->rgba_len == 0) {
         return 0;
     }
 
@@ -519,30 +563,54 @@ int vt_decode_frame_zero_copy(
     // frame cannot satisfy THIS call's wait.
     drain_stale_signals(session->decode_sem);
 
-    struct VtDecodeFrameContext ctx = {.dec = session, .epoch = session->epoch};
+    struct VtDecodeFrameContext *ctx = (struct VtDecodeFrameContext *)malloc(sizeof *ctx);
+    if (ctx == NULL) {
+        CFRelease(sample);
+        return 0;
+    }
+    ctx->dec = session;
+    ctx->epoch = session->epoch;
+    ctx->submit_seq = ++session->submit_next;
+
+    // Arm the handoff only after draining stale signals, so a late callback
+    // from a prior timed-out submission cannot be confused with this one.
+    session->submit_live = 1;
+    session->submit_seq = ctx->submit_seq;
+    session->pending_ctx = ctx;
 
     VTDecodeFrameFlags flags = keyframe ? 0 : kVTDecodeFrame_EnableAsynchronousDecompression;
     OSStatus decode_status = VTDecompressionSessionDecodeFrame(
         session->session,
         sample,
         flags,
-        &ctx,
+        ctx,
         NULL);
     CFRelease(sample);
 
     if (decode_status != noErr) {
+        // Submission rejected: the callback will never fire, so disarm and
+        // free the context here.
+        session->submit_live = 0;
+        session->submit_seq = 0;
+        session->pending_ctx = NULL;
+        free(ctx);
         return -1;
     }
 
     dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, 16 * NSEC_PER_MSEC);
     int signaled = dispatch_semaphore_wait(session->decode_sem, timeout) == 0;
 
-    // Only this frame's callback publishes out-state (submit_live/epoch guard),
-    // so a timed-out caller sees no state change instead of racing one.
-    if (!signaled || !session->has_frame || session->retained_pixel_buffer == NULL) {
+    // Only this frame's callback publishes out-state (submit_seq/epoch guard).
+    // A caller that times out disarms the submission so a late old-frame
+    // callback can never publish into a newer submission's slot.
+    if (!signaled) {
+        session->submit_live = 0;
+        session->submit_seq = 0;
         return 0;
     }
-
+    if (!session->has_frame || session->retained_pixel_buffer == NULL) {
+        return 0;
+    }
     // Transfer ownership of the retained pixel buffer to the caller (must release it).
     *out_pixel_buffer = session->retained_pixel_buffer;
     session->retained_pixel_buffer = NULL;

@@ -79,6 +79,14 @@ actual class RustEngineBridge actual constructor() {
         UniffiBridgeCore.sendCollabCursor(participantId, name, x, y, active)
     }
 
+    actual fun setHostCredential(credential: String?) {
+        UniffiBridgeCore.setHostCredential(credential)
+    }
+
+    actual fun setSessionCredential(credential: String?) {
+        UniffiBridgeCore.setSessionCredential(credential)
+    }
+
     actual fun startHost(bindAddr: String, certPath: String, fps: Int) {
         UniffiBridgeCore.setHostInputCallback(
             com.luminaflex.engine.host

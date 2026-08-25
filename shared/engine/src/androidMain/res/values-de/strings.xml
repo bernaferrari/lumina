@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="host_notification_channel_live">Bildschirmfreigabe-Status</string>
+    <string name="host_notification_channel_live_desc">Live-Status, während LuminaFlex Ihren Bildschirm teilt</string>
+    <string name="host_notification_channel_minimal">Bildschirmfreigabe</string>
+    <string name="host_notification_channel_minimal_desc">Erforderlicher Hinweis bei aktiver Bildschirmfreigabe</string>
+    <string name="host_notification_title_live">Sie teilen Ihren Bildschirm</string>
+    <string name="host_notification_title_minimal">LuminaFlex-Host aktiv</string>
+    <string name="host_notification_waiting">Warten auf einen Betrachter…</string>
+    <string name="host_notification_connected">Betrachter verbunden</string>
+    <string name="host_notification_stop">Freigabe beenden</string>
+    <string name="host_notification_open">App öffnen</string>
+</resources>

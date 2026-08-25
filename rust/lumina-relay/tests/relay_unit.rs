@@ -204,6 +204,25 @@ async fn connect_with_rotate_password_returns_new_and_invalidates_old() {
 
     // The new password opens a session and, without ?rotate_password, the body
     // omits newPassword entirely.
+    // The rotation + scrypt hashing above can take longer than the 90s
+    // ONLINE_TIMEOUT_SEC window on a loaded machine; re-heartbeat so the
+    // device still reads as online for the final connect.
+    let refresh_heartbeat = Request::builder()
+        .method("POST")
+        .uri("/v1/devices/heartbeat")
+        .header("content-type", "application/json")
+        .body(Body::from(format!(
+            r#"{{"deviceId":"{device_id}","token":"{token}"}}"#
+        )))
+        .expect("request");
+    assert_eq!(
+        app.clone()
+            .oneshot(refresh_heartbeat)
+            .await
+            .expect("oneshot")
+            .status(),
+        StatusCode::OK
+    );
     let refreshed = Request::builder()
         .method("POST")
         .uri("/v1/devices/connect")

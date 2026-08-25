@@ -232,6 +232,9 @@ private suspend fun startAndroidHost(
             mdnsAdvertise = connectivity.mdnsDiscovery,
             advertiseHostId = connectivity.relayDeviceId?.takeIf { it.isNotBlank() } ?: "lumina-android",
             advertiseHostName = connectivity.relayDeviceName?.takeIf { it.isNotBlank() } ?: "Android device",
+            e2eeCredential =
+            config.viewer.relayConnectPassword?.takeIf { it.isNotBlank() }
+                ?: connectivity.relayDevicePassword?.takeIf { it.isNotBlank() },
         )
     context.startForegroundService(intent)
 }

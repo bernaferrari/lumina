@@ -227,6 +227,12 @@ internal object UniffiBridgeCore {
     fun startHost(bindAddr: String, certPath: String, fps: Int) =
         ffiJvmCall { uniffi.lumina_ffi.startHost(bindAddr, certPath, fps.toUInt()) }
 
+    /** Host side: expected E2EE credential (device password / access code); null => ECDHE-only. */
+    fun setHostCredential(credential: String?) = ffiJvmCall { uniffi.lumina_ffi.setHostCredential(credential) }
+
+    /** Viewer side: shared E2EE credential proven during the handshake; null => ECDHE-only. */
+    fun setSessionCredential(credential: String?) = ffiJvmCall { uniffi.lumina_ffi.setSessionCredential(credential) }
+
     fun setHostInputCallback(callback: uniffi.lumina_ffi.HostInputCallback) =
         ffiJvmCall { uniffi.lumina_ffi.setHostInputCallback(callback) }
 

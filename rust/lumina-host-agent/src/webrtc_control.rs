@@ -10,7 +10,7 @@ use lumina_core::control::{
 use lumina_core::file_browser::list_directory;
 use lumina_core::file_browser::resolve_upload_directory;
 use lumina_core::file_transfer::{
-    finish_transfer, register_incoming_transfer_to, write_incoming_chunk,
+    finish_transfer, register_incoming_transfer_to, transfer_written_bytes, write_incoming_chunk,
 };
 use lumina_encode::EncodedAudioFrame;
 use lumina_transport::webrtc::WebRtcConnection;
@@ -74,13 +74,14 @@ pub async fn run_webrtc_control_loop(
                         continue;
                     }
                 };
-
+                let download_connection = Arc::clone(&connection);
                 if let Err(error) = handle_message(
                     &connection,
                     message,
                     &display_index,
                     &stream_config,
                     permissions,
+                    download_connection,
                 )
                 .await
                 {
@@ -97,6 +98,7 @@ async fn handle_message(
     display_index: &Arc<AtomicUsize>,
     stream_config: &Arc<StreamRuntimeConfig>,
     permissions: HostPermissions,
+    download_connection: Arc<WebRtcConnection>,
 ) -> lumina_core::error::Result<()> {
     match message.kind {
         MSG_LIST_DISPLAYS => {
@@ -171,12 +173,16 @@ async fn handle_message(
         }
         MSG_FILE_DOWNLOAD_REQUEST if permissions.files => {
             if let Ok(request) = message.parse_file_download_request() {
-                let _ = file_ops::send_file_over_webrtc(
-                    connection,
-                    &request.path,
-                    &request.transfer_id,
-                )
-                .await;
+                // Stream the transfer on its own task: the select loop must keep
+                // servicing input, clipboard, uploads and audio while chunks flow
+                // (same pattern as the QUIC path in control.rs).
+                let task_connection = Arc::clone(&download_connection);
+                let path = request.path;
+                let transfer_id = request.transfer_id;
+                tokio::spawn(async move {
+                    let _ = file_ops::send_file_over_webrtc(&task_connection, &path, &transfer_id)
+                        .await;
+                });
             }
         }
         MSG_FILE_START if permissions.files => {
@@ -190,10 +196,12 @@ async fn handle_message(
         }
         MSG_FILE_CHUNK if permissions.files => {
             if let Ok((transfer_id, offset, eof, data)) = message.parse_file_chunk() {
+                // ACK the durable offset only. On write failure we do NOT
+                // fabricate progress (mirrors control.rs).
                 let bytes_received = write_incoming_chunk(&transfer_id, offset, &data)
                     .unwrap_or_else(|error| {
                         warn!("failed to write file chunk: {error}");
-                        offset.saturating_add(u64::try_from(data.len()).unwrap_or(u64::MAX))
+                        transfer_written_bytes(&transfer_id).unwrap_or(0)
                     });
                 connection
                     .send_control(&ControlMessage::file_ack(&transfer_id, bytes_received).encode())

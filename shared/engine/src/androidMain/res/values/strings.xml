@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="host_notification_channel_live">Screen sharing status</string>
+    <string name="host_notification_channel_live_desc">Live status while LuminaFlex is sharing your screen</string>
     <string name="host_notification_channel_minimal">Screen sharing</string>
+    <string name="host_notification_channel_minimal_desc">Required indicator while screen sharing is active</string>
     <string name="host_notification_title_live">Sharing your screen</string>
     <string name="host_notification_title_minimal">LuminaFlex host active</string>
     <string name="host_notification_waiting">Waiting for a viewer…</string>

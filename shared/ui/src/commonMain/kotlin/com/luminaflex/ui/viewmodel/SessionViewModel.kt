@@ -6,6 +6,7 @@ import com.luminaflex.connectivity.vnc.isMacOsVncTarget
 import com.luminaflex.connectivity.vnc.isVncSession
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.ConnectionStatus
+import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.NegotiatedSession
 import com.luminaflex.domain.model.RemotePointerMode
 import com.luminaflex.domain.model.StreamQualityProfile
@@ -20,6 +21,7 @@ import com.luminaflex.domain.security.SessionPermissions
 import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.engine.platform.stageRelayHostCert
 import com.luminaflex.engine.protocol.ClipboardPayload
+import com.luminaflex.engine.protocol.ConnectionEvent
 import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.PowerAction
 import com.luminaflex.engine.protocol.ProtocolEngine
@@ -37,6 +39,7 @@ import com.luminaflex.ui.components.RemoteSpecialKey
 import com.luminaflex.ui.components.RemoteTextDeliveryMode
 import com.luminaflex.ui.platform.isSessionRecordingExportSupported
 import com.luminaflex.ui.preview.HostPreviewStore
+import com.luminaflex.ui.viewmodel.session.AutoReconnectDecision
 import com.luminaflex.ui.viewmodel.session.CertTrustDecision
 import com.luminaflex.ui.viewmodel.session.SessionChatController
 import com.luminaflex.ui.viewmodel.session.SessionConnectCoordinator
@@ -123,6 +126,12 @@ class SessionViewModel(
 
     /** 0-based count of auto-reconnect attempts used this session. */
     private var autoReconnectAttempts = 0
+
+    /** Config snapshot used by the in-flight auto-reconnect decision chain. */
+    private var lastAutoReconnectConfig: LuminaConfig? = null
+
+    /** Pending auto-reconnect backoff coroutine; cancelled when the user takes over. */
+    private var autoReconnectJob: Job? = null
     private var adaptiveQuality: AdaptiveQualityController? = null
     private var adaptiveQualityLevelJob: Job? = null
     private val _adaptiveQualityLevel = MutableStateFlow(AdaptiveQualityLevel.EXCELLENT)
@@ -224,6 +233,7 @@ class SessionViewModel(
                     }
                 }
             },
+            onConnectionEvent = ::onEngineConnectionEvent,
         )
 
     // ── Domain delegates ───────────────────────────────────────────────────────
@@ -892,21 +902,61 @@ class SessionViewModel(
         return if (preset == QualityPreset.AUTO) "$mode · ${level.name} ($dims)" else "$mode · $dims"
     }
 
+    /** Engine-reported mid-session lifecycle events (reconnects, unrecoverable loss). */
+    private fun onEngineConnectionEvent(event: ConnectionEvent) {
+        when (event) {
+            is ConnectionEvent.Reconnecting -> intent {
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.RECONNECTING,
+                        errorMessage =
+                        SessionLifecyclePolicy.reconnectingStatusMessage(
+                            event.attempt - 1,
+                            SessionLifecyclePolicy.nextReconnectDelayMs(event.attempt - 1) ?: 0L,
+                        ),
+                    )
+                }
+            }
+
+            is ConnectionEvent.UnrecoverableError -> intent {
+                val message = classifyConnectionError(event.cause)
+                interactionLogger.state(
+                    "screen.session",
+                    "connection_status",
+                    mapOf("status" to ConnectionStatus.ERROR.name, "error" to message),
+                )
+                reduce {
+                    state.copy(
+                        connectionStatus = ConnectionStatus.ERROR,
+                        errorMessage = message,
+                    )
+                }
+                postSideEffect(SessionSideEffect.ShowToast(message))
+            }
+        }
+    }
+
     private fun scheduleAutoReconnect(message: String) {
         scope.launch {
             val config = configRepository.getConfig()
-            if (!sessionConnect.shouldAutoReconnect(config, message)) return@launch
             val attempt = autoReconnectAttempts
-            val exhaustedMessage =
-                "Couldn't reconnect after " +
-                    "${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries. Tap Retry."
-            val delayMs =
-                SessionLifecyclePolicy.nextReconnectDelayMs(attempt) ?: run {
+            lastAutoReconnectConfig = config
+            // Pre-delay consult: config/transient gate + attempt-budget exhaustion.
+            when (
+                SessionLifecyclePolicy.autoReconnectDecision(
+                    attemptIndex = attempt,
+                    config = config,
+                    message = message,
+                    currentStatus = ConnectionStatus.RECONNECTING,
+                )
+            ) {
+                AutoReconnectDecision.SKIP -> return@launch
+                AutoReconnectDecision.EXHAUSTED -> {
                     intent {
                         reduce {
                             state.copy(
                                 connectionStatus = ConnectionStatus.ERROR,
-                                errorMessage = exhaustedMessage,
+                                errorMessage = exhaustedReconnectMessage(),
                             )
                         }
                         postSideEffect(
@@ -917,14 +967,21 @@ class SessionViewModel(
                     }
                     return@launch
                 }
+                AutoReconnectDecision.WAIT -> Unit
+            }
+            val delayMs = SessionLifecyclePolicy.nextReconnectDelayMs(attempt) ?: return@launch
             intent { beginAutoReconnectAttempt(attempt, delayMs) }
             kotlinx.coroutines.delay(delayMs)
+            autoReconnectJob = null
             // The engine teardown + reconnect below must run as an intent: Orbit
             // serializes intents on its event loop, so this cannot interleave with
             // connect/retryConnect/disconnect mutating [engine] concurrently.
-            intent { completeAutoReconnect(attempt, delayMs) }
-        }
+            intent { completeAutoReconnect(attempt) }
+        }.also { autoReconnectJob = it }
     }
+
+    private fun exhaustedReconnectMessage(): String = "Couldn't reconnect after " +
+        "${SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS} tries. Tap Retry."
 
     /** Runs inside an intent — single-writer alongside the other connection intents. */
     private fun beginAutoReconnectAttempt(attempt: Int, delayMs: Long) {
@@ -946,18 +1003,33 @@ class SessionViewModel(
         }
     }
 
-    /** Runs inside an intent after the backoff delay; no-ops unless still reconnecting. */
-    private fun completeAutoReconnect(attempt: Int, delayMs: Long) {
+    /**
+     * Runs inside an intent after the backoff delay. Post-delay consult of the same
+     * policy decision point: the user-cancel bail ([currentStatus] no longer
+     * RECONNECTING) can only be evaluated once the wait has elapsed.
+     */
+    private fun completeAutoReconnect(attempt: Int) {
         if (autoReconnectAttempts != attempt + 1) return
-        val hostId = container.stateFlow.value.hostId
+        val stateNow = container.stateFlow.value
         val profile = lastProfile ?: return
-        // Bail if the user disconnected while we were waiting.
-        if (container.stateFlow.value.connectionStatus != ConnectionStatus.RECONNECTING) return
+        // The config/transient half of the gate was already checked pre-delay; only
+        // the user-cancel bail (status left RECONNECTING) can change during the wait,
+        // so re-consult the decision with the pre-checked inputs held constant.
+        if (SessionLifecyclePolicy.autoReconnectDecision(
+                attemptIndex = attempt,
+                config = lastAutoReconnectConfig ?: return,
+                message = stateNow.errorMessage.orEmpty(),
+                currentStatus = stateNow.connectionStatus,
+            ) == AutoReconnectDecision.SKIP
+        ) {
+            autoReconnectAttempts = 0
+            return
+        }
         intent {
             engineObserver.stopObserving()
             engine?.disconnect()
             engine = null
-            connect(hostId, profile)
+            connect(stateNow.hostId, profile)
         }
     }
 
@@ -970,6 +1042,8 @@ class SessionViewModel(
     }
 
     fun retryConnect() = intent {
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
         autoReconnectAttempts = 0
         val hostId = state.hostId
         val profile = lastProfile ?: return@intent
@@ -995,6 +1069,9 @@ class SessionViewModel(
         lastFramePresets = null
         lastFrameViewport = null
         interactionLogger.action("screen.session", "session.disconnect", mapOf("host_id" to hostId))
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
+        autoReconnectAttempts = 0
         engineObserver.stopObserving()
         if (sessionMedia.sessionRecordingActive) {
             val stop = sessionMedia.stopRecording()
@@ -1056,6 +1133,8 @@ class SessionViewModel(
                         intent {
                             if (!closed) return@intent
                             engineObserver.stopObserving()
+                            autoReconnectJob?.cancel()
+                            autoReconnectJob = null
                             adaptiveQualityLevelJob?.cancel()
                             adaptiveQualityLevelJob = null
                             snapshot = engine

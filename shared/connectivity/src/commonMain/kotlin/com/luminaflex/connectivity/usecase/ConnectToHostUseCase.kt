@@ -136,6 +136,16 @@ class ConnectToHostUseCase(
             rdpPassword = rdpPassword,
             rdpDomain = profile.rdpDomain,
             curtainDisplaySleep = config.features.curtainDisplaySleep,
+            // Lumina-protocol E2EE credential: only for relay sessions of a
+            // Lumina host (VNC/RDP negotiate their own auth); the relay device
+            // password is the shared secret both ends already know.
+            e2eeCredential =
+            if (!vncSession && !rdpSession && resolved.path == ConnectivityPath.RELAY) {
+                config.viewer.relayConnectPassword?.takeIf { it.isNotBlank() }
+                    ?: config.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            },
         )
     }
 

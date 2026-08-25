@@ -6,6 +6,7 @@ import com.luminaflex.engine.protocol.AudioFrame
 import com.luminaflex.engine.protocol.ChatMessage
 import com.luminaflex.engine.protocol.ClipboardPayload
 import com.luminaflex.engine.protocol.CollaboratorCursor
+import com.luminaflex.engine.protocol.ConnectionEvent
 import com.luminaflex.engine.protocol.FileTransferProgress
 import com.luminaflex.engine.protocol.ProtocolEngine
 import com.luminaflex.engine.protocol.VideoFrame
@@ -29,10 +30,11 @@ internal class SessionEngineObserver(
     private val onDisplays: suspend (List<com.luminaflex.domain.model.RemoteDisplay>) -> Unit,
     private val onClipboardPreview: suspend (String, Boolean) -> Unit,
     private val onFileTransfer: suspend (String?, FileTransferProgress?) -> Unit,
+    private val onRemoteAudio: suspend (AudioFrame) -> Unit,
     private val onCollabCursor: suspend (CollaboratorCursor) -> Unit,
     private val onClipboardSyncActive: suspend (Boolean) -> Unit,
-    private val onRemoteAudio: suspend (AudioFrame) -> Unit,
     private val onChat: suspend (ChatMessage) -> Unit,
+    private val onConnectionEvent: suspend (ConnectionEvent) -> Unit,
 ) {
     private var observationJob: Job? = null
     private var clipboardSyncJob: Job? = null
@@ -110,6 +112,11 @@ internal class SessionEngineObserver(
         observationScope.launch {
             protocolEngine.observeChat().collectLatest { message ->
                 onChat(message)
+            }
+        }
+        observationScope.launch {
+            protocolEngine.observeConnectionEvents().collectLatest { event ->
+                onConnectionEvent(event)
             }
         }
     }

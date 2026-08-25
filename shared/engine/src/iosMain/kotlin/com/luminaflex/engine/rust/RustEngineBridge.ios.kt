@@ -349,6 +349,14 @@ actual class RustEngineBridge actual constructor() {
         }
     }
 
+    actual fun setHostCredential(credential: String?) {
+        bridge.setHostCredential(credential)
+    }
+
+    actual fun setSessionCredential(credential: String?) {
+        bridge.setSessionCredential(credential)
+    }
+
     actual fun startHost(bindAddr: String, certPath: String, fps: Int) {
         IosFfiInterop.runBool("startHost") { errorPtr ->
             bridge.startHostWithBindAddr(bindAddr, certPath, fps.toUInt(), errorPtr)

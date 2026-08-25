@@ -23,6 +23,10 @@ use webrtc::stats::StatsReportType;
 const VIDEO_LABEL: &str = "lumina-video";
 const CONTROL_LABEL: &str = "lumina-control";
 
+/// webrtc-rs rejects data-channel sends above this (SctpMaxMessageSize
+/// default); control messages — including file chunks — must stay under it.
+pub const MAX_SCTP_MESSAGE_SIZE: usize = 64 * 1024;
+
 fn signal_token(config: &WebRtcConfig) -> Option<String> {
     config.session_token.clone()
 }
@@ -154,6 +158,13 @@ impl WebRtcConnection {
     }
 
     pub async fn send_control(&self, payload: &[u8]) -> Result<()> {
+        if payload.len() > MAX_SCTP_MESSAGE_SIZE {
+            return Err(LuminaError::Transport(format!(
+                "webrtc control message of {} bytes exceeds the {} byte SCTP max",
+                payload.len(),
+                MAX_SCTP_MESSAGE_SIZE
+            )));
+        }
         let guard = self.control_tx.lock().await;
         let channel = guard
             .as_ref()

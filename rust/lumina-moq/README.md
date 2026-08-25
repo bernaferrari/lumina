@@ -34,7 +34,7 @@ Subscriber path:
 **Lumina mapping:** one **subgroup per video frame** (or one object per frame in a rolling subgroup); payload = `VideoPacket::encode()`.
 
 **Connect URL examples:**
-- Local relay: `https://localhost:4443` (`./dev/relay`)
+- Local relay: `https://localhost:4443` (`make moq-relay` → `scripts/start-moq-relay.sh`)
 - Interop: `https://interop-relay.cloudflare.mediaoverquic.com:443`
 - Direct host (future): same `moq-native-ietf` client with `https://host:4443/...` + pinned cert
 

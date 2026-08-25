@@ -474,6 +474,14 @@ import Security
         )
     }
 
+    @objc public func setHostCredential(_ credential: String?) {
+        LuminaFfi.setHostCredential(credential: credential)
+    }
+
+    @objc public func setSessionCredential(_ credential: String?) {
+        LuminaFfi.setSessionCredential(credential: credential)
+    }
+
     @objc public func startIosHostWithBindAddr(
         _ bindAddr: String,
         certPath: String,

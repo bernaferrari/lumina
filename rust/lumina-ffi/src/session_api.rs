@@ -195,6 +195,11 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     };
 
     if negotiated_caps.transport == TransportKind::Moq {
+        // connect_moq_viewer() arms this same in-flight gate itself, so our
+        // guard must be dropped before delegating or its begin_connect()
+        // deterministically fails with AlreadyConnected. Dropping early loses
+        // nothing: `disconnect_epoch` is only consumed by the QUIC path below.
+        drop(guard);
         return crate::moq_transport::connect_moq_viewer();
     }
 
@@ -374,74 +379,20 @@ pub fn select_display(index: u32) -> Result<(), LuminaFfiError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use parking_lot::MutexGuard;
+    use std::sync::LazyLock;
 
-    /// Mirrors the private `build_clipboard_payload` in `control_api.rs`
-    /// (not directly callable here because it lives behind the uniffi surface).
-    fn build_clipboard_payload_from(
-        text: Option<String>,
-        mime_type: Option<String>,
-        image_data: Option<Vec<u8>>,
-    ) -> Result<lumina_core::control::ClipboardPayload, LuminaFfiError> {
-        use lumina_core::control::ClipboardPayload;
+    /// All tests in this module mutate the process-global [`ENGINE`]. The
+    /// default Rust test harness runs tests concurrently, so they serialize
+    static TEST_GUARD: LazyLock<Mutex<()>> = LazyLock::new(Mutex::default);
 
-        let trimmed_text = text.unwrap_or_default().trim().to_owned();
-        let image_bytes = image_data.filter(|bytes| !bytes.is_empty());
-        let mime = mime_type.filter(|value| !value.is_empty());
-
-        if let Some(bytes) = image_bytes.as_deref() {
-            if let Some(payload) =
-                ClipboardPayload::image(mime.unwrap_or_else(|| "image/png".into()), bytes)
-            {
-                if trimmed_text.is_empty() {
-                    return Ok(payload);
-                }
-                return Ok(ClipboardPayload {
-                    text: trimmed_text,
-                    mime_type: payload.mime_type,
-                    image_base64: payload.image_base64,
-                });
-            }
-            return Err(LuminaFfiError::Transport);
-        }
-
-        if trimmed_text.is_empty() {
-            return Err(LuminaFfiError::Transport);
-        }
-
-        Ok(ClipboardPayload::text_only(trimmed_text))
-    }
-
-    #[test]
-    fn clipboard_payload_text_is_trimmed() {
-        let payload =
-            build_clipboard_payload_from(Some("  hello ".into()), None, None).expect("payload");
-        assert_eq!(payload.text, "hello");
-        assert_eq!(payload.mime_type, None);
-        assert_eq!(payload.image_base64, None);
-    }
-
-    #[test]
-    fn clipboard_payload_rejects_empty_and_oversized_image() {
-        assert!(build_clipboard_payload_from(None, None, None).is_err());
-        assert!(build_clipboard_payload_from(Some("   ".into()), None, None).is_err());
-        let oversized = vec![0u8; lumina_core::control::ClipboardPayload::MAX_IMAGE_BYTES + 1];
-        assert!(
-            build_clipboard_payload_from(None, Some("image/png".into()), Some(oversized)).is_err()
-        );
-    }
-
-    #[test]
-    fn clipboard_payload_image_keeps_text_caption() {
-        let png = vec![0x89u8, b'P', b'N', b'G'];
-        let payload = build_clipboard_payload_from(Some("caption".into()), None, Some(png.clone()))
-            .expect("payload");
-        assert_eq!(payload.text, "caption");
-        assert_eq!(payload.mime_type.as_deref(), Some("image/png"));
-        assert_eq!(payload.image_bytes().as_deref(), Some(png.as_slice()));
+    fn lock_engine_tests() -> MutexGuard<'static, ()> {
+        TEST_GUARD.lock()
     }
 
     #[test]
     fn initialize_parses_capabilities_json_and_ignores_unknown_fields() {
+        let _guard = lock_engine_tests();
         initialize(
             "test-session-parse".into(),
             None,
@@ -460,6 +411,7 @@ mod tests {
 
     #[test]
     fn initialize_falls_back_to_default_caps_on_garbage() {
+        let _guard = lock_engine_tests();
         let before = ENGINE.lock().negotiated_caps.clone();
         initialize("test-session-garbage".into(), None, "not json".into());
         {
@@ -474,5 +426,67 @@ mod tests {
         let mut state = ENGINE.lock();
         state.negotiated_caps = before;
         state.session_id = None;
+    }
+
+    #[test]
+    fn begin_connect_rejects_while_connected_or_connecting() {
+        let _guard = lock_engine_tests();
+        // Pre-set the in-flight flag exactly as a concurrent connect would.
+        {
+            let mut state = ENGINE.lock();
+            state.connected = false;
+            state.connecting = true;
+        }
+        assert!(matches!(
+            begin_connect(),
+            Err(LuminaFfiError::AlreadyConnected)
+        ));
+        {
+            let mut state = ENGINE.lock();
+            state.connecting = false;
+            state.connected = true;
+        }
+        assert!(matches!(
+            begin_connect(),
+            Err(LuminaFfiError::AlreadyConnected)
+        ));
+        // Restore shared engine state so other tests start clean.
+        let mut state = ENGINE.lock();
+        state.connected = false;
+        state.connecting = false;
+    }
+
+    #[test]
+    fn connect_guard_drop_clears_in_flight_flag() {
+        let _guard = lock_engine_tests();
+        let guard = begin_connect().expect("gate should arm on a fresh engine");
+        assert!(ENGINE.lock().connecting);
+        drop(guard);
+        assert!(!ENGINE.lock().connecting);
+        // A failed connect must not brick future connects with AlreadyConnected.
+        let guard = begin_connect().expect("re-arm after drop");
+        assert!(ENGINE.lock().connecting); // re-armed by the second gate
+                                           // Restore shared engine state so other tests start clean.
+        ENGINE.lock().connecting = false;
+    }
+
+    #[test]
+    fn disconnect_epoch_bump_refuses_stale_publish() {
+        let _guard = lock_engine_tests();
+        let epoch_before = ENGINE.lock().disconnect_epoch;
+        let guard = begin_connect().expect("gate should arm");
+        assert_eq!(guard.disconnect_epoch, epoch_before);
+        // Simulate a disconnect racing an in-flight handshake: it bumps the
+        // epoch under the same lock, so the publish-time comparison in
+        // connect() (`state.disconnect_epoch != guard.disconnect_epoch`)
+        // must fail and refuse to publish stale state.
+        ENGINE.lock().disconnect_epoch += 1;
+        assert_ne!(ENGINE.lock().disconnect_epoch, guard.disconnect_epoch);
+        drop(guard);
+        assert!(!ENGINE.lock().connecting);
+        // Restore shared engine state so other tests start clean.
+        let mut state = ENGINE.lock();
+        state.disconnect_epoch = epoch_before;
+        state.connecting = false;
     }
 }
