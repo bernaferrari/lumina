@@ -168,6 +168,11 @@ impl QuicConnection {
     pub fn rtt_ms(&self) -> f64 {
         self.connection.rtt().as_secs_f64() * 1000.0
     }
+
+    /// Gracefully close the connection with an application error code.
+    pub fn close(&self, error_code: u32, reason: &[u8]) {
+        self.connection.close(error_code.into(), reason);
+    }
 }
 
 pub struct VideoStream {
@@ -223,14 +228,15 @@ impl VideoStream {
 /// per-direction keys; from then on every record is AEAD-sealed
 /// (`u32 len || nonce || ciphertext+tag`). Plaintext mode also enforces a
 /// payload cap ([`MAX_CONTROL_PAYLOAD_BYTES`]) to prevent OOM via hostile
-/// length headers.
 pub struct ControlStream {
-    send: SendStream,
+    send: Option<SendStream>,
+    /// Shared sender when this stream's outbound half is co-owned with a
+    /// spawned task (see [`ControlStream::from_shared_send`]).
+    shared_send: Option<std::sync::Arc<tokio::sync::Mutex<ControlSendHalf>>>,
     recv: RecvStream,
     seal: Option<Mutex<Encryptor>>,
     open: Option<Mutex<Decryptor>>,
 }
-
 /// Independently owned outbound half of an authenticated control stream.
 /// Keeping it separate from [`ControlRecvHalf`] prevents an idle network read
 /// from holding the sender lock and blocking input or file-transfer messages.
@@ -248,7 +254,8 @@ pub struct ControlRecvHalf {
 impl ControlStream {
     pub fn new(send: SendStream, recv: RecvStream) -> Self {
         Self {
-            send,
+            send: Some(send),
+            shared_send: None,
             recv,
             seal: None,
             open: None,
@@ -266,11 +273,29 @@ impl ControlStream {
         self.seal.is_some()
     }
 
-    pub fn into_split(self) -> (ControlSendHalf, ControlRecvHalf) {
+    /// Split off the sender as a shared handle, rebuilding `self` around it.
+    /// Unlike [`into_split`] this works through a mutable reference: `self`
+    /// keeps receiving, and both the stream and the returned sender share one
+    /// outbound half behind an async mutex.
+    pub fn split_sender(&mut self) -> SharedControlSender {
+        let send_half = ControlSendHalf {
+            send: self
+                .send
+                .take()
+                .expect("split_sender on a stream with no owned sender"),
+            seal: self.seal.take(),
+        };
+        self.shared_send = Some(std::sync::Arc::new(tokio::sync::Mutex::new(send_half)));
+        SharedControlSender(self.shared_send.clone().expect("just set"))
+    }
+
+    pub fn into_split(mut self) -> (ControlSendHalf, ControlRecvHalf) {
         (
             ControlSendHalf {
-                send: self.send,
-                seal: self.seal,
+                send: self
+                    .send
+                    .unwrap_or_else(|| panic!("into_split on a stream with no owned sender")),
+                seal: self.seal.take(),
             },
             ControlRecvHalf {
                 recv: self.recv,
@@ -279,25 +304,74 @@ impl ControlStream {
         )
     }
 
+    /// Reassemble a stream around a *shared* sender. Used when one outbound
+    /// flow (e.g. a long file download) runs in its own task: the control
+    /// loop keeps the stream (and thus recv) while the download task holds a
+    /// second handle to the same send half. Both serialize on the shared
+    /// tokio mutex, so interleaved writes stay well-formed.
+    pub fn from_shared_send(
+        send: std::sync::Arc<tokio::sync::Mutex<ControlSendHalf>>,
+        recv: ControlRecvHalf,
+    ) -> Self {
+        Self {
+            shared_send: Some(send),
+            send: None,
+            recv: recv.recv,
+            seal: None,
+            open: recv.open,
+        }
+    }
+
+    /// A send-only view of a shared sender, for a spawned task that only
+    /// writes control messages.
+    pub fn from_shared_send_only(
+        send: std::sync::Arc<tokio::sync::Mutex<ControlSendHalf>>,
+    ) -> SharedControlSender {
+        SharedControlSender(send)
+    }
+}
+
+/// Send-only handle to a control stream's outbound half, shared with the
+/// owning [`ControlStream`] via an async mutex. Long-running outbound flows
+/// (e.g. remote file downloads) hold one so they do not stall other sends.
+pub struct SharedControlSender(std::sync::Arc<tokio::sync::Mutex<ControlSendHalf>>);
+
+impl SharedControlSender {
+    pub async fn send_message(&self, message: &ControlMessage) -> Result<()> {
+        self.0.lock().await.send_message(message).await
+    }
+}
+
+impl ControlStream {
     pub async fn send_message(&mut self, message: &ControlMessage) -> Result<()> {
+        if let Some(shared) = &self.shared_send {
+            return shared.lock().await.send_message(message).await;
+        }
+        let send = self
+            .send
+            .as_mut()
+            .ok_or_else(|| LuminaError::Transport("control stream has no sender".into()))?;
         let encoded = message.encode();
+        if encoded.len() > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
+            return Err(LuminaError::Transport(format!(
+                "control payload exceeds {} byte limit",
+                lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES
+            )));
+        }
         match &self.seal {
             Some(seal) => {
                 let ciphertext = seal.lock().encrypt(&encoded)?;
                 let len = u32::try_from(ciphertext.len())
                     .map_err(|_| LuminaError::Transport("control record too large".into()))?;
-                self.send
-                    .write_all(&len.to_le_bytes())
+                send.write_all(&len.to_le_bytes())
                     .await
                     .map_err(|error| LuminaError::Transport(error.to_string()))?;
-                self.send
-                    .write_all(&ciphertext)
+                send.write_all(&ciphertext)
                     .await
                     .map_err(|error| LuminaError::Transport(error.to_string()))?;
             }
             None => {
-                self.send
-                    .write_all(&encoded)
+                send.write_all(&encoded)
                     .await
                     .map_err(|error| LuminaError::Transport(error.to_string()))?;
             }
@@ -306,66 +380,56 @@ impl ControlStream {
     }
 
     pub async fn recv_message(&mut self) -> Result<ControlMessage> {
-        match &self.open {
-            Some(open) => {
-                let mut len_buf = [0u8; 4];
-                self.recv
-                    .read_exact(&mut len_buf)
-                    .await
-                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
-                let record_len = usize::try_from(u32::from_le_bytes(len_buf))
-                    .map_err(|_| LuminaError::Transport("control record length overflow".into()))?;
-                let max = lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES + MIN_RECORD_LEN;
-                if record_len > max {
-                    return Err(LuminaError::Transport(format!(
-                        "control record exceeds {max} byte limit"
-                    )));
-                }
-                let mut ciphertext = vec![0u8; record_len];
-                self.recv
-                    .read_exact(&mut ciphertext)
-                    .await
-                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
-                let plaintext = open.lock().decrypt_packet(&ciphertext)?;
-                ControlMessage::decode(&plaintext)
-            }
-            None => {
-                let mut header = [0u8; 9];
-                self.recv
-                    .read_exact(&mut header)
-                    .await
-                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
-                let payload_len = usize::try_from(u32::from_le_bytes(
-                    header[5..9]
-                        .try_into()
-                        .map_err(|_| LuminaError::Transport("control length".into()))?,
-                ))
-                .map_err(|_| LuminaError::Transport("control payload overflow".into()))?;
-                if payload_len > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
-                    return Err(LuminaError::Transport(format!(
-                        "control payload exceeds {} byte limit",
-                        lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES
-                    )));
-                }
-                let mut payload = vec![0u8; payload_len];
-                if payload_len > 0 {
-                    self.recv
-                        .read_exact(&mut payload)
-                        .await
-                        .map_err(|error| LuminaError::Transport(error.to_string()))?;
-                }
-                let mut frame = Vec::with_capacity(9 + payload_len);
-                frame.extend_from_slice(&header);
-                frame.extend_from_slice(&payload);
-                ControlMessage::decode(&frame)
-            }
-        }
+        let open = self.open.take();
+        let result = recv_control_message(&mut self.recv, open.as_ref()).await;
+        self.open = open;
+        result
     }
+}
+
+/// Shared receive path for [`ControlStream`] (plaintext mode) — mirrors the
+/// authenticated branch in [`ControlRecvHalf::recv_message`].
+async fn recv_control_message(
+    recv: &mut RecvStream,
+    _open: Option<&Mutex<Decryptor>>,
+) -> Result<ControlMessage> {
+    let mut header = [0u8; 9];
+    recv.read_exact(&mut header)
+        .await
+        .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    let payload_len = usize::try_from(u32::from_le_bytes(
+        header[5..9]
+            .try_into()
+            .map_err(|_| LuminaError::Transport("control length".into()))?,
+    ))
+    .map_err(|_| LuminaError::Transport("control payload overflow".into()))?;
+    if payload_len > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
+        return Err(LuminaError::Transport(format!(
+            "control payload exceeds {} byte limit",
+            lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES
+        )));
+    }
+    let mut payload = vec![0u8; payload_len];
+    if payload_len > 0 {
+        recv.read_exact(&mut payload)
+            .await
+            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    }
+    let mut frame = Vec::with_capacity(9 + payload_len);
+    frame.extend_from_slice(&header);
+    frame.extend_from_slice(&payload);
+    ControlMessage::decode(&frame)
 }
 
 impl ControlSendHalf {
     pub async fn send_message(&mut self, message: &ControlMessage) -> Result<()> {
         let encoded = message.encode();
+        if encoded.len() > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
+            return Err(LuminaError::Transport(format!(
+                "control payload exceeds {} byte limit",
+                lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES
+            )));
+        }
         match &self.seal {
             Some(seal) => {
                 let ciphertext = seal.lock().encrypt(&encoded)?;

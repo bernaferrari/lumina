@@ -39,7 +39,17 @@ pub(crate) fn read_host_clipboard_image() -> Option<ClipboardPayload> {
     let mut clipboard = Clipboard::new().ok()?;
     let image = clipboard.get_image().ok()?;
     let png = rgba_to_png(&image)?;
-    ClipboardPayload::image("image/png", &png)
+    match ClipboardPayload::image("image/png", &png) {
+        Some(payload) => Some(payload),
+        None => {
+            warn!(
+                size_bytes = png.len(),
+                max = ClipboardPayload::MAX_IMAGE_BYTES,
+                "host clipboard image too large for control channel; skipping"
+            );
+            None
+        }
+    }
 }
 
 pub(crate) fn set_host_clipboard(payload: &ClipboardPayload) {

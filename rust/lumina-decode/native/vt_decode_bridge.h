@@ -21,6 +21,8 @@ int vt_decode_ensure_dimensions(VtDecodeSession *session, int32_t width, int32_t
 
 /// Decodes one compressed access unit. `out_rgba` is malloc'd RGBA8888 (caller frees via vt_decode_free_buffer).
 /// `keyframe` selects synchronous decode; non-keyframes may use async VT for lower latency.
+/// Returns 1 on success, 0 when the frame produced no output this tick, -1 when the access
+/// unit could not be submitted to the decode session at all.
 int vt_decode_frame(
     VtDecodeSession *session,
     const uint8_t *data,
@@ -38,7 +40,8 @@ void vt_decode_free_buffer(uint8_t *data);
 /// Zero-copy decode: decodes one access unit and returns a *retained* `CVImageBufferRef`
 /// (a CVPixelBuffer) the caller owns. Release it with `vt_decode_release_pixel_buffer`.
 /// No CPU BGRA→RGBA copy is performed — the buffer stays on the GPU for Metal presentation.
-/// `out_pixel_buffer` receives the CVImageBufferRef; returns 1 on success.
+/// `out_pixel_buffer` receives the CVImageBufferRef. Returns 1 on success, 0 when the frame
+/// produced no output this tick, -1 when the access unit could not be submitted at all.
 int vt_decode_frame_zero_copy(
     VtDecodeSession *session,
     const uint8_t *data,

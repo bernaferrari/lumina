@@ -1,6 +1,6 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, TrySendError};
 use std::sync::Arc;
 use std::thread;
@@ -43,6 +43,12 @@ pub fn set_host_credential(credential: Option<String>) {
     HOST.lock().host_credential = credential.map(String::into_bytes);
 }
 
+/// Internal read of the expected E2EE credential for host-side handshakes
+/// (webrtc_connect_host); empty slice => ECDHE-only session.
+pub(crate) fn host_session_credential() -> Vec<u8> {
+    HOST.lock().host_credential.clone().unwrap_or_default()
+}
+
 const PACKET_QUEUE_DEPTH: usize = 4;
 
 struct HostSession {
@@ -72,6 +78,10 @@ struct HostEngineState {
     /// Switch-sides flag: when true the host stops injecting incoming input
     /// locally (reverse control — the host is now the controller, not controlled).
     switched_sides: AtomicBool,
+    /// Bumped every time a new viewer session is installed. Background tasks
+    /// (control loop, packet sender) capture the value they were started with
+    /// so stale teardown cannot clobber a newer session.
+    session_generation: AtomicU64,
 }
 
 impl Default for HostEngineState {
@@ -87,6 +97,7 @@ impl Default for HostEngineState {
             stream_max_fps: AtomicU32::new(60),
             host_credential: None,
             switched_sides: AtomicBool::new(false),
+            session_generation: AtomicU64::new(0),
         }
     }
 }
@@ -99,6 +110,17 @@ impl HostEngineState {
             bitrate_kbps: self.stream_bitrate_kbps.load(Ordering::SeqCst),
             max_fps: self.stream_max_fps.load(Ordering::SeqCst),
         }
+    }
+    /// Clear the active session (and the audio sender) if `generation` is
+    /// still current. Called when a control loop or packet sender ends so
+    /// viewer disconnects are reflected in host_is_viewer_connected() even
+    /// before stop_host().
+    fn clear_session_if_current(&mut self, generation: u64) {
+        if self.session_generation.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        self.session = None;
+        *HOST_AUDIO_TX.lock() = None;
     }
 
     fn apply_stream_config(
@@ -181,12 +203,27 @@ pub(crate) fn host_apply_stream_config(
 async fn run_host_control_loop(
     mut stream: ControlStream,
     displays: Vec<DisplayInfo>,
+    session_generation: u64,
 ) -> lumina_core::error::Result<()> {
     let (audio_tx, mut audio_rx) = tokio::sync::mpsc::channel(8);
     *HOST_AUDIO_TX.lock() = Some(audio_tx);
 
+    // On ANY exit (send/recv error, or the audio channel closing), drop the
+    // installed session so host_is_viewer_connected() reports false and
+    // host_send_video_packet stops hitting a disconnected channel — unless a
+    // newer viewer has already replaced this session.
+    let result = run_host_control_loop_inner(&mut stream, &displays, &mut audio_rx).await;
+    HOST.lock().clear_session_if_current(session_generation);
+    result
+}
+
+async fn run_host_control_loop_inner(
+    stream: &mut ControlStream,
+    displays: &[DisplayInfo],
+    audio_rx: &mut tokio::sync::mpsc::Receiver<AudioFramePayload>,
+) -> lumina_core::error::Result<()> {
     stream
-        .send_message(&ControlMessage::display_list(&displays))
+        .send_message(&ControlMessage::display_list(displays))
         .await?;
 
     loop {
@@ -206,7 +243,7 @@ async fn run_host_control_loop(
                 match message.kind {
             MSG_LIST_DISPLAYS => {
                 stream
-                    .send_message(&ControlMessage::display_list(&displays))
+                    .send_message(&ControlMessage::display_list(displays))
                     .await?;
             }
             MSG_CLIPBOARD => {
@@ -416,9 +453,16 @@ pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(),
                     primary: true,
                 }];
 
+                let session_generation = {
+                    let host_state = HOST.lock();
+                    host_state.session_generation.fetch_add(1, Ordering::SeqCst);
+                    host_state.session_generation.load(Ordering::SeqCst)
+                };
                 let control_clone = control_stream;
                 tokio::spawn(async move {
-                    if let Err(error) = run_host_control_loop(control_clone, displays).await {
+                    if let Err(error) =
+                        run_host_control_loop(control_clone, displays, session_generation).await
+                    {
                         tracing::warn!("host control loop ended: {error}");
                     }
                 });
@@ -453,6 +497,10 @@ pub fn stop_host() -> Result<(), LuminaFfiError> {
     state.running.store(false, Ordering::SeqCst);
     state.session = None;
     state.encryptor = None;
+    // The expected E2EE credential is session configuration, not engine
+    // identity: drop it with the rest of the host mode so it cannot outlive
+    // a stopped host.
+    state.host_credential = None;
     #[cfg(feature = "webrtc")]
     crate::webrtc_transport::webrtc_disconnect();
     Ok(())
@@ -475,7 +523,7 @@ pub fn host_stream_config() -> HostStreamConfig {
 
 #[uniffi::export]
 pub fn host_send_video_packet(packet: LuminaEncodedPacket) -> Result<(), LuminaFfiError> {
-    let state = HOST.lock();
+    let mut state = HOST.lock();
     let mut payload = packet.payload;
     let encrypted = if let Some(encryptor) = state
         .session
@@ -506,7 +554,14 @@ pub fn host_send_video_packet(packet: LuminaEncodedPacket) -> Result<(), LuminaF
         return match session.packet_tx.try_send(video_packet) {
             Ok(()) => Ok(()),
             Err(TrySendError::Full(_)) => Ok(()),
-            Err(TrySendError::Disconnected(_)) => Err(LuminaFfiError::Transport),
+            Err(TrySendError::Disconnected(_)) => {
+                // The viewer's packet sender is gone: drop the session (only
+                // if no newer one was installed) so hostIsViewerConnected()
+                // reports false instead of failing every frame forever.
+                let generation = state.session_generation.load(Ordering::SeqCst);
+                state.clear_session_if_current(generation);
+                Err(LuminaFfiError::Transport)
+            }
         };
     }
 

@@ -6,31 +6,23 @@ Run before claiming **P0 green**. Record results below — do **not** mark parit
 
 **Gateway native FS (LAN web):** `./scripts/gateway-fs-smoke.sh` — host+gateway with matching `--device-password`. Full UI: `DEVICE_PASSWORD=demo ./scripts/demo-web.sh`.
 
-**MOQ (LAN):** [`docs/MOQ_SMOKE.md`](MOQ_SMOKE.md) · `make moq-relay` · `make moq-smoke` · `./scripts/crd-smoke-record-moq.sh`
+**Auxiliary scripts:** WAN TURN — `./scripts/wan-turn-smoke.sh` or `./scripts/verify-turn.sh` (bootstrap iceServers must include STUN+TURN) · WAN soak — `./scripts/wan-soak.sh` (health + TURN REST + gateway FS + hold) · Latency bakeoff — `./scripts/latency-bakeoff.sh` → [LATENCY_BAKEOFF.md](LATENCY_BAKEOFF.md).
 Steps from [`plans/crd-parity.md`](../plans/crd-parity.md#manual-acceptance-smoke). Relay URL: Settings, `config/default.yaml`, or `LUMINA_DEFAULT_RELAY_URL` ([`DISTRIBUTION.md`](DISTRIBUTION.md)).
+
 | # | Scenario | Date | Environment | Pass/Fail | Notes |
 |---|----------|------|-------------|-----------|-------|
-| 1 | **Web:** viewer → 9-digit ID + password (no script hints in UI) | | | | |
-| 2 | **Desktop:** Home → device card or quick start → session | | | | |
-| 3 | **Relay:** Host shows ID/password; viewer support code or ID connect | | | | |
-| 4 | **Continue:** Last device card reconnects | | | | |
-| 5 | **Transport:** Settings → WebRTC; relay 9-digit session (LTE → home NAT) | | | | |
-| 6 | **Auto-reconnect:** Blip Wi‑Fi during session (setting on; up to 5 tries) | | | | |
-| 7 | **MOQ (LAN):** relay on 4443, `./scripts/moq-smoke.sh`, viewer transport MOQ | | | | |
-| 8 | **Gateway FS:** `./scripts/gateway-fs-smoke.sh` or `DEVICE_PASSWORD=… ./scripts/demo-web.sh` | | | | |
-
-
+| A | **Automated API** (`make smoke`) | 2026-06-21 | local | Skip | relay unreachable; unit tests only |
+| 1 | **Web:** viewer → 9-digit ID + password (no script hints in UI) | | | not yet executed | |
+| 2 | **Desktop:** Home → device card or quick start → session | | | not yet executed | |
+| 3 | **Relay:** Host shows ID/password; viewer support code or ID connect | | | not yet executed | |
+| 4 | **Continue:** Last device card reconnects | | | not yet executed | |
+| 5 | **Transport:** Settings → WebRTC; relay 9-digit session (LTE → home NAT) | | | not yet executed | |
+| 6 | **Auto-reconnect:** Blip Wi‑Fi during session (setting on; up to 5 tries) | | | not yet executed | |
+| 7 | **MOQ (LAN):** relay on 4443, `./scripts/moq-smoke.sh`, viewer transport MOQ | | | not yet executed | |
+| 8 | **Gateway FS:** `./scripts/gateway-fs-smoke.sh` or `DEVICE_PASSWORD=… ./scripts/demo-web.sh` | | | not yet executed | |
 
 **Row 7 template:** relay `make moq-relay`, host `make moq-smoke`, viewer Settings→MOQ, LAN IP:4433. Pass = video + pointer/keyboard.
 
-| A | **Automated API** (`make smoke`) | 2026-06-21 | local | Skip | relay unreachable; unit tests only |
-
 **Environment template:** relay URL, TURN on/off, host OS, viewer OS, network path.
 
-| WAN TURN | `./scripts/wan-turn-smoke.sh` or `./scripts/verify-turn.sh` | bootstrap iceServers must include STUN+TURN |
-
-| WAN soak | `./scripts/wan-soak.sh` | health + TURN REST + gateway FS + hold |
-
 **Related:** `plans/crd-parity.md` · `./scripts/verify-turn.sh` (operators)
-
-| Latency bakeoff | `./scripts/latency-bakeoff.sh` → [LATENCY_BAKEOFF.md](LATENCY_BAKEOFF.md) | loopback handshake + QUIC RTT |

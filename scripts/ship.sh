@@ -62,7 +62,7 @@ fi
 
 echo "==> Kotlin desktop tests + compile"
 ./scripts/check-android-jni.sh
-./gradlew :shared:domain:desktopTest \
+./gradlew :host-agent:test \
 	:app:desktop:desktopTest \
   :shared:connectivity:desktopTest \
   :shared:engine:desktopTest \

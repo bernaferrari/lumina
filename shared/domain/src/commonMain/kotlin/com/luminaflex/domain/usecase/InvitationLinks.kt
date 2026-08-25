@@ -20,9 +20,12 @@ object InvitationLinks {
     private const val CODE = "code"
 
     /**
-     * App deep link: `lumina://connect?deviceId=…&password=…&relay=…&code=…`.
-     * Only present, non-blank fields are emitted. Returns `null` when [invitation]
-     * has no usable [SessionInvitation.deviceId].
+     * App deep link: `lumina://connect?deviceId=…&relay=…&code=…`.
+     * The long-lived device password is deliberately never embedded — links
+     * are shared via chat/clipboard/browser history, so they carry only the
+     * device id, relay, and a TTL'd single-use support code. Only present,
+     * non-blank fields are emitted. Returns `null` when [invitation] has no
+     * usable [SessionInvitation.deviceId].
      */
     fun buildDeepLink(invitation: SessionInvitation): String? {
         val deviceId = invitation.deviceId.trim()
@@ -30,10 +33,6 @@ object InvitationLinks {
         val params =
             buildList {
                 add(DEVICE_ID to deviceId)
-                invitation.password
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() }
-                    ?.let { add(PASSWORD to it) }
                 invitation.relayUrl
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
@@ -51,9 +50,10 @@ object InvitationLinks {
     }
 
     /**
-     * Web fallback served by the relay host: `https://relay.example.com/#deviceId=…&password=…&code=…`.
-     * The device id + password are enough for the web flow, so the relay URL is not
-     * re-embedded. Returns `null` when there is no relay URL to host the page.
+     * Web fallback served by the relay host: `https://relay.example.com/#deviceId=…&code=…`.
+     * Like [buildDeepLink], the device password is never embedded; the support
+     * code (TTL'd, single-use) is the only credential carried. The relay URL is
+     * not re-embedded. Returns `null` when there is no relay URL to host the page.
      */
     fun buildWebUrl(invitation: SessionInvitation): String? {
         val relayUrl = invitation.relayUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -62,10 +62,6 @@ object InvitationLinks {
         val params =
             buildList {
                 add(DEVICE_ID to deviceId)
-                invitation.password
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() }
-                    ?.let { add(PASSWORD to it) }
                 invitation.supportCode
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
@@ -127,6 +123,8 @@ object InvitationLinks {
         val deviceId = pairs[DEVICE_ID]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         return SessionInvitation(
             deviceId = deviceId,
+            // Legacy links may still carry a password; keep parsing it so old
+            // shared links keep working, but new links never emit one.
             password = pairs[PASSWORD]?.trim()?.takeIf { it.isNotEmpty() },
             relayUrl = pairs[RELAY]?.trim()?.takeIf { it.isNotEmpty() },
             supportCode = pairs[CODE]?.trim()?.takeIf { it.isNotEmpty() },

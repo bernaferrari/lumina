@@ -4,9 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
@@ -25,11 +25,7 @@ import java.awt.event.KeyEvent as AwtKeyEvent
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-actual fun Modifier.sessionHardwareInput(
-    enabled: Boolean,
-    reverseScroll: Boolean,
-    viewModel: SessionViewModel,
-): Modifier {
+actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolean, viewModel: SessionViewModel): Modifier {
     LaunchedEffect(enabled) {
         if (!enabled) {
             viewModel.flushRemoteModifiers()

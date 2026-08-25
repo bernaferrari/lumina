@@ -13,6 +13,7 @@ import com.luminaflex.engine.platform.resolveIncomingDirectory
 import com.luminaflex.engine.platform.toRemoteDisplay
 import com.luminaflex.engine.protocol.AudioFrame
 import com.luminaflex.engine.protocol.ClipboardPayload
+import com.luminaflex.engine.protocol.ConnectionEvent
 import com.luminaflex.engine.protocol.FileTransferHandle
 import com.luminaflex.engine.protocol.FileTransferProgress
 import com.luminaflex.engine.protocol.FileTransferRequest
@@ -34,6 +35,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.min
 import kotlin.time.Clock
 
 /** Microsoft RDP viewer — Rust [lumina-rdp] / IronRDP on desktop and Android. */
@@ -51,6 +53,12 @@ class RdpProtocolEngine(
         private set
 
     private var sessionJob: Job? = null
+
+    // Mid-session transport failures retry openSession like the VNC engine;
+    // exhaustion is reported through connectionEvents instead of crashing.
+    private var reconnectAttempts = 0
+    private var lastSession: NegotiatedSession? = null
+    private val _connectionEvents = MutableSharedFlow<ConnectionEvent>(extraBufferCapacity = 4)
 
     private val _videoFrames = MutableSharedFlow<VideoFrame>(extraBufferCapacity = 2)
     private val _clipboard = MutableSharedFlow<ClipboardPayload>(extraBufferCapacity = 4)
@@ -74,10 +82,17 @@ class RdpProtocolEngine(
 
     override fun observeDisplays(): Flow<List<RemoteDisplay>> = _displays.asStateFlow()
 
-    override fun observeRemoteAudio(): Flow<AudioFrame> = _remoteAudio.asSharedFlow()
+    /** Session lifecycle events (reconnect attempts, unrecoverable failures). */
+    override fun observeConnectionEvents(): Flow<ConnectionEvent> = _connectionEvents.asSharedFlow()
 
     override suspend fun connect(session: NegotiatedSession): Result<Unit> = runCatching {
         disconnect().getOrThrow()
+        lastSession = session
+        reconnectAttempts = 0
+        openSession(session)
+    }
+
+    private suspend fun openSession(session: NegotiatedSession) {
         val endpoint =
             parseRdpEndpoint(session.hostAddress)
                 ?: error("RDP host address missing (expected rdp://host:3389)")
@@ -103,6 +118,8 @@ class RdpProtocolEngine(
     override suspend fun disconnect(): Result<Unit> = runCatching {
         sessionJob?.cancel()
         sessionJob = null
+        lastSession = null
+        reconnectAttempts = 0
         if (isConnected) {
             PlatformRust.rdpDisconnect()
         }
@@ -467,10 +484,36 @@ class RdpProtocolEngine(
                 delay(16)
             }
         } catch (_: CancellationException) {
-        } catch (_: Throwable) {
+            // expected on disconnect
+        } catch (error: Throwable) {
             isConnected = false
             _metrics.value = _metrics.value.copy(fps = 0.0)
+            attemptReconnect(error)
         }
+    }
+
+    /**
+     * Mirrors the VNC engine's recovery, but never rethrows: budget exhaustion
+     * or a failed retry is reported via [ConnectionEvent.UnrecoverableError]
+     * so the ViewModel can surface ERROR without an unhandled exception.
+     */
+    private suspend fun attemptReconnect(cause: Throwable) {
+        val session = lastSession ?: run {
+            _connectionEvents.tryEmit(ConnectionEvent.UnrecoverableError(cause))
+            return
+        }
+        while (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+            reconnectAttempts++
+            _connectionEvents.tryEmit(ConnectionEvent.Reconnecting(reconnectAttempts))
+            delay(min(30_000L, 1_000L shl (reconnectAttempts - 1)))
+            if (runCatching { openSession(session) }.isSuccess) return
+        }
+        reconnectAttempts = 0
+        _connectionEvents.tryEmit(ConnectionEvent.UnrecoverableError(cause))
+    }
+
+    companion object {
+        private const val MAX_RECONNECT_ATTEMPTS = 5
     }
 }
 

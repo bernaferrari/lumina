@@ -68,7 +68,7 @@
     <!-- Settings -->
     <string name="settings_title">Ajustes</string>
     <string name="settings_done">Hecho</string>
-    <string name="settings_intro">Cambia esto solo si quieres: los valores predeterminados sirven para la mayoría.</string>
+    <string name="settings_intro">Personaliza la búsqueda de dispositivos, la transmisión y la privacidad.</string>
     <string name="settings_auto_find">Buscar dispositivos automáticamente</string>
     <string name="settings_auto_find_desc">Busca equipos en tu Wi‑Fi al abrir la aplicación.</string>
     <string name="settings_auto_find_soon">Próximamente en este dispositivo: introduce una dirección o usa un equipo guardado por ahora.</string>
@@ -198,4 +198,44 @@
     <string name="onb_remote_title">Control remoto</string>
     <string name="onb_open_accessibility">Abrir ajustes de Accesibilidad</string>
     <string name="onb_start_sharing">Empezar a compartir</string>
+
+    <!-- Ajustes de códec -->
+    <string name="settings_codec">Códec</string>
+    <string name="settings_resolution_cap">Límite de resolución</string>
+    <string name="settings_frame_rate_cap">Límite de fotogramas por segundo</string>
+
+    <!-- Editor de equipos RDP -->
+    <string name="rdp_add_title">Añadir PC con Windows</string>
+    <string name="rdp_edit_title">Editar PC con Windows</string>
+    <string name="rdp_editor_description">Conéctate a un equipo Windows con Escritorio remoto.</string>
+    <string name="field_name">Nombre</string>
+    <string name="field_host">Host</string>
+    <string name="field_port">Puerto</string>
+    <string name="field_username">Usuario</string>
+    <string name="field_domain_optional">Dominio (opcional)</string>
+    <string name="field_password_optional">Contraseña (opcional)</string>
+    <string name="rdp_sftp_title">Acceso a archivos por OpenSSH</string>
+    <string name="rdp_sftp_description">Explora este PC con Windows por SFTP. El servidor OpenSSH debe estar activado.</string>
+    <string name="rdp_ssh_host">Host SSH</string>
+    <string name="rdp_ssh_host_hint">Igual que el host RDP si se deja vacío</string>
+    <string name="rdp_ssh_port">Puerto SSH</string>
+    <string name="rdp_ssh_username">Usuario SSH</string>
+    <string name="rdp_ssh_password">Contraseña SSH</string>
+    <string name="rdp_private_key_optional">Ruta de clave privada (opcional)</string>
+    <string name="rdp_wake_mac_optional">MAC para despertar (opcional)</string>
+    <string name="rdp_save">Guardar equipo</string>
+    <string name="rdp_update">Actualizar equipo</string>
+
+    <!-- Solicitud de permisos autorizada por el host -->
+    <string name="permission_request_title">Solicitud de permiso</string>
+    <string name="permission_viewer_requests">El visor solicita: %1$s</string>
+    <string name="permission_reason">Motivo: %1$s</string>
+    <string name="permission_always">Permitir en esta sesión</string>
+    <string name="permission_allow_once">Permitir una vez</string>
+    <string name="permission_deny">Denegar</string>
+    <string name="permission_action_input">Control de entrada</string>
+    <string name="permission_action_file">Transferencia de archivos</string>
+    <string name="permission_action_clipboard">Sincronización del portapapeles</string>
+    <string name="permission_action_tunnel">Túnel de red</string>
+    <string name="permission_action_chat">Chat</string>
 </resources>

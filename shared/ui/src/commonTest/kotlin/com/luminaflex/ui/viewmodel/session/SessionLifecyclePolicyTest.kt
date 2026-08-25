@@ -1,5 +1,7 @@
 package com.luminaflex.ui.viewmodel.session
 
+import com.luminaflex.domain.model.AppSettings
+import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.engine.rust.RustBridgeErrorMapping
 import kotlin.test.Test
@@ -144,6 +146,86 @@ class SessionLifecyclePolicyTest {
                 "host",
                 "deadbeef",
                 mapOf("host" to "cafebabe"),
+            ),
+        )
+    }
+
+    @Test
+    fun autoReconnectDecision_waits_while_budget_remains() {
+        val config = LuminaConfig()
+        assertEquals(
+            AutoReconnectDecision.WAIT,
+            SessionLifecyclePolicy.autoReconnectDecision(
+                attemptIndex = 0,
+                config = config,
+                message = "connection reset by peer",
+                currentStatus = ConnectionStatus.RECONNECTING,
+            ),
+        )
+        // Last in-budget attempt (index 4) still waits.
+        assertEquals(
+            AutoReconnectDecision.WAIT,
+            SessionLifecyclePolicy.autoReconnectDecision(4, config, "timeout", ConnectionStatus.RECONNECTING),
+        )
+    }
+
+    @Test
+    fun autoReconnectDecision_exhausts_after_max_attempts() {
+        assertEquals(
+            AutoReconnectDecision.EXHAUSTED,
+            SessionLifecyclePolicy.autoReconnectDecision(
+                SessionLifecyclePolicy.MAX_AUTO_RECONNECT_ATTEMPTS,
+                LuminaConfig(),
+                "connection reset by peer",
+                ConnectionStatus.RECONNECTING,
+            ),
+        )
+    }
+
+    @Test
+    fun autoReconnectDecision_skips_when_disabled_or_non_transient() {
+        val disabled = LuminaConfig(app = AppSettings(autoReconnectSessions = false))
+        assertEquals(
+            AutoReconnectDecision.SKIP,
+            SessionLifecyclePolicy.autoReconnectDecision(
+                0,
+                disabled,
+                "connection reset by peer",
+                ConnectionStatus.RECONNECTING,
+            ),
+        )
+        // Fatal failures (e.g. auth) never auto-reconnect even when enabled.
+        assertEquals(
+            AutoReconnectDecision.SKIP,
+            SessionLifecyclePolicy.autoReconnectDecision(
+                0,
+                LuminaConfig(),
+                "invalid password",
+                ConnectionStatus.RECONNECTING,
+            ),
+        )
+    }
+
+    @Test
+    fun autoReconnectDecision_skips_when_user_cancelled_during_wait() {
+        // The user disconnected while the reconnect delay was elapsing — bail out
+        // regardless of remaining budget.
+        assertEquals(
+            AutoReconnectDecision.SKIP,
+            SessionLifecyclePolicy.autoReconnectDecision(
+                1,
+                LuminaConfig(),
+                "connection reset by peer",
+                ConnectionStatus.DISCONNECTED,
+            ),
+        )
+        assertEquals(
+            AutoReconnectDecision.SKIP,
+            SessionLifecyclePolicy.autoReconnectDecision(
+                1,
+                LuminaConfig(),
+                "connection reset by peer",
+                ConnectionStatus.CONNECTED,
             ),
         )
     }

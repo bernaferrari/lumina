@@ -16,14 +16,14 @@ class InvitationLinksTest {
         )
 
     @Test
-    fun buildDeepLinkEmitsAllPresentFields() {
+    fun buildDeepLinkOmitsPassword() {
         val link = InvitationLinks.buildDeepLink(full)
         assertNotNull(link)
         assertEquals(true, link.startsWith("lumina://connect?"))
         // device id appears verbatim (digits only, no encoding)
         assertEquals(true, link.contains("deviceId=123456789"))
-        // password with space/special char must be percent-encoded
-        assertEquals(true, link.contains("password=p%40ss%20word"))
+        // the long-lived device password must never be embedded in a shareable link
+        assertEquals(false, link.contains("password"))
         // relay url value is fully encoded
         assertEquals(true, link.contains("relay=https%3A%2F%2Frelay.example.com"))
         assertEquals(true, link.contains("code=ABC123"))
@@ -48,9 +48,11 @@ class InvitationLinksTest {
     fun buildWebUrlUsesRelayHostWithFragment() {
         val url = InvitationLinks.buildWebUrl(full)
         assertEquals(
-            "https://relay.example.com/#deviceId=123456789&password=p%40ss%20word&code=ABC123",
+            "https://relay.example.com/#deviceId=123456789&code=ABC123",
             url,
         )
+        // the password must never appear in the scannable web URL fragment either
+        assertEquals(false, url!!.contains("password"))
     }
 
     @Test
@@ -62,7 +64,8 @@ class InvitationLinksTest {
     fun parseRoundTripsAppDeepLink() {
         val link = InvitationLinks.buildDeepLink(full)!!
         val parsed = InvitationLinks.parse(link)
-        assertEquals(full, parsed)
+        // password is deliberately dropped from links, everything else round-trips
+        assertEquals(full.copy(password = null), parsed)
     }
 
     @Test
@@ -70,7 +73,7 @@ class InvitationLinksTest {
         val url = InvitationLinks.buildWebUrl(full)!!
         val parsed = InvitationLinks.parse(url)
         // web URLs embed relay via the host (not a param), so round-trip still carries it
-        assertEquals(full, parsed)
+        assertEquals(full.copy(password = null), parsed)
     }
 
     @Test
@@ -99,5 +102,16 @@ class InvitationLinksTest {
     fun parseDecodesPlusAsSpace() {
         val parsed = InvitationLinks.parse("lumina://connect?deviceId=999&password=ab+c")
         assertEquals(SessionInvitation(deviceId = "999", password = "ab c"), parsed)
+    }
+
+    @Test
+    fun parseStillAcceptsLegacyLinksWithPassword() {
+        // Links generated before password removal keep working on old app versions.
+        val parsed =
+            InvitationLinks.parse("lumina://connect?deviceId=111222333&password=legacy")
+        assertEquals(
+            SessionInvitation(deviceId = "111222333", password = "legacy"),
+            parsed,
+        )
     }
 }

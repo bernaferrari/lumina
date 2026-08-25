@@ -13,8 +13,8 @@ import androidx.compose.ui.geometry.Size
  * Map a canvas-space point into normalized `[0,1]` frame coordinates, accounting
  * for the letterboxed (fit-center) placement of the frame inside the canvas.
  */
-internal fun mapToFrame(x: Float, y: Float, canvasSize: Size, frameWidth: Int, frameHeight: Int): Pair<Float, Float> {
-    return com.luminaflex.ui.viewmodel.session.SessionInputMath.mapToFrameWithLetterbox(
+internal fun mapToFrame(x: Float, y: Float, canvasSize: Size, frameWidth: Int, frameHeight: Int): Pair<Float, Float> =
+    com.luminaflex.ui.viewmodel.session.SessionInputMath.mapToFrameWithLetterbox(
         canvasX = x,
         canvasY = y,
         canvasWidth = canvasSize.width,
@@ -22,21 +22,15 @@ internal fun mapToFrame(x: Float, y: Float, canvasSize: Size, frameWidth: Int, f
         frameWidth = frameWidth,
         frameHeight = frameHeight,
     ) ?: (0f to 0f)
-}
 
 /**
  * Convert a trackpad drag delta (px) into integer scroll ticks, using the same
  * ~4px-per-tick mapping as the legacy inline handler. Returns `(scrollX, scrollY)`.
  */
-internal fun computeTrackpadScroll(
-    dragAmountX: Float,
-    dragAmountY: Float,
-    naturalScroll: Boolean = true,
-): Pair<Int, Int> {
-    return com.luminaflex.ui.viewmodel.session.SessionInputMath.mapScrollDelta(
+internal fun computeTrackpadScroll(dragAmountX: Float, dragAmountY: Float, naturalScroll: Boolean = true): Pair<Int, Int> =
+    com.luminaflex.ui.viewmodel.session.SessionInputMath.mapScrollDelta(
         pixelDeltaX = dragAmountX,
         pixelDeltaY = dragAmountY,
         naturalScroll = naturalScroll,
         pixelsPerUnit = 4f,
     )
-}

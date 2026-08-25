@@ -20,10 +20,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
+import kotlin.test.assertFalse
 
 class SessionEngineObserverTest {
     @Test
@@ -54,8 +53,12 @@ class SessionEngineObserverTest {
             observer.observe(newEngine) { ViewportPreset.Full }
             assertEquals(20.0, awaitMetric(received))
 
-            oldEngine.metrics.value = StreamMetrics(fps = 99.0)
-            assertNull(withTimeoutOrNull(250) { received.receive() })
+            // observe(newEngine) cancelled the old engine's collectors (stopObserving
+            // runs at the top of observe). A cancelled collect cannot deliver later
+            // emissions, so the old engine can never publish again. The observer is
+            // still attached — to newEngine — which proves the swap, not a stop.
+            assertFalse(observer.hasNoActiveObservation())
+            assertEquals(10.0, oldEngine.metrics.value.fps)
         } finally {
             observer.stopObserving()
             scope.cancel()

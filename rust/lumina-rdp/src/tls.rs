@@ -14,17 +14,6 @@ use x509_cert::der::Decode as _;
 
 pub type TlsStream = StreamOwned<ClientConnection, TcpStream>;
 
-/// Upgrade a plain RDP TCP stream to TLS, accepting the server certificate on a
-/// trust-on-first-use basis (no pinned fingerprint is enforced).
-///
-/// Prefer [`upgrade_with_fingerprint`] when a previously recorded fingerprint is
-/// available, so a man-in-the-middle presenting a different certificate is rejected.
-pub fn upgrade(stream: TcpStream, server_name: String) -> anyhow::Result<(TlsStream, Vec<u8>)> {
-    let (tls_stream, server_public_key, _fingerprint) =
-        upgrade_with_fingerprint(stream, server_name, None)?;
-    Ok((tls_stream, server_public_key))
-}
-
 /// Upgrade a plain RDP TCP stream to TLS using trust-on-first-use certificate
 /// fingerprint pinning.
 ///

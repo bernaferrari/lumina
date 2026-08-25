@@ -23,7 +23,7 @@ pub use file_browser::{
 };
 pub use file_transfer::{
     finish_transfer, incoming_directory, register_incoming_transfer, set_incoming_directory,
-    transfer_file_name, transfer_total_bytes, write_incoming_chunk,
+    transfer_file_name, transfer_total_bytes, transfer_written_bytes, write_incoming_chunk,
 };
 pub use protocol::{VideoPacket, FLAG_KEYFRAME, PACKET_MAGIC};
 pub use session::{SessionConfig, SessionHandle, SessionManager, SessionState};

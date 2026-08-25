@@ -102,7 +102,11 @@ pub struct ClipboardPayload {
 }
 
 impl ClipboardPayload {
-    pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+    /// 2.5 MiB of raw PNG keeps the base64-inflated sealed control record
+    /// safely below [`MAX_CONTROL_PAYLOAD_BYTES`] (base64 expands 4/3, plus
+    /// header/nonce/tag overhead), so an oversized image is refused at the
+    /// source instead of fatally erroring the peer's receive loop.
+    pub const MAX_IMAGE_BYTES: usize = 2 * 1024 * 1024 + 512 * 1024;
 
     pub fn text_only(text: impl Into<String>) -> Self {
         Self {

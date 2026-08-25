@@ -1,13 +1,13 @@
 use lumina_core::control::{ControlMessage, FileStartPayload, FILE_CHUNK_SIZE};
 use lumina_core::error::Result;
 use lumina_core::file_browser::resolve_download_file;
-use lumina_transport::quic::ControlStream;
+use lumina_transport::quic::SharedControlSender;
 use lumina_transport::webrtc::WebRtcConnection;
 use std::fs::File;
 use std::io::Read;
 
 pub async fn send_file_to_viewer(
-    stream: &mut ControlStream,
+    stream: &mut SharedControlSender,
     requested_path: &str,
     transfer_id: &str,
 ) -> Result<()> {

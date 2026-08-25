@@ -99,4 +99,37 @@ class CredentialVaultTest {
         assertNull(vault.password("nope"))
         assertNull(vault.vncPassword("nope"))
     }
+
+    @Test
+    fun removeClearsVncAndRdpPasswordButKeepsSshNamespacedRow() = runBlocking {
+        val vault = CredentialVault(newDatabase())
+        vault.saveVncPassword("host-1", "Office Mac", "vnc-pass")
+        vault.saveSshPassword("host-1", "Office Mac", "ssh-pass")
+
+        // deleteVncMachine/deleteRdpMachine call both remove() and removeSshPassword().
+        vault.remove("host-1")
+        assertNull(vault.password("host-1"))
+        assertNull(vault.vncPassword("host-1"))
+        // The SSH row lives under "host-1#ssh"; remove(hostId) alone must not touch it.
+        assertEquals("ssh-pass", vault.sshPassword("host-1"))
+
+        vault.removeSshPassword("host-1")
+        assertNull(vault.sshPassword("host-1"))
+    }
+
+    @Test
+    fun removalsAreScopedToHostAndLeaveOtherRowsIntact() = runBlocking {
+        val vault = CredentialVault(newDatabase())
+        vault.saveVncPassword("host-1", "Office Mac", "vnc-pass-1")
+        vault.saveSshPassword("host-1", "Office Mac", "ssh-pass-1")
+        vault.saveVncPassword("host-2", "Laptop", "vnc-pass-2")
+
+        vault.remove("host-1")
+        vault.removeSshPassword("host-1")
+
+        assertNull(vault.password("host-1"))
+        assertNull(vault.sshPassword("host-1"))
+        assertEquals("vnc-pass-2", vault.password("host-2"))
+        assertEquals("vnc-pass-2", vault.vncPassword("host-2"))
+    }
 }

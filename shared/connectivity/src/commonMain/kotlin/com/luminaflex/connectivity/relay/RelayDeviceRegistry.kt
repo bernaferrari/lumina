@@ -183,11 +183,11 @@ class KtorRelayDeviceRegistry(private val configRepository: ConfigRepository) : 
         val token =
             connectivity.relayDeviceToken?.trim()?.takeIf { it.isNotEmpty() }
                 ?: error("Missing relay device token")
-        // Support code is best-effort: a usable invitation only needs device id +
-        // password, so a transient relay hiccup must not block sharing.
+        // The support code is the only credential carried by shared links
+        // (the device password is never embedded), so a link without one is
+        // unusable — surface relay failures instead of degrading to a dead link.
         val supportCode =
-            runCatching { createSupportCode(relayUrl, deviceId, token).code }
-                .getOrNull()
+            createSupportCode(relayUrl, deviceId, token).code
         com.luminaflex.domain.model.SessionInvitation(
             deviceId = deviceId,
             password = connectivity.relayDevicePassword?.takeIf { it.isNotBlank() },

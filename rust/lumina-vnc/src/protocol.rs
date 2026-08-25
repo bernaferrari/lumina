@@ -31,6 +31,9 @@ pub struct VncConnectOptions {
     pub auth_mode: VncAuthMode,
     pub ssh_tunnel: Option<SshTunnelOptions>,
     pub use_tls: bool,
+    /// Trust-on-first-use pin: when set, the server certificate's SHA-256
+    /// fingerprint must match exactly or the TLS upgrade is refused.
+    pub pinned_fingerprint: Option<String>,
 }
 
 #[derive(Debug, Clone)]

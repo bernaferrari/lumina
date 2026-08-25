@@ -57,6 +57,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.koin.core.annotation.Factory
 import org.koin.core.annotation.Named
 import org.orbitmvi.orbit.Container
@@ -109,7 +110,14 @@ class SessionViewModel(
         }
     }
 
+    // Connection bookkeeping. All writes happen inside Orbit intents, which the
+    // event loop serializes on Dispatchers.Default — the single-writer rule below
+    // relies on that confinement. close() is the one out-of-intent entry point;
+    // its cleanup work is funneled through an intent first (see [close]).
     private var engine: ProtocolEngine? = null
+
+    /** Cross-thread flag: set from Main during composition disposal, read by intents. */
+    @Volatile
     private var closed = false
     private var lastProfile: ConnectionProfile? = null
 
@@ -600,7 +608,13 @@ class SessionViewModel(
                 return@intent
             }
         scope.launch {
-            credentialVault.saveRdpPassword(pending.hostId, pending.displayName, password)
+            runCatching {
+                credentialVault.saveRdpPassword(pending.hostId, pending.displayName, password)
+            }.onFailure { error ->
+                postSideEffect(
+                    SessionSideEffect.ShowToast(error.message ?: "Couldn't save the RDP password on this device."),
+                )
+            }
         }
         openProtocolConnection(
             hostId = pending.hostId,
@@ -727,11 +741,19 @@ class SessionViewModel(
                 }
                 negotiated.vncPassword?.let { savedPassword ->
                     scope.launch {
-                        credentialVault.saveVncPassword(
-                            hostId = hostId,
-                            displayName = state.hostDisplayName,
-                            password = savedPassword,
-                        )
+                        runCatching {
+                            credentialVault.saveVncPassword(
+                                hostId = hostId,
+                                displayName = state.hostDisplayName,
+                                password = savedPassword,
+                            )
+                        }.onFailure { error ->
+                            postSideEffect(
+                                SessionSideEffect.ShowToast(
+                                    error.message ?: "Couldn't save the VNC password on this device.",
+                                ),
+                            )
+                        }
                     }
                 }
                 val bridgeRecording = protocolBridgeSession && isSessionRecordingExportSupported()
@@ -895,27 +917,43 @@ class SessionViewModel(
                     }
                     return@launch
                 }
-            autoReconnectAttempts = attempt + 1
-            intent {
-                frameSink.value = null
-                lastFramePresets = null
-                lastFrameViewport = null
-                reduce {
-                    state.copy(
-                        connectionStatus = ConnectionStatus.RECONNECTING,
-                        errorMessage =
-                        SessionLifecyclePolicy.reconnectingStatusMessage(
-                            attempt,
-                            delayMs,
-                        ),
-                    )
-                }
-            }
+            intent { beginAutoReconnectAttempt(attempt, delayMs) }
             kotlinx.coroutines.delay(delayMs)
-            val hostId = container.stateFlow.value.hostId
-            val profile = lastProfile ?: return@launch
-            // Bail if the user disconnected while we were waiting.
-            if (container.stateFlow.value.connectionStatus != ConnectionStatus.RECONNECTING) return@launch
+            // The engine teardown + reconnect below must run as an intent: Orbit
+            // serializes intents on its event loop, so this cannot interleave with
+            // connect/retryConnect/disconnect mutating [engine] concurrently.
+            intent { completeAutoReconnect(attempt, delayMs) }
+        }
+    }
+
+    /** Runs inside an intent — single-writer alongside the other connection intents. */
+    private fun beginAutoReconnectAttempt(attempt: Int, delayMs: Long) {
+        autoReconnectAttempts = attempt + 1
+        frameSink.value = null
+        lastFramePresets = null
+        lastFrameViewport = null
+        intent {
+            reduce {
+                state.copy(
+                    connectionStatus = ConnectionStatus.RECONNECTING,
+                    errorMessage =
+                    SessionLifecyclePolicy.reconnectingStatusMessage(
+                        attempt,
+                        delayMs,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** Runs inside an intent after the backoff delay; no-ops unless still reconnecting. */
+    private fun completeAutoReconnect(attempt: Int, delayMs: Long) {
+        if (autoReconnectAttempts != attempt + 1) return
+        val hostId = container.stateFlow.value.hostId
+        val profile = lastProfile ?: return
+        // Bail if the user disconnected while we were waiting.
+        if (container.stateFlow.value.connectionStatus != ConnectionStatus.RECONNECTING) return
+        intent {
             engineObserver.stopObserving()
             engine?.disconnect()
             engine = null
@@ -999,15 +1037,34 @@ class SessionViewModel(
      * Composition lifecycle cleanup. Unlike [disconnect], this does not emit a
      * navigation side effect; it closes native/session resources and then
      * cancels every collector owned by this factory-scoped model.
+     *
+     * Runs on the composition (Main) thread while intents run on Orbit's event
+     * loop, so the engine snapshot is taken inside an intent first: intents are
+     * serialized, meaning once this cleanup intent has drained no in-flight or
+     * queued intent can assign [engine] afterwards, and [closed] makes later
+     * reconnect paths no-op. The captured engine is torn down outside the
+     * intent, since disconnect() may block and must not stall the event loop.
      */
     fun close() {
         if (closed) return
         closed = true
-        engineObserver.stopObserving()
-        adaptiveQualityLevelJob?.cancel()
-        adaptiveQualityLevelJob = null
-        val activeEngine = engine
-        engine = null
+        val activeEngine =
+            runCatching {
+                var snapshot: ProtocolEngine? = null
+                kotlinx.coroutines.runBlocking {
+                    withTimeoutOrNull(2_000) {
+                        intent {
+                            if (!closed) return@intent
+                            engineObserver.stopObserving()
+                            adaptiveQualityLevelJob?.cancel()
+                            adaptiveQualityLevelJob = null
+                            snapshot = engine
+                            engine = null
+                        }
+                    }
+                }
+                snapshot
+            }.getOrNull()
         scope.launch {
             runCatching { sessionMedia.stopAll(activeEngine) }
             runCatching { activeEngine?.disconnect() }

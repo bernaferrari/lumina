@@ -12,11 +12,29 @@ LuminaFlex is Kotlin Multiplatform + Compose over a Rust core. This gets you fro
 | **Android SDK + NDK** | minSdk 26 | set `ANDROID_HOME`; `cargo install cargo-ndk` for mobile |
 | **Xcode** | current | iOS + macOS hardware paths (macOS only) |
 
+### Linux
+
 ```bash
-# Linux system deps (capture/encode libs) — install once
+# System deps (capture/encode libs) — install once
 sudo apt-get install -y libpipewire-0.3-dev libvpx-dev libopus-dev libdav1d-dev \
   libssl-dev libxcb1-dev libwayland-dev pkg-config nasm yasm
 ```
+
+### macOS
+
+```bash
+# Mirrors the CI macos-rust job (.github/workflows/ci.yml)
+brew install dav1d libvpx opus pkg-config
+```
+
+### Windows
+
+- Visual Studio Build Tools with the **C++ workload** for the
+  `x86_64-pc-windows-msvc` target (DXGI / Media Foundation headers).
+- CI's windows-rust job only runs `cargo check -p lumina-encode --features windows-mf`
+  because GitHub runners pre-install MSVC; a local full-workspace build may surface
+  additional requirements (e.g. OpenSSL for `openssl-sys`) — follow the
+  `cargo build` output if a crate complains about missing native deps.
 
 ## Get the code
 
@@ -35,6 +53,46 @@ git clone https://github.com/bernaferrari/luminaflex && cd luminaflex
 docker compose up --build                  # relay (HTTP :8080 · QUIC :4433)
 ./scripts/demo-web.sh                      # web viewer → http://127.0.0.1:8080
 ```
+
+### iOS (viewer framework — no in-repo app shell)
+
+The repo ships **no Xcode project or Podfile**, so iOS cannot be launched from
+source alone; you integrate the produced frameworks into your own Xcode app.
+Two parallel artifacts exist:
+
+1. **`LuminaFlex` static framework** (`:app:ios`) — a Compose UI shell factory
+   only (`MainViewController()`); CI links it but nothing runs it.
+2. **The CocoaPods pair** (the intended Xcode consumption path):
+   [`shared/engine/lumina-ffi-ios/LuminaFfi.podspec`](shared/engine/lumina-ffi-ios/LuminaFfi.podspec)
+   (Rust XCFramework + Swift media views such as `LuminaGpuVideoView`) and
+   [`shared/engine/LuminaEngine.podspec`](shared/engine/LuminaEngine.podspec)
+   (Kotlin engine framework via a `syncFramework` script phase; depends on `LuminaFfi`).
+
+```bash
+# 1. Rust XCFramework + Swift bindings → shared/engine/lumina-ffi-ios/Sources
+./scripts/build-rust-mobile.sh
+
+# 2. Required before the first `pod install` (the podspec's syncFramework
+#    phase needs a framework to exist)
+./gradlew :shared:engine:generateDummyFramework
+
+# 3. In your Xcode app's Podfile, reference both local pods:
+#    pod 'LuminaFfi', :path => '../shared/engine/lumina-ffi-ios'
+#    pod 'LuminaEngine', :path => '../shared/engine'
+pod install
+```
+
+Then open the `.xcworkspace`, and:
+
+- **Simulator:** pick an iOS simulator destination and Run
+  (`xcrun simctl list devices available` to list them).
+- **Device:** select your device, set a signing team, and Run.
+
+In Swift, host the Compose UI with `MainViewController()` from the Kotlin
+framework, or embed the `LuminaGpuVideoView` media views directly. These last
+steps describe the intended flow from the podspecs; they are not exercised by
+any in-repo harness (CI only runs `:app:ios:linkDebugFrameworkIosSimulatorArm64`),
+so treat them as guidance rather than verified instructions.
 
 ## UniFFI bindings
 

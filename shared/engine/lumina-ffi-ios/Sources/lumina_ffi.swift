@@ -891,10 +891,11 @@ public struct LuminaRdpConnectConfig: Equatable, Hashable {
     public var domain: String?
     public var width: UInt16
     public var height: UInt16
+    public var pinnedFingerprint: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(host: String, port: UInt16, username: String, password: String, domain: String?, width: UInt16, height: UInt16) {
+    public init(host: String, port: UInt16, username: String, password: String, domain: String?, width: UInt16, height: UInt16, pinnedFingerprint: String?) {
         self.host = host
         self.port = port
         self.username = username
@@ -902,7 +903,9 @@ public struct LuminaRdpConnectConfig: Equatable, Hashable {
         self.domain = domain
         self.width = width
         self.height = height
+        self.pinnedFingerprint = pinnedFingerprint
     }
+
 
     
 
@@ -926,7 +929,8 @@ public struct FfiConverterTypeLuminaRdpConnectConfig: FfiConverterRustBuffer {
                 password: FfiConverterString.read(from: &buf), 
                 domain: FfiConverterOptionString.read(from: &buf), 
                 width: FfiConverterUInt16.read(from: &buf), 
-                height: FfiConverterUInt16.read(from: &buf)
+                height: FfiConverterUInt16.read(from: &buf), 
+                pinnedFingerprint: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -938,6 +942,7 @@ public struct FfiConverterTypeLuminaRdpConnectConfig: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.domain, into: &buf)
         FfiConverterUInt16.write(value.width, into: &buf)
         FfiConverterUInt16.write(value.height, into: &buf)
+        FfiConverterOptionString.write(value.pinnedFingerprint, into: &buf)
     }
 }
 
@@ -1639,26 +1644,24 @@ public struct LuminaVncConnectConfig: Equatable, Hashable {
     public var endpoint: String
     public var password: String?
     public var username: String?
-    /**
-     * AUTO | VNC_PASSWORD | MACOS_LOGIN | NONE
-     */
-    public var authMode: String
-    public var ssh: LuminaVncSshConfig?
     public var useTls: Bool
+    public var pinnedFingerprint: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(endpoint: String, password: String?, username: String?, 
         /**
          * AUTO | VNC_PASSWORD | MACOS_LOGIN | NONE
-         */authMode: String, ssh: LuminaVncSshConfig?, useTls: Bool) {
+         */authMode: String, ssh: LuminaVncSshConfig?, useTls: Bool, pinnedFingerprint: String?) {
         self.endpoint = endpoint
         self.password = password
         self.username = username
         self.authMode = authMode
         self.ssh = ssh
         self.useTls = useTls
+        self.pinnedFingerprint = pinnedFingerprint
     }
+
 
     
 
@@ -1681,7 +1684,8 @@ public struct FfiConverterTypeLuminaVncConnectConfig: FfiConverterRustBuffer {
                 username: FfiConverterOptionString.read(from: &buf), 
                 authMode: FfiConverterString.read(from: &buf), 
                 ssh: FfiConverterOptionTypeLuminaVncSshConfig.read(from: &buf), 
-                useTls: FfiConverterBool.read(from: &buf)
+                useTls: FfiConverterBool.read(from: &buf),
+                pinnedFingerprint: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -1692,11 +1696,9 @@ public struct FfiConverterTypeLuminaVncConnectConfig: FfiConverterRustBuffer {
         FfiConverterString.write(value.authMode, into: &buf)
         FfiConverterOptionTypeLuminaVncSshConfig.write(value.ssh, into: &buf)
         FfiConverterBool.write(value.useTls, into: &buf)
+        FfiConverterOptionString.write(value.pinnedFingerprint, into: &buf)
     }
 }
-
-
-#if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
 public func FfiConverterTypeLuminaVncConnectConfig_lift(_ buf: RustBuffer) throws -> LuminaVncConnectConfig {

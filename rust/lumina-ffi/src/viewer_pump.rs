@@ -32,11 +32,19 @@ pub(crate) struct DecodePumpState {
     pub sampler: StreamMetricsSampler,
     /// Timestamp (µs) of the last frame stored for `capture_screenshot`.
     last_screenshot_store_us: u64,
+    /// Consecutive hardware decodes that yielded no output before the
+    /// GPU→software stall fallback engages.
+    consecutive_no_output: u32,
 }
 
 /// Screenshot cache interval (~2 Hz). Readback is off the present hot path.
 #[cfg(feature = "software-decode")]
 const SCREENSHOT_CACHE_MIN_INTERVAL_US: u64 = 500_000;
+
+/// Consecutive hardware decodes with neither output nor error (~1 s at 60 fps)
+/// before the pump assumes the VT session is wedged and switches to software.
+#[cfg(feature = "software-decode")]
+const HW_STALL_NO_OUTPUT_LIMIT: u32 = 60;
 
 #[cfg(feature = "software-decode")]
 impl DecodePumpState {
@@ -44,6 +52,7 @@ impl DecodePumpState {
         Self {
             sampler: StreamMetricsSampler::new(0.0),
             last_screenshot_store_us: 0,
+            consecutive_no_output: 0,
         }
     }
 }
@@ -71,7 +80,6 @@ pub(crate) fn process_video_packet(
     let decode_started = std::time::Instant::now();
     let transport_us = (latency_ms * 1000.0).max(0.0) as u64;
     let now_us = unix_now_us();
-
     if lumina_decode::present::is_active() {
         match decoder.decode_zero_copy(
             &packet.payload,
@@ -81,6 +89,7 @@ pub(crate) fn process_video_packet(
             packet.keyframe,
         ) {
             Ok(Some(decoded)) => {
+                state.consecutive_no_output = 0;
                 let decode_us = decode_started.elapsed().as_micros() as u64;
                 let present_started = std::time::Instant::now();
                 let width = decoded.width;
@@ -119,10 +128,31 @@ pub(crate) fn process_video_packet(
                 return;
             }
             Ok(None) if decoder.uses_hardware_decode() => {
+                state.consecutive_no_output = state.consecutive_no_output.saturating_add(1);
+                if state.consecutive_no_output >= HW_STALL_NO_OUTPUT_LIMIT
+                    && decoder.stall_fallback_supported()
+                {
+                    match decoder.swap_to_software_after_stall() {
+                        Ok(()) => {}
+                        Err(error) => tracing::debug!(
+                            "no software {:?} fallback available: {error}",
+                            decoder.codec()
+                        ),
+                    }
+                    state.consecutive_no_output = 0;
+                }
                 // AU submitted; no output this tick.
                 return;
             }
-            Err(_) if decoder.uses_hardware_decode() => return,
+            Err(error) if decoder.uses_hardware_decode() => {
+                // The AU was never submitted (backend (re)creation failed before any
+                // VT submission), so re-decoding it through the software path is safe.
+                // This engages VideoDecoder's existing keyframe HW→SW swap instead of
+                // silently dropping every access unit behind a black screen.
+                tracing::warn!(
+                    "hardware zero-copy decode failed ({error}); falling back to software"
+                );
+            }
             _ => {}
         }
     }

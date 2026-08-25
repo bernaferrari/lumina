@@ -47,6 +47,13 @@ interface ProtocolEngine {
     /** Chat messages received from the remote host (text, fromHost, epoch millis). */
     fun observeChat(): Flow<ChatMessage> = emptyFlow()
 
+    /**
+     * Mid-session connection lifecycle events (reconnect attempts, unrecoverable
+     * failures). Engines without recovery support emit nothing; default is an
+     * empty flow so existing implementations stay source-compatible.
+     */
+    fun observeConnectionEvents(): Flow<ConnectionEvent> = emptyFlow()
+
     /** Permission requests received from the peer (viewer asks host to elevate a
      * denied action, or the host pushes an elevation prompt). */
     fun observePermissionRequests(): Flow<PermissionRequest> = emptyFlow()
@@ -134,6 +141,15 @@ data class ChatMessage(
     /** Wall-clock epoch milliseconds. */
     val timestampMs: Long,
 )
+
+/** Mid-session connection lifecycle events emitted by engines with recovery. */
+sealed interface ConnectionEvent {
+    /** A reconnect attempt is starting (1-based attempt number). */
+    data class Reconnecting(val attempt: Int) : ConnectionEvent
+
+    /** Reconnect budget exhausted or no session to retry — the session is lost. */
+    data class UnrecoverableError(val cause: Throwable) : ConnectionEvent
+}
 
 /** A request to elevate a denied action, exchanged over the control channel. */
 data class PermissionRequest(

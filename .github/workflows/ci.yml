@@ -6,12 +6,21 @@ on:
   pull_request:
     branches: [main, develop]
 
+# Cancel superseded runs for the same ref. Only PR runs are cancelled
+# in-flight; pushes to main/develop always run to completion.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   rust:
     name: Rust Build & Test
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install system dependencies (xcap/scrap screen capture libs)
         run: |
@@ -19,12 +28,12 @@ jobs:
           sudo apt-get install -y -qq libwayland-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-shm0-dev libxcb-render0-dev libxcb-util-dev libegl-dev libgl-dev libvpx-dev libopus-dev libssl-dev libdav1d-dev libasound2-dev libgbm-dev libva-dev libdrm-dev libxcb-damage0-dev pkg-config nasm yasm
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.96.0
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # 1.96.0 (branch head)
         with:
-          components: clippy
+          components: clippy, llvm-tools
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@63fed3e2fecf6f7b51dc6f043341b79ef82a9ae7 # v2.9.2
         with:
           workspaces: rust
 
@@ -35,7 +44,7 @@ jobs:
         run: cargo fmt --all --manifest-path rust/Cargo.toml -- --check
 
       - name: Install cargo-deny
-        uses: taiki-e/install-action@cargo-deny
+        uses: taiki-e/install-action@d188fec832a53ccc1d60b19754dd398708da38e9 # cargo-deny
 
       - name: Dependency policy and advisories
         run: cargo deny --manifest-path rust/Cargo.toml check
@@ -47,69 +56,93 @@ jobs:
         run: cargo build --release --workspace --manifest-path rust/Cargo.toml
 
       - name: Install cargo-llvm-cov
-        continue-on-error: true
-        uses: taiki-e/install-action@cargo-llvm-cov
+        uses: taiki-e/install-action@562f912bf8a1174eb1007c4afe216a9187a8d722 # cargo-llvm-cov
 
       - name: Generate code coverage
-        continue-on-error: true
         run: cargo llvm-cov --workspace --manifest-path rust/Cargo.toml --lcov --output-path lcov.info
 
       - name: Upload coverage to Codecov
-        continue-on-error: true
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@04b047e8bb82a0c002c8312c1c880fbc6a999d45 # v5
         with:
           files: ./lcov.info
-          fail_ci_if_error: false
+          fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }}
 
   windows-rust:
     name: Rust platform paths (Windows)
     runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.96.0
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # 1.96.0 (branch head)
+        with:
+          components: clippy
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@63fed3e2fecf6f7b51dc6f043341b79ef82a9ae7 # v2.9.2
         with:
           workspaces: rust
       - name: Compile Media Foundation encoder
         run: cargo check -p lumina-encode --manifest-path rust/Cargo.toml --no-default-features --features windows-mf
+      - name: Check workspace (Windows platform paths)
+        run: cargo check --workspace --manifest-path rust/Cargo.toml
+      - name: Check host agent (Windows hardware encoding)
+        run: cargo check -p lumina-host-agent --manifest-path rust/Cargo.toml --features windows-hw
+      - name: Clippy (Windows platform paths)
+        run: cargo clippy --workspace --manifest-path rust/Cargo.toml -- -D warnings
 
   ios-kotlin:
     name: Kotlin platform paths (iOS)
     runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           java-version: 17
           distribution: temurin
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@94baf225fe0a508e581a564467443d0e2379123b # v4.3.0
       - name: Link iOS engine tests and app framework
         run: |
           ./gradlew :shared:engine:linkDebugTestIosSimulatorArm64 \
             :app:ios:linkDebugFrameworkIosSimulatorArm64 \
             --no-daemon
+      - name: Run iOS simulator tests (shared modules)
+        run: |
+          ./gradlew :shared:engine:iosSimulatorArm64Test \
+            :shared:domain:iosSimulatorArm64Test \
+            :shared:connectivity:iosSimulatorArm64Test \
+            :shared:network:iosSimulatorArm64Test \
+            :shared:eventlog:iosSimulatorArm64Test \
+            :shared:ui:iosSimulatorArm64Test \
+            :shared:plugins:iosSimulatorArm64Test \
+            --no-daemon
 
   macos-rust:
     name: Rust Build & Test (macOS)
     runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install native codec dependencies
         run: HOMEBREW_NO_AUTO_UPDATE=1 brew install dav1d libvpx opus pkg-config
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.96.0
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # 1.96.0 (branch head)
         with:
           components: clippy
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@63fed3e2fecf6f7b51dc6f043341b79ef82a9ae7 # v2.9.2
         with:
           workspaces: rust
 
@@ -125,10 +158,11 @@ jobs:
   kotlin:
     name: Kotlin Build & Test
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
-      contents: write
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install system dependencies (xcap/scrap screen capture libs)
         run: |
@@ -136,19 +170,19 @@ jobs:
           sudo apt-get install -y -qq libwayland-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-shm0-dev libxcb-render0-dev libxcb-util-dev libegl-dev libgl-dev libvpx-dev libopus-dev libssl-dev libdav1d-dev libasound2-dev libgbm-dev libva-dev libdrm-dev libxcb-damage0-dev pkg-config nasm yasm
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           java-version: 17
           distribution: temurin
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.96.0
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # 1.96.0 (branch head)
 
       - name: Generate UniFFI Kotlin bindings
         run: ./scripts/bindgen-kotlin.sh
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@94baf225fe0a508e581a564467443d0e2379123b # v4.3.0
 
       - name: Kotlin formatting and style
         run: ./gradlew ktlintCheck --no-daemon
@@ -159,6 +193,7 @@ jobs:
       - name: Run desktop tests
         run: |
           ./gradlew :app:desktop:desktopTest \
+            :host-agent:test \
             :shared:domain:desktopTest \
             :shared:connectivity:desktopTest \
             :shared:engine:desktopTest \
@@ -175,16 +210,14 @@ jobs:
             :shared:plugins:testAndroidHostTest \
             --no-daemon
 
-      - name: Submit Gradle dependency graph
-        if: github.event_name == 'push'
-        continue-on-error: true
-        uses: gradle/actions/dependency-submission@v4
-
   android:
     name: Android Build
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install system dependencies (xcap/scrap screen capture libs)
         run: |
@@ -192,25 +225,35 @@ jobs:
           sudo apt-get install -y -qq libwayland-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libspa-0.2-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxcb-shm0-dev libxcb-render0-dev libxcb-util-dev libegl-dev libgl-dev libvpx-dev libopus-dev libssl-dev libdav1d-dev libasound2-dev libgbm-dev libva-dev libdrm-dev libxcb-damage0-dev pkg-config nasm yasm
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           java-version: 17
           distribution: temurin
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.96.0
+      - name: Install Rust android targets and cargo-ndk
+        run: |
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cargo install cargo-ndk --locked
+
+      - name: Cross-compile liblumina_ffi from source
+        run: |
+          cd rust
+          cargo ndk -t arm64-v8a -t x86_64 \
+            -o ../shared/engine/src/androidMain/jniLibs \
+            build --release --no-default-features -p lumina-ffi
 
       - name: Generate UniFFI Kotlin bindings
         run: ./scripts/bindgen-kotlin.sh
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@94baf225fe0a508e581a564467443d0e2379123b # v4.3.0
 
       - name: Assemble and test Android
         run: |
           ./scripts/check-android-jni.sh
           ./gradlew :app:android:assembleDebug \
             :app:android:testDebugUnitTest \
+            :host-agent:test \
             :shared:domain:testAndroidHostTest \
             :shared:connectivity:testAndroidHostTest \
             :shared:engine:testAndroidHostTest \
@@ -223,14 +266,17 @@ jobs:
   relay:
     name: Relay server smoke (Rust lumina-relay)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.96.0
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # 1.96.0 (branch head)
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@63fed3e2fecf6f7b51dc6f043341b79ef82a9ae7 # v2.9.2
         with:
           workspaces: rust
 
@@ -270,11 +316,14 @@ jobs:
   web:
     name: Web viewer tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
 
@@ -288,19 +337,44 @@ jobs:
   supply-chain:
     name: Dependency scan (cargo-deny)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@1.96.0
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772 # 1.96.0 (branch head)
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@63fed3e2fecf6f7b51dc6f043341b79ef82a9ae7 # v2.9.2
         with:
           workspaces: rust
 
-      - name: cargo-deny (advisories, bans, licenses)
-        uses: taiki-e/install-action@cargo-deny
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@d188fec832a53ccc1d60b19754dd398708da38e9 # cargo-deny
 
       - name: Enforce dependency policy
         run: cargo deny --manifest-path rust/Cargo.toml check advisories bans licenses
+
+  dependency-graph:
+    name: Submit Gradle dependency graph
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          java-version: 17
+          distribution: temurin
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@94baf225fe0a508e581a564467443d0e2379123b # v4.3.0
+
+      - name: Submit Gradle dependency graph
+        uses: gradle/actions/dependency-submission@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4.4.3

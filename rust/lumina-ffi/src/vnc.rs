@@ -45,6 +45,9 @@ pub struct LuminaVncConnectConfig {
     pub auth_mode: String,
     pub ssh: Option<LuminaVncSshConfig>,
     pub use_tls: bool,
+    /// Trust-on-first-use SHA-256 fingerprint pinned for this server; a
+    /// mismatched certificate is refused during the TLS upgrade.
+    pub pinned_fingerprint: Option<String>,
 }
 
 #[uniffi::export(callback_interface)]
@@ -62,6 +65,7 @@ pub fn vnc_connect(endpoint: String, password: Option<String>) -> Result<(), Lum
         auth_mode: "AUTO".into(),
         ssh: None,
         use_tls: false,
+        pinned_fingerprint: None,
     })
 }
 
@@ -100,6 +104,11 @@ pub fn vnc_height() -> Result<u32, LuminaFfiError> {
 #[uniffi::export]
 pub fn vnc_desktop_name() -> Result<String, LuminaFfiError> {
     with_vnc(|state| Ok(state.desktop_name.clone()))
+}
+
+#[uniffi::export]
+pub fn vnc_peer_fingerprint() -> Result<Option<String>, LuminaFfiError> {
+    with_vnc(|state| Ok(state.client.peer_fingerprint().map(str::to_string)))
 }
 
 #[uniffi::export]
@@ -316,6 +325,7 @@ fn build_connect_options(
             remote_port: ssh.remote_port,
         }),
         use_tls: config.use_tls,
+        pinned_fingerprint: config.pinned_fingerprint.clone(),
     })
 }
 
