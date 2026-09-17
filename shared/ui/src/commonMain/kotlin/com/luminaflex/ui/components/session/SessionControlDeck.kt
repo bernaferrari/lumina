@@ -176,6 +176,10 @@ internal fun SessionControlDeck(
                                 pages.SaveableStateProvider("menu") {
                                     CompanionMenu(snapshot.menu, enabled, fg, accent, onInvokeAction, favorites, onToggleFavorite)
                                 }
+                            } else if (selectedPage == "deck") {
+                                pages.SaveableStateProvider("deck") {
+                                    CompanionActionDeck(snapshot, favorites, enabled, onInvokeAction, onToggleFavorite)
+                                }
                             } else if (selectedPage == "remote") {
                                 pages.SaveableStateProvider("remote") {
                                     CompanionRemotePad(snapshot, enabled, onInvokeAction, compact = compactRemote, onPreview = onPreview,
@@ -200,7 +204,7 @@ internal fun SessionControlDeck(
                 }
                 HorizontalDivider(color = fg.copy(alpha = 0.1f))
                 Row(Modifier.fillMaxWidth()) {
-                    listOf("remote" to "Remote", "desktop" to "Desktop", "menu" to "Menu").forEach { (page, label) ->
+                    listOf("remote" to "Remote", "desktop" to "Desktop", "deck" to "Deck", "menu" to "Menu").forEach { (page, label) ->
                         val selected = selectedPage == page
                         Column(
                             Modifier.weight(1f).selectable(selected, role = Role.Tab, onClick = {
@@ -208,13 +212,12 @@ internal fun SessionControlDeck(
                                 scope.launch { contentScrollState.scrollTo(0) }
                             }).background(if (selected) accent.copy(alpha = 0.08f) else Color.Transparent),
                         ) {
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
+                            Column(
+                                Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                             ) {
-                                Icon(when (page) { "remote" -> Icons.Rounded.TouchApp; "menu" -> Icons.Rounded.Search; else -> Icons.Rounded.DesktopWindows }, null, Modifier.size(20.dp), tint = if (selected) accent else fg.copy(alpha = 0.7f))
-                                Spacer(Modifier.width(6.dp))
+                                Icon(when (page) { "remote" -> Icons.Rounded.TouchApp; "menu" -> Icons.Rounded.Search; "deck" -> Icons.Rounded.GridView; else -> Icons.Rounded.DesktopWindows }, null, Modifier.size(20.dp), tint = if (selected) accent else fg.copy(alpha = 0.7f))
                                 Text(
                                     label,
                                     style = MaterialTheme.typography.labelLarge,
