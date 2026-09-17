@@ -1,5 +1,7 @@
 package com.luminaflex.ui.components.session
 
+import com.luminaflex.domain.model.CompanionFavorite
+import com.luminaflex.domain.model.CompanionFavoriteSource
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -85,6 +87,8 @@ internal fun SessionControlDeck(
     onInvokeAction: (DesktopCompanionAction) -> Unit,
     fullScreen: Boolean = false,
     hostName: String? = null,
+    favorites: List<CompanionFavorite> = emptyList(),
+    onToggleFavorite: (CompanionFavorite) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (!visible) return
@@ -241,6 +245,8 @@ internal fun SessionControlDeck(
                             foreground = foreground,
                             accent = accent,
                             onInvokeAction = onInvokeAction,
+                            favorites = favorites,
+                            onToggleFavorite = onToggleFavorite,
                         )
                     } else {
                         CompanionContent(
@@ -252,6 +258,8 @@ internal fun SessionControlDeck(
                             accent = accent,
                             foreground = foreground,
                             onInvokeAction = onInvokeAction,
+                            favorites = favorites,
+                            onToggleFavorite = onToggleFavorite,
                         )
                     }
                     Text(
@@ -315,6 +323,8 @@ private fun CompanionContent(
     accent: Color,
     foreground: Color,
     onInvokeAction: (DesktopCompanionAction) -> Unit,
+    favorites: List<CompanionFavorite>,
+    onToggleFavorite: (CompanionFavorite) -> Unit,
 ) {
     val enabled = !watchOnly && !actionsStale
     val normalizedQuery = query.trim().lowercase()
@@ -340,6 +350,8 @@ private fun CompanionContent(
         foreground = foreground,
         onInvokeAction = onInvokeAction,
     )
+
+    CompanionFavorites(favorites, snapshot, enabled && snapshot.operation?.status != "running", foreground, onInvokeAction, onToggleFavorite)
 
     OutlinedTextField(
         value = query,
@@ -374,6 +386,7 @@ private fun CompanionContent(
 
     if (shortcuts.isNotEmpty()) {
         Text("Shortcuts", style = MaterialTheme.typography.titleMedium)
+        if (favorites.isEmpty()) Text("Star the actions you use most to keep them close.", style = MaterialTheme.typography.bodySmall, color = mutedColor(foreground))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(shortcuts, key = { it.id }) { shortcut ->
                 Card(
@@ -383,7 +396,10 @@ private fun CompanionContent(
                     colors = CardDefaults.cardColors(containerColor = foreground.copy(alpha = 0.08f), contentColor = foreground),
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(Icons.Rounded.Keyboard, null, tint = accent, modifier = Modifier.size(20.dp))
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Keyboard, null, tint = accent, modifier = Modifier.weight(1f).size(20.dp))
+                            FavoriteToggle(CompanionFavorite(CompanionFavoriteSource.SHORTCUT, shortcut.id, shortcut.label), favorites, onToggleFavorite)
+                        }
                         Text(shortcut.label, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (shortcut.shortcut.isNotBlank()) {
                             Text(shortcut.shortcut, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = mutedColor(foreground))

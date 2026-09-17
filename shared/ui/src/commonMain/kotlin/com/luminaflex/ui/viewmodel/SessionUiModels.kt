@@ -97,6 +97,7 @@ data class SessionUiState(
     /** True when this session was opened as the video-free desktop companion. */
     val companionMode: Boolean = false,
     val companionDeckVisible: Boolean = false,
+    val companionFavorites: List<com.luminaflex.domain.model.CompanionFavorite> = emptyList(),
     val companionSnapshot: DesktopCompanionSnapshot? = null,
     val companionLoading: Boolean = false,
     val companionErrorMessage: String? = null,
