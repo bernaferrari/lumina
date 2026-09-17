@@ -117,7 +117,7 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null, homeViewModel: HomeViewMo
                 is HomeSideEffect.NavigateToSession -> {
                     val current = backStack.lastOrNull()
                     if (LuminaNavigationPolicy.shouldOpenSession(current, effect.hostId)) {
-                        backStack.add(LuminaSessionRoute(effect.hostId))
+                        backStack.add(LuminaSessionRoute(effect.hostId, effect.companionMode))
                     }
                 }
                 is HomeSideEffect.CopyConfigYaml -> {
@@ -205,6 +205,7 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null, homeViewModel: HomeViewMo
                 entry<LuminaSessionRoute> { route ->
                     SessionScreen(
                         hostId = route.hostId,
+                        companionMode = route.companionMode,
                         exitRequested = requestedSessionExit == route,
                         onExitRequestHandled = { requestedSessionExit = null },
                         onDisconnect = popCurrentRoute,

@@ -1,0 +1,806 @@
+//! Semantic companion controls for Hyprland/Omarchy hosts.
+//!
+//! The module is intentionally independent of the network/control loop.  The
+//! caller authenticates the request and supplies the existing input permission;
+//! this code only performs bounded, allowlisted compositor operations.
+
+use lumina_core::companion::{
+    CompanionRequest, CompanionResponse, CompanionShortcut, CompanionTheme,
+    DesktopCompanionSnapshot,
+};
+#[cfg(target_os = "linux")]
+use lumina_core::companion::{CompanionWindow, CompanionWorkspace};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+#[cfg(target_os = "linux")]
+use std::time::Instant;
+
+const IPC_TIMEOUT: Duration = Duration::from_millis(600);
+const MAX_IPC_BYTES: usize = 1024 * 1024;
+const MAX_ITEMS: usize = 256;
+const MAX_TEXT_CHARS: usize = 512;
+
+/// Handle one semantic request without blocking Tokio's reactor.
+pub(crate) async fn handle(request: CompanionRequest, allow_input: bool) -> CompanionResponse {
+    let request_id = request.request_id.clone();
+    match tokio::task::spawn_blocking(move || handle_sync(&request, allow_input)).await {
+        Ok(response) => response,
+        Err(error) => {
+            CompanionResponse::error(request_id, format!("companion worker failed: {error}"))
+        }
+    }
+}
+
+fn handle_sync(request: &CompanionRequest, allow_input: bool) -> CompanionResponse {
+    let result = match request.action.action_type.as_str() {
+        "snapshot" => snapshot(),
+        "video" => Err("video is negotiated by the session layer".to_owned()),
+        "workspace" if allow_input => dispatch_workspace(request.action.target.as_deref()),
+        "focus_window" if allow_input => dispatch_focus_window(request.action.target.as_deref()),
+        "shortcut" if allow_input => dispatch_shortcut(request.action.target.as_deref()),
+        "focus_left" | "focus_right" | "focus_up" | "focus_down" | "workspace_next"
+        | "workspace_previous" | "fullscreen" | "floating" | "menu" | "theme_menu"
+        | "system_menu"
+            if allow_input =>
+        {
+            dispatch_semantic(request.action.action_type.as_str())
+        }
+        "workspace" | "focus_window" | "shortcut" | "focus_left" | "focus_right" | "focus_up"
+        | "focus_down" | "workspace_next" | "workspace_previous" | "fullscreen" | "floating"
+        | "menu" | "theme_menu" | "system_menu" => Err("companion actions are disabled".to_owned()),
+        _ => Err("unsupported companion action".to_owned()),
+    };
+    match result {
+        Ok(snapshot) => CompanionResponse {
+            request_id: request.request_id.clone(),
+            snapshot: Some(snapshot),
+            error: None,
+        },
+        Err(error) => CompanionResponse::error(&request.request_id, error),
+    }
+}
+
+fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let workspaces = ipc_json("workspaces")?;
+        let clients = ipc_json("clients")?;
+        let active_workspace = ipc_json("activeworkspace").ok();
+        let active_window = ipc_json("activewindow").ok();
+        let binds = ipc_json("binds").unwrap_or(Value::Array(Vec::new()));
+        let active_id = active_workspace
+            .as_ref()
+            .and_then(|v| v.get("id"))
+            .and_then(as_i32);
+        let focused_address = active_window
+            .as_ref()
+            .and_then(|v| v.get("address"))
+            .and_then(as_string);
+
+        let windows = clients
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(MAX_ITEMS)
+            .map(|window| CompanionWindow {
+                address: bounded_value_string(window, "address"),
+                title: bounded_value_string(window, "title"),
+                app: window
+                    .get("class")
+                    .and_then(as_string)
+                    .map(|value| bounded_string(&value))
+                    .unwrap_or_else(|| bounded_value_string(window, "initialClass")),
+                workspace_id: window
+                    .get("workspace")
+                    .and_then(|v| v.get("id"))
+                    .and_then(as_i32)
+                    .unwrap_or(-1),
+                focused: window.get("address").and_then(as_string).as_deref()
+                    == focused_address.as_deref(),
+            })
+            .collect::<Vec<_>>();
+
+        let workspaces = workspaces
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(MAX_ITEMS)
+            .map(|workspace| {
+                let id = workspace.get("id").and_then(as_i32).unwrap_or(-1);
+                CompanionWorkspace {
+                    id,
+                    name: bounded_value_string(workspace, "name"),
+                    active: active_id == Some(id),
+                    windows: workspace
+                        .get("windows")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0) as u32,
+                }
+            })
+            .collect::<Vec<_>>();
+
+        Ok(DesktopCompanionSnapshot {
+            schema: 1,
+            supported: true,
+            message: None,
+            theme: read_theme(),
+            workspaces,
+            windows,
+            shortcuts: semantic_shortcuts()
+                .into_iter()
+                .chain(parse_safe_shortcuts(&binds))
+                .take(MAX_ITEMS)
+                .collect(),
+            video_enabled: false,
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err("Hyprland companion is only supported on Linux".to_owned())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_workspace(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    let target = parse_workspace_target(target)?;
+    let workspaces = ipc_json("workspaces")?;
+    if !workspaces
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|workspace| workspace.get("id").and_then(as_i32) == Some(target))
+    {
+        return Err("workspace target is stale or unavailable".to_owned());
+    }
+    dispatch_workspace_command(target)?;
+    snapshot()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dispatch_workspace(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    Err("Hyprland companion is only supported on Linux".to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_focus_window(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    let target = validate_target(target)?;
+    let current = ipc_json("clients")?;
+    let present = current.as_array().into_iter().flatten().any(|window| {
+        window.get("address").and_then(as_string).as_deref() == Some(target.as_str())
+    });
+    if !present {
+        return Err("window target is stale or unavailable".to_owned());
+    }
+    dispatch_focus_window_command(&target)?;
+    snapshot()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dispatch_focus_window(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    Err("Hyprland companion is only supported on Linux".to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_shortcut(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    let target = target.ok_or_else(|| "action target is required".to_owned())?;
+    if let Some(semantic) = target.strip_prefix("semantic:") {
+        return dispatch_semantic(semantic);
+    }
+    if !target.starts_with("bind-") || target.len() > 32 {
+        return Err("invalid shortcut target".to_owned());
+    }
+    let binds = ipc_json("binds")?;
+    let bind = binds
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(MAX_ITEMS)
+        .find(|bind| shortcut_id(bind) == target)
+        .ok_or_else(|| "shortcut target is stale or unavailable".to_owned())?;
+    let dispatcher = bind
+        .get("dispatcher")
+        .and_then(as_string)
+        .ok_or_else(|| "shortcut dispatcher is unavailable".to_owned())?;
+    let argument = bind.get("arg").and_then(as_string).unwrap_or_default();
+    dispatch_safe_bind(dispatcher.as_str(), &argument)?;
+    snapshot()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dispatch_shortcut(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    Err("Hyprland companion is only supported on Linux".to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_semantic(action: &str) -> Result<DesktopCompanionSnapshot, String> {
+    match action {
+        "focus_left" | "focus_right" | "focus_up" | "focus_down" => {
+            let direction =
+                focus_direction(action).ok_or_else(|| "unsupported focus action".to_owned())?;
+            dispatch_focus_direction(direction)?;
+        }
+        "workspace_next" | "workspace_previous" => {
+            let current = ipc_json("activeworkspace")?;
+            let workspaces = ipc_json("workspaces")?;
+            let active_id = current
+                .get("id")
+                .and_then(as_i32)
+                .ok_or_else(|| "active workspace unavailable".to_owned())?;
+            let mut ids = workspaces
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|w| w.get("id").and_then(as_i32))
+                .collect::<Vec<_>>();
+            ids.sort_unstable();
+            ids.dedup();
+            let index = ids
+                .iter()
+                .position(|id| *id == active_id)
+                .ok_or_else(|| "active workspace is unavailable".to_owned())?;
+            let next = if action == "workspace_next" {
+                ids.get(index + 1)
+            } else {
+                index.checked_sub(1).and_then(|i| ids.get(i))
+            }
+            .ok_or_else(|| "no adjacent workspace".to_owned())?;
+            dispatch_workspace_command(*next)?;
+        }
+        "fullscreen" | "floating" => {
+            ensure_focused_window()?;
+            if action == "fullscreen" {
+                dispatch_legacy_or_lua(
+                    "dispatch fullscreen",
+                    r#"dispatch hl.dsp.window.fullscreen({ action = "toggle" })"#,
+                )?;
+            } else {
+                dispatch_legacy_or_lua(
+                    "dispatch togglefloating",
+                    r#"dispatch hl.dsp.window.float({ action = "toggle" })"#,
+                )?;
+            }
+        }
+        "menu" => run_omarchy_action(&[])?,
+        "theme_menu" => run_omarchy_action(&["menu", "summon", "style.theme"])?,
+        "system_menu" => run_omarchy_action(&["menu", "toggle", "system"])?,
+        _ => return Err("unsupported semantic action".to_owned()),
+    }
+    snapshot()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dispatch_semantic(_action: &str) -> Result<DesktopCompanionSnapshot, String> {
+    Err("Hyprland companion is only supported on Linux".to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn ensure_focused_window() -> Result<(), String> {
+    let active = ipc_json("activewindow")?;
+    let address = active
+        .get("address")
+        .and_then(as_string)
+        .ok_or_else(|| "focused window unavailable".to_owned())?;
+    let clients = ipc_json("clients")?;
+    if clients.as_array().into_iter().flatten().any(|window| {
+        window.get("address").and_then(as_string).as_deref() == Some(address.as_str())
+    }) {
+        Ok(())
+    } else {
+        Err("focused window is stale or unavailable".to_owned())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn hyprland_lua_dispatch() -> Result<bool, String> {
+    let version = ipc_json("version")?;
+    let raw = version
+        .get("version")
+        .and_then(as_string)
+        .ok_or_else(|| "Hyprland version unavailable".to_owned())?;
+    let mut parts = raw.trim_start_matches('v').split('.');
+    let major = parts
+        .next()
+        .ok_or_else(|| "Hyprland version is malformed".to_owned())?
+        .parse::<u32>()
+        .map_err(|_| "Hyprland version is malformed".to_owned())?;
+    let minor = parts
+        .next()
+        .ok_or_else(|| "Hyprland version is malformed".to_owned())?
+        .parse::<u32>()
+        .map_err(|_| "Hyprland version is malformed".to_owned())?;
+    Ok(major > 0 || minor >= 55)
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_legacy_or_lua(legacy: &str, lua: &str) -> Result<(), String> {
+    let command = if hyprland_lua_dispatch()? {
+        lua
+    } else {
+        legacy
+    };
+    let _ = ipc_command(command)?;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_workspace_command(id: i32) -> Result<(), String> {
+    let lua = lua_workspace_command(id);
+    dispatch_legacy_or_lua(&format!("dispatch workspace {id}"), &lua)
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_focus_window_command(address: &str) -> Result<(), String> {
+    let lua = lua_focus_window_command(address);
+    dispatch_legacy_or_lua(&format!("dispatch focuswindow address:{address}"), &lua)
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_focus_direction(direction: &str) -> Result<(), String> {
+    let lua = lua_focus_direction_command(direction);
+    dispatch_legacy_or_lua(&format!("dispatch movefocus {direction}"), &lua)
+}
+
+#[cfg(target_os = "linux")]
+fn lua_workspace_command(id: i32) -> String {
+    format!(r##"dispatch hl.dsp.focus({{ workspace = "{id}" }})"##)
+}
+
+#[cfg(target_os = "linux")]
+fn lua_focus_window_command(address: &str) -> String {
+    format!(r##"dispatch hl.dsp.focus({{ window = "address:{address}" }})"##)
+}
+
+#[cfg(target_os = "linux")]
+fn lua_focus_direction_command(direction: &str) -> String {
+    format!(r##"dispatch hl.dsp.focus({{ direction = "{direction}" }})"##)
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_safe_bind(dispatcher: &str, argument: &str) -> Result<(), String> {
+    match dispatcher {
+        "workspace" => {
+            let id = argument
+                .parse::<i32>()
+                .map_err(|_| "shortcut workspace is not an integer".to_owned())?;
+            dispatch_workspace_command(id)
+        }
+        "focusworkspaceoncurrentmonitor" => {
+            let id = argument
+                .parse::<i32>()
+                .map_err(|_| "shortcut workspace is not an integer".to_owned())?;
+            let lua = format!(
+                r##"dispatch hl.dsp.focus({{ workspace = "{id}", on_current_monitor = true }})"##
+            );
+            dispatch_legacy_or_lua(
+                &format!("dispatch focusworkspaceoncurrentmonitor {id}"),
+                &lua,
+            )
+        }
+        "togglefloating" if argument.is_empty() => dispatch_legacy_or_lua(
+            "dispatch togglefloating",
+            r##"dispatch hl.dsp.window.float({ action = "toggle" })"##,
+        ),
+        "fullscreen" if argument.is_empty() => dispatch_legacy_or_lua(
+            "dispatch fullscreen",
+            r##"dispatch hl.dsp.window.fullscreen({ action = "toggle" })"##,
+        ),
+        "movefocus" if matches!(argument, "l" | "r" | "u" | "d") => {
+            dispatch_focus_direction(argument)
+        }
+        _ => Err("shortcut is not an allowed semantic action".to_owned()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn run_omarchy_action(args: &[&str]) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("omarchy")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("Omarchy command unavailable: {error}"))?;
+    // Menu commands may intentionally remain alive until the user dismisses
+    // them. Reap in a detached waiter and report a fixed-command failure.
+    std::thread::spawn(move || match child.wait() {
+        Ok(status) if !status.success() => {
+            tracing::warn!("fixed Omarchy companion command failed: {status}")
+        }
+        Err(error) => tracing::warn!("fixed Omarchy companion command wait failed: {error}"),
+        Ok(_) => {}
+    });
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn validate_target(target: Option<&str>) -> Result<String, String> {
+    let target = target.ok_or_else(|| "action target is required".to_owned())?;
+    if target.is_empty()
+        || target.len() > 128
+        || target
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || ";|&$`\\\"'".contains(c))
+    {
+        return Err("invalid action target".to_owned());
+    }
+    Ok(target.to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn ipc_socket() -> Result<PathBuf, String> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .ok_or_else(|| "XDG_RUNTIME_DIR is missing".to_owned())?;
+    let instance = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")
+        .ok_or_else(|| "HYPRLAND_INSTANCE_SIGNATURE is missing".to_owned())?;
+    Ok(PathBuf::from(runtime)
+        .join("hypr")
+        .join(instance)
+        .join(".socket.sock"))
+}
+
+#[cfg(target_os = "linux")]
+fn ipc_json(command: &str) -> Result<Value, String> {
+    let bytes = ipc_command(&format!("j/{command}"))?;
+    serde_json::from_slice(&bytes).map_err(|error| format!("invalid Hyprland JSON: {error}"))
+}
+
+#[cfg(target_os = "linux")]
+fn ipc_command(command: &str) -> Result<Vec<u8>, String> {
+    use std::io::{Read, Write};
+    use std::os::unix::net::UnixStream;
+    let deadline = Instant::now() + IPC_TIMEOUT;
+    let socket = ipc_socket()?;
+    // Hyprland's endpoint is a local Unix socket. Connect is local-kernel
+    // bounded; all potentially blocking I/O below uses the one total deadline.
+    let mut stream = UnixStream::connect(&socket)
+        .map_err(|error| format!("Hyprland IPC unavailable: {error}"))?;
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err("Hyprland IPC deadline exceeded".to_owned());
+    }
+    stream
+        .set_read_timeout(Some(remaining))
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_write_timeout(Some(remaining))
+        .map_err(|e| e.to_string())?;
+    stream
+        .write_all(command.as_bytes())
+        .map_err(|error| format!("Hyprland IPC write failed: {error}"))?;
+    let mut output = Vec::new();
+    let mut buffer = [0u8; 8192];
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err("Hyprland IPC deadline exceeded".to_owned());
+        }
+        stream
+            .set_read_timeout(Some(remaining))
+            .map_err(|e| e.to_string())?;
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                output.extend_from_slice(&buffer[..read]);
+                if output.len() > MAX_IPC_BYTES {
+                    return Err("Hyprland IPC response too large".to_owned());
+                }
+            }
+            Err(error) => return Err(format!("Hyprland IPC read failed: {error}")),
+        }
+    }
+    if output.len() > MAX_IPC_BYTES {
+        return Err("Hyprland IPC response too large".to_owned());
+    }
+    let text = String::from_utf8_lossy(&output);
+    if text.trim_start().starts_with("error") {
+        return Err(text.trim().to_owned());
+    }
+    Ok(output)
+}
+
+fn read_theme() -> Option<CompanionTheme> {
+    let mut candidates = Vec::new();
+    if let Some(state) = std::env::var_os("XDG_STATE_HOME") {
+        candidates.push(PathBuf::from(state).join("omarchy/current/theme/colors.toml"));
+    } else if let Some(home) = std::env::var_os("HOME") {
+        candidates.push(PathBuf::from(home).join(".local/state/omarchy/current/theme/colors.toml"));
+    }
+    if let Some(config) = std::env::var_os("XDG_CONFIG_HOME") {
+        candidates.push(PathBuf::from(config).join("omarchy/current/theme/colors.toml"));
+    } else if let Some(home) = std::env::var_os("HOME") {
+        candidates.push(PathBuf::from(home).join(".config/omarchy/current/theme/colors.toml"));
+    }
+    candidates
+        .into_iter()
+        .find_map(|path| parse_theme_file(&path))
+}
+
+fn parse_theme_file(path: &Path) -> Option<CompanionTheme> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let get = |key: &str| {
+        text.lines().find_map(|line| {
+            let (left, right) = line.split_once('=')?;
+            if left.trim() != key {
+                return None;
+            }
+            Some(right.trim().trim_matches('"').trim_matches('\'').to_owned())
+        })
+    };
+    Some(CompanionTheme {
+        name: get("name")
+            .or_else(|| {
+                let name_path = path.parent()?.parent()?.join("theme.name");
+                let name = std::fs::read_to_string(name_path).ok()?;
+                let name = bounded_string(name.trim());
+                (!name.is_empty()).then_some(name)
+            })
+            .or_else(|| theme_name_from_path(path))
+            .unwrap_or_else(|| "Omarchy".to_owned()),
+        background: get("background")
+            .or_else(|| get("background_color"))
+            .unwrap_or_default(),
+        foreground: get("foreground")
+            .or_else(|| get("foreground_color"))
+            .unwrap_or_default(),
+        accent: get("accent")
+            .or_else(|| get("accent_color"))
+            .unwrap_or_default(),
+    })
+}
+
+fn theme_name_from_path(path: &Path) -> Option<String> {
+    let canonical = std::fs::canonicalize(path).ok()?;
+    let slug = canonical.parent()?.file_name()?.to_str()?;
+    if slug == "theme" || slug == "current" {
+        return None;
+    }
+    Some(
+        slug.split('-')
+            .map(|part| {
+                let mut chars = part.chars();
+                chars
+                    .next()
+                    .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
+fn parse_safe_shortcuts(value: &Value) -> Vec<CompanionShortcut> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(MAX_ITEMS)
+        .filter_map(|bind| {
+            let dispatcher = bind.get("dispatcher").and_then(as_string)?;
+            if !matches!(
+                dispatcher.as_str(),
+                "workspace"
+                    | "focusworkspaceoncurrentmonitor"
+                    | "togglefloating"
+                    | "fullscreen"
+                    | "movefocus"
+            ) {
+                return None;
+            }
+            let key = bind.get("key").and_then(as_string).unwrap_or_default();
+            let description = bind
+                .get("description")
+                .and_then(as_string)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| dispatcher.clone());
+            let modmask = bind.get("modmask").and_then(|v| v.as_i64()).unwrap_or(0);
+            Some(CompanionShortcut {
+                id: shortcut_id(bind),
+                label: bounded_string(&description),
+                shortcut: bounded_string(&format_modifiers(modmask, &key)),
+            })
+        })
+        .collect()
+}
+
+fn semantic_shortcuts() -> Vec<CompanionShortcut> {
+    [
+        ("focus_left", "Focus left"),
+        ("focus_right", "Focus right"),
+        ("focus_up", "Focus up"),
+        ("focus_down", "Focus down"),
+        ("workspace_next", "Next workspace"),
+        ("workspace_previous", "Previous workspace"),
+        ("fullscreen", "Toggle fullscreen"),
+        ("floating", "Toggle floating"),
+        ("menu", "Open Omarchy menu"),
+        ("theme_menu", "Open theme menu"),
+        ("system_menu", "Open system menu"),
+    ]
+    .into_iter()
+    .map(|(id, label)| CompanionShortcut {
+        id: format!("semantic:{id}"),
+        label: label.to_owned(),
+        // Empty means there is no verified physical shortcut hint. The phone
+        // presents these as touch actions rather than inventing key mappings.
+        shortcut: String::new(),
+    })
+    .collect()
+}
+
+#[cfg(target_os = "linux")]
+fn parse_workspace_target(target: Option<&str>) -> Result<i32, String> {
+    target
+        .ok_or_else(|| "action target is required".to_owned())?
+        .parse::<i32>()
+        .map_err(|_| "workspace target must be an integer".to_owned())
+}
+
+fn focus_direction(action: &str) -> Option<&'static str> {
+    match action {
+        "focus_left" => Some("l"),
+        "focus_right" => Some("r"),
+        "focus_up" => Some("u"),
+        "focus_down" => Some("d"),
+        _ => None,
+    }
+}
+
+fn shortcut_id(bind: &Value) -> String {
+    let mut hash = 0xcbf29ce484222325u64;
+    for value in ["dispatcher", "arg", "key", "modmask", "submap"] {
+        let encoded = bind.get(value).map(|v| v.to_string()).unwrap_or_default();
+        for byte in value
+            .as_bytes()
+            .iter()
+            .chain([b'='].iter())
+            .chain(encoded.as_bytes())
+        {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        hash ^= u64::from(b'|');
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("bind-{hash:016x}")
+}
+
+fn format_modifiers(mask: i64, key: &str) -> String {
+    let mut parts = Vec::new();
+    if mask & 64 != 0 {
+        parts.push("SUPER");
+    }
+    if mask & 8 != 0 {
+        parts.push("ALT");
+    }
+    if mask & 4 != 0 {
+        parts.push("CTRL");
+    }
+    if mask & 1 != 0 {
+        parts.push("SHIFT");
+    }
+    parts.push(key);
+    parts.join("+")
+}
+
+fn bounded_value_string(value: &Value, key: &str) -> String {
+    value
+        .get(key)
+        .and_then(as_string)
+        .map(|text| bounded_string(&text))
+        .unwrap_or_default()
+}
+fn bounded_string(value: &str) -> String {
+    value.chars().take(MAX_TEXT_CHARS).collect()
+}
+fn as_string(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| value.as_i64().map(|n| n.to_string()))
+}
+fn as_i32(value: &Value) -> Option<i32> {
+    value.as_i64().and_then(|n| i32::try_from(n).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lumina_core::companion::CompanionAction;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn rejects_shell_metacharacters_and_whitespace() {
+        assert!(validate_target(Some("1; reboot")).is_err());
+        assert!(validate_target(Some("0xabc def")).is_err());
+        assert!(validate_target(Some("0xabc")).is_ok());
+    }
+
+    #[test]
+    fn filters_unsafe_bind_dispatchers() {
+        let binds = serde_json::json!([
+            {"dispatcher":"workspace", "key":"1", "modmask":64, "description":"Work"},
+            {"dispatcher":"exec", "key":"Q", "modmask":64, "arg":"rm -rf /"}
+        ]);
+        let shortcuts = parse_safe_shortcuts(&binds);
+        assert_eq!(shortcuts.len(), 1);
+        assert_eq!(shortcuts[0].shortcut, "SUPER+1");
+    }
+
+    #[test]
+    fn semantic_catalog_has_touch_actions_without_fake_shortcuts() {
+        let shortcuts = semantic_shortcuts();
+        assert!(shortcuts
+            .iter()
+            .any(|item| item.id == "semantic:focus_left"));
+        assert!(shortcuts.iter().all(|item| item.shortcut.is_empty()));
+    }
+
+    #[test]
+    fn semantic_dispatch_mapping_is_exact() {
+        assert_eq!(focus_direction("focus_left"), Some("l"));
+        assert_eq!(focus_direction("focus_right"), Some("r"));
+        assert_eq!(focus_direction("focus_up"), Some("u"));
+        assert_eq!(focus_direction("focus_down"), Some("d"));
+        assert_eq!(focus_direction("focus_left;exec"), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn workspace_dispatch_requires_integer_target() {
+        assert_eq!(parse_workspace_target(Some("12")), Ok(12));
+        assert!(parse_workspace_target(Some("12;shutdown")).is_err());
+        assert!(parse_workspace_target(Some("new-workspace")).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn lua_dispatch_templates_use_current_hyprland_schema() {
+        assert_eq!(
+            lua_workspace_command(3),
+            r##"dispatch hl.dsp.focus({ workspace = "3" })"##
+        );
+        assert_eq!(
+            lua_focus_direction_command("l"),
+            r##"dispatch hl.dsp.focus({ direction = "l" })"##
+        );
+        assert_eq!(
+            lua_focus_window_command("0xabc"),
+            r##"dispatch hl.dsp.focus({ window = "address:0xabc" })"##
+        );
+    }
+
+    #[test]
+    fn denies_mutation_without_input_permission() {
+        let response = handle_sync(
+            &CompanionRequest {
+                request_id: "deny".into(),
+                action: CompanionAction {
+                    action_type: "workspace".into(),
+                    target: Some("1".into()),
+                },
+            },
+            false,
+        );
+        assert_eq!(
+            response.error.as_deref(),
+            Some("companion actions are disabled")
+        );
+    }
+
+    #[test]
+    fn parses_theme_colors_without_executing_commands() {
+        let path = std::env::temp_dir().join(format!("lumina-theme-{}", std::process::id()));
+        std::fs::write(
+            &path,
+            "name = 'Test'\nbackground = '#111111'\nforeground='#eeeeee'\naccent = '#ff00aa'\n",
+        )
+        .unwrap();
+        let theme = parse_theme_file(&path).unwrap();
+        assert_eq!(theme.name, "Test");
+        assert_eq!(theme.background, "#111111");
+        assert_eq!(theme.accent, "#ff00aa");
+        let _ = std::fs::remove_file(path);
+    }
+}

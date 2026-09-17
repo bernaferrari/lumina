@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use lumina_core::control::{
     MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR, MSG_COLLAB_PARTICIPANT,
-    MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_START, MSG_INPUT,
-    MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
+    MSG_COMPANION_RESPONSE, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK,
+    MSG_FILE_START, MSG_INPUT, MSG_SWITCH_SIDES, MSG_VIEWER_VIDEO,
 };
 use lumina_core::file_transfer::{
     finish_transfer, register_incoming_transfer, transfer_total_bytes, write_incoming_chunk,
@@ -318,6 +318,11 @@ pub fn start_control_pump(
                 };
 
                 match message.kind {
+                    MSG_COMPANION_RESPONSE => {
+                        if let Ok(response) = message.parse_companion_response() {
+                            crate::companion_api::complete_companion_response(response);
+                        }
+                    }
                     MSG_CLIPBOARD => {
                         if let (Some(callback), Ok(payload)) =
                             (clipboard.clone(), message.parse_clipboard())

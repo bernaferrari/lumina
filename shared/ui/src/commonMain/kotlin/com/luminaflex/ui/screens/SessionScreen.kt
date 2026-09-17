@@ -38,6 +38,7 @@ import com.luminaflex.ui.components.WhiteboardOverlay
 import com.luminaflex.ui.components.session.SessionAuthDialogs
 import com.luminaflex.ui.components.session.SessionBottomBar
 import com.luminaflex.ui.components.session.SessionChatSheet
+import com.luminaflex.ui.components.session.SessionControlDeck
 import com.luminaflex.ui.components.session.SessionErrorOverlay
 import com.luminaflex.ui.components.session.SessionPermissionDialog
 import com.luminaflex.ui.components.session.SessionQueueIndicator
@@ -69,6 +70,7 @@ import org.koin.compose.koinInject
 @Composable
 fun SessionScreen(
     hostId: String,
+    companionMode: Boolean = false,
     exitRequested: Boolean = false,
     onExitRequestHandled: () -> Unit = {},
     onDisconnect: () -> Unit,
@@ -205,7 +207,7 @@ fun SessionScreen(
     )
 
     LaunchedEffect(hostId) {
-        viewModel.connect(hostId = hostId)
+        viewModel.connect(hostId = hostId, companionMode = companionMode)
     }
 
     LaunchedEffect(viewModel) {
@@ -259,6 +261,29 @@ fun SessionScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
 
+                    SessionControlDeck(
+                        visible = state.companionDeckVisible,
+                        snapshot = state.companionSnapshot,
+                        loading = state.companionLoading,
+                        errorMessage = state.companionErrorMessage,
+                        watchOnly = state.watchOnlyMode,
+                        onRefresh = { viewModel.refreshDesktopCompanion() },
+                        onDismiss = { viewModel.closeCompanionDeck() },
+                        onInvokeAction = { viewModel.invokeDesktopAction(it) },
+                        modifier =
+                            if (state.companionMode) {
+                                Modifier
+                                    .align(Alignment.Center)
+                                    .fillMaxWidth(0.96f)
+                                    .luminaSafeDrawingPadding()
+                            } else {
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .luminaSafeDrawingPadding()
+                                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                            },
+                    )
+
                     WhiteboardOverlay(
                         active = state.annotationMode,
                         onSendPaths = { json -> viewModel.sendWhiteboard(json) },
@@ -290,17 +315,19 @@ fun SessionScreen(
                             .padding(top = 56.dp),
                     )
 
-                    SessionBottomBar(
-                        state = state,
-                        viewModel = viewModel,
-                        pickFile = pickFile,
-                        developerMode = config.features.developerMode,
-                        modifier =
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .luminaSafeDrawingPadding()
-                            .padding(horizontal = 16.dp, vertical = 16.dp),
-                    )
+                    if (!state.companionMode) {
+                        SessionBottomBar(
+                            state = state,
+                            viewModel = viewModel,
+                            pickFile = pickFile,
+                            developerMode = config.features.developerMode,
+                            modifier =
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .luminaSafeDrawingPadding()
+                                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                        )
+                    }
 
                     AnimatedVisibility(
                         visible = state.connectionStatus == ConnectionStatus.ERROR,

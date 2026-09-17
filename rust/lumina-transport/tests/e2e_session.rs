@@ -18,10 +18,12 @@
 
 use std::net::SocketAddr;
 
+use lumina_core::control::ControlMessage;
 use lumina_core::error::LuminaError;
 use lumina_crypto::{Decryptor, Encryptor, LABEL_VIDEO_S2C};
 use lumina_transport::{
-    client_handshake, server_handshake, QuicClient, QuicConfig, QuicServer, VideoPacket,
+    client_handshake, server_handshake, session_intent, QuicClient, QuicConfig, QuicServer,
+    VideoPacket,
 };
 
 /// The shared credential both endpoints know (e.g. device access code). Because
@@ -247,5 +249,136 @@ async fn wrong_credential_is_rejected_by_e2ee_handshake() {
         viewer_result.is_err(),
         "viewer must not establish a session with the wrong credential, got: {:?}",
         viewer_result.as_ref().err()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn encrypted_control_message_round_trips_after_handshake() {
+    install_ring_provider();
+    let server = QuicServer::new(loopback_config()).expect("server bind");
+    let server_addr = server.local_addr().expect("local addr");
+    let trusted_cert = server.identity().cert();
+
+    let host = tokio::spawn(async move {
+        let conn = server.accept().await.expect("accept connection");
+        let mut control = conn.accept_control_stream().await.expect("accept control");
+        server_handshake(&mut control, CREDENTIAL)
+            .await
+            .expect("host handshake");
+        control
+            .recv_message()
+            .await
+            .expect("encrypted control receive")
+    });
+
+    let client = QuicClient::with_trusted_cert(loopback_config(), &trusted_cert).expect("client");
+    let conn = client.connect(server_addr).await.expect("connect");
+    let mut control = conn.open_control_stream().await.expect("open control");
+    client_handshake(&mut control, CREDENTIAL)
+        .await
+        .expect("client handshake");
+    control
+        .send_message(&ControlMessage::chat("encrypted companion", false))
+        .await
+        .expect("encrypted control send");
+
+    let message = tokio::time::timeout(std::time::Duration::from_secs(5), host)
+        .await
+        .expect("host receive timeout")
+        .expect("host task panic");
+    assert_eq!(
+        message.parse_chat().expect("chat payload").text,
+        "encrypted companion"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelled_fragmented_plaintext_receive_preserves_next_record() {
+    install_ring_provider();
+    let server = QuicServer::new(loopback_config()).expect("server bind");
+    let server_addr = server.local_addr().expect("local addr");
+    let trusted_cert = server.identity().cert();
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    let (prefix_tx, prefix_rx) = tokio::sync::oneshot::channel();
+    let (rest_tx, rest_rx) = tokio::sync::oneshot::channel();
+
+    let host = tokio::spawn(async move {
+        let conn = server.accept().await.expect("accept connection");
+        let (send, recv) = conn.accept_bi_stream().await.expect("accept raw control");
+        let mut control = lumina_transport::quic::ControlStream::new(send, recv);
+        ready_tx.send(()).unwrap();
+        prefix_rx.await.unwrap();
+        let timed =
+            tokio::time::timeout(std::time::Duration::from_millis(1), control.recv_message()).await;
+        assert!(timed.is_err(), "partial record should still be pending");
+        rest_tx.send(()).unwrap();
+        let first = tokio::time::timeout(std::time::Duration::from_secs(5), control.recv_message())
+            .await
+            .expect("first receive timeout")
+            .expect("first receive failed");
+        let second =
+            tokio::time::timeout(std::time::Duration::from_secs(5), control.recv_message())
+                .await
+                .expect("second receive timeout")
+                .expect("second receive failed");
+        (first, second)
+    });
+
+    let client = QuicClient::with_trusted_cert(loopback_config(), &trusted_cert).expect("client");
+    let conn = client.connect(server_addr).await.expect("connect");
+    let (mut send, _recv) = conn.open_bi_stream().await.expect("open raw control");
+    let first = ControlMessage::chat("fragmented", false).encode();
+    let second = ControlMessage::chat("next", false).encode();
+    send.write_all(&first[..4]).await.expect("write prefix");
+    ready_rx.await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    prefix_tx.send(()).unwrap();
+    rest_rx.await.unwrap();
+    send.write_all(&first[4..]).await.expect("write remainder");
+    send.write_all(&second).await.expect("write next record");
+
+    let (first, second) = tokio::time::timeout(std::time::Duration::from_secs(5), host)
+        .await
+        .expect("host task timeout")
+        .expect("host task panic");
+    assert_eq!(
+        first.parse_chat().expect("first payload").text,
+        "fragmented"
+    );
+    assert_eq!(second.parse_chat().expect("second payload").text, "next");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn authenticated_control_only_session_negotiates_without_video() {
+    install_ring_provider();
+    let server = QuicServer::new(loopback_config()).expect("server bind");
+    let server_addr = server.local_addr().expect("local addr");
+    let trusted_cert = server.identity().cert();
+    let host = tokio::spawn(async move {
+        let conn = server.accept().await.expect("accept connection");
+        let mut control = conn.accept_control_stream().await.expect("accept control");
+        server_handshake(&mut control, CREDENTIAL)
+            .await
+            .expect("host handshake");
+        let video = session_intent::server_with_media_policy(&mut control, false)
+            .await
+            .expect("control-only intent");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        video
+    });
+    let client = QuicClient::with_trusted_cert(loopback_config(), &trusted_cert).expect("client");
+    let conn = client.connect(server_addr).await.expect("connect");
+    let mut control = conn.open_control_stream().await.expect("open control");
+    client_handshake(&mut control, CREDENTIAL)
+        .await
+        .expect("client handshake");
+    session_intent::client(&mut control, false)
+        .await
+        .expect("client control-only intent");
+    assert!(
+        !tokio::time::timeout(std::time::Duration::from_secs(5), host)
+            .await
+            .expect("host timeout")
+            .expect("host panic")
     );
 }

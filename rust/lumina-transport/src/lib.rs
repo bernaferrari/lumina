@@ -3,6 +3,7 @@ pub mod latest;
 pub mod metrics;
 pub mod quic;
 pub mod relay;
+pub mod session_intent;
 #[cfg(feature = "str0m-webrtc")]
 pub mod str0m_webrtc;
 pub mod tls;

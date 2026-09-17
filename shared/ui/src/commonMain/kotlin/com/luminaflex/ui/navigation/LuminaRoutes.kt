@@ -10,7 +10,7 @@ import kotlinx.serialization.modules.polymorphic
 data object LuminaHomeRoute : NavKey
 
 @Serializable
-data class LuminaSessionRoute(val hostId: String) : NavKey
+data class LuminaSessionRoute(val hostId: String, val companionMode: Boolean = false) : NavKey
 
 @Serializable
 data object LuminaAddressBookRoute : NavKey

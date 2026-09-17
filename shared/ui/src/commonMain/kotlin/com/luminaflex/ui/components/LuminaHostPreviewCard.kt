@@ -63,6 +63,7 @@ fun LuminaHostPreviewCard(
     platform: Platform,
     previewStore: HostPreviewStore,
     onConnect: () -> Unit,
+    onOpenCompanion: (() -> Unit)? = null,
     onWake: (() -> Unit)? = null,
     onRename: (() -> Unit)? = null,
     editLabel: String = "Rename",
@@ -181,7 +182,7 @@ fun LuminaHostPreviewCard(
                         .align(Alignment.TopEnd)
                         .padding(12.dp),
                 )
-                if (onRename != null || onRemove != null || onSetTransport != null) {
+                if (onRename != null || onRemove != null || onSetTransport != null || onOpenCompanion != null) {
                     Box(modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
                         IconButton(onClick = { menuOpen = true }) {
                             Icon(
@@ -191,6 +192,12 @@ fun LuminaHostPreviewCard(
                             )
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            onOpenCompanion?.let { openCompanion ->
+                                DropdownMenuItem(
+                                    text = { Text("Open companion") },
+                                    onClick = { menuOpen = false; openCompanion() },
+                                )
+                            }
                             onRename?.let {
                                 DropdownMenuItem(
                                     text = { Text(editLabel) },

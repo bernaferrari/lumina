@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -71,6 +72,9 @@ internal fun SessionHeaderBar(
     onBack: () -> Unit,
     onToggleToolbar: () -> Unit,
     toolbarVisible: Boolean,
+    companionMode: Boolean = false,
+    companionDeckVisible: Boolean = false,
+    onToggleCompanionDeck: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -113,6 +117,12 @@ internal fun SessionHeaderBar(
                     label = label,
                     highlighted = true,
                     modifier = Modifier.padding(end = 4.dp),
+                )
+            }
+            IconButton(onClick = onToggleCompanionDeck) {
+                Icon(
+                    imageVector = Icons.Rounded.Tune,
+                    contentDescription = if (companionDeckVisible) "Hide control deck" else "Show control deck",
                 )
             }
             IconButton(onClick = onToggleToolbar) {

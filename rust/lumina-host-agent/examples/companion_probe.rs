@@ -1,0 +1,127 @@
+//! Authenticated, video-free semantic desktop smoke test. Saves no screen pixels.
+use clap::Parser;
+use lumina_core::{
+    companion::{CompanionAction, CompanionRequest, CompanionResponse},
+    control::{ControlMessage, MSG_COMPANION_RESPONSE},
+};
+use lumina_transport::{
+    quic::{ControlStream, QuicClient, QuicConfig},
+    tls,
+};
+use std::{net::SocketAddr, path::PathBuf, time::Duration};
+
+#[derive(Parser)]
+struct Args {
+    #[arg(long)]
+    host: SocketAddr,
+    #[arg(long)]
+    cert: PathBuf,
+    #[arg(long, env = "LUMINA_DEVICE_PASSWORD")]
+    credential: String,
+    /// Exercise only the already-active workspace and already-focused window.
+    #[arg(long)]
+    exercise_current: bool,
+}
+async fn request(
+    control: &mut ControlStream,
+    id: &str,
+    kind: &str,
+    target: Option<String>,
+) -> anyhow::Result<CompanionResponse> {
+    control
+        .send_message(&ControlMessage::companion_request(&CompanionRequest {
+            request_id: id.into(),
+            action: CompanionAction {
+                action_type: kind.into(),
+                target,
+            },
+        }))
+        .await?;
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let message = control.recv_message().await?;
+            if message.kind == MSG_COMPANION_RESPONSE {
+                let response: CompanionResponse = serde_json::from_slice(&message.payload)?;
+                anyhow::ensure!(response.request_id == id, "response correlation mismatch");
+                return Ok(response);
+            }
+        }
+    })
+    .await?
+}
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    rustls::crypto::ring::default_provider()
+        .install_default()
+        .ok();
+    let args = Args::parse();
+    for attempt in 1..=2 {
+        let cert = tls::load_certificate(&args.cert)?;
+        let client = QuicClient::with_trusted_cert(
+            QuicConfig {
+                bind_addr: "0.0.0.0:0".parse()?,
+                ..Default::default()
+            },
+            &cert,
+        )?;
+        let connection = client.connect(args.host).await?;
+        let mut control = connection.open_control_stream().await?;
+        lumina_transport::client_handshake(&mut control, args.credential.as_bytes()).await?;
+        lumina_transport::session_intent::client(&mut control, false).await?;
+        let reply = request(&mut control, "snapshot", "snapshot", None).await?;
+        anyhow::ensure!(reply.error.is_none(), "snapshot failed: {:?}", reply.error);
+        let snapshot = reply
+            .snapshot
+            .ok_or_else(|| anyhow::anyhow!("missing snapshot"))?;
+        anyhow::ensure!(
+            snapshot.supported && !snapshot.video_enabled,
+            "expected supported video-free companion"
+        );
+        if args.exercise_current {
+            if let Some(active) = snapshot.workspaces.iter().find(|w| w.active) {
+                let response = request(
+                    &mut control,
+                    "workspace",
+                    "workspace",
+                    Some(active.id.to_string()),
+                )
+                .await?;
+                anyhow::ensure!(
+                    response.error.is_none(),
+                    "workspace action failed: {:?}",
+                    response.error
+                );
+            }
+            if let Some(focused) = snapshot.windows.iter().find(|w| w.focused) {
+                let response = request(
+                    &mut control,
+                    "window",
+                    "focus_window",
+                    Some(focused.address.clone()),
+                )
+                .await?;
+                anyhow::ensure!(
+                    response.error.is_none(),
+                    "focus action failed: {:?}",
+                    response.error
+                );
+            }
+        }
+        anyhow::ensure!(
+            tokio::time::timeout(Duration::from_millis(300), connection.accept_video_stream())
+                .await
+                .is_err(),
+            "unexpected video stream in companion mode"
+        );
+        println!(
+            "attempt {attempt}: {} workspaces, {} windows, {} actions, theme {}; no video stream",
+            snapshot.workspaces.len(),
+            snapshot.windows.len(),
+            snapshot.shortcuts.len(),
+            snapshot.theme.map(|t| t.name).unwrap_or_default()
+        );
+        connection.close(0, b"companion probe complete");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    Ok(())
+}

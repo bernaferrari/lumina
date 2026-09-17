@@ -200,6 +200,7 @@ async fn handle_client(
     // certificate still protect the session and control channel.
     info!("running native client_handshake with host (forward-secret video path)");
     let secret = client_handshake(&mut control_stream, credential.as_bytes()).await?;
+    lumina_transport::session_intent::client(&mut control_stream, true).await?;
     let mut video = connection.accept_video_stream().await?;
     let mut video_decryptor = Some(ParkingMutex::new(Decryptor::new(
         &secret.key(LABEL_VIDEO_S2C),

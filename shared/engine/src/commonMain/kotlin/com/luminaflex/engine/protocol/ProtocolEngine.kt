@@ -18,6 +18,9 @@ interface ProtocolEngine {
 
     suspend fun connect(session: NegotiatedSession): Result<Unit>
 
+    suspend fun connectDesktopCompanion(session: NegotiatedSession): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Companion mode requires a direct Lumina connection"))
+
     suspend fun disconnect(): Result<Unit>
 
     /** Incoming decoded video frames (RGBA or GPU texture handle per platform). */
@@ -67,6 +70,15 @@ interface ProtocolEngine {
         Result.success(Unit)
 
     suspend fun sendInputEvent(event: InputEvent): Result<Unit>
+
+    suspend fun fetchDesktopCompanion(): Result<DesktopCompanionSnapshot> =
+        Result.failure(UnsupportedOperationException("Desktop companion is unavailable for this transport"))
+
+    suspend fun invokeDesktopAction(action: DesktopCompanionAction): Result<DesktopCompanionSnapshot> =
+        Result.failure(UnsupportedOperationException("Desktop companion is unavailable for this transport"))
+
+    suspend fun setDesktopVideoEnabled(enabled: Boolean): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Desktop companion is unavailable for this transport"))
 
     suspend fun sendTextInput(text: String): Result<Unit> = sendInputEvent(InputEvent.Text(text))
 

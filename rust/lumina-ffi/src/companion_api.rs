@@ -1,0 +1,123 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use lumina_core::companion::{CompanionAction, CompanionRequest, CompanionResponse};
+use lumina_core::control::ControlMessage;
+
+use crate::engine::{dispatch_control_message, ENGINE};
+
+static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn error_response(request_id: impl Into<String>, error: impl Into<String>) -> String {
+    serde_json::to_string(&CompanionResponse::error(request_id, error.into()))
+        .unwrap_or_else(|_| r#"{"request_id":"","error":"companion request failed"}"#.into())
+}
+
+/// Send one authenticated direct-QUIC companion action and wait for its
+/// correlated response. The control pump completes the pending sender.
+#[uniffi::export]
+pub fn companion_request(action_json: String) -> String {
+    let action = match serde_json::from_str::<CompanionAction>(&action_json) {
+        Ok(action) => action,
+        Err(error) => return error_response("", format!("invalid companion action: {error}")),
+    };
+    let request_id = format!(
+        "companion-{}",
+        NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed)
+    );
+    let is_video_action = action.action_type == "video";
+    let request = CompanionRequest {
+        request_id: request_id.clone(),
+        action,
+    };
+    #[cfg(feature = "webrtc")]
+    if crate::webrtc_transport::is_connected() {
+        return error_response(
+            request_id,
+            "desktop companion is supported only over direct QUIC",
+        );
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    {
+        let mut state = ENGINE.lock();
+        if !state.connected || state.control_stream.is_none() {
+            return error_response(request_id, "companion session is not connected");
+        }
+        if state.moq_active {
+            return error_response(
+                request_id,
+                "desktop companion is supported only over direct QUIC",
+            );
+        }
+        if state.companion_mode && is_video_action {
+            return error_response(
+                request_id,
+                "video control is unavailable on a video-free companion session",
+            );
+        }
+        if state.pending_companion.len() >= 64 {
+            return error_response(request_id, "too many companion requests in flight");
+        }
+        state.pending_companion.insert(request_id.clone(), sender);
+    }
+    if let Err(error) = dispatch_control_message(ControlMessage::companion_request(&request)) {
+        ENGINE.lock().pending_companion.remove(&request_id);
+        return error_response(request_id, error.to_string());
+    }
+    match receiver.recv_timeout(REQUEST_TIMEOUT) {
+        Ok(response) => response,
+        Err(error) => {
+            ENGINE.lock().pending_companion.remove(&request_id);
+            error_response(request_id, format!("companion request timed out: {error}"))
+        }
+    }
+}
+
+/// Complete a pending request from the authenticated control receive pump.
+pub(crate) fn complete_companion_response(response: CompanionResponse) {
+    let payload = match serde_json::to_string(&response) {
+        Ok(payload) => payload,
+        Err(error) => error_response(response.request_id.clone(), error.to_string()),
+    };
+    if let Some(sender) = ENGINE.lock().pending_companion.remove(&response.request_id) {
+        let _ = sender.send(payload);
+    }
+}
+
+/// Wake all blocked callers when the transport disconnects.
+pub(crate) fn clear_pending_companion(reason: &str) {
+    let pending = std::mem::take(&mut ENGINE.lock().pending_companion);
+    for (request_id, sender) in pending {
+        let _ = sender.send(error_response(request_id, reason));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lumina_core::companion::CompanionResponse;
+
+    #[test]
+    fn response_correlation_routes_by_request_id_and_removes_pending_entry() {
+        let request_id = "companion-test-correlation".to_owned();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        ENGINE
+            .lock()
+            .pending_companion
+            .insert(request_id.clone(), sender);
+        complete_companion_response(CompanionResponse::error(&request_id, "test error"));
+        let response = receiver
+            .recv_timeout(Duration::from_secs(1))
+            .expect("response");
+        assert!(response.contains(&request_id));
+        assert!(ENGINE.lock().pending_companion.get(&request_id).is_none());
+    }
+
+    #[test]
+    fn invalid_action_returns_bounded_json_error() {
+        let response = companion_request("{".to_owned());
+        assert!(response.contains("invalid companion action"));
+        assert!(response.len() < 1024);
+    }
+}

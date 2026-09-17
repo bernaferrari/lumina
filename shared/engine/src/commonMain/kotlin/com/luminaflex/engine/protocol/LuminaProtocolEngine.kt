@@ -8,6 +8,7 @@ import com.luminaflex.engine.file.configureFileTransfer
 import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.engine.rust.sendTextInput
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -15,6 +16,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.encodeToString
 
 /**
  * Lumina native engine — QUIC or MoQT video via Rust (`connect()` dispatches on agreed transport).
@@ -52,7 +55,16 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
 
     override fun observeChat(): Flow<ChatMessage> = _chat.asSharedFlow()
 
-    override suspend fun connect(session: NegotiatedSession): Result<Unit> = runCatching {
+    override suspend fun connect(session: NegotiatedSession): Result<Unit> = connectInternal(session, false)
+
+    override suspend fun connectDesktopCompanion(session: NegotiatedSession): Result<Unit> {
+        if (transport != TransportType.QUIC || session.relayEndpoint != null) {
+            return Result.failure(UnsupportedOperationException("Companion mode currently requires direct QUIC"))
+        }
+        return connectInternal(session, true)
+    }
+
+    private suspend fun connectInternal(session: NegotiatedSession, companionMode: Boolean): Result<Unit> = runCatching {
         bridge.configureFileTransfer()
         bridge.initialize(
             sessionId = session.sessionId,
@@ -62,7 +74,10 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                 capability = session.agreed.copy(transport = transport),
                 hostAddress = session.hostAddress,
                 certPath = session.certPath?.let(::resolveHostCertPath),
-            ),
+            ).let { serialized ->
+                val fields = kotlinx.serialization.json.Json.parseToJsonElement(serialized) as kotlinx.serialization.json.JsonObject
+                kotlinx.serialization.json.JsonObject(fields + ("companion_mode" to kotlinx.serialization.json.JsonPrimitive(companionMode))).toString()
+            },
         )
         // Prove knowledge of the shared E2EE credential during the Rust-side
         // handshake; null keeps the ECDHE-only fallback. Must be set before
@@ -125,7 +140,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                 },
             )
 
-            bridge.startFramePump { frame ->
+            if (!companionMode) bridge.startFramePump { frame ->
                 _videoFrames.tryEmit(
                     VideoFrame(
                         width = frame.width,
@@ -175,6 +190,31 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
 
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
         bridge.sendInput(bridge.serializeInput(event))
+    }
+
+    private val companionJson = Json { ignoreUnknownKeys = true }
+
+    override suspend fun fetchDesktopCompanion(): Result<DesktopCompanionSnapshot> =
+        invokeDesktopCompanion(DesktopCompanionAction(type = "snapshot"))
+
+    override suspend fun invokeDesktopAction(action: DesktopCompanionAction): Result<DesktopCompanionSnapshot> =
+        invokeDesktopCompanion(action)
+
+    override suspend fun setDesktopVideoEnabled(enabled: Boolean): Result<Unit> = runCatching {
+        invokeDesktopCompanion(DesktopCompanionAction("video", enabled.toString())).getOrThrow()
+    }
+
+    private suspend fun invokeDesktopCompanion(action: DesktopCompanionAction): Result<DesktopCompanionSnapshot> = runCatching {
+        check(transport == TransportType.QUIC) { "Desktop companion requires direct QUIC" }
+        val response = companionJson.decodeFromString<CompanionWireResponse>(
+            withContext(Dispatchers.IO) {
+                bridge.desktopCompanionRequest(companionJson.encodeToString(action))
+            },
+        )
+        response.error?.let { error -> error(error) }
+        response.snapshot ?: error("Desktop companion returned no snapshot")
+    }.onFailure { error ->
+        if (error is CancellationException) throw error
     }
 
     override suspend fun sendTextInput(text: String): Result<Unit> = runCatching {

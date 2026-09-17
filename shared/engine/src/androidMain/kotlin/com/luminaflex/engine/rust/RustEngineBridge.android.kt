@@ -125,6 +125,9 @@ actual class RustEngineBridge actual constructor() {
         UniffiBridgeCore.sendInput(serialized)
     }
 
+    actual fun desktopCompanionRequest(actionJson: String): String =
+        UniffiBridgeCore.companionRequest(actionJson)
+
     actual fun sendCurtain(enabled: Boolean) {
         UniffiBridgeCore.sendCurtain(enabled)
     }

@@ -270,6 +270,10 @@ import Security
         }
     }
 
+    @objc public func companionRequestWithActionJson(_ actionJson: String, error: NSErrorPointer) -> String? {
+        return LuminaFfi.companionRequest(actionJson: actionJson)
+    }
+
     @objc public func fetchRemoteDirectoryWithPath(
         _ path: String,
         error: NSErrorPointer

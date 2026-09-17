@@ -22,6 +22,8 @@ import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.engine.platform.stageRelayHostCert
 import com.luminaflex.engine.protocol.ClipboardPayload
 import com.luminaflex.engine.protocol.ConnectionEvent
+import com.luminaflex.engine.protocol.DesktopCompanionAction
+import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.PowerAction
 import com.luminaflex.engine.protocol.ProtocolEngine
@@ -123,6 +125,8 @@ class SessionViewModel(
     @Volatile
     private var closed = false
     private var lastProfile: ConnectionProfile? = null
+    /** Preserved across reconnects so a companion session never silently becomes video. */
+    private var companionSession = false
 
     /** 0-based count of auto-reconnect attempts used this session. */
     private var autoReconnectAttempts = 0
@@ -284,7 +288,7 @@ class SessionViewModel(
             engineProvider = { engine },
         )
 
-    fun connect(hostId: String, profile: ConnectionProfile? = null) = intent {
+    fun connect(hostId: String, profile: ConnectionProfile? = null, companionMode: Boolean = false) = intent {
         // Manual connect / first connect resets the auto-reconnect budget.
         // Reconnect attempts pass through here too — only clear when not already reconnecting.
         if (state.connectionStatus != ConnectionStatus.RECONNECTING) {
@@ -296,6 +300,7 @@ class SessionViewModel(
         ) {
             return@intent
         }
+        if (state.connectionStatus != ConnectionStatus.RECONNECTING) companionSession = companionMode
 
         val resolvedProfile = profile ?: sessionConnect.resolveProfile(hostId)
         lastProfile = resolvedProfile
@@ -334,6 +339,11 @@ class SessionViewModel(
                 trackpadCursorX = 0.5f,
                 trackpadCursorY = 0.5f,
                 smoothScaling = viewerConfig.smoothScaling,
+                companionMode = companionSession,
+                companionDeckVisible = companionSession,
+                companionSnapshot = null,
+                companionLoading = companionSession,
+                companionErrorMessage = null,
             )
         }
         pluginCoordinator.ensureBuiltins()
@@ -727,8 +737,13 @@ class SessionViewModel(
             )
         reduce { state.copy(adaptiveQualityActive = adaptiveActive) }
 
-        protocolEngine
-            .connect(negotiated)
+        val connectResult =
+            if (companionSession) {
+                protocolEngine.connectDesktopCompanion(negotiated)
+            } else {
+                protocolEngine.connect(negotiated)
+            }
+        connectResult
             .onSuccess {
                 interactionLogger.setSessionContext(sessionId = negotiated.sessionId, hostId = hostId)
                 interactionLogger.state(
@@ -788,11 +803,17 @@ class SessionViewModel(
                         curtainMode = false,
                     )
                 }
+                // The semantic deck is useful alongside video as well as in
+                // control-only mode; fetch its snapshot whenever the session
+                // transport exposes the companion API.
+                refreshDesktopCompanion()
                 pluginCoordinator.onSessionConnected(negotiated.sessionId)
-                engineObserver.observe(
-                    protocolEngine = protocolEngine,
-                    currentViewportPreset = { state.viewportPreset },
-                )
+                if (!companionSession) {
+                    engineObserver.observe(
+                        protocolEngine = protocolEngine,
+                        currentViewportPreset = { state.viewportPreset },
+                    )
+                }
                 // A manual preset freezes the stream at its fixed level; apply it on connect so
                 // it takes effect immediately. AUTO adapts up/down from the negotiated config.
                 adaptiveQuality?.let { controller ->
@@ -1262,6 +1283,76 @@ class SessionViewModel(
     fun sendRemoteInput(event: InputEvent) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         sessionInput.sendEvent(engine, event, state.permissions)
+    }
+
+    fun toggleCompanionDeck() = intent {
+        val willOpen = !state.companionDeckVisible
+        reduce { state.copy(companionDeckVisible = !state.companionDeckVisible) }
+        if (willOpen) refreshDesktopCompanion()
+    }
+
+    fun openCompanionDeck() = intent {
+        reduce { state.copy(companionDeckVisible = true) }
+        refreshDesktopCompanion()
+    }
+
+    fun closeCompanionDeck() = intent {
+        reduce { state.copy(companionDeckVisible = false) }
+    }
+
+    fun refreshDesktopCompanion() = intent {
+        val activeEngine = engine ?: return@intent
+        reduce { state.copy(companionLoading = true, companionErrorMessage = null) }
+        activeEngine.fetchDesktopCompanion()
+            .onSuccess { snapshot ->
+                reduce {
+                    state.copy(
+                        companionSnapshot = snapshot,
+                        companionLoading = false,
+                        companionErrorMessage = null,
+                    )
+                }
+            }
+            .onFailure { error ->
+                reduce {
+                    state.copy(
+                        companionLoading = false,
+                        companionErrorMessage = error.message ?: "Desktop companion is unavailable.",
+                    )
+                }
+            }
+    }
+
+    fun invokeDesktopAction(action: DesktopCompanionAction) = intent {
+        if (state.watchOnlyMode) return@intent
+        val activeEngine = engine ?: return@intent
+        reduce { state.copy(companionLoading = true, companionErrorMessage = null) }
+        activeEngine.invokeDesktopAction(action)
+            .onSuccess { snapshot ->
+                reduce {
+                    state.copy(
+                        companionSnapshot = snapshot,
+                        companionLoading = false,
+                        companionErrorMessage = null,
+                    )
+                }
+            }
+            .onFailure { error ->
+                reduce {
+                    state.copy(
+                        companionLoading = false,
+                        companionErrorMessage = error.message ?: "Desktop action could not be applied.",
+                    )
+                }
+            }
+    }
+
+    fun setDesktopVideoEnabled(enabled: Boolean) = intent {
+        if (!companionSession || state.watchOnlyMode) return@intent
+        val activeEngine = engine ?: return@intent
+        activeEngine.setDesktopVideoEnabled(enabled)
+            .onSuccess { refreshDesktopCompanion() }
+            .onFailure { error -> reduce { state.copy(companionErrorMessage = error.message ?: "Screen sharing could not be changed.") } }
     }
 
     fun sendAbsoluteTap(normalizedX: Float, normalizedY: Float) = intent {

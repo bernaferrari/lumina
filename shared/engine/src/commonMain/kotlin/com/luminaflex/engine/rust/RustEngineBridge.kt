@@ -61,6 +61,9 @@ expect class RustEngineBridge() {
 
     fun sendInput(serialized: String)
 
+    /** Direct-QUIC desktop companion request. Returns the wire response JSON. */
+    fun desktopCompanionRequest(actionJson: String): String
+
     fun sendCurtain(enabled: Boolean)
 
     fun sendPowerAction(action: String)

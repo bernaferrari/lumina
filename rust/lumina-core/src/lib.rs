@@ -1,4 +1,5 @@
 pub mod capabilities;
+pub mod companion;
 pub mod control;
 pub mod error;
 pub mod file_browser;
@@ -12,9 +13,9 @@ pub use capabilities::{CapabilitySet, NegotiatedCapabilities, TransportKind, Vid
 pub use control::{
     ClipboardPayload, ControlMessage, DisplayInfo, FileAckPayload, FileStartPayload,
     PowerActionPayload, SelectDisplayPayload, VpnConfig, FILE_CHUNK_SIZE, MSG_CLIPBOARD,
-    MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST,
-    MSG_FILE_START, MSG_LIST_DIR, MSG_LIST_DISPLAYS, MSG_POWER_ACTION, MSG_SELECT_DISPLAY,
-    MSG_VPN_START, MSG_VPN_STOP,
+    MSG_COMPANION_REQUEST, MSG_COMPANION_RESPONSE, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK,
+    MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START, MSG_LIST_DIR, MSG_LIST_DISPLAYS,
+    MSG_POWER_ACTION, MSG_SELECT_DISPLAY, MSG_VPN_START, MSG_VPN_STOP,
 };
 pub use error::LuminaError;
 pub use file_browser::{

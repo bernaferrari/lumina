@@ -70,6 +70,7 @@ pub async fn stream_moq_control_only(
         // VPN is not offered on MOQ control-only sessions.
         false,
         permissions,
+        None,
     );
     tokio::pin!(control_fut);
 

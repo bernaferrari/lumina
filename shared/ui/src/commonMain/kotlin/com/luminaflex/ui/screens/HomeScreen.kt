@@ -357,6 +357,7 @@ fun HomeScreen(
                                     host = host,
                                     previewStore = previewStore,
                                     onConnect = { viewModel.connectToHost(host.id) },
+                                    onOpenCompanion = { viewModel.connectToHost(host.id, companionMode = true) },
                                     onRename = {
                                         renameHostId = host.id
                                         renameHostName = host.displayName
@@ -400,6 +401,7 @@ fun HomeScreen(
                                     host = host,
                                     previewStore = previewStore,
                                     onConnect = { viewModel.connectToHost(host.id) },
+                                    onOpenCompanion = { viewModel.connectToHost(host.id, companionMode = true) },
                                     online = hostStatuses[host.id],
                                 )
                             }
@@ -527,6 +529,7 @@ fun HomeScreen(
                                         host = host,
                                         previewStore = previewStore,
                                         onConnect = { viewModel.connectToHost(host.id) },
+                                    onOpenCompanion = { viewModel.connectToHost(host.id, companionMode = true) },
                                         onRename = {
                                             renameHostId = host.id
                                             renameHostName = host.displayName
@@ -571,6 +574,7 @@ fun HomeScreen(
                                         host = host,
                                         previewStore = previewStore,
                                         onConnect = { viewModel.connectToHost(host.id) },
+                                    onOpenCompanion = { viewModel.connectToHost(host.id, companionMode = true) },
                                         online = hostStatuses[host.id],
                                     )
                                 }
