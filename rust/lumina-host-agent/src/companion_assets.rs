@@ -1,0 +1,442 @@
+//! Bounded, host-local assets for the companion overview.
+//!
+//! Only fixed XDG/icon locations are inspected. Client supplied strings are
+//! treated as names, never paths or commands. Still previews use an explicit,
+//! bounded grim request; ordinary snapshots never start screen capture.
+
+use base64::Engine;
+use lumina_core::companion::{CompanionAsset, CompanionPreview};
+use parking_lot::Mutex;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+const MAX_ICON_BYTES: u64 = 256 * 1024;
+const MAX_ICON_PX: u32 = 64;
+const MAX_SOURCE_PX: u32 = 512;
+const MAX_WALK_ENTRIES: usize = 4_000;
+const MAX_CACHE_ENTRIES: usize = 256;
+const CACHE_TTL: Duration = Duration::from_secs(60);
+const PREVIEW_TIMEOUT: Duration = Duration::from_millis(900);
+const PREVIEW_MAX_BYTES: u64 = 4 * 1024 * 1024;
+const PREVIEW_MAX_PX: u32 = 512;
+// Base64 expands by 4/3; keep the encoded wire field below 256 KiB even
+// before the surrounding JSON envelope is added.
+const PREVIEW_MAX_OUTPUT_BYTES: usize = 192 * 1024;
+
+struct CachedIcon {
+    created: Instant,
+    asset: Option<CompanionAsset>,
+}
+
+fn cache() -> &'static Mutex<HashMap<String, CachedIcon>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, CachedIcon>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(super) fn app_icon(app: &str) -> Option<CompanionAsset> {
+    let name = safe_name(app)?;
+    if let Some(cached) = cache().lock().get(&name) {
+        if cached.created.elapsed() < CACHE_TTL {
+            return cached.asset.clone();
+        }
+    }
+    cache().lock().remove(&name);
+    let asset = icon_path(&name).and_then(|path| load_icon(&path));
+    let mut entries = cache().lock();
+    if entries.len() >= MAX_CACHE_ENTRIES {
+        if let Some(oldest) = entries
+            .iter()
+            .min_by_key(|(_, value)| value.created)
+            .map(|(key, _)| key.clone())
+        {
+            entries.remove(&oldest);
+        }
+    }
+    entries.insert(
+        name,
+        CachedIcon {
+            created: Instant::now(),
+            asset: asset.clone(),
+        },
+    );
+    asset
+}
+
+fn load_icon(path: &Path) -> Option<CompanionAsset> {
+    let metadata = std::fs::metadata(&path).ok()?;
+    if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_ICON_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    // Inspect the PNG header before decoding so a tiny compressed payload
+    // cannot allocate an unbounded image during decompression.
+    safe_source_dimensions(&bytes)?;
+    let decoded = image::load_from_memory(&bytes).ok()?;
+    let thumbnail = decoded.thumbnail(MAX_ICON_PX, MAX_ICON_PX).to_rgba8();
+    let width = thumbnail.width();
+    let height = thumbnail.height();
+    let mut png = Vec::new();
+    let mut cursor = std::io::Cursor::new(&mut png);
+    thumbnail
+        .write_to(&mut cursor, image::ImageFormat::Png)
+        .ok()?;
+    if png.len() > 32 * 1024 {
+        return None;
+    }
+    Some(CompanionAsset {
+        kind: "app_icon".into(),
+        mime_type: "image/png".into(),
+        data_base64: base64::engine::general_purpose::STANDARD.encode(png),
+        width,
+        height,
+    })
+}
+
+fn safe_source_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let (width, height) = reader.into_dimensions().ok()?;
+    (width > 0
+        && height > 0
+        && width <= MAX_SOURCE_PX
+        && height <= MAX_SOURCE_PX
+        && u64::from(width) * u64::from(height)
+            <= u64::from(MAX_SOURCE_PX) * u64::from(MAX_SOURCE_PX))
+    .then_some((width, height))
+}
+
+fn safe_name(raw: &str) -> Option<String> {
+    let value = raw.trim().to_ascii_lowercase();
+    if value.is_empty() || value.len() > 128 || value.contains('/') || value.contains('\\') {
+        return None;
+    }
+    let value = value.strip_suffix(".desktop").unwrap_or(&value);
+    if value.is_empty()
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+    {
+        return None;
+    }
+    Some(value.to_owned())
+}
+
+fn icon_path(name: &str) -> Option<PathBuf> {
+    let mut roots = vec![
+        PathBuf::from("/usr/share/icons"),
+        PathBuf::from("/usr/local/share/icons"),
+        PathBuf::from("/usr/share/pixmaps"),
+    ];
+    if let Some(data) = dirs::data_dir() {
+        roots.push(data.join("icons"));
+    }
+    // SVG/XPM are deliberately excluded: this wire asset is PNG and the
+    // image crate is configured for PNG only, so those candidates can never
+    // produce a useful icon and would only add filesystem work.
+    let candidates = [format!("{name}.png")];
+    let mut visited = 0usize;
+    roots
+        .into_iter()
+        .find_map(|root| find_icon(&root, &candidates, 0, &mut visited))
+}
+
+fn find_icon(
+    root: &Path,
+    candidates: &[String],
+    depth: u8,
+    visited: &mut usize,
+) -> Option<PathBuf> {
+    if depth > 4 || *visited >= MAX_WALK_ENTRIES {
+        return None;
+    }
+    let entries = std::fs::read_dir(root).ok()?;
+    for entry in entries.flatten() {
+        *visited += 1;
+        if *visited >= MAX_WALK_ENTRIES {
+            return None;
+        }
+        let path = entry.path();
+        if path.is_file() {
+            if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| candidates.iter().any(|candidate| candidate == n))
+            {
+                return Some(path);
+            }
+        } else if path.is_dir() {
+            if let Some(found) = find_icon(&path, candidates, depth + 1, visited) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// Capture only on an explicit authenticated request. The crop is the
+/// currently visible portion of the focused window; occluded pixels remain
+/// occluded because grim captures the compositor output.
+pub(super) fn focused_preview(
+    active: Option<&Value>,
+    monitors: Option<&Value>,
+) -> CompanionPreview {
+    let window_address = active
+        .and_then(|value| value.get("address"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (active, monitors);
+        return preview("unsupported", window_address, None);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let Some((x, y, width, height)) = visible_crop_geometry(active, monitors) else {
+            return preview("empty", window_address, None);
+        };
+        let Some(path) = capture_with_grim(x, y, width, height) else {
+            return preview("unsupported", window_address, None);
+        };
+        let asset = load_preview(&path);
+        let _ = std::fs::remove_file(&path);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
+        match asset {
+            Some(asset) => preview("ready", window_address, Some(asset)),
+            None => preview("empty", window_address, None),
+        }
+    }
+}
+
+fn preview(
+    status: &str,
+    window_address: Option<String>,
+    asset: Option<CompanionAsset>,
+) -> CompanionPreview {
+    CompanionPreview {
+        status: status.into(),
+        window_address,
+        asset,
+    }
+}
+
+pub(super) fn same_window(before: Option<&Value>, after: Option<&Value>) -> bool {
+    let fields = ["address", "at", "size"];
+    before.zip(after).is_some_and(|(before, after)| {
+        fields
+            .iter()
+            .all(|field| before.get(*field) == after.get(*field))
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn visible_crop_geometry(
+    active: Option<&Value>,
+    monitors: Option<&Value>,
+) -> Option<(i32, i32, u32, u32)> {
+    let active = active?;
+    let at = active.get("at")?.as_array()?;
+    let size = active.get("size")?.as_array()?;
+    let x = at.first()?.as_i64().and_then(|n| i32::try_from(n).ok())?;
+    let y = at.get(1)?.as_i64().and_then(|n| i32::try_from(n).ok())?;
+    let right = x.checked_add(size.first()?.as_i64().and_then(|n| i32::try_from(n).ok())?)?;
+    let bottom = y.checked_add(size.get(1)?.as_i64().and_then(|n| i32::try_from(n).ok())?)?;
+    let monitor = monitors?.as_array()?.iter().find_map(|monitor| {
+        let mx = monitor
+            .get("x")?
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())?;
+        let my = monitor
+            .get("y")?
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())?;
+        let raw_mw = monitor
+            .get("width")?
+            .as_u64()
+            .and_then(|n| i32::try_from(n).ok())?;
+        let raw_mh = monitor
+            .get("height")?
+            .as_u64()
+            .and_then(|n| i32::try_from(n).ok())?;
+        let scale = monitor
+            .get("scale")
+            .and_then(Value::as_f64)
+            .filter(|scale| *scale > 0.0)
+            .unwrap_or(1.0);
+        let mut mw = (f64::from(raw_mw) / scale).round() as i32;
+        let mut mh = (f64::from(raw_mh) / scale).round() as i32;
+        let transform = monitor
+            .get("transform")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        if transform.rem_euclid(2) == 1 {
+            std::mem::swap(&mut mw, &mut mh);
+        }
+        let mr = mx.checked_add(mw)?;
+        let mb = my.checked_add(mh)?;
+        let left = x.max(mx);
+        let top = y.max(my);
+        let clipped_right = right.min(mr);
+        let clipped_bottom = bottom.min(mb);
+        (clipped_right > left && clipped_bottom > top).then_some((
+            left,
+            top,
+            clipped_right - left,
+            clipped_bottom - top,
+        ))
+    })?;
+    Some((monitor.0, monitor.1, monitor.2 as u32, monitor.3 as u32))
+}
+
+fn preview_scale(width: u32, height: u32) -> f32 {
+    (PREVIEW_MAX_PX as f32 / width.max(height) as f32).min(1.0)
+}
+
+#[cfg(target_os = "linux")]
+fn capture_with_grim(x: i32, y: i32, width: u32, height: u32) -> Option<PathBuf> {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "lumina-companion-preview-{}-{nonce}",
+        std::process::id()
+    ));
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
+    let path = dir.join("preview.png");
+    let geometry = format!("{x},{y} {width}x{height}");
+    let scale = format!("{:.4}", preview_scale(width, height));
+    let spawned = std::process::Command::new("/usr/bin/grim")
+        .args([
+            "-g",
+            geometry.as_str(),
+            "-s",
+            scale.as_str(),
+            path.to_str()?,
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(_) => {
+            let _ = std::fs::remove_dir(&dir);
+            return None;
+        }
+    };
+    let deadline = Instant::now() + PREVIEW_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(&path);
+                let _ = std::fs::remove_dir(&dir);
+                return None;
+            }
+            Ok(Some(status)) if status.success() => return Some(path),
+            Ok(Some(_)) => {
+                let _ = std::fs::remove_file(&path);
+                let _ = std::fs::remove_dir(&dir);
+                return None;
+            }
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(&path);
+                let _ = std::fs::remove_dir(&dir);
+                return None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+}
+
+fn load_preview(path: &Path) -> Option<CompanionAsset> {
+    let metadata = std::fs::metadata(path).ok()?;
+    if metadata.len() == 0 || metadata.len() > PREVIEW_MAX_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()?;
+    let (source_width, source_height) = reader.into_dimensions().ok()?;
+    if source_width == 0 || source_height == 0 || source_width > 2_048 || source_height > 2_048 {
+        return None;
+    }
+    let image = image::load_from_memory(&bytes).ok()?;
+    let image = image.thumbnail(PREVIEW_MAX_PX, PREVIEW_MAX_PX).to_rgba8();
+    let width = image.width();
+    let height = image.height();
+    let mut encoded = Vec::new();
+    image
+        .write_to(
+            &mut std::io::Cursor::new(&mut encoded),
+            image::ImageFormat::Png,
+        )
+        .ok()?;
+    (encoded.len() <= PREVIEW_MAX_OUTPUT_BYTES).then(|| CompanionAsset {
+        kind: "visible_window_crop".into(),
+        mime_type: "image/png".into(),
+        data_base64: base64::engine::general_purpose::STANDARD.encode(encoded),
+        width,
+        height,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_path_traversal_and_shell_like_names() {
+        for value in ["", "/tmp/icon", "../icon", "foo bar", "foo;rm", "foo\\bar"] {
+            assert!(safe_name(value).is_none(), "accepted {value:?}");
+        }
+        assert_eq!(safe_name("Firefox.desktop"), Some("firefox".into()));
+    }
+
+    #[test]
+    fn rejects_malformed_or_oversized_png_headers_before_decode() {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend_from_slice(&13u32.to_be_bytes());
+        png.extend_from_slice(b"IHDR");
+        png.extend_from_slice(&10_000u32.to_be_bytes());
+        png.extend_from_slice(&10_000u32.to_be_bytes());
+        png.extend_from_slice(&[8, 6, 0, 0, 0]);
+        png.extend_from_slice(&[0; 4]);
+        assert!(safe_source_dimensions(&png).is_none());
+        assert!(safe_source_dimensions(b"not an image").is_none());
+    }
+
+    #[test]
+    fn preview_is_discarded_when_focused_window_geometry_changes() {
+        let before = serde_json::json!({"address":"0xabc","at":[1,2],"size":[300,200]});
+        assert!(same_window(Some(&before), Some(&before)));
+        assert!(!same_window(
+            Some(&before),
+            Some(&serde_json::json!({"address":"0xabc","at":[1,2],"size":[301,200]}))
+        ));
+        assert!(!same_window(Some(&before), None));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn preview_scale_and_monitor_transform_preserve_full_crop() {
+        assert!((preview_scale(1920, 1080) - 0.266).abs() < 0.01);
+        assert!((preview_scale(400, 300) - 1.0).abs() < f32::EPSILON);
+        let active = serde_json::json!({"at":[0,0],"size":[500,300],"address":"0x1"});
+        let monitors =
+            serde_json::json!([{"x":0,"y":0,"width":2560,"height":1440,"scale":2.0,"transform":1}]);
+        let crop = visible_crop_geometry(Some(&active), Some(&monitors)).unwrap();
+        assert_eq!(crop, (0, 0, 500, 300));
+    }
+}

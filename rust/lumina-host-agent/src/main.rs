@@ -5,6 +5,7 @@ mod clipboard_sync;
 mod companion;
 mod control;
 mod curtain;
+mod direct_viewers;
 mod doctor;
 mod file_ops;
 mod input_injection;
@@ -234,7 +235,7 @@ struct Args {
     /// MoQT relay URL for Media over QUIC (e.g. `https://127.0.0.1:4443/`). Requires `moq-relay-ietf` listening.
     #[arg(long)]
     moq_relay: Option<String>,
-    /// Maximum simultaneous relay viewers (fan-out cap). 0 disables relay fan-out.
+    /// Maximum simultaneous viewers per transport (direct QUIC or relay). 0 disables new viewers.
     #[arg(long, default_value_t = relay_host::DEFAULT_MAX_VIEWERS)]
     max_viewers: usize,
 
@@ -368,8 +369,11 @@ async fn main() -> anyhow::Result<()> {
         }
         let mut output = options.open(&tmp)?;
         use std::io::Write as _;
-        writeln!(output, "lumina://host?data={}",
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload)?))?;
+        writeln!(
+            output,
+            "lumina://host?data={}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload)?)
+        )?;
         output.sync_all()?;
         std::fs::rename(tmp, path)?;
         println!("Pairing profile written to {}", path.display());
@@ -564,8 +568,28 @@ async fn main() -> anyhow::Result<()> {
         );
     }
 
+    // A dead mobile process may take one QUIC idle timeout to disappear. Keep
+    // accepting bounded new sessions meanwhile so reopening the app can reconnect.
+    let direct_slots = Arc::new(tokio::sync::Semaphore::new(args.max_viewers));
+    let mut direct_sessions = tokio::task::JoinSet::new();
     loop {
-        let connection = quic_server.accept().await?;
+        let connection = direct_viewers::accept_while_reaping(
+            quic_server.accept(),
+            &mut direct_sessions,
+            |completed, empty| match completed {
+                Ok((action, true)) if empty => power_action::execute(action),
+                Err(error) => warn!("direct viewer task failed: {error}"),
+                _ => {}
+            },
+        )
+        .await;
+        let connection = match connection {
+            Ok(connection) => connection,
+            Err(error) => {
+                warn!("direct viewer handshake failed: {error}");
+                continue;
+            }
+        };
         let remote = connection.remote_address();
         // Enforce the --allow-cidr list at the acceptance boundary. An empty
         // list admits everyone (backward compatible); a non-empty list drops
@@ -575,25 +599,41 @@ async fn main() -> anyhow::Result<()> {
             audit::record_connection_rejected(&remote.to_string(), "ip_not_allowed");
             continue;
         }
+        let Ok(slot) = direct_slots.clone().try_acquire_owned() else {
+            connection.close(0, b"viewer limit reached");
+            audit::record_connection_rejected(&remote.to_string(), "viewer_limit");
+            continue;
+        };
+        let display_index = display_index.clone();
+        let stream_config = stream_config.clone();
+        let e2ee_credential = e2ee_credential.clone();
+        let packet_tx = packet_tx.clone();
+        let audio_tx = audio_tx.clone();
+        let on_disconnect = power_action::DisconnectPowerAction::from_cli(&args.on_disconnect);
+        let moq_enabled = args.moq_relay.is_some();
+        let allow_power_actions = args.allow_power_actions;
+        let enable_vpn = args.enable_vpn;
+        let allow_tunnels = args.allow_tunnels;
+        let video_available = !args.companion_only;
+        direct_sessions.spawn(async move {
+        let _slot = slot;
         let session_id = next_session_id();
         let started = Instant::now();
         let session_start = chrono::Utc::now();
         info!("viewer connected from {remote}");
         audit::record_viewer_connected(&session_id, &remote.to_string());
-        let on_disconnect = power_action::DisconnectPowerAction::from_cli(&args.on_disconnect);
-        let moq_enabled = args.moq_relay.is_some();
         let result = if moq_enabled {
             moq_control::stream_moq_control_only(
                 connection,
                 moq_control::MoqControlSession {
                     display_index: display_index.clone(),
                     stream_config: stream_config.clone(),
-                    on_disconnect,
+                    on_disconnect: power_action::DisconnectPowerAction::None,
                     session_id: session_id.clone(),
                     audio_rx: audio_tx.subscribe(),
                     max_session_millis,
                     idle_timeout_millis,
-                    allow_power_actions: args.allow_power_actions,
+                    allow_power_actions: allow_power_actions,
                     permissions: host_permissions,
                 },
             )
@@ -605,19 +645,20 @@ async fn main() -> anyhow::Result<()> {
                 stream_config.clone(),
                 e2ee_credential.clone(),
                 session_id.clone(),
-                on_disconnect,
+                power_action::DisconnectPowerAction::None,
                 packet_tx.clone(),
                 audio_tx.subscribe(),
                 max_session_millis,
                 idle_timeout_millis,
-                args.allow_power_actions,
-                args.enable_vpn,
-                args.allow_tunnels,
+                allow_power_actions,
+                enable_vpn,
+                allow_tunnels,
                 host_permissions,
-                !args.companion_only,
+                video_available,
             )
             .await
         };
+        let completed = result.is_ok();
         let reason = match result {
             Ok(()) => "completed",
             Err(error) => {
@@ -630,6 +671,10 @@ async fn main() -> anyhow::Result<()> {
             let session_events = audit::get_audit_events(session_start);
             info!(session = %session_id, audit_events = session_events.len(), "session audit summary");
         }
+        // The accept loop applies disconnect policy only once all direct viewers
+        // are gone; an expired old session must not lock a reconnected phone out.
+        (on_disconnect, completed)
+        });
     }
 }
 

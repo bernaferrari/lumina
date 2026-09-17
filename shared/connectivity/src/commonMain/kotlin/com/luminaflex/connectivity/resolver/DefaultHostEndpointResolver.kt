@@ -73,6 +73,22 @@ class DefaultHostEndpointResolver(
             )
         }
 
+        // A confirmed pairing is authoritative. Discovery refreshes asynchronously and
+        // can still contain the old address immediately after reimporting a link.
+        // Read the paired endpoint from the same config snapshot as its pinned DER.
+        if (pairingCertificate != null) {
+            connectivity.preconnectHosts
+                .mapNotNull { parsePreconnectEntry(it, defaultPort) }
+                .firstOrNull { it.id == hostId }
+                ?.let { entry ->
+                    return ResolvedEndpoint(
+                        hostAddress = formatHostPort(entry.host, entry.port),
+                        hostCertB64 = pairingCertificate,
+                        path = ConnectivityPath.PRECONNECT,
+                    )
+                }
+        }
+
         val tailscaleWanted = connectivity.tailscaleEnabled || profile.tailscaleEnabled
         val registered = hostRegistry.get(hostId) ?: hostRegistry.findByName(hostId)
         if (tailscaleWanted && connectivity.preferTailscaleOverLan) {

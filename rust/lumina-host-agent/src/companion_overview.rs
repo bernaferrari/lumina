@@ -15,6 +15,7 @@ pub(super) fn window_geometry(window: &Value) -> Option<(i32, i32, i32, i32)> {
 pub(super) struct MoveWindowTarget {
     address: String,
     workspace: i32,
+    expected_current: Option<i32>,
 }
 
 fn address(raw: &str) -> Option<String> {
@@ -30,7 +31,12 @@ impl MoveWindowTarget {
     pub(super) fn parse(target: Option<&str>) -> Result<Self, String> {
         let invalid =
             || "move target must be a window address and positive workspace ID".to_owned();
-        let (window, workspace) = target.and_then(|t| t.split_once('@')).ok_or_else(invalid)?;
+        let parts = target.ok_or_else(invalid)?.split('@').collect::<Vec<_>>();
+        if parts.len() != 2 && parts.len() != 3 {
+            return Err(invalid());
+        }
+        let window = parts[0];
+        let workspace = parts[1];
         let address = address(window).ok_or_else(invalid)?;
         if workspace.is_empty()
             || workspace.len() > 10
@@ -42,7 +48,24 @@ impl MoveWindowTarget {
         if workspace <= 0 {
             return Err(invalid());
         }
-        Ok(Self { address, workspace })
+        let expected_current = parts
+            .get(2)
+            .map(|value| {
+                if value.is_empty()
+                    || value.len() > 10
+                    || !value.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return Err(invalid());
+                }
+                let current = value.parse::<i32>().map_err(|_| invalid())?;
+                (current > 0).then_some(current).ok_or_else(invalid)
+            })
+            .transpose()?;
+        Ok(Self {
+            address,
+            workspace,
+            expected_current,
+        })
     }
 
     pub(super) fn validate_current(
@@ -50,16 +73,27 @@ impl MoveWindowTarget {
         clients: &Value,
         workspaces: &Value,
     ) -> Result<(), String> {
-        let window_exists = clients.as_array().into_iter().flatten().any(|window| {
-            window
-                .get("address")
-                .and_then(Value::as_str)
-                .and_then(address)
-                .as_deref()
-                == Some(self.address.as_str())
-        });
-        if !window_exists {
-            return Err("window target is stale or unavailable".to_owned());
+        let window = clients
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|window| {
+                window
+                    .get("address")
+                    .and_then(Value::as_str)
+                    .and_then(address)
+                    .as_deref()
+                    == Some(self.address.as_str())
+            })
+            .ok_or_else(|| "window target is stale or unavailable".to_owned())?;
+        if let Some(expected) = self.expected_current {
+            let current = window
+                .get("workspace")
+                .and_then(|value| value.get("id"))
+                .and_then(Value::as_i64);
+            if current != Some(i64::from(expected)) {
+                return Err("window moved since the overview was captured".to_owned());
+            }
         }
         let workspace_exists = workspaces
             .as_array()
@@ -122,7 +156,8 @@ mod tests {
             "0xabc@special:scratch",
             "0xabc@1;exec",
             "0xabc@+2",
-            "0xabc@2@3",
+            "0xabc@2@3@4",
+            "0xabc@2@",
             "0xabc@2147483648",
             "address:0xabc@1",
             "0xabc,all@1",
@@ -163,5 +198,24 @@ mod tests {
             .unwrap_err()
             .contains("workspace"));
         assert!(target.validate_current(&Value::Null, &workspaces).is_err());
+    }
+
+    #[test]
+    fn conditional_move_requires_the_window_to_still_be_on_expected_workspace() {
+        let target = MoveWindowTarget::parse(Some("0xabc@3@2")).unwrap();
+        let workspaces = json!([{"id": 2}, {"id": 3}]);
+        assert!(target
+            .validate_current(
+                &json!([{"address":"0xabc", "workspace":{"id":2}}]),
+                &workspaces
+            )
+            .is_ok());
+        assert!(target
+            .validate_current(
+                &json!([{"address":"0xabc", "workspace":{"id":1}}]),
+                &workspaces
+            )
+            .unwrap_err()
+            .contains("moved"));
     }
 }

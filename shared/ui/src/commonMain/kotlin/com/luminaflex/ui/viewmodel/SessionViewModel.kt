@@ -24,6 +24,9 @@ import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.engine.platform.stageRelayHostCert
 import com.luminaflex.engine.protocol.ClipboardPayload
 import com.luminaflex.engine.protocol.ConnectionEvent
+import com.luminaflex.ui.viewmodel.session.CompanionActionFeedback
+import com.luminaflex.ui.viewmodel.session.companionActionFeedback
+import com.luminaflex.ui.viewmodel.session.validUndo
 import com.luminaflex.engine.protocol.DesktopCompanionAction
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.engine.protocol.InputEvent
@@ -346,6 +349,11 @@ class SessionViewModel(
                 companionDeckVisible = companionSession,
                 companionFavorites = viewerConfig.companionFavorites[hostId].orEmpty(),
                 companionSnapshot = null,
+                companionFeedback = null,
+                companionPreviewVisible = false,
+                companionPreviewLoading = false,
+                companionPreview = null,
+                companionPreviewError = null,
                 companionLoading = companionSession,
                 companionErrorMessage = null,
             )
@@ -1087,7 +1095,7 @@ class SessionViewModel(
                 errorMessage = null,
             )
         }
-        connect(hostId, profile)
+        connect(hostId, profile, companionMode = companionSession)
     }
 
     fun disconnect() = intent {
@@ -1322,6 +1330,11 @@ class SessionViewModel(
     }
 
     private val companionRequests = CompanionRequestGate()
+    private var companionActionSequence = 0L
+
+    fun undoDesktopMove() = intent {
+        state.companionFeedback?.validUndo(state.companionSnapshot)?.let { invokeDesktopAction(it) }
+    }
 
     fun refreshDesktopCompanion() = intent {
         val activeEngine = engine ?: return@intent
@@ -1352,24 +1365,75 @@ class SessionViewModel(
         val hostId = state.hostId
         fun isCurrent() = engine === activeEngine && state.hostId == hostId &&
             state.connectionStatus == ConnectionStatus.CONNECTED
-        fun canInvoke() = isCurrent() && !state.watchOnlyMode && state.companionErrorMessage == null
+        fun canInvoke() = isCurrent() && !state.watchOnlyMode && state.companionErrorMessage == null && state.companionSnapshot?.supported == true
         if (!canInvoke()) return@intent
+        val sequence = ++companionActionSequence
+        reduce { state.copy(companionFeedback = CompanionActionFeedback("Waiting for desktop…")) }
         // Orbit intents can overlap at suspension points. Wait for an in-flight
         // snapshot instead of silently discarding a tap on an enabled control.
         companionRequests.action {
-            if (!canInvoke()) return@action
-            reduce { if (isCurrent()) state.copy(companionLoading = true) else state }
+            if (!canInvoke()) {
+                reduce { if (isCurrent() && sequence == companionActionSequence) state.copy(companionFeedback = CompanionActionFeedback("Action cancelled")) else state }
+                return@action
+            }
+            val before = state.companionSnapshot
+            reduce { if (isCurrent()) state.copy(companionLoading = true, companionFeedback = if (sequence == companionActionSequence) CompanionActionFeedback("Sending…") else state.companionFeedback) else state }
             try {
                 val result = activeEngine.invokeDesktopAction(action)
                 if (!isCurrent()) return@action
                 result.onSuccess { snapshot ->
-                    reduce { if (isCurrent()) state.copy(companionSnapshot = snapshot, companionErrorMessage = null) else state }
+                    reduce { if (isCurrent()) state.copy(companionSnapshot = snapshot, companionErrorMessage = null, companionFeedback = if (sequence == companionActionSequence) companionActionFeedback(action, before, snapshot) else state.companionFeedback) else state }
                 }.onFailure { error ->
                     if (error is kotlinx.coroutines.CancellationException) throw error
-                    reduce { if (isCurrent()) state.copy(companionErrorMessage = error.message ?: "Desktop action could not be applied.") else state }
+                    reduce { if (isCurrent()) state.copy(companionErrorMessage = error.message ?: "Desktop action could not be applied.", companionFeedback = if (sequence == companionActionSequence) CompanionActionFeedback("Action failed") else state.companionFeedback) else state }
                 }
             } finally {
                 reduce { if (isCurrent()) state.copy(companionLoading = false) else state }
+            }
+        }
+    }
+
+    private var companionPreviewSequence = 0L
+
+    fun closeCompanionPreview() = intent {
+        companionPreviewSequence++
+        reduce { state.copy(companionPreviewVisible = false, companionPreviewLoading = false, companionPreview = null, companionPreviewError = null) }
+    }
+
+    fun requestCompanionPreview() = intent {
+        val activeEngine = engine ?: return@intent
+        val snapshot = state.companionSnapshot ?: return@intent
+        if (!snapshot.supported || "focused_preview" !in snapshot.capabilities) return@intent
+        val address = snapshot.windows.firstOrNull { it.focused }?.address ?: return@intent
+        if (state.companionPreviewLoading || state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        val sequence = ++companionPreviewSequence
+        fun isCurrent() = engine === activeEngine && sequence == companionPreviewSequence && state.connectionStatus == ConnectionStatus.CONNECTED
+        reduce { state.copy(companionPreviewVisible = true, companionPreviewLoading = true, companionPreview = null, companionPreviewError = null) }
+        companionRequests.action {
+            if (!isCurrent()) return@action
+            try {
+                if (state.companionSnapshot?.supported != true || "focused_preview" !in state.companionSnapshot!!.capabilities) {
+                    reduce { state.copy(companionPreviewError = "Preview is no longer available on this host.") }
+                    return@action
+                }
+                val result = activeEngine.invokeDesktopAction(DesktopCompanionAction("focused_preview", address))
+                if (!isCurrent()) return@action
+                result.onSuccess { snapshot ->
+                    val preview = snapshot.focusedPreview
+                    val sameWindow = preview?.status != "ready" || (preview.windowAddress == address &&
+                        state.companionSnapshot?.windows?.any { it.address == address && it.focused } == true)
+                    reduce {
+                        if (isCurrent()) state.copy(
+                            companionPreview = preview.takeIf { sameWindow },
+                            companionPreviewError = if (!sameWindow) "The focused window changed. Try again." else null,
+                        ) else state
+                    }
+                }.onFailure { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    reduce { if (isCurrent()) state.copy(companionPreviewError = error.message ?: "Preview is unavailable.") else state }
+                }
+            } finally {
+                reduce { if (isCurrent()) state.copy(companionPreviewLoading = false) else state }
             }
         }
     }

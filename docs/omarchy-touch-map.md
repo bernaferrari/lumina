@@ -9,6 +9,8 @@ This map describes the phone controls that LuminaFlex can safely offer for an Om
 | Cycle focused windows | Swipe the focused-app card on Desktop or use its left/right arrows | Implemented | `focus_window` within the current workspace |
 | Change workspace | Swipe the workspace heading, tap a numbered workspace, or use previous/next buttons | Implemented | `workspace` with the live workspace id; boundary swipes are no-ops |
 | Move an existing window to another workspace | Long-press a window tile, drag to a destination workspace, release; the explicit **Move** menu is the fallback | Implemented | `move_window_to_workspace`, with stale client/workspace validation |
+| Undo a window move | Tap **Undo** in the shell bar | Implemented when the host advertises `conditional_window_move` | The host rechecks the expected current workspace before moving back; the control disappears when the snapshot no longer matches |
+| Inspect the focused app | Tap the camera button in Remote | Implemented when `focused_preview` is advertised | Explicit still image from grim; monitor-clamped visible region, max 512 px, includes occlusion; no background capture or hidden-window rendering |
 | Navigate inside a focused native app | Switch to **In app** mode, swipe the pad or press the visible arrow, Enter, Escape, Tab, or Delete buttons | Implemented when the snapshot advertises `remote_navigation` | `remote_key`; the host requires a focused native Wayland app and supported Hyprland remote-navigation support |
 | Toggle fullscreen or floating | Use Fullscreen or Float/Tile in Windows remote mode; host shortcuts remain in the catalog | Implemented | `fullscreen` / `floating`; the host chooses the compatible Hyprland dispatch form |
 | Open Omarchy menus | Tap the corresponding host menu item; folders are navigated locally in the phone menu | Implemented for verified metadata and fixed allowlisted actions | `menu_action`, `menu`, `theme_menu`, or `system_menu`; unavailable entries are omitted or disabled |
@@ -24,3 +26,15 @@ This map describes the phone controls that LuminaFlex can safely offer for an Om
 - Running windows come from the host's live Hyprland `clients` snapshot. Installed applications are not currently enumerated or launchable; an app launcher needs a separate, explicitly allowlisted host capability.
 - A swipe emits at most one semantic action when it crosses the threshold. A cancelled drag, a disabled/watch-only state, a stale snapshot, or a boundary swipe emits nothing.
 - The phone should keep the semantic controls usable without video. A future Sunshine client can add preview alongside this map without changing the focus/workspace/menu action vocabulary.
+
+## Action feedback and reconnection
+
+The shell bar distinguishes queued/sending requests, host-accepted keys, and window/workspace changes verified in the returned snapshot. Key acceptance is not proof that the application reacted. Move Undo includes an expected-workspace precondition, checked immediately before dispatch; Hyprland does not provide a transactional compare-and-move guarantee.
+
+Retry preserves companion-only mode. Certificate-paired endpoints take precedence over older discovery entries, so reimporting a host connects to the endpoint that was just saved. Direct sessions are accepted concurrently within the configured viewer limit so an old QUIC session waiting for idle expiry does not block the next phone connection.
+
+## Live acceptance, 2026-09-17
+
+The Android QA emulator authenticated to a real Hyprland 0.56.2 host over Tailscale and received the actual active app/workspace. A dedicated native Wayland terminal received `1b5b41` from an upward pad swipe and `0d` from Enter; a swipe released outside the pad added no bytes. The explicit preview displayed a real still image of that isolated terminal. No input was injected into the user's existing applications.
+
+A force-stop, relaunch, pairing confirmation, and fresh live snapshot completed in 9.75 seconds total. Host logs showed the new session authenticated before the previous session expired. This is an end-to-end automation measurement, not input latency or a physical-phone usability measurement. Physical touch feel, continuous Sunshine streaming, and dense image previews beyond the PNG budget remain unverified or unfinished.

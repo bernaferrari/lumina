@@ -1,5 +1,9 @@
 package com.luminaflex.ui.screens
 
+import com.luminaflex.ui.components.LuminaAmbientBackground
+import com.luminaflex.ui.components.session.companionTheme
+import com.luminaflex.ui.components.session.CompanionPreviewSheet
+import com.luminaflex.ui.viewmodel.session.validUndo
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -7,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -22,6 +27,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.ConnectionStatus
@@ -29,7 +36,6 @@ import com.luminaflex.domain.model.HotCornerAction
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.ui.components.HotCornerOverlay
-import com.luminaflex.ui.components.LuminaAmbientBackground
 import com.luminaflex.ui.components.LuminaDisplayPickerSheet
 import com.luminaflex.ui.components.LuminaRemoteFinderSheet
 import com.luminaflex.ui.components.LuminaRemoteKeyboardSheet
@@ -47,6 +53,7 @@ import com.luminaflex.ui.components.session.SessionTunnelSheet
 import com.luminaflex.ui.components.session.SessionVideoRegion
 import com.luminaflex.ui.platform.FILE_PICKER_UNAVAILABLE
 import com.luminaflex.ui.platform.FILE_STAGING_FAILED
+import com.luminaflex.ui.platform.CompanionSystemBars
 import com.luminaflex.ui.platform.ObserveSessionPictureInPicture
 import com.luminaflex.ui.platform.TrackInteractionSurface
 import com.luminaflex.ui.platform.luminaSafeDrawingPadding
@@ -232,10 +239,18 @@ fun SessionScreen(
     val pathLabel = state.connectionPath?.let { connectivityPathLabel(it) }
     var showControlsHint by rememberSaveable { mutableStateOf(true) }
 
+    val companionBackground = companionTheme(state.companionSnapshot?.theme).background
+    if (state.companionMode) {
+        CompanionSystemBars(
+            background = companionBackground,
+            darkIcons = companionBackground.luminance() > 0.5f,
+        )
+    }
+
     LuminaAmbientBackground {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
-            containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0f),
+            containerColor = if (state.companionMode) companionBackground else Color.Transparent,
         ) { padding ->
             HotCornerOverlay(
                 enabled = config.features.hotCorners,
@@ -261,6 +276,18 @@ fun SessionScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
 
+                    CompanionPreviewSheet(
+                        visible = state.companionPreviewVisible && state.connectionStatus == ConnectionStatus.CONNECTED,
+                        preview = state.companionPreview,
+                        hostTheme = state.companionSnapshot?.theme,
+                        focusedAddress = state.companionSnapshot?.windows?.firstOrNull { it.focused }?.address,
+                        loading = state.companionPreviewLoading,
+                        available = state.companionSnapshot?.let { it.supported && "focused_preview" in it.capabilities } == true,
+                        error = state.companionPreviewError,
+                        onRefresh = { viewModel.requestCompanionPreview() },
+                        onDismiss = { viewModel.closeCompanionPreview() },
+                    )
+
                     SessionControlDeck(
                         visible = state.companionDeckVisible,
                         fullScreen = state.companionMode,
@@ -274,6 +301,10 @@ fun SessionScreen(
                         onRefresh = { viewModel.refreshDesktopCompanion() },
                         onDismiss = { if (state.companionMode) viewModel.disconnect() else viewModel.closeCompanionDeck() },
                         onInvokeAction = { viewModel.invokeDesktopAction(it) },
+                        onPreview = { viewModel.requestCompanionPreview() },
+                        actionStatus = state.companionFeedback?.message,
+                        canUndo = !state.companionLoading && state.companionFeedback?.validUndo(state.companionSnapshot) != null,
+                        onUndo = { viewModel.undoDesktopMove() },
                         modifier =
                             if (state.companionMode) {
                                 Modifier

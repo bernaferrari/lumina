@@ -47,6 +47,30 @@ pub struct DesktopCompanionSnapshot {
     #[serde(default)]
     pub capabilities: Vec<String>,
     pub video_enabled: bool,
+    /// Optional host-provided assets. Absent on older hosts and when the host
+    /// cannot provide a safe capture; clients must keep the text fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focused_preview: Option<CompanionPreview>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompanionPreview {
+    /// `unsupported`, `empty`, or `ready`; this distinguishes capability from
+    /// an available-but-empty result without pretending to capture hidden windows.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<CompanionAsset>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompanionAsset {
+    pub kind: String,
+    pub mime_type: String,
+    pub data_base64: String,
+    pub width: u32,
+    pub height: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -104,6 +128,8 @@ pub struct CompanionWindow {
     pub height: Option<i32>,
     #[serde(default)]
     pub floating: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<CompanionAsset>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -137,6 +163,7 @@ mod tests {
         assert!(snapshot.capabilities.is_empty());
         assert_eq!(snapshot.windows[0].x, None);
         assert!(!snapshot.windows[0].floating);
+        assert!(snapshot.windows[0].icon.is_none());
         snapshot
             .capabilities
             .push("move_window_to_workspace".into());
@@ -182,6 +209,7 @@ mod tests {
                 operation: None,
                 capabilities: vec![],
                 video_enabled: false,
+                focused_preview: None,
             }),
             error: None,
         };

@@ -45,6 +45,10 @@ internal fun SessionControlDeck(
     onRefresh: () -> Unit,
     onDismiss: () -> Unit,
     onInvokeAction: (DesktopCompanionAction) -> Unit,
+    onPreview: () -> Unit = {},
+    actionStatus: String? = null,
+    canUndo: Boolean = false,
+    onUndo: () -> Unit = {},
     fullScreen: Boolean = false,
     hostName: String? = null,
     favorites: List<CompanionFavorite> = emptyList(),
@@ -104,10 +108,13 @@ internal fun SessionControlDeck(
                         Text(when {
                             errorMessage != null -> "Connection needs attention"
                             watchOnly -> "View only"
-                            snapshot?.supported == true -> "Connected"
+                            snapshot?.supported == true -> actionStatus ?: "Connected"
                             loading -> "Connecting…"
                             else -> "Offline"
-                        }, style = MaterialTheme.typography.bodySmall, color = fg.copy(alpha = 0.7f))
+                        }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = fg.copy(alpha = 0.7f))
+                    }
+                    if (canUndo && enabled) {
+                        TextButton(onClick = onUndo, modifier = Modifier.heightIn(min = 48.dp)) { Text("Undo") }
                     }
                     var connectionMenu by remember { mutableStateOf(false) }
                     Box {
@@ -137,7 +144,7 @@ internal fun SessionControlDeck(
                                 errorMessage != null
                             ) {
                                 Text(
-                                    if (watchOnly) "View only — controls paused" else "Refresh to use desktop actions again.",
+                                    if (watchOnly) "View only — controls paused" else errorMessage ?: "Refresh to use desktop actions again.",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
@@ -150,7 +157,7 @@ internal fun SessionControlDeck(
                                 }
                             } else if (selectedPage == "remote") {
                                 pages.SaveableStateProvider("remote") {
-                                    CompanionRemotePad(snapshot, enabled, onInvokeAction, compact = compactRemote) {
+                                    CompanionRemotePad(snapshot, enabled, onInvokeAction, compact = compactRemote, onPreview = onPreview) {
                                         selectedPage = "desktop"
                                         scope.launch { contentScrollState.scrollTo(0) }
                                     }
@@ -432,9 +439,9 @@ private fun WorkspaceStrip(workspaces: List<DesktopCompanionWorkspace>, enabled:
     }
 }
 
-private data class CompanionThemeColors(val background: Color, val foreground: Color, val accent: Color)
+internal data class CompanionThemeColors(val background: Color, val foreground: Color, val accent: Color)
 
-private fun companionTheme(theme: DesktopCompanionTheme?): CompanionThemeColors {
+internal fun companionTheme(theme: DesktopCompanionTheme?): CompanionThemeColors {
     val fallback = CompanionThemeColors(
         background = MaterialThemeFallback.background,
         foreground = MaterialThemeFallback.foreground,
