@@ -23,12 +23,13 @@ const STALL_TIMEOUT: Duration = Duration::from_secs(10);
 // provisional CodecCaps mapping predates these values and is not used here.
 const CODEC_AV1_MAIN8: u32 = 0x10000;
 const CODEC_HEVC_MAIN8: u32 = 0x100;
+const CODEC_H264: u32 = 0x1;
 
 fn codec_advertised(mask: u32, codec: Codec) -> bool {
     match codec {
         Codec::Av1 => mask & CODEC_AV1_MAIN8 != 0,
         Codec::Hevc => mask & CODEC_HEVC_MAIN8 != 0,
-        Codec::H264 => false,
+        Codec::H264 => mask & CODEC_H264 != 0,
     }
 }
 
@@ -432,6 +433,7 @@ mod tests {
     fn codec_mode_bits_are_independent() {
         assert!(codec_advertised(0x10101, Codec::Av1));
         assert!(codec_advertised(0x10101, Codec::Hevc));
+        assert!(codec_advertised(0x101, Codec::H264));
         assert!(!codec_advertised(0x100, Codec::Av1));
     }
     #[test]

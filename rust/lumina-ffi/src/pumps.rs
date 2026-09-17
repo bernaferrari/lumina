@@ -325,7 +325,15 @@ pub fn start_control_pump(
             loop {
                 let message = match control.recv_message().await {
                     Ok(message) => message,
-                    Err(_) => break,
+                    Err(error) => {
+                        // Wake synchronous companion callers immediately when
+                        // the host disappears. Leaving their receivers parked
+                        // until the request timeout keeps the Kotlin session
+                        // falsely connected and delays reconnect recovery.
+                        tracing::warn!("control channel closed: {error}");
+                        crate::companion_api::clear_pending_companion("control stream disconnected");
+                        break;
+                    }
                 };
 
                 match message.kind {

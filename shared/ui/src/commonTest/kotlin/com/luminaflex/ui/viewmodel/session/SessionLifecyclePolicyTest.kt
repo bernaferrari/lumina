@@ -25,6 +25,7 @@ class SessionLifecyclePolicyTest {
 
         assertTrue(SessionLifecyclePolicy.shouldAutoReconnect(enabled, "connection reset by peer"))
         assertTrue(SessionLifecyclePolicy.shouldAutoReconnect(enabled, "network timeout"))
+        assertTrue(SessionLifecyclePolicy.shouldAutoReconnect(enabled, "companion request timed out: timed out waiting on channel"))
         assertFalse(SessionLifecyclePolicy.shouldAutoReconnect(enabled, "invalid password"))
         assertFalse(SessionLifecyclePolicy.shouldAutoReconnect(disabled, "connection reset by peer"))
     }

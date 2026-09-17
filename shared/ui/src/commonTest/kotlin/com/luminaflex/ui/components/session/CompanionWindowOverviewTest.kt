@@ -51,6 +51,15 @@ class CompanionWindowOverviewTest {
         assertNull(companionMoveAction(snapshot.copy(supported = false), true, "0x20", 2))
     }
 
+    @Test fun dropTargetCommitsOnlyInsideCurrentWorkspaceZone() {
+        val row = androidx.compose.ui.geometry.Rect(0f, 0f, 240f, 64f)
+        val bounds = mapOf(2 to androidx.compose.ui.geometry.Rect(8f, 8f, 104f, 56f), 4 to androidx.compose.ui.geometry.Rect(120f, 8f, 232f, 56f))
+        assertEquals(2, companionWindowDropTarget(androidx.compose.ui.geometry.Offset(40f, 32f), row, listOf(2, 4), bounds))
+        assertEquals(4, companionWindowDropTarget(androidx.compose.ui.geometry.Offset(180f, 32f), row, listOf(2, 4), bounds))
+        assertNull(companionWindowDropTarget(androidx.compose.ui.geometry.Offset(40f, 80f), row, listOf(2, 4), bounds))
+        assertNull(companionWindowDropTarget(androidx.compose.ui.geometry.Offset(108f, 32f), row, listOf(2, 4), bounds))
+    }
+
     @Test fun oldHostSnapshotsRemainUsableWithoutGeometryOrMoves() {
         val old = Json.decodeFromString<DesktopCompanionSnapshot>(
             """{"schema":1,"supported":true,"video_enabled":false,"windows":[{"address":"0x10","title":"A","app":"B","workspace_id":1,"focused":true}]}""",

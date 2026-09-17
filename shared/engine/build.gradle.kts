@@ -95,6 +95,7 @@ kotlin {
                 implementation("net.java.dev.jna:jna:${libs.versions.jna.get()}@aar")
                 implementation(libs.androidx.core.ktx)
                 implementation(libs.ktor.client.okhttp)
+                implementation(libs.ktor.client.cio)
             }
         }
         getByName("desktopMain") {

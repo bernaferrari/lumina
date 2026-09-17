@@ -24,6 +24,7 @@ object RustBridgeErrorMapping {
     fun isReconnectableFailure(message: String?): Boolean {
         val m = message?.lowercase().orEmpty()
         return m.contains("timeout") ||
+            m.contains("timed out") ||
             m.contains("connection") ||
             m.contains("network") ||
             m.contains("offline") ||

@@ -32,3 +32,6 @@ expect class SunshineStreamController() {
 
 expect suspend fun sunshineGenerateClientIdentity(deviceName: String): String
 expect suspend fun sunshinePairClient(host: String, pin: String, identityJson: String): String
+
+/** Codecs the local platform can decode for a Sunshine surface. */
+expect fun sunshineAvailableCodecs(): Set<String>

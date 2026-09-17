@@ -289,6 +289,7 @@ fun SessionScreen(
                         errorMessage = state.companionErrorMessage,
                         watchOnly = state.watchOnlyMode,
                         onRefresh = { viewModel.refreshDesktopCompanion() },
+                        onReconnect = { viewModel.retryConnect() },
                         onDismiss = { if (state.companionMode) viewModel.disconnect() else viewModel.closeCompanionDeck() },
                         onInvokeAction = { viewModel.invokeDesktopAction(it) },
                         onPreview = { viewModel.requestCompanionPreview() },

@@ -36,6 +36,6 @@ a captured HEVC frame with packet loss. They do not replace a real Android
 session, sustained playback, or reconnect acceptance test.
 
 The opt-in `probe` example uses `SUNSHINE_HOST`, `SUNSHINE_PIN`, and
-`SUNSHINE_CODEC` (`av1`, or explicitly `hevc`). Start it while entering the same
+`SUNSHINE_CODEC` (`av1`, `hevc`, or `h264`). Start it while entering the same
 PIN in Sunshine. It keeps its identity in memory and reports 30 seconds of
 received frame counts without printing protocol errors or session secrets.
