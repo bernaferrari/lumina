@@ -19,6 +19,15 @@ pub struct SelfSigned {
 }
 
 impl SelfSigned {
+    pub fn from_der(cert_bytes: Vec<u8>, key_bytes: Vec<u8>) -> Result<Self> {
+        if cert_bytes.is_empty() || key_bytes.is_empty() {
+            return Err(LuminaError::Transport("empty host identity".into()));
+        }
+        Ok(Self {
+            cert_bytes,
+            key_bytes,
+        })
+    }
     pub fn cert(&self) -> CertificateDer<'static> {
         CertificateDer::from(self.cert_bytes.clone())
     }
@@ -26,6 +35,41 @@ impl SelfSigned {
     pub fn key(&self) -> PrivateKeyDer<'static> {
         PrivateKeyDer::Pkcs8(self.key_bytes.clone().into())
     }
+}
+
+pub fn load_identity(cert_path: &Path, key_path: &Path) -> Result<SelfSigned> {
+    let cert = fs::read(cert_path).map_err(|e| LuminaError::Transport(e.to_string()))?;
+    let key = fs::read(key_path).map_err(|e| LuminaError::Transport(e.to_string()))?;
+    let identity = SelfSigned::from_der(cert, key)?;
+    server_config(&identity)?;
+    Ok(identity)
+}
+
+pub fn write_identity(cert_path: &Path, key_path: &Path, identity: &SelfSigned) -> Result<()> {
+    if let Some(parent) = cert_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| LuminaError::Transport(e.to_string()))?;
+    }
+    if let Some(parent) = key_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| LuminaError::Transport(e.to_string()))?;
+    }
+    fs::write(cert_path, &identity.cert_bytes)
+        .map_err(|e| LuminaError::Transport(e.to_string()))?;
+    #[cfg(unix)]
+    {
+        use std::fs::OpenOptions;
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true).mode(0o600);
+        let mut file = options
+            .open(key_path)
+            .map_err(|e| LuminaError::Transport(e.to_string()))?;
+        file.write_all(&identity.key_bytes)
+            .map_err(|e| LuminaError::Transport(e.to_string()))?;
+    }
+    #[cfg(not(unix))]
+    fs::write(key_path, &identity.key_bytes).map_err(|e| LuminaError::Transport(e.to_string()))?;
+    Ok(())
 }
 
 pub fn generate_self_signed() -> Result<SelfSigned> {
@@ -123,6 +167,46 @@ pub fn client_config_from_cert_with_transport(
     ));
     client_config.transport_config(transport);
     Ok(client_config)
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    #[test]
+    fn identity_round_trips_and_rejects_partial_files() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let root = std::env::temp_dir().join(format!("lumina-identity-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cert = root.join("host-cert.der");
+        let key = root.join("host-key.der");
+        let identity = generate_self_signed().unwrap();
+        write_identity(&cert, &key, &identity).unwrap();
+        let loaded = load_identity(&cert, &key).unwrap();
+        assert_eq!(loaded.cert().as_ref(), identity.cert().as_ref());
+        assert_eq!(loaded.key().secret_der(), identity.key().secret_der());
+        fs::remove_file(&key).unwrap();
+        assert!(load_identity(&cert, &key).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_key_is_owner_only() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        use std::os::unix::fs::PermissionsExt;
+        let root =
+            std::env::temp_dir().join(format!("lumina-identity-mode-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let identity = generate_self_signed().unwrap();
+        let key = root.join("host-key.der");
+        write_identity(&root.join("host-cert.der"), &key, &identity).unwrap();
+        assert_eq!(
+            fs::metadata(key).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
 }
 
 #[derive(Debug, Clone)]

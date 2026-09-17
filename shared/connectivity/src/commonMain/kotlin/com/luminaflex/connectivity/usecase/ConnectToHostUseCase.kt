@@ -17,6 +17,7 @@ import com.luminaflex.domain.model.TransportType
 import com.luminaflex.domain.model.iceServersFromConfig
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.security.TrustedHostPolicy
+import com.luminaflex.domain.security.CredentialVault
 import com.luminaflex.domain.usecase.NegotiateCapabilitiesUseCase
 import org.koin.core.annotation.Factory
 
@@ -25,6 +26,7 @@ class ConnectToHostUseCase(
     private val configRepository: ConfigRepository,
     private val negotiateCapabilities: NegotiateCapabilitiesUseCase,
     private val endpointResolver: HostEndpointResolver,
+    private val credentialVault: CredentialVault? = null,
 ) {
     suspend operator fun invoke(
         profile: ConnectionProfile,
@@ -34,6 +36,7 @@ class ConnectToHostUseCase(
         rdpPassword: String? = null,
     ): NegotiatedSession {
         val config = configRepository.getConfig()
+        val pairingCredential = credentialVault?.password(profile.hostId)
         TrustedHostPolicy.verifyOrThrow(profile.hostId, config.security.trustedHosts)
         val resolved = endpointResolver.resolve(profile.hostId, profile).getOrThrow()
 
@@ -140,9 +143,12 @@ class ConnectToHostUseCase(
             // Lumina host (VNC/RDP negotiate their own auth); the relay device
             // password is the shared secret both ends already know.
             e2eeCredential =
-            if (!vncSession && !rdpSession && resolved.path == ConnectivityPath.RELAY) {
-                config.viewer.relayConnectPassword?.takeIf { it.isNotBlank() }
+            if (!vncSession && !rdpSession) {
+                pairingCredential?.takeIf { it.isNotBlank() }
+                    ?: if (resolved.path == ConnectivityPath.RELAY) {
+                        config.viewer.relayConnectPassword?.takeIf { it.isNotBlank() }
                     ?: config.connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }
+                    } else null
             } else {
                 null
             },

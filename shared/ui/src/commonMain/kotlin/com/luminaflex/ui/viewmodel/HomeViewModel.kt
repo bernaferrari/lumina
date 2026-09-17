@@ -9,6 +9,7 @@ import com.luminaflex.connectivity.relay.isRelayDeviceId
 import com.luminaflex.connectivity.relay.syncRelayBootstrap
 import com.luminaflex.connectivity.vnc.VncMachineStore
 import com.luminaflex.connectivity.vnc.toVncMachine
+import com.luminaflex.connectivity.pairing.PairingImportCoordinator
 import com.luminaflex.domain.model.CodecPreference
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.FrameRateCap
@@ -68,6 +69,7 @@ class HomeViewModel(
     private val vncMachineStore: VncMachineStore,
     private val rdpMachineStore: RdpMachineStore,
     private val credentialVault: CredentialVault,
+    private val pairingImport: PairingImportCoordinator,
     @Named("main") parentScope: CoroutineScope,
 ) : ContainerHost<HomeState, HomeSideEffect> {
     private val lifecycleJob = SupervisorJob(parentScope.coroutineContext[Job])
@@ -77,6 +79,7 @@ class HomeViewModel(
 
     private var autoConnectAttempted = false
     private var closed = false
+    private var pendingPairingRaw: String? = null
 
     /** Release every collector and poller owned by this factory-scoped model. */
     fun close() {
@@ -490,6 +493,38 @@ class HomeViewModel(
 
     fun clearPendingInvitation() = intent {
         reduce { state.copy(pendingInvitation = null) }
+    }
+
+    fun previewPairing(raw: String) = intent {
+        pendingPairingRaw = raw
+        reduce { state.copy(pairingPreview = null, pairingError = null, pairingBusy = true) }
+        pairingImport.previewPairing(raw).fold(
+            onSuccess = { preview -> reduce { state.copy(pairingPreview = preview, pairingBusy = false) } },
+            onFailure = { error ->
+                val message = error.message ?: "Invalid pairing link"
+                reduce { state.copy(pairingError = message, pairingBusy = false) }
+                postSideEffect(HomeSideEffect.ShowMessage(message))
+            },
+        )
+    }
+
+    fun confirmPairing() = intent {
+        val raw = pendingPairingRaw
+        if (raw.isNullOrBlank() || state.pairingPreview == null) return@intent
+        reduce { state.copy(pairingBusy = true, pairingError = null) }
+        pairingImport.importPairing(raw).fold(
+            onSuccess = { host ->
+                pendingPairingRaw = null
+                reduce { state.copy(pairingPreview = null, pairingBusy = false) }
+                connectToHost(host.id, companionMode = true)
+            },
+            onFailure = { error -> reduce { state.copy(pairingError = error.message ?: "Couldn't import pairing", pairingBusy = false) } },
+        )
+    }
+
+    fun dismissPairing() = intent {
+        pendingPairingRaw = null
+        reduce { state.copy(pairingPreview = null, pairingError = null, pairingBusy = false) }
     }
 
     fun connectToRelayDevice(deviceId: String, password: String) = intent {

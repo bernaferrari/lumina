@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -91,11 +89,11 @@ internal fun CompanionMenu(
             style = MaterialTheme.typography.bodyMedium,
         )
     }
-    LazyColumn(
-        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+    Column(
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        items(visible, key = { it.id }) { item ->
+        visible.forEach { item ->
             val isFolder = menu.isFolder(item)
             Card(
                 onClick = {

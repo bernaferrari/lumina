@@ -56,6 +56,10 @@ pub struct QuicServer {
 impl QuicServer {
     pub fn new(config: QuicConfig) -> Result<Self> {
         let identity = tls::generate_self_signed()?;
+        Self::new_with_identity(config, identity)
+    }
+
+    pub fn new_with_identity(config: QuicConfig, identity: SelfSigned) -> Result<Self> {
         let transport = tls::transport_config(config.enable_bbr, config.max_idle_timeout_ms);
         let server_config = tls::server_config_with_transport(&identity, transport)?;
         let endpoint = Endpoint::server(server_config, config.bind_addr)

@@ -263,6 +263,7 @@ fun SessionScreen(
 
                     SessionControlDeck(
                         visible = state.companionDeckVisible,
+                        fullScreen = state.companionMode,
                         snapshot = state.companionSnapshot,
                         loading = state.companionLoading,
                         errorMessage = state.companionErrorMessage,

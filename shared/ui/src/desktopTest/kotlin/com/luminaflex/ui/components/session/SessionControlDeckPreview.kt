@@ -71,7 +71,9 @@ private val sampleDesktopCompanionSnapshot =
 /** Render the actual Compose component with fixture data, without opening a window. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 fun main() {
-    val image = androidx.compose.ui.renderComposeScene(860, 1700, androidx.compose.ui.unit.Density(2f)) {
+    val width = System.getProperty("companion.preview.width", "430").toInt()
+    val height = System.getProperty("companion.preview.height", "850").toInt()
+    val image = androidx.compose.ui.renderComposeScene(width, height, androidx.compose.ui.unit.Density(1f)) {
         androidx.compose.material3.MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme()) {
             if (java.lang.Boolean.getBoolean("companion.preview.menu")) {
                 androidx.compose.material3.Surface(color = androidx.compose.ui.graphics.Color(0xFF1A1B26), contentColor = androidx.compose.ui.graphics.Color(0xFFC0CAF5)) {

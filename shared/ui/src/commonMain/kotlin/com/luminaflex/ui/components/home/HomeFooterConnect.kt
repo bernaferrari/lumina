@@ -28,8 +28,18 @@ internal fun HomeFloatingActions(
     onAddRdp: () -> Unit,
     onAddVnc: () -> Unit,
     onDiscover: () -> Unit,
+    onAddOmarchy: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    if (!com.luminaflex.ui.platform.prefersSettingsDialog) {
+        ExtendedFloatingActionButton(
+            onClick = onAddOmarchy,
+            icon = { Icon(Icons.Rounded.Add, null) },
+            text = { Text("Add computer") },
+            modifier = modifier,
+        )
+        return
+    }
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.End,

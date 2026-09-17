@@ -52,6 +52,8 @@ import com.luminaflex.ui.components.LuminaLoadingIndicator
 import com.luminaflex.ui.components.LuminaQuickStartGuide
 import com.luminaflex.ui.components.LuminaRenameHostDialog
 import com.luminaflex.ui.components.NoDevicesFoundIllustration
+import com.luminaflex.ui.components.home.OmarchyHome
+import com.luminaflex.ui.components.home.OmarchySetupSheet
 import com.luminaflex.ui.components.home.DesktopEmptyHome
 import com.luminaflex.ui.components.home.HomeFloatingActions
 import com.luminaflex.ui.components.home.HomeSavedHostPreviewItem
@@ -125,6 +127,7 @@ fun HomeScreen(
     var playingRecording by remember { mutableStateOf<SessionRecording?>(null) }
     var recordings by remember { mutableStateOf<List<SessionRecording>>(emptyList()) }
     var showAndroidShareOnboarding by remember { mutableStateOf(false) }
+    var showOmarchySetup by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
     val hasNoComputers =
@@ -240,6 +243,19 @@ fun HomeScreen(
         onDismiss = { viewModel.closeInvitationDialog() },
     )
 
+    if (showOmarchySetup || state.pairingPreview != null) {
+        OmarchySetupSheet(
+            preview = state.pairingPreview,
+            error = state.pairingError,
+            busy = state.pairingBusy,
+            onPreview = { viewModel.previewPairing(it) },
+            onConfirm = { showOmarchySetup = false; viewModel.confirmPairing() },
+            onDismiss = { showOmarchySetup = false; viewModel.dismissPairing() },
+            onVnc = { showOmarchySetup = false; viewModel.dismissPairing(); viewModel.openAddVncMachineSheet() },
+            onRdp = { showOmarchySetup = false; viewModel.dismissPairing(); viewModel.openAddRdpMachineSheet() },
+        )
+    }
+
     Box(Modifier.fillMaxSize()) {
         LuminaAmbientBackground {
             Scaffold(
@@ -256,6 +272,7 @@ fun HomeScreen(
                 floatingActionButton = {
                     if (!useDesktopEmptyHome) {
                         HomeFloatingActions(
+                            onAddOmarchy = { showOmarchySetup = true },
                             isDiscovering = state.isDiscovering,
                             onAddRdp = { viewModel.openAddRdpMachineSheet() },
                             onAddVnc = { viewModel.openAddVncMachineSheet() },
@@ -283,7 +300,36 @@ fun HomeScreen(
                         }
                     val horizontalContentPadding = if (desktopLayout) 32.dp else 20.dp
 
-                    if (useDesktopEmptyHome) {
+                    if (!prefersSettingsDialog) {
+                        OmarchyHome(
+                            hosts = (state.savedHosts + state.hosts).distinctBy { it.id },
+                            discovering = state.isDiscovering,
+                            error = state.error,
+                            onAdd = { showOmarchySetup = true },
+                            onDiscover = { viewModel.discoverHosts() },
+                            onConnect = { host -> viewModel.connectToHost(host.id, companionMode = host.id.startsWith("cert_")) },
+                            onDismissError = { viewModel.clearError() },
+                            otherComputers = {
+                                vncMachineListItems(
+                                    machines = state.vncMachines,
+                                    previewStore = previewStore,
+                                    onConnect = { viewModel.connectToVncMachine(it) },
+                                    onWake = { viewModel.wakeVncMachine(it) },
+                                    onEdit = { editingVnc = it },
+                                    onRemove = { pendingDeleteVnc = it },
+                                )
+                                rdpMachineListItems(
+                                    machines = state.rdpMachines,
+                                    previewStore = previewStore,
+                                    onConnect = { viewModel.connectToRdpMachine(it) },
+                                    onWake = { viewModel.wakeRdpMachine(it) },
+                                    onEdit = { editingRdp = it },
+                                    onRemove = { pendingDeleteRdp = it },
+                                )
+                            },
+                            modifier = Modifier.widthIn(max = 600.dp),
+                        )
+                    } else if (useDesktopEmptyHome) {
                         DesktopEmptyHome(
                             relayEnabled = !state.relayUrl.isNullOrBlank(),
                             isDiscovering = state.isDiscovering,
