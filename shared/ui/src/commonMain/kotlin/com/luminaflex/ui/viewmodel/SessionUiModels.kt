@@ -100,7 +100,6 @@ data class SessionUiState(
     val companionFavorites: List<com.luminaflex.domain.model.CompanionFavorite> = emptyList(),
     val companionSnapshot: DesktopCompanionSnapshot? = null,
     val companionLoading: Boolean = false,
-    val companionPreviewVisible: Boolean = false,
     val companionPreviewLoading: Boolean = false,
     val companionPreview: com.luminaflex.engine.protocol.DesktopCompanionPreview? = null,
     val companionPreviewError: String? = null,

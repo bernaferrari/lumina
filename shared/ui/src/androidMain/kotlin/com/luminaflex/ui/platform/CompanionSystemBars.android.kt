@@ -1,6 +1,5 @@
 package com.luminaflex.ui.platform
 
-import androidx.compose.material3.ModalBottomSheetProperties
 import android.app.Activity
 import android.content.ContextWrapper
 import androidx.compose.runtime.Composable
@@ -44,7 +43,3 @@ actual fun CompanionSystemBars(background: Color, darkIcons: Boolean) {
         }
     }
 }
-
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-internal actual fun companionSheetProperties(darkIcons: Boolean): ModalBottomSheetProperties =
-    ModalBottomSheetProperties(isAppearanceLightStatusBars = darkIcons, isAppearanceLightNavigationBars = darkIcons)
