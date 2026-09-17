@@ -19,6 +19,9 @@ Backgrounds are solid rather than stacked ambient gradients.
 - Workspace swiping uses a dedicated stage; the workspace rail scrolls and taps.
 - Windows are selectable cards; shortcut cards include verified keyboard hints.
 - Menu navigation stays local until a supported action is selected.
+- Starred shortcuts and menu actions appear as per-computer favorites. Saved
+  references resolve against current host metadata; unavailable actions stay
+  visible with execution disabled and can still be removed.
 - Video sessions show pointer, keyboard, paste, and More on the phone toolbar;
   additional tools are in a scrollable sheet.
 - Settings opens with a directory of focused pages, rather than a long mixture

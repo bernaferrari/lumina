@@ -1,5 +1,7 @@
 package com.luminaflex.ui.viewmodel
 
+import com.luminaflex.domain.model.CompanionFavorite
+import com.luminaflex.domain.model.toggleCompanionFavorite
 import com.luminaflex.connectivity.ConnectivityManager
 import com.luminaflex.connectivity.rdp.isRdpSession
 import com.luminaflex.connectivity.vnc.isMacOsVncTarget
@@ -109,7 +111,7 @@ class SessionViewModel(
         scope.launch {
             configRepository.observeConfig().collectLatest { config ->
                 intent {
-                    reduce { state.copy(smoothScaling = config.viewer.smoothScaling) }
+                    reduce { state.copy(smoothScaling = config.viewer.smoothScaling, companionFavorites = config.viewer.companionFavorites[state.hostId].orEmpty()) }
                 }
             }
         }
@@ -341,6 +343,7 @@ class SessionViewModel(
                 smoothScaling = viewerConfig.smoothScaling,
                 companionMode = companionSession,
                 companionDeckVisible = companionSession,
+                companionFavorites = viewerConfig.companionFavorites[hostId].orEmpty(),
                 companionSnapshot = null,
                 companionLoading = companionSession,
                 companionErrorMessage = null,
@@ -1297,6 +1300,20 @@ class SessionViewModel(
     fun openCompanionDeck() = intent {
         reduce { state.copy(companionDeckVisible = true) }
         refreshDesktopCompanion()
+    }
+
+    fun toggleCompanionFavorite(favorite: CompanionFavorite) = intent {
+        val hostId = state.hostId
+        if (hostId.isBlank()) return@intent
+        try {
+            configRepository.updateConfig { config ->
+                config.copy(viewer = config.viewer.toggleCompanionFavorite(hostId, favorite))
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            postSideEffect(SessionSideEffect.ShowToast("Couldn’t save favorites. Try again."))
+        }
     }
 
     fun closeCompanionDeck() = intent {

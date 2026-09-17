@@ -1,0 +1,49 @@
+package com.luminaflex.ui.components.session
+
+import com.luminaflex.domain.model.*
+import com.luminaflex.engine.protocol.*
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlin.test.*
+
+class CompanionFavoritesTest {
+    private val shortcut = CompanionFavorite(CompanionFavoriteSource.SHORTCUT, "terminal", "Terminal")
+    private val menu = CompanionFavorite(CompanionFavoriteSource.MENU, "night", "Night light")
+
+    @Test fun favoritesPersistInOrderAndStayIsolatedByHost() {
+        val viewer = ViewerSettings().toggleCompanionFavorite("a", shortcut)
+            .toggleCompanionFavorite("a", menu).toggleCompanionFavorite("b", menu)
+        val restored = Json.decodeFromString<LuminaConfig>(Json.encodeToString(LuminaConfig(viewer = viewer)))
+        assertEquals(listOf(shortcut, menu), restored.viewer.companionFavorites["a"])
+        val removed = restored.viewer.toggleCompanionFavorite("a", shortcut)
+        assertEquals(listOf(menu), removed.companionFavorites["a"])
+        assertEquals(listOf(menu), removed.companionFavorites["b"])
+        assertFalse(removed.toggleCompanionFavorite("a", menu).companionFavorites.containsKey("a"))
+    }
+
+    @Test fun changedLabelsStillToggleTheSameFavoriteAndSourcesDoNotCollide() {
+        val viewer = ViewerSettings().toggleCompanionFavorite("a", shortcut)
+            .toggleCompanionFavorite("a", shortcut.copy(source = CompanionFavoriteSource.MENU))
+        assertEquals(2, viewer.companionFavorites["a"]?.size)
+        val removed = viewer.toggleCompanionFavorite("a", shortcut.copy(label = "Renamed"))
+        assertEquals(CompanionFavoriteSource.MENU, removed.companionFavorites["a"]?.single()?.source)
+    }
+
+    @Test fun unavailableOrInvalidMenuEntriesCannotExecuteSavedActions() {
+        val snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false,
+            menu = listOf(DesktopCompanionMenuItem("night", parentId = "missing", label = "Night", action = DesktopCompanionAction("menu_action", "night"))))
+        assertNull(resolveFavoriteAction(menu, snapshot))
+        assertNull(resolveFavoriteAction(shortcut, snapshot))
+    }
+
+    @Test fun favoritesResolveOnlyFromCurrentSupportedMetadata() {
+        val action = DesktopCompanionAction("menu_action", "night")
+        val snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false,
+            shortcuts = listOf(DesktopCompanionShortcut("terminal", "Terminal", "Super + Enter")),
+            menu = listOf(DesktopCompanionMenuItem("night", label = "Night", action = action)))
+        assertEquals(action, resolveFavoriteAction(menu, snapshot))
+        assertEquals(DesktopCompanionAction("shortcut", "terminal"), resolveFavoriteAction(shortcut, snapshot))
+        assertNull(resolveFavoriteAction(menu, snapshot.copy(supported = false)))
+        assertNull(resolveFavoriteAction(menu, snapshot.copy(menu = emptyList())))
+    }
+}

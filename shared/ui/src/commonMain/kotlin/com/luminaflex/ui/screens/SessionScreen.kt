@@ -265,6 +265,8 @@ fun SessionScreen(
                         visible = state.companionDeckVisible,
                         fullScreen = state.companionMode,
                         hostName = sessionTitle,
+                        favorites = state.companionFavorites,
+                        onToggleFavorite = { viewModel.toggleCompanionFavorite(it) },
                         snapshot = state.companionSnapshot,
                         loading = state.companionLoading,
                         errorMessage = state.companionErrorMessage,

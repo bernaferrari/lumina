@@ -23,6 +23,10 @@ fun SessionControlDeckPreview() {
         visible = true,
         fullScreen = true,
         hostName = "Omarchy",
+        favorites = listOf(
+            com.luminaflex.domain.model.CompanionFavorite(com.luminaflex.domain.model.CompanionFavoriteSource.SHORTCUT, "fullscreen", "Fullscreen"),
+            com.luminaflex.domain.model.CompanionFavorite(com.luminaflex.domain.model.CompanionFavoriteSource.MENU, "omarchy:trigger:toggle:nightlight", "Nightlight"),
+        ),
         snapshot = sampleDesktopCompanionSnapshot,
         loading = false,
         errorMessage = null,

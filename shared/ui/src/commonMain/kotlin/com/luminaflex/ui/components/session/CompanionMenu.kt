@@ -1,5 +1,7 @@
 package com.luminaflex.ui.components.session
 
+import com.luminaflex.domain.model.CompanionFavorite
+import com.luminaflex.domain.model.CompanionFavoriteSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -40,6 +42,8 @@ internal fun CompanionMenu(
     foreground: Color,
     accent: Color,
     onInvokeAction: (DesktopCompanionAction) -> Unit,
+    favorites: List<CompanionFavorite> = emptyList(),
+    onToggleFavorite: (CompanionFavorite) -> Unit = {},
 ) {
     var folderId by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
@@ -122,6 +126,9 @@ internal fun CompanionMenu(
                             Text(detail, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                    if (!isFolder && item.action != null) {
+                        FavoriteToggle(CompanionFavorite(CompanionFavoriteSource.MENU, item.id, item.label), favorites, onToggleFavorite)
+                    }
                     if (isFolder) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = accent)
                 }
             }
@@ -148,6 +155,8 @@ internal class CompanionMenuIndex(items: List<DesktopCompanionMenuItem>) {
         allowed
     }
     private val byId = valid.associateBy { it.id }
+
+    fun action(id: String): DesktopCompanionAction? = byId[id]?.takeUnless(::isFolder)?.action
 
     fun isFolder(item: DesktopCompanionMenuItem): Boolean = item.action == null || valid.any { it.parentId == item.id }
     fun folder(id: String?): DesktopCompanionMenuItem? = byId[id]?.takeIf(::isFolder)
