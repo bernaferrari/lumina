@@ -1,0 +1,91 @@
+package com.luminaflex.engine.sunshine
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+class SunshineSessionTest {
+    private class FakeBackend : SunshineSessionBackend<String> {
+        private val openedState = MutableStateFlow(emptyList<String>())
+        private val eventState = MutableStateFlow(emptyList<String>())
+        val opened get() = openedState.value
+        val events get() = eventState.value
+        override suspend fun open(request: SunshineStreamRequest, surface: String): SunshineSessionConnection {
+            eventState.update { it + "open:$surface" }; openedState.update { it + surface }
+            var first = true
+            return object : SunshineSessionConnection {
+                override suspend fun poll(): SunshineDecodedFrame? {
+                    if (first) { first = false; return SunshineDecodedFrame(100, 50) }
+                    delay(1_000)
+                    return null
+                }
+                override suspend fun sendInput(event: SunshineInputEvent) = Unit
+                override suspend fun close() { delay(10); eventState.update { it + "close:$surface" } }
+            }
+        }
+    }
+
+    private fun request() = SunshineStreamRequest("host", "identity", "h264")
+
+    private suspend fun waitFor(check: () -> Boolean) = withTimeout(5_000) {
+        while (!check()) delay(5)
+    }
+
+    @Test fun waitsForSurfaceBeforeOpening() = runBlocking {
+        val backend = FakeBackend(); val session = SunshineSession(backend)
+        session.start(request())
+        waitFor { session.state.value.phase == SunshineStreamPhase.WAITING_FOR_SURFACE }
+        assertTrue(backend.opened.isEmpty())
+        assertEquals(SunshineStreamPhase.WAITING_FOR_SURFACE, session.state.value.phase)
+        session.attachSurface("a")
+        waitFor { backend.opened == listOf("a") }
+        session.close()
+    }
+
+    @Test fun attachingSameSurfaceIsIdempotent() = runBlocking {
+        val backend = FakeBackend(); val session = SunshineSession(backend)
+        session.start(request()); session.attachSurface("a")
+        waitFor { backend.opened.size == 1 }
+        session.attachSurface("a"); delay(50)
+        assertEquals(1, backend.opened.size)
+        session.close()
+    }
+
+    @Test fun identicalStartCreatesRetryAttempt() = runBlocking {
+        val backend = FakeBackend(); val session = SunshineSession(backend)
+        session.attachSurface("a"); session.start(request())
+        waitFor { backend.opened.size == 1 }
+        session.start(request())
+        waitFor { backend.opened.size == 2 }
+        session.close()
+    }
+
+    @Test fun replacementClosesOldConnectionBeforeOpeningNew() = runBlocking {
+        val backend = FakeBackend(); val session = SunshineSession(backend)
+        session.attachSurface("a"); session.start(request()); waitFor { backend.opened.size == 1 }
+        session.attachSurface("b"); waitFor { backend.opened.size == 2 }
+        assertTrue(backend.events.indexOf("close:a") < backend.events.indexOf("open:b"))
+        session.close()
+    }
+
+    @Test fun staleDetachDoesNotRemoveReplacement() = runBlocking {
+        val backend = FakeBackend(); val session = SunshineSession(backend)
+        session.attachSurface("a"); session.start(request()); waitFor { backend.opened.size == 1 }
+        session.attachSurface("b"); session.detachSurface("a")
+        waitFor { backend.opened.size == 2 && session.state.value.phase == SunshineStreamPhase.STREAMING }
+        assertEquals(SunshineStreamPhase.STREAMING, session.state.value.phase)
+        assertEquals(2, backend.opened.size)
+        session.close()
+    }
+
+    @Test fun closePreventsStart() = runBlocking<Unit> {
+        val session = SunshineSession(FakeBackend()); session.close()
+        assertFailsWith<IllegalStateException> { session.start(request()) }
+    }
+}

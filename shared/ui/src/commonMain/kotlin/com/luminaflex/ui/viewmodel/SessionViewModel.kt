@@ -1,5 +1,7 @@
 package com.luminaflex.ui.viewmodel
 
+import kotlin.concurrent.Volatile
+
 import com.luminaflex.domain.model.CompanionFavorite
 import com.luminaflex.domain.model.toggleCompanionFavorite
 import com.luminaflex.connectivity.ConnectivityManager

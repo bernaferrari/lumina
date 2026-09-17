@@ -13,11 +13,11 @@ import platform.CoreFoundation.CFRelease
 internal actual object CertificateFingerprint {
     actual fun sha256Hex(value: ByteArray): String {
         val digest = ByteArray(32)
-        value.usePinned { input -> digest.usePinned { output -> CC_SHA256(input.addressOf(0), value.size.toUInt(), output.addressOf(0)) } }
+        (if (value.isEmpty()) byteArrayOf(0) else value).usePinned { input -> digest.usePinned { output -> CC_SHA256(input.addressOf(0), value.size.toUInt(), output.addressOf(0).reinterpret()) } }
         return digest.joinToString("") { it.toInt().and(0xff).toString(16).padStart(2, '0') }
     }
 
-    actual fun isX509Der(value: ByteArray): Boolean = value.usePinned {
+    actual fun isX509Der(value: ByteArray): Boolean = value.isNotEmpty() && value.usePinned {
         val data = CFDataCreate(null, it.addressOf(0).reinterpret(), value.size.toLong()) ?: return@usePinned false
         try {
             val certificate = SecCertificateCreateWithData(null, data)

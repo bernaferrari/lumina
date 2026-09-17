@@ -58,22 +58,10 @@ internal object IosPlatformRustBridge {
 
     fun vncConnectConfig(options: VncConnectOptions) {
         IosFfiInterop.runBool("vncConnectConfig") { errorPtr ->
-            bridge.vncConnectWithConfigWithEndpoint(
-                endpoint = options.endpoint,
-                password = options.password,
-                username = options.username,
-                authMode = options.authMode,
-                sshHost = options.sshTunnel?.host,
-                sshPort = options.sshTunnel?.port?.toUInt() ?: 0u,
-                sshUsername = options.sshTunnel?.username,
-                sshPassword = options.sshTunnel?.password,
-                sshPrivateKeyPath = options.sshTunnel?.privateKeyPath,
-                sshRemoteHost = options.sshTunnel?.remoteHost,
-                sshRemotePort = options.sshTunnel?.remotePort?.toUInt() ?: 0u,
-                useTls = options.useTls,
-                pinnedFingerprint = options.pinnedFingerprint,
-                errorPtr,
-            )
+            bridge.vncConnectWithConfigWithEndpoint(options.endpoint, options.password, options.username, options.authMode,
+                options.sshTunnel?.host, options.sshTunnel?.port?.toUInt() ?: 0u, options.sshTunnel?.username,
+                options.sshTunnel?.password, options.sshTunnel?.privateKeyPath, options.sshTunnel?.remoteHost,
+                options.sshTunnel?.remotePort?.toUInt() ?: 0u, options.useTls, options.pinnedFingerprint, errorPtr)
         }
     }
 
@@ -255,17 +243,9 @@ internal object IosPlatformRustBridge {
 
     fun rdpConnectConfig(options: RdpConnectOptions) {
         IosFfiInterop.runBool("rdpConnectConfig") { errorPtr ->
-            bridge.rdpConnectWithConfigWithHost(
-                host = options.host,
-                port = options.port.toUShort(),
-                username = options.username,
-                password = options.password,
-                domain = options.domain,
-                width = options.width.toUShort(),
-                height = options.height.toUShort(),
-                pinnedFingerprint = options.pinnedFingerprint,
-                errorPtr,
-            )
+            bridge.rdpConnectWithConfigWithHost(options.host, options.port.toUShort(), options.username,
+                options.password, options.domain, options.width.toUShort(), options.height.toUShort(),
+                options.pinnedFingerprint, errorPtr)
         }
     }
 
