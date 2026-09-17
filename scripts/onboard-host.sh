@@ -61,8 +61,9 @@ PY
 
 if [[ "$PLATFORM" == "linux" && -n "${WAYLAND_DISPLAY:-}" ]]; then
   echo ""
-  echo "Wayland: approve the screen-capture portal prompt when the host agent starts."
-  echo "Requires xdg-desktop-portal, pipewire, and a compositor with ScreenCast (GNOME/KDE)."
+  echo "Hyprland uses direct screencopy; other Wayland desktops use the capture portal."
+  echo "Run lumina-host-agent --doctor inside your desktop session to inspect capture/input prerequisites."
+  echo "See docs/omarchy-host.md for virtual input setup and current limitations."
 fi
 
 echo ""

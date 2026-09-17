@@ -6,8 +6,12 @@ mod dxgi;
 
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 mod linux;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod linux_session;
 #[cfg(all(target_os = "linux", feature = "xdamage"))]
 mod linux_xdamage;
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
+pub(crate) mod wlr;
 
 #[cfg(not(target_os = "android"))]
 mod scrap;
@@ -55,7 +59,16 @@ pub fn create(config: &CaptureConfig) -> Result<Box<dyn CaptureBackend>> {
         match linux::create(config) {
             Ok(backend) => return Ok(backend),
             Err(error) => {
-                tracing::warn!("linux capture failed ({error}); falling back to X11 scrap");
+                // `scrap` uses the X11 capture path on Linux. Falling back to it
+                // from a Wayland session hides the actual portal/PipeWire error
+                // and can hang or fail while trying to connect to XWayland.
+                if linux_session::session_from_env() == linux_session::LinuxSession::Wayland
+                    || linux_session::is_hyprland_session()
+                {
+                    tracing::error!("Wayland capture failed; refusing X11 fallback: {error}");
+                    return Err(error);
+                }
+                tracing::warn!("X11 capture failed ({error}); falling back to scrap");
             }
         }
     }

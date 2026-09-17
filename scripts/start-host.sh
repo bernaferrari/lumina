@@ -22,6 +22,11 @@ cargo build --release -p lumina-host-agent --manifest-path rust/Cargo.toml
 HOST_BIN="rust/target/release/lumina-host-agent"
 GATEWAY_BIN="rust/target/release/lumina-web-gateway"
 
+if [[ "$(uname -s)" == "Linux" ]]; then
+  echo "==> Checking Linux desktop prerequisites"
+  "$HOST_BIN" --doctor
+fi
+
 cleanup() {
   echo ""
   echo "==> Stopping Lumina host"

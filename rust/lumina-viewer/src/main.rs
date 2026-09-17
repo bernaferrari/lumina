@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use clap::Parser;
+use lumina_crypto::{Decryptor, LABEL_VIDEO_S2C};
 use lumina_decode::VideoDecoder;
+use lumina_transport::client_handshake;
 use lumina_transport::latest::LatestSlot;
 use lumina_transport::quic::{QuicClient, QuicConfig};
 use lumina_transport::tls;
@@ -25,6 +27,9 @@ struct Args {
 
     #[arg(long, default_value = "config/host-cert.der")]
     cert: PathBuf,
+
+    #[arg(long, env = "LUMINA_DEVICE_PASSWORD")]
+    device_password: Option<String>,
 }
 
 #[tokio::main]
@@ -45,17 +50,44 @@ async fn main() -> anyhow::Result<()> {
         &host_cert,
     )?;
     let connection = client.connect(args.host).await?;
+    let mut control = connection.open_control_stream().await?;
+    let secret = client_handshake(
+        &mut control,
+        args.device_password
+            .as_deref()
+            .unwrap_or_default()
+            .as_bytes(),
+    )
+    .await?;
     let mut stream = connection.accept_video_stream().await?;
-    let _control = connection.accept_control_stream().await?;
     let latest = Arc::new(LatestSlot::new());
     let latest_reader = latest.clone();
     let shutdown = Arc::new(AtomicBool::new(false));
 
     let shutdown_flag = shutdown.clone();
+    let mut decryptor = Decryptor::new(&secret.key(LABEL_VIDEO_S2C));
     tokio::spawn(async move {
         loop {
             match stream.recv_packet().await {
-                Ok(packet) => latest.publish(packet),
+                Ok(mut packet) if packet.encrypted => {
+                    match decryptor.decrypt_packet(&packet.payload) {
+                        Ok(payload) if !payload.is_empty() => {
+                            packet.payload = payload;
+                            packet.encrypted = false;
+                            latest.publish(packet);
+                        }
+                        _ => {
+                            warn!("encrypted video packet failed authentication");
+                            shutdown_flag.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                    }
+                }
+                Ok(_) => {
+                    warn!("refusing unencrypted video packet");
+                    shutdown_flag.store(true, Ordering::Relaxed);
+                    break;
+                }
                 Err(error) => {
                     warn!("stream closed: {error}");
                     shutdown_flag.store(true, Ordering::Relaxed);

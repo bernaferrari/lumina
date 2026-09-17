@@ -1,0 +1,136 @@
+# Omarchy / Hyprland host
+
+Omarchy running a logged-in Hyprland session is the first Linux host target.
+This is an engineering preview: it is not yet a replacement for a tested remote
+access setup. Capture, input, and encoding are separate capabilities. Linux
+backend selection depends on the session and available APIs, not the distribution
+name, so Ubuntu and Debian can reuse the same implementations later.
+
+## Build and inspect
+
+Build the headless Rust host; the Compose app does not need to stay open on the
+host. From the repository root, on Arch/Omarchy:
+
+```bash
+sudo pacman -S --needed --noconfirm base-devel clang pkgconf nasm yasm \
+  wayland libxcb libxrandr dbus pipewire libvpx opus dav1d openssl \
+  mesa libglvnd alsa-lib
+cargo build --release -p lumina-host-agent --manifest-path rust/Cargo.toml
+./rust/target/release/lumina-host-agent --doctor
+```
+
+Run the inspector from a terminal inside Hyprland, as the same user who will run
+the host. It does not start capture, inject input, create certificates, or open a
+network listener. `--doctor --doctor-json` prints a versioned machine-readable
+report. Exit status 1 means a prerequisite is blocked; exit status 0 means no
+known prerequisite blocker was detected. It does **not** mean a remote session
+has been verified. `present` reports only the evidence described in that check;
+`unverified` requires a real session test.
+
+Hyprland capture uses the compositor's direct screencopy protocol, with native
+output discovery. It does not require XWayland, a ScreenCast portal session, or a
+monitor chooser. Output names are sorted consistently for enumeration and capture.
+The compositor still controls screencopy permission; Lumina never changes that
+permission automatically. See [Hyprland permissions](https://wiki.hypr.land/Configuring/Permissions/).
+
+The current implementation transfers frames through CPU memory. It establishes a
+working capture baseline; DMA-BUF/zero-copy and hardware encoding remain separate
+performance work. PipeWire/WirePlumber are relevant to audio and the generic
+portal backend, but are not prerequisites for direct Hyprland screen capture.
+
+Other Wayland compositors retain the xcap portal integration. That path is not
+validated: xcap 0.9.6 has a D-Bus response-routing problem observed during this
+work, and its monitor discovery also depends on XWayland's `DISPLAY`. A failure
+under Wayland never falls back to X11 capture. Ubuntu and Debian support require
+validation of their particular compositor, rather than changing a distro check.
+
+## Virtual input access
+
+The Wayland input backend uses `/dev/uinput`. Give the host user access through a
+dedicated group instead of running the host as root or granting access to all
+physical input devices. These commands install a rule for the uinput device only:
+
+```bash
+sudo groupadd --system --force lumina-input
+sudo usermod -aG lumina-input "$(id -un)"
+printf '%s\n' 'uinput' | sudo tee /etc/modules-load.d/lumina-uinput.conf
+printf '%s\n' 'KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="lumina-input", MODE="0660", OPTIONS+="static_node=uinput"' \
+  | sudo tee /etc/udev/rules.d/70-lumina-uinput.rules
+sudo modprobe uinput
+sudo udevadm control --reload-rules
+sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput
+```
+
+Log out and back in to refresh group membership, then run `--doctor` again.
+Membership allows programs running as your user to create virtual input devices.
+The inspector checks whether the device can be opened; only a live test establishes
+that Hyprland accepts the keyboard and pointer. This follows the same Linux
+virtual-input mechanism documented by [Sunshine](https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2getting__started.html).
+
+The host also inherits `HYPRLAND_INSTANCE_SIGNATURE` and `XDG_RUNTIME_DIR` from
+the desktop. It uses Hyprland's IPC to wait for the new input device to appear
+before sending events, preventing the first click or keypress from being lost
+during device registration.
+
+## Validate a session
+
+Use the existing [source launch instructions](../README.md#try-it-from-source) to
+connect a viewer on LAN, then repeat using the host's Tailscale address. Start with
+one monitor and a conservative stream size/frame rate. Verify:
+
+- A native Wayland application is visible and accepts clicks and typing.
+- Ctrl, Alt, Shift and Super remain held across multiple input events.
+- A drag remains active until release; disconnecting mid-drag or mid-shortcut
+  releases the held inputs.
+- Scroll preference stays with its controlling session.
+- Reconnecting works and a denied compositor capture permission produces a useful error.
+
+To isolate capture from networking and encoding, run the probe in the desktop
+session. It requests three frames and prints dimensions without saving pixels or
+opening a network listener:
+
+```bash
+timeout 60s cargo run -p lumina-capture --manifest-path rust/Cargo.toml --example probe -- 0
+```
+
+The final argument is the display index from the sorted output list. On generic
+Wayland portal backends, source selection is still controlled by the portal.
+
+For a default AV1 host, the authenticated session probe receives and decodes
+three images, disconnects, then repeats after an idle interval. It requires the
+host's certificate and device password; it does not inject input or save pixels:
+
+```bash
+LUMINA_DEVICE_PASSWORD='your-host-password' cargo run -p lumina-host-agent \
+  --manifest-path rust/Cargo.toml --example session_probe -- \
+  --host HOST_IP:4433 --cert /path/to/host-cert.der
+```
+
+The host and viewer must both use the updated protocol: the viewer opens the
+control stream and authenticates before receiving video. A firewall must allow
+the configured UDP port from the viewer. Scope any LAN rule to the intended
+viewer or trusted network.
+
+## Verified baseline (September 17, 2026)
+
+On a real Arch/Omarchy machine with Hyprland 0.56.2 and PipeWire 1.6.8:
+
+- Direct capture returned 1920×1080 RGBA frames with `DISPLAY` unset.
+- Hyprland registered the virtual keyboard and pointer. An immediate pointer
+  move after registration worked; the original cursor position was restored.
+- A Mac received and decoded authenticated 640×360 AV1 video over LAN, then
+  disconnected and repeated successfully after idle time.
+- Linux unit tests passed: capture 13, encoding 20 (one ignored), host 27.
+
+This is a functional smoke test, not a frame-rate or latency benchmark. Active-app
+typing, fractional scaling, multiple outputs, Tailscale, audio, and full viewer
+interaction have not passed the real-device acceptance gate. AV1 currently keeps
+feeding frames while a viewer is connected because rav1e buffers input; static
+frame skipping must account for that buffering before it can save idle CPU.
+
+Current limits include software AV1 encoding, fractional scaling/multi-monitor
+input mapping, keyboard layouts and Unicode text,
+and compositor restart recovery. Linux VA-API is an unimplemented integration
+seam; installing GPU drivers does not enable Lumina hardware encoding. Measured
+hardware encoding and complete end-to-end real-device acceptance are
+required before calling Omarchy support production-ready.

@@ -1,9 +1,10 @@
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use lumina_encode::yuv::ColorMatrix;
 
 #[derive(Debug)]
 pub struct StreamRuntimeConfig {
+    keyframe_requested: AtomicBool,
     max_width: AtomicU32,
     max_height: AtomicU32,
     bitrate_kbps: AtomicU32,
@@ -25,12 +26,22 @@ impl StreamRuntimeConfig {
             0u8
         };
         Self {
+            keyframe_requested: AtomicBool::new(true),
             max_width: AtomicU32::new(max_width),
             max_height: AtomicU32::new(max_height),
             bitrate_kbps: AtomicU32::new(bitrate_kbps),
             max_fps: AtomicU32::new(max_fps),
             color_space: std::sync::atomic::AtomicU8::new(matrix),
         }
+    }
+
+    /// A new viewer needs a decoder entry point even when the desktop is static.
+    pub fn request_keyframe(&self) {
+        self.keyframe_requested.store(true, Ordering::Release);
+    }
+
+    pub fn take_keyframe_request(&self) -> bool {
+        self.keyframe_requested.swap(false, Ordering::AcqRel)
     }
 
     pub fn apply(

@@ -17,6 +17,18 @@ use crate::motion::MotionMetrics;
 use crate::video::{EncodedVideoFrame, VideoEncoderConfig};
 use crate::yuv::{rgba_to_yuv420_with_matrix, Yuv420Frame};
 
+unsafe extern "C" {
+    fn lumina_vpx_codec_enc_init(
+        ctx: *mut vpx_codec_ctx_t,
+        iface: *mut vpx_codec_iface_t,
+        width: u32,
+        height: u32,
+        max_fps: c_int,
+        target_bitrate_kbps: u32,
+        threads: u32,
+    ) -> vpx_codec_err_t;
+}
+
 macro_rules! call_vpx {
     ($x:expr) => {{
         let result = unsafe { $x };
@@ -154,27 +166,14 @@ impl VpxEncoder {
             _ => return Err(LuminaError::Codec("unsupported vpx codec".into())),
         };
 
-        let mut enc_cfg = unsafe { MaybeUninit::zeroed().assume_init() };
-        call_vpx!(vpx_codec_enc_config_default(iface, &mut enc_cfg, 0))?;
-
-        enc_cfg.g_w = width;
-        enc_cfg.g_h = height;
-        enc_cfg.g_timebase.num = 1;
-        enc_cfg.g_timebase.den = i32::try_from(self.config.max_fps.max(1)).unwrap_or(60);
-        enc_cfg.rc_target_bitrate = bitrate_kbps;
-        enc_cfg.g_threads = u32::try_from(self.thread_count.min(8)).unwrap_or(4);
-        enc_cfg.g_error_resilient = VPX_ERROR_RESILIENT_DEFAULT;
-        enc_cfg.g_lag_in_frames = 0;
-        enc_cfg.rc_end_usage = vpx_rc_mode::VPX_CBR;
-        enc_cfg.kf_mode = vpx_kf_mode::VPX_KF_AUTO;
-        enc_cfg.kf_max_dist = self.config.max_fps.saturating_mul(2).max(1);
-
-        call_vpx!(vpx_codec_enc_init_ver(
+        call_vpx!(lumina_vpx_codec_enc_init(
             &mut self.ctx,
-            iface,
-            &enc_cfg,
-            0,
-            VPX_ENCODER_ABI_VERSION as i32,
+            iface as *mut vpx_codec_iface_t,
+            width,
+            height,
+            c_int::try_from(self.config.max_fps.max(1)).unwrap_or(60),
+            bitrate_kbps,
+            u32::try_from(self.thread_count.min(8)).unwrap_or(4),
         ))?;
 
         call_vpx!(vpx_codec_control_(
@@ -291,4 +290,51 @@ fn collect_packets(
         });
     }
     Ok(packets)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::VpxEncoder;
+    use crate::motion::MotionMetrics;
+    use crate::video::VideoEncoderConfig;
+    use crate::yuv::ColorMatrix;
+    use lumina_capture::{CapturedFrame, PixelFormat};
+    use lumina_core::capabilities::VideoCodec;
+
+    #[test]
+    fn vp8_and_vp9_encode_keyframes_through_native_config_shim() {
+        let frame = CapturedFrame {
+            width: 64,
+            height: 64,
+            stride: 64 * 4,
+            timestamp_us: 0,
+            data: vec![128; 64 * 64 * 4],
+            format: PixelFormat::Rgba,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
+        };
+        let motion = MotionMetrics::default();
+
+        for codec in [VideoCodec::Vp8, VideoCodec::Vp9] {
+            let config = VideoEncoderConfig {
+                codec,
+                encode_width: 64,
+                encode_height: 64,
+                speed_preset: 8,
+                target_bitrate_kbps: 1_000,
+                max_fps: 30,
+                color_matrix: ColorMatrix::Bt709,
+            };
+            let mut encoder = VpxEncoder::new(config).expect("libvpx encoder init");
+            let packets = encoder
+                .encode(&frame, true, &motion)
+                .expect("libvpx keyframe encode");
+            assert!(
+                packets
+                    .iter()
+                    .any(|packet| packet.is_keyframe && !packet.data.is_empty()),
+                "{codec:?} did not produce a nonempty keyframe"
+            );
+        }
+    }
 }

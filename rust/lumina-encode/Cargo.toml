@@ -21,6 +21,7 @@ xdamage = ["lumina-capture/xdamage"]
 
 [build-dependencies]
 cc = "1.2"
+pkg-config = "0.3"
 
 [dependencies]
 lumina-core = { path = "../lumina-core" }

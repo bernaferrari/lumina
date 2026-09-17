@@ -191,15 +191,16 @@ async fn handle_client(
     let connection = context.client.connect(context.host).await?;
     let rtt_ms = connection.rtt_ms();
 
-    // Host opens video bi-stream first, then control — accept in the same order.
-    let mut video = connection.accept_video_stream().await?;
-    let mut control_stream = connection.accept_control_stream().await?;
+    // The gateway is the viewer: open control so ClientHello reaches the host,
+    // then accept the host-opened video stream after authentication.
+    let mut control_stream = connection.open_control_stream().await?;
 
     // Always complete the authenticated native handshake. An empty credential
     // is valid only when the host also expects one; ECDHE and the pinned host
     // certificate still protect the session and control channel.
     info!("running native client_handshake with host (forward-secret video path)");
     let secret = client_handshake(&mut control_stream, credential.as_bytes()).await?;
+    let mut video = connection.accept_video_stream().await?;
     let mut video_decryptor = Some(ParkingMutex::new(Decryptor::new(
         &secret.key(LABEL_VIDEO_S2C),
     )));

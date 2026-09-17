@@ -1,4 +1,19 @@
 fn main() {
+    #[cfg(feature = "vpx")]
+    {
+        let mut build = cc::Build::new();
+        build.file("native/vpx_encoder_config.c");
+        if let Some(include_dir) = std::env::var_os("VPX_INCLUDE_DIR") {
+            build.include(include_dir);
+        } else if let Ok(library) = pkg_config::Config::new().cargo_metadata(false).probe("vpx") {
+            for include_dir in library.include_paths {
+                build.include(include_dir);
+            }
+        }
+        build.compile("lumina_vpx_encoder_config");
+        println!("cargo:rerun-if-changed=native/vpx_encoder_config.c");
+        println!("cargo:rerun-if-env-changed=VPX_INCLUDE_DIR");
+    }
     #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
     {
         cc::Build::new()

@@ -5,7 +5,7 @@ use lumina_capture::list_displays;
 use lumina_core::control::{
     ControlMessage, MSG_CLIPBOARD, MSG_CURTAIN, MSG_FILE_ACK, MSG_FILE_CHUNK,
     MSG_FILE_DOWNLOAD_REQUEST, MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS,
-    MSG_SELECT_DISPLAY, MSG_STREAM_CONFIG,
+    MSG_SELECT_DISPLAY, MSG_SET_SCROLL_DIR, MSG_STREAM_CONFIG,
 };
 use lumina_core::file_browser::list_directory;
 use lumina_core::file_browser::resolve_upload_directory;
@@ -36,6 +36,9 @@ pub async fn run_webrtc_control_loop(
         let _ = connection.send_control(&payload).await;
         info!("relay WebRTC host sent {} display(s)", displays.len());
     }
+
+    let mut input = input_injection::InputInjector::new();
+    stream_config.request_keyframe();
 
     loop {
         tokio::select! {
@@ -82,6 +85,7 @@ pub async fn run_webrtc_control_loop(
                     &stream_config,
                     permissions,
                     download_connection,
+                    &mut input,
                 )
                 .await
                 {
@@ -99,8 +103,13 @@ async fn handle_message(
     stream_config: &Arc<StreamRuntimeConfig>,
     permissions: HostPermissions,
     download_connection: Arc<WebRtcConnection>,
+    input: &mut input_injection::InputInjector,
 ) -> lumina_core::error::Result<()> {
     match message.kind {
+        MSG_SET_SCROLL_DIR => match message.parse_scroll_dir() {
+            Ok(reversed) => input.set_reverse_scroll(reversed),
+            Err(error) => warn!("invalid scroll-direction payload: {error}"),
+        },
         MSG_LIST_DISPLAYS => {
             let displays = list_displays().unwrap_or_default();
             connection
@@ -155,7 +164,7 @@ async fn handle_message(
                     .get(index)
                     .map(|d| (d.width, d.height))
                     .unwrap_or((max_w, max_h));
-                input_injection::inject_input(&json, max_w, max_h, dw, dh);
+                input.inject_input(&json, max_w, max_h, dw, dh);
             }
         }
         MSG_CURTAIN if permissions.input => {

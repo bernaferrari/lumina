@@ -57,7 +57,7 @@ or signed release status.
 |---|:---:|:---:|---|---|
 | **macOS** | ✓ | ✓ | ScreenCaptureKit · VideoToolbox | Compose Desktop |
 | **Windows** | ✓ | ✓ | DXGI · Media Foundation | Compose Desktop |
-| **Linux** | ✓ | ✓ | X11/scrap · rav1e or SVT-AV1 | Compose Desktop |
+| **Linux** | Preview | ✓ | Hyprland screencopy / portal / X11 · software AV1 | Compose Desktop |
 | **Android** | ✓ | ✓ | MediaProjection · MediaCodec | Native, minSdk 26 |
 | **iOS** | — | ✓ | VideoToolbox / dav1d decode | Native, iOS 14+ |
 | **Web** | — | ✓ | WebCodecs | Browser / PWA |
@@ -65,6 +65,10 @@ or signed release status.
 RDP and VNC are available on the Compose/JVM desktop targets. The full codec
 and transport breakdown lives in the
 [architecture platform matrix](ARCHITECTURE.md#6-platform-matrix).
+
+The first Linux host target is **Omarchy / Hyprland**. See the
+[host setup and validation guide](docs/omarchy-host.md) for prerequisites,
+`--doctor` diagnostics, virtual input access, and current limitations.
 
 ## Try it from source
 
