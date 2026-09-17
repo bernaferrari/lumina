@@ -44,6 +44,7 @@ import com.luminaflex.ui.components.RemoteTextDeliveryMode
 import com.luminaflex.ui.platform.isSessionRecordingExportSupported
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.ui.viewmodel.session.AutoReconnectDecision
+import com.luminaflex.ui.viewmodel.session.CompanionRequestGate
 import com.luminaflex.ui.viewmodel.session.CertTrustDecision
 import com.luminaflex.ui.viewmodel.session.SessionChatController
 import com.luminaflex.ui.viewmodel.session.SessionConnectCoordinator
@@ -1320,52 +1321,57 @@ class SessionViewModel(
         reduce { state.copy(companionDeckVisible = false) }
     }
 
+    private val companionRequests = CompanionRequestGate()
+
     fun refreshDesktopCompanion() = intent {
         val activeEngine = engine ?: return@intent
-        reduce { state.copy(companionLoading = true) }
-        activeEngine.fetchDesktopCompanion()
-            .onSuccess { snapshot ->
-                reduce {
-                    state.copy(
-                        companionSnapshot = snapshot,
-                        companionLoading = false,
-                        companionErrorMessage = null,
-                    )
+        val hostId = state.hostId
+        fun isCurrent() = engine === activeEngine && state.hostId == hostId &&
+            state.connectionStatus == ConnectionStatus.CONNECTED
+        if (!isCurrent()) return@intent
+        companionRequests.refresh {
+            if (!isCurrent()) return@refresh
+            reduce { if (isCurrent()) state.copy(companionLoading = true) else state }
+            try {
+                val result = activeEngine.fetchDesktopCompanion()
+                if (!isCurrent()) return@refresh
+                result.onSuccess { snapshot ->
+                    reduce { if (isCurrent()) state.copy(companionSnapshot = snapshot, companionErrorMessage = null) else state }
+                }.onFailure { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    reduce { if (isCurrent()) state.copy(companionErrorMessage = error.message ?: "Desktop companion is unavailable.") else state }
                 }
+            } finally {
+                reduce { if (isCurrent()) state.copy(companionLoading = false) else state }
             }
-            .onFailure { error ->
-                reduce {
-                    state.copy(
-                        companionLoading = false,
-                        companionErrorMessage = error.message ?: "Desktop companion is unavailable.",
-                    )
-                }
-            }
+        }
     }
 
     fun invokeDesktopAction(action: DesktopCompanionAction) = intent {
-        if (state.watchOnlyMode || state.companionErrorMessage != null ||
-            state.connectionStatus != ConnectionStatus.CONNECTED || state.companionLoading) return@intent
         val activeEngine = engine ?: return@intent
-        reduce { state.copy(companionLoading = true) }
-        activeEngine.invokeDesktopAction(action)
-            .onSuccess { snapshot ->
-                reduce {
-                    state.copy(
-                        companionSnapshot = snapshot,
-                        companionLoading = false,
-                        companionErrorMessage = null,
-                    )
+        val hostId = state.hostId
+        fun isCurrent() = engine === activeEngine && state.hostId == hostId &&
+            state.connectionStatus == ConnectionStatus.CONNECTED
+        fun canInvoke() = isCurrent() && !state.watchOnlyMode && state.companionErrorMessage == null
+        if (!canInvoke()) return@intent
+        // Orbit intents can overlap at suspension points. Wait for an in-flight
+        // snapshot instead of silently discarding a tap on an enabled control.
+        companionRequests.action {
+            if (!canInvoke()) return@action
+            reduce { if (isCurrent()) state.copy(companionLoading = true) else state }
+            try {
+                val result = activeEngine.invokeDesktopAction(action)
+                if (!isCurrent()) return@action
+                result.onSuccess { snapshot ->
+                    reduce { if (isCurrent()) state.copy(companionSnapshot = snapshot, companionErrorMessage = null) else state }
+                }.onFailure { error ->
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    reduce { if (isCurrent()) state.copy(companionErrorMessage = error.message ?: "Desktop action could not be applied.") else state }
                 }
+            } finally {
+                reduce { if (isCurrent()) state.copy(companionLoading = false) else state }
             }
-            .onFailure { error ->
-                reduce {
-                    state.copy(
-                        companionLoading = false,
-                        companionErrorMessage = error.message ?: "Desktop action could not be applied.",
-                    )
-                }
-            }
+        }
     }
 
     fun setDesktopVideoEnabled(enabled: Boolean) = intent {

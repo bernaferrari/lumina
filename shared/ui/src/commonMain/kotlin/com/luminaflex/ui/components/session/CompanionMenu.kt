@@ -11,6 +11,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Card
@@ -21,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,8 +51,8 @@ internal fun CompanionMenu(
     favorites: List<CompanionFavorite> = emptyList(),
     onToggleFavorite: (CompanionFavorite) -> Unit = {},
 ) {
-    var folderId by remember { mutableStateOf<String?>(null) }
-    var query by remember { mutableStateOf("") }
+    var folderId by rememberSaveable { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
     val menu = remember(items) { CompanionMenuIndex(items) }
     // Host refresh may remove a folder. Fall back to the root without retaining stale actions.
     val folder = folderId?.let(menu::folder)
@@ -119,6 +125,11 @@ internal fun CompanionMenu(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Surface(color = accent.copy(alpha = 0.12f), shape = MaterialTheme.shapes.small, modifier = Modifier.padding(end = 12.dp).size(36.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(if (isFolder) Icons.Rounded.FolderOpen else Icons.Rounded.Bolt, null, modifier = Modifier.size(20.dp), tint = accent)
+                        }
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(item.label, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val detail = if (query.isNotBlank()) menu.breadcrumb(item.parentId) else item.description
