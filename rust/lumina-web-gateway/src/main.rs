@@ -14,13 +14,13 @@ use lumina_core::control::{
 use lumina_crypto::{decrypt_video_payload, Decryptor, LABEL_VIDEO_S2C};
 use lumina_encode::{pcm_i16_to_le_bytes, AudioDecoder};
 use lumina_transport::client_handshake;
-use lumina_transport::latest::LatestSlot;
+use lumina_transport::latest::accept_encoded_frame;
 use lumina_transport::quic::{QuicClient, QuicConfig};
 use lumina_transport::tls;
 use parking_lot::Mutex as ParkingMutex;
 use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Mutex;
+use tokio::sync::{mpsc, Mutex};
 use tokio_tungstenite::accept_hdr_async;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::Message;
@@ -220,15 +220,20 @@ async fn handle_client(
     )
     .await?;
 
-    let latest_video = Arc::new(LatestSlot::<Vec<u8>>::new());
+    // The websocket carries encoded access units. Coalescing them would drop
+    // interframes and leave browsers decoding against a missing reference.
+    // Keep a bounded FIFO and let the QUIC reader apply backpressure.
+    let (video_tx, mut video_rx) =
+        mpsc::channel::<Vec<u8>>(lumina_transport::latest::ENCODED_QUEUE_CAPACITY);
     let frame_count = Arc::new(AtomicU64::new(0));
     let byte_count = Arc::new(AtomicU64::new(0));
     let started = Instant::now();
 
-    let recv_slot = Arc::clone(&latest_video);
+    let video_sender = video_tx;
     let frames_counter = Arc::clone(&frame_count);
     let bytes_counter = Arc::clone(&byte_count);
     let video_recv_task = tokio::spawn(async move {
+        let mut needs_keyframe = true;
         loop {
             let mut packet = match video.recv_packet().await {
                 Ok(packet) => packet,
@@ -246,31 +251,29 @@ async fn handle_client(
                         }
                         Err(error) => {
                             warn!("video decrypt failed: {error}");
+                            needs_keyframe = true;
                             continue;
                         }
                     }
                 }
+            }
+            if !accept_encoded_frame(&mut needs_keyframe, packet.keyframe) {
+                continue;
             }
             frames_counter.fetch_add(1, Ordering::Relaxed);
             bytes_counter.fetch_add(
                 u64::try_from(packet.payload.len()).unwrap_or(u64::MAX),
                 Ordering::Relaxed,
             );
-            recv_slot.publish(packet.encode());
+            if video_sender.send(packet.encode()).await.is_err() {
+                break;
+            }
         }
-        recv_slot.close();
     });
 
     let video_sink = Arc::clone(&sink);
-    let send_slot = Arc::clone(&latest_video);
     let video_send_task = tokio::spawn(async move {
-        loop {
-            let slot = Arc::clone(&send_slot);
-            let Ok(Some(encoded)) =
-                tokio::task::spawn_blocking(move || slot.wait_take_or_closed()).await
-            else {
-                break;
-            };
+        while let Some(encoded) = video_rx.recv().await {
             let mut guard = video_sink.lock().await;
             if guard.send(Message::Binary(encoded.into())).await.is_err() {
                 break;

@@ -17,12 +17,13 @@ actual class TailscaleProbe actual constructor() {
 
     actual suspend fun resolvePeer(hostId: String): String? = withContext(Dispatchers.IO) {
         if (!status().available) return@withContext null
-        if (isTailscaleIp(hostId)) return@withContext hostId
+        if (isTailscaleAddress(hostId)) return@withContext hostId
         null
     }
 
     private fun detectTailscaleInterface(): Boolean = NetworkInterface.getNetworkInterfaces().toList().any { iface ->
-        iface.isUp && (iface.name.contains("tun", ignoreCase = true) || iface.name.contains("tailscale", true))
+        iface.isUp && (iface.name.contains("tailscale", true) ||
+            iface.inetAddresses.asSequence().mapNotNull { it.hostAddress }.any(::isTailscaleAddress))
     }
 
     private fun findTailscaleIpv4(): String? = NetworkInterface
@@ -30,11 +31,5 @@ actual class TailscaleProbe actual constructor() {
         .toList()
         .flatMap { it.inetAddresses.toList() }
         .mapNotNull { it.hostAddress?.substringBefore('%') }
-        .firstOrNull { isTailscaleIp(it) }
-
-    private fun isTailscaleIp(value: String): Boolean {
-        val octets = value.split('.')
-        if (octets.size != 4) return false
-        return octets[0].toIntOrNull() == 100
-    }
+        .firstOrNull(::isTailscaleAddress)
 }

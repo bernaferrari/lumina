@@ -4,6 +4,7 @@ import com.luminaflex.connectivity.registry.HostRegistry
 import com.luminaflex.connectivity.relay.RelayDeviceRegistry
 import com.luminaflex.connectivity.relay.isRelayDeviceId
 import com.luminaflex.connectivity.tailscale.TailscaleProbe
+import com.luminaflex.connectivity.tailscale.matchesTailscalePeer
 import com.luminaflex.connectivity.util.formatHostPort
 import com.luminaflex.connectivity.util.parseHostPort
 import com.luminaflex.connectivity.util.parsePreconnectEntry
@@ -71,14 +72,18 @@ class DefaultHostEndpointResolver(
             )
         }
 
-        hostRegistry.get(hostId)?.let { registered ->
-            return ResolvedEndpoint(
-                hostAddress = formatHostPort(registered.address, registered.port),
-                path = registered.path,
-            )
+        val tailscaleWanted = connectivity.tailscaleEnabled || profile.tailscaleEnabled
+        val registered = hostRegistry.get(hostId) ?: hostRegistry.findByName(hostId)
+        if (tailscaleWanted && connectivity.preferTailscaleOverLan) {
+            val registeredPort = registered?.port ?: defaultPort
+            resolveTailscale(hostId, registeredPort)?.let { return it }
+            registered?.let { known ->
+                resolveTailscale(known.displayName, known.port)?.let { return it }
+                resolveTailscale(known.id, known.port)?.let { return it }
+            }
         }
 
-        hostRegistry.findByName(hostId)?.let { registered ->
+        registered?.let { registered ->
             return ResolvedEndpoint(
                 hostAddress = formatHostPort(registered.address, registered.port),
                 path = registered.path,
@@ -101,14 +106,8 @@ class DefaultHostEndpointResolver(
                 )
             }
 
-        val tailscaleWanted = connectivity.tailscaleEnabled || profile.tailscaleEnabled
         if (tailscaleWanted) {
-            tailscaleProbe.resolvePeer(hostId)?.let { ip ->
-                return ResolvedEndpoint(
-                    hostAddress = formatHostPort(ip, defaultPort),
-                    path = ConnectivityPath.TAILSCALE,
-                )
-            }
+            resolveTailscale(hostId, defaultPort)?.let { return it }
         }
 
         if (connectivity.wireguardEnabled) {
@@ -147,9 +146,9 @@ class DefaultHostEndpointResolver(
 
         if (relayUrl != null && connectivity.relayFallback && tailscaleWanted) {
             val tailscale = tailscaleProbe.status()
-            if (!tailscale.available || tailscale.peers.none { it.hostName.equals(hostId, ignoreCase = true) }) {
+            if (!tailscale.available || tailscale.peers.none { it.online && matchesTailscalePeer(it, hostId) }) {
                 return ResolvedEndpoint(
-                    hostAddress = formatHostPort(hostId, defaultPort),
+                    hostAddress = null,
                     relayEndpoint = relayUrl,
                     path = ConnectivityPath.RELAY,
                 )
@@ -161,6 +160,14 @@ class DefaultHostEndpointResolver(
             path = ConnectivityPath.DIRECT_P2P,
         )
     }
+
+    private suspend fun resolveTailscale(hostId: String, defaultPort: Int): ResolvedEndpoint? =
+        tailscaleProbe.resolvePeer(hostId)?.let { ip ->
+            ResolvedEndpoint(
+                hostAddress = formatHostPort(ip, defaultPort),
+                path = ConnectivityPath.TAILSCALE,
+            )
+        }
 
     companion object {
         private val LOCAL_HOST_IDS = setOf("local", "default", "manual", "localhost")

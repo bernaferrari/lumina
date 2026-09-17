@@ -40,7 +40,33 @@ pub struct DesktopCompanionSnapshot {
     pub workspaces: Vec<CompanionWorkspace>,
     pub windows: Vec<CompanionWindow>,
     pub shortcuts: Vec<CompanionShortcut>,
+    #[serde(default)]
+    pub menu: Vec<CompanionMenuItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<CompanionOperation>,
     pub video_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompanionOperation {
+    pub label: String,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// A phone-navigable Omarchy menu row. The host constructs these rows from
+/// verified metadata and only attaches actions from its semantic allowlist.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompanionMenuItem {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<CompanionAction>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -115,6 +141,8 @@ mod tests {
                 workspaces: vec![],
                 windows: vec![],
                 shortcuts: vec![],
+                menu: vec![],
+                operation: None,
                 video_enabled: false,
             }),
             error: None,

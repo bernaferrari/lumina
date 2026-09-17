@@ -1,0 +1,38 @@
+package com.luminaflex.ui.components.session
+
+import com.luminaflex.engine.protocol.DesktopCompanionAction
+import com.luminaflex.engine.protocol.DesktopCompanionMenuItem
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class CompanionMenuIndexTest {
+    private val style = DesktopCompanionMenuItem("style", label = "Style")
+    private val themes = DesktopCompanionMenuItem("themes", "style", "Themes")
+    private val tokyo = DesktopCompanionMenuItem("tokyo", "themes", "Tokyo Night", action = DesktopCompanionAction("theme", "tokyo-night"))
+
+    @Test fun browseAndSearchKeepHostHierarchy() {
+        val menu = CompanionMenuIndex(listOf(style, themes, tokyo))
+        assertEquals(listOf(style), menu.visibleItems(null, ""))
+        assertEquals(listOf(tokyo), menu.visibleItems("themes", ""))
+        assertEquals(listOf(tokyo), menu.visibleItems(null, "night"))
+        assertEquals("Style / Themes", menu.breadcrumb(tokyo.parentId))
+        assertNull(menu.folder("tokyo"))
+    }
+
+    @Test fun malformedHostTreeCannotLoopOrDuplicateKeys() {
+        val menu = CompanionMenuIndex(listOf(style, style.copy(label = "Duplicate"),
+            DesktopCompanionMenuItem("a", "b", "A"), DesktopCompanionMenuItem("b", "a", "B"),
+            DesktopCompanionMenuItem("orphan", "missing", "Orphan")))
+        assertEquals(listOf(style), menu.visibleItems(null, ""))
+        assertTrue(menu.visibleItems(null, "Orphan").isEmpty())
+        assertNull(menu.folder("a"))
+    }
+
+    @Test fun removedFolderIsNoLongerNavigable() {
+        val menu = CompanionMenuIndex(listOf(style))
+        assertNull(menu.folder("themes"))
+        assertEquals(listOf(style), menu.visibleItems(null, ""))
+    }
+}

@@ -13,6 +13,7 @@ use url::Url;
 use crate::catalog::{DEFAULT_NAMESPACE, TRACK_VIDEO};
 use crate::packet::encode_packet;
 use lumina_core::protocol::VideoPacket;
+use lumina_transport::latest::accept_encoded_frame;
 
 /// Publish encoded frames to a MoQT relay (or peer) at `relay_url`.
 ///
@@ -41,11 +42,17 @@ pub async fn run_moq_publisher(
     let mut subgroups = track_writer.subgroups().context("video subgroups")?;
 
     let mut group_id: u64 = 0;
+    // A lagged broadcast receiver has missed one or more references. Drop
+    // packets until the next keyframe establishes a decodable chain.
+    let mut needs_keyframe = true;
 
     let publish_loop = async {
         loop {
             match video_rx.recv().await {
                 Ok(packet) => {
+                    if !accept_encoded_frame(&mut needs_keyframe, packet.keyframe) {
+                        continue;
+                    }
                     let payload = encode_packet(&packet);
                     let mut subgroup = subgroups
                         .create(moq_transport::serve::Subgroup {
@@ -57,7 +64,9 @@ pub async fn run_moq_publisher(
                     subgroup.write(payload).context("write video frame")?;
                     group_id = group_id.saturating_add(1);
                 }
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    needs_keyframe = true;
+                }
                 Err(broadcast::error::RecvError::Closed) => break,
             }
         }

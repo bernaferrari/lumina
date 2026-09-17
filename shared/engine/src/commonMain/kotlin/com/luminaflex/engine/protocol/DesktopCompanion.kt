@@ -25,6 +25,8 @@ data class DesktopCompanionSnapshot(
     val workspaces: List<DesktopCompanionWorkspace> = emptyList(),
     val windows: List<DesktopCompanionWindow> = emptyList(),
     val shortcuts: List<DesktopCompanionShortcut> = emptyList(),
+    val menu: List<DesktopCompanionMenuItem> = emptyList(),
+    val operation: DesktopCompanionOperation? = null,
     @SerialName("video_enabled") val videoEnabled: Boolean,
 )
 
@@ -58,4 +60,21 @@ data class DesktopCompanionShortcut(
     val id: String,
     val label: String,
     val shortcut: String,
+)
+
+/** Host-provided hierarchy; folders navigate locally and leaves carry semantic actions. */
+@Serializable
+data class DesktopCompanionMenuItem(
+    val id: String,
+    @SerialName("parent_id") val parentId: String? = null,
+    val label: String,
+    val description: String? = null,
+    val action: DesktopCompanionAction? = null,
+)
+
+@Serializable
+data class DesktopCompanionOperation(
+    val label: String,
+    val status: String,
+    val message: String? = null,
 )
