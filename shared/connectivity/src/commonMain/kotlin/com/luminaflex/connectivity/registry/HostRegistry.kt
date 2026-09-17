@@ -32,6 +32,8 @@ class HostRegistry {
         entries.forEach { hosts[it.id] = it }
     }
 
+    suspend fun remove(id: String) = mutex.withLock { hosts.remove(id) }
+
     suspend fun get(id: String): RegisteredHost? = mutex.withLock { hosts[id] }
 
     suspend fun findByName(name: String): RegisteredHost? = mutex.withLock {

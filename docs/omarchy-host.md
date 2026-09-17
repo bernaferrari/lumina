@@ -238,3 +238,48 @@ and compositor restart recovery. Linux VA-API is an unimplemented integration
 seam; installing GPU drivers does not enable Lumina hardware encoding. Measured
 hardware encoding and complete end-to-end real-device acceptance are
 required before calling Omarchy support production-ready.
+
+## Pair a phone with the development build
+
+Install the Android debug APK built by `./gradlew :app:android:assembleDebug`.
+Its Rust JNI library must be rebuilt from the same checkout (see
+`scripts/build-rust-mobile.sh`); old binaries do not expose the companion APIs.
+
+After installing the host build dependencies above, run from a terminal inside
+your Omarchy session and the repository root:
+
+```bash
+./scripts/setup-omarchy.sh --address=YOUR_HOST:4433 --pairing="$HOME/lumina-pairing.txt"
+```
+
+Replace `YOUR_HOST` with the computer's LAN address, Tailscale address, or MagicDNS
+name reachable by the phone. With Tailscale, both devices must already belong to
+your tailnet and its policy must allow the host port. This does not configure
+Tailscale or change the firewall. If you already built/downloaded a matching host,
+pass `--binary=/absolute/path/to/lumina-host-agent` to skip compilation.
+
+The script installs a user service, retains its certificate and password across
+reinstalls, and writes a private pairing file. Transfer that file privately to the
+phone. In Lumina, choose **Add computer**, paste the link, review the computer, and
+choose **Add & open controls**. Android also opens `lumina://host` links directly
+into that review. The pairing link is a credential: do not publish it or paste it
+into a shared chat. The phone stores its password in CredentialVault.
+
+The current phone experience opens Desktop and Menu controls without video.
+Sunshine pairing and streaming inside Lumina are still in development. Setup is
+currently a source-build workflow; a signed, packaged one-click installer and
+physical-phone/offsite acceptance remain release work.
+
+For service diagnostics:
+
+```bash
+systemctl --user status lumina-host-agent
+journalctl --user -u lumina-host-agent -n 50
+```
+
+Run setup from the active graphical session so the service receives Hyprland's
+session environment. To stop and disable the companion:
+
+```bash
+systemctl --user disable --now lumina-host-agent
+```

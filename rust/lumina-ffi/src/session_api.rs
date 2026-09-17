@@ -203,6 +203,16 @@ async fn resolve_host_endpoint(
         .ok_or(LuminaFfiError::ConnectionFailed)
 }
 
+fn create_viewer_client(
+    runtime: &tokio::runtime::Runtime,
+    host_addr: std::net::SocketAddr,
+    cert_der: &[u8],
+) -> Result<QuicClient, LuminaFfiError> {
+    let _runtime_guard = runtime.enter();
+    QuicClient::with_trusted_cert(QuicConfig::client_for(host_addr), &cert_der.to_vec().into())
+        .map_err(|_| LuminaFfiError::ConnectionFailed)
+}
+
 #[uniffi::export]
 pub fn connect() -> Result<(), LuminaFfiError> {
     // Arm the in-flight flag under the lock BEFORE any network work (including
@@ -251,8 +261,9 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     }
 
     let cert = tls::load_certificate(&cert_path).map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let client = QuicClient::with_trusted_cert(QuicConfig::client_for(host_addr), &cert)
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    // JNI/Swift callers enter from ordinary OS threads. Quinn discovers its
+    // reactor while constructing the endpoint, before connect() is polled.
+    let client = create_viewer_client(&runtime, host_addr, cert.as_ref())?;
     let connection = runtime
         .block_on(client.connect(host_addr))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
@@ -466,6 +477,23 @@ mod tests {
 
     fn lock_engine_tests() -> MutexGuard<'static, ()> {
         TEST_GUARD.lock()
+    }
+
+    #[test]
+    fn viewer_endpoint_can_be_created_from_a_foreign_thread() {
+        // Mirrors JNI/Swift entry: no Tokio context is current on this thread.
+        assert!(tokio::runtime::Handle::try_current().is_err());
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let identity = tls::generate_self_signed().unwrap();
+        let client = create_viewer_client(
+            &runtime,
+            "127.0.0.1:4433".parse().unwrap(),
+            identity.cert().as_ref(),
+        );
+        assert!(
+            client.is_ok(),
+            "FFI endpoint construction must enter its reactor"
+        );
     }
 
     #[test]

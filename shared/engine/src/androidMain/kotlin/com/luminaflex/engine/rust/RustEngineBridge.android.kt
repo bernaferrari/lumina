@@ -15,7 +15,11 @@ import uniffi.lumina_ffi.EncodedPacketCallback
 @Singleton
 actual class RustEngineBridge actual constructor() {
     private val serializer = RustBridgeSerializer()
-    private var decoder: PlatformVideoDecoder = createPlatformVideoDecoder(VideoCodec.AV1)
+    private var decoder: PlatformVideoDecoder? = null
+    private var videoCodec = VideoCodec.AV1
+
+    private fun videoDecoder(): PlatformVideoDecoder =
+        decoder ?: createPlatformVideoDecoder(videoCodec).also { decoder = it }
 
     init {
         System.setProperty("jna.nounpack", "true")
@@ -28,8 +32,9 @@ actual class RustEngineBridge actual constructor() {
 
     actual fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) {
         UniffiBridgeCore.initialize(sessionId, relayEndpoint, capabilitiesJson)
-        decoder.release()
-        decoder = createPlatformVideoDecoder(parseVideoCodec(capabilitiesJson))
+        decoder?.release()
+        decoder = null
+        videoCodec = parseVideoCodec(capabilitiesJson)
     }
 
     actual fun connect() {
@@ -37,7 +42,8 @@ actual class RustEngineBridge actual constructor() {
     }
 
     actual fun disconnect() {
-        decoder.release()
+        decoder?.release()
+        decoder = null
         UniffiBridgeCore.disconnect()
     }
 
@@ -45,7 +51,7 @@ actual class RustEngineBridge actual constructor() {
         uniffi.lumina_ffi.startEncodedFramePump(
             object : EncodedPacketCallback {
                 override fun onPacket(packet: uniffi.lumina_ffi.LuminaEncodedPacket) {
-                    decoder.decode(packet.toEncodedVideoPacket())?.let(callback)
+                    videoDecoder().decode(packet.toEncodedVideoPacket())?.let(callback)
                 }
             },
         )
@@ -246,7 +252,7 @@ actual class RustEngineBridge actual constructor() {
         uniffi.lumina_ffi.webrtcStartEncodedFramePump(
             object : EncodedPacketCallback {
                 override fun onPacket(packet: uniffi.lumina_ffi.LuminaEncodedPacket) {
-                    decoder.decode(packet.toEncodedVideoPacket())?.let(frameCallback)
+                    videoDecoder().decode(packet.toEncodedVideoPacket())?.let(frameCallback)
                 }
             },
             object : uniffi.lumina_ffi.MetricsCallback {

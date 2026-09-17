@@ -357,20 +357,20 @@ async fn main() -> anyhow::Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let tmp = path.with_extension("tmp");
-        std::fs::write(
-            &tmp,
-            format!(
-                "lumina://host?data={}\n",
-                base64::engine::general_purpose::URL_SAFE_NO_PAD
-                    .encode(serde_json::to_vec(&payload)?)
-            ),
-        )?;
+        // Create privately from the first byte; never follow an existing temp symlink.
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
+        let mut output = options.open(&tmp)?;
+        use std::io::Write as _;
+        writeln!(output, "lumina://host?data={}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload)?))?;
+        output.sync_all()?;
         std::fs::rename(tmp, path)?;
         println!("Pairing profile written to {}", path.display());
         return Ok(());

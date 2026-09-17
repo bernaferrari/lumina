@@ -6,6 +6,7 @@ import com.luminaflex.domain.model.StreamMetrics
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.engine.file.configureFileTransfer
 import com.luminaflex.engine.platform.resolveHostCertPath
+import com.luminaflex.engine.platform.stageRelayHostCert
 import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.engine.rust.sendTextInput
 import kotlinx.coroutines.CancellationException
@@ -66,24 +67,29 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
 
     private suspend fun connectInternal(session: NegotiatedSession, companionMode: Boolean): Result<Unit> = runCatching {
         bridge.configureFileTransfer()
-        bridge.initialize(
-            sessionId = session.sessionId,
-            relayEndpoint = session.relayEndpoint,
-            capabilitiesJson =
-            bridge.serializeCapabilities(
-                capability = session.agreed.copy(transport = transport),
-                hostAddress = session.hostAddress,
-                certPath = session.certPath?.let(::resolveHostCertPath),
-            ).let { serialized ->
-                val fields = kotlinx.serialization.json.Json.parseToJsonElement(serialized) as kotlinx.serialization.json.JsonObject
-                kotlinx.serialization.json.JsonObject(fields + ("companion_mode" to kotlinx.serialization.json.JsonPrimitive(companionMode))).toString()
-            },
-        )
-        // Prove knowledge of the shared E2EE credential during the Rust-side
-        // handshake; null keeps the ECDHE-only fallback. Must be set before
-        // connect() runs the handshake.
-        bridge.setSessionCredential(session.e2eeCredential)
-        bridge.connect()
+        // The certificate supplied by pairing must be the same certificate the
+        // transport verifies, rather than an unrelated default certificate file.
+        val hostCertPath = connectionCertificatePath(session.hostCertB64, session.certPath, ::stageRelayHostCert)
+        withContext(Dispatchers.IO) {
+            bridge.initialize(
+                sessionId = session.sessionId,
+                relayEndpoint = session.relayEndpoint,
+                capabilitiesJson =
+                bridge.serializeCapabilities(
+                    capability = session.agreed.copy(transport = transport),
+                    hostAddress = session.hostAddress,
+                    certPath = hostCertPath?.let(::resolveHostCertPath),
+                ).let { serialized ->
+                    val fields = kotlinx.serialization.json.Json.parseToJsonElement(serialized) as kotlinx.serialization.json.JsonObject
+                    kotlinx.serialization.json.JsonObject(fields + ("companion_mode" to kotlinx.serialization.json.JsonPrimitive(companionMode))).toString()
+                },
+            )
+            // Prove knowledge of the shared E2EE credential during the Rust-side
+            // handshake; null keeps the ECDHE-only fallback. Must be set before
+            // connect() runs the handshake.
+            bridge.setSessionCredential(session.e2eeCredential)
+            bridge.connect()
+        }
         try {
             bridge.startControlPump(
                 clipboardTextCallback = { text -> _clipboard.tryEmit(ClipboardPayload(text = text)) },
@@ -287,3 +293,12 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
 
     override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = runCatching { bridge.sendAudio(frame.samples) }
 }
+
+/** Never fall back to another identity when a supplied pairing certificate is invalid. */
+internal fun connectionCertificatePath(
+    certificate: String?,
+    configuredPath: String?,
+    stage: (String) -> String?,
+): String? = if (certificate != null) {
+    requireNotNull(stage(certificate)) { "Could not stage paired host certificate" }
+} else configuredPath

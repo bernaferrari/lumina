@@ -93,7 +93,7 @@ class DefaultConnectivityManager(
                 discovered +=
                     RegisteredHost(
                         id = entry.id,
-                        displayName = entry.displayName,
+                        displayName = hostRepository.getHost(entry.id)?.displayName ?: entry.displayName,
                         address = entry.host,
                         port = entry.port,
                         platform = Platform.LINUX,
