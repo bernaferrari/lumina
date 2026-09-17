@@ -20,6 +20,7 @@ import com.luminaflex.ui.platform.SessionWindowHost
 import com.luminaflex.ui.platform.interactionLogPlatformId
 import com.luminaflex.ui.security.AppLockGate
 import com.luminaflex.ui.theme.LuminaTheme
+import com.luminaflex.ui.theme.omarchyWebsiteTheme
 import com.luminaflex.ui.theme.rememberLuminaDynamicColorScheme
 import org.koin.compose.koinInject
 
@@ -60,7 +61,7 @@ fun LuminaApp(
         }
     }
     val darkTheme =
-        when (config.app.theme) {
+        omarchyWebsiteTheme(config.app.accent)?.dark ?: when (config.app.theme) {
             "dark" -> true
             "light" -> false
             else -> isSystemInDarkTheme()

@@ -70,6 +70,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -617,11 +618,24 @@ private fun SettingsBody(
                 title = stringResource(Res.string.settings_appearance),
                 subtitle = null,
             )
+            OmarchyThemePicker(
+                selectedAccent = settings.accent,
+                onAccentSelected = onAccentChanged,
+                onModeSelected = onThemeChanged,
+            )
+            var showCustomAccent by remember(settings.accent) {
+                mutableStateOf(settings.accent != "omarchy" && !settings.accent.startsWith("omarchy:"))
+            }
             ThemePicker(
                 selected = settings.theme,
                 selectedAccent = settings.accent,
                 onSelected = onThemeChanged,
-                onAccentSelected = onAccentChanged,
+                onAccentSelected = {
+                    showCustomAccent = true
+                    onAccentChanged(it)
+                },
+                customAccentExpanded = showCustomAccent,
+                onCustomAccentToggle = { showCustomAccent = !showCustomAccent },
             )
         }
 
@@ -1375,7 +1389,20 @@ private fun <T> SettingsDropdown(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (String) -> Unit, onAccentSelected: (String) -> Unit) {
+private fun ThemePicker(
+    selected: String,
+    selectedAccent: String,
+    onSelected: (String) -> Unit,
+    onAccentSelected: (String) -> Unit,
+    customAccentExpanded: Boolean,
+    onCustomAccentToggle: () -> Unit,
+) {
+    fun selectMode(mode: String) {
+        // A named website palette owns its light/dark mode. Returning to an
+        // explicit mode makes that choice clear and restores the base Omarchy accent.
+        if (selectedAccent.startsWith("omarchy:")) onAccentSelected("omarchy")
+        onSelected(mode)
+    }
     val modes =
         listOf(
             Triple("light", "Light", Icons.Rounded.LightMode),
@@ -1393,7 +1420,7 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = settingsGroupShape(index = 0, count = 2),
+            shape = settingsGroupShape(index = 0, count = if (customAccentExpanded) 2 else 1),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             FlowRow(
@@ -1405,7 +1432,7 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
                     val isSelected = selected == value
                     ToggleButton(
                         checked = isSelected,
-                        onCheckedChange = { checked -> if (checked) onSelected(value) },
+                        onCheckedChange = { checked -> if (checked) selectMode(value) },
                         shapes =
                         when (index) {
                             0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
@@ -1432,24 +1459,38 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
                 }
             }
         }
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = settingsGroupShape(index = 1, count = 2),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        TextButton(
+            onClick = onCustomAccentToggle,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(0.dp),
+            Text(if (customAccentExpanded) "Hide custom accent" else "Custom accent")
+        }
+        if (customAccentExpanded) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = settingsGroupShape(index = 1, count = 2),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
-                accents.forEach { accent ->
-                    ThemeSwatch(
-                        theme = accent,
-                        seedColor = if (accent == "dynamic") null else luminaAccentSeed(accent),
-                        isSelected = effectiveSelectedAccent == accent,
-                        dynamicColor = MaterialTheme.colorScheme.primary,
-                        onClick = { onAccentSelected(accent) },
-                    )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    accents.forEach { accent ->
+                        ThemeSwatch(
+                            theme = accent,
+                            seedColor = when (accent) {
+                                "dynamic" -> null
+                                "omarchy" -> com.luminaflex.ui.theme.defaultOmarchyWebsiteTheme(
+                                    dark = MaterialTheme.colorScheme.background.luminance() < 0.5f,
+                                ).colorScheme().primary
+                                else -> luminaAccentSeed(accent)
+                            },
+                            isSelected = effectiveSelectedAccent == accent,
+                            dynamicColor = MaterialTheme.colorScheme.primary,
+                            onClick = { onAccentSelected(accent) },
+                        )
+                    }
                 }
             }
         }

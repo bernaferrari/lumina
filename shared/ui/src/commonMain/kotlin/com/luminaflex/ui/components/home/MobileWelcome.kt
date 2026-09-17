@@ -1,6 +1,5 @@
 package com.luminaflex.ui.components.home
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,21 +24,7 @@ internal fun MobileWelcome(onConnect: () -> Unit, onShare: () -> Unit, onDismiss
                 TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Explore first") }
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 20.dp)) {
-                Column(
-                    Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant).padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Rounded.DesktopWindows, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
-                        Text("Remote desktop", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    }
-                    Text("Your desktop, within reach.", style = MaterialTheme.typography.headlineLarge)
-                    Text(
-                        "Connect to Omarchy and control workspaces, windows, and actions without opening a video stream.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                OmarchyEditorialHero(computerCount = 0, showPrimaryAction = false, onPrimaryAction = onConnect)
                 WelcomeFeature(Icons.Rounded.TouchApp, "Touch controls", "Swipe workspaces and tap windows from one compact surface.")
                 WelcomeFeature(Icons.Rounded.VpnLock, "Pair once", "Connect locally or use Tailscale when you’re away.")
             }

@@ -271,7 +271,7 @@ fun HomeScreen(
                     )
                 },
                 floatingActionButton = {
-                    if (!useDesktopEmptyHome) {
+                    if (prefersSettingsDialog && !useDesktopEmptyHome) {
                         HomeFloatingActions(
                             onAddOmarchy = { showOmarchySetup = true },
                             isDiscovering = state.isDiscovering,
