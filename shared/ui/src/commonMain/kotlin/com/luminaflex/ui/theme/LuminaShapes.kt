@@ -4,12 +4,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
 import androidx.compose.ui.unit.dp
 
-/** Expressive shapes — a consistent hierarchy from compact controls to sheets per M3 Expressive. */
+/** Crisp pane geometry inspired by the Omarchy desktop. */
 internal val LuminaExpressiveShapes =
     Shapes(
-        extraSmall = RoundedCornerShape(4.dp),
-        small = RoundedCornerShape(10.dp),
-        medium = RoundedCornerShape(16.dp),
-        large = RoundedCornerShape(24.dp),
-        extraLarge = RoundedCornerShape(32.dp),
+        extraSmall = RoundedCornerShape(0.dp),
+        small = RoundedCornerShape(2.dp),
+        medium = RoundedCornerShape(2.dp),
+        large = RoundedCornerShape(4.dp),
+        extraLarge = RoundedCornerShape(4.dp),
     )

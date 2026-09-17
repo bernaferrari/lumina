@@ -374,17 +374,14 @@ private fun SettingsBody(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (page == SettingsPage.Overview) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                shape = MaterialTheme.shapes.large,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.Tune, contentDescription = null)
-                    Text("Your setup. Your way.", style = MaterialTheme.typography.headlineMedium)
-                    Text("Choose how Lumina looks, connects, and keeps your computers close.", style = MaterialTheme.typography.bodyLarge)
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("SETTINGS", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                Text("Make it yours", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    "Appearance, connections, and controls.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             SettingsDirectory(onOpenPage = onPageChanged)
             SettingsSectionHeader(
@@ -627,7 +624,6 @@ private fun SettingsBody(
                 onAccentSelected = onAccentChanged,
             )
         }
-
 
         if (page == SettingsPage.Security) {
             SettingsSectionHeader(
@@ -1062,7 +1058,15 @@ private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit) {
             )
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            val destinations = listOf(SettingsPage.App, SettingsPage.Network, SettingsPage.Streaming, SettingsPage.Security, SettingsPage.TrustedDevices, SettingsPage.Advanced)
+            val destinations =
+                listOf(
+                    SettingsPage.App,
+                    SettingsPage.Network,
+                    SettingsPage.Streaming,
+                    SettingsPage.Security,
+                    SettingsPage.TrustedDevices,
+                    SettingsPage.Advanced,
+                )
             destinations.forEachIndexed { index, destination ->
                 SettingsDestinationRow(
                     page = destination,
@@ -1088,16 +1092,7 @@ private fun SettingsDestinationRow(page: SettingsPage, index: Int, count: Int, o
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Surface(
-                modifier = Modifier.size(48.dp),
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(page.icon, contentDescription = null)
-                }
-            }
+            Icon(page.icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
