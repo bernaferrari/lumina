@@ -133,10 +133,15 @@ internal fun CompanionPreviewViewport(
 
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(if (live) "Desktop" else focused?.app?.ifBlank { "Your desktop" } ?: "Your desktop", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (streaming) "Live · Sunshine" else if (live) "Connecting · Sunshine" else if (current && image != null) "Still image" else "Current app", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            if (live) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(Modifier.size(6.dp), shape = RoundedCornerShape(3.dp), color = if (streaming) colors.primary else colors.onSurfaceVariant) {}
+                    Text(if (streaming) "Live" else "Connecting…", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
+            } else {
+                Text(focused?.app?.ifBlank { "Preview" } ?: "Preview", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+
             if (sunshineIdentityAvailable) {
                 IconButton(
                     onClick = if (live) onStopSunshine else onStartSunshine,

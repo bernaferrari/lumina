@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -16,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -71,6 +73,8 @@ internal fun CompanionRemotePad(
     var expanded by rememberSaveable { mutableStateOf(false) }
     var modeMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var moreMenuExpanded by rememberSaveable { mutableStateOf(false) }
+    var showKeyboard by remember { mutableStateOf(false) }
+    var semanticSplit by rememberSaveable { mutableStateOf(0.5f) }
     var pointerControls by rememberSaveable { mutableStateOf(true) }
     var pointerMode by rememberSaveable { mutableStateOf(SunshinePointerMode.Trackpad) }
     var viewportTransform by remember(sunshineController) { mutableStateOf(SunshineViewportTransform()) }
@@ -82,6 +86,7 @@ internal fun CompanionRemotePad(
     val latestEnabled by rememberUpdatedState(enabled)
     val latestInvoke by rememberUpdatedState(invoke)
     val latestOverview by rememberUpdatedState(onOverview)
+    CompanionStreamKeyboard(visible = showKeyboard && pointerEnabled, onDismiss = { showKeyboard = false }, onInput = { sunshineController?.sendInput(it) })
     val keyboardAvailable = "remote_navigation" in snapshot.capabilities
     val padEnabled = enabled && (!inApp || keyboardAvailable)
     val focused = snapshot.windows.firstOrNull { it.focused }
@@ -130,8 +135,23 @@ internal fun CompanionRemotePad(
             modifier = viewportModifier,
         )
     }
+    val availableHeight = maxHeight
+    val splitLayout = bounded && !showPointerControls && !expanded && landscapeHeight == null
+    val maxSplit = (1f - 330f / maxHeight.value.coerceAtLeast(1f)).coerceIn(0.2f, 0.7f)
+    val effectiveSplit = semanticSplit.coerceIn(0.2f, maxSplit)
+    val containerHeightPx = maxHeight.value * density
     Column(Modifier.fillMaxWidth().then(if (landscapeHeight != null && showPointerControls) Modifier.height(landscapeHeight.coerceAtLeast(220.dp)) else if (bounded) Modifier.fillMaxHeight() else Modifier), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        renderPreview(if ((expanded || showPointerControls) && (bounded || landscapeHeight != null && showPointerControls)) Modifier.weight(1f) else Modifier.height(if (expanded || showPointerControls) 240.dp else viewportHeight))
+        renderPreview(if (splitLayout) Modifier.height(availableHeight * effectiveSplit) else if ((expanded || showPointerControls) && (bounded || landscapeHeight != null && showPointerControls)) Modifier.weight(1f) else Modifier.height(if (expanded || showPointerControls) 240.dp else viewportHeight))
+        if (splitLayout) {
+            Box(Modifier.fillMaxWidth().height(48.dp).pointerInput(containerHeightPx, maxSplit) {
+                detectVerticalDragGestures { change, amount ->
+                    change.consume()
+                    semanticSplit = (semanticSplit + amount / containerHeightPx.coerceAtLeast(1f)).coerceIn(0.2f, maxSplit)
+                }
+            }.clickable { moreMenuExpanded = true }.semantics { contentDescription = "Resize preview and remote controls. Tap for split presets." }) {
+                Surface(Modifier.align(Alignment.Center).size(width = 48.dp, height = 4.dp), shape = RoundedCornerShape(4.dp), color = colors.onSurface.copy(alpha = 0.24f)) {}
+            }
+        }
         if (showPointerControls) {
             CompanionStreamControls(
                 mode = pointerMode, onMode = { pointerMode = it; if (it == SunshinePointerMode.Touch) expanded = true },
@@ -142,44 +162,11 @@ internal fun CompanionRemotePad(
             )
             return@Column
         }
-        if (live) TextButton(onClick = { pointerControls = true }) { Text("Touch & trackpad") }
-        if (!inApp && !expanded) CompanionWindowCarousel(snapshot, enabled, invoke)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Box {
-            val modeLabel = if (inApp) "In app" else "Windows"
-            TextButton(onClick = { modeMenuExpanded = true }, enabled = true,
-                modifier = Modifier.heightIn(min = 48.dp).semantics { stateDescription = "Current mode: $modeLabel" }) {
-                Icon(if (inApp) Icons.Rounded.TouchApp else Icons.Rounded.DesktopWindows, "", Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp)); Text(modeLabel); Icon(Icons.Rounded.ExpandMore, "Choose mode")
-            }
-            DropdownMenu(expanded = modeMenuExpanded, onDismissRequest = { modeMenuExpanded = false }) {
-                DropdownMenuItem(text = { Text("Windows") }, leadingIcon = { Icon(Icons.Rounded.DesktopWindows, null) }, onClick = { inApp = false; modeMenuExpanded = false })
-                DropdownMenuItem(text = { Text("In app") }, leadingIcon = { Icon(Icons.Rounded.TouchApp, null) }, enabled = keyboardAvailable, onClick = { inApp = true; modeMenuExpanded = false })
-            }
-        }
-        Box {
-            TextButton(onClick = { moreMenuExpanded = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(Icons.Rounded.MoreHoriz, "More controls"); Spacer(Modifier.width(6.dp)); Text("More")
-            }
-            DropdownMenu(expanded = moreMenuExpanded, onDismissRequest = { moreMenuExpanded = false }) {
-                if (inApp) {
-                    listOf("escape" to "Escape", "tab" to "Tab", "backspace" to "Backspace").forEach { (key, label) ->
-                        DropdownMenuItem(text = { Text(label) }, onClick = { dispatch(key); moreMenuExpanded = false }, enabled = padEnabled)
-                    }
-                } else {
-                    DropdownMenuItem(text = { Text("Arrange") }, onClick = { onOverview(); moreMenuExpanded = false })
-                    listOf("semantic:fullscreen" to "Fullscreen", "semantic:floating" to if (focused?.floating == true) "Tile" else "Float").forEach { (id, label) ->
-                        val action = companionQuickAction(snapshot, enabled, id)
-                        DropdownMenuItem(text = { Text(label) }, onClick = { companionQuickAction(latestSnapshot, latestEnabled, id)?.let(latestInvoke); moreMenuExpanded = false }, enabled = action != null)
-                    }
-                }
-            }
-        }
-        }
+
 
 
         Box(
-            Modifier.fillMaxWidth().then(if (bounded && !expanded) Modifier.weight(1f) else Modifier.height(if (expanded || compact) 164.dp else 232.dp)).clip(RoundedCornerShape(24.dp))
+            Modifier.fillMaxWidth().then(if (splitLayout) Modifier.weight(1f).heightIn(min = 120.dp) else if (bounded && !expanded) Modifier.weight(1f).heightIn(min = 120.dp) else Modifier.height(if (expanded || compact) 164.dp else 232.dp)).clip(RoundedCornerShape(24.dp))
                 .background(colors.onSurface.copy(alpha = if (padEnabled) 0.055f else 0.025f))
                 .pointerInput(inApp, padEnabled, focused?.address) {
                     if (!padEnabled) return@pointerInput
@@ -296,6 +283,48 @@ internal fun CompanionRemotePad(
             },
             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
         )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Box {
+            val modeLabel = if (inApp) "In app" else "Windows"
+            TextButton(onClick = { modeMenuExpanded = true }, enabled = true,
+                modifier = Modifier.heightIn(min = 48.dp).semantics { stateDescription = "Current mode: $modeLabel" }) {
+                Icon(if (inApp) Icons.Rounded.TouchApp else Icons.Rounded.DesktopWindows, "", Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp)); Text(modeLabel); Icon(Icons.Rounded.ExpandMore, "Choose mode")
+            }
+            DropdownMenu(expanded = modeMenuExpanded, onDismissRequest = { modeMenuExpanded = false }) {
+                DropdownMenuItem(text = { Text("Windows") }, leadingIcon = { Icon(Icons.Rounded.DesktopWindows, null) }, onClick = { inApp = false; modeMenuExpanded = false })
+                DropdownMenuItem(text = { Text("In app") }, leadingIcon = { Icon(Icons.Rounded.TouchApp, null) }, enabled = keyboardAvailable, onClick = { inApp = true; modeMenuExpanded = false })
+            }
+        }
+        if (live) {
+            IconButton(onClick = { showKeyboard = true }, enabled = pointerEnabled) { Icon(Icons.Rounded.Keyboard, "Desktop keyboard") }
+            IconButton(onClick = { pointerControls = true }) { Icon(Icons.Rounded.TouchApp, "Control directly on video") }
+        }
+        Box {
+            TextButton(onClick = { moreMenuExpanded = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Icon(Icons.Rounded.MoreHoriz, "More controls"); Spacer(Modifier.width(6.dp)); Text("More")
+            }
+            DropdownMenu(expanded = moreMenuExpanded, onDismissRequest = { moreMenuExpanded = false }) {
+                if (splitLayout) {
+                    DropdownMenuItem(text = { Text("More controls") }, onClick = { semanticSplit = .33f; moreMenuExpanded = false })
+                    DropdownMenuItem(text = { Text("Balanced preview") }, onClick = { semanticSplit = .5f; moreMenuExpanded = false })
+                    DropdownMenuItem(text = { Text("More preview") }, onClick = { semanticSplit = .67f; moreMenuExpanded = false })
+                    HorizontalDivider()
+                }
+                if (inApp) {
+                    listOf("escape" to "Escape", "tab" to "Tab", "backspace" to "Backspace").forEach { (key, label) ->
+                        DropdownMenuItem(text = { Text(label) }, onClick = { dispatch(key); moreMenuExpanded = false }, enabled = padEnabled)
+                    }
+                } else {
+                    DropdownMenuItem(text = { Text("Arrange") }, onClick = { onOverview(); moreMenuExpanded = false })
+                    listOf("semantic:fullscreen" to "Fullscreen", "semantic:floating" to if (focused?.floating == true) "Tile" else "Float").forEach { (id, label) ->
+                        val action = companionQuickAction(snapshot, enabled, id)
+                        DropdownMenuItem(text = { Text(label) }, onClick = { companionQuickAction(latestSnapshot, latestEnabled, id)?.let(latestInvoke); moreMenuExpanded = false }, enabled = action != null)
+                    }
+                }
+            }
+        }
+        }
         Surface(
             color = Color.Transparent,
             modifier = Modifier.semantics { contentDescription = "Workspace switcher. Swipe left or right to change workspace." },
