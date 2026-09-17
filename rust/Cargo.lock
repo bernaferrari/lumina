@@ -4148,9 +4148,11 @@ dependencies = [
 name = "lumina-sunshine"
 version = "0.1.0"
 dependencies = [
+ "ring",
  "serde",
  "starfire-core",
  "thiserror 2.0.18",
+ "x509-parser 0.16.0",
 ]
 
 [[package]]

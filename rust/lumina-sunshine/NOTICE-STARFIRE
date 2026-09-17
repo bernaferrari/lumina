@@ -1,3 +1,9 @@
 lumina-sunshine uses starfire-core from the Remade-With-Rust/starfire project,
 licensed under the Apache License, Version 2.0. The dependency is pinned in
-Cargo.toml. See https://github.com/Remade-With-Rust/starfire and its LICENSE.
+Cargo.toml. See https://github.com/Remade-With-Rust/starfire.
+
+Revision: a3d4e9157a026fe3a8ee3df4c8fad9105ab92478.
+The upstream workspace Cargo.toml and source SPDX headers declare Apache-2.0.
+src/rtsp.rs adapts its RTSP handshake and SDP builder. The first-hevc-frame.bin
+test fixture extracts frame 1 from upstream tests/fixtures/video/stream-hevc.fix.
+Local changes add explicit codec selection and encryption-policy checks.

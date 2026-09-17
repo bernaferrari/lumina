@@ -3,14 +3,20 @@
 use lumina_sunshine::{pair, Codec, Identity, Session, SessionConfig};
 use std::time::{Duration, Instant};
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() {
+    if run().is_err() {
+        eprintln!("Sunshine probe failed; check pairing, codec support, and host availability.");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
     let host = std::env::var("SUNSHINE_HOST")?;
     let pin = std::env::var("SUNSHINE_PIN")?;
     let identity = Identity::generate("LuminaFlex probe")?;
     let identity = pair(&host, &pin, identity)?;
     let codec = match std::env::var("SUNSHINE_CODEC").as_deref() {
         Ok("hevc") => Codec::Hevc,
-        Ok("h264") => Codec::H264,
         _ => Codec::Av1,
     };
     let mut session = Session::start(
@@ -26,7 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let started = Instant::now();
     let mut frames = 0u64;
-    while started.elapsed() < Duration::from_secs(10) {
+    while started.elapsed() < Duration::from_secs(30) {
         if session.poll_frame()?.is_some() {
             frames += 1;
         }

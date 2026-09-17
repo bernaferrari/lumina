@@ -8,8 +8,9 @@ license.workspace = true
 [dependencies]
 serde = { workspace = true }
 thiserror = { workspace = true }
+ring = { workspace = true }
+x509-parser = "0.16"
 
 # Starfire is an Apache-2.0 clean-room protocol core. Keep this revision pinned
 # until the protocol fixtures have been independently validated against Sunshine.
 starfire-core = { git = "https://github.com/Remade-With-Rust/starfire", rev = "a3d4e9157a026fe3a8ee3df4c8fad9105ab92478" }
-

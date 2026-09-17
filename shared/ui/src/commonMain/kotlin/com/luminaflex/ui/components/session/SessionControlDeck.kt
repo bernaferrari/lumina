@@ -55,9 +55,12 @@ internal fun SessionControlDeck(
     sunshineState: SunshineStreamState = SunshineStreamState(),
     sunshineIdentityAvailable: Boolean = false,
     sunshinePairing: Boolean = false,
+    sunshinePairingPin: String? = null,
+    sunshineHost: String? = null,
     sunshineError: String? = null,
     onProbeSunshine: () -> Unit = {},
-    onPairSunshine: (String) -> Unit = {},
+    onBeginSunshinePairing: () -> Unit = {},
+    onCancelSunshinePairing: () -> Unit = {},
     onStartSunshine: () -> Unit = {},
     onStopSunshine: () -> Unit = {},
     actionStatus: String? = null,
@@ -178,9 +181,10 @@ internal fun SessionControlDeck(
                                     CompanionRemotePad(snapshot, enabled, onInvokeAction, compact = compactRemote, onPreview = onPreview,
                                         preview = preview, previewLoading = previewLoading, previewError = previewError,
                                         sunshineController = sunshineController, sunshineState = sunshineState,
-                                        sunshineIdentityAvailable = sunshineIdentityAvailable, sunshinePairing = sunshinePairing,
+                                        sunshineIdentityAvailable = sunshineIdentityAvailable, sunshinePairing = sunshinePairing, sunshinePairingPin = sunshinePairingPin, sunshineHost = sunshineHost,
                                         sunshineError = sunshineError, onProbeSunshine = onProbeSunshine,
-                                        onPairSunshine = onPairSunshine, onStartSunshine = onStartSunshine, onStopSunshine = onStopSunshine,
+                                        onBeginSunshinePairing = onBeginSunshinePairing, onCancelSunshinePairing = onCancelSunshinePairing,
+                                        onStartSunshine = onStartSunshine, onStopSunshine = onStopSunshine,
                                         bounded = boundedRemote) {
                                         selectedPage = "desktop"
                                         scope.launch { contentScrollState.scrollTo(0) }

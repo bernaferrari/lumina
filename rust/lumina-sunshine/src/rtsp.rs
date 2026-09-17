@@ -18,7 +18,10 @@ pub fn handshake(url: &str, cfg: &AnnounceConfig, codec: Codec) -> Result<RtspSe
         )));
     }
     let sdp = SdpInfo::parse(&describe.body);
-    if sdp.encryption_requested != 0 && cfg.encryption_enabled == 0 {
+    // Sunshine always requests CONTROL_V2 (bit 0) as a preference, including
+    // on LANs where media encryption is optional. Other requested bits signal
+    // mandatory media encryption, which this backend cannot yet fulfill.
+    if requires_encrypted_media(sdp.encryption_requested) && cfg.encryption_enabled == 0 {
         return Err(Error::Protocol(
             "host requests encrypted media; plaintext-only backend refused before ANNOUNCE".into(),
         ));
@@ -94,6 +97,10 @@ pub fn handshake(url: &str, cfg: &AnnounceConfig, codec: Codec) -> Result<RtspSe
     })
 }
 
+fn requires_encrypted_media(requested: u32) -> bool {
+    requested & !1 != 0
+}
+
 fn announce(c: &AnnounceConfig, codec: Codec, host: &str) -> String {
     let format = match codec {
         Codec::Hevc => 1,
@@ -164,5 +171,12 @@ mod tests {
         let c = AnnounceConfig::default();
         assert!(announce(&c, Codec::Av1, "h").contains("bitStreamFormat:2"));
         assert!(announce(&c, Codec::Hevc, "h").contains("bitStreamFormat:1"));
+    }
+
+    #[test]
+    fn default_control_preference_does_not_imply_mandatory_media_encryption() {
+        assert!(!requires_encrypted_media(0));
+        assert!(!requires_encrypted_media(1));
+        assert!(requires_encrypted_media(7));
     }
 }
