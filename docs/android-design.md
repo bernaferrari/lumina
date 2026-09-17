@@ -13,6 +13,18 @@ remain available. Panes have 0–4dp corners and touch targets remain at least 4
 Android adapts the shell's visual language rather than running Quickshell itself.
 Reference: https://quickshell.org/ and https://omarchy.org/manual/themes/.
 
+## Remote interaction
+
+The primary Remote page follows a touch-remote interaction model: four-way swipes,
+a center action, and reachable key controls. Windows mode uses Hyprland focus;
+In app uses allowlisted arrow/Enter/Escape/Tab/Backspace input when advertised by
+the host. Capability loss pauses In-app mode; it never silently switches modes.
+One completed swipe sends one action, cancellation sends none, and arrows provide
+the same actions without gestures. Text entry and continuous pointer control are
+not part of this keyboard-navigation adapter. Desktop and Menu remain available.
+
+Reference: https://support.apple.com/en-ca/guide/tv/atvb701cadc1/tvos.
+
 ## Screen structure
 
 - Welcome leads directly to adding a computer, with phone sharing secondary.
