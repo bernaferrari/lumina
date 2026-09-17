@@ -1,0 +1,179 @@
+package com.luminaflex.ui.components.session
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import com.luminaflex.domain.model.CompanionFavorite
+import com.luminaflex.domain.model.CompanionFavoriteSource
+import com.luminaflex.engine.protocol.DesktopCompanionAction
+import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
+import com.luminaflex.ui.platform.LuminaHapticType
+import com.luminaflex.ui.platform.rememberLuminaHaptics
+
+/** Catalog contains references to advertised actions, never client-provided commands. */
+internal fun deckCatalog(snapshot: DesktopCompanionSnapshot): List<CompanionFavorite> {
+    if (!snapshot.supported) return emptyList()
+    val menu = CompanionMenuIndex(snapshot.menu)
+    return (snapshot.shortcuts.filter { it.id.isNotBlank() && it.label.isNotBlank() }.map {
+        CompanionFavorite(CompanionFavoriteSource.SHORTCUT, it.id, it.label)
+    } + snapshot.menu.filter { menu.action(it.id) != null }.map {
+        CompanionFavorite(CompanionFavoriteSource.MENU, it.id, it.label)
+    }).distinctBy { it.key }
+}
+
+internal fun starterDeck(snapshot: DesktopCompanionSnapshot): List<CompanionFavorite> {
+    val order = listOf("workspace_previous", "workspace_next", "fullscreen", "floating", "menu", "theme_menu")
+    val catalog = deckCatalog(snapshot).associateBy { it.key }
+    return order.mapNotNull { catalog["SHORTCUT:semantic:$it"] }
+}
+
+@Composable
+internal fun CompanionActionDeck(
+    snapshot: DesktopCompanionSnapshot,
+    favorites: List<CompanionFavorite>,
+    enabled: Boolean,
+    onInvoke: (DesktopCompanionAction) -> Unit,
+    onToggle: (CompanionFavorite) -> Unit,
+) {
+    var editing by rememberSaveable { mutableStateOf(false) }
+    val catalog = remember(snapshot) { deckCatalog(snapshot) }
+    val current = catalog.associateBy { it.key }
+    val pads = if (favorites.isEmpty()) starterDeck(snapshot) else favorites.distinctBy { it.key }.map { current[it.key] ?: it }
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Your deck", style = MaterialTheme.typography.headlineMedium)
+                Text(if (favorites.isEmpty()) "A few good moves. Make them yours." else "Your favorite moves, one tap away.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Icon(Icons.Rounded.Tune, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Edit")
+            }
+        }
+        if (pads.isEmpty()) {
+            Text("Choose shortcuts and menu actions from this computer to build your deck.", style = MaterialTheme.typography.bodyLarge)
+            OutlinedButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Choose buttons") }
+        } else {
+            BoxWithConstraints {
+                val columns = if (maxWidth >= 600.dp) 3 else 2
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    pads.chunked(columns).forEachIndexed { rowIndex, row ->
+                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            row.forEachIndexed { column, favorite ->
+                                key(favorite.key) {
+                                    val action = resolveFavoriteAction(favorite, snapshot)
+                                    DeckPad(favorite, rowIndex * columns + column + 1, action != null && enabled,
+                                        if (action == null) "Unavailable" else if (!enabled) "Controls paused" else null,
+                                        Modifier.weight(1f).fillMaxHeight()) { action?.let(onInvoke) }
+                                }
+                            }
+                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+            Text(if (favorites.isEmpty()) "Starter deck · Edit to choose your buttons" else "Saved for this computer · No stream needed",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    if (editing) DeckEditor(catalog, favorites, onToggle) { editing = false }
+}
+
+@Composable
+private fun DeckPad(favorite: CompanionFavorite, number: Int, enabled: Boolean, status: String?, modifier: Modifier, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val haptics = rememberLuminaHaptics()
+    val colors = MaterialTheme.colorScheme
+    // Direct press feedback stays instantaneous for frequently repeated controls.
+    Surface(
+        onClick = { haptics.perform(LuminaHapticType.Tap); onClick() },
+        enabled = enabled,
+        interactionSource = interaction,
+        modifier = modifier.heightIn(min = 144.dp).graphicsLayer {
+            scaleX = if (pressed) 0.97f else 1f
+            scaleY = if (pressed) 0.97f else 1f
+        },
+        shape = RoundedCornerShape(12.dp),
+        color = colors.primary.copy(alpha = if (pressed) 0.22f else 0.07f),
+        contentColor = if (enabled) colors.onSurface else colors.onSurfaceVariant,
+        border = BorderStroke(if (pressed) 2.dp else 1.dp, colors.primary.copy(alpha = if (pressed) 0.9f else 0.3f)),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                Icon(deckIcon(favorite), null, Modifier.size(32.dp), tint = if (enabled) colors.primary else colors.onSurfaceVariant)
+                Text(number.toString().padStart(2, '0'), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            }
+            Spacer(Modifier.weight(1f))
+            Text(favorite.label, style = MaterialTheme.typography.titleMedium)
+            if (status != null) Text(status, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+private fun deckIcon(favorite: CompanionFavorite): ImageVector = when (favorite.id.removePrefix("semantic:")) {
+    "workspace_previous" -> Icons.Rounded.ChevronLeft
+    "workspace_next" -> Icons.Rounded.ChevronRight
+    "fullscreen" -> Icons.Rounded.Fullscreen
+    "floating" -> Icons.Rounded.PictureInPictureAlt
+    "menu" -> Icons.Rounded.Apps
+    "theme_menu" -> Icons.Rounded.Palette
+    "focus_left" -> Icons.Rounded.ArrowBack
+    "focus_right" -> Icons.Rounded.ArrowForward
+    "focus_up" -> Icons.Rounded.ArrowUpward
+    "focus_down" -> Icons.Rounded.ArrowDownward
+    else -> if (favorite.source == CompanionFavoriteSource.MENU) Icons.Rounded.Widgets else Icons.Rounded.Keyboard
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DeckEditor(catalog: List<CompanionFavorite>, favorites: List<CompanionFavorite>, onToggle: (CompanionFavorite) -> Unit, onDismiss: () -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val selected = favorites.map { it.key }.toSet()
+    val available = catalog.map { it.key }.toSet()
+    val choices = (favorites.filter { it.key !in available } + catalog).filter { it.label.contains(query.trim(), ignoreCase = true) }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Make it yours", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") }
+            }
+            Text("Choose buttons for this computer. Changes save as you go.", style = MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(query, { query = it }, label = { Text("Find an action") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            LazyColumn(Modifier.weight(1f, fill = false), contentPadding = PaddingValues(bottom = 16.dp)) {
+                if (choices.isEmpty()) item { Text("No actions found.", modifier = Modifier.padding(vertical = 20.dp)) }
+                items(choices, key = { it.key }) { favorite ->
+                    Surface(checked = favorite.key in selected, onCheckedChange = { onToggle(favorite) }, color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp)) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(deckIcon(favorite), null, Modifier.padding(end = 14.dp).size(24.dp), tint = MaterialTheme.colorScheme.primary)
+                            Column(Modifier.weight(1f)) {
+                                Text(favorite.label, style = MaterialTheme.typography.bodyLarge)
+                                Text(if (favorite.key !in available) "Unavailable · tap to remove" else if (favorite.source == CompanionFavoriteSource.MENU) "Menu action" else "Shortcut",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Checkbox(checked = favorite.key in selected, onCheckedChange = null, modifier = Modifier.clearAndSetSemantics {})
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
