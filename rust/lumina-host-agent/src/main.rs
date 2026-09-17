@@ -26,6 +26,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use base64::Engine;
 use clap::{Parser, ValueEnum};
 use ipnet::IpNet;
 use lumina_capture::pipeline::{CaptureConfig, CapturePipeline};
@@ -198,6 +199,21 @@ struct Args {
     #[arg(long, default_value = "config/host-cert.der")]
     cert_out: PathBuf,
 
+    /// Directory containing the persistent host certificate and private key.
+    #[arg(long, default_value = "config/host-identity")]
+    identity_dir: PathBuf,
+
+    /// Write a local 0600 pairing profile and exit before starting the host.
+    #[arg(long)]
+    export_pairing: Option<PathBuf>,
+
+    /// Explicit address placed in exported pairing profiles.
+    #[arg(long)]
+    advertise_address: Option<String>,
+
+    #[arg(long, default_value = "Lumina Host")]
+    host_name: String,
+
     /// Action when the viewer disconnects: none, lock, sleep, shutdown.
     #[arg(long, default_value = "lock")]
     on_disconnect: String,
@@ -206,6 +222,10 @@ struct Args {
     /// (transport-authenticated direct sessions). Required for relay-resistant E2EE.
     #[arg(long)]
     device_password: Option<String>,
+
+    /// Read the shared credential from a protected file instead of process args.
+    #[arg(long, conflicts_with = "device_password")]
+    device_password_file: Option<PathBuf>,
 
     /// Capture and stream system audio to viewers (off by default).
     #[arg(long, default_value_t = false)]
@@ -290,6 +310,69 @@ async fn main() -> anyhow::Result<()> {
         if report.has_blockers() {
             std::process::exit(1);
         }
+        return Ok(());
+    }
+    let cert_path = args.identity_dir.join("host-cert.der");
+    let key_path = args.identity_dir.join("host-key.der");
+    let identity = match (cert_path.exists(), key_path.exists()) {
+        (true, true) => lumina_transport::tls::load_identity(&cert_path, &key_path)?,
+        (false, false) => {
+            let generated = lumina_transport::tls::generate_self_signed()?;
+            lumina_transport::tls::write_identity(&cert_path, &key_path, &generated)?;
+            generated
+        }
+        _ => {
+            return Err(anyhow::anyhow!(
+                "host identity is incomplete; refusing to regenerate"
+            ))
+        }
+    };
+    if let Some(path) = args.device_password_file.as_ref() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(path)?.permissions().mode() & 0o077;
+            if mode != 0 {
+                return Err(anyhow::anyhow!(
+                    "device password file must be private (mode 0600)"
+                ));
+            }
+        }
+        let credential = std::fs::read_to_string(path)?.trim().to_owned();
+        if credential.is_empty() || credential.len() > 512 {
+            return Err(anyhow::anyhow!(
+                "device password file is empty or too large"
+            ));
+        }
+        args.device_password = Some(credential);
+    }
+    if let Some(path) = args.export_pairing.as_ref() {
+        let address = args.advertise_address.as_deref().ok_or_else(|| {
+            anyhow::anyhow!("--advertise-address is required with --export-pairing")
+        })?;
+        let credential = args.device_password.as_deref().ok_or_else(|| {
+            anyhow::anyhow!("--device-password is required with --export-pairing")
+        })?;
+        let payload = serde_json::json!({"version":1,"name":args.host_name,"address":address,"certificate":base64::engine::general_purpose::STANDARD.encode(identity.cert().as_ref()),"credential":credential});
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp = path.with_extension("tmp");
+        std::fs::write(
+            &tmp,
+            format!(
+                "lumina://host?data={}\n",
+                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .encode(serde_json::to_vec(&payload)?)
+            ),
+        )?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        }
+        std::fs::rename(tmp, path)?;
+        println!("Pairing profile written to {}", path.display());
         return Ok(());
     }
     let host_permissions = control::HostPermissions {
@@ -392,10 +475,13 @@ async fn main() -> anyhow::Result<()> {
         .map(String::into_bytes)
         .unwrap_or_default();
 
-    let quic_server = QuicServer::new(QuicConfig {
-        bind_addr: args.bind,
-        ..Default::default()
-    })?;
+    let quic_server = QuicServer::new_with_identity(
+        QuicConfig {
+            bind_addr: args.bind,
+            ..Default::default()
+        },
+        identity,
+    )?;
     tls::write_certificate(&args.cert_out, quic_server.identity())?;
     let _host_cert = quic_server.identity().cert().as_ref().to_vec();
     info!(

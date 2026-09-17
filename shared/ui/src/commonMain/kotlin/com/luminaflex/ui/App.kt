@@ -24,7 +24,11 @@ import com.luminaflex.ui.theme.rememberLuminaDynamicColorScheme
 import org.koin.compose.koinInject
 
 @Composable
-fun LuminaApp(sessionWindowHost: SessionWindowHost = NoOpSessionWindowHost, logAppClose: Boolean = false) {
+fun LuminaApp(
+    sessionWindowHost: SessionWindowHost = NoOpSessionWindowHost,
+    logAppClose: Boolean = false,
+    initialDeepLink: String? = null,
+) {
     val configRepository: ConfigRepository = koinInject()
     val interactionLogger: InteractionLogger = koinInject()
     val runtimeHealthRecorder: RuntimeHealthRecorder = koinInject()
@@ -67,7 +71,7 @@ fun LuminaApp(sessionWindowHost: SessionWindowHost = NoOpSessionWindowHost, logA
             RelayBootstrapOnLaunch()
             AppLockGate(config = config) {
                 PlatformChrome()
-                LuminaNavHost()
+                LuminaNavHost(initialDeepLink = initialDeepLink)
             }
         }
     }

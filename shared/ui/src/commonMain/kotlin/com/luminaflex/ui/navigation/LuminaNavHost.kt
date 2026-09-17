@@ -46,12 +46,12 @@ import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun LuminaNavHost(initialDeepLinkHost: String? = null, homeViewModel: HomeViewModel = koinInject()) {
+fun LuminaNavHost(initialDeepLink: String? = null, homeViewModel: HomeViewModel = koinInject()) {
     var homeResumeToken by remember { mutableIntStateOf(0) }
     var requestedSessionExit by remember { mutableStateOf<LuminaSessionRoute?>(null) }
     val backStack = rememberNavBackStack(luminaNavSavedStateConfig, LuminaHomeRoute)
     val snackbarHostState = remember { SnackbarHostState() }
-    val deepLinkHostId = remember(initialDeepLinkHost) { initialDeepLinkHost?.let(::parseVncDeepLinkHost) }
+    val deepLinkHostId = remember(initialDeepLink) { initialDeepLink?.let(::parseVncDeepLinkHost) }
     val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
     val detailTransitionMetadata =
@@ -133,6 +133,13 @@ fun LuminaNavHost(initialDeepLinkHost: String? = null, homeViewModel: HomeViewMo
         val hostId = deepLinkHostId ?: return@LaunchedEffect
         if (backStack.none { it is LuminaSessionRoute && it.hostId == hostId }) {
             backStack.add(LuminaSessionRoute(hostId))
+        }
+    }
+
+    LaunchedEffect(initialDeepLink) {
+        val raw = initialDeepLink ?: return@LaunchedEffect
+        if (raw.startsWith("lumina://host?", ignoreCase = true)) {
+            homeViewModel.previewPairing(raw)
         }
     }
 

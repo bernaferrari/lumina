@@ -21,9 +21,11 @@ import org.koin.android.ext.koin.androidContext
 
 class MainActivity : FragmentActivity() {
     private var sessionActive = false
+    private var initialDeepLink: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        initialDeepLink = intent?.dataString
         enableEdgeToEdge()
         bindBiometricActivity(this)
         initPlatformContext(this)
@@ -38,8 +40,15 @@ class MainActivity : FragmentActivity() {
         }
 
         setContent {
-            LuminaApp()
+            LuminaApp(initialDeepLink = initialDeepLink)
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        initialDeepLink = intent.dataString
+        setIntent(intent)
+        setContent { LuminaApp(initialDeepLink = initialDeepLink) }
     }
 
     fun setSessionPictureInPictureActive(active: Boolean) {

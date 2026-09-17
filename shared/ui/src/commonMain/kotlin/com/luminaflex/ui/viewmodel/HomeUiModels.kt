@@ -1,6 +1,7 @@
 package com.luminaflex.ui.viewmodel
 
 import com.luminaflex.connectivity.ConnectionMode
+import com.luminaflex.connectivity.pairing.PairingPreview
 import com.luminaflex.domain.model.CodecPreference
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.ConnectivityPath
@@ -95,6 +96,9 @@ data class HomeState(
     val rdpMachines: List<RdpMachine> = emptyList(),
     val addRdpMachineSheetVisible: Boolean = false,
     val configHydrated: Boolean = false,
+    val pairingPreview: PairingPreview? = null,
+    val pairingError: String? = null,
+    val pairingBusy: Boolean = false,
 )
 
 sealed interface HomeSideEffect {

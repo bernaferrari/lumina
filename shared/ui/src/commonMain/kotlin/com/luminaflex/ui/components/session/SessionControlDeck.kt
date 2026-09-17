@@ -7,18 +7,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.automirrored.rounded.Launch
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -74,6 +78,7 @@ internal fun SessionControlDeck(
     onRefresh: () -> Unit,
     onDismiss: () -> Unit,
     onInvokeAction: (DesktopCompanionAction) -> Unit,
+    fullScreen: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     if (!visible) return
@@ -98,7 +103,7 @@ internal fun SessionControlDeck(
     val content = snapshot
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().then(if (fullScreen) Modifier.fillMaxHeight() else Modifier),
         color = surface,
         contentColor = foreground,
         shape = MaterialTheme.shapes.extraLarge,
@@ -108,12 +113,18 @@ internal fun SessionControlDeck(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.Top) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Control deck", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = snapshot?.theme?.name?.takeIf { it.isNotBlank() } ?: "Desktop companion",
+                        style = MaterialTheme.typography.headlineSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Text(
                         text = when {
                             content == null && loading -> "Connecting to desktop state…"
@@ -122,16 +133,30 @@ internal fun SessionControlDeck(
                             else -> content.message ?: "This host does not expose desktop controls"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = foreground,
+                        color = mutedColor(foreground),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                IconButton(onClick = onRefresh, enabled = !loading) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh desktop state")
-                }
+                StatusPill(
+                    label = when {
+                        watchOnly -> "View only"
+                        errorMessage != null -> "Stale"
+                        loading -> "Syncing"
+                        else -> "Live"
+                    },
+                    color = if (watchOnly) accent else if (errorMessage != null) MaterialTheme.colorScheme.error else accent,
+                    icon = if (watchOnly) Icons.Rounded.Visibility else Icons.Rounded.Wifi,
+                )
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close control deck")
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DeckTab("Desktop", selected = !menuVisible, icon = Icons.Rounded.DesktopWindows) { menuVisible = false }
+                DeckTab("Menu", selected = menuVisible, icon = Icons.Rounded.Tune) { menuVisible = true }
+                IconButton(onClick = onRefresh, enabled = !loading) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh desktop state")
                 }
             }
 
@@ -164,25 +189,9 @@ internal fun SessionControlDeck(
                             )
                         }
                     }
-                    if (content.menu.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("Desktop", "Menu").forEachIndexed { index, label ->
-                                FilterChip(
-                                    selected = menuVisible == (index == 1),
-                                    onClick = { menuVisible = index == 1 },
-                                    label = { Text(label) },
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        labelColor = foreground, selectedLabelColor = foreground,
-                                        selectedContainerColor = accent.copy(alpha = 0.24f),
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                    if (menuVisible && content.menu.isNotEmpty()) {
+                    if (menuVisible) {
                         if (watchOnly || errorMessage != null) {
-                            Text(if (watchOnly) "View-only: you can browse the menu." else "Desktop state is stale. Refresh before using actions.")
+                            Text(if (watchOnly) "View only: browse the menu without changing the desktop." else "Refresh to re-enable desktop actions.", style = MaterialTheme.typography.bodySmall, color = mutedColor(foreground))
                         }
                         CompanionMenu(
                             items = content.menu,
@@ -203,11 +212,55 @@ internal fun SessionControlDeck(
                             onInvokeAction = onInvokeAction,
                         )
                     }
+                    Text(
+                        "Screen sharing · Sunshine integration is in development",
+                        modifier = Modifier.padding(top = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = mutedColor(foreground),
+                    )
                 }
             }
         }
     }
 }
+
+@Composable
+private fun DeckTab(label: String, selected: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
+        modifier = Modifier.heightIn(min = 48.dp),
+        colors = FilterChipDefaults.filterChipColors(
+            labelColor = MaterialTheme.colorScheme.onSurface,
+            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+            iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+        ),
+    )
+}
+
+@Composable
+private fun StatusPill(label: String, color: Color, icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    Surface(
+        color = color.copy(alpha = 0.16f),
+        contentColor = color,
+        shape = MaterialTheme.shapes.small,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+private fun mutedColor(foreground: Color): Color = foreground.copy(alpha = 0.72f)
 
 @Composable
 private fun CompanionContent(
@@ -229,29 +282,6 @@ private fun CompanionContent(
         normalizedQuery.isBlank() || listOf(shortcut.label, shortcut.shortcut, shortcut.id).any { it.contains(normalizedQuery, true) }
     }
     val muted = foreground
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.DesktopWindows, contentDescription = null, tint = accent)
-            Column(modifier = Modifier.padding(start = 8.dp)) {
-                Text("Screen sharing")
-                Text(
-                    "Screen sharing with Sunshine",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = muted,
-                )
-            }
-        }
-        Text(
-            "Sunshine streaming integration is in development",
-            modifier = Modifier.padding(start = 32.dp),
-            style = MaterialTheme.typography.labelSmall,
-            color = muted,
-        )
-    }
 
     if (watchOnly) {
         Text("Watch-only mode: desktop actions are paused.", color = MaterialTheme.colorScheme.error)
@@ -291,12 +321,11 @@ private fun CompanionContent(
 
     if (windows.isNotEmpty()) {
         Text("Windows", style = MaterialTheme.typography.titleMedium)
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
+        Column(
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
-            contentPadding = PaddingValues(bottom = 2.dp),
         ) {
-            items(windows, key = { it.address }) { window -> WindowRow(window, enabled, muted, accent, onInvokeAction) }
+            windows.forEach { window -> WindowRow(window, enabled, muted, accent, onInvokeAction) }
         }
     }
 
@@ -319,6 +348,13 @@ private fun CompanionContent(
                 )
             }
         }
+    }
+    if (windows.isEmpty() && shortcuts.isEmpty()) {
+        Text(
+            if (normalizedQuery.isBlank()) "No windows or host actions are available yet." else "Nothing matches “${query.take(60)}”.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = muted,
+        )
     }
 }
 
