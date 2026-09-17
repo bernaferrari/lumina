@@ -2,6 +2,7 @@ package com.luminaflex.ui.components.home
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -40,24 +41,15 @@ internal fun OmarchyHome(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
+        item {
+            OmarchyEditorialHero(
+                computerCount = hosts.size,
+                showPrimaryAction = hosts.isEmpty(),
+                onPrimaryAction = onAdd,
+            )
+        }
         if (showIntroduction) {
-            item {
-                Column(
-                    Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant).padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Text("No computers yet", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    Text("Your desktop, within reach.", style = MaterialTheme.typography.headlineLarge)
-                    Text(
-                        "Pair Omarchy once to control workspaces, windows, and menu actions from your phone.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Button(onClick = onAdd, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RectangleShape) {
-                        Text("Set up Omarchy")
-                    }
-                }
-            }
+            item { Text("Add your computer once. Your desktop is a tap away.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 14.dp)) }
         }
         if (error != null) {
             item {
@@ -78,12 +70,18 @@ internal fun OmarchyHome(
         }
         if (hosts.isNotEmpty()) {
             item {
-                Text(
-                    "Computers",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 20.dp, bottom = 8.dp),
-                )
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 12.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Text("Computers", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Add")
+                    }
+                }
             }
         }
         items(hosts, key = { it.id }) { host ->
@@ -127,7 +125,7 @@ internal fun OmarchyHome(
             OutlinedButton(
                 onClick = onDiscover,
                 enabled = !discovering,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = 16.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp),
                 shape = RectangleShape,
             ) {
                 if (discovering) {
@@ -143,6 +141,51 @@ internal fun OmarchyHome(
         // paths come after the host list so the first screen answers “what can
         // I control now?” before presenting setup alternatives.
         otherComputers()
+    }
+}
+
+/** Editorial landing block shared by the saved-host and first-run home states. */
+@Composable
+internal fun OmarchyEditorialHero(
+    computerCount: Int,
+    showPrimaryAction: Boolean,
+    onPrimaryAction: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier.fillMaxWidth().clip(RectangleShape)) {
+        OmarchyPixelField(Modifier.matchParentSize())
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                "YOUR DESKTOP, UNTETHERED",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            LuminaPixelWordmark(Modifier.fillMaxWidth().height(58.dp))
+            if (computerCount == 0) {
+                Text("Big desktop.\nPocket remote.", style = MaterialTheme.typography.headlineLarge)
+            }
+            Text(
+                if (computerCount == 0) "Your windows, workspaces, and shortcuts.\nMade for your thumbs."
+                else "Your desktop is a tap away.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (showPrimaryAction) {
+                Button(
+                    onClick = onPrimaryAction,
+                    shape = RectangleShape,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (computerCount == 0) "Add computer" else "Add another")
+                }
+            }
+        }
     }
 }
 

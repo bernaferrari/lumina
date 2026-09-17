@@ -41,7 +41,8 @@ internal expect fun supportsDynamicAccent(): Boolean
  */
 @Composable
 fun luminaSeedColorScheme(darkTheme: Boolean, accent: String = "dynamic"): ColorScheme {
-    if (accent == "omarchy") return if (darkTheme) LuminaDarkColorScheme else LuminaLightColorScheme
+    omarchyWebsiteTheme(accent)?.let { return it.colorScheme() }
+    if (accent == "omarchy") return defaultOmarchyWebsiteTheme(darkTheme).colorScheme()
     return rememberDynamicColorScheme(
         seedColor = luminaAccentSeed(accent),
         isDark = darkTheme,

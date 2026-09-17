@@ -4,6 +4,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -42,24 +43,17 @@ fun LuminaTheme(
             } else {
                 LuminaLightColorScheme
             }
-    val tokens =
-        if (darkTheme) {
-            LuminaExpressiveTokens(
-                gradientPrimary = LuminaPalette.AuroraCyan,
-                gradientSecondary = LuminaPalette.AuroraViolet,
-                gradientTertiary = LuminaPalette.AuroraMagenta,
-                glowPrimary = LuminaPalette.AuroraCyan.copy(alpha = 0.4f),
-            )
-        } else {
-            LuminaExpressiveTokens(
-                gradientPrimary = LuminaPalette.AuroraBlue,
-                gradientSecondary = LuminaPalette.AuroraViolet,
-                gradientTertiary = LuminaPalette.AuroraMagenta,
-                glowPrimary = LuminaPalette.AuroraBlue.copy(alpha = 0.22f),
-            )
-        }
+    val tokens = LuminaExpressiveTokens(
+        gradientPrimary = colorScheme.primary,
+        gradientSecondary = colorScheme.secondary,
+        gradientTertiary = colorScheme.tertiary,
+        glowPrimary = colorScheme.primary.copy(alpha = if (darkTheme) 0.4f else 0.22f),
+    )
 
-    CompositionLocalProvider(LocalLuminaExpressiveTokens provides tokens) {
+    CompositionLocalProvider(
+        LocalLuminaExpressiveTokens provides tokens,
+        LocalContentColor provides colorScheme.onBackground,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = omarchyTypography(omarchyFontFamily()),
