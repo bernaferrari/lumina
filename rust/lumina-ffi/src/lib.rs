@@ -5,6 +5,7 @@
 
 #[cfg(feature = "audio-encode")]
 mod audio;
+mod companion_api;
 mod control_api;
 mod discovery;
 mod engine;
@@ -39,6 +40,7 @@ mod webrtc_stubs;
 
 // Re-export public UniFFI surface so sibling modules (`vnc`, `moq_transport`, etc.) and
 // generated bindings keep stable `crate::…` paths.
+pub use companion_api::*;
 pub use control_api::*;
 pub use errors::LuminaFfiError;
 pub use file_api::*;

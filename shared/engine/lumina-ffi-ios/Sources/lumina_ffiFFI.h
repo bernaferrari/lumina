@@ -477,6 +477,11 @@ void uniffi_lumina_ffi_fn_init_callback_vtable_metricscallback(const UniffiVTabl
 void uniffi_lumina_ffi_fn_init_callback_vtable_luminavncclipboardcallback(const UniffiVTableCallbackInterfaceLuminaVncClipboardCallback* _Nonnull vtable
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_COMPANION_REQUEST
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_COMPANION_REQUEST
+RustBuffer uniffi_lumina_ffi_fn_func_companion_request(RustBuffer action_json, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_CAPTURE_SCREENSHOT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_CAPTURE_SCREENSHOT
 RustBuffer uniffi_lumina_ffi_fn_func_capture_screenshot(RustCallStatus *_Nonnull out_status
@@ -769,6 +774,12 @@ RustBuffer uniffi_lumina_ffi_fn_func_rdp_list_displays(RustCallStatus *_Nonnull 
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_PEER_FINGERPRINT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_PEER_FINGERPRINT
+RustBuffer uniffi_lumina_ffi_fn_func_rdp_peer_fingerprint(RustCallStatus *_Nonnull out_status
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_POLL
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RDP_POLL
 RustBuffer uniffi_lumina_ffi_fn_func_rdp_poll(RustCallStatus *_Nonnull out_status
@@ -923,6 +934,16 @@ RustBuffer uniffi_lumina_ffi_fn_func_secret_open(RustBuffer key, RustBuffer ciph
 RustBuffer uniffi_lumina_ffi_fn_func_secret_seal(RustBuffer key, RustBuffer plaintext, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_ATTACH_PRESENT_SURFACE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_ATTACH_PRESENT_SURFACE
+void uniffi_lumina_ffi_fn_func_attach_present_surface(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_ATTACH_PRESENT_VIEW_TO_PARENT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_ATTACH_PRESENT_VIEW_TO_PARENT
+int8_t uniffi_lumina_ffi_fn_func_attach_present_view_to_parent(uint64_t view, uint64_t parent, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_CERT_FINGERPRINT_FROM_PATH
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_CERT_FINGERPRINT_FROM_PATH
 RustBuffer uniffi_lumina_ffi_fn_func_cert_fingerprint_from_path(RustBuffer cert_path, RustCallStatus *_Nonnull out_status
@@ -931,6 +952,23 @@ RustBuffer uniffi_lumina_ffi_fn_func_cert_fingerprint_from_path(RustBuffer cert_
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_CONNECT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_CONNECT
 void uniffi_lumina_ffi_fn_func_connect(RustCallStatus *_Nonnull out_status
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_CREATE_PRESENT_VIEW
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_CREATE_PRESENT_VIEW
+uint64_t uniffi_lumina_ffi_fn_func_create_present_view(RustCallStatus *_Nonnull out_status
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_DESTROY_PRESENT_VIEW
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_DESTROY_PRESENT_VIEW
+void uniffi_lumina_ffi_fn_func_destroy_present_view(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_DETACH_PRESENT_SURFACE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_DETACH_PRESENT_SURFACE
+void uniffi_lumina_ffi_fn_func_detach_present_surface(RustCallStatus *_Nonnull out_status
     
 );
 #endif
@@ -960,6 +998,12 @@ void uniffi_lumina_ffi_fn_func_initialize(RustBuffer session_id, RustBuffer rela
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MOQ_CONNECT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_MOQ_CONNECT
 void uniffi_lumina_ffi_fn_func_moq_connect(RustCallStatus *_Nonnull out_status
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_PIPELINE_LATENCY_SNAPSHOT_JSON
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_PIPELINE_LATENCY_SNAPSHOT_JSON
+RustBuffer uniffi_lumina_ffi_fn_func_pipeline_latency_snapshot_json(RustCallStatus *_Nonnull out_status
     
 );
 #endif
@@ -1041,6 +1085,12 @@ uint32_t uniffi_lumina_ffi_fn_func_vnc_height(RustCallStatus *_Nonnull out_statu
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_LIST_DISPLAYS
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_LIST_DISPLAYS
 RustBuffer uniffi_lumina_ffi_fn_func_vnc_list_displays(RustCallStatus *_Nonnull out_status
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_PEER_FINGERPRINT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_PEER_FINGERPRINT
+RustBuffer uniffi_lumina_ffi_fn_func_vnc_peer_fingerprint(RustCallStatus *_Nonnull out_status
     
 );
 #endif
@@ -1141,17 +1191,6 @@ void uniffi_lumina_ffi_fn_func_start_vpn_tunnel(RustBuffer config_json, RustCall
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_STOP_VPN_TUNNEL
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_STOP_VPN_TUNNEL
 void uniffi_lumina_ffi_fn_func_stop_vpn_tunnel(RustCallStatus *_Nonnull out_status
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_DECODE_VPX_FRAME
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_DECODE_VPX_FRAME
-RustBuffer uniffi_lumina_ffi_fn_func_decode_vpx_frame(RustBuffer codec, RustBuffer payload, uint64_t timestamp_us, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RELEASE_VPX_DECODER
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RELEASE_VPX_DECODER
-void uniffi_lumina_ffi_fn_func_release_vpx_decoder(RustCallStatus *_Nonnull out_status
 
 );
 #endif
@@ -1455,6 +1494,12 @@ void ffi_lumina_ffi_rust_future_free_void(uint64_t handle
 #ifndef UNIFFI_FFIDEF_FFI_LUMINA_FFI_RUST_FUTURE_COMPLETE_VOID
 #define UNIFFI_FFIDEF_FFI_LUMINA_FFI_RUST_FUTURE_COMPLETE_VOID
 void ffi_lumina_ffi_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_COMPANION_REQUEST
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_COMPANION_REQUEST
+uint16_t uniffi_lumina_ffi_checksum_func_companion_request(void
+
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_CAPTURE_SCREENSHOT
@@ -1787,6 +1832,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_rdp_list_displays(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_PEER_FINGERPRINT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_PEER_FINGERPRINT
+uint16_t uniffi_lumina_ffi_checksum_func_rdp_peer_fingerprint(void
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_POLL
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RDP_POLL
 uint16_t uniffi_lumina_ffi_checksum_func_rdp_poll(void
@@ -1961,6 +2012,18 @@ uint16_t uniffi_lumina_ffi_checksum_func_secret_seal(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_ATTACH_PRESENT_SURFACE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_ATTACH_PRESENT_SURFACE
+uint16_t uniffi_lumina_ffi_checksum_func_attach_present_surface(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_ATTACH_PRESENT_VIEW_TO_PARENT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_ATTACH_PRESENT_VIEW_TO_PARENT
+uint16_t uniffi_lumina_ffi_checksum_func_attach_present_view_to_parent(void
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_CERT_FINGERPRINT_FROM_PATH
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_CERT_FINGERPRINT_FROM_PATH
 uint16_t uniffi_lumina_ffi_checksum_func_cert_fingerprint_from_path(void
@@ -1970,6 +2033,24 @@ uint16_t uniffi_lumina_ffi_checksum_func_cert_fingerprint_from_path(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_CONNECT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_CONNECT
 uint16_t uniffi_lumina_ffi_checksum_func_connect(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_CREATE_PRESENT_VIEW
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_CREATE_PRESENT_VIEW
+uint16_t uniffi_lumina_ffi_checksum_func_create_present_view(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_DESTROY_PRESENT_VIEW
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_DESTROY_PRESENT_VIEW
+uint16_t uniffi_lumina_ffi_checksum_func_destroy_present_view(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_DETACH_PRESENT_SURFACE
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_DETACH_PRESENT_SURFACE
+uint16_t uniffi_lumina_ffi_checksum_func_detach_present_surface(void
     
 );
 #endif
@@ -2000,6 +2081,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_initialize(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MOQ_CONNECT
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_MOQ_CONNECT
 uint16_t uniffi_lumina_ffi_checksum_func_moq_connect(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_PIPELINE_LATENCY_SNAPSHOT_JSON
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_PIPELINE_LATENCY_SNAPSHOT_JSON
+uint16_t uniffi_lumina_ffi_checksum_func_pipeline_latency_snapshot_json(void
     
 );
 #endif
@@ -2090,6 +2177,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_vnc_height(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_LIST_DISPLAYS
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_LIST_DISPLAYS
 uint16_t uniffi_lumina_ffi_checksum_func_vnc_list_displays(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_PEER_FINGERPRINT
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_VNC_PEER_FINGERPRINT
+uint16_t uniffi_lumina_ffi_checksum_func_vnc_peer_fingerprint(void
     
 );
 #endif
@@ -2204,18 +2297,6 @@ uint16_t uniffi_lumina_ffi_checksum_func_start_vpn_tunnel(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_STOP_VPN_TUNNEL
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_STOP_VPN_TUNNEL
 uint16_t uniffi_lumina_ffi_checksum_func_stop_vpn_tunnel(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_DECODE_VPX_FRAME
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_DECODE_VPX_FRAME
-uint16_t uniffi_lumina_ffi_checksum_func_decode_vpx_frame(void
-
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RELEASE_VPX_DECODER
-#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RELEASE_VPX_DECODER
-uint16_t uniffi_lumina_ffi_checksum_func_release_vpx_decoder(void
 
 );
 #endif

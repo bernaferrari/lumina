@@ -650,7 +650,7 @@ class HomeViewModel(
         }
     }
 
-    fun connectToHost(hostId: String) = intent {
+    fun connectToHost(hostId: String, companionMode: Boolean = false) = intent {
         val host = state.hosts.find { it.id == hostId }
         val displayName = host?.displayName ?: hostId
         interactionLogger.setSessionContext(hostId = hostId)
@@ -677,7 +677,7 @@ class HomeViewModel(
                 settings = state.settings.copy(lastConnectedHostName = displayName),
             )
         }
-        postSideEffect(HomeSideEffect.NavigateToSession(hostId))
+        postSideEffect(HomeSideEffect.NavigateToSession(hostId, companionMode))
     }
 
     private fun attemptAutoConnect(hostId: String, hostName: String?) = intent {

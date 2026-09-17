@@ -59,6 +59,7 @@ async fn main() -> anyhow::Result<()> {
             .as_bytes(),
     )
     .await?;
+    lumina_transport::session_intent::client(&mut control, true).await?;
     let mut stream = connection.accept_video_stream().await?;
     let latest = Arc::new(LatestSlot::new());
     let latest_reader = latest.clone();

@@ -1,0 +1,61 @@
+package com.luminaflex.engine.protocol
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class DesktopCompanionAction(
+    @SerialName("type") val type: String,
+    val target: String? = null,
+)
+
+@Serializable
+internal data class CompanionWireResponse(
+    @SerialName("request_id") val requestId: String,
+    val snapshot: DesktopCompanionSnapshot? = null,
+    val error: String? = null,
+)
+
+@Serializable
+data class DesktopCompanionSnapshot(
+    val schema: Int,
+    val supported: Boolean,
+    val message: String? = null,
+    val theme: DesktopCompanionTheme? = null,
+    val workspaces: List<DesktopCompanionWorkspace> = emptyList(),
+    val windows: List<DesktopCompanionWindow> = emptyList(),
+    val shortcuts: List<DesktopCompanionShortcut> = emptyList(),
+    @SerialName("video_enabled") val videoEnabled: Boolean,
+)
+
+@Serializable
+data class DesktopCompanionTheme(
+    val name: String,
+    val background: String,
+    val foreground: String,
+    val accent: String,
+)
+
+@Serializable
+data class DesktopCompanionWorkspace(
+    val id: Int,
+    val name: String,
+    val active: Boolean,
+    val windows: Int,
+)
+
+@Serializable
+data class DesktopCompanionWindow(
+    val address: String,
+    val title: String,
+    val app: String,
+    @SerialName("workspace_id") val workspaceId: Int,
+    val focused: Boolean,
+)
+
+@Serializable
+data class DesktopCompanionShortcut(
+    val id: String,
+    val label: String,
+    val shortcut: String,
+)

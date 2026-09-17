@@ -72,8 +72,10 @@ pub async fn run_control_loop(
     // the host `--enable-vpn` flag.
     enable_vpn: bool,
     permissions: HostPermissions,
+    companion_media: Option<(tokio::sync::watch::Sender<bool>, bool)>,
 ) -> Result<()> {
-    if let Ok(displays) = list_displays() {
+    {
+        let displays = list_displays().unwrap_or_default();
         stream
             .send_message(&ControlMessage::display_list(&displays))
             .await?;
@@ -102,6 +104,7 @@ pub async fn run_control_loop(
             audio_result = audio_rx.recv() => {
                 match audio_result {
                     Ok(frame) => {
+                        if companion_media.as_ref().is_some_and(|(media, _)| !*media.borrow()) { continue; }
                         let message = ControlMessage::audio_frame(
                             &lumina_core::control::AudioFramePayload {
                                 timestamp_us: frame.timestamp_us,
@@ -128,6 +131,26 @@ pub async fn run_control_loop(
                         break;
                     }
                 };
+                if message.kind == lumina_core::control::MSG_COMPANION_REQUEST {
+                    if let Some((media, video_available)) = &companion_media {
+                        let response = crate::session_media::handle_companion(
+                            &message, media, permissions.input, *video_available,
+                        ).await;
+                        if let Some(response) = response {
+                            if response.error.is_none() && permissions.input
+                                && serde_json::from_slice::<lumina_core::companion::CompanionRequest>(&message.payload)
+                                    .is_ok_and(|request| request.action.action_type != "snapshot") {
+                                last_input.store(now_millis(), Ordering::Relaxed);
+                            }
+                            let payload = serde_json::to_vec(&response)
+                                .map_err(|error| lumina_core::error::LuminaError::Transport(error.to_string()))?;
+                            stream.send_message(&ControlMessage {
+                                kind: lumina_core::control::MSG_COMPANION_RESPONSE, payload,
+                            }).await?;
+                        }
+                    }
+                    continue;
+                }
                 // Any injected input refreshes the idle-timeout clock. Checked
                 // before `message` is moved into the handler.
                 if message.kind == MSG_INPUT && permissions.input {

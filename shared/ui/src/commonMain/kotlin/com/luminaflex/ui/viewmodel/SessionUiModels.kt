@@ -10,6 +10,7 @@ import com.luminaflex.domain.model.VncAuthMode
 import com.luminaflex.domain.security.SessionPermissions
 import com.luminaflex.engine.protocol.ChatMessage
 import com.luminaflex.engine.protocol.CollaboratorCursor
+import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.engine.protocol.FileTransferProgress
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
 
@@ -93,6 +94,12 @@ data class SessionUiState(
     val queuePosition: Int? = null,
     /** A pending interactive permission request awaiting the host's decision. */
     val pendingPermissionRequest: PendingPermissionRequest? = null,
+    /** True when this session was opened as the video-free desktop companion. */
+    val companionMode: Boolean = false,
+    val companionDeckVisible: Boolean = false,
+    val companionSnapshot: DesktopCompanionSnapshot? = null,
+    val companionLoading: Boolean = false,
+    val companionErrorMessage: String? = null,
 )
 
 data class PendingCertTrust(val hostId: String, val displayName: String, val fingerprint: String)

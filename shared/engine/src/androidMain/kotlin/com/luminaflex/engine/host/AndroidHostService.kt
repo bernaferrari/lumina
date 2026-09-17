@@ -81,7 +81,7 @@ class AndroidHostService :
         // Sticky restart after process death: no consent token survives, and
         // Android 14+ requires fresh MediaProjection consent for the FGS type,
         // so a restart cannot resume streaming — just shut down cleanly.
-        if (resultCode == -1) {
+        if (intent == null || resultCode == -1) {
             stopSelf()
             return START_NOT_STICKY
         }

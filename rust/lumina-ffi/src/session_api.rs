@@ -27,6 +27,8 @@ struct CapabilityJson {
     host_addr: Option<String>,
     #[serde(default)]
     cert_path: Option<String>,
+    #[serde(default)]
+    companion_mode: bool,
 }
 
 #[uniffi::export]
@@ -37,6 +39,7 @@ pub fn initialize(session_id: String, relay_endpoint: Option<String>, capabiliti
     let json: CapabilityJson = serde_json::from_str(&capabilities_json).unwrap_or(CapabilityJson {
         host_addr: None,
         cert_path: None,
+        companion_mode: false,
     });
 
     let mut state = ENGINE.lock();
@@ -49,6 +52,7 @@ pub fn initialize(session_id: String, relay_endpoint: Option<String>, capabiliti
 
     state.session_id = Some(session_id);
     state.negotiated_caps = caps;
+    state.companion_mode = json.companion_mode;
     if let Some(addr) = json.host_addr.and_then(|value| value.parse().ok()) {
         state.host_addr = Some(addr);
     }
@@ -231,9 +235,22 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     let video_key = runtime
         .block_on(client_handshake(&mut control_stream, &credential))?
         .key(LABEL_VIDEO_S2C);
-    let video_stream = runtime
-        .block_on(connection.accept_video_stream())
+    let companion_mode = ENGINE.lock().companion_mode;
+    runtime
+        .block_on(lumina_transport::session_intent::client(
+            &mut control_stream,
+            !companion_mode,
+        ))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let video_stream = if companion_mode {
+        None
+    } else {
+        Some(
+            runtime
+                .block_on(connection.accept_video_stream())
+                .map_err(|_| LuminaFfiError::ConnectionFailed)?,
+        )
+    };
     let stream_config = StreamConfigPayload {
         max_width: negotiated_caps.max_width,
         max_height: negotiated_caps.max_height,
@@ -249,19 +266,22 @@ pub fn connect() -> Result<(), LuminaFfiError> {
         })
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
 
-    let displays = runtime
-        .block_on(async {
-            let message = control_stream.recv_message().await.ok()?;
-            if message.kind == MSG_DISPLAY_LIST {
-                message.parse_display_list().ok()
-            } else {
-                None
-            }
-        })
-        .unwrap_or_default()
-        .iter()
-        .map(to_lumina_display)
-        .collect::<Vec<_>>();
+    let display_message = runtime.block_on(async {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            control_stream.recv_message(),
+        )
+        .await
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?
+        .map_err(|_| LuminaFfiError::ConnectionFailed)
+    })?;
+    if display_message.kind != MSG_DISPLAY_LIST {
+        return Err(LuminaFfiError::ConnectionFailed);
+    }
+    let displays = display_message
+        .parse_display_list()
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let displays = displays.iter().map(to_lumina_display).collect::<Vec<_>>();
     let (control_sender, control_receiver) = control_stream.into_split();
     let control = Arc::new(Mutex::new(control_sender));
 
@@ -282,7 +302,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
             .set_state(&session_id, SessionState::Connected)
             .map_err(|_| LuminaFfiError::ConnectionFailed)?;
         state.runtime = Some(runtime);
-        state.video_stream = Some(video_stream);
+        state.video_stream = video_stream;
         state.control_stream = Some(control);
         state.control_receiver = Some(control_receiver);
         state.quic_connection = Some(quic_connection);
@@ -300,6 +320,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
 
 #[uniffi::export]
 pub fn disconnect() -> Result<(), LuminaFfiError> {
+    crate::companion_api::clear_pending_companion("session disconnected");
     crate::moq_transport::clear_moq_flag();
     let mut state = ENGINE.lock();
     // Invalidate any handshake still in flight so its late publish is refused.
@@ -316,7 +337,9 @@ pub fn disconnect() -> Result<(), LuminaFfiError> {
     state.control_receiver = None;
     state.pending_display_response = None;
     state.pending_directory_response = None;
-    state.quic_connection = None;
+    if let Some(connection) = state.quic_connection.take() {
+        connection.close(0, b"viewer disconnected");
+    }
     crate::tunnel::clear_all_tunnels();
     crate::vpn::clear_vpn();
     state.runtime = None;

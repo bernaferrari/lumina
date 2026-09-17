@@ -251,6 +251,11 @@ actual class RustEngineBridge actual constructor() {
         }
     }
 
+    actual fun desktopCompanionRequest(actionJson: String): String =
+        IosFfiInterop.runResult("desktopCompanionRequest") { errorPtr ->
+            bridge.companionRequestWithActionJson(actionJson, errorPtr)
+        }
+
     actual fun sendCurtain(enabled: Boolean) {
         IosFfiInterop.runBool("sendCurtain") { errorPtr ->
             bridge.sendCurtainWithEnabled(enabled, errorPtr)

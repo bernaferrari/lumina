@@ -70,6 +70,17 @@ pub const MSG_TRANSFER_ACCEPT: u8 = 41;
 /// Carries the [`SessionTransferPayload`] so the relay can mark the pending
 /// request as declined and notify the original viewer.
 pub const MSG_TRANSFER_DECLINE: u8 = 42;
+/// Authenticated direct-session intent, exchanged before media is subscribed.
+pub const MSG_SESSION_OPEN: u8 = 48;
+pub const MSG_SESSION_OPEN_ACK: u8 = 49;
+pub const MSG_COMPANION_REQUEST: u8 = 50;
+pub const MSG_COMPANION_RESPONSE: u8 = 51;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SessionOpenPayload {
+    pub video: bool,
+}
 /// Remote power action requested by the viewer (reboot / shutdown / lock /
 /// logoff). The payload is the JSON [`PowerActionPayload`]; the host executes
 /// the matching system command when power actions are enabled.
@@ -328,6 +339,20 @@ pub struct ControlMessage {
 }
 
 impl ControlMessage {
+    pub fn companion_request(payload: &crate::companion::CompanionRequest) -> Self {
+        Self {
+            kind: MSG_COMPANION_REQUEST,
+            payload: serde_json::to_vec(payload).unwrap_or_default(),
+        }
+    }
+
+    pub fn companion_response(payload: &crate::companion::CompanionResponse) -> Self {
+        Self {
+            kind: MSG_COMPANION_RESPONSE,
+            payload: serde_json::to_vec(payload).unwrap_or_default(),
+        }
+    }
+
     pub fn clipboard(text: impl Into<String>) -> Self {
         Self::clipboard_payload(&ClipboardPayload::text_only(text))
     }
@@ -566,6 +591,11 @@ impl ControlMessage {
     }
 
     pub fn parse_clipboard(&self) -> Result<ClipboardPayload> {
+        serde_json::from_slice(&self.payload)
+            .map_err(|error| LuminaError::Transport(error.to_string()))
+    }
+
+    pub fn parse_companion_response(&self) -> Result<crate::companion::CompanionResponse> {
         serde_json::from_slice(&self.payload)
             .map_err(|error| LuminaError::Transport(error.to_string()))
     }

@@ -7,6 +7,7 @@ use lumina_crypto::{Decryptor, Encryptor, MIN_RECORD_LEN};
 use parking_lot::Mutex;
 use quinn::rustls::pki_types::CertificateDer;
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
+use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
 
 use crate::tls::{self, SelfSigned};
@@ -236,6 +237,7 @@ pub struct ControlStream {
     recv: RecvStream,
     seal: Option<Mutex<Encryptor>>,
     open: Option<Mutex<Decryptor>>,
+    recv_buf: Vec<u8>,
 }
 /// Independently owned outbound half of an authenticated control stream.
 /// Keeping it separate from [`ControlRecvHalf`] prevents an idle network read
@@ -249,6 +251,7 @@ pub struct ControlSendHalf {
 pub struct ControlRecvHalf {
     recv: RecvStream,
     open: Option<Mutex<Decryptor>>,
+    recv_buf: Vec<u8>,
 }
 
 impl ControlStream {
@@ -259,6 +262,7 @@ impl ControlStream {
             recv,
             seal: None,
             open: None,
+            recv_buf: Vec::new(),
         }
     }
 
@@ -305,6 +309,7 @@ impl ControlStream {
             ControlRecvHalf {
                 recv: self.recv,
                 open: self.open,
+                recv_buf: self.recv_buf,
             },
         )
     }
@@ -324,6 +329,7 @@ impl ControlStream {
             recv: recv.recv,
             seal: None,
             open: recv.open,
+            recv_buf: recv.recv_buf,
         }
     }
 
@@ -385,10 +391,7 @@ impl ControlStream {
     }
 
     pub async fn recv_message(&mut self) -> Result<ControlMessage> {
-        let open = self.open.take();
-        let result = recv_control_message(&mut self.recv, open.as_ref()).await;
-        self.open = open;
-        result
+        recv_control_message(&mut self.recv, &mut self.recv_buf, self.open.as_ref()).await
     }
 }
 
@@ -396,34 +399,65 @@ impl ControlStream {
 /// authenticated branch in [`ControlRecvHalf::recv_message`].
 async fn recv_control_message(
     recv: &mut RecvStream,
-    _open: Option<&Mutex<Decryptor>>,
+    recv_buf: &mut Vec<u8>,
+    open: Option<&Mutex<Decryptor>>,
 ) -> Result<ControlMessage> {
-    let mut header = [0u8; 9];
-    recv.read_exact(&mut header)
-        .await
-        .map_err(|error| LuminaError::Transport(error.to_string()))?;
-    let payload_len = usize::try_from(u32::from_le_bytes(
-        header[5..9]
-            .try_into()
-            .map_err(|_| LuminaError::Transport("control length".into()))?,
-    ))
-    .map_err(|_| LuminaError::Transport("control payload overflow".into()))?;
-    if payload_len > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
-        return Err(LuminaError::Transport(format!(
-            "control payload exceeds {} byte limit",
-            lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES
-        )));
-    }
-    let mut payload = vec![0u8; payload_len];
-    if payload_len > 0 {
-        recv.read_exact(&mut payload)
+    loop {
+        let (header_len, record_len) = if open.is_some() {
+            if recv_buf.len() < 4 {
+                (4, None)
+            } else {
+                let len = usize::try_from(u32::from_le_bytes(recv_buf[..4].try_into().unwrap()))
+                    .map_err(|_| LuminaError::Transport("control record length overflow".into()))?;
+                let max = lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES + MIN_RECORD_LEN;
+                if len > max {
+                    return Err(LuminaError::Transport(format!(
+                        "control record exceeds {max} byte limit"
+                    )));
+                }
+                (4, Some(len))
+            }
+        } else if recv_buf.len() < 9 {
+            (9, None)
+        } else {
+            let len = usize::try_from(u32::from_le_bytes(recv_buf[5..9].try_into().unwrap()))
+                .map_err(|_| LuminaError::Transport("control payload overflow".into()))?;
+            if len > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
+                return Err(LuminaError::Transport(format!(
+                    "control payload exceeds {} byte limit",
+                    lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES
+                )));
+            }
+            (9, Some(len))
+        };
+        if let Some(record_len) = record_len {
+            if recv_buf.len() >= header_len + record_len {
+                let record: Vec<u8> = recv_buf.drain(..header_len + record_len).collect();
+                if let Some(open) = open {
+                    let plaintext = open.lock().decrypt_packet(&record[header_len..])?;
+                    return ControlMessage::decode(&plaintext);
+                }
+                return ControlMessage::decode(&record);
+            }
+        }
+        let max_buffer = if open.is_some() {
+            4 + lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES + MIN_RECORD_LEN
+        } else {
+            9 + lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES
+        };
+        if recv_buf.len() >= max_buffer {
+            return Err(LuminaError::Transport(
+                "control record is incomplete or too large".into(),
+            ));
+        }
+        let read = recv
+            .read_buf(recv_buf)
             .await
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        if read == 0 {
+            return Err(LuminaError::Transport("control stream closed".into()));
+        }
     }
-    let mut frame = Vec::with_capacity(9 + payload_len);
-    frame.extend_from_slice(&header);
-    frame.extend_from_slice(&payload);
-    ControlMessage::decode(&frame)
 }
 
 impl ControlSendHalf {
@@ -464,57 +498,9 @@ impl ControlRecvHalf {
     pub async fn recv_message(&mut self) -> Result<ControlMessage> {
         match &self.open {
             Some(open) => {
-                let mut len_buf = [0u8; 4];
-                self.recv
-                    .read_exact(&mut len_buf)
-                    .await
-                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
-                let record_len = usize::try_from(u32::from_le_bytes(len_buf))
-                    .map_err(|_| LuminaError::Transport("control record length overflow".into()))?;
-                let max = lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES + MIN_RECORD_LEN;
-                if record_len > max {
-                    return Err(LuminaError::Transport(format!(
-                        "control record exceeds {max} byte limit"
-                    )));
-                }
-                let mut ciphertext = vec![0u8; record_len];
-                self.recv
-                    .read_exact(&mut ciphertext)
-                    .await
-                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
-                let plaintext = open.lock().decrypt_packet(&ciphertext)?;
-                ControlMessage::decode(&plaintext)
+                recv_control_message(&mut self.recv, &mut self.recv_buf, Some(open)).await
             }
-            None => {
-                let mut header = [0u8; 9];
-                self.recv
-                    .read_exact(&mut header)
-                    .await
-                    .map_err(|error| LuminaError::Transport(error.to_string()))?;
-                let payload_len = usize::try_from(u32::from_le_bytes(
-                    header[5..9]
-                        .try_into()
-                        .map_err(|_| LuminaError::Transport("control length".into()))?,
-                ))
-                .map_err(|_| LuminaError::Transport("control payload overflow".into()))?;
-                if payload_len > lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES {
-                    return Err(LuminaError::Transport(format!(
-                        "control payload exceeds {} byte limit",
-                        lumina_core::control::MAX_CONTROL_PAYLOAD_BYTES
-                    )));
-                }
-                let mut payload = vec![0u8; payload_len];
-                if payload_len > 0 {
-                    self.recv
-                        .read_exact(&mut payload)
-                        .await
-                        .map_err(|error| LuminaError::Transport(error.to_string()))?;
-                }
-                let mut frame = Vec::with_capacity(9 + payload_len);
-                frame.extend_from_slice(&header);
-                frame.extend_from_slice(&payload);
-                ControlMessage::decode(&frame)
-            }
+            None => recv_control_message(&mut self.recv, &mut self.recv_buf, None).await,
         }
     }
 }

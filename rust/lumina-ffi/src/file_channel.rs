@@ -144,6 +144,12 @@ pub fn vnc_file_channel_open(host_addr: String, cert_path: String) -> Result<(),
     runtime
         .block_on(client_handshake(&mut control_stream, b""))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    runtime
+        .block_on(lumina_transport::session_intent::client(
+            &mut control_stream,
+            true,
+        ))
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let _video_stream = runtime
         .block_on(connection.accept_video_stream())
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;

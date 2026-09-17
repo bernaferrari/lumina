@@ -449,6 +449,19 @@ pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(),
                             continue;
                         }
                     };
+                match lumina_transport::session_intent::server(&mut control_stream).await {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        // The embedded host has no semantic desktop adapter yet.
+                        connection.close(1, b"companion mode requires the Linux host agent");
+                        continue;
+                    }
+                    Err(error) => {
+                        tracing::warn!("session media negotiation failed: {error}");
+                        connection.close(1, b"session negotiation failed");
+                        continue;
+                    }
+                }
                 let video_stream = match connection.open_video_stream().await {
                     Ok(stream) => stream,
                     Err(error) => {

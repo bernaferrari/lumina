@@ -36,6 +36,7 @@ async fn probe_once(args: &Args) -> anyhow::Result<()> {
         args.credential.as_deref().unwrap_or_default().as_bytes(),
     )
     .await?;
+    lumina_transport::session_intent::client(&mut control, true).await?;
     let mut video = connection.accept_video_stream().await?;
     let mut decryptor = Decryptor::new(&secret.key(LABEL_VIDEO_S2C));
     let mut decoder =

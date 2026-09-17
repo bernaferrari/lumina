@@ -98,7 +98,7 @@ data class HomeState(
 )
 
 sealed interface HomeSideEffect {
-    data class NavigateToSession(val hostId: String) : HomeSideEffect
+    data class NavigateToSession(val hostId: String, val companionMode: Boolean = false) : HomeSideEffect
 
     data class ShowMessage(val message: String) : HomeSideEffect
 

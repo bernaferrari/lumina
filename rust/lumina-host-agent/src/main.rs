@@ -2,6 +2,7 @@ mod audio_capture;
 mod audio_playback;
 mod audit;
 mod clipboard_sync;
+mod companion;
 mod control;
 mod curtain;
 mod doctor;
@@ -11,6 +12,7 @@ mod moq_control;
 mod moq_publish;
 mod power_action;
 mod relay_host;
+mod session_media;
 mod stream_runtime;
 mod vpn_tunnel;
 
@@ -133,6 +135,10 @@ struct Args {
     /// Inspect Linux host prerequisites without starting capture or opening a listener.
     #[arg(long)]
     doctor: bool,
+
+    /// Run semantic desktop controls alongside Sunshine, without capture or encoding.
+    #[arg(long, conflicts_with_all = ["audio", "moq_relay", "relay"])]
+    companion_only: bool,
 
     /// Print the diagnostic report as JSON (requires --doctor).
     #[arg(long, requires = "doctor")]
@@ -419,31 +425,35 @@ async fn main() -> anyhow::Result<()> {
     } else {
         info!("VPN tunneling disabled (pass --enable-vpn to allow)");
     }
-    let capture_packet_tx = packet_tx.clone();
-    let capture_stream_config = stream_config.clone();
-    let capture_display = display_index.clone();
-    let capture_speed = args.speed_preset;
-    let capture_codec = VideoCodec::from(args.codec);
-    let capture_source = args.source;
-    let capture_camera_index = args.camera_index;
-    moq_publish::spawn_if_enabled(
-        args.moq_relay.as_deref(),
-        &args.cert_out,
-        &packet_tx,
-        &e2ee_credential,
-    );
-    std::thread::spawn(move || {
-        run_capture_encode_loop(
-            capture_display,
-            capture_stream_config,
-            capture_packet_tx,
-            capture_speed,
-            capture_codec,
-            capture_source,
-            capture_camera_index,
+    if !args.companion_only {
+        let capture_packet_tx = packet_tx.clone();
+        let capture_stream_config = stream_config.clone();
+        let capture_display = display_index.clone();
+        let capture_speed = args.speed_preset;
+        let capture_codec = VideoCodec::from(args.codec);
+        let capture_source = args.source;
+        let capture_camera_index = args.camera_index;
+        moq_publish::spawn_if_enabled(
+            args.moq_relay.as_deref(),
+            &args.cert_out,
+            &packet_tx,
+            &e2ee_credential,
         );
-    });
-    info!("shared capture encoder started");
+        std::thread::spawn(move || {
+            run_capture_encode_loop(
+                capture_display,
+                capture_stream_config,
+                capture_packet_tx,
+                capture_speed,
+                capture_codec,
+                capture_source,
+                capture_camera_index,
+            );
+        });
+        info!("shared capture encoder started");
+    } else {
+        info!("companion-only host: Sunshine owns screen sharing; no capture or encoder started");
+    }
 
     if let (Some(relay_url), Some(device_id), Some(device_token)) = (
         args.relay.as_ref(),
@@ -510,7 +520,7 @@ async fn main() -> anyhow::Result<()> {
                 e2ee_credential.clone(),
                 session_id.clone(),
                 on_disconnect,
-                packet_tx.subscribe(),
+                packet_tx.clone(),
                 audio_tx.subscribe(),
                 max_session_millis,
                 idle_timeout_millis,
@@ -518,6 +528,7 @@ async fn main() -> anyhow::Result<()> {
                 args.enable_vpn,
                 args.allow_tunnels,
                 host_permissions,
+                !args.companion_only,
             )
             .await
         };
@@ -544,7 +555,7 @@ async fn stream_to_client(
     e2ee_credential: Vec<u8>,
     session_id: String,
     on_disconnect: power_action::DisconnectPowerAction,
-    mut packet_rx: tokio::sync::broadcast::Receiver<EncodedVideoFrame>,
+    packet_tx: tokio::sync::broadcast::Sender<EncodedVideoFrame>,
     audio_rx: tokio::sync::broadcast::Receiver<lumina_encode::EncodedAudioFrame>,
     max_session_millis: Option<u64>,
     idle_timeout_millis: Option<u64>,
@@ -552,6 +563,7 @@ async fn stream_to_client(
     enable_vpn: bool,
     allow_tunnels: bool,
     permissions: control::HostPermissions,
+    video_available: bool,
 ) -> lumina_core::error::Result<()> {
     let session_start_millis = now_millis();
     // Shared with the control loop: every injected input refreshes this so the
@@ -583,11 +595,22 @@ async fn stream_to_client(
                 return Err(error);
             }
         };
-    let mut stream = connection.open_video_stream().await?;
+    let video_enabled = lumina_transport::session_intent::server_with_media_policy(
+        &mut control_stream,
+        video_available,
+    )
+    .await?;
+    let (media_tx, mut media_rx) = tokio::sync::watch::channel(video_enabled);
+    let mut packet_rx = video_enabled.then(|| packet_tx.subscribe());
+    let mut stream = if video_enabled {
+        Some(connection.open_video_stream().await?)
+    } else {
+        None
+    };
     let control_session_id = session_id.clone();
     let control_last_input = last_input.clone();
     let control_connection = connection.clone();
-    tokio::spawn(async move {
+    let mut control_task = tokio::spawn(async move {
         if let Err(error) = control::run_control_loop(
             control_stream,
             control_connection,
@@ -600,13 +623,20 @@ async fn stream_to_client(
             allow_power_actions,
             enable_vpn,
             permissions,
+            Some((media_tx, video_available)),
         )
         .await
         {
             warn!("control loop ended: {error}");
         }
     });
-    info!("video stream opened to {}", connection.remote_address());
+    let _session_guard =
+        session_media::SessionGuard::new(connection.clone(), control_task.abort_handle());
+    info!(
+        video_enabled,
+        "authenticated session opened to {}",
+        connection.remote_address()
+    );
     // Accept TCP tunnel bi-streams opened by the viewer and dial their targets
     // on this host. Runs until the QUIC connection stops accepting streams.
     if allow_tunnels {
@@ -652,7 +682,31 @@ async fn stream_to_client(
         }
 
         let encoded = tokio::select! {
-            recv = packet_rx.recv() => match recv {
+            result = &mut control_task => {
+                if let Err(error) = result { warn!("control task ended: {error}"); }
+                break;
+            },
+            changed = media_rx.changed() => {
+                if changed.is_err() { break; }
+                if *media_rx.borrow_and_update() {
+                    if packet_rx.is_none() {
+                        packet_rx = Some(packet_tx.subscribe());
+                        stream_config.request_keyframe();
+                        waiting_for_keyframe = true;
+                        next_send = Instant::now();
+                    }
+                    if stream.is_none() { stream = Some(connection.open_video_stream().await?); }
+                } else {
+                    packet_rx = None;
+                }
+                continue;
+            },
+            recv = async {
+                match packet_rx.as_mut() {
+                    Some(receiver) => receiver.recv().await,
+                    None => std::future::pending().await,
+                }
+            } => match recv {
                 Ok(frame) => frame,
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                     waiting_for_keyframe = true;
@@ -692,7 +746,9 @@ async fn stream_to_client(
             encrypted,
             payload,
         };
-        stream.send_packet(&packet).await?;
+        if let Some(video) = stream.as_mut() {
+            video.send_packet(&packet).await?;
+        }
         frames_sent += 1;
         if frames_sent.is_multiple_of(60) {
             info!("streamed {frames_sent} video packets to viewer");

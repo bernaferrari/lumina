@@ -891,11 +891,19 @@ public struct LuminaRdpConnectConfig: Equatable, Hashable {
     public var domain: String?
     public var width: UInt16
     public var height: UInt16
+    /**
+     * Trust-on-first-use SHA-256 fingerprint pinned for this server; a
+     * mismatched certificate is refused during the TLS upgrade.
+     */
     public var pinnedFingerprint: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(host: String, port: UInt16, username: String, password: String, domain: String?, width: UInt16, height: UInt16, pinnedFingerprint: String?) {
+    public init(host: String, port: UInt16, username: String, password: String, domain: String?, width: UInt16, height: UInt16,
+        /**
+         * Trust-on-first-use SHA-256 fingerprint pinned for this server; a
+         * mismatched certificate is refused during the TLS upgrade.
+         */pinnedFingerprint: String?) {
         self.host = host
         self.port = port
         self.username = username
@@ -905,7 +913,6 @@ public struct LuminaRdpConnectConfig: Equatable, Hashable {
         self.height = height
         self.pinnedFingerprint = pinnedFingerprint
     }
-
 
     
 
@@ -1644,7 +1651,16 @@ public struct LuminaVncConnectConfig: Equatable, Hashable {
     public var endpoint: String
     public var password: String?
     public var username: String?
+    /**
+     * AUTO | VNC_PASSWORD | MACOS_LOGIN | NONE
+     */
+    public var authMode: String
+    public var ssh: LuminaVncSshConfig?
     public var useTls: Bool
+    /**
+     * Trust-on-first-use SHA-256 fingerprint pinned for this server; a
+     * mismatched certificate is refused during the TLS upgrade.
+     */
     public var pinnedFingerprint: String?
 
     // Default memberwise initializers are never public by default, so we
@@ -1652,7 +1668,11 @@ public struct LuminaVncConnectConfig: Equatable, Hashable {
     public init(endpoint: String, password: String?, username: String?, 
         /**
          * AUTO | VNC_PASSWORD | MACOS_LOGIN | NONE
-         */authMode: String, ssh: LuminaVncSshConfig?, useTls: Bool, pinnedFingerprint: String?) {
+         */authMode: String, ssh: LuminaVncSshConfig?, useTls: Bool,
+        /**
+         * Trust-on-first-use SHA-256 fingerprint pinned for this server; a
+         * mismatched certificate is refused during the TLS upgrade.
+         */pinnedFingerprint: String?) {
         self.endpoint = endpoint
         self.password = password
         self.username = username
@@ -1661,7 +1681,6 @@ public struct LuminaVncConnectConfig: Equatable, Hashable {
         self.useTls = useTls
         self.pinnedFingerprint = pinnedFingerprint
     }
-
 
     
 
@@ -1699,6 +1718,9 @@ public struct FfiConverterTypeLuminaVncConnectConfig: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.pinnedFingerprint, into: &buf)
     }
 }
+
+
+#if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
 public func FfiConverterTypeLuminaVncConnectConfig_lift(_ buf: RustBuffer) throws -> LuminaVncConnectConfig {
@@ -3807,6 +3829,17 @@ fileprivate struct FfiConverterSequenceTypeLuminaSftpEntry: FfiConverterRustBuff
     }
 }
 /**
+ * Send one authenticated direct-QUIC companion action and wait for its
+ * correlated response. The control pump completes the pending sender.
+ */
+public func companionRequest(actionJson: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_func_companion_request(
+        FfiConverterString.lower(actionJson),$0
+    )
+})
+}
+/**
  * Capture the most recently decoded video frame as a screenshot.
  *
  * Returns a [`LuminaVideoFrame`] whose `data` holds PNG-encoded bytes (with
@@ -4238,6 +4271,12 @@ public func rdpListDisplays()throws  -> [LuminaRdpDisplay]  {
     )
 })
 }
+public func rdpPeerFingerprint()throws  -> String?  {
+    return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_rdp_peer_fingerprint($0
+    )
+})
+}
 public func rdpPoll()throws  -> LuminaVideoFrame?  {
     return try  FfiConverterOptionTypeLuminaVideoFrame.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_rdp_poll($0
@@ -4453,6 +4492,20 @@ public func secretSeal(key: Data, plaintext: Data)throws  -> Data  {
     )
 })
 }
+public func attachPresentSurface(handle: UInt64)  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_attach_present_surface(
+        FfiConverterUInt64.lower(handle),$0
+    )
+}
+}
+public func attachPresentViewToParent(view: UInt64, parent: UInt64) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_func_attach_present_view_to_parent(
+        FfiConverterUInt64.lower(view),
+        FfiConverterUInt64.lower(parent),$0
+    )
+})
+}
 public func certFingerprintFromPath(certPath: String)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_cert_fingerprint_from_path(
@@ -4462,6 +4515,23 @@ public func certFingerprintFromPath(certPath: String)throws  -> String  {
 }
 public func connect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_connect($0
+    )
+}
+}
+public func createPresentView() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_func_create_present_view($0
+    )
+})
+}
+public func destroyPresentView(handle: UInt64)  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_destroy_present_view(
+        FfiConverterUInt64.lower(handle),$0
+    )
+}
+}
+public func detachPresentSurface()  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_detach_present_surface($0
     )
 }
 }
@@ -4494,6 +4564,15 @@ public func moqConnect()throws   {try rustCallWithError(FfiConverterTypeLuminaFf
     uniffi_lumina_ffi_fn_func_moq_connect($0
     )
 }
+}
+/**
+ * Snapshot of in-process pipeline stage timings. Not glass-to-glass.
+ */
+public func pipelineLatencySnapshotJson() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_func_pipeline_latency_snapshot_json($0
+    )
+})
 }
 public func selectDisplay(index: UInt32)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_select_display(
@@ -4622,6 +4701,12 @@ public func vncHeight()throws  -> UInt32  {
 public func vncListDisplays()throws  -> [LuminaDisplay]  {
     return try  FfiConverterSequenceTypeLuminaDisplay.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_vnc_list_displays($0
+    )
+})
+}
+public func vncPeerFingerprint()throws  -> String?  {
+    return try  FfiConverterOptionString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_vnc_peer_fingerprint($0
     )
 })
 }
@@ -4758,20 +4843,6 @@ public func stopVpnTunnel()  {try! rustCall() {
     )
 }
 }
-public func decodeVpxFrame(codec: String, payload: Data, timestampUs: UInt64) -> LuminaVideoFrame?  {
-    return try!  FfiConverterOptionTypeLuminaVideoFrame.lift(try! rustCall() {
-    uniffi_lumina_ffi_fn_func_decode_vpx_frame(
-        FfiConverterString.lower(codec),
-        FfiConverterData.lower(payload),
-        FfiConverterUInt64.lower(timestampUs),$0
-    )
-})
-}
-public func releaseVpxDecoder()  {try! rustCall() {
-    uniffi_lumina_ffi_fn_func_release_vpx_decoder($0
-    )
-}
-}
 public func webrtcConnectHost(signalingUrl: String, sessionId: String, sessionToken: String?, stunUrl: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_webrtc_connect_host(
         FfiConverterString.lower(signalingUrl),
@@ -4847,6 +4918,9 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_lumina_ffi_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_companion_request() != 14701) {
+        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_capture_screenshot() != 30625) {
         return InitializationResult.apiChecksumMismatch
@@ -5013,6 +5087,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_rdp_list_displays() != 65346) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_rdp_peer_fingerprint() != 42326) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_rdp_poll() != 20508) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5100,10 +5177,25 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_secret_seal() != 5305) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_attach_present_surface() != 63873) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_attach_present_view_to_parent() != 26568) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_cert_fingerprint_from_path() != 43966) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_connect() != 28460) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_create_present_view() != 64841) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_destroy_present_view() != 16341) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_detach_present_surface() != 17074) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_disconnect() != 21181) {
@@ -5119,6 +5211,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_moq_connect() != 11365) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_pipeline_latency_snapshot_json() != 36) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_select_display() != 18142) {
@@ -5164,6 +5259,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_list_displays() != 10973) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_vnc_peer_fingerprint() != 19909) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_poll() != 46571) {
@@ -5221,12 +5319,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_stop_vpn_tunnel() != 43864) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_decode_vpx_frame() != 60268) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_lumina_ffi_checksum_func_release_vpx_decoder() != 18853) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_webrtc_connect_host() != 27493) {

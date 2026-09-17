@@ -44,6 +44,55 @@ work, and its monitor discovery also depends on XWayland's `DISPLAY`. A failure
 under Wayland never falls back to X11 capture. Ubuntu and Debian support require
 validation of their particular compositor, rather than changing a distro check.
 
+## Phone companion and Sunshine
+
+Sunshine compatibility is the primary streaming integration direction. Lumina owns
+its phone interface and semantic desktop controls; Sunshine can supply capture,
+encoding, audio and virtual input. A future native Lumina host remains an optional
+backend. The companion does not embed Moonlight or require launching its app.
+
+The current milestone adds an authenticated **control-only** connection. On the
+host, inside the logged-in Hyprland session:
+
+```bash
+./rust/target/release/lumina-host-agent --companion-only \
+  --bind 0.0.0.0:4433 --cert-out host-cert.der \
+  --device-password 'choose-a-strong-password' --on-disconnect none
+```
+
+Use **Open companion** on the host card in Lumina. This mode skips capture and
+encoder startup and never subscribes to video. It can run alongside Sunshine.
+The phone shows the active Omarchy theme, workspaces, windows and a bounded action
+catalog. Tap or swipe workspaces, focus a window, or search available actions.
+Read-only sessions can inspect the desktop but cannot change it. Snapshot polling
+does not count as user input for the host idle policy.
+
+Theme discovery supports Omarchy's current state directory and its older config
+location. Hyprland semantic control uses its local IPC socket. Host-defined shell
+commands and arbitrary Lua bindings are not exposed as executable phone actions.
+Menu actions open the desktop menu; full phone-native menu mirroring is separate
+work. Unsupported compositors return an explicit unavailable state.
+
+The Sunshine module currently performs bounded, read-only `/serverinfo` discovery.
+Pairing, app listing and streaming inside Lumina are **not implemented yet**; the
+control deck labels that limitation. Existing custom Lumina screen sharing remains
+available through the regular session entry. Starting video from a control-only
+session requires a separate streaming connection.
+
+Both direct clients and hosts must be rebuilt together: after authentication they
+now explicitly negotiate whether the session requires video. Older direct clients
+do not implement this acknowledgement. This avoids deadlocking a control-only
+connection while waiting for a video stream.
+
+The companion smoke probe checks snapshot correlation, reconnect and absence of a
+video stream. Its optional exercise only refocuses the current workspace/window:
+
+```bash
+LUMINA_DEVICE_PASSWORD='your-host-password' cargo run -p lumina-host-agent \
+  --manifest-path rust/Cargo.toml --example companion_probe -- \
+  --host HOST_IP:4433 --cert /path/to/host-cert.der --exercise-current
+```
+
 ## Virtual input access
 
 The Wayland input backend uses `/dev/uinput`. Give the host user access through a
@@ -120,7 +169,13 @@ On a real Arch/Omarchy machine with Hyprland 0.56.2 and PipeWire 1.6.8:
   move after registration worked; the original cursor position was restored.
 - A Mac received and decoded authenticated 640×360 AV1 video over LAN, then
   disconnected and repeated successfully after idle time.
-- Linux unit tests passed: capture 13, encoding 20 (one ignored), host 27.
+- Linux unit tests passed for capture, encoding, host, core and transport.
+- The companion probe authenticated twice, read one workspace/four windows and
+  eleven actions, refocused the current workspace/window, and received no video
+  stream. The host ran with capture and encoding disabled.
+- Android compilation, desktop engine/UI tests, and FFI request-correlation tests
+  passed. The themed deck was rendered and visually checked with fixture data.
+  Physical-phone interaction and the rebuilt iOS framework remain unverified.
 
 This is a functional smoke test, not a frame-rate or latency benchmark. Active-app
 typing, fractional scaling, multiple outputs, Tailscale, audio, and full viewer

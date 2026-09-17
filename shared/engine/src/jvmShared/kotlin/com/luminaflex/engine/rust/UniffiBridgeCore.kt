@@ -30,6 +30,8 @@ internal object UniffiBridgeCore {
 
     fun disconnect() = ffiJvmCall { uniffi.lumina_ffi.disconnect() }
 
+    fun companionRequest(actionJson: String): String = uniffi.lumina_ffi.companionRequest(actionJson)
+
     fun startMetricsPump(callback: (RustStreamMetrics) -> Unit) {
         uniffi.lumina_ffi.startMetricsPump(
             object : MetricsCallback {
