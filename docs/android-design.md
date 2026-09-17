@@ -1,14 +1,16 @@
 # Android design direction
 
-Lumina uses a quiet, warm light surface and a Tokyo Night-inspired dark palette.
-The Omarchy accent is the default for new configurations; wallpaper colors and
-other accents remain selectable. Live companion surfaces take their colors from
-the host, with text contrast corrected when necessary.
+The visual reference is Omarchy's desktop shell and launcher, including the
+user-supplied Omarchy 4 / Quickshell menu screenshot: a thin rectangular frame,
+contiguous command rows, small icons, restrained selection fills, and monospaced
+labels. This replaces the previous rounded Material dashboard direction.
 
-The shared type scale distinguishes 32sp page headlines, 22sp section titles,
-16sp primary reading text, and 14sp supporting text. Surface corners follow
-4/10/16/24/32dp roles. Primary touch controls retain at least 48dp hit targets.
-Backgrounds are solid rather than stacked ambient gradients.
+JetBrains Mono is bundled under its upstream SIL Open Font License. The default
+dark colors follow Tokyo Night; live companion surfaces use the host's theme,
+with text contrast corrected when needed. Alternative accents and light mode
+remain available. Panes have 0–4dp corners and touch targets remain at least 48dp.
+Android adapts the shell's visual language rather than running Quickshell itself.
+Reference: https://quickshell.org/ and https://omarchy.org/manual/themes/.
 
 ## Screen structure
 
@@ -20,7 +22,7 @@ Backgrounds are solid rather than stacked ambient gradients.
 - Desktop and Menu navigation stays in a persistent bottom dock; each page
   retains its navigation state.
 - Windows follow the active workspace, with focused windows first. All windows
-  remains one tap away, and search spans the desktop. Shortcut cards include
+  remains one tap away, and search spans the desktop. Shortcut rows include
   verified keyboard hints.
 - Polling skips overlapping refreshes; user actions wait their turn, and old
   session responses cannot replace the current session’s state.

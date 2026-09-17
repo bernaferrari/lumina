@@ -1,9 +1,8 @@
 package com.luminaflex.ui.components.session
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
@@ -12,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,23 +52,47 @@ internal fun CompanionFavorites(
     onToggle: (CompanionFavorite) -> Unit,
 ) {
     if (favorites.isEmpty()) return
-    Text("Favorites", style = MaterialTheme.typography.titleMedium)
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(favorites.distinctBy { it.key }, key = { it.key }) { favorite ->
-            val action = resolveFavoriteAction(favorite, snapshot)
-            Surface(color = foreground.copy(alpha = 0.08f), contentColor = foreground, shape = MaterialTheme.shapes.large) {
-                Row(Modifier.width(248.dp).heightIn(min = 88.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(
-                        Modifier.weight(1f).heightIn(min = 88.dp)
-                            .clickable(enabled = enabled && action != null, role = Role.Button) { action?.let(onInvoke) }
-                            .padding(start = 16.dp, top = 16.dp, bottom = 16.dp),
-                        verticalArrangement = Arrangement.Center,
+    CompanionSection("Pinned")
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        favorites.distinctBy { it.key }.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { favorite ->
+                    val action = resolveFavoriteAction(favorite, snapshot)
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        color = Color.Transparent,
+                        contentColor = foreground,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = RectangleShape,
                     ) {
-                        Text(favorite.label, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(if (action == null) "Unavailable on this host" else if (!enabled) "Controls paused" else "Tap to run", style = MaterialTheme.typography.bodySmall, color = foreground.copy(alpha = 0.8f))
+                        Column {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (action == null) "UNAVAILABLE" else "ACTION",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.weight(1f).padding(start = 12.dp),
+                                    color = foreground.copy(alpha = 0.75f),
+                                )
+                                FavoriteToggle(favorite, favorites, onToggle)
+                            }
+                            Column(
+                                Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                                    .clickable(enabled = enabled && action != null, role = Role.Button) { action?.let(onInvoke) }
+                                    .padding(start = 12.dp, end = 12.dp, bottom = 14.dp),
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Text(
+                                    favorite.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (!enabled && action != null) Text("Controls paused", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                     }
-                    FavoriteToggle(favorite, favorites, onToggle)
                 }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }

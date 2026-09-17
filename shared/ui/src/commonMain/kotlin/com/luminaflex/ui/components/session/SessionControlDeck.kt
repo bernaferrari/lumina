@@ -1,91 +1,38 @@
 package com.luminaflex.ui.components.session
 
-import com.luminaflex.domain.model.CompanionFavorite
-import com.luminaflex.domain.model.CompanionFavoriteSource
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DesktopWindows
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Wifi
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.automirrored.rounded.Launch
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.luminaflex.engine.protocol.DesktopCompanionAction
-import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
-import com.luminaflex.engine.protocol.DesktopCompanionTheme
-import com.luminaflex.engine.protocol.DesktopCompanionWindow
-import com.luminaflex.engine.protocol.DesktopCompanionWorkspace
+import androidx.compose.ui.unit.sp
+import com.luminaflex.domain.model.CompanionFavorite
+import com.luminaflex.domain.model.CompanionFavoriteSource
+import com.luminaflex.engine.protocol.*
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.pow
 
-/**
- * Semantic companion deck for Omarchy/Hyprland sessions.
- *
- * The host owns the command vocabulary. This UI only renders the returned
- * theme, workspaces, windows and shortcuts, so it never guesses a keybinding.
- * It deliberately has a tap path for every gesture path: edge swiping is a
- * shortcut, not the only way to change workspace or focus a window.
- */
+/** A touch-sized companion to Omarchy's framed windows and command menu. */
 @Composable
 internal fun SessionControlDeck(
     visible: Boolean,
@@ -103,9 +50,6 @@ internal fun SessionControlDeck(
     modifier: Modifier = Modifier,
 ) {
     if (!visible) return
-
-    // Refresh only while the deck is on-screen. This keeps a no-video session
-    // useful without turning every connected session into a polling client.
     LaunchedEffect(Unit) {
         onRefresh()
         while (true) {
@@ -113,447 +57,358 @@ internal fun SessionControlDeck(
             onRefresh()
         }
     }
-
-    var query by rememberSaveable { mutableStateOf("") }
     var menuVisible by rememberSaveable { mutableStateOf(false) }
-    val pageState = rememberSaveableStateHolder()
+    val pages = rememberSaveableStateHolder()
     val theme = companionTheme(snapshot?.theme)
-    val surface = theme.background
-    val foreground = theme.foreground
+    val fg = theme.foreground
     val accent = theme.accent
-    val muted = foreground
-    val content = snapshot
-
-    val baseScheme = if (companionContrastRatio(surface, Color.White) > companionContrastRatio(surface, Color.Black)) {
-        androidx.compose.material3.darkColorScheme()
-    } else androidx.compose.material3.lightColorScheme()
-    val hostScheme = baseScheme.copy(
-        primary = accent,
-        onPrimary = surface,
-        primaryContainer = surface,
-        onPrimaryContainer = accent,
-        secondary = accent,
-        onSecondary = surface,
-        secondaryContainer = surface,
-        onSecondaryContainer = foreground,
-        tertiary = accent,
-        onTertiary = surface,
-        tertiaryContainer = surface,
-        onTertiaryContainer = foreground,
-        error = foreground,
-        onError = surface,
-        errorContainer = surface,
-        onErrorContainer = foreground,
-        surfaceContainerLowest = surface,
-        surfaceContainerLow = surface,
-        surfaceContainer = surface,
-        surfaceContainerHigh = surface,
-        surfaceContainerHighest = surface,
-        surfaceTint = accent,
-        background = surface,
-        onBackground = foreground,
-        surface = surface,
-        onSurface = foreground,
-        onSurfaceVariant = foreground.copy(alpha = 0.8f),
-        outline = foreground.copy(alpha = 0.4f),
-        outlineVariant = foreground.copy(alpha = 0.2f),
+    val bg = theme.background
+    val scheme = (
+        if (companionContrastRatio(bg, Color.White) >
+            companionContrastRatio(bg, Color.Black)
+        ) {
+            darkColorScheme()
+        } else {
+            lightColorScheme()
+        }
+        ).copy(
+        primary = accent, onPrimary = bg, primaryContainer = bg, onPrimaryContainer = accent,
+        secondary = accent, onSecondary = bg, secondaryContainer = bg, onSecondaryContainer = fg,
+        tertiary = accent, onTertiary = bg, tertiaryContainer = bg, onTertiaryContainer = fg,
+        background = bg, onBackground = fg, surface = bg, onSurface = fg, onSurfaceVariant = fg.copy(alpha = 0.8f),
+        surfaceContainerLowest = bg, surfaceContainerLow = bg, surfaceContainer = bg,
+        surfaceContainerHigh = bg, surfaceContainerHighest = bg, surfaceTint = accent,
+        outline = fg.copy(alpha = 0.45f), outlineVariant = fg.copy(alpha = 0.2f),
+        error = fg, onError = bg, errorContainer = bg, onErrorContainer = fg,
     )
-    MaterialTheme(colorScheme = hostScheme) {
-    Surface(
-        modifier = modifier.fillMaxWidth().then(if (fullScreen) Modifier.fillMaxHeight() else Modifier),
-        color = surface,
-        contentColor = foreground,
-        shape = if (fullScreen) androidx.compose.ui.graphics.RectangleShape else MaterialTheme.shapes.extraLarge,
-        tonalElevation = 0.dp,
-    ) {
-        Column(Modifier.fillMaxWidth()) {
-        Column(
-            modifier =
-                Modifier
-                    .weight(1f, fill = fullScreen)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+    val enabled = snapshot?.supported == true && !watchOnly && errorMessage == null && snapshot.operation?.status != "running"
+    MaterialTheme(colorScheme = scheme) {
+        Surface(
+            modifier.fillMaxWidth().then(if (fullScreen) Modifier.fillMaxHeight() else Modifier),
+            color = bg,
+            contentColor = fg,
+            shape = RectangleShape,
         ) {
-            Row(verticalAlignment = Alignment.Top) {
-                Column(modifier = Modifier.weight(1f)) {
+            Column {
+                // The shell bar stays put while the selected page scrolls.
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(vertical = 16.dp)) {
+                        Text("LUMINA", style = MaterialTheme.typography.titleSmall, letterSpacing = 3.sp, color = accent)
+                        Text(
+                            hostName?.takeIf {
+                                it.isNotBlank()
+                            } ?: "omarchy",
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Text(
-                        text = hostName?.takeIf { it.isNotBlank() } ?: snapshot?.theme?.name?.takeIf { it.isNotBlank() } ?: "Desktop controls",
-                        style = MaterialTheme.typography.headlineSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = when {
-                            content == null && loading -> "Connecting to your desktop…"
-                            content == null -> "Can’t reach desktop controls"
-                            content.supported -> content.message ?: "Live desktop state"
-                            else -> content.message ?: "This computer does not support desktop controls"
+                        when {
+                            errorMessage != null -> "! STALE"
+                            watchOnly -> "VIEW"
+                            snapshot?.supported == true -> "● LIVE"
+                            loading -> "LINKING"
+                            else -> "OFFLINE"
                         },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = mutedColor(foreground),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                StatusPill(
-                    label = when {
-                        watchOnly -> "View only"
-                        errorMessage != null -> "Stale"
-                        loading && content == null -> "Connecting"
-                        content == null || !content.supported -> "Unavailable"
-                        else -> "Live"
-                    },
-                    color = if (watchOnly) accent else if (errorMessage != null) MaterialTheme.colorScheme.error else accent,
-                    icon = if (watchOnly) Icons.Rounded.Visibility else Icons.Rounded.Wifi,
-                )
-                IconButton(onClick = onRefresh, enabled = !loading) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh desktop state")
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = if (fullScreen) "Disconnect from computer" else "Close control deck")
-                }
-            }
-
-
-            when {
-                loading && content == null -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 22.dp),
-                        horizontalArrangement = Arrangement.Center,
-                    ) { CircularProgressIndicator(color = accent) }
-                }
-                errorMessage != null && content == null -> {
-                    DeckMessage(errorMessage, muted, onRefresh)
-                }
-                content == null || !content.supported -> {
-                    DeckMessage(content?.message ?: "Desktop controls are not available for this host.", muted, onRefresh)
-                }
-                else -> {
-                    content.operation?.let { operation ->
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (operation.status == "running") CircularProgressIndicator(modifier = Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
-                            Text(
-                                text = when (operation.status) {
-                                    "running" -> "${operation.label}…"
-                                    "succeeded" -> "${operation.label}: done"
-                                    "failed" -> "${operation.label}: ${operation.message ?: "could not complete"}"
-                                    else -> operation.label
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                    if (menuVisible) {
-                        if (watchOnly || errorMessage != null) {
-                            Text(if (watchOnly) "View only: browse the menu without changing the desktop." else "Refresh to use desktop actions again.", style = MaterialTheme.typography.bodySmall, color = mutedColor(foreground))
-                        }
-                        pageState.SaveableStateProvider("menu") {
-                        CompanionMenu(
-                            items = content.menu,
-                            actionsEnabled = !watchOnly && errorMessage == null && content.operation?.status != "running",
-                            foreground = foreground,
-                            accent = accent,
-                            onInvokeAction = onInvokeAction,
-                            favorites = favorites,
-                            onToggleFavorite = onToggleFavorite,
-                        )
-                        }
-                    } else {
-                        pageState.SaveableStateProvider("desktop") {
-                        CompanionContent(
-                            snapshot = content,
-                            query = query,
-                            onQueryChange = { query = it },
-                            watchOnly = watchOnly,
-                            actionsStale = errorMessage != null,
-                            accent = accent,
-                            foreground = foreground,
-                            onInvokeAction = onInvokeAction,
-                            favorites = favorites,
-                            onToggleFavorite = onToggleFavorite,
-                        )
-                        }
-                    }
-                    Text(
-                        "Screen sharing · Sunshine integration is in development",
-                        modifier = Modifier.padding(top = 2.dp),
                         style = MaterialTheme.typography.labelSmall,
-                        color = mutedColor(foreground),
+                        color = accent,
                     )
+                    IconButton(onClick = onRefresh, enabled = !loading) {
+                        Icon(Icons.Rounded.Refresh, "Refresh desktop", Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, if (fullScreen) "Disconnect" else "Close controls", Modifier.size(18.dp))
+                    }
+                }
+                HorizontalDivider(color = accent.copy(alpha = 0.45f))
+                Column(
+                    Modifier.weight(1f, fill = fullScreen).verticalScroll(rememberScrollState()).padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    when {
+                        loading && snapshot == null -> {
+                            LinearProgressIndicator(Modifier.fillMaxWidth(), color = accent)
+                            Text("Connecting to your desktop…", style = MaterialTheme.typography.bodyMedium)
+                        }
+                        snapshot == null || !snapshot.supported -> {
+                            Text(errorMessage ?: snapshot?.message ?: "Desktop controls are unavailable.")
+                            OutlinedButton(onClick = onRefresh, shape = RectangleShape) { Text("RETRY CONNECTION") }
+                        }
+                        else -> {
+                            if (watchOnly ||
+                                errorMessage != null
+                            ) {
+                                Text(
+                                    if (watchOnly) "View only — controls paused" else "Refresh to use desktop actions again.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            snapshot.operation?.let { op ->
+                                Text("${op.label} · ${op.status}", style = MaterialTheme.typography.bodySmall, color = accent)
+                            }
+                            if (menuVisible) {
+                                pages.SaveableStateProvider("menu") {
+                                    CompanionMenu(snapshot.menu, enabled, fg, accent, onInvokeAction, favorites, onToggleFavorite)
+                                }
+                            } else {
+                                pages.SaveableStateProvider("desktop") {
+                                    DesktopPage(snapshot, enabled, favorites, onToggleFavorite, onInvokeAction)
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider(color = accent.copy(alpha = 0.45f))
+                Row(Modifier.fillMaxWidth()) {
+                    listOf(false to "DESKTOP", true to "MENU").forEachIndexed { index, (menu, label) ->
+                        val selected = menuVisible == menu
+                        Column(
+                            Modifier.weight(1f).selectable(selected, role = Role.Tab, onClick = {
+                                menuVisible = menu
+                            }).background(if (selected) accent.copy(alpha = 0.08f) else Color.Transparent),
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Text("0${index + 1}", color = accent, style = MaterialTheme.typography.labelSmall)
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) fg else fg.copy(alpha = 0.7f),
+                                )
+                            }
+                            Box(Modifier.fillMaxWidth().height(2.dp).background(if (selected) accent else Color.Transparent))
+                        }
+                    }
                 }
             }
         }
-        HorizontalDivider(color = foreground.copy(alpha = 0.12f))
-        NavigationBar(containerColor = surface, tonalElevation = 0.dp, windowInsets = WindowInsets(0, 0, 0, 0)) {
-            listOf(false to "Desktop", true to "Menu").forEach { (isMenu, label) ->
-                NavigationBarItem(
-                    selected = menuVisible == isMenu,
-                    onClick = { menuVisible = isMenu },
-                    icon = { Icon(if (isMenu) Icons.Rounded.Tune else Icons.Rounded.DesktopWindows, null) },
-                    label = { Text(label) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = accent, selectedTextColor = foreground,
-                        indicatorColor = accent.copy(alpha = 0.18f),
-                        unselectedIconColor = mutedColor(foreground), unselectedTextColor = mutedColor(foreground),
-                    ),
-                )
-            }
-        }
-        }
-    }
     }
 }
 
 @Composable
-private fun StatusPill(label: String, color: Color, icon: androidx.compose.ui.graphics.vector.ImageVector) {
-    Surface(
-        color = color.copy(alpha = 0.16f),
-        contentColor = color,
-        shape = MaterialTheme.shapes.small,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium)
-        }
+internal fun CompanionSection(title: String, trailing: @Composable () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            title.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            letterSpacing = 1.5.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
+        trailing()
     }
 }
 
-private fun mutedColor(foreground: Color): Color = foreground.copy(alpha = 0.72f)
-
 @Composable
-private fun CompanionContent(
+private fun DesktopPage(
     snapshot: DesktopCompanionSnapshot,
-    query: String,
-    onQueryChange: (String) -> Unit,
-    watchOnly: Boolean,
-    actionsStale: Boolean,
-    accent: Color,
-    foreground: Color,
-    onInvokeAction: (DesktopCompanionAction) -> Unit,
+    enabled: Boolean,
     favorites: List<CompanionFavorite>,
     onToggleFavorite: (CompanionFavorite) -> Unit,
+    invoke: (DesktopCompanionAction) -> Unit,
 ) {
-    val enabled = !watchOnly && !actionsStale && snapshot.operation?.status != "running"
-    val normalizedQuery = query.trim().lowercase()
-    var showAllWindows by rememberSaveable { mutableStateOf(false) }
-    val windows = companionVisibleWindows(snapshot, query, showAllWindows)
-    val activeWorkspace = snapshot.workspaces.firstOrNull { it.active }
-    val otherWindowCount = snapshot.windows.count { it.workspaceId != activeWorkspace?.id }
-    val shortcuts = snapshot.shortcuts.filter { shortcut ->
-        normalizedQuery.isBlank() || listOf(shortcut.label, shortcut.shortcut, shortcut.id).any { it.contains(normalizedQuery, true) }
-    }
-    val muted = foreground
-
-    if (watchOnly) {
-        Text("View only · Desktop actions are paused.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    } else if (actionsStale) {
-        Text("Desktop state is stale; refresh before using actions.", color = MaterialTheme.colorScheme.error)
-    }
-
-    WorkspaceRail(
-        workspaces = snapshot.workspaces,
-        enabled = enabled,
-        accent = accent,
-        muted = muted,
-        foreground = foreground,
-        onInvokeAction = onInvokeAction,
-    )
-
-    CompanionFavorites(favorites, snapshot, enabled && snapshot.operation?.status != "running", foreground, onInvokeAction, onToggleFavorite)
-
+    var query by rememberSaveable { mutableStateOf("") }
+    var allWindows by rememberSaveable { mutableStateOf(false) }
+    val active = snapshot.workspaces.firstOrNull { it.active }
+    val windows = companionVisibleWindows(snapshot, query, allWindows)
+    val fg = MaterialTheme.colorScheme.onSurface
+    val accent = MaterialTheme.colorScheme.primary
+    WorkspaceStrip(snapshot.workspaces, enabled, invoke)
+    CompanionFavorites(favorites, snapshot, enabled, fg, invoke, onToggleFavorite)
     OutlinedTextField(
-        value = query,
-        onValueChange = onQueryChange,
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+        value = query, onValueChange = { query = it }, singleLine = true,
+        placeholder = { Text("Find a window or shortcut", style = MaterialTheme.typography.bodyMedium) },
+        leadingIcon = { Text(">", color = accent) },
         trailingIcon = if (query.isNotEmpty()) {
-            { IconButton(onClick = { onQueryChange("") }) { Icon(Icons.Rounded.Close, contentDescription = "Clear search") } }
-        } else null,
-        label = { Text("Find a window or action") },
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = foreground,
-            unfocusedTextColor = foreground,
-            focusedLabelColor = accent,
-            unfocusedLabelColor = muted,
-            focusedBorderColor = accent,
-            unfocusedBorderColor = muted,
-            cursorColor = accent,
-        ),
+            { IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, "Clear search") } }
+        } else {
+            null
+        },
+        shape = RectangleShape, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Find a window or shortcut" },
+        textStyle = MaterialTheme.typography.bodyMedium,
     )
-
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            if (normalizedQuery.isNotBlank()) "Matching windows" else if (showAllWindows || activeWorkspace == null) "All windows" else "On this workspace",
-            style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f),
-        )
-        if (normalizedQuery.isBlank() && activeWorkspace != null && (otherWindowCount > 0 || showAllWindows)) {
-            TextButton(onClick = { showAllWindows = !showAllWindows }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(if (showAllWindows) "This workspace" else "All windows")
+    CompanionSection(
+        if (query.isNotBlank()) {
+            "Results"
+        } else if (allWindows ||
+            active == null
+        ) {
+            "Windows"
+        } else {
+            "${active.name.ifBlank { active.id.toString() }} / windows"
+        },
+    ) {
+        if (query.isBlank() &&
+            active != null
+        ) {
+            TextButton(onClick = {
+                allWindows = !allWindows
+            }, shape = RectangleShape) { Text(if (allWindows) "LOCAL" else "ALL", style = MaterialTheme.typography.labelSmall) }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        windows.forEach { window ->
+            Surface(
+                onClick = { invoke(DesktopCompanionAction("focus_window", window.address)) },
+                enabled = enabled,
+                shape = RectangleShape,
+                border = BorderStroke(if (window.focused) 1.5.dp else 1.dp, if (window.focused) accent else fg.copy(alpha = 0.2f)),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth().semantics {
+                    stateDescription =
+                        if (window.focused) "Focused window" else "Unfocused window"
+                },
+            ) {
+                Column {
+                    Row(
+                        Modifier.fillMaxWidth().background(
+                            if (window.focused) accent.copy(alpha = 0.12f) else fg.copy(alpha = 0.04f),
+                        ).padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            window.app.ifBlank {
+                                "application"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (window.focused) accent else fg,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            if (window.focused) "● FOCUSED" else "WS ${window.workspaceId}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accent,
+                        )
+                    }
+                    Text(
+                        window.title.ifBlank {
+                            window.app
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(14.dp),
+                    )
+                }
             }
         }
-    }
-    if (windows.isNotEmpty()) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            windows.forEach { window -> WindowRow(window, enabled, muted, accent, onInvokeAction) }
+        if (windows.isEmpty()) {
+            Text(
+                if (query.isBlank()) "No windows on this workspace." else "No matching windows.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
     }
-
-    if (windows.isEmpty() && normalizedQuery.isBlank()) {
-        Text("No windows here yet. Switch workspaces or use a shortcut.", style = MaterialTheme.typography.bodyMedium, color = mutedColor(foreground))
+    val shortcuts = snapshot.shortcuts.filter {
+        query.isBlank() ||
+            it.label.contains(query.trim(), true) ||
+            it.shortcut.contains(query.trim(), true)
     }
-
     if (shortcuts.isNotEmpty()) {
-        Text("Shortcuts", style = MaterialTheme.typography.titleMedium)
-        if (favorites.isEmpty()) Text("Star the actions you use most to keep them close.", style = MaterialTheme.typography.bodySmall, color = mutedColor(foreground))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(shortcuts, key = { it.id }) { shortcut ->
-                Card(
-                    onClick = { if (enabled) onInvokeAction(DesktopCompanionAction("shortcut", shortcut.id)) },
-                    enabled = enabled,
-                    modifier = Modifier.widthIn(min = 132.dp, max = 200.dp).heightIn(min = 80.dp),
-                    colors = CardDefaults.cardColors(containerColor = foreground.copy(alpha = 0.08f), contentColor = foreground),
-                ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Keyboard, null, tint = accent, modifier = Modifier.weight(1f).size(20.dp))
-                            FavoriteToggle(CompanionFavorite(CompanionFavoriteSource.SHORTCUT, shortcut.id, shortcut.label), favorites, onToggleFavorite)
-                        }
-                        Text(shortcut.label, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (shortcut.shortcut.isNotBlank()) {
-                            Text(shortcut.shortcut, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = mutedColor(foreground))
+        CompanionSection("Shortcuts")
+        Column {
+            shortcuts.forEach { shortcut ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(onClick = {
+                        invoke(DesktopCompanionAction("shortcut", shortcut.id))
+                    }, enabled = enabled, shape = RectangleShape, modifier = Modifier.weight(1f), color = Color.Transparent) {
+                        Column(Modifier.padding(vertical = 12.dp, horizontal = 4.dp)) {
+                            Text(shortcut.label, style = MaterialTheme.typography.bodyMedium)
+                            Text(shortcut.shortcut, style = MaterialTheme.typography.bodySmall, color = accent)
                         }
                     }
+                    FavoriteToggle(
+                        CompanionFavorite(CompanionFavoriteSource.SHORTCUT, shortcut.id, shortcut.label),
+                        favorites,
+                        onToggleFavorite,
+                    )
                 }
+                HorizontalDivider(color = fg.copy(alpha = 0.12f))
             }
         }
     }
-    if (normalizedQuery.isNotBlank() && windows.isEmpty() && shortcuts.isEmpty()) {
-        Text(
-            if (normalizedQuery.isBlank()) "No windows or host actions are available yet." else "Nothing matches “${query.take(60)}”.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = muted,
-        )
-    }
+    Text("SCREEN SHARING / coming later", style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.7f))
 }
 
 @Composable
-private fun WorkspaceRail(
-    workspaces: List<DesktopCompanionWorkspace>,
-    enabled: Boolean,
-    accent: Color,
-    muted: Color,
-    foreground: Color,
-    onInvokeAction: (DesktopCompanionAction) -> Unit,
-) {
+private fun WorkspaceStrip(workspaces: List<DesktopCompanionWorkspace>, enabled: Boolean, invoke: (DesktopCompanionAction) -> Unit) {
     if (workspaces.isEmpty()) return
-    val density = LocalDensity.current
-    val swipeThresholdPx = with(density) { 48.dp.toPx() }
     val activeIndex = workspaces.indexOfFirst { it.active }
     val active = workspaces.getOrNull(activeIndex)
+    val accent = MaterialTheme.colorScheme.primary
+    val threshold = with(LocalDensity.current) { 48.dp.toPx() }
     fun activate(index: Int) {
-        if (enabled && index in workspaces.indices && index != activeIndex) {
-            onInvokeAction(DesktopCompanionAction("workspace", workspaces[index].id.toString()))
-        }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Workspaces", style = MaterialTheme.typography.titleMedium)
-        // Swiping this stage switches desktops. The rail below only scrolls and taps.
-        Surface(
-            color = accent.copy(alpha = 0.12f),
-            shape = MaterialTheme.shapes.large,
-            modifier = Modifier.fillMaxWidth().pointerInput(workspaces.map { it.id }, activeIndex, enabled) {
-                var accumulatedDrag = 0f
-                detectHorizontalDragGestures(
-                    onHorizontalDrag = { change, amount -> change.consume(); accumulatedDrag += amount },
-                    onDragEnd = {
-                        companionWorkspaceTargetIndex(activeIndex.takeIf { it >= 0 }, accumulatedDrag, workspaces.size, swipeThresholdPx)?.let { activate(it) }
-                        accumulatedDrag = 0f
-                    },
-                    onDragCancel = { accumulatedDrag = 0f },
-                )
-            },
+        if (enabled &&
+            index in workspaces.indices &&
+            index != activeIndex
         ) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { activate(activeIndex - 1) }, enabled = enabled && activeIndex > 0) {
-                    Icon(Icons.Rounded.ChevronLeft, "Previous workspace", tint = foreground)
-                }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(active?.name?.ifBlank { active.id.toString() } ?: "Choose a workspace", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (active != null) "${active.windows} windows · swipe to switch" else "Tap a workspace below", style = MaterialTheme.typography.bodySmall, color = mutedColor(foreground))
-                }
-                IconButton(onClick = { activate(activeIndex + 1) }, enabled = enabled && activeIndex >= 0 && activeIndex < workspaces.lastIndex) {
-                    Icon(Icons.Rounded.ChevronRight, "Next workspace", tint = foreground)
-                }
-            }
-        }
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(workspaces, key = { it.id }) { workspace ->
-                FilterChip(
-                    selected = workspace.active,
-                    onClick = { if (enabled) onInvokeAction(DesktopCompanionAction("workspace", workspace.id.toString())) },
-                    enabled = enabled,
-                    colors = FilterChipDefaults.filterChipColors(
-                        labelColor = foreground,
-                        selectedLabelColor = foreground,
-                        containerColor = foreground.copy(alpha = 0.08f),
-                        selectedContainerColor = accent.copy(alpha = 0.24f),
-                    ),
-                    label = { Text(workspace.name.ifBlank { workspace.id.toString() }) },
-                )
-            }
+            invoke(DesktopCompanionAction("workspace", workspaces[index].id.toString()))
         }
     }
-}
-
-@Composable
-private fun WindowRow(window: DesktopCompanionWindow, enabled: Boolean, muted: Color, accent: Color, onInvokeAction: (DesktopCompanionAction) -> Unit) {
-    Card(
-        onClick = { if (enabled) onInvokeAction(DesktopCompanionAction("focus_window", window.address)) },
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).semantics { stateDescription = if (window.focused) "Focused window" else "Unfocused window" },
-        border = if (window.focused) BorderStroke(1.dp, accent.copy(alpha = 0.5f)) else null,
-        colors = CardDefaults.cardColors(containerColor = if (window.focused) accent.copy(alpha = 0.12f) else muted.copy(alpha = 0.06f), contentColor = muted),
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().pointerInput(workspaces.map { it.id }, activeIndex, enabled) {
+                var distance = 0f
+                detectHorizontalDragGestures(onHorizontalDrag = { change, amount ->
+                    change.consume()
+                    distance += amount
+                }, onDragEnd = {
+                    companionWorkspaceTargetIndex(activeIndex.takeIf { it >= 0 }, distance, workspaces.size, threshold)?.let(::activate)
+                    distance =
+                        0f
+                }, onDragCancel = { distance = 0f })
+            },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Surface(color = accent.copy(alpha = 0.12f), shape = MaterialTheme.shapes.small, modifier = Modifier.padding(end = 12.dp).size(36.dp)) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(window.app.take(1).uppercase().ifBlank { "·" }, style = MaterialTheme.typography.titleMedium, color = accent)
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(window.title.ifBlank { window.app }, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f)) {
+                Text("WORKSPACE ${active?.id ?: "—"}", style = MaterialTheme.typography.labelSmall, color = accent, letterSpacing = 1.sp)
                 Text(
-                    "${window.app} · workspace ${window.workspaceId}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = muted,
+                    active?.name?.ifBlank {
+                        active.id.toString()
+                    } ?: "Desktop",
+                    style = MaterialTheme.typography.headlineLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Text(
+                    "${active?.windows ?: 0} windows · swipe to switch",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            if (window.focused) Text("Focused", style = MaterialTheme.typography.labelSmall, color = accent)
+            IconButton(onClick = {
+                activate(activeIndex - 1)
+            }, enabled = enabled && activeIndex > 0) { Icon(Icons.Rounded.ChevronLeft, "Previous workspace") }
+            IconButton(onClick = {
+                activate(activeIndex + 1)
+            }, enabled = enabled && activeIndex >= 0 && activeIndex < workspaces.lastIndex) {
+                Icon(Icons.Rounded.ChevronRight, "Next workspace")
+            }
         }
-    }
-}
-
-@Composable
-private fun DeckMessage(message: String, muted: Color, onRefresh: () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(message, color = muted)
-        Button(onClick = onRefresh) { Text("Try again") }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(workspaces, key = { it.id }) { workspace ->
+                Surface(
+                    onClick = { invoke(DesktopCompanionAction("workspace", workspace.id.toString())) },
+                    enabled = enabled,
+                    color = if (workspace.active) accent else Color.Transparent,
+                    contentColor = if (workspace.active) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurface,
+                    shape = RectangleShape,
+                    border = BorderStroke(1.dp, if (workspace.active) accent else MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp).semantics { selected = workspace.active },
+                ) {
+                    Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                        Text(workspace.id.toString(), style = MaterialTheme.typography.titleSmall)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -591,12 +446,7 @@ private fun parseHexColor(value: String): Color? {
 }
 
 /** Returns the destination workspace after a committed horizontal swipe. */
-internal fun companionWorkspaceTargetIndex(
-    activeIndex: Int?,
-    dragDistance: Float,
-    workspaceCount: Int,
-    thresholdPx: Float = 48f,
-): Int? {
+internal fun companionWorkspaceTargetIndex(activeIndex: Int?, dragDistance: Float, workspaceCount: Int, thresholdPx: Float = 48f): Int? {
     if (activeIndex == null || workspaceCount == 0 || kotlin.math.abs(dragDistance) < thresholdPx) return null
     val active = activeIndex.coerceIn(0, workspaceCount - 1)
     return (active + if (dragDistance < 0f) 1 else -1).coerceIn(0, workspaceCount - 1)
