@@ -8,6 +8,10 @@ import android.util.Rational
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.fragment.app.FragmentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import org.koin.core.context.GlobalContext
 import com.luminaflex.engine.platform.initPlatformContext
 import com.luminaflex.eventlog.initEventLogContext
 import com.luminaflex.ui.LuminaApp
@@ -21,7 +25,8 @@ import org.koin.android.ext.koin.androidContext
 
 class MainActivity : FragmentActivity() {
     private var sessionActive = false
-    private var initialDeepLink: String? = null
+    private var deepLinkRevision by mutableStateOf(0)
+    private var initialDeepLink by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,20 +40,20 @@ class MainActivity : FragmentActivity() {
         initHostPreviewContext(this)
         bindSessionPictureInPictureHandler { active -> setSessionPictureInPictureActive(active) }
 
-        startLuminaKoin {
-            androidContext(this@MainActivity)
+        if (GlobalContext.getOrNull() == null) {
+            startLuminaKoin { androidContext(applicationContext) }
         }
 
         setContent {
-            LuminaApp(initialDeepLink = initialDeepLink)
+            LuminaApp(initialDeepLink = initialDeepLink, deepLinkRevision = deepLinkRevision)
         }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
+        deepLinkRevision++
         initialDeepLink = intent.dataString
         setIntent(intent)
-        setContent { LuminaApp(initialDeepLink = initialDeepLink) }
     }
 
     fun setSessionPictureInPictureActive(active: Boolean) {

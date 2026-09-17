@@ -14,6 +14,13 @@ internal fun requirePlatformContext(): Context = checkNotNull(appContext) {
 }
 
 actual fun resolveHostCertPath(configPath: String): String {
+    // Pairing certificates are staged in the app's cache. Preserve their
+    // absolute path instead of searching assets for the same basename.
+    val direct = File(configPath)
+    if (direct.isAbsolute) {
+        require(direct.isFile) { "Host certificate file is missing" }
+        return direct.absolutePath
+    }
     val context = appContext ?: return configPath
     val fileName = configPath.substringAfterLast('/')
     val target = File(context.filesDir, fileName)

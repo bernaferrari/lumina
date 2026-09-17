@@ -42,6 +42,7 @@ class DefaultHostEndpointResolver(
                 else -> connectivity.defaultQuicPort
             }
         val relayUrl = profile.relayUrl ?: connectivity.relayUrl
+        val pairingCertificate = config.security.pairingCertificates[hostId]
 
         if (isRelayDeviceId(hostId) && relayUrl != null) {
             val password =
@@ -76,16 +77,17 @@ class DefaultHostEndpointResolver(
         val registered = hostRegistry.get(hostId) ?: hostRegistry.findByName(hostId)
         if (tailscaleWanted && connectivity.preferTailscaleOverLan) {
             val registeredPort = registered?.port ?: defaultPort
-            resolveTailscale(hostId, registeredPort)?.let { return it }
+            resolveTailscale(hostId, registeredPort, pairingCertificate)?.let { return it }
             registered?.let { known ->
-                resolveTailscale(known.displayName, known.port)?.let { return it }
-                resolveTailscale(known.id, known.port)?.let { return it }
+                resolveTailscale(known.displayName, known.port, pairingCertificate)?.let { return it }
+                resolveTailscale(known.id, known.port, pairingCertificate)?.let { return it }
             }
         }
 
-        registered?.let { registered ->
+        registered?.takeIf { !it.address.isNullOrBlank() }?.let { registered ->
             return ResolvedEndpoint(
                 hostAddress = formatHostPort(registered.address, registered.port),
+                hostCertB64 = pairingCertificate,
                 path = registered.path,
             )
         }
@@ -102,18 +104,20 @@ class DefaultHostEndpointResolver(
                     }
                 return ResolvedEndpoint(
                     hostAddress = address,
+                    hostCertB64 = pairingCertificate,
                     path = ConnectivityPath.PRECONNECT,
                 )
             }
 
         if (tailscaleWanted) {
-            resolveTailscale(hostId, defaultPort)?.let { return it }
+            resolveTailscale(hostId, defaultPort, pairingCertificate)?.let { return it }
         }
 
         if (connectivity.wireguardEnabled) {
             wireguardProbe.resolvePeer(hostId, config = null)?.let { ip ->
                 return ResolvedEndpoint(
                     hostAddress = formatHostPort(ip, defaultPort),
+                    hostCertB64 = pairingCertificate,
                     path = ConnectivityPath.WIREGUARD,
                 )
             }
@@ -122,6 +126,7 @@ class DefaultHostEndpointResolver(
         parseHostPort(hostId, defaultPort)?.let { hostPort ->
             return ResolvedEndpoint(
                 hostAddress = formatHostPort(hostPort.host, hostPort.port),
+                hostCertB64 = pairingCertificate,
                 path = ConnectivityPath.DIRECT_P2P,
             )
         }
@@ -131,6 +136,7 @@ class DefaultHostEndpointResolver(
             parseHostPort(manual, defaultPort)?.let { hostPort ->
                 return ResolvedEndpoint(
                     hostAddress = formatHostPort(hostPort.host, hostPort.port),
+                    hostCertB64 = pairingCertificate,
                     path = ConnectivityPath.MANUAL,
                 )
             }
@@ -161,10 +167,11 @@ class DefaultHostEndpointResolver(
         )
     }
 
-    private suspend fun resolveTailscale(hostId: String, defaultPort: Int): ResolvedEndpoint? =
+    private suspend fun resolveTailscale(hostId: String, defaultPort: Int, pairingCertificate: String?): ResolvedEndpoint? =
         tailscaleProbe.resolvePeer(hostId)?.let { ip ->
             ResolvedEndpoint(
                 hostAddress = formatHostPort(ip, defaultPort),
+                hostCertB64 = pairingCertificate,
                 path = ConnectivityPath.TAILSCALE,
             )
         }

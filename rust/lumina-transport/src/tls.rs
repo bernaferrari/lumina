@@ -39,6 +39,21 @@ impl SelfSigned {
 
 pub fn load_identity(cert_path: &Path, key_path: &Path) -> Result<SelfSigned> {
     let cert = fs::read(cert_path).map_err(|e| LuminaError::Transport(e.to_string()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if fs::metadata(key_path)
+            .map_err(|e| LuminaError::Transport(e.to_string()))?
+            .permissions()
+            .mode()
+            & 0o077
+            != 0
+        {
+            return Err(LuminaError::Transport(
+                "host private key must have owner-only permissions".into(),
+            ));
+        }
+    }
     let key = fs::read(key_path).map_err(|e| LuminaError::Transport(e.to_string()))?;
     let identity = SelfSigned::from_der(cert, key)?;
     server_config(&identity)?;
@@ -52,7 +67,13 @@ pub fn write_identity(cert_path: &Path, key_path: &Path, identity: &SelfSigned) 
     if let Some(parent) = key_path.parent() {
         fs::create_dir_all(parent).map_err(|e| LuminaError::Transport(e.to_string()))?;
     }
-    fs::write(cert_path, &identity.cert_bytes)
+    use std::io::Write as _;
+    let mut cert = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(cert_path)
+        .map_err(|e| LuminaError::Transport(e.to_string()))?;
+    cert.write_all(&identity.cert_bytes)
         .map_err(|e| LuminaError::Transport(e.to_string()))?;
     #[cfg(unix)]
     {
@@ -128,10 +149,14 @@ pub fn server_config_with_transport(
     identity: &SelfSigned,
     transport: Arc<quinn::TransportConfig>,
 ) -> Result<quinn::ServerConfig> {
-    let mut server_crypto = rustls::ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(vec![identity.cert()], identity.key())
-        .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    let mut server_crypto = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])
+    .map_err(|error| LuminaError::Transport(error.to_string()))?
+    .with_no_client_auth()
+    .with_single_cert(vec![identity.cert()], identity.key())
+    .map_err(|error| LuminaError::Transport(error.to_string()))?;
     server_crypto.alpn_protocols = vec![b"lumina/1".to_vec()];
     let mut server_config = quinn::ServerConfig::with_crypto(Arc::new(
         quinn::crypto::rustls::QuicServerConfig::try_from(server_crypto)
@@ -155,10 +180,13 @@ pub fn client_config_from_cert_with_transport(
 ) -> Result<quinn::ClientConfig> {
     let trusted = cert.as_ref().to_vec();
     let verifier = Arc::new(TrustedCertVerifier { trusted });
-    let mut client_crypto = ClientConfig::builder()
-        .dangerous()
-        .with_custom_certificate_verifier(verifier)
-        .with_no_client_auth();
+    let mut client_crypto =
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .map_err(|error| LuminaError::Transport(error.to_string()))?
+            .dangerous()
+            .with_custom_certificate_verifier(verifier)
+            .with_no_client_auth();
     client_crypto.alpn_protocols = vec![b"lumina/1".to_vec()];
 
     let mut client_config = quinn::ClientConfig::new(Arc::new(

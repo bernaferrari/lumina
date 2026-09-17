@@ -30,7 +30,7 @@ private data class PairingPayload(
     val name: String,
     val address: String,
     val certificate: String,
-    val credential: String? = null,
+    val credential: String,
 )
 
 data class ParsedPairing(
@@ -75,9 +75,12 @@ class PairingImportCoordinator(
             config.copy(
                 security = config.security.copy(
                     trustedCertFingerprints = config.security.trustedCertFingerprints + (parsed.hostId to parsed.fingerprint),
+                    pairingCertificates = config.security.pairingCertificates +
+                        (parsed.hostId to Base64.Default.encode(parsed.certificateDer)),
                 ),
                 connectivity = config.connectivity.copy(
-                    preconnectHosts = (config.connectivity.preconnectHosts + "${parsed.hostId}@${parsed.address}").distinct(),
+                    preconnectHosts = (config.connectivity.preconnectHosts.filterNot { it.substringBefore('@') == parsed.hostId } +
+                        "${parsed.hostId}@${parsed.address}").distinct(),
                 ),
             )
         }
@@ -98,7 +101,8 @@ class PairingImportCoordinator(
 
 internal object PairingImportParser {
     @OptIn(ExperimentalEncodingApi::class)
-    fun parse(raw: String): Result<ParsedPairing> = runCatching {
+    fun parse(raw: String): Result<ParsedPairing> {
+        val result = runCatching {
         require(raw.length in 1..16_384) { "Pairing link is too large" }
         val value = raw.trim()
         require(value.startsWith("lumina://host?", ignoreCase = true)) { "Unsupported pairing link" }
@@ -106,7 +110,8 @@ internal object PairingImportParser {
         require(encoded.startsWith("data=") && encoded.none { it == '&' || it == '#' }) { "Invalid pairing query" }
         val data = encoded.removePrefix("data=")
         require(data.isNotEmpty() && data.length <= 12_000 && data.matches(Regex("[A-Za-z0-9_-]+={0,2}"))) { "Invalid pairing payload" }
-        val jsonBytes = Base64.UrlSafe.decode(data)
+        val paddedData = data.padEnd((data.length + 3) / 4 * 4, '=')
+        val jsonBytes = Base64.UrlSafe.decode(paddedData)
         require(jsonBytes.size <= 9_000) { "Pairing payload is too large" }
         val payload = Json.decodeFromString<PairingPayload>(jsonBytes.decodeToString())
         require(payload.version == 1) { "Unsupported pairing version" }
@@ -115,11 +120,16 @@ internal object PairingImportParser {
         require(parsed.host.length <= 255 && parsed.port in 1..65535) { "Invalid pairing endpoint" }
         require(parsed.host.none { it.isWhitespace() || it in "/\\" }) { "Invalid pairing hostname" }
         val cert = decodeCertificate(payload.certificate)
-        require(cert.size in 64..16_384 && cert.first() == 0x30.toByte()) { "Invalid certificate" }
+        require(cert.size in 64..16_384 && cert.first() == 0x30.toByte() && CertificateFingerprint.isX509Der(cert)) { "Invalid certificate" }
         require(!looksLikePrivateKey(cert) && cert.decodeToString().contains("PRIVATE KEY", ignoreCase = true).not()) { "Private keys are not accepted" }
-        val credential = payload.credential?.trim()?.takeIf { it.isNotEmpty() }?.also { require(it.length <= 4096) }
+        val credential = payload.credential.trim().also { require(it.length in 1..512) }
         ParsedPairing(name, parsed.host, parsed.port, cert, credential)
-    }.recover { throw IllegalArgumentException("Invalid pairing link") }
+        }.fold(
+        onSuccess = { Result.success(it) },
+        onFailure = { Result.failure(IllegalArgumentException("Invalid pairing link")) },
+        )
+        return result
+    }
 
     private fun looksLikePrivateKey(der: ByteArray): Boolean =
         der.size >= 6 && der[0] == 0x30.toByte() && der[2] == 0x02.toByte() &&
@@ -127,10 +137,11 @@ internal object PairingImportParser {
 
     @OptIn(ExperimentalEncodingApi::class)
     private fun decodeCertificate(value: String): ByteArray =
-        runCatching { Base64.UrlSafe.decode(value) }
-            .getOrElse { Base64.Default.decode(value) }
+        if (value.any { it == '+' || it == '/' }) Base64.Default.decode(value)
+        else Base64.UrlSafe.decode(value)
 }
 
 internal expect object CertificateFingerprint {
     fun sha256Hex(value: ByteArray): String
+    fun isX509Der(value: ByteArray): Boolean
 }
