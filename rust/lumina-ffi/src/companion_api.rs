@@ -115,6 +115,44 @@ mod tests {
     }
 
     #[test]
+    fn overview_fields_survive_native_response_forwarding() {
+        let request_id = "companion-test-overview";
+        let wire = serde_json::json!({
+            "request_id":request_id,
+            "snapshot":{
+                "schema":1,"supported":true,"video_enabled":false,
+                "capabilities":["move_window_to_workspace"],
+                "workspaces":[],"shortcuts":[],
+                "windows":[{
+                    "address":"0xabc","title":"Terminal","app":"terminal",
+                    "workspace_id":2,"focused":false,"floating":true,
+                    "x":-1920,"y":24,"width":1000,"height":800
+                }]
+            }
+        });
+        let (sender, receiver) = std::sync::mpsc::channel();
+        ENGINE
+            .lock()
+            .pending_companion
+            .insert(request_id.into(), sender);
+        complete_companion_response(serde_json::from_value(wire.clone()).unwrap());
+        let forwarded: serde_json::Value = serde_json::from_str(
+            &receiver
+                .recv_timeout(Duration::from_secs(1))
+                .expect("forwarded response"),
+        )
+        .unwrap();
+        assert_eq!(
+            forwarded["snapshot"]["capabilities"],
+            wire["snapshot"]["capabilities"]
+        );
+        assert_eq!(
+            forwarded["snapshot"]["windows"],
+            wire["snapshot"]["windows"]
+        );
+    }
+
+    #[test]
     fn invalid_action_returns_bounded_json_error() {
         let response = companion_request("{".to_owned());
         assert!(response.contains("invalid companion action"));

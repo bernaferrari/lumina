@@ -20,6 +20,8 @@ use std::time::Instant;
 mod companion_menu;
 #[path = "companion_operation.rs"]
 mod companion_operation;
+#[path = "companion_overview.rs"]
+mod companion_overview;
 
 const IPC_TIMEOUT: Duration = Duration::from_millis(600);
 const MAX_IPC_BYTES: usize = 1024 * 1024;
@@ -43,6 +45,9 @@ fn handle_sync(request: &CompanionRequest, allow_input: bool) -> CompanionRespon
         "video" => Err("video is negotiated by the session layer".to_owned()),
         "workspace" if allow_input => dispatch_workspace(request.action.target.as_deref()),
         "focus_window" if allow_input => dispatch_focus_window(request.action.target.as_deref()),
+        "move_window_to_workspace" if allow_input => {
+            dispatch_move_window(request.action.target.as_deref())
+        }
         "shortcut" if allow_input => dispatch_shortcut(request.action.target.as_deref()),
         "focus_left" | "focus_right" | "focus_up" | "focus_down" | "workspace_next"
         | "workspace_previous" | "fullscreen" | "floating" | "menu" | "theme_menu"
@@ -53,11 +58,23 @@ fn handle_sync(request: &CompanionRequest, allow_input: bool) -> CompanionRespon
         }
         "theme" if allow_input => dispatch_theme(request.action.target.as_deref()),
         "menu_action" if allow_input => dispatch_menu_action(request.action.target.as_deref()),
-        "workspace" | "focus_window" | "shortcut" | "focus_left" | "focus_right" | "focus_up"
-        | "focus_down" | "workspace_next" | "workspace_previous" | "fullscreen" | "floating"
-        | "menu" | "theme_menu" | "system_menu" | "theme" | "menu_action" => {
-            Err("companion actions are disabled".to_owned())
-        }
+        "workspace"
+        | "focus_window"
+        | "shortcut"
+        | "focus_left"
+        | "focus_right"
+        | "focus_up"
+        | "focus_down"
+        | "workspace_next"
+        | "workspace_previous"
+        | "fullscreen"
+        | "floating"
+        | "menu"
+        | "theme_menu"
+        | "system_menu"
+        | "theme"
+        | "menu_action"
+        | "move_window_to_workspace" => Err("companion actions are disabled".to_owned()),
         _ => Err("unsupported companion action".to_owned()),
     };
     match result {
@@ -92,21 +109,32 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
             .into_iter()
             .flatten()
             .take(MAX_ITEMS)
-            .map(|window| CompanionWindow {
-                address: bounded_value_string(window, "address"),
-                title: bounded_value_string(window, "title"),
-                app: window
-                    .get("class")
-                    .and_then(as_string)
-                    .map(|value| bounded_string(&value))
-                    .unwrap_or_else(|| bounded_value_string(window, "initialClass")),
-                workspace_id: window
-                    .get("workspace")
-                    .and_then(|v| v.get("id"))
-                    .and_then(as_i32)
-                    .unwrap_or(-1),
-                focused: window.get("address").and_then(as_string).as_deref()
-                    == focused_address.as_deref(),
+            .map(|window| {
+                let geometry = companion_overview::window_geometry(window);
+                CompanionWindow {
+                    address: bounded_value_string(window, "address"),
+                    title: bounded_value_string(window, "title"),
+                    app: window
+                        .get("class")
+                        .and_then(as_string)
+                        .map(|value| bounded_string(&value))
+                        .unwrap_or_else(|| bounded_value_string(window, "initialClass")),
+                    workspace_id: window
+                        .get("workspace")
+                        .and_then(|v| v.get("id"))
+                        .and_then(as_i32)
+                        .unwrap_or(-1),
+                    focused: window.get("address").and_then(as_string).as_deref()
+                        == focused_address.as_deref(),
+                    x: geometry.map(|g| g.0),
+                    y: geometry.map(|g| g.1),
+                    width: geometry.map(|g| g.2),
+                    height: geometry.map(|g| g.3),
+                    floating: window
+                        .get("floating")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                }
             })
             .collect::<Vec<_>>();
 
@@ -143,6 +171,7 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
                 .collect(),
             menu: companion_menu::build(),
             operation: companion_operation::current(),
+            capabilities: vec!["move_window_to_workspace".to_owned()],
             video_enabled: false,
         })
     }
@@ -189,6 +218,23 @@ fn dispatch_focus_window(target: Option<&str>) -> Result<DesktopCompanionSnapsho
 
 #[cfg(not(target_os = "linux"))]
 fn dispatch_focus_window(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    Err("Hyprland companion is only supported on Linux".to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_move_window(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    let target = companion_overview::MoveWindowTarget::parse(target)?;
+    // Never act on the phone's cached overview without rechecking live state.
+    let clients = ipc_json("clients")?;
+    let workspaces = ipc_json("workspaces")?;
+    target.validate_current(&clients, &workspaces)?;
+    let (legacy, lua) = target.commands();
+    dispatch_legacy_or_lua(&legacy, &lua)?;
+    snapshot()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dispatch_move_window(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
     Err("Hyprland companion is only supported on Linux".to_owned())
 }
 
@@ -814,6 +860,25 @@ mod tests {
             lua_focus_window_command("0xabc"),
             r##"dispatch hl.dsp.focus({ window = "address:0xabc" })"##
         );
+    }
+
+    #[test]
+    fn denies_workspace_move_before_parsing_or_accessing_compositor() {
+        let response = handle_sync(
+            &CompanionRequest {
+                request_id: "deny-move".into(),
+                action: CompanionAction {
+                    action_type: "move_window_to_workspace".into(),
+                    target: Some("malformed".into()),
+                },
+            },
+            false,
+        );
+        assert_eq!(
+            response.error.as_deref(),
+            Some("companion actions are disabled")
+        );
+        assert!(response.snapshot.is_none());
     }
 
     #[test]
