@@ -16,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -124,10 +125,12 @@ internal fun SessionControlDeck(
             Column {
                 // The shell bar stays put while the selected page scrolls.
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                    Row(Modifier.weight(1f).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(hostName?.takeIf { it.isNotBlank() } ?: "Omarchy", style = MaterialTheme.typography.titleMedium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(when {
+                        if (errorMessage == null && !watchOnly && snapshot?.supported == true && actionStatus == null) {
+                            Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(accent).semantics { contentDescription = "Connected" })
+                        } else Text(when {
                             errorMessage != null -> "Connection needs attention"
                             watchOnly -> "View only"
                             snapshot?.supported == true -> actionStatus ?: "Connected"
@@ -155,7 +158,7 @@ internal fun SessionControlDeck(
                 Column(
                     Modifier.weight(1f, fill = fullScreen)
                         .then(if (selectedPage != "remote" || !boundedRemote) Modifier.verticalScroll(contentScrollState) else Modifier)
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = if (selectedPage == "remote") 8.dp else 16.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     when {
@@ -213,12 +216,11 @@ internal fun SessionControlDeck(
                         }
                     }
                 }
-                HorizontalDivider(color = fg.copy(alpha = 0.1f))
-                Row(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     listOf("remote" to "Remote", "desktop" to "Desktop", "deck" to "Deck", "menu" to "Menu").forEach { (page, label) ->
                         val selected = selectedPage == page
                         Column(
-                            Modifier.weight(1f).selectable(selected, role = Role.Tab, onClick = {
+                            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).selectable(selected, role = Role.Tab, onClick = {
                                 selectedPage = page
                                 scope.launch { contentScrollState.scrollTo(0) }
                             }).background(if (selected) accent.copy(alpha = 0.08f) else Color.Transparent),
@@ -230,22 +232,12 @@ internal fun SessionControlDeck(
                                 else -> Icons.Rounded.DesktopWindows
                             }
                             val tint = if (selected) accent else fg.copy(alpha = 0.7f)
-                            if (compactLandscape) {
-                                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                                    Icon(icon, null, Modifier.size(20.dp), tint = tint)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(label, style = MaterialTheme.typography.labelLarge, color = tint)
-                                }
-                            } else {
-                                Column(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
-                                    Icon(icon, null, Modifier.size(20.dp), tint = tint)
-                                    Text(label, style = MaterialTheme.typography.labelLarge, color = tint)
-                                }
+                            Column(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+                                Icon(icon, null, Modifier.size(18.dp), tint = tint)
+                                Text(label, style = MaterialTheme.typography.labelSmall, color = tint)
                             }
-                            Box(Modifier.fillMaxWidth().height(2.dp).background(if (selected) accent else Color.Transparent))
                         }
                     }
                 }
