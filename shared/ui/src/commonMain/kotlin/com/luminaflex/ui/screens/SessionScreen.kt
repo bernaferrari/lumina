@@ -279,7 +279,6 @@ fun SessionScreen(
                                 Modifier
                                     .align(Alignment.Center)
                                     .fillMaxWidth()
-                                    .luminaSafeDrawingPadding()
                             } else {
                                 Modifier
                                     .align(Alignment.BottomCenter)

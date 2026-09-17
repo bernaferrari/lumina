@@ -17,7 +17,13 @@ Backgrounds are solid rather than stacked ambient gradients.
 - Pairing previews the host and certificate fingerprint before saving credentials.
 - Desktop controls occupy a dedicated screen without streaming overlays.
 - Workspace swiping uses a dedicated stage; the workspace rail scrolls and taps.
-- Windows are selectable cards; shortcut cards include verified keyboard hints.
+- Desktop and Menu navigation stays in a persistent bottom dock; each page
+  retains its navigation state.
+- Windows follow the active workspace, with focused windows first. All windows
+  remains one tap away, and search spans the desktop. Shortcut cards include
+  verified keyboard hints.
+- Polling skips overlapping refreshes; user actions wait their turn, and old
+  session responses cannot replace the current session’s state.
 - Menu navigation stays local until a supported action is selected.
 - Starred shortcuts and menu actions appear as per-computer favorites. Saved
   references resolve against current host metadata; unavailable actions stay

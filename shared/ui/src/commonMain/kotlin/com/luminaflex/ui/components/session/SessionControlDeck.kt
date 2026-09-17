@@ -31,6 +31,15 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.automirrored.rounded.Launch
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -44,6 +53,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -103,8 +114,9 @@ internal fun SessionControlDeck(
         }
     }
 
-    var query by remember { mutableStateOf("") }
-    var menuVisible by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var menuVisible by rememberSaveable { mutableStateOf(false) }
+    val pageState = rememberSaveableStateHolder()
     val theme = companionTheme(snapshot?.theme)
     val surface = theme.background
     val foreground = theme.foreground
@@ -154,9 +166,11 @@ internal fun SessionControlDeck(
         shape = if (fullScreen) androidx.compose.ui.graphics.RectangleShape else MaterialTheme.shapes.extraLarge,
         tonalElevation = 0.dp,
     ) {
+        Column(Modifier.fillMaxWidth()) {
         Column(
             modifier =
                 Modifier
+                    .weight(1f, fill = fullScreen)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -172,10 +186,10 @@ internal fun SessionControlDeck(
                     )
                     Text(
                         text = when {
-                            content == null && loading -> "Connecting to desktop state…"
-                            content == null -> "Desktop companion unavailable"
+                            content == null && loading -> "Connecting to your desktop…"
+                            content == null -> "Can’t reach desktop controls"
                             content.supported -> content.message ?: "Live desktop state"
-                            else -> content.message ?: "This host does not expose desktop controls"
+                            else -> content.message ?: "This computer does not support desktop controls"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = mutedColor(foreground),
@@ -194,17 +208,14 @@ internal fun SessionControlDeck(
                     color = if (watchOnly) accent else if (errorMessage != null) MaterialTheme.colorScheme.error else accent,
                     icon = if (watchOnly) Icons.Rounded.Visibility else Icons.Rounded.Wifi,
                 )
+                IconButton(onClick = onRefresh, enabled = !loading) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh desktop state")
+                }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, contentDescription = if (fullScreen) "Disconnect from computer" else "Close control deck")
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DeckTab("Desktop", selected = !menuVisible, icon = Icons.Rounded.DesktopWindows) { menuVisible = false }
-                DeckTab("Menu", selected = menuVisible, icon = Icons.Rounded.Tune) { menuVisible = true }
-                IconButton(onClick = onRefresh, enabled = !loading) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh desktop state")
-                }
-            }
+
 
             when {
                 loading && content == null -> {
@@ -237,8 +248,9 @@ internal fun SessionControlDeck(
                     }
                     if (menuVisible) {
                         if (watchOnly || errorMessage != null) {
-                            Text(if (watchOnly) "View only: browse the menu without changing the desktop." else "Refresh to re-enable desktop actions.", style = MaterialTheme.typography.bodySmall, color = mutedColor(foreground))
+                            Text(if (watchOnly) "View only: browse the menu without changing the desktop." else "Refresh to use desktop actions again.", style = MaterialTheme.typography.bodySmall, color = mutedColor(foreground))
                         }
+                        pageState.SaveableStateProvider("menu") {
                         CompanionMenu(
                             items = content.menu,
                             actionsEnabled = !watchOnly && errorMessage == null && content.operation?.status != "running",
@@ -248,7 +260,9 @@ internal fun SessionControlDeck(
                             favorites = favorites,
                             onToggleFavorite = onToggleFavorite,
                         )
+                        }
                     } else {
+                        pageState.SaveableStateProvider("desktop") {
                         CompanionContent(
                             snapshot = content,
                             query = query,
@@ -261,6 +275,7 @@ internal fun SessionControlDeck(
                             favorites = favorites,
                             onToggleFavorite = onToggleFavorite,
                         )
+                        }
                     }
                     Text(
                         "Screen sharing · Sunshine integration is in development",
@@ -271,26 +286,25 @@ internal fun SessionControlDeck(
                 }
             }
         }
+        HorizontalDivider(color = foreground.copy(alpha = 0.12f))
+        NavigationBar(containerColor = surface, tonalElevation = 0.dp, windowInsets = WindowInsets(0, 0, 0, 0)) {
+            listOf(false to "Desktop", true to "Menu").forEach { (isMenu, label) ->
+                NavigationBarItem(
+                    selected = menuVisible == isMenu,
+                    onClick = { menuVisible = isMenu },
+                    icon = { Icon(if (isMenu) Icons.Rounded.Tune else Icons.Rounded.DesktopWindows, null) },
+                    label = { Text(label) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = accent, selectedTextColor = foreground,
+                        indicatorColor = accent.copy(alpha = 0.18f),
+                        unselectedIconColor = mutedColor(foreground), unselectedTextColor = mutedColor(foreground),
+                    ),
+                )
+            }
+        }
+        }
     }
     }
-}
-
-@Composable
-private fun DeckTab(label: String, selected: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = { Text(label) },
-        leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
-        modifier = Modifier.heightIn(min = 48.dp),
-        colors = FilterChipDefaults.filterChipColors(
-            labelColor = MaterialTheme.colorScheme.onSurface,
-            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-            iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
-            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
-        ),
-    )
 }
 
 @Composable
@@ -326,11 +340,12 @@ private fun CompanionContent(
     favorites: List<CompanionFavorite>,
     onToggleFavorite: (CompanionFavorite) -> Unit,
 ) {
-    val enabled = !watchOnly && !actionsStale
+    val enabled = !watchOnly && !actionsStale && snapshot.operation?.status != "running"
     val normalizedQuery = query.trim().lowercase()
-    val windows = snapshot.windows.filter { window ->
-        normalizedQuery.isBlank() || listOf(window.title, window.app, window.address).any { it.contains(normalizedQuery, true) }
-    }
+    var showAllWindows by rememberSaveable { mutableStateOf(false) }
+    val windows = companionVisibleWindows(snapshot, query, showAllWindows)
+    val activeWorkspace = snapshot.workspaces.firstOrNull { it.active }
+    val otherWindowCount = snapshot.windows.count { it.workspaceId != activeWorkspace?.id }
     val shortcuts = snapshot.shortcuts.filter { shortcut ->
         normalizedQuery.isBlank() || listOf(shortcut.label, shortcut.shortcut, shortcut.id).any { it.contains(normalizedQuery, true) }
     }
@@ -374,14 +389,28 @@ private fun CompanionContent(
         ),
     )
 
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (normalizedQuery.isNotBlank()) "Matching windows" else if (showAllWindows || activeWorkspace == null) "All windows" else "On this workspace",
+            style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f),
+        )
+        if (normalizedQuery.isBlank() && activeWorkspace != null && (otherWindowCount > 0 || showAllWindows)) {
+            TextButton(onClick = { showAllWindows = !showAllWindows }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(if (showAllWindows) "This workspace" else "All windows")
+            }
+        }
+    }
     if (windows.isNotEmpty()) {
-        Text("Windows", style = MaterialTheme.typography.titleMedium)
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             windows.forEach { window -> WindowRow(window, enabled, muted, accent, onInvokeAction) }
         }
+    }
+
+    if (windows.isEmpty() && normalizedQuery.isBlank()) {
+        Text("No windows here yet. Switch workspaces or use a shortcut.", style = MaterialTheme.typography.bodyMedium, color = mutedColor(foreground))
     }
 
     if (shortcuts.isNotEmpty()) {
@@ -409,7 +438,7 @@ private fun CompanionContent(
             }
         }
     }
-    if (windows.isEmpty() && shortcuts.isEmpty()) {
+    if (normalizedQuery.isNotBlank() && windows.isEmpty() && shortcuts.isEmpty()) {
         Text(
             if (normalizedQuery.isBlank()) "No windows or host actions are available yet." else "Nothing matches “${query.take(60)}”.",
             style = MaterialTheme.typography.bodyMedium,
@@ -420,7 +449,7 @@ private fun CompanionContent(
 
 @Composable
 private fun WorkspaceRail(
-        workspaces: List<DesktopCompanionWorkspace>,
+    workspaces: List<DesktopCompanionWorkspace>,
     enabled: Boolean,
     accent: Color,
     muted: Color,
@@ -492,8 +521,9 @@ private fun WindowRow(window: DesktopCompanionWindow, enabled: Boolean, muted: C
     Card(
         onClick = { if (enabled) onInvokeAction(DesktopCompanionAction("focus_window", window.address)) },
         enabled = enabled,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-        colors = CardDefaults.cardColors(containerColor = muted.copy(alpha = 0.08f), contentColor = muted),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).semantics { stateDescription = if (window.focused) "Focused window" else "Unfocused window" },
+        border = if (window.focused) BorderStroke(1.dp, accent.copy(alpha = 0.5f)) else null,
+        colors = CardDefaults.cardColors(containerColor = if (window.focused) accent.copy(alpha = 0.12f) else muted.copy(alpha = 0.06f), contentColor = muted),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
@@ -505,7 +535,7 @@ private fun WindowRow(window: DesktopCompanionWindow, enabled: Boolean, muted: C
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(window.title.ifBlank { window.app }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(window.title.ifBlank { window.app }, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
                     "${window.app} · workspace ${window.workspaceId}",
                     style = MaterialTheme.typography.bodySmall,
