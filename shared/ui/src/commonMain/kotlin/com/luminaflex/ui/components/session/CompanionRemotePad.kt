@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.DesktopCompanionAction
 import com.luminaflex.engine.protocol.DesktopCompanionPreview
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
+import com.luminaflex.engine.sunshine.SunshineStreamController
+import com.luminaflex.engine.sunshine.SunshineStreamState
 import kotlin.math.abs
 
 /** Discrete navigation, not mouse emulation: one completed swipe sends one action. */
@@ -43,6 +45,17 @@ internal fun CompanionRemotePad(
     preview: DesktopCompanionPreview? = null,
     previewLoading: Boolean = false,
     previewError: String? = null,
+    sunshineController: SunshineStreamController? = null,
+    sunshineState: SunshineStreamState = SunshineStreamState(),
+    sunshineIdentityAvailable: Boolean = false,
+    sunshinePairing: Boolean = false,
+    sunshinePairingPin: String? = null,
+    sunshineError: String? = null,
+    onProbeSunshine: () -> Unit = {},
+    onBeginSunshinePairing: () -> Unit = {},
+    onCancelSunshinePairing: () -> Unit = {},
+    onStartSunshine: () -> Unit = {},
+    onStopSunshine: () -> Unit = {},
     bounded: Boolean = false,
     onOverview: () -> Unit,
 ) {
@@ -89,6 +102,11 @@ internal fun CompanionRemotePad(
             preview = preview, focused = focused, loading = previewLoading, error = previewError,
             available = "focused_preview" in snapshot.capabilities, expanded = expanded,
             onRefresh = onPreview, onExpand = { expanded = !expanded },
+            sunshineController = sunshineController, sunshineState = sunshineState,
+            sunshineIdentityAvailable = sunshineIdentityAvailable, sunshinePairing = sunshinePairing, sunshinePairingPin = sunshinePairingPin,
+            sunshineError = sunshineError, onProbeSunshine = onProbeSunshine,
+            onBeginSunshinePairing = onBeginSunshinePairing, onCancelSunshinePairing = onCancelSunshinePairing,
+            onStartSunshine = onStartSunshine, onStopSunshine = onStopSunshine,
             modifier = if (expanded && bounded) Modifier.weight(1f) else Modifier.height(if (expanded) 180.dp else viewportHeight),
         )
         if (bounded && !expanded) Spacer(Modifier.weight(1f))

@@ -5,6 +5,12 @@ import kotlin.time.Clock
 
 class CredentialVault(private val database: LuminaDatabase) {
     private fun sshCredentialId(hostId: String): String = "$hostId#ssh"
+    private fun sunshineCredentialId(hostId: String): String = "$hostId#sunshine"
+
+    /** Stores the encrypted Sunshine client identity separately from other host credentials. */
+    suspend fun saveSunshineIdentity(hostId: String, displayName: String, identityJson: String) {
+        savePassword(sunshineCredentialId(hostId), displayName, "SUNSHINE", identityJson, vnc = false)
+    }
 
     suspend fun saveVncPassword(hostId: String, displayName: String, password: String) {
         savePassword(hostId, displayName, "VNC", password, vnc = true)
@@ -46,11 +52,17 @@ class CredentialVault(private val database: LuminaDatabase) {
 
     suspend fun sshPassword(hostId: String): String? = password(sshCredentialId(hostId))
 
+    suspend fun sunshineIdentity(hostId: String): String? = password(sunshineCredentialId(hostId))
+
     suspend fun remove(hostId: String) {
         database.credentialsQueries.deleteByHostId(hostId)
     }
 
     suspend fun removeSshPassword(hostId: String) {
         remove(sshCredentialId(hostId))
+    }
+
+    suspend fun removeSunshineIdentity(hostId: String) {
+        remove(sunshineCredentialId(hostId))
     }
 }

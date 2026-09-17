@@ -25,6 +25,7 @@ vpn = ["lumina-transport/vpn"]
 
 [dependencies]
 lumina-core = { path = "../lumina-core" }
+lumina-sunshine = { path = "../lumina-sunshine" }
 lumina-decode = { path = "../lumina-decode", default-features = false, optional = true }
 lumina-transport = { path = "../lumina-transport" }
 lumina-moq = { path = "../lumina-moq" }

@@ -53,6 +53,7 @@ import com.luminaflex.ui.components.session.SessionVideoRegion
 import com.luminaflex.ui.platform.FILE_PICKER_UNAVAILABLE
 import com.luminaflex.ui.platform.FILE_STAGING_FAILED
 import com.luminaflex.ui.platform.CompanionSystemBars
+import com.luminaflex.ui.security.ObserveAppBackground
 import com.luminaflex.ui.platform.ObserveSessionPictureInPicture
 import com.luminaflex.ui.platform.TrackInteractionSurface
 import com.luminaflex.ui.platform.luminaSafeDrawingPadding
@@ -83,6 +84,8 @@ fun SessionScreen(
     viewModel: SessionViewModel = koinInject(),
 ) {
     val state by viewModel.container.stateFlow.collectAsState()
+    val sunshineState by viewModel.sunshineStreamController.state.collectAsState()
+    ObserveAppBackground { viewModel.stopSunshineStream() }
     val configRepository: ConfigRepository = koinInject()
     val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
     TrackInteractionSurface(
@@ -292,6 +295,15 @@ fun SessionScreen(
                         preview = state.companionPreview,
                         previewLoading = state.companionPreviewLoading,
                         previewError = state.companionPreviewError,
+                        sunshineController = viewModel.sunshineStreamController,
+                        sunshineState = sunshineState,
+                        sunshineIdentityAvailable = state.sunshineIdentityAvailable,
+                        sunshinePairing = state.sunshinePairing,
+                        sunshineError = state.sunshineErrorMessage,
+                        onProbeSunshine = { viewModel.probeSunshine() },
+                        onPairSunshine = { viewModel.pairSunshine(it) },
+                        onStartSunshine = { viewModel.startSunshineStream() },
+                        onStopSunshine = { viewModel.stopSunshineStream() },
                         actionStatus = state.companionFeedback?.message,
                         canUndo = !state.companionLoading && state.companionFeedback?.validUndo(state.companionSnapshot) != null,
                         onUndo = { viewModel.undoDesktopMove() },

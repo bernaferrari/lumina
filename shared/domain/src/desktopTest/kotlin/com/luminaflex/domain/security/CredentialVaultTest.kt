@@ -53,6 +53,26 @@ class CredentialVaultTest {
     }
 
     @Test
+    fun sunshineIdentityIsEncryptedNamespacedAndRemovable() = runBlocking {
+        val db = newDatabase()
+        val vault = CredentialVault(db)
+        val identity = "{\"device_name\":\"Lumina phone\",\"key\":\"private\"}"
+
+        vault.saveVncPassword("host-4", "Omarchy", "vnc-secret")
+        vault.saveSunshineIdentity("host-4", "Omarchy", identity)
+
+        assertEquals(identity, vault.sunshineIdentity("host-4"))
+        assertEquals("vnc-secret", vault.password("host-4"))
+        val raw = db.credentialsQueries.selectByHostId("host-4#sunshine").executeAsOne().password_encrypted!!
+        assertTrue(SecretCipher.isSealed(raw))
+        assertFalse(raw.contains(identity))
+
+        vault.removeSunshineIdentity("host-4")
+        assertNull(vault.sunshineIdentity("host-4"))
+        assertEquals("vnc-secret", vault.password("host-4"))
+    }
+
+    @Test
     fun persistedBytesAreNotPlaintextNorBase64OfIt() = runBlocking {
         val db = newDatabase()
         val vault = CredentialVault(db)

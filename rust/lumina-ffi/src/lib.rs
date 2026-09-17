@@ -21,6 +21,7 @@ mod rdp;
 mod rdp_sftp;
 mod secret;
 mod session_api;
+mod sunshine_api;
 mod tunnel;
 mod types;
 mod viewer_pump;
@@ -47,6 +48,7 @@ pub use file_api::*;
 pub use pumps::*;
 pub use secret::*;
 pub use session_api::*;
+pub use sunshine_api::*;
 pub use types::*;
 pub use vpn::*;
 

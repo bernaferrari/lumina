@@ -21,6 +21,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.DesktopCompanionPreview
 import com.luminaflex.engine.protocol.DesktopCompanionWindow
+import com.luminaflex.engine.sunshine.SunshineStreamController
+import com.luminaflex.engine.sunshine.SunshineStreamPhase
+import com.luminaflex.engine.sunshine.SunshineStreamState
+import com.luminaflex.ui.render.SunshineVideoSurface
 
 /** A persistent desktop viewport. Enlarging never removes the remote below it. */
 @Composable
@@ -33,6 +37,17 @@ internal fun CompanionPreviewViewport(
     expanded: Boolean,
     onRefresh: () -> Unit,
     onExpand: () -> Unit,
+    sunshineController: SunshineStreamController? = null,
+    sunshineState: SunshineStreamState = SunshineStreamState(),
+    sunshineIdentityAvailable: Boolean = false,
+    sunshinePairing: Boolean = false,
+    sunshinePairingPin: String? = null,
+    sunshineError: String? = null,
+    onProbeSunshine: () -> Unit = {},
+    onBeginSunshinePairing: () -> Unit = {},
+    onCancelSunshinePairing: () -> Unit = {},
+    onStartSunshine: () -> Unit = {},
+    onStopSunshine: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -40,9 +55,31 @@ internal fun CompanionPreviewViewport(
     val image = remember(preview) { preview?.asset?.let(::decodeCompanionPreview) }
     var zoom by remember(focused?.address, expanded) { mutableStateOf(1f) }
     var pan by remember(focused?.address, expanded) { mutableStateOf(Offset.Zero) }
+    var pairingDialog by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(sunshineIdentityAvailable) {
+        if (sunshineIdentityAvailable) pairingDialog = false
+    }
+    val live = sunshineController != null && sunshineState.phase != SunshineStreamPhase.IDLE && sunshineState.phase != SunshineStreamPhase.FAILED
+    val streaming = sunshineState.phase == SunshineStreamPhase.STREAMING
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.onSurface.copy(alpha = 0.045f))) {
         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-            if (current && image != null) {
+            if (live) {
+                SunshineVideoSurface(
+                    controller = sunshineController!!,
+                    modifier = Modifier.fillMaxSize(),
+                    viewportZoom = zoom,
+                    viewportPanX = pan.x,
+                    viewportPanY = pan.y,
+                )
+                if (sunshineState.phase != SunshineStreamPhase.STREAMING) {
+                    Text(
+                        if (sunshineState.phase == SunshineStreamPhase.WAITING_FOR_SURFACE) "Preparing live screen…" else "Connecting to Sunshine…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurface,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                    )
+                }
+            } else if (current && image != null) {
                 Image(image, "Still preview of ${focused?.app}", contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize().pointerInput(expanded, focused?.address) {
                         if (expanded) detectTransformGestures { _, delta, scale, _ ->
@@ -76,10 +113,39 @@ internal fun CompanionPreviewViewport(
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(focused?.app?.ifBlank { "Your desktop" } ?: "Your desktop", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (current && image != null) "Still image" else "Current app", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                Text(if (streaming) "Live · Sunshine" else if (live) "Connecting · Sunshine" else if (current && image != null) "Still image" else "Current app", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
             IconButton(onClick = onRefresh, enabled = available && focused != null && !loading) { Icon(Icons.Rounded.Refresh, "Refresh current app preview", Modifier.size(20.dp)) }
+            if (sunshineIdentityAvailable) {
+                IconButton(
+                    onClick = if (live) onStopSunshine else onStartSunshine,
+                    enabled = if (live) true else !loading && sunshineState.phase != SunshineStreamPhase.CONNECTING,
+                ) { Icon(if (live) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, if (live) "Stop Sunshine screen sharing" else "Start Sunshine screen sharing", Modifier.size(20.dp)) }
+            } else {
+                IconButton(onClick = { pairingDialog = true; onProbeSunshine() }, enabled = !sunshinePairing) {
+                    Icon(Icons.Rounded.Link, "Pair Sunshine", Modifier.size(20.dp))
+                }
+            }
             IconButton(onClick = onExpand) { Icon(if (expanded) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull, if (expanded) "Collapse preview" else "Expand preview", Modifier.size(20.dp)) }
         }
+        sunshineError?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
+        sunshineState.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
+    }
+    if (pairingDialog) {
+        AlertDialog(
+            onDismissRequest = { pairingDialog = false },
+            title = { Text("Pair Sunshine") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (sunshinePairingPin == null) "Lumina will create a PIN and begin pairing. Enter it in Sunshine at https://${focused?.address ?: "your computer"}:47990." else "Enter this PIN in Sunshine at https://${focused?.address ?: "your computer"}:47990.")
+                    sunshinePairingPin?.let { Text(it, style = MaterialTheme.typography.displaySmall, color = colors.primary) }
+                    sunshineError?.let { Text(it, color = colors.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onBeginSunshinePairing, enabled = !sunshinePairing && sunshinePairingPin == null) { Text(if (sunshinePairing) "Pairing…" else "Begin pairing") }
+            },
+            dismissButton = { TextButton(onClick = { onCancelSunshinePairing(); pairingDialog = false }) { Text("Cancel") } },
+        )
     }
 }
