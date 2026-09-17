@@ -171,10 +171,9 @@ impl VideoEncoder {
         );
         self.pending_bucket = pending;
         self.bucket_streak = streak;
-        let needs_reinit = self.context.is_none()
-            || self.width != encode_width
-            || self.height != encode_height
-            || sustained;
+        let first_frame = self.context.is_none();
+        let needs_reinit =
+            first_frame || self.width != encode_width || self.height != encode_height || sustained;
         if needs_reinit {
             self.init_context(encode_width, encode_height, &tuning)?;
             self.motion_bucket = Some(bucket);
@@ -204,8 +203,11 @@ impl VideoEncoder {
             };
             if needs_baseline {
                 self.previous_chroma = Some(ChromaPlanes {
-                    u_plane: std::mem::take(&mut self.yuv_scratch.u_plane),
-                    v_plane: std::mem::take(&mut self.yuv_scratch.v_plane),
+                    // Keep the scratch planes populated for the frame being
+                    // sent. Moving them out here leaves an empty chroma
+                    // buffer and produces an invalid first frame.
+                    u_plane: self.yuv_scratch.u_plane.clone(),
+                    v_plane: self.yuv_scratch.v_plane.clone(),
                     width: self.yuv_scratch.width,
                     height: self.yuv_scratch.height,
                 });
@@ -296,7 +298,10 @@ impl VideoEncoder {
             u64::from(self.config.max_fps.saturating_mul(2).max(1));
         encoder_config.chroma_sampling = ChromaSampling::Cs420;
 
-        // Interactive remote-desktop cheats: beat average AV1 latency.
+        // rav1e requires at least one lookahead frame (zero is rejected by
+        // current rav1e). The stream remains open between frames; callers
+        // must continue feeding frames while waiting for the bounded encoder
+        // pipeline to emit the first keyframe.
         encoder_config.speed_settings.rdo_lookahead_frames = 1;
         encoder_config.speed_settings.scene_detection_mode = SceneDetectionSpeed::None;
         encoder_config.speed_settings.multiref = false;
@@ -383,7 +388,7 @@ fn receive_packet(context: &mut Context<u8>) -> Result<Option<Packet<u8>>> {
     loop {
         match context.receive_packet() {
             Ok(packet) => return Ok(Some(packet)),
-            Err(EncoderStatus::NeedMoreData) => return Ok(None),
+            Err(EncoderStatus::NeedMoreData | EncoderStatus::LimitReached) => return Ok(None),
             Err(EncoderStatus::Encoded) => continue,
             Err(other) => return Err(LuminaError::Codec(other.to_string())),
         }
@@ -1068,5 +1073,58 @@ mod tests {
                 .expect("encode must succeed across motion transitions");
         }
         encoder.drain_packets().expect("drain must succeed");
+    }
+
+    #[test]
+    fn forced_keyframes_emit_without_resetting_the_stream() {
+        let mut encoder = VideoEncoder::new(VideoEncoderConfig {
+            codec: VideoCodec::Av1,
+            encode_width: 64,
+            encode_height: 64,
+            speed_preset: 10,
+            target_bitrate_kbps: 1_000,
+            max_fps: 30,
+            color_matrix: ColorMatrix::Bt709,
+        });
+        let frame = CapturedFrame {
+            width: 64,
+            height: 64,
+            stride: 256,
+            timestamp_us: 0,
+            data: vec![128u8; 256 * 64],
+            format: PixelFormat::Rgba,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
+        };
+        let mut first_keyframe = None;
+        for index in 0..8 {
+            let packets = encoder
+                .encode(&frame, index == 0, &MotionMetrics::default())
+                .expect("keyframe encode must succeed");
+            if first_keyframe.is_none() {
+                first_keyframe = packets
+                    .iter()
+                    .find(|packet| packet.is_keyframe && !packet.data.is_empty())
+                    .map(|packet| packet.data.len());
+            }
+        }
+        assert!(
+            first_keyframe.is_some(),
+            "first keyframe should drain from the bounded lookahead pipeline"
+        );
+
+        let mut later_keyframe = false;
+        for index in 0..8 {
+            let packets = encoder
+                .encode(&frame, index == 0, &MotionMetrics::default())
+                .expect("later forced keyframe encode must succeed");
+            later_keyframe |= packets
+                .iter()
+                .any(|packet| packet.is_keyframe && !packet.data.is_empty());
+        }
+        assert!(
+            later_keyframe,
+            "forcing a later keyframe must not require resetting the context"
+        );
     }
 }

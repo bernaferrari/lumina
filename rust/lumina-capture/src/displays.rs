@@ -32,26 +32,38 @@ mod macos_name {
 pub fn list_displays() -> Result<Vec<DisplayInfo>> {
     #[cfg(target_os = "linux")]
     {
-        if let Ok(monitors) = xcap::Monitor::all() {
-            return Ok(monitors
-                .into_iter()
-                .enumerate()
-                .map(|(index, monitor)| {
-                    let width = monitor.width().unwrap_or(1920);
-                    let height = monitor.height().unwrap_or(1080);
-                    let name = monitor
-                        .friendly_name()
-                        .or_else(|_| monitor.name())
-                        .unwrap_or_else(|_| format!("Display {}", index + 1));
-                    DisplayInfo {
-                        index,
-                        width,
-                        height,
-                        name,
-                        primary: monitor.is_primary().unwrap_or(index == 0),
-                    }
-                })
-                .collect());
+        if crate::backend::linux_session::is_hyprland_session() {
+            return crate::backend::wlr::list_displays();
+        }
+        match xcap::Monitor::all() {
+            Ok(monitors) => {
+                return Ok(monitors
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, monitor)| {
+                        let width = monitor.width().unwrap_or(1920);
+                        let height = monitor.height().unwrap_or(1080);
+                        let name = monitor
+                            .friendly_name()
+                            .or_else(|_| monitor.name())
+                            .unwrap_or_else(|_| format!("Display {}", index + 1));
+                        DisplayInfo {
+                            index,
+                            width,
+                            height,
+                            name,
+                            primary: monitor.is_primary().unwrap_or(index == 0),
+                        }
+                    })
+                    .collect())
+            }
+            Err(error)
+                if crate::backend::linux_session::session_from_env()
+                    == crate::backend::linux_session::LinuxSession::Wayland =>
+            {
+                return Err(LuminaError::Capture(error.to_string()));
+            }
+            Err(_) => {}
         }
     }
 

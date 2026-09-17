@@ -28,6 +28,7 @@ scrap = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 xcap = "0.9.6"
+libwayshot-xcap = "0.3.2"
 
 [build-dependencies]
 cc = "1.2"

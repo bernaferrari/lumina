@@ -29,7 +29,10 @@ use crate::pipeline::CaptureConfig;
 /// damage semantics). So we require `DISPLAY` and reject explicit Wayland.
 pub fn probe() -> bool {
     let has_display = std::env::var_os("DISPLAY").is_some();
-    let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    // Share xcap's session detection so XDG_SESSION_TYPE=wayland cannot be
+    // misclassified as X11 merely because the compositor uses a custom socket.
+    let is_wayland =
+        super::linux_session::session_from_env() == super::linux_session::LinuxSession::Wayland;
     let x11 = has_display && !is_wayland;
     tracing::info!(
         "XDamage probe: {}",

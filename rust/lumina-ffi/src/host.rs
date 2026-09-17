@@ -421,17 +421,19 @@ pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(),
                     connection.remote_address()
                 );
 
-                let video_stream = match connection.open_video_stream().await {
-                    Ok(stream) => stream,
-                    Err(error) => {
-                        tracing::warn!("host video stream failed: {error}");
+                let mut control_stream = match tokio::time::timeout(
+                    std::time::Duration::from_secs(3),
+                    connection.accept_control_stream(),
+                )
+                .await
+                {
+                    Ok(Ok(stream)) => stream,
+                    Ok(Err(error)) => {
+                        tracing::warn!("host control stream failed: {error}");
                         continue;
                     }
-                };
-                let mut control_stream = match connection.open_control_stream().await {
-                    Ok(stream) => stream,
-                    Err(error) => {
-                        tracing::warn!("host control stream failed: {error}");
+                    Err(_) => {
+                        tracing::warn!("host control stream timed out");
                         continue;
                     }
                 };
@@ -447,6 +449,13 @@ pub fn start_host(bind_addr: String, cert_path: String, _fps: u32) -> Result<(),
                             continue;
                         }
                     };
+                let video_stream = match connection.open_video_stream().await {
+                    Ok(stream) => stream,
+                    Err(error) => {
+                        tracing::warn!("host video stream failed: {error}");
+                        continue;
+                    }
+                };
 
                 let displays = vec![DisplayInfo {
                     index: 0,

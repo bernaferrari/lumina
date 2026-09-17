@@ -2304,6 +2304,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dea2df4cf52843e0452895c455a1a2cfbb842a1e7329671acf418fdc53ed4c59"
 
 [[package]]
+name = "evdev"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "25b686663ba7f08d92880ff6ba22170f1df4e83629341cba34cf82cd65ebea99"
+dependencies = [
+ "bitvec",
+ "cfg-if 1.0.4",
+ "libc",
+ "nix 0.29.0",
+]
+
+[[package]]
 name = "event-listener"
 version = "5.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3909,6 +3921,7 @@ dependencies = [
  "anyhow",
  "cc",
  "image",
+ "libwayshot-xcap",
  "lumina-core",
  "parking_lot",
  "scrap",
@@ -3983,6 +3996,7 @@ dependencies = [
  "lumina-capture",
  "lumina-core",
  "opus",
+ "pkg-config",
  "rav1e",
  "rayon",
  "serde",
@@ -4030,11 +4044,13 @@ dependencies = [
  "cpal",
  "dirs",
  "enigo",
+ "evdev",
  "image",
  "ipnet",
  "lumina-capture",
  "lumina-core",
  "lumina-crypto",
+ "lumina-decode",
  "lumina-encode",
  "lumina-moq",
  "lumina-transport",
@@ -4159,6 +4175,7 @@ dependencies = [
  "anyhow",
  "clap",
  "lumina-core",
+ "lumina-crypto",
  "lumina-decode",
  "lumina-transport",
  "tokio",
@@ -4511,6 +4528,18 @@ dependencies = [
  "libc",
  "memoffset 0.7.1",
  "pin-utils",
+]
+
+[[package]]
+name = "nix"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "71e2746dc3a24dd78b3cfcb7be93368c6de9963d30f43a6a73998a9cf4b17b46"
+dependencies = [
+ "bitflags 2.13.0",
+ "cfg-if 1.0.4",
+ "cfg_aliases",
+ "libc",
 ]
 
 [[package]]

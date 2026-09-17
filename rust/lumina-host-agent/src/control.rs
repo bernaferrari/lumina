@@ -92,6 +92,10 @@ pub async fn run_control_loop(
     // Active VPN tunnel handle, if the viewer has started one. Teared down on
     // MSG_VPN_STOP or when the control loop exits (handle dropped).
     let mut vpn: Option<crate::vpn_tunnel::VpnHandle> = None;
+    // One native input handle per session. Drop releases held state on
+    // cancellation or disconnect, in the task that owns the handle.
+    let mut input = input_injection::InputInjector::new();
+    stream_config.request_keyframe();
 
     loop {
         tokio::select! {
@@ -141,6 +145,7 @@ pub async fn run_control_loop(
                     enable_vpn,
                     permissions,
                     &mut vpn,
+                    &mut input,
                 )
                 .await
                 {
@@ -208,6 +213,7 @@ async fn handle_control_message(
     enable_vpn: bool,
     permissions: HostPermissions,
     #[allow(unused_variables)] vpn: &mut Option<crate::vpn_tunnel::VpnHandle>,
+    input: &mut input_injection::InputInjector,
 ) -> Result<()> {
     match message.kind {
         MSG_LIST_DISPLAYS => {
@@ -417,7 +423,7 @@ async fn handle_control_message(
                             .map(|d| (d.width, d.height))
                     })
                     .unwrap_or((stream_w, stream_h));
-                input_injection::inject_input(&json, stream_w, stream_h, display_w, display_h);
+                input.inject_input(&json, stream_w, stream_h, display_w, display_h);
                 audit::record_input_injection(session_id, classify_input_kind(&json));
             }
             Err(error) => warn!("invalid input payload: {error}"),
@@ -435,7 +441,7 @@ async fn handle_control_message(
         },
         MSG_SET_SCROLL_DIR => match message.parse_scroll_dir() {
             Ok(reversed) => {
-                input_injection::set_reverse_scroll(reversed);
+                input.set_reverse_scroll(reversed);
                 if reversed {
                     info!("reverse scroll enabled — viewer scroll inverted on host");
                 } else {

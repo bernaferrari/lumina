@@ -220,11 +220,8 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     let latency_ms = connection.rtt_ms();
     let quic_connection = connection.clone();
 
-    let video_stream = runtime
-        .block_on(connection.accept_video_stream())
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let mut control_stream = runtime
-        .block_on(connection.accept_control_stream())
+        .block_on(connection.open_control_stream())
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
 
     // Authenticated E2EE handshake. The host refuses control if this viewer
@@ -234,6 +231,9 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     let video_key = runtime
         .block_on(client_handshake(&mut control_stream, &credential))?
         .key(LABEL_VIDEO_S2C);
+    let video_stream = runtime
+        .block_on(connection.accept_video_stream())
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let stream_config = StreamConfigPayload {
         max_width: negotiated_caps.max_width,
         max_height: negotiated_caps.max_height,
@@ -464,7 +464,7 @@ mod tests {
         drop(guard);
         assert!(!ENGINE.lock().connecting);
         // A failed connect must not brick future connects with AlreadyConnected.
-        let guard = begin_connect().expect("re-arm after drop");
+        let _guard = begin_connect().expect("re-arm after drop");
         assert!(ENGINE.lock().connecting); // re-armed by the second gate
                                            // Restore shared engine state so other tests start clean.
         ENGINE.lock().connecting = false;

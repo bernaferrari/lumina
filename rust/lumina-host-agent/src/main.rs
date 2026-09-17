@@ -4,6 +4,7 @@ mod audit;
 mod clipboard_sync;
 mod control;
 mod curtain;
+mod doctor;
 mod file_ops;
 mod input_injection;
 mod moq_control;
@@ -129,6 +130,14 @@ enum Source {
 #[derive(Parser, Debug)]
 #[command(name = "lumina-host-agent", about = "LuminaFlex headless host agent")]
 struct Args {
+    /// Inspect Linux host prerequisites without starting capture or opening a listener.
+    #[arg(long)]
+    doctor: bool,
+
+    /// Print the diagnostic report as JSON (requires --doctor).
+    #[arg(long, requires = "doctor")]
+    doctor_json: bool,
+
     #[arg(long, default_value = "0.0.0.0:4433")]
     bind: SocketAddr,
 
@@ -265,6 +274,18 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(EnvFilter::from_default_env().add_directive("lumina=info".parse()?))
         .init();
     let mut args = Args::parse();
+    if args.doctor {
+        let report = doctor::inspect();
+        if args.doctor_json {
+            println!("{}", serde_json::to_string_pretty(&report)?);
+        } else {
+            print!("{}", report.render());
+        }
+        if report.has_blockers() {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     let host_permissions = control::HostPermissions {
         input: !args.watch_only,
         clipboard: !args.disable_clipboard,
@@ -538,8 +559,16 @@ async fn stream_to_client(
     let last_input = Arc::new(AtomicU64::new(session_start_millis));
     let control_display = display_index.clone();
     let control_stream_config = stream_config.clone();
-    let mut stream = connection.open_video_stream().await?;
-    let mut control_stream = connection.open_control_stream().await?;
+    // The viewer opens control and writes ClientHello first. Only after the
+    // authenticated handshake does the host open the video stream it writes.
+    let mut control_stream =
+        tokio::time::timeout(Duration::from_secs(3), connection.accept_control_stream())
+            .await
+            .map_err(|_| {
+                lumina_core::error::LuminaError::Transport(
+                    "timed out waiting for control stream".into(),
+                )
+            })??;
     // E2EE handshake (host side). Control and tunnel traffic remain unavailable
     // until the viewer proves the session credential and control crypto is on.
     let video_key =
@@ -554,6 +583,7 @@ async fn stream_to_client(
                 return Err(error);
             }
         };
+    let mut stream = connection.open_video_stream().await?;
     let control_session_id = session_id.clone();
     let control_last_input = last_input.clone();
     let control_connection = connection.clone();
@@ -590,6 +620,7 @@ async fn stream_to_client(
     let mut next_send = Instant::now();
     let mut frames_sent = 0u64;
     let mut encryptor = Encryptor::new(&video_key);
+    let mut waiting_for_keyframe = true;
 
     // When either timeout policy is active, poll the clocks once per second
     // alongside the video pump. Both policies are minute-granularity, so a 1s
@@ -620,10 +651,14 @@ async fn stream_to_client(
             }
         }
 
-        let mut encoded = tokio::select! {
+        let encoded = tokio::select! {
             recv = packet_rx.recv() => match recv {
                 Ok(frame) => frame,
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    waiting_for_keyframe = true;
+                    stream_config.request_keyframe();
+                    continue;
+                },
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             },
             _ = timeout_ticker.tick(), if enforce_timeouts => continue,
@@ -638,7 +673,14 @@ async fn stream_to_client(
             frame_interval = Duration::from_micros(1_000_000 / u64::from(fps.max(1)));
             next_send = Instant::now();
         }
-        encoded = lumina_transport::latest::coalesce_latest_broadcast(&mut packet_rx, encoded);
+        // Encoded interframes depend on preceding frames. Dropping arbitrary
+        // packets to coalesce a backlog corrupts that dependency chain.
+        if waiting_for_keyframe {
+            if !encoded.is_keyframe {
+                continue;
+            }
+            waiting_for_keyframe = false;
+        }
 
         let payload = encrypt_video_payload(&mut encryptor, &encoded.data)?;
         let encrypted = true;
@@ -777,6 +819,15 @@ fn run_capture_encode_loop(
     let mut open_failures = 0u32;
 
     loop {
+        if packet_tx.receiver_count() == 0 {
+            // A broadcast channel without viewers is idle, not disconnected.
+            // Keep the worker alive for a later connection, without capturing.
+            force_keyframe = true;
+            next_frame = Instant::now();
+            thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        force_keyframe |= stream_config.take_keyframe_request();
         let (max_width, max_height, bitrate_kbps, fps, color_matrix) = stream_config.snapshot();
         let requested_display = display_index.load(Ordering::SeqCst);
         if requested_display != active_display
@@ -859,8 +910,13 @@ fn run_capture_encode_loop(
             next_frame = Instant::now();
         }
 
-        let Ok(mut raw_frame) = capture.capture_frame() else {
-            continue;
+        let mut raw_frame = match capture.capture_frame() {
+            Ok(frame) => frame,
+            Err(error) => {
+                warn!("screen frame unavailable ({error}); retrying in 1s");
+                thread::sleep(CAPTURE_RETRY_INTERVAL);
+                continue;
+            }
         };
         let zero_copy = raw_frame.prefers_zero_copy_encode(active_max_width, active_max_height);
         if !zero_copy {
@@ -892,7 +948,10 @@ fn run_capture_encode_loop(
                 height: frame.height,
             }]
         });
-        if dirty.is_empty() {
+        // rav1e needs future input to emit buffered frames, including the last
+        // desktop update. Preserve its cadence even when capture is unchanged.
+        let can_skip_static = video_codec != VideoCodec::Av1;
+        if can_skip_static && !force_keyframe && dirty.is_empty() {
             debug!("Skipping encode: frame identical (0 dirty regions)");
             next_frame += frame_interval;
             thread::sleep(next_frame.saturating_duration_since(Instant::now()));
@@ -916,7 +975,7 @@ fn run_capture_encode_loop(
             .as_ref()
             .map(|prev| MotionMetrics::from_diff(&compute_motion_diff(prev, &frame)))
             .unwrap_or_default();
-        if motion.change_percentage < CHANGE_SKIP_THRESHOLD {
+        if can_skip_static && !force_keyframe && motion.change_percentage < CHANGE_SKIP_THRESHOLD {
             next_frame += frame_interval;
             thread::sleep(next_frame.saturating_duration_since(Instant::now()));
             continue;
@@ -928,10 +987,10 @@ fn run_capture_encode_loop(
         // frames instead of allocating a fresh Vec every time.
         let mut packet_buf = std::mem::take(&mut *packet_pool.lock());
         let encode_started = Instant::now();
-        if encoder
-            .encode_into(&frame, force_keyframe, &motion, &dirty, &mut packet_buf)
-            .is_err()
+        if let Err(error) =
+            encoder.encode_into(&frame, force_keyframe, &motion, &dirty, &mut packet_buf)
         {
+            warn!("video encode failed: {error}");
             packet_buf.clear();
             *packet_pool.lock() = packet_buf;
             next_frame += frame_interval;
@@ -961,15 +1020,44 @@ fn run_capture_encode_loop(
             encoded.timestamp_us = frame_timestamp_us;
         }
         for encoded in packet_buf.drain(..) {
-            if packet_tx.send(encoded).is_err() {
-                return;
-            }
+            // The final viewer may leave between receiver_count and send.
+            // The next loop iteration will idle until another viewer arrives.
+            let _ = packet_tx.send(encoded);
         }
         *packet_pool.lock() = packet_buf;
 
         next_frame += frame_interval;
         thread::sleep(next_frame.saturating_duration_since(Instant::now()));
     }
+}
+
+fn even_dimension(value: u32) -> u32 {
+    if value.is_multiple_of(2) {
+        value
+    } else {
+        value.saturating_sub(1).max(2)
+    }
+}
+
+fn open_encoder(
+    codec: VideoCodec,
+    max_fps: u32,
+    target_bitrate_kbps: u32,
+    encode_width: u32,
+    encode_height: u32,
+    color_matrix: lumina_encode::yuv::ColorMatrix,
+    speed_preset: u8,
+) -> lumina_core::error::Result<VideoEncoderBackend> {
+    let config = VideoEncoderConfig {
+        codec,
+        max_fps,
+        target_bitrate_kbps,
+        encode_width: even_dimension(encode_width),
+        encode_height: even_dimension(encode_height),
+        color_matrix,
+        speed_preset,
+    };
+    VideoEncoderBackend::open(config)
 }
 
 #[cfg(test)]
@@ -1037,33 +1125,4 @@ mod tests {
             None
         );
     }
-}
-
-fn even_dimension(value: u32) -> u32 {
-    if value.is_multiple_of(2) {
-        value
-    } else {
-        value.saturating_sub(1).max(2)
-    }
-}
-
-fn open_encoder(
-    codec: VideoCodec,
-    max_fps: u32,
-    target_bitrate_kbps: u32,
-    encode_width: u32,
-    encode_height: u32,
-    color_matrix: lumina_encode::yuv::ColorMatrix,
-    speed_preset: u8,
-) -> lumina_core::error::Result<VideoEncoderBackend> {
-    let config = VideoEncoderConfig {
-        codec,
-        max_fps,
-        target_bitrate_kbps,
-        encode_width: even_dimension(encode_width),
-        encode_height: even_dimension(encode_height),
-        color_matrix,
-        speed_preset,
-    };
-    VideoEncoderBackend::open(config)
 }

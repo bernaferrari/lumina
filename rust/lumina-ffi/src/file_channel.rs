@@ -19,7 +19,7 @@ use lumina_transport::quic::{ControlRecvHalf, ControlSendHalf, QuicClient, QuicC
 use lumina_transport::tls;
 use parking_lot::Mutex;
 
-use crate::{send_control_message, FileTransferCallback, LuminaFfiError};
+use crate::{client_handshake, send_control_message, FileTransferCallback, LuminaFfiError};
 
 struct FileChannelState {
     runtime: Option<Arc<tokio::runtime::Runtime>>,
@@ -136,12 +136,16 @@ pub fn vnc_file_channel_open(host_addr: String, cert_path: String) -> Result<(),
         .block_on(client.connect(host))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
 
-    // Accept both streams — video is opened but not consumed (Lumina host protocol requirement).
+    // Open control first so the host can receive ClientHello and then open its
+    // video stream. The file channel intentionally does not consume video.
+    let mut control_stream = runtime
+        .block_on(connection.open_control_stream())
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    runtime
+        .block_on(client_handshake(&mut control_stream, b""))
+        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let _video_stream = runtime
         .block_on(connection.accept_video_stream())
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let control_stream = runtime
-        .block_on(connection.accept_control_stream())
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let (control_sender, control_receiver) = control_stream.into_split();
     let control = Arc::new(Mutex::new(control_sender));
