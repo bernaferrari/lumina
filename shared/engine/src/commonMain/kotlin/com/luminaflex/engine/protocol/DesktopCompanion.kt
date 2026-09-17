@@ -26,6 +26,23 @@ data class DesktopCompanionSnapshot(
     val operation: DesktopCompanionOperation? = null,
     val capabilities: List<String> = emptyList(),
     @SerialName("video_enabled") val videoEnabled: Boolean,
+    @SerialName("focused_preview") val focusedPreview: DesktopCompanionPreview? = null,
+)
+
+@Serializable
+data class DesktopCompanionPreview(
+    val status: String,
+    @SerialName("window_address") val windowAddress: String? = null,
+    val asset: DesktopCompanionAsset? = null,
+)
+
+@Serializable
+data class DesktopCompanionAsset(
+    val kind: String,
+    @SerialName("mime_type") val mimeType: String,
+    @SerialName("data_base64") val dataBase64: String,
+    val width: Int,
+    val height: Int,
 )
 
 @Serializable
@@ -46,6 +63,7 @@ data class DesktopCompanionWindow(
     val width: Int? = null,
     val height: Int? = null,
     val floating: Boolean = false,
+    val icon: DesktopCompanionAsset? = null,
 )
 
 @Serializable

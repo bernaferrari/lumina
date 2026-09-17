@@ -1,6 +1,7 @@
 package com.luminaflex.ui.components.session
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -11,6 +12,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -47,7 +50,17 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
                     modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp).semantics { stateDescription = if (window.focused) "Focused window" else "Tap to focus window" },
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(window.app.ifBlank { "Application" }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val icon = remember(window.icon) {
+                            window.icon?.let { asset ->
+                                decodeCompanionIcon(asset.dataBase64, asset.mimeType, asset.width, asset.height)
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            if (icon != null) {
+                                Image(icon, contentDescription = null, modifier = Modifier.size(28.dp), contentScale = ContentScale.Fit)
+                            }
+                            Text(window.app.ifBlank { "Application" }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                         Text(window.title.ifBlank { window.app }, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }

@@ -3,8 +3,8 @@ package com.luminaflex.ui.components.session
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -19,6 +19,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
@@ -36,6 +37,7 @@ internal fun CompanionRemotePad(
     enabled: Boolean,
     invoke: (DesktopCompanionAction) -> Unit,
     compact: Boolean = false,
+    onPreview: () -> Unit = {},
     onOverview: () -> Unit,
 ) {
     var inApp by rememberSaveable { mutableStateOf("remote_navigation" in snapshot.capabilities) }
@@ -82,34 +84,64 @@ internal fun CompanionRemotePad(
             FilterChip(selected = !inApp, onClick = { inApp = false }, label = { Text("Windows") }, modifier = Modifier.heightIn(min = 48.dp))
             FilterChip(selected = inApp, onClick = { inApp = true }, enabled = keyboardAvailable,
                 label = { Text("In app") }, modifier = Modifier.heightIn(min = 48.dp))
+            if ("focused_preview" in snapshot.capabilities) {
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onPreview, enabled = focused != null) { Icon(Icons.Rounded.PhotoCamera, "Preview current app") }
+            }
         }
         Box(
             Modifier.fillMaxWidth().height(if (compact) { if (inApp) 196.dp else 164.dp } else { if (inApp) 264.dp else 228.dp }).clip(RoundedCornerShape(24.dp))
                 .background(colors.onSurface.copy(alpha = if (padEnabled) 0.055f else 0.025f))
-                .pointerInput(inApp, padEnabled, focused?.address) {
-                    if (padEnabled) detectTapGestures { select() }
-                }
-                .pointerInput(inApp, padEnabled, focused?.address) {
-                    if (!padEnabled) return@pointerInput
-                    var delta = Offset.Zero
-                    try {
-                        detectDragGestures(
-                            onDragStart = { position -> delta = Offset.Zero; finger = position },
-                            onDragCancel = { finger = null; delta = Offset.Zero },
-                            onDragEnd = {
-                                val end = finger
-                                finger = null
-                                if (end != null && end.x in 0f..size.width.toFloat() && end.y in 0f..size.height.toFloat()) {
-                                    companionRemoteDirection(delta.x, delta.y, threshold)?.let(::dispatch)
-                                }
-                                delta = Offset.Zero
-                            },
-                            onDrag = { change, amount -> change.consume(); delta += amount; finger = change.position },
-                        )
-                    } finally { finger = null }
-                }.semantics { contentDescription = if (inApp) "App navigation touchpad. Swipe for arrow keys; tap for Enter." else "Window navigation touchpad. Swipe to focus a window; tap for overview." },
+                .semantics { contentDescription = if (inApp) "App navigation touchpad. Swipe for arrow keys; tap for Enter." else "Window navigation touchpad. Swipe to focus a window; tap for overview." },
         ) {
-            Canvas(Modifier.fillMaxSize()) {
+            Canvas(
+                Modifier.fillMaxSize().pointerInput(inApp, padEnabled, focused?.address) {
+                    if (!padEnabled) return@pointerInput
+                    try {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val start = down.position
+                            var current = start
+                            var moved = false
+                            var cancelled = false
+                            var releasedInside = false
+                            while (!cancelled) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (event.changes.any { it.id != down.id && it.pressed }) {
+                                    cancelled = true
+                                    break
+                                }
+                                if (change.isConsumed) {
+                                    cancelled = true
+                                    break
+                                }
+                                current = change.position
+                                if ((current - start).getDistance() > viewConfiguration.touchSlop) moved = true
+                                finger = current
+                                if (change.changedToUp()) {
+                                    releasedInside = current.x in 0f..size.width.toFloat() && current.y in 0f..size.height.toFloat()
+                                    break
+                                }
+                                if (!change.pressed) {
+                                    cancelled = true
+                                    break
+                                }
+                                change.consume()
+                            }
+                            finger = null
+                            if (!cancelled && releasedInside) {
+                                val delta = current - start
+                                val direction = companionRemoteDirection(delta.x, delta.y, threshold)
+                                if (direction != null) dispatch(direction) else if (!moved) select()
+                            }
+                        }
+                    } finally {
+                        finger = null
+                    }
+                },
+            ) {
                 finger?.let { drawCircle(colors.primary.copy(alpha = 0.16f), 32.dp.toPx(), it) }
             }
             IconButton(onClick = { dispatch("up") }, enabled = padEnabled, modifier = Modifier.align(Alignment.TopCenter).padding(top = 6.dp)) {

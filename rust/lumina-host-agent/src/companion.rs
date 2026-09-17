@@ -16,6 +16,8 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 use std::time::Instant;
 
+#[path = "companion_assets.rs"]
+mod companion_assets;
 #[path = "companion_menu.rs"]
 mod companion_menu;
 #[path = "companion_operation.rs"]
@@ -29,6 +31,7 @@ const IPC_TIMEOUT: Duration = Duration::from_millis(600);
 const MAX_IPC_BYTES: usize = 1024 * 1024;
 const MAX_ITEMS: usize = 256;
 const MAX_TEXT_CHARS: usize = 512;
+const MAX_ASSET_RESPONSE_BYTES: usize = 512 * 1024;
 
 /// Handle one semantic request without blocking Tokio's reactor.
 pub(crate) async fn handle(request: CompanionRequest, allow_input: bool) -> CompanionResponse {
@@ -44,6 +47,10 @@ pub(crate) async fn handle(request: CompanionRequest, allow_input: bool) -> Comp
 fn handle_sync(request: &CompanionRequest, allow_input: bool) -> CompanionResponse {
     let result = match request.action.action_type.as_str() {
         "snapshot" => snapshot(),
+        // The current capture pipeline is intentionally isolated from the
+        // companion worker. Keep the request explicit and truthful until a
+        // bounded visible-region capture seam is available.
+        "focused_preview" => focused_preview(request.action.target.as_deref()),
         "video" => Err("video is negotiated by the session layer".to_owned()),
         "workspace" if allow_input => dispatch_workspace(request.action.target.as_deref()),
         "focus_window" if allow_input => dispatch_focus_window(request.action.target.as_deref()),
@@ -108,12 +115,21 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
             .and_then(|v| v.get("address"))
             .and_then(as_string);
 
-        let mut capabilities = vec!["move_window_to_workspace".to_owned()];
+        let mut capabilities = vec![
+            "move_window_to_workspace".to_owned(),
+            "conditional_window_move".to_owned(),
+            "app_icons".to_owned(),
+        ];
+        #[cfg(target_os = "linux")]
+        if Path::new("/usr/bin/grim").is_file() {
+            capabilities.push("focused_preview".to_owned());
+        }
         if ipc_json("version").is_ok_and(|version| {
             companion_remote::available(&version, active_window.as_ref(), &clients)
         }) {
             capabilities.push("remote_navigation".to_owned());
         }
+        let mut asset_budget = MAX_ASSET_RESPONSE_BYTES;
         let windows = clients
             .as_array()
             .into_iter()
@@ -121,14 +137,22 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
             .take(MAX_ITEMS)
             .map(|window| {
                 let geometry = companion_overview::window_geometry(window);
+                let app_name = window
+                    .get("class")
+                    .and_then(as_string)
+                    .map(|value| bounded_string(&value))
+                    .unwrap_or_else(|| bounded_value_string(window, "initialClass"));
+                let icon = companion_assets::app_icon(&app_name).and_then(|asset| {
+                    let bytes = asset.data_base64.len();
+                    (bytes <= asset_budget).then(|| {
+                        asset_budget = asset_budget.saturating_sub(bytes);
+                        asset
+                    })
+                });
                 CompanionWindow {
                     address: bounded_value_string(window, "address"),
                     title: bounded_value_string(window, "title"),
-                    app: window
-                        .get("class")
-                        .and_then(as_string)
-                        .map(|value| bounded_string(&value))
-                        .unwrap_or_else(|| bounded_value_string(window, "initialClass")),
+                    app: app_name.clone(),
                     workspace_id: window
                         .get("workspace")
                         .and_then(|v| v.get("id"))
@@ -144,6 +168,7 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
                         .get("floating")
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
+                    icon,
                 }
             })
             .collect::<Vec<_>>();
@@ -183,12 +208,45 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
             operation: companion_operation::current(),
             capabilities,
             video_enabled: false,
+            focused_preview: Some(lumina_core::companion::CompanionPreview {
+                status: "unsupported".into(),
+                window_address: None,
+                asset: None,
+            }),
         })
     }
     #[cfg(not(target_os = "linux"))]
     {
         Err("Hyprland companion is only supported on Linux".to_owned())
     }
+}
+
+#[cfg(target_os = "linux")]
+fn focused_preview(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    let before = ipc_json("activewindow").ok();
+    let address = before
+        .as_ref()
+        .and_then(|value| value.get("address"))
+        .and_then(Value::as_str);
+    if target != address {
+        return Err("focused preview target is stale or unavailable".into());
+    }
+    let monitors = ipc_json("monitors").ok();
+    let mut preview = companion_assets::focused_preview(before.as_ref(), monitors.as_ref());
+    let after = ipc_json("activewindow").ok();
+    if preview.status == "ready" && !companion_assets::same_window(before.as_ref(), after.as_ref())
+    {
+        preview.status = "empty".into();
+        preview.asset = None;
+    }
+    let mut snapshot = snapshot()?;
+    snapshot.focused_preview = Some(preview);
+    Ok(snapshot)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn focused_preview(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    Err("focused preview is only supported on Linux".into())
 }
 
 #[cfg(target_os = "linux")]
