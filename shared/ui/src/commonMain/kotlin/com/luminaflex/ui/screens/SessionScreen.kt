@@ -2,7 +2,6 @@ package com.luminaflex.ui.screens
 
 import com.luminaflex.ui.components.LuminaAmbientBackground
 import com.luminaflex.ui.components.session.companionTheme
-import com.luminaflex.ui.components.session.CompanionPreviewSheet
 import com.luminaflex.ui.viewmodel.session.validUndo
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -276,18 +275,6 @@ fun SessionScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
 
-                    CompanionPreviewSheet(
-                        visible = state.companionPreviewVisible && state.connectionStatus == ConnectionStatus.CONNECTED,
-                        preview = state.companionPreview,
-                        hostTheme = state.companionSnapshot?.theme,
-                        focusedAddress = state.companionSnapshot?.windows?.firstOrNull { it.focused }?.address,
-                        loading = state.companionPreviewLoading,
-                        available = state.companionSnapshot?.let { it.supported && "focused_preview" in it.capabilities } == true,
-                        error = state.companionPreviewError,
-                        onRefresh = { viewModel.requestCompanionPreview() },
-                        onDismiss = { viewModel.closeCompanionPreview() },
-                    )
-
                     SessionControlDeck(
                         visible = state.companionDeckVisible,
                         fullScreen = state.companionMode,
@@ -302,6 +289,9 @@ fun SessionScreen(
                         onDismiss = { if (state.companionMode) viewModel.disconnect() else viewModel.closeCompanionDeck() },
                         onInvokeAction = { viewModel.invokeDesktopAction(it) },
                         onPreview = { viewModel.requestCompanionPreview() },
+                        preview = state.companionPreview,
+                        previewLoading = state.companionPreviewLoading,
+                        previewError = state.companionPreviewError,
                         actionStatus = state.companionFeedback?.message,
                         canUndo = !state.companionLoading && state.companionFeedback?.validUndo(state.companionSnapshot) != null,
                         onUndo = { viewModel.undoDesktopMove() },

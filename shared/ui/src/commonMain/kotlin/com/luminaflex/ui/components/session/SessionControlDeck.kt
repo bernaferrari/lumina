@@ -46,6 +46,9 @@ internal fun SessionControlDeck(
     onDismiss: () -> Unit,
     onInvokeAction: (DesktopCompanionAction) -> Unit,
     onPreview: () -> Unit = {},
+    preview: DesktopCompanionPreview? = null,
+    previewLoading: Boolean = false,
+    previewError: String? = null,
     actionStatus: String? = null,
     canUndo: Boolean = false,
     onUndo: () -> Unit = {},
@@ -99,10 +102,11 @@ internal fun SessionControlDeck(
         ) {
             BoxWithConstraints {
                 val compactRemote = maxHeight < 720.dp
+                val boundedRemote = fullScreen && maxHeight >= 580.dp && LocalDensity.current.fontScale <= 1.3f
             Column {
                 // The shell bar stays put while the selected page scrolls.
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(vertical = 16.dp)) {
+                    Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
                         Text(hostName?.takeIf { it.isNotBlank() } ?: "Omarchy", style = MaterialTheme.typography.titleMedium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(when {
@@ -127,7 +131,9 @@ internal fun SessionControlDeck(
                 }
 
                 Column(
-                    Modifier.weight(1f, fill = fullScreen).verticalScroll(contentScrollState).padding(20.dp),
+                    Modifier.weight(1f, fill = fullScreen)
+                        .then(if (selectedPage != "remote" || !boundedRemote) Modifier.verticalScroll(contentScrollState) else Modifier)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     when {
@@ -157,7 +163,9 @@ internal fun SessionControlDeck(
                                 }
                             } else if (selectedPage == "remote") {
                                 pages.SaveableStateProvider("remote") {
-                                    CompanionRemotePad(snapshot, enabled, onInvokeAction, compact = compactRemote, onPreview = onPreview) {
+                                    CompanionRemotePad(snapshot, enabled, onInvokeAction, compact = compactRemote, onPreview = onPreview,
+                                        preview = preview, previewLoading = previewLoading, previewError = previewError,
+                                        bounded = boundedRemote) {
                                         selectedPage = "desktop"
                                         scope.launch { contentScrollState.scrollTo(0) }
                                     }

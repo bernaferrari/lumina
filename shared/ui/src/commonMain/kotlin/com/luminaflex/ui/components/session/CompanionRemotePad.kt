@@ -23,10 +23,12 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.DesktopCompanionAction
+import com.luminaflex.engine.protocol.DesktopCompanionPreview
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import kotlin.math.abs
 
@@ -38,9 +40,14 @@ internal fun CompanionRemotePad(
     invoke: (DesktopCompanionAction) -> Unit,
     compact: Boolean = false,
     onPreview: () -> Unit = {},
+    preview: DesktopCompanionPreview? = null,
+    previewLoading: Boolean = false,
+    previewError: String? = null,
+    bounded: Boolean = false,
     onOverview: () -> Unit,
 ) {
     var inApp by rememberSaveable { mutableStateOf("remote_navigation" in snapshot.capabilities) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     var finger by remember { mutableStateOf<Offset?>(null) }
     val latestSnapshot by rememberUpdatedState(snapshot)
     val latestEnabled by rememberUpdatedState(enabled)
@@ -72,25 +79,39 @@ internal fun CompanionRemotePad(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (!inApp) CompanionWindowCarousel(snapshot, enabled, invoke)
-        else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(focused?.app?.ifBlank { "Your desktop" } ?: "Your desktop", style = MaterialTheme.typography.headlineSmall,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(focused?.title?.ifBlank { "Ready to navigate" } ?: "Ready to navigate", style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = !inApp, onClick = { inApp = false }, label = { Text("Windows") }, modifier = Modifier.heightIn(min = 48.dp))
-            FilterChip(selected = inApp, onClick = { inApp = true }, enabled = keyboardAvailable,
-                label = { Text("In app") }, modifier = Modifier.heightIn(min = 48.dp))
-            if ("focused_preview" in snapshot.capabilities) {
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onPreview, enabled = focused != null) { Icon(Icons.Rounded.PhotoCamera, "Preview current app") }
+    LaunchedEffect(focused?.address, "focused_preview" in snapshot.capabilities) {
+        if (focused != null && "focused_preview" in snapshot.capabilities) onPreview()
+    }
+    BoxWithConstraints(Modifier.then(if (bounded) Modifier.fillMaxSize() else Modifier.fillMaxWidth())) {
+    val viewportHeight = if (bounded) (maxHeight * 0.23f).coerceIn(100.dp, 180.dp) else 120.dp
+    Column(Modifier.fillMaxWidth().then(if (bounded) Modifier.fillMaxHeight() else Modifier), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        CompanionPreviewViewport(
+            preview = preview, focused = focused, loading = previewLoading, error = previewError,
+            available = "focused_preview" in snapshot.capabilities, expanded = expanded,
+            onRefresh = onPreview, onExpand = { expanded = !expanded },
+            modifier = if (expanded && bounded) Modifier.weight(1f) else Modifier.height(if (expanded) 180.dp else viewportHeight),
+        )
+        if (bounded && !expanded) Spacer(Modifier.weight(1f))
+        if (!inApp && !expanded) CompanionWindowCarousel(snapshot, enabled, invoke)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            listOf(false to "Windows", true to "In app").forEach { (mode, label) ->
+                val selected = inApp == mode
+                Surface(
+                    onClick = { inApp = mode }, enabled = !mode || keyboardAvailable,
+                    color = if (selected) colors.primary.copy(alpha = 0.12f) else Color.Transparent,
+                    shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).semantics { stateDescription = if (selected) "Selected" else "Not selected" },
+                ) {
+                    Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                        Icon(if (mode) Icons.Rounded.TouchApp else Icons.Rounded.DesktopWindows, null, Modifier.size(18.dp), tint = if (selected) colors.primary else colors.onSurfaceVariant)
+                        Spacer(Modifier.width(8.dp))
+                        Text(label, style = MaterialTheme.typography.labelLarge, color = if (selected) colors.primary else colors.onSurfaceVariant)
+                    }
+                }
             }
         }
+
         Box(
-            Modifier.fillMaxWidth().height(if (compact) { if (inApp) 196.dp else 164.dp } else { if (inApp) 264.dp else 228.dp }).clip(RoundedCornerShape(24.dp))
+            Modifier.fillMaxWidth().height(if (expanded) 164.dp else if (compact) 164.dp else 232.dp).clip(RoundedCornerShape(24.dp))
                 .background(colors.onSurface.copy(alpha = if (padEnabled) 0.055f else 0.025f))
                 .semantics { contentDescription = if (inApp) "App navigation touchpad. Swipe for arrow keys; tap for Enter." else "Window navigation touchpad. Swipe to focus a window; tap for overview." },
         ) {
@@ -156,7 +177,7 @@ internal fun CompanionRemotePad(
             IconButton(onClick = { dispatch("right") }, enabled = padEnabled, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp)) {
                 Icon(Icons.Rounded.ChevronRight, "Navigate right", tint = colors.onSurfaceVariant)
             }
-            TextButton(onClick = ::select, enabled = padEnabled, modifier = Modifier.align(Alignment.Center).heightIn(min = 56.dp)) {
+            FilledTonalButton(onClick = ::select, enabled = padEnabled, modifier = Modifier.align(Alignment.Center).heightIn(min = 56.dp), colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.primary.copy(alpha = 0.12f), contentColor = colors.primary)) {
                 Text(if (inApp) "Select" else "Overview", style = MaterialTheme.typography.titleMedium)
             }
         }
@@ -171,8 +192,8 @@ internal fun CompanionRemotePad(
         )
         if (inApp) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("escape" to "Esc", "tab" to "Tab", "backspace" to "Delete", "enter" to "Enter").forEach { (key, label) ->
-                    OutlinedButton(onClick = { dispatch(key) }, enabled = padEnabled, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                listOf("escape" to "Esc", "tab" to "Tab", "backspace" to "Backspace").forEach { (key, label) ->
+                    TextButton(onClick = { dispatch(key) }, enabled = padEnabled, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(4.dp)) { Text(label) }
                 }
             }
@@ -190,7 +211,7 @@ internal fun CompanionRemotePad(
                 }
             }
         }
-        Surface(shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, colors.outlineVariant), color = Color.Transparent) {
+        Surface(color = Color.Transparent) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { switchWorkspace(workspaceIndex - 1) }, enabled = enabled && workspaceIndex > 0) {
                     Icon(Icons.Rounded.ChevronLeft, "Previous workspace")
@@ -203,6 +224,7 @@ internal fun CompanionRemotePad(
             }
         }
     }
+}
 }
 
 internal fun companionRemoteDirection(x: Float, y: Float, threshold: Float): String? {

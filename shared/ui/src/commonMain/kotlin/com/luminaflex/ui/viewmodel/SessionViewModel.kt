@@ -350,7 +350,6 @@ class SessionViewModel(
                 companionFavorites = viewerConfig.companionFavorites[hostId].orEmpty(),
                 companionSnapshot = null,
                 companionFeedback = null,
-                companionPreviewVisible = false,
                 companionPreviewLoading = false,
                 companionPreview = null,
                 companionPreviewError = null,
@@ -1395,20 +1394,15 @@ class SessionViewModel(
 
     private var companionPreviewSequence = 0L
 
-    fun closeCompanionPreview() = intent {
-        companionPreviewSequence++
-        reduce { state.copy(companionPreviewVisible = false, companionPreviewLoading = false, companionPreview = null, companionPreviewError = null) }
-    }
-
     fun requestCompanionPreview() = intent {
         val activeEngine = engine ?: return@intent
         val snapshot = state.companionSnapshot ?: return@intent
         if (!snapshot.supported || "focused_preview" !in snapshot.capabilities) return@intent
         val address = snapshot.windows.firstOrNull { it.focused }?.address ?: return@intent
-        if (state.companionPreviewLoading || state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
+        if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         val sequence = ++companionPreviewSequence
         fun isCurrent() = engine === activeEngine && sequence == companionPreviewSequence && state.connectionStatus == ConnectionStatus.CONNECTED
-        reduce { state.copy(companionPreviewVisible = true, companionPreviewLoading = true, companionPreview = null, companionPreviewError = null) }
+        reduce { state.copy(companionPreviewLoading = true, companionPreviewError = null) }
         companionRequests.action {
             if (!isCurrent()) return@action
             try {
@@ -1421,9 +1415,10 @@ class SessionViewModel(
                 result.onSuccess { snapshot ->
                     val preview = snapshot.focusedPreview
                     val sameWindow = preview?.status != "ready" || (preview.windowAddress == address &&
-                        state.companionSnapshot?.windows?.any { it.address == address && it.focused } == true)
+                        snapshot.windows.any { it.address == address && it.focused })
                     reduce {
                         if (isCurrent()) state.copy(
+                            companionSnapshot = snapshot,
                             companionPreview = preview.takeIf { sameWindow },
                             companionPreviewError = if (!sameWindow) "The focused window changed. Try again." else null,
                         ) else state
