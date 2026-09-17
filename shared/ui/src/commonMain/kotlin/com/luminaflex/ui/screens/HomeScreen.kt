@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -250,9 +251,9 @@ fun HomeScreen(
             busy = state.pairingBusy,
             onPreview = { viewModel.previewPairing(it) },
             onConfirm = { showOmarchySetup = false; viewModel.confirmPairing() },
-            onDismiss = { showOmarchySetup = false; viewModel.dismissPairing() },
-            onVnc = { showOmarchySetup = false; viewModel.dismissPairing(); viewModel.openAddVncMachineSheet() },
-            onRdp = { showOmarchySetup = false; viewModel.dismissPairing(); viewModel.openAddRdpMachineSheet() },
+            onDismiss = { viewModel.completeOnboarding(); showOmarchySetup = false; viewModel.dismissPairing() },
+            onVnc = { viewModel.completeOnboarding(); showOmarchySetup = false; viewModel.dismissPairing(); viewModel.openAddVncMachineSheet() },
+            onRdp = { viewModel.completeOnboarding(); showOmarchySetup = false; viewModel.dismissPairing(); viewModel.openAddRdpMachineSheet() },
         )
     }
 
@@ -281,13 +282,11 @@ fun HomeScreen(
                     }
                 },
             ) { padding ->
-                val safePadding = rememberLuminaSafePadding()
                 BoxWithConstraints(
                     modifier =
                     Modifier
                         .fillMaxSize()
-                        .padding(padding)
-                        .padding(safePadding),
+                        .padding(padding),
                     contentAlignment = Alignment.TopCenter,
                 ) {
                     val wideLayout = maxWidth >= 720.dp
@@ -309,7 +308,21 @@ fun HomeScreen(
                             onDiscover = { viewModel.discoverHosts() },
                             onConnect = { host -> viewModel.connectToHost(host.id, companionMode = host.id.startsWith("cert_")) },
                             onDismissError = { viewModel.clearError() },
+                            onRename = { host -> renameHostId = host.id; renameHostName = host.displayName },
+                            onRemove = { pendingDeleteHost = it },
+                            showIntroduction = hasNoComputers,
                             otherComputers = {
+                                if (recordings.isNotEmpty()) {
+                                    item { RecordingsHomeEntry(recordings = recordings, onOpen = { showRecordings = true }) }
+                                }
+                                if (state.isAutoConnecting) {
+                                    item {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            LuminaLoadingIndicator(size = 24.dp)
+                                            Text(state.statusMessage, style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                    }
+                                }
                                 vncMachineListItems(
                                     machines = state.vncMachines,
                                     previewStore = previewStore,
@@ -325,6 +338,13 @@ fun HomeScreen(
                                     onWake = { viewModel.wakeRdpMachine(it) },
                                     onEdit = { editingRdp = it },
                                     onRemove = { pendingDeleteRdp = it },
+                                )
+                                homeFooterConnectItems(
+                                    state = state,
+                                    onTailscale = { viewModel.enableTailscale() },
+                                    onManualConnect = { viewModel.connectToAddress(it) },
+                                    onRelayConnect = { id, password -> viewModel.connectToRelayDevice(id, password) },
+                                    onSupportCodeConnect = { viewModel.connectToRelayWithSupportCode(it) },
                                 )
                             },
                             modifier = Modifier.widthIn(max = 600.dp),
@@ -644,12 +664,18 @@ fun HomeScreen(
         if (state.configHydrated &&
             !state.settings.onboardingCompleted &&
             state.savedHosts.isEmpty() &&
-            state.hosts.isEmpty()
+            state.pairingPreview == null &&
+            !state.pairingBusy &&
+            !showOmarchySetup
         ) {
             OnboardingWizard(
                 onDismiss = { viewModel.completeOnboarding() },
-                onConnectToComputer = { viewModel.discoverHosts() },
+                onConnectToComputer = {
+                    viewModel.completeOnboarding()
+                    if (prefersSettingsDialog) viewModel.discoverHosts() else showOmarchySetup = true
+                },
                 onShareComputer = {
+                    viewModel.completeOnboarding()
                     if (!requestHostOnboarding()) showAndroidShareOnboarding = true
                 },
             )

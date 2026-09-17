@@ -1,6 +1,7 @@
 package com.luminaflex.ui.components.session
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,10 +48,10 @@ internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onS
             modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(16.dp)
+                .imePadding().padding(24.dp)
                 .heightIn(min = 240.dp, max = 440.dp),
         ) {
-            Text(stringResource(Res.string.session_chat), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(Res.string.session_chat), style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(8.dp))
             LazyColumn(
                 modifier =
@@ -59,6 +60,9 @@ internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onS
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                if (messages.isEmpty()) item {
+                    Text("A conversation alongside your desktop.", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 24.dp))
+                }
                 items(messages) { message -> ChatBubble(message) }
             }
             Spacer(Modifier.height(8.dp))
@@ -67,7 +71,7 @@ internal fun SessionChatSheet(visible: Boolean, messages: List<ChatMessage>, onS
                     value = draft,
                     onValueChange = { draft = it },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text(stringResource(Res.string.session_message)) },
+                    label = { Text(stringResource(Res.string.session_message)) },
                     singleLine = true,
                 )
                 Spacer(Modifier.width(8.dp))

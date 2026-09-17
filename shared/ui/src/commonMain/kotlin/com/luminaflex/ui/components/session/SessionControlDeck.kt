@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -16,6 +19,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Refresh
@@ -79,6 +84,7 @@ internal fun SessionControlDeck(
     onDismiss: () -> Unit,
     onInvokeAction: (DesktopCompanionAction) -> Unit,
     fullScreen: Boolean = false,
+    hostName: String? = null,
     modifier: Modifier = Modifier,
 ) {
     if (!visible) return
@@ -102,12 +108,47 @@ internal fun SessionControlDeck(
     val muted = foreground
     val content = snapshot
 
+    val baseScheme = if (companionContrastRatio(surface, Color.White) > companionContrastRatio(surface, Color.Black)) {
+        androidx.compose.material3.darkColorScheme()
+    } else androidx.compose.material3.lightColorScheme()
+    val hostScheme = baseScheme.copy(
+        primary = accent,
+        onPrimary = surface,
+        primaryContainer = surface,
+        onPrimaryContainer = accent,
+        secondary = accent,
+        onSecondary = surface,
+        secondaryContainer = surface,
+        onSecondaryContainer = foreground,
+        tertiary = accent,
+        onTertiary = surface,
+        tertiaryContainer = surface,
+        onTertiaryContainer = foreground,
+        error = foreground,
+        onError = surface,
+        errorContainer = surface,
+        onErrorContainer = foreground,
+        surfaceContainerLowest = surface,
+        surfaceContainerLow = surface,
+        surfaceContainer = surface,
+        surfaceContainerHigh = surface,
+        surfaceContainerHighest = surface,
+        surfaceTint = accent,
+        background = surface,
+        onBackground = foreground,
+        surface = surface,
+        onSurface = foreground,
+        onSurfaceVariant = foreground.copy(alpha = 0.8f),
+        outline = foreground.copy(alpha = 0.4f),
+        outlineVariant = foreground.copy(alpha = 0.2f),
+    )
+    MaterialTheme(colorScheme = hostScheme) {
     Surface(
         modifier = modifier.fillMaxWidth().then(if (fullScreen) Modifier.fillMaxHeight() else Modifier),
         color = surface,
         contentColor = foreground,
-        shape = MaterialTheme.shapes.extraLarge,
-        tonalElevation = 6.dp,
+        shape = if (fullScreen) androidx.compose.ui.graphics.RectangleShape else MaterialTheme.shapes.extraLarge,
+        tonalElevation = 0.dp,
     ) {
         Column(
             modifier =
@@ -120,7 +161,7 @@ internal fun SessionControlDeck(
             Row(verticalAlignment = Alignment.Top) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = snapshot?.theme?.name?.takeIf { it.isNotBlank() } ?: "Desktop companion",
+                        text = hostName?.takeIf { it.isNotBlank() } ?: snapshot?.theme?.name?.takeIf { it.isNotBlank() } ?: "Desktop controls",
                         style = MaterialTheme.typography.headlineSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -142,14 +183,15 @@ internal fun SessionControlDeck(
                     label = when {
                         watchOnly -> "View only"
                         errorMessage != null -> "Stale"
-                        loading -> "Syncing"
+                        loading && content == null -> "Connecting"
+                        content == null || !content.supported -> "Unavailable"
                         else -> "Live"
                     },
                     color = if (watchOnly) accent else if (errorMessage != null) MaterialTheme.colorScheme.error else accent,
                     icon = if (watchOnly) Icons.Rounded.Visibility else Icons.Rounded.Wifi,
                 )
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close control deck")
+                    Icon(Icons.Rounded.Close, contentDescription = if (fullScreen) "Disconnect from computer" else "Close control deck")
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -222,6 +264,7 @@ internal fun SessionControlDeck(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -284,7 +327,7 @@ private fun CompanionContent(
     val muted = foreground
 
     if (watchOnly) {
-        Text("Watch-only mode: desktop actions are paused.", color = MaterialTheme.colorScheme.error)
+        Text("View only · Desktop actions are paused.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     } else if (actionsStale) {
         Text("Desktop state is stale; refresh before using actions.", color = MaterialTheme.colorScheme.error)
     }
@@ -330,22 +373,23 @@ private fun CompanionContent(
     }
 
     if (shortcuts.isNotEmpty()) {
-        Text("Host actions", style = MaterialTheme.typography.titleMedium)
+        Text("Shortcuts", style = MaterialTheme.typography.titleMedium)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(shortcuts, key = { it.id }) { shortcut ->
-                FilterChip(
-                    selected = false,
+                Card(
                     onClick = { if (enabled) onInvokeAction(DesktopCompanionAction("shortcut", shortcut.id)) },
                     enabled = enabled,
-                    colors = FilterChipDefaults.filterChipColors(
-                        labelColor = foreground,
-                        selectedLabelColor = foreground,
-                        containerColor = foreground.copy(alpha = 0.08f),
-                        selectedContainerColor = accent.copy(alpha = 0.24f),
-                    ),
-                    label = { Text(shortcut.label) },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Launch, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                )
+                    modifier = Modifier.widthIn(min = 132.dp, max = 200.dp).heightIn(min = 80.dp),
+                    colors = CardDefaults.cardColors(containerColor = foreground.copy(alpha = 0.08f), contentColor = foreground),
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.Keyboard, null, tint = accent, modifier = Modifier.size(20.dp))
+                        Text(shortcut.label, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (shortcut.shortcut.isNotBlank()) {
+                            Text(shortcut.shortcut, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = mutedColor(foreground))
+                        }
+                    }
+                }
             }
         }
     }
@@ -370,41 +414,43 @@ private fun WorkspaceRail(
     if (workspaces.isEmpty()) return
     val density = LocalDensity.current
     val swipeThresholdPx = with(density) { 48.dp.toPx() }
-    Column(
-        modifier = Modifier.pointerInput(workspaces, enabled) {
-            var accumulatedDrag = 0f
-            detectHorizontalDragGestures(
-                onHorizontalDrag = { change, amount ->
-                    change.consume()
-                    accumulatedDrag += amount
-                },
-                onDragEnd = {
-                    companionWorkspaceTargetIndex(
-                        activeIndex = workspaces.indexOfFirst { it.active }.takeIf { it >= 0 },
-                        dragDistance = accumulatedDrag,
-                        workspaceCount = workspaces.size,
-                        thresholdPx = swipeThresholdPx,
-                    )?.let { target ->
-                        if (enabled) {
-                            onInvokeAction(DesktopCompanionAction("workspace", workspaces[target].id.toString()))
-                        }
-                    }
-                    accumulatedDrag = 0f
-                },
-                onDragCancel = { accumulatedDrag = 0f },
-            )
-        },
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Tune, contentDescription = null, tint = accent)
-            Text("Workspaces", modifier = Modifier.padding(start = 8.dp))
-            Text(
-                "Swipe or tap",
-                modifier = Modifier.padding(start = 8.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = muted,
-            )
+    val activeIndex = workspaces.indexOfFirst { it.active }
+    val active = workspaces.getOrNull(activeIndex)
+    fun activate(index: Int) {
+        if (enabled && index in workspaces.indices && index != activeIndex) {
+            onInvokeAction(DesktopCompanionAction("workspace", workspaces[index].id.toString()))
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Workspaces", style = MaterialTheme.typography.titleMedium)
+        // Swiping this stage switches desktops. The rail below only scrolls and taps.
+        Surface(
+            color = accent.copy(alpha = 0.12f),
+            shape = MaterialTheme.shapes.large,
+            modifier = Modifier.fillMaxWidth().pointerInput(workspaces.map { it.id }, activeIndex, enabled) {
+                var accumulatedDrag = 0f
+                detectHorizontalDragGestures(
+                    onHorizontalDrag = { change, amount -> change.consume(); accumulatedDrag += amount },
+                    onDragEnd = {
+                        companionWorkspaceTargetIndex(activeIndex.takeIf { it >= 0 }, accumulatedDrag, workspaces.size, swipeThresholdPx)?.let { activate(it) }
+                        accumulatedDrag = 0f
+                    },
+                    onDragCancel = { accumulatedDrag = 0f },
+                )
+            },
+        ) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { activate(activeIndex - 1) }, enabled = enabled && activeIndex > 0) {
+                    Icon(Icons.Rounded.ChevronLeft, "Previous workspace", tint = foreground)
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(active?.name?.ifBlank { active.id.toString() } ?: "Choose a workspace", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (active != null) "${active.windows} windows · swipe to switch" else "Tap a workspace below", style = MaterialTheme.typography.bodySmall, color = mutedColor(foreground))
+                }
+                IconButton(onClick = { activate(activeIndex + 1) }, enabled = enabled && activeIndex >= 0 && activeIndex < workspaces.lastIndex) {
+                    Icon(Icons.Rounded.ChevronRight, "Next workspace", tint = foreground)
+                }
+            }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(workspaces, key = { it.id }) { workspace ->
@@ -437,6 +483,11 @@ private fun WindowRow(window: DesktopCompanionWindow, enabled: Boolean, muted: C
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Surface(color = accent.copy(alpha = 0.12f), shape = MaterialTheme.shapes.small, modifier = Modifier.padding(end = 12.dp).size(36.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(window.app.take(1).uppercase().ifBlank { "·" }, style = MaterialTheme.typography.titleMedium, color = accent)
+                }
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(window.title.ifBlank { window.app }, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
@@ -472,17 +523,17 @@ private fun companionTheme(theme: DesktopCompanionTheme?): CompanionThemeColors 
     val background = parseHexColor(theme.background) ?: return fallback
     val foreground = parseHexColor(theme.foreground) ?: return fallback
     val accent = parseHexColor(theme.accent) ?: return fallback
-    return if (companionContrastRatio(background, foreground) >= 4.5f && companionContrastRatio(background, accent) >= 3f) {
-        CompanionThemeColors(background, foreground, accent)
-    } else {
-        fallback
-    }
+    if (companionContrastRatio(background, foreground) < 4.5f) return fallback
+    val readableAccent = (0..10).asSequence().map { step ->
+        androidx.compose.ui.graphics.lerp(accent, foreground, step / 10f)
+    }.first { companionContrastRatio(background, it) >= 4.5f }
+    return CompanionThemeColors(background, foreground, readableAccent)
 }
 
 private object MaterialThemeFallback {
-    val background = Color(0xFF0F172A)
-    val foreground = Color(0xFFE2E8F0)
-    val accent = Color(0xFF00C2FF)
+    val background = Color(0xFF1A1B26)
+    val foreground = Color(0xFFC0CAF5)
+    val accent = Color(0xFF7AA2F7)
 }
 
 private fun parseHexColor(value: String): Color? {

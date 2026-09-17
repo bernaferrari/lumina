@@ -94,6 +94,14 @@ private const val STEP_COUNT = 3
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OnboardingWizard(onDismiss: () -> Unit, onConnectToComputer: () -> Unit, onShareComputer: () -> Unit, modifier: Modifier = Modifier) {
+    if (!com.luminaflex.ui.platform.prefersSettingsDialog) {
+        com.luminaflex.ui.components.home.MobileWelcome(
+            onConnect = { onDismiss(); onConnectToComputer() },
+            onShare = { onDismiss(); onShareComputer() },
+            onDismiss = onDismiss,
+        )
+        return
+    }
     var step by remember { mutableIntStateOf(0) }
     var choice by remember { mutableStateOf<OnboardingChoice?>(null) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()

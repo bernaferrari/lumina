@@ -20,5 +20,14 @@ fun main() {
         }
         java.io.File("/tmp/lumina-home-$width.png").writeBytes(checkNotNull(image.encodeToData(EncodedImageFormat.PNG)).bytes)
         image.close()
+        for (dark in listOf(true, false)) {
+            val welcome = renderComposeScene(width, height, Density(1f)) {
+                LuminaTheme(darkTheme = dark, dynamicColor = false) {
+                    MobileWelcome({}, {}, {})
+                }
+            }
+            java.io.File("/tmp/lumina-welcome-$width-${if (dark) "dark" else "light"}.png").writeBytes(checkNotNull(welcome.encodeToData(EncodedImageFormat.PNG)).bytes)
+            welcome.close()
+        }
     }
 }

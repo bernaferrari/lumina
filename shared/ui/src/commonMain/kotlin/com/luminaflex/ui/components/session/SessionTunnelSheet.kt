@@ -1,5 +1,9 @@
 package com.luminaflex.ui.components.session
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,8 +47,8 @@ internal fun SessionTunnelSheet(
     if (!visible) return
     var port by remember { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-            Text(stringResource(Res.string.session_tunnels), style = MaterialTheme.typography.titleMedium)
+        Column(modifier = Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 20.dp)) {
+            Text(stringResource(Res.string.session_tunnels), style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(8.dp))
             Text(
                 text = stringResource(Res.string.session_tunnels_desc),
@@ -57,7 +61,7 @@ internal fun SessionTunnelSheet(
                     value = port,
                     onValueChange = { s -> port = s.filter { it.isDigit() }.take(5) },
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text(stringResource(Res.string.session_local_port)) },
+                    label = { Text(stringResource(Res.string.session_local_port)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 )
@@ -73,7 +77,7 @@ internal fun SessionTunnelSheet(
             } else {
                 tunnels.forEach { id ->
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(id, modifier = Modifier.weight(1f))

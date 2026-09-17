@@ -21,6 +21,8 @@ import com.luminaflex.engine.protocol.DesktopCompanionWorkspace
 fun SessionControlDeckPreview() {
     SessionControlDeck(
         visible = true,
+        fullScreen = true,
+        hostName = "Omarchy",
         snapshot = sampleDesktopCompanionSnapshot,
         loading = false,
         errorMessage = null,
@@ -53,9 +55,9 @@ private val sampleDesktopCompanionSnapshot =
             DesktopCompanionWindow("0x03", "main.kt", "Neovim", 2, focused = false),
         ),
         shortcuts = listOf(
-            DesktopCompanionShortcut("focus_left", "Focus left", "focus-left"),
-            DesktopCompanionShortcut("fullscreen", "Fullscreen", "fullscreen"),
-            DesktopCompanionShortcut("focus_right", "Focus right", "focus-right"),
+            DesktopCompanionShortcut("focus_left", "Focus left", "Super + ←"),
+            DesktopCompanionShortcut("fullscreen", "Fullscreen", "Super + F"),
+            DesktopCompanionShortcut("focus_right", "Focus right", "Super + →"),
         ),
         menu = listOf(
             DesktopCompanionMenuItem("omarchy:trigger", label = "Trigger"),
@@ -74,7 +76,7 @@ fun main() {
     val width = System.getProperty("companion.preview.width", "430").toInt()
     val height = System.getProperty("companion.preview.height", "850").toInt()
     val image = androidx.compose.ui.renderComposeScene(width, height, androidx.compose.ui.unit.Density(1f)) {
-        androidx.compose.material3.MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme()) {
+        com.luminaflex.ui.theme.LuminaTheme(darkTheme = true, dynamicColor = false) {
             if (java.lang.Boolean.getBoolean("companion.preview.menu")) {
                 androidx.compose.material3.Surface(color = androidx.compose.ui.graphics.Color(0xFF1A1B26), contentColor = androidx.compose.ui.graphics.Color(0xFFC0CAF5)) {
                     androidx.compose.foundation.layout.Column(modifier = androidx.compose.ui.Modifier.padding(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {

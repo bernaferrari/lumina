@@ -255,7 +255,7 @@ fun SessionScreen(
                         .padding(padding)
                         .then(sessionFileDropModifier),
                 ) {
-                    SessionVideoRegion(
+                    if (!state.companionMode) SessionVideoRegion(
                         state = state,
                         viewModel = viewModel,
                         modifier = Modifier.fillMaxSize(),
@@ -264,18 +264,19 @@ fun SessionScreen(
                     SessionControlDeck(
                         visible = state.companionDeckVisible,
                         fullScreen = state.companionMode,
+                        hostName = sessionTitle,
                         snapshot = state.companionSnapshot,
                         loading = state.companionLoading,
                         errorMessage = state.companionErrorMessage,
                         watchOnly = state.watchOnlyMode,
                         onRefresh = { viewModel.refreshDesktopCompanion() },
-                        onDismiss = { viewModel.closeCompanionDeck() },
+                        onDismiss = { if (state.companionMode) viewModel.disconnect() else viewModel.closeCompanionDeck() },
                         onInvokeAction = { viewModel.invokeDesktopAction(it) },
                         modifier =
                             if (state.companionMode) {
                                 Modifier
                                     .align(Alignment.Center)
-                                    .fillMaxWidth(0.96f)
+                                    .fillMaxWidth()
                                     .luminaSafeDrawingPadding()
                             } else {
                                 Modifier
@@ -291,7 +292,7 @@ fun SessionScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
 
-                    SessionTopOverlay(
+                    if (!state.companionMode) SessionTopOverlay(
                         state = state,
                         config = config,
                         viewModel = viewModel,

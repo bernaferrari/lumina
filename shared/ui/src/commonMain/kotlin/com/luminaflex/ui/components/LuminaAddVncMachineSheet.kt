@@ -1,7 +1,12 @@
 package com.luminaflex.ui.components
 
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,7 +39,7 @@ import com.luminaflex.domain.model.SshTunnelConfig
 import com.luminaflex.domain.model.VncAuthMode
 import com.luminaflex.domain.model.VncMachine
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (VncMachine) -> Unit, existing: VncMachine? = null) {
     if (!visible) return
@@ -53,6 +58,7 @@ fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (V
     var sshKeyPath by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.sshTunnel?.privateKeyPath.orEmpty()) }
     var sshSidecarOnly by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.sshTunnel?.sidecarOnly ?: false) }
     var wakeMacAddress by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.wakeMacAddress.orEmpty()) }
+    var advanced by remember(existing?.id) { mutableStateOf(existing != null) }
     var confirmDiscard by remember(existing?.id, visible) { mutableStateOf(false) }
 
     val isDirty =
@@ -89,14 +95,14 @@ fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (V
     ModalBottomSheet(
         onDismissRequest = ::requestDismiss,
     ) {
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        Box(modifier = Modifier.fillMaxWidth().imePadding(), contentAlignment = Alignment.TopCenter) {
             Column(
                 modifier =
                 Modifier
                     .fillMaxWidth()
                     .widthIn(max = 720.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 24.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -105,7 +111,7 @@ fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (V
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 Text(
-                    text = "Connect to Mac or PC screen sharing, like Screens.",
+                    text = "Add a computer with Screen Sharing or a VNC server enabled.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -142,7 +148,7 @@ fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (V
                     text = "Authentication",
                     style = MaterialTheme.typography.titleSmall,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     VncAuthMode.entries.forEach { mode ->
                         FilterChip(
                             selected = authMode == mode,
@@ -170,6 +176,10 @@ fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (V
                     )
                 }
 
+                TextButton(onClick = { advanced = !advanced }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (advanced) "Hide connection options" else "Connection options")
+                }
+                if (advanced) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -270,6 +280,8 @@ fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (V
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                }
 
                 Button(
                     onClick = {

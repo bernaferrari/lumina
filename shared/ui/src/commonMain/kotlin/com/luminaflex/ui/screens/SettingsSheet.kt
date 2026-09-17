@@ -135,37 +135,37 @@ private enum class SettingsPage(val route: String, val title: String, val summar
     Streaming(
         route = "streaming",
         title = "Streaming",
-        summary = "Picture quality, frame rate, codecs, and viewer rendering.",
+        summary = "Picture quality and smooth playback.",
         icon = Icons.Rounded.Speed,
     ),
     Network(
         route = "network",
         title = "Network & relay",
-        summary = "Remote access, reconnect behavior, and transport selection.",
+        summary = "Tailscale, nearby access, and reconnecting.",
         icon = Icons.Rounded.Cloud,
     ),
     Security(
         route = "security",
         title = "Security & privacy",
-        summary = "Access rules, app lock, privacy, and session limits.",
+        summary = "App lock and access rules.",
         icon = Icons.Rounded.Lock,
     ),
     TrustedDevices(
         route = "trusted-devices",
         title = "Trusted computers",
-        summary = "Choose which remote computers this app may connect to.",
+        summary = "Manage the computers you trust.",
         icon = Icons.Rounded.Devices,
     ),
     App(
         route = "app",
         title = "Appearance & app",
-        summary = "Theme and app behavior.",
+        summary = "Omarchy colors, light, dark, and your accent.",
         icon = Icons.Rounded.Palette,
     ),
     Advanced(
         route = "advanced",
         title = "Advanced",
-        summary = "Diagnostics, TURN credentials, and experimental features.",
+        summary = "Diagnostics and additional connection options.",
         icon = Icons.Rounded.Tune,
     ),
     ;
@@ -374,6 +374,19 @@ private fun SettingsBody(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (page == SettingsPage.Overview) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.Tune, contentDescription = null)
+                    Text("Your setup. Your way.", style = MaterialTheme.typography.headlineMedium)
+                    Text("Choose how Lumina looks, connects, and keeps your computers close.", style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+            SettingsDirectory(onOpenPage = onPageChanged)
             SettingsSectionHeader(
                 title = "Connections",
                 subtitle = "Discovery and startup behavior",
@@ -403,7 +416,7 @@ private fun SettingsBody(
             }
         }
 
-        if (page == SettingsPage.Overview || page == SettingsPage.Streaming) {
+        if (page == SettingsPage.Streaming) {
             PictureQualitySettingsGroup(
                 settings = settings,
                 expanded = page == SettingsPage.Streaming,
@@ -562,7 +575,7 @@ private fun SettingsBody(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = settingsGroupShape(index = 0, count = 1),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
                 Box(modifier = Modifier.padding(14.dp)) {
                     ConnectedChoiceRow(
@@ -602,7 +615,7 @@ private fun SettingsBody(
             )
         }
 
-        if (page == SettingsPage.Overview || page == SettingsPage.App) {
+        if (page == SettingsPage.App) {
             SettingsSectionHeader(
                 title = stringResource(Res.string.settings_appearance),
                 subtitle = null,
@@ -615,9 +628,6 @@ private fun SettingsBody(
             )
         }
 
-        if (page == SettingsPage.Overview) {
-            SettingsDirectory(onOpenPage = onPageChanged)
-        }
 
         if (page == SettingsPage.Security) {
             SettingsSectionHeader(
@@ -702,7 +712,7 @@ private fun SettingsBody(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = settingsGroupShape(index = 1, count = 2),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -970,7 +980,7 @@ private fun TrustedDevicesSettings(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = settingsGroupShape(index = index, count = settings.trustedHosts.size),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     Row(
                         modifier = Modifier.padding(start = 16.dp, top = 10.dp, end = 8.dp, bottom = 10.dp),
@@ -1040,19 +1050,19 @@ private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = "More settings",
+                text = "Make it yours",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "Open a focused section when you need more control.",
+                text = "The details that make this your remote.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            val destinations = SettingsPage.entries.filter { it != SettingsPage.Overview }
+            val destinations = listOf(SettingsPage.App, SettingsPage.Network, SettingsPage.Streaming, SettingsPage.Security, SettingsPage.TrustedDevices, SettingsPage.Advanced)
             destinations.forEachIndexed { index, destination ->
                 SettingsDestinationRow(
                     page = destination,
@@ -1069,9 +1079,9 @@ private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit) {
 private fun SettingsDestinationRow(page: SettingsPage, index: Int, count: Int, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
         shape = settingsGroupShape(index = index, count = count),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
             modifier = Modifier.padding(start = 16.dp, top = 14.dp, end = 12.dp, bottom = 14.dp),
@@ -1154,7 +1164,7 @@ private fun SettingsSectionCard(title: String, subtitle: String?, content: @Comp
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             Column(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -1184,7 +1194,7 @@ private fun PictureQualitySettingsGroup(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = settingsGroupShape(index = 0, count = if (expanded) 4 else 1),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
                 Box(modifier = Modifier.padding(14.dp)) {
                     StreamQualityPicker(
@@ -1211,7 +1221,7 @@ private fun PictureQualitySettingsGroup(
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = settingsGroupShape(index = 3, count = 4),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     Box(modifier = Modifier.padding(14.dp)) {
                         FrameRatePicker(
@@ -1381,7 +1391,7 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
     val accents =
         buildList {
             if (dynamicAccentAvailable) add("dynamic")
-            addAll(listOf("cobalt", "cyan", "teal", "green", "amber", "orange", "rose", "violet"))
+            addAll(listOf("omarchy", "cobalt", "cyan", "teal", "green", "amber", "orange", "rose", "violet"))
         }
     val effectiveSelectedAccent = if (!dynamicAccentAvailable && selectedAccent == "dynamic") "cobalt" else selectedAccent
 
@@ -1389,7 +1399,7 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = settingsGroupShape(index = 0, count = 2),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -1430,7 +1440,7 @@ private fun ThemePicker(selected: String, selectedAccent: String, onSelected: (S
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = settingsGroupShape(index = 1, count = 2),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),

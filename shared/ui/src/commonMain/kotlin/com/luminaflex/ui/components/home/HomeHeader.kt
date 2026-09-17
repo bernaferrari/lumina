@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
 import com.luminaflex.ui.components.LuminaBrandMark
 import com.luminaflex.ui.platform.prefersSettingsDialog
 import com.luminaflex.ui.res.*
@@ -88,26 +89,40 @@ internal fun HomeTopAppBar(
         return
     }
 
-    LargeTopAppBar(
-        modifier = modifier,
+    TopAppBar(
+        modifier = modifier.padding(horizontal = 12.dp, vertical = 4.dp),
         title = {
-            Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(42.dp),
+                ) {
+                    LuminaBrandMark(
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(9.dp),
+                    )
+                }
+                Column(modifier = Modifier.padding(start = 12.dp)) {
                 Text(
-                    text = stringResource(Res.string.home_title),
-                    style = MaterialTheme.typography.headlineLarge,
+                    text = "Lumina",
+                    style = MaterialTheme.typography.titleLarge,
                 )
                 Text(
-                    text = statusMessage,
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "Your computers, within reach",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                }
             }
         },
         actions = {
-            IconButton(onClick = onOpenAddressBook) {
+            IconButton(onClick = onOpenAddressBook, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Rounded.ContactPage, contentDescription = stringResource(Res.string.home_address_book_cd))
             }
-            IconButton(onClick = onOpenSettings) {
+            IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Rounded.Settings, contentDescription = stringResource(Res.string.home_settings_cd))
             }
         },

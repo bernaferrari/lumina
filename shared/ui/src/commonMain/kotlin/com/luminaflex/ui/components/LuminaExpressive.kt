@@ -43,65 +43,7 @@ import com.luminaflex.ui.theme.LuminaExpressiveMotion
 
 @Composable
 fun LuminaAmbientBackground(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    val tokens = LocalLuminaExpressiveTokens.current
-    val scheme = MaterialTheme.colorScheme
-    Box(
-        modifier =
-        modifier
-            .fillMaxSize()
-            .background(scheme.background),
-    ) {
-        Box(
-            modifier =
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors =
-                        listOf(
-                            tokens.gradientPrimary.copy(alpha = 0.07f),
-                            Color.Transparent,
-                        ),
-                        radius = 900f,
-                    ),
-                ),
-        )
-        Box(
-            modifier =
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors =
-                        listOf(
-                            tokens.gradientSecondary.copy(alpha = 0.05f),
-                            Color.Transparent,
-                        ),
-                        center =
-                        androidx.compose.ui.geometry
-                            .Offset(1200f, 200f),
-                        radius = 700f,
-                    ),
-                ),
-        )
-        Box(
-            modifier =
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors =
-                        listOf(
-                            tokens.gradientTertiary.copy(alpha = 0.035f),
-                            Color.Transparent,
-                        ),
-                        center =
-                        androidx.compose.ui.geometry
-                            .Offset(200f, 900f),
-                        radius = 600f,
-                    ),
-                ),
-        )
+    Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         content()
     }
 }
@@ -133,7 +75,7 @@ fun LuminaExpressiveSurface(modifier: Modifier = Modifier, content: @Composable 
         CardDefaults.elevatedCardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         ),
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 0.dp),
     ) {
         Box(modifier = Modifier.padding(20.dp)) {
             content()

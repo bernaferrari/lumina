@@ -16,6 +16,7 @@ internal val LuminaBrandSeed: Color
     get() = LuminaPalette.AuroraBlue
 
 internal fun luminaAccentSeed(accent: String): Color = when (accent) {
+    "omarchy" -> Color(0xFF7AA2F7)
     "cobalt" -> Color(0xFF5277E8)
     "cyan" -> Color(0xFF008FAD)
     "violet" -> Color(0xFF7259E8)
@@ -39,11 +40,14 @@ internal expect fun supportsDynamicAccent(): Boolean
  * Android < 12, desktop and iOS.
  */
 @Composable
-fun luminaSeedColorScheme(darkTheme: Boolean, accent: String = "dynamic"): ColorScheme = rememberDynamicColorScheme(
-    seedColor = luminaAccentSeed(accent),
-    isDark = darkTheme,
-    style = PaletteStyle.Vibrant,
-)
+fun luminaSeedColorScheme(darkTheme: Boolean, accent: String = "dynamic"): ColorScheme {
+    if (accent == "omarchy") return if (darkTheme) LuminaDarkColorScheme else LuminaLightColorScheme
+    return rememberDynamicColorScheme(
+        seedColor = luminaAccentSeed(accent),
+        isDark = darkTheme,
+        style = PaletteStyle.TonalSpot,
+    )
+}
 
 /**
  * Dynamic Material You color scheme for the current platform.
