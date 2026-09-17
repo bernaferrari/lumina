@@ -69,6 +69,8 @@ internal fun CompanionRemotePad(
 ) {
     var inApp by rememberSaveable { mutableStateOf("remote_navigation" in snapshot.capabilities) }
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var modeMenuExpanded by rememberSaveable { mutableStateOf(false) }
+    var moreMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var pointerControls by rememberSaveable { mutableStateOf(true) }
     var pointerMode by rememberSaveable { mutableStateOf(SunshinePointerMode.Trackpad) }
     var viewportTransform by remember(sunshineController) { mutableStateOf(SunshineViewportTransform()) }
@@ -128,21 +130,8 @@ internal fun CompanionRemotePad(
             modifier = viewportModifier,
         )
     }
-    if (landscapeHeight != null && showPointerControls) {
-        Row(Modifier.fillMaxWidth().height(landscapeHeight.coerceAtLeast(220.dp)), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            renderPreview(Modifier.weight(1.2f).fillMaxHeight())
-            CompanionStreamControls(
-                mode = pointerMode, onMode = { pointerMode = it },
-                transform = viewportTransform, onTransform = { viewportTransform = it },
-                enabled = pointerEnabled, onInput = { sunshineController?.sendInput(it) },
-                onOmarchy = { pointerControls = false }, onOverview = onOverview,
-                modifier = Modifier.weight(1f).fillMaxHeight(), compact = true,
-            )
-        }
-        return@BoxWithConstraints
-    }
-    Column(Modifier.fillMaxWidth().then(if (bounded) Modifier.fillMaxHeight() else Modifier), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        renderPreview(if ((expanded || showPointerControls) && bounded) Modifier.weight(1f) else Modifier.height(if (expanded || showPointerControls) 240.dp else viewportHeight))
+    Column(Modifier.fillMaxWidth().then(if (landscapeHeight != null && showPointerControls) Modifier.height(landscapeHeight.coerceAtLeast(220.dp)) else if (bounded) Modifier.fillMaxHeight() else Modifier), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        renderPreview(if ((expanded || showPointerControls) && (bounded || landscapeHeight != null && showPointerControls)) Modifier.weight(1f) else Modifier.height(if (expanded || showPointerControls) 240.dp else viewportHeight))
         if (showPointerControls) {
             CompanionStreamControls(
                 mode = pointerMode, onMode = { pointerMode = it; if (it == SunshinePointerMode.Touch) expanded = true },
@@ -154,27 +143,43 @@ internal fun CompanionRemotePad(
             return@Column
         }
         if (live) TextButton(onClick = { pointerControls = true }) { Text("Touch & trackpad") }
-        if (bounded && !expanded) Spacer(Modifier.weight(1f))
         if (!inApp && !expanded) CompanionWindowCarousel(snapshot, enabled, invoke)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            listOf(false to "Windows", true to "In app").forEach { (mode, label) ->
-                val selected = inApp == mode
-                Surface(
-                    onClick = { inApp = mode }, enabled = !mode || keyboardAvailable,
-                    color = if (selected) colors.primary.copy(alpha = 0.12f) else Color.Transparent,
-                    shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f).semantics { stateDescription = if (selected) "Selected" else "Not selected" },
-                ) {
-                    Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                        Icon(if (mode) Icons.Rounded.TouchApp else Icons.Rounded.DesktopWindows, null, Modifier.size(18.dp), tint = if (selected) colors.primary else colors.onSurfaceVariant)
-                        Spacer(Modifier.width(8.dp))
-                        Text(label, style = MaterialTheme.typography.labelLarge, color = if (selected) colors.primary else colors.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Box {
+            val modeLabel = if (inApp) "In app" else "Windows"
+            TextButton(onClick = { modeMenuExpanded = true }, enabled = true,
+                modifier = Modifier.heightIn(min = 48.dp).semantics { stateDescription = "Current mode: $modeLabel" }) {
+                Icon(if (inApp) Icons.Rounded.TouchApp else Icons.Rounded.DesktopWindows, "", Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp)); Text(modeLabel); Icon(Icons.Rounded.ExpandMore, "Choose mode")
+            }
+            DropdownMenu(expanded = modeMenuExpanded, onDismissRequest = { modeMenuExpanded = false }) {
+                DropdownMenuItem(text = { Text("Windows") }, leadingIcon = { Icon(Icons.Rounded.DesktopWindows, null) }, onClick = { inApp = false; modeMenuExpanded = false })
+                DropdownMenuItem(text = { Text("In app") }, leadingIcon = { Icon(Icons.Rounded.TouchApp, null) }, enabled = keyboardAvailable, onClick = { inApp = true; modeMenuExpanded = false })
+            }
+        }
+        Box {
+            TextButton(onClick = { moreMenuExpanded = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Icon(Icons.Rounded.MoreHoriz, "More controls"); Spacer(Modifier.width(6.dp)); Text("More")
+            }
+            DropdownMenu(expanded = moreMenuExpanded, onDismissRequest = { moreMenuExpanded = false }) {
+                if (inApp) {
+                    listOf("escape" to "Escape", "tab" to "Tab", "backspace" to "Backspace").forEach { (key, label) ->
+                        DropdownMenuItem(text = { Text(label) }, onClick = { dispatch(key); moreMenuExpanded = false }, enabled = padEnabled)
+                    }
+                } else {
+                    DropdownMenuItem(text = { Text("Arrange") }, onClick = { onOverview(); moreMenuExpanded = false })
+                    listOf("semantic:fullscreen" to "Fullscreen", "semantic:floating" to if (focused?.floating == true) "Tile" else "Float").forEach { (id, label) ->
+                        val action = companionQuickAction(snapshot, enabled, id)
+                        DropdownMenuItem(text = { Text(label) }, onClick = { companionQuickAction(latestSnapshot, latestEnabled, id)?.let(latestInvoke); moreMenuExpanded = false }, enabled = action != null)
                     }
                 }
             }
         }
+        }
+
 
         Box(
-            Modifier.fillMaxWidth().height(if (expanded) 164.dp else if (compact) 164.dp else 232.dp).clip(RoundedCornerShape(24.dp))
+            Modifier.fillMaxWidth().then(if (bounded && !expanded) Modifier.weight(1f) else Modifier.height(if (expanded || compact) 164.dp else 232.dp)).clip(RoundedCornerShape(24.dp))
                 .background(colors.onSurface.copy(alpha = if (padEnabled) 0.055f else 0.025f))
                 .pointerInput(inApp, padEnabled, focused?.address) {
                     if (!padEnabled) return@pointerInput
@@ -291,27 +296,6 @@ internal fun CompanionRemotePad(
             },
             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
         )
-        if (inApp) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("escape" to "Esc", "tab" to "Tab", "backspace" to "Backspace").forEach { (key, label) ->
-                    TextButton(onClick = { dispatch(key) }, enabled = padEnabled, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(4.dp)) { Text(label) }
-                }
-            }
-        } else {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onOverview, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(4.dp)) {
-                    Text("Arrange")
-                }
-                listOf("semantic:fullscreen" to "Fullscreen", "semantic:floating" to if (focused?.floating == true) "Tile" else "Float").forEach { (id, label) ->
-                    val action = companionQuickAction(snapshot, enabled, id)
-                    OutlinedButton(onClick = { companionQuickAction(latestSnapshot, latestEnabled, id)?.let(latestInvoke) },
-                        enabled = action != null, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(4.dp)) {
-                        Text(label, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-        }
         Surface(
             color = Color.Transparent,
             modifier = Modifier.semantics { contentDescription = "Workspace switcher. Swipe left or right to change workspace." },
@@ -342,7 +326,7 @@ internal fun CompanionRemotePad(
                     Icon(Icons.Rounded.ChevronLeft, "Previous workspace")
                 }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(workspace?.let { "${it.id} · ${it.name}" } ?: "No active workspace", style = MaterialTheme.typography.bodyMedium,
+                    Text(workspace?.let { if (it.name == it.id.toString()) "Workspace ${it.id}" else "${it.id} · ${it.name}" } ?: "No active workspace", style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text("Swipe to switch", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 }
