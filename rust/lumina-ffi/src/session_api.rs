@@ -97,7 +97,12 @@ pub(crate) struct ConnectGuard {
 
 impl Drop for ConnectGuard {
     fn drop(&mut self) {
-        ENGINE.lock().connecting = false;
+        let mut state = ENGINE.lock();
+        // A disconnect may already have allowed a newer attempt to start.
+        // Finishing the old attempt must not clear the newer attempt's gate.
+        if state.disconnect_epoch == self.disconnect_epoch {
+            state.connecting = false;
+        }
     }
 }
 
@@ -203,6 +208,57 @@ async fn resolve_host_endpoint(
         .ok_or(LuminaFfiError::ConnectionFailed)
 }
 
+/// Failed handshakes must not wait for an OS DNS worker during Runtime::drop.
+/// Successful publication leaves an Arc in ENGINE, whose existing lifetime
+/// management continues to own the connected reactor.
+struct ConnectRuntime(Option<Arc<tokio::runtime::Runtime>>);
+
+impl std::ops::Deref for ConnectRuntime {
+    type Target = Arc<tokio::runtime::Runtime>;
+    fn deref(&self) -> &Self::Target {
+        self.0
+            .as_ref()
+            .expect("connection runtime is present until drop")
+    }
+}
+
+impl Drop for ConnectRuntime {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.take() {
+            if let Ok(runtime) = Arc::try_unwrap(runtime) {
+                runtime.shutdown_background();
+            }
+        }
+    }
+}
+
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
+const CONNECT_CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(25);
+
+/// One budget covers every network stage, including peers that establish TLS
+/// but never authenticate, acknowledge the session intent, or open video.
+async fn connection_step<T, E>(
+    deadline: tokio::time::Instant,
+    mut cancelled: impl FnMut() -> bool,
+    operation: impl std::future::Future<Output = Result<T, E>>,
+) -> Result<T, LuminaFfiError>
+where
+    E: Into<LuminaFfiError>,
+{
+    tokio::pin!(operation);
+    loop {
+        if cancelled() || tokio::time::Instant::now() >= deadline {
+            return Err(LuminaFfiError::ConnectionFailed);
+        }
+        tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(deadline) => return Err(LuminaFfiError::ConnectionFailed),
+            _ = tokio::time::sleep(CONNECT_CANCEL_POLL) => {},
+            result = &mut operation => return result.map_err(Into::into),
+        }
+    }
+}
+
 fn create_viewer_client(
     runtime: &tokio::runtime::Runtime,
     host_addr: std::net::SocketAddr,
@@ -234,9 +290,16 @@ pub fn connect() -> Result<(), LuminaFfiError> {
         )
     };
 
-    let runtime =
-        Arc::new(tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
-    let host_addr = runtime.block_on(resolve_host_endpoint(host_endpoint.as_deref()))?;
+    let runtime = ConnectRuntime(Some(Arc::new(
+        tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?,
+    )));
+    let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+    let cancelled = || ENGINE.lock().disconnect_epoch != guard.disconnect_epoch;
+    let host_addr = runtime.block_on(connection_step(
+        deadline,
+        cancelled,
+        resolve_host_endpoint(host_endpoint.as_deref()),
+    ))?;
     {
         let mut state = ENGINE.lock();
         if state.disconnect_epoch != guard.disconnect_epoch {
@@ -265,13 +328,21 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     // reactor while constructing the endpoint, before connect() is polled.
     let client = create_viewer_client(&runtime, host_addr, cert.as_ref())?;
     let connection = runtime
-        .block_on(client.connect(host_addr))
+        .block_on(connection_step(
+            deadline,
+            cancelled,
+            client.connect(host_addr),
+        ))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let latency_ms = connection.rtt_ms();
     let quic_connection = connection.clone();
 
     let mut control_stream = runtime
-        .block_on(connection.open_control_stream())
+        .block_on(connection_step(
+            deadline,
+            cancelled,
+            connection.open_control_stream(),
+        ))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
 
     // Authenticated E2EE handshake. The host refuses control if this viewer
@@ -279,13 +350,18 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     // switched to AEAD-protected records and a per-session video key is derived.
     let credential = ENGINE.lock().viewer_credential.clone().unwrap_or_default();
     let video_key = runtime
-        .block_on(client_handshake(&mut control_stream, &credential))?
+        .block_on(connection_step(
+            deadline,
+            cancelled,
+            client_handshake(&mut control_stream, &credential),
+        ))?
         .key(LABEL_VIDEO_S2C);
     let companion_mode = ENGINE.lock().companion_mode;
     runtime
-        .block_on(lumina_transport::session_intent::client(
-            &mut control_stream,
-            !companion_mode,
+        .block_on(connection_step(
+            deadline,
+            cancelled,
+            lumina_transport::session_intent::client(&mut control_stream, !companion_mode),
         ))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let video_stream = if companion_mode {
@@ -293,7 +369,11 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     } else {
         Some(
             runtime
-                .block_on(connection.accept_video_stream())
+                .block_on(connection_step(
+                    deadline,
+                    cancelled,
+                    connection.accept_video_stream(),
+                ))
                 .map_err(|_| LuminaFfiError::ConnectionFailed)?,
         )
     };
@@ -305,14 +385,14 @@ pub fn connect() -> Result<(), LuminaFfiError> {
         color_space: negotiated_caps.color_space,
     };
     runtime
-        .block_on(async {
+        .block_on(connection_step(deadline, cancelled, async {
             control_stream
                 .send_message(&ControlMessage::stream_config(&stream_config))
                 .await
-        })
+        }))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
 
-    let display_message = runtime.block_on(async {
+    let display_message = runtime.block_on(connection_step(deadline, cancelled, async {
         tokio::time::timeout(
             std::time::Duration::from_secs(3),
             control_stream.recv_message(),
@@ -320,7 +400,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
         .await
         .map_err(|_| LuminaFfiError::ConnectionFailed)?
         .map_err(|_| LuminaFfiError::ConnectionFailed)
-    })?;
+    }))?;
     if display_message.kind != MSG_DISPLAY_LIST {
         return Err(LuminaFfiError::ConnectionFailed);
     }
@@ -347,7 +427,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
             .session_manager
             .set_state(&session_id, SessionState::Connected)
             .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-        state.runtime = Some(runtime);
+        state.runtime = Some(runtime.clone());
         state.video_stream = video_stream;
         state.control_stream = Some(control);
         state.control_receiver = Some(control_receiver);
@@ -477,6 +557,102 @@ mod tests {
 
     fn lock_engine_tests() -> MutexGuard<'static, ()> {
         TEST_GUARD.lock()
+    }
+
+    #[test]
+    fn failed_attempt_does_not_wait_for_blocking_dns_worker() {
+        let runtime = ConnectRuntime(Some(Arc::new(tokio::runtime::Runtime::new().unwrap())));
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        runtime.spawn_blocking(move || {
+            started_tx.send(()).unwrap();
+            let _ = release_rx.recv_timeout(std::time::Duration::from_secs(2));
+        });
+        started_rx
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .unwrap();
+        let (dropped_tx, dropped_rx) = std::sync::mpsc::channel();
+        let join = std::thread::spawn(move || {
+            drop(runtime);
+            dropped_tx.send(()).unwrap();
+        });
+        let result = dropped_rx.recv_timeout(std::time::Duration::from_secs(1));
+        let _ = release_tx.send(());
+        join.join().unwrap();
+        assert!(
+            result.is_ok(),
+            "a stuck resolver must not hold the connection caller"
+        );
+    }
+
+    #[tokio::test]
+    async fn silent_peer_exhausts_connection_budget() {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(20);
+        let result = connection_step(
+            deadline,
+            || false,
+            std::future::pending::<Result<(), LuminaFfiError>>(),
+        )
+        .await;
+        assert!(matches!(result, Err(LuminaFfiError::ConnectionFailed)));
+    }
+
+    #[tokio::test]
+    async fn later_handshake_stage_cannot_reset_expired_budget() {
+        let deadline = tokio::time::Instant::now();
+        let mut polled = false;
+        let result = connection_step(deadline, || false, async {
+            polled = true;
+            Ok::<_, LuminaFfiError>(())
+        })
+        .await;
+        assert!(result.is_err());
+        assert!(!polled, "an exhausted attempt must not begin another stage");
+    }
+
+    #[tokio::test]
+    async fn disconnect_interrupts_a_silent_handshake() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let trigger = cancelled.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            trigger.store(true, Ordering::SeqCst);
+        });
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            connection_step(
+                tokio::time::Instant::now() + CONNECT_TIMEOUT,
+                || cancelled.load(Ordering::SeqCst),
+                std::future::pending::<Result<(), LuminaFfiError>>(),
+            ),
+        )
+        .await
+        .expect("disconnect must not wait for the full handshake budget");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn old_attempt_cannot_release_new_attempt_gate() {
+        let _serial = lock_engine_tests();
+        let epoch = ENGINE.lock().disconnect_epoch;
+        let old = begin_connect().unwrap();
+        {
+            let mut state = ENGINE.lock();
+            state.disconnect_epoch += 1;
+            state.connecting = false;
+        }
+        let new = begin_connect().unwrap();
+        drop(old);
+        assert!(ENGINE.lock().connecting);
+        assert!(matches!(
+            begin_connect(),
+            Err(LuminaFfiError::AlreadyConnected)
+        ));
+        drop(new);
+        let mut state = ENGINE.lock();
+        assert!(!state.connecting);
+        state.disconnect_epoch = epoch;
     }
 
     #[test]
@@ -611,7 +787,11 @@ mod tests {
         // epoch under the same lock, so the publish-time comparison in
         // connect() (`state.disconnect_epoch != guard.disconnect_epoch`)
         // must fail and refuse to publish stale state.
-        ENGINE.lock().disconnect_epoch += 1;
+        {
+            let mut state = ENGINE.lock();
+            state.disconnect_epoch += 1;
+            state.connecting = false;
+        }
         assert_ne!(ENGINE.lock().disconnect_epoch, guard.disconnect_epoch);
         drop(guard);
         assert!(!ENGINE.lock().connecting);

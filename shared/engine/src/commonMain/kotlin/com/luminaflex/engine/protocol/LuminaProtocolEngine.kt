@@ -180,6 +180,10 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             isConnected = false
             throw cause
         }
+    }.onFailure { error ->
+        // Closing the screen cancels its coroutine; never turn that cancellation
+        // into a connection failure that triggers automatic retry.
+        if (error is CancellationException) throw error
     }
 
     override suspend fun disconnect(): Result<Unit> = runCatching {
