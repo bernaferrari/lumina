@@ -7,6 +7,8 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import kotlinx.coroutines.runBlocking
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.AnnotatedString
@@ -90,9 +92,16 @@ class CompanionDeckLayoutTest {
             scene.constraints = Constraints.fixed(640, 180)
             scene.draw("editor-landscape-keyboard")
             assertEquals("workspace", scene.nodes().single { it.config.getOrNull(SemanticsProperties.EditableText) != null }.config[SemanticsProperties.EditableText].text)
-            val scroller = scene.nodes().first { it.config.getOrNull(SemanticsActions.ScrollBy) != null }
-            assertTrue(scroller.config[SemanticsActions.ScrollBy].action!!.invoke(0f, 260f))
-            Thread.sleep(100) // Allow the semantics scroll coroutine to run on the desktop UI dispatcher.
+            val scroller = scene.nodes().first { it.config.getOrNull(SemanticsActions.ScrollByOffset) != null }
+            val scrollClock = object : MonotonicFrameClock {
+                private var nanos = 0L
+                override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
+                    nanos += 16_000_000L
+                    return onFrame(nanos)
+                }
+            }
+            val consumed = runBlocking(scrollClock) { scroller.config[SemanticsActions.ScrollByOffset](Offset(0f, 260f)) }
+            assertTrue(consumed.y > 0f, "The editor must consume vertical scroll with the keyboard open")
             scene.draw("editor-landscape-scrolled")
             val visibleRows = scene.nodes().filter { it.config.getOrNull(SemanticsProperties.ToggleableState) != null && it.boundsInRoot.height >= 48f }
             assertTrue(visibleRows.isNotEmpty(), "Keyboard-sized viewport must still let users reach an action")
