@@ -4,9 +4,11 @@ import android.view.Surface
 import android.os.SystemClock
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import com.luminaflex.domain.model.VideoCodec
 import com.luminaflex.engine.decode.EncodedVideoPacket
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 
 actual class SunshineStreamController actual constructor() {
@@ -17,16 +19,45 @@ actual class SunshineStreamController actual constructor() {
     private val request = MutableStateFlow<Attempt?>(null)
     private val surface = MutableStateFlow<Surface?>(null)
     private val mutableState = MutableStateFlow(SunshineStreamState())
+    private val activeConnection = AtomicReference<uniffi.lumina_ffi.SunshineConnection?>(null)
+    private data class PendingInput(val generation: Long, val connection: uniffi.lumina_ffi.SunshineConnection, val event: SunshineInputEvent)
+    private val inputQueue = Channel<PendingInput>(capacity = 256)
     actual val state: StateFlow<SunshineStreamState> = mutableState.asStateFlow()
 
     init {
+        scope.launch {
+            for ((eventGeneration, connection, event) in inputQueue) {
+                if (mutableState.value.phase != SunshineStreamPhase.STREAMING) continue
+                if (eventGeneration != generation.get()) continue
+                if (activeConnection.get() !== connection) continue
+                try {
+                    when (event) {
+                        is SunshineInputEvent.MoveAbsolute -> connection.sendMouseMoveAbsolute(event.x, event.y)
+                        is SunshineInputEvent.MoveRelative -> connection.sendMouseMoveRelative(event.dx, event.dy)
+                        is SunshineInputEvent.Button -> connection.sendMouseButton(event.button.toUByte(), event.pressed)
+                        is SunshineInputEvent.Scroll -> connection.sendScroll(event.dx, event.dy)
+                        is SunshineInputEvent.Key -> connection.sendKey(event.keyCode.toUInt(), event.pressed)
+                        is SunshineInputEvent.Text -> connection.sendText(event.text)
+                    }
+                } catch (error: Exception) {
+                    if (eventGeneration == generation.get() && activeConnection.get() === connection) {
+                        mutableState.value = SunshineStreamState(SunshineStreamPhase.FAILED, error = "Sunshine input was rejected. Reconnect to try again.")
+                    }
+                    runCatching { connection.stop() }
+                }
+            }
+        }
         scope.launch {
             request.collectLatest { requested ->
                 if (requested == null) {
                     mutableState.value = SunshineStreamState()
                     return@collectLatest
                 }
+                mutableState.value = SunshineStreamState(SunshineStreamPhase.WAITING_FOR_SURFACE, width = requested.request.width, height = requested.request.height)
                 surface.collectLatest surfaceLoop@ { output ->
+                    // Disposing a failed surface must not silently restart a failed request.
+                    // Only an explicit start() creates a fresh attempt.
+                    if (mutableState.value.phase == SunshineStreamPhase.FAILED) return@surfaceLoop
                     if (output == null || !output.isValid) {
                         mutableState.value = SunshineStreamState(SunshineStreamPhase.WAITING_FOR_SURFACE)
                         return@surfaceLoop
@@ -46,11 +77,26 @@ actual class SunshineStreamController actual constructor() {
         this.request.value = Attempt(generation.incrementAndGet(), request)
     }
 
-    actual fun stop() { request.value = null }
+    actual fun stop() { generation.incrementAndGet(); request.value = null }
+    actual fun sendInput(event: SunshineInputEvent) {
+        if (mutableState.value.phase == SunshineStreamPhase.STREAMING) {
+            val connection = activeConnection.get() ?: return
+            val result = inputQueue.trySend(PendingInput(generation.get(), connection, event))
+            if (result.isFailure) {
+                mutableState.value = SunshineStreamState(SunshineStreamPhase.FAILED, error = "Sunshine input queue is full; held input was released")
+                generation.incrementAndGet()
+                scope.launch(Dispatchers.IO) {
+                    activeConnection.compareAndSet(connection, null)
+                    connection.stop()
+                }
+            }
+        }
+    }
     actual fun close() {
         if (closed.compareAndSet(false, true)) {
             request.value = null
             surface.value = null
+            inputQueue.close()
             scope.cancel()
         }
     }
@@ -67,6 +113,7 @@ actual class SunshineStreamController actual constructor() {
         var connection: uniffi.lumina_ffi.SunshineConnection? = null
         var decoder: SunshineSurfaceDecoder? = null
         try {
+            android.util.Log.d("LuminaSunshine", "Opening stream on surface ${System.identityHashCode(output)}")
             mutableState.value = SunshineStreamState(SunshineStreamPhase.CONNECTING, width = request.width, height = request.height)
             // Validate local decode capability before asking Sunshine to start a session.
             decoder = SunshineSurfaceDecoder(
@@ -82,6 +129,8 @@ actual class SunshineStreamController actual constructor() {
                 request.host, request.identityJson, request.codec,
                 request.width.toUInt(), request.height.toUInt(), request.fps.toUInt(), request.bitrateKbps.toUInt(),
             )
+            android.util.Log.d("LuminaSunshine", "Stream negotiated")
+            activeConnection.set(connection)
             currentCoroutineContext().ensureActive()
             var frameWidth = request.width
             var frameHeight = request.height
@@ -113,6 +162,7 @@ actual class SunshineStreamController actual constructor() {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            android.util.Log.d("LuminaSunshine", "Stream ended: ${error.javaClass.simpleName}")
             mutableState.value = SunshineStreamState(
                 SunshineStreamPhase.FAILED,
                 error = when (error) {
@@ -126,8 +176,10 @@ actual class SunshineStreamController actual constructor() {
         } finally {
             // Blocking native calls run on IO. collectLatest waits for this cleanup
             // before opening a replacement, including after surface recreation.
+            android.util.Log.d("LuminaSunshine", "Releasing stream surface")
             withContext(NonCancellable + Dispatchers.IO) {
                 runCatching { connection?.stop() }
+                activeConnection.compareAndSet(connection, null)
                 runCatching { connection?.destroy() }
                 decoder?.release()
             }
