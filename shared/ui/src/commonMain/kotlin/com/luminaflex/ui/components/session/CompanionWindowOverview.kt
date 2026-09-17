@@ -81,7 +81,6 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
     val geometry = companionWindowLayout(windows)
     val textMeasurer = rememberTextMeasurer()
     val mapTextStyle = MaterialTheme.typography.bodySmall.copy(color = scheme.onSurface)
-    val monogramStyle = MaterialTheme.typography.headlineLarge.copy(color = scheme.primary, fontSize = 32.sp)
 
     fun focusStep(step: Int) {
         if (!latestEnabled) return
@@ -171,10 +170,6 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                     if (tileSize.width > 40.dp.toPx() && tileSize.height > 24.dp.toPx()) {
                         val window = windows.firstOrNull { it.address == tile.address }
                         val label = window?.app.orEmpty()
-                        if (tileSize.height > 96.dp.toPx() && tileSize.width > 72.dp.toPx()) {
-                            val monogram = textMeasurer.measure(label.take(1).uppercase(), monogramStyle)
-                            drawText(monogram, topLeft = Offset(x + (tileSize.width - monogram.size.width) / 2, y + (tileSize.height - monogram.size.height) / 2))
-                        }
                         clipRect(x + 4.dp.toPx(), y, x + tileSize.width - 4.dp.toPx(), y + tileSize.height) {
                             drawText(
                                 textMeasurer,
@@ -193,7 +188,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                 }
             }
             Text(when { draggingAddress != null -> "Release over a workspace to move"; !enabled -> "View only"; canMove -> "Tap to focus · hold to move"; else -> "Tap a window to focus" }, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-            Text("Layout only · live video not connected", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+            Text("Window layout", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
         }
         if (arranging && "move_window_to_workspace" in snapshot.capabilities && destinations.isNotEmpty()) {
             LazyRow(
