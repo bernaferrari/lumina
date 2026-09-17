@@ -12,4 +12,6 @@ expect fun SunshineVideoSurface(
     viewportZoom: Float = 1f,
     viewportPanX: Float = 0f,
     viewportPanY: Float = 0f,
+    videoWidth: Int = 1280,
+    videoHeight: Int = 720,
 )

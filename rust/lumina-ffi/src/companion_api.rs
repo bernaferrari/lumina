@@ -93,6 +93,22 @@ pub(crate) fn clear_pending_companion(reason: &str) {
     }
 }
 
+/// Clear requests only if they belong to the receive pump's still-current
+/// connection. An old pump can observe its stream closing after a reconnect;
+/// it must not wake or remove requests from the replacement session.
+pub(crate) fn clear_pending_companion_for_generation(generation: u64, reason: &str) {
+    let pending = {
+        let mut state = ENGINE.lock();
+        if state.control_generation != generation {
+            return;
+        }
+        std::mem::take(&mut state.pending_companion)
+    };
+    for (request_id, sender) in pending {
+        let _ = sender.send(error_response(request_id, reason));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

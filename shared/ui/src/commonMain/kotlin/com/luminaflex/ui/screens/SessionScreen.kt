@@ -34,6 +34,9 @@ import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.HotCornerAction
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.repository.ConfigRepository
+import com.luminaflex.engine.sunshine.SunshineStreamState
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.luminaflex.ui.components.HotCornerOverlay
 import com.luminaflex.ui.components.LuminaDisplayPickerSheet
 import com.luminaflex.ui.components.LuminaRemoteFinderSheet
@@ -84,7 +87,11 @@ fun SessionScreen(
     viewModel: SessionViewModel = koinInject(),
 ) {
     val state by viewModel.container.stateFlow.collectAsState()
-    val sunshineState by viewModel.sunshineStreamController.state.collectAsState()
+    val sunshineUiState = remember(viewModel.sunshineStreamController) {
+        // The screen renders phase and dimensions, not the per-frame counter.
+        viewModel.sunshineStreamController.state.map { it.copy(decodedFrames = 0) }.distinctUntilChanged()
+    }
+    val sunshineState by sunshineUiState.collectAsState(initial = SunshineStreamState())
     ObserveAppBackground { viewModel.stopSunshineStream() }
     val configRepository: ConfigRepository = koinInject()
     val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())

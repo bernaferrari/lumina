@@ -301,6 +301,7 @@ pub fn start_control_pump(
     chat_callback: Box<dyn ChatCallback>,
 ) {
     let mut state = ENGINE.lock();
+    let control_generation = state.control_generation;
     state.clipboard_callback = Some(Arc::from(clipboard_callback));
     state.file_callback = Some(Arc::from(file_callback));
     state.collab_callback = Some(Arc::from(collab_callback));
@@ -331,7 +332,10 @@ pub fn start_control_pump(
                         // until the request timeout keeps the Kotlin session
                         // falsely connected and delays reconnect recovery.
                         tracing::warn!("control channel closed: {error}");
-                        crate::companion_api::clear_pending_companion("control stream disconnected");
+                        crate::companion_api::clear_pending_companion_for_generation(
+                            control_generation,
+                            "control stream disconnected",
+                        );
                         break;
                     }
                 };

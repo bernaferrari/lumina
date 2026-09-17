@@ -431,6 +431,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
         state.video_stream = video_stream;
         state.control_stream = Some(control);
         state.control_receiver = Some(control_receiver);
+        state.control_generation = state.control_generation.wrapping_add(1);
         state.quic_connection = Some(quic_connection);
         state.displays = displays;
         state.latency_ms = latency_ms;

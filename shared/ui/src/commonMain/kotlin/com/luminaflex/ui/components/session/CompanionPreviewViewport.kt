@@ -85,6 +85,8 @@ internal fun CompanionPreviewViewport(
                         viewportZoom = zoom,
                         viewportPanX = pan.x,
                         viewportPanY = pan.y,
+                        videoWidth = sunshineState.width.takeIf { it > 0 } ?: 1280,
+                        videoHeight = sunshineState.height.takeIf { it > 0 } ?: 720,
                     )
                 }
                 if (sunshineState.phase != SunshineStreamPhase.STREAMING) {
