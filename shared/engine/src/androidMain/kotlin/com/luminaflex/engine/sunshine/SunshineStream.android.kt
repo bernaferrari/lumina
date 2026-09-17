@@ -67,7 +67,7 @@ actual class SunshineStreamController actual constructor() {
         var connection: uniffi.lumina_ffi.SunshineConnection? = null
         var decoder: SunshineSurfaceDecoder? = null
         try {
-            mutableState.value = SunshineStreamState(SunshineStreamPhase.CONNECTING)
+            mutableState.value = SunshineStreamState(SunshineStreamPhase.CONNECTING, width = request.width, height = request.height)
             // Validate local decode capability before asking Sunshine to start a session.
             decoder = SunshineSurfaceDecoder(
                 when (request.codec) {

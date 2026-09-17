@@ -32,6 +32,9 @@ pub(crate) struct EngineState {
     pub(crate) video_stream: Option<VideoStream>,
     pub(crate) control_stream: Option<Arc<Mutex<ControlSendHalf>>>,
     pub(crate) control_receiver: Option<ControlRecvHalf>,
+    /// Identifies the published control stream so an old receive pump cannot
+    /// clear requests belonging to a replacement session.
+    pub(crate) control_generation: u64,
     pub(crate) pending_display_response: Option<std::sync::mpsc::Sender<Vec<DisplayInfo>>>,
     pub(crate) pending_directory_response: Option<std::sync::mpsc::Sender<DirListPayload>>,
     pub(crate) pending_companion: HashMap<String, std::sync::mpsc::Sender<String>>,
@@ -90,6 +93,7 @@ impl Default for EngineState {
             video_stream: None,
             control_stream: None,
             control_receiver: None,
+            control_generation: 0,
             pending_display_response: None,
             pending_directory_response: None,
             pending_companion: HashMap::new(),

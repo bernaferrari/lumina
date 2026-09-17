@@ -160,6 +160,7 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
     state.video_stream = None;
     state.control_stream = Some(control);
     state.control_receiver = Some(control_receiver);
+    state.control_generation = state.control_generation.wrapping_add(1);
     state.quic_connection = Some(quic_connection);
     state.moq_packet_rx = Some(packet_rx);
     state.displays = if displays.is_empty() {

@@ -88,8 +88,13 @@ the live smoke check only reads their catalog and refocuses the current window.
 Unsupported compositors return an explicit unavailable state.
 
 The Sunshine integration includes bounded `/serverinfo` discovery, native pairing,
-app listing and an Android streaming/decoder path. Sustained live playback has
-not yet passed acceptance. Codec selection prefers AV1, then HEVC, then H.264,
+app listing and an Android streaming/decoder path. On September 17, 2026, the
+Omarchy host delivered 1,799 HEVC and 1,800 H.264 encoded frames in separate
+30-second native protocol checks over Tailscale. Android emulator pairing and
+live HEVC decoding also passed. Preview expansion exposed an input timeout;
+fixed decoder-buffer dimensions and reduced UI invalidation are implemented,
+but sustained playback through expansion and rotation still needs acceptance.
+Codec selection prefers AV1, then HEVC, then H.264,
 using the intersection of host capabilities and local decoder support. Audio playback and hosts
 requiring GameStream media/control encryption remain unsupported. The companion
 continues working independently when streaming is unavailable.

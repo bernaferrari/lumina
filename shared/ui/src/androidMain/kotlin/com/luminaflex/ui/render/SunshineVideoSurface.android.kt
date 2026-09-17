@@ -9,7 +9,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.luminaflex.engine.sunshine.SunshineStreamController
 
 @Composable
-actual fun SunshineVideoSurface(controller: SunshineStreamController, modifier: Modifier, viewportZoom: Float, viewportPanX: Float, viewportPanY: Float) {
+actual fun SunshineVideoSurface(controller: SunshineStreamController, modifier: Modifier, viewportZoom: Float, viewportPanX: Float, viewportPanY: Float, videoWidth: Int, videoHeight: Int) {
     var attached by remember(controller) { mutableStateOf<Surface?>(null) }
     DisposableEffect(controller) {
         onDispose { attached?.let(controller::detachSurface) }
@@ -20,6 +20,8 @@ actual fun SunshineVideoSurface(controller: SunshineStreamController, modifier: 
             factory = { context ->
                 SurfaceView(context).apply {
                     setZOrderOnTop(false)
+                    // Keep decoder buffers stable while the phone viewport expands.
+                    holder.setFixedSize(videoWidth, videoHeight)
                     holder.addCallback(object : SurfaceHolder.Callback {
                         override fun surfaceCreated(holder: SurfaceHolder) {
                             attached = holder.surface
@@ -37,6 +39,9 @@ actual fun SunshineVideoSurface(controller: SunshineStreamController, modifier: 
                 }
             },
             update = { view ->
+                if (view.holder.surfaceFrame.width() != videoWidth || view.holder.surfaceFrame.height() != videoHeight) {
+                    view.holder.setFixedSize(videoWidth, videoHeight)
+                }
                 view.scaleX = viewportZoom
                 view.scaleY = viewportZoom
                 view.translationX = viewportPanX

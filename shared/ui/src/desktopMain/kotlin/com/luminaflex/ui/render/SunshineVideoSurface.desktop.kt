@@ -6,6 +6,6 @@ import androidx.compose.ui.Modifier
 import com.luminaflex.engine.sunshine.SunshineStreamController
 
 @Composable
-actual fun SunshineVideoSurface(controller: SunshineStreamController, modifier: Modifier, viewportZoom: Float, viewportPanX: Float, viewportPanY: Float) {
+actual fun SunshineVideoSurface(controller: SunshineStreamController, modifier: Modifier, viewportZoom: Float, viewportPanX: Float, viewportPanY: Float, videoWidth: Int, videoHeight: Int) {
     Box(modifier)
 }
