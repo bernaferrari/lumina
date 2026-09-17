@@ -13,6 +13,7 @@ import com.luminaflex.engine.protocol.CollaboratorCursor
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.engine.protocol.FileTransferProgress
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
+import com.luminaflex.engine.sunshine.SunshineServerInfo
 
 data class SessionUiState(
     val hostId: String = "",
@@ -105,6 +106,11 @@ data class SessionUiState(
     val companionPreviewError: String? = null,
     val companionFeedback: com.luminaflex.ui.viewmodel.session.CompanionActionFeedback? = null,
     val companionErrorMessage: String? = null,
+    val sunshineServerInfo: SunshineServerInfo? = null,
+    val sunshineIdentityAvailable: Boolean = false,
+    val sunshinePairing: Boolean = false,
+    val sunshinePairingPin: String? = null,
+    val sunshineErrorMessage: String? = null,
 )
 
 data class PendingCertTrust(val hostId: String, val displayName: String, val fingerprint: String)

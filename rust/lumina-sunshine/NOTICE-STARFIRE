@@ -1,0 +1,3 @@
+lumina-sunshine uses starfire-core from the Remade-With-Rust/starfire project,
+licensed under the Apache License, Version 2.0. The dependency is pinned in
+Cargo.toml. See https://github.com/Remade-With-Rust/starfire and its LICENSE.

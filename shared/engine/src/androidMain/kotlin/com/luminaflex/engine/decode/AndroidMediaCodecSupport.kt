@@ -13,26 +13,13 @@ internal object AndroidMediaCodecSupport {
     private const val REALTIME_OPERATING_RATE = 120f
 
     fun findDecoderMime(preferred: VideoCodec): String {
-        val candidates = decoderCandidates(preferred)
         val codecList = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-
-        for (mime in candidates) {
-            if (!isMimeSupportedOnDevice(mime)) continue
-            val decoderName =
-                codecList.findDecoderForFormat(
-                    createLowLatencyDecodeFormat(mime, PROBE_WIDTH, PROBE_HEIGHT),
-                ) ?: continue
-            if (isHardwareAccelerated(codecList, decoderName)) {
-                return mime
-            }
-        }
-
-        return candidates.firstOrNull { mime ->
+        return exactVideoDecoderMime(preferred) { mime ->
             isMimeSupportedOnDevice(mime) &&
                 codecList.findDecoderForFormat(
                     createLowLatencyDecodeFormat(mime, PROBE_WIDTH, PROBE_HEIGHT),
                 ) != null
-        } ?: MediaFormat.MIMETYPE_VIDEO_VP9
+        }
     }
 
     fun findEncoderMime(preferred: VideoCodec): Pair<String, VideoCodec> {
@@ -117,45 +104,6 @@ internal object AndroidMediaCodecSupport {
         } else {
             MediaCodec.createEncoderByType(mimeType)
         }
-    }
-
-    private fun decoderCandidates(preferred: VideoCodec): List<String> = when (preferred) {
-        VideoCodec.H265 ->
-            listOf(
-                MediaFormat.MIMETYPE_VIDEO_HEVC,
-                MediaFormat.MIMETYPE_VIDEO_AVC,
-                MediaFormat.MIMETYPE_VIDEO_AV1,
-                MediaFormat.MIMETYPE_VIDEO_VP9,
-            )
-        VideoCodec.H264 ->
-            listOf(
-                MediaFormat.MIMETYPE_VIDEO_AVC,
-                MediaFormat.MIMETYPE_VIDEO_HEVC,
-                MediaFormat.MIMETYPE_VIDEO_AV1,
-                MediaFormat.MIMETYPE_VIDEO_VP9,
-            )
-        VideoCodec.VP8 ->
-            listOf(
-                MediaFormat.MIMETYPE_VIDEO_VP8,
-                MediaFormat.MIMETYPE_VIDEO_VP9,
-                MediaFormat.MIMETYPE_VIDEO_AVC,
-                MediaFormat.MIMETYPE_VIDEO_AV1,
-            )
-        VideoCodec.VP9 ->
-            listOf(
-                MediaFormat.MIMETYPE_VIDEO_VP9,
-                MediaFormat.MIMETYPE_VIDEO_AVC,
-                MediaFormat.MIMETYPE_VIDEO_AV1,
-                MediaFormat.MIMETYPE_VIDEO_VP8,
-            )
-        else ->
-            listOf(
-                MediaFormat.MIMETYPE_VIDEO_AVC,
-                MediaFormat.MIMETYPE_VIDEO_HEVC,
-                MediaFormat.MIMETYPE_VIDEO_AV1,
-                MediaFormat.MIMETYPE_VIDEO_VP9,
-                MediaFormat.MIMETYPE_VIDEO_VP8,
-            )
     }
 
     private fun mimeForCodec(codec: VideoCodec): String? = when (codec) {

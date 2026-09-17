@@ -40,6 +40,13 @@ import com.luminaflex.engine.quality.AdaptiveQualityLevel
 import com.luminaflex.engine.quality.QualityPreset
 import com.luminaflex.engine.rust.FfiException
 import com.luminaflex.engine.rust.RustEngineBridge
+import com.luminaflex.engine.sunshine.SunshineEndpoint
+import com.luminaflex.engine.sunshine.SunshineProbe
+import com.luminaflex.engine.sunshine.SunshineServerInfo
+import com.luminaflex.engine.sunshine.SunshineStreamController
+import com.luminaflex.engine.sunshine.SunshineStreamRequest
+import com.luminaflex.engine.sunshine.sunshineGenerateClientIdentity
+import com.luminaflex.engine.sunshine.sunshinePairClient
 import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.plugins.SessionPluginCoordinator
 import com.luminaflex.ui.components.RemoteSpecialKey
@@ -74,6 +81,7 @@ import org.koin.core.annotation.Named
 import org.orbitmvi.orbit.Container
 import org.orbitmvi.orbit.ContainerHost
 import org.orbitmvi.orbit.container
+import kotlin.random.Random
 
 @Factory
 class SessionViewModel(
@@ -126,6 +134,10 @@ class SessionViewModel(
     // relies on that confinement. close() is the one out-of-intent entry point;
     // its cleanup work is funneled through an intent first (see [close]).
     private var engine: ProtocolEngine? = null
+
+    /** Independent Sunshine surface; semantic companion controls remain usable without it. */
+    val sunshineStreamController = SunshineStreamController()
+    private var sunshinePairingJob: Job? = null
 
     /** Cross-thread flag: set from Main during composition disposal, read by intents. */
     @Volatile
@@ -355,6 +367,11 @@ class SessionViewModel(
                 companionPreviewError = null,
                 companionLoading = companionSession,
                 companionErrorMessage = null,
+                sunshineServerInfo = null,
+                sunshineIdentityAvailable = false,
+                sunshinePairing = false,
+                sunshinePairingPin = null,
+                sunshineErrorMessage = null,
             )
         }
         pluginCoordinator.ensureBuiltins()
@@ -1104,6 +1121,9 @@ class SessionViewModel(
         lastFramePresets = null
         lastFrameViewport = null
         interactionLogger.action("screen.session", "session.disconnect", mapOf("host_id" to hostId))
+        sunshinePairingJob?.cancel()
+        sunshinePairingJob = null
+        sunshineStreamController.stop()
         autoReconnectJob?.cancel()
         autoReconnectJob = null
         autoReconnectAttempts = 0
@@ -1160,6 +1180,8 @@ class SessionViewModel(
     fun close() {
         if (closed) return
         closed = true
+        sunshinePairingJob?.cancel()
+        sunshineStreamController.close()
         val activeEngine =
             runCatching {
                 var snapshot: ProtocolEngine? = null
@@ -1441,6 +1463,107 @@ class SessionViewModel(
             .onFailure { error -> reduce { state.copy(companionErrorMessage = error.message ?: "Screen sharing could not be changed.") } }
     }
 
+    /** Probe Sunshine before pairing or starting; the preview never implies a live stream. */
+    fun probeSunshine() = intent {
+        val host = sunshineHost(state.resolvedEndpoint)
+        if (host == null) {
+            reduce { state.copy(sunshineErrorMessage = "This connection has no direct Sunshine address yet.") }
+            return@intent
+        }
+        probeSunshineHost(host).fold(
+            onSuccess = { info ->
+                val saved = credentialVault.sunshineIdentity(state.hostId) != null
+                reduce { state.copy(sunshineServerInfo = info, sunshineIdentityAvailable = saved, sunshineErrorMessage = null) }
+            },
+            onFailure = { error -> reduce { state.copy(sunshineErrorMessage = error.message ?: "Sunshine could not be reached.") } },
+        )
+    }
+
+    /** Generates Lumina's PIN and immediately starts Sunshine's blocking pairing ladder. */
+    fun beginSunshinePairing() = intent {
+        if (state.sunshinePairing) return@intent
+        val host = sunshineHost(state.resolvedEndpoint)
+        if (host == null) {
+            reduce { state.copy(sunshineErrorMessage = "This connection has no direct Sunshine address yet.") }
+            return@intent
+        }
+        val hostId = state.hostId
+        val displayName = state.hostDisplayName.ifBlank { "Lumina phone" }
+        val pin = Random.Default.nextInt(1000, 10_000).toString()
+        reduce { state.copy(sunshinePairing = true, sunshinePairingPin = pin, sunshineErrorMessage = null) }
+        sunshinePairingJob?.cancel()
+        sunshinePairingJob = scope.launch {
+            try {
+                val probe = probeSunshineHost(host).getOrThrow()
+                val existing = credentialVault.sunshineIdentity(hostId)
+                val identity = existing ?: sunshineGenerateClientIdentity(displayName)
+                val paired = sunshinePairClient(host, pin, identity)
+                credentialVault.saveSunshineIdentity(hostId, displayName, paired)
+                intent {
+                    if (state.hostId == hostId) {
+                        reduce { state.copy(sunshineServerInfo = probe, sunshineIdentityAvailable = true, sunshineErrorMessage = null, sunshinePairingPin = null) }
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                intent {
+                    if (state.hostId == hostId) reduce { state.copy(sunshineErrorMessage = error.message ?: "Sunshine pairing failed.", sunshinePairingPin = null) }
+                }
+            } finally {
+                intent {
+                    if (state.hostId == hostId) reduce { state.copy(sunshinePairing = false) }
+                }
+            }
+        }
+    }
+
+    fun cancelSunshinePairing() {
+        sunshinePairingJob?.cancel()
+        sunshinePairingJob = null
+        intent { reduce { state.copy(sunshinePairing = false, sunshinePairingPin = null) } }
+    }
+
+    fun startSunshineStream() = intent {
+        val host = sunshineHost(state.resolvedEndpoint)
+        if (host == null) {
+            reduce { state.copy(sunshineErrorMessage = "This connection has no direct Sunshine address yet.") }
+            return@intent
+        }
+        val identity = credentialVault.sunshineIdentity(state.hostId)
+        if (identity.isNullOrBlank()) {
+            reduce { state.copy(sunshineErrorMessage = "Pair Sunshine before starting screen sharing.") }
+            return@intent
+        }
+        val probe = probeSunshineHost(host).getOrElse { error ->
+            reduce { state.copy(sunshineErrorMessage = error.message ?: "Sunshine could not be reached.") }
+            return@intent
+        }
+        if (!probe.supportsAv1Main8()) {
+            reduce {
+                state.copy(
+                    sunshineServerInfo = probe,
+                    sunshineIdentityAvailable = true,
+                    sunshineErrorMessage = "This Sunshine host does not advertise AV1. HEVC fallback is not enabled yet.",
+                )
+            }
+            return@intent
+        }
+        reduce { state.copy(sunshineServerInfo = probe, sunshineIdentityAvailable = true, sunshineErrorMessage = null) }
+        sunshineStreamController.start(SunshineStreamRequest(host = host, identityJson = identity, codec = "av1"))
+    }
+
+    fun stopSunshineStream() = intent { sunshineStreamController.stop() }
+
+    private suspend fun probeSunshineHost(host: String): Result<SunshineServerInfo> {
+        val probe = SunshineProbe()
+        return try {
+            probe.probe(SunshineEndpoint(host))
+        } finally {
+            probe.close()
+        }
+    }
+
     fun sendAbsoluteTap(normalizedX: Float, normalizedY: Float) = intent {
         if (state.connectionStatus != ConnectionStatus.CONNECTED || state.watchOnlyMode) return@intent
         val frame = frameSink.value ?: return@intent
@@ -1691,6 +1814,16 @@ internal fun classifyConnectionError(error: Throwable): String {
         else -> ConnectionErrorMessages.GENERIC
     }
 }
+
+private fun sunshineHost(endpoint: String?): String? {
+    val value = endpoint?.trim()?.removePrefix("https://")?.removePrefix("http://")?.substringBefore('/') ?: return null
+    if (value.isBlank()) return null
+    if (value.startsWith('[')) return value.substringBefore(']').removePrefix("[").takeIf { it.isNotBlank() }
+    return if (value.count { it == ':' } == 1) value.substringBefore(':') else value
+}
+
+private fun SunshineServerInfo.supportsAv1Main8(): Boolean =
+    (serverCodecModeSupport and 0x0001_0000u) != 0u
 
 internal object ConnectionErrorMessages {
     const val HOST_NOT_FOUND = "Host not found — check the address and try again"

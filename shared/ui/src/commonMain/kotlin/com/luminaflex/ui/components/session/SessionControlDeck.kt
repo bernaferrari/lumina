@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.sp
 import com.luminaflex.domain.model.CompanionFavorite
 import com.luminaflex.domain.model.CompanionFavoriteSource
 import com.luminaflex.engine.protocol.*
+import com.luminaflex.engine.sunshine.SunshineStreamController
+import com.luminaflex.engine.sunshine.SunshineStreamState
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlin.math.max
@@ -49,6 +51,15 @@ internal fun SessionControlDeck(
     preview: DesktopCompanionPreview? = null,
     previewLoading: Boolean = false,
     previewError: String? = null,
+    sunshineController: SunshineStreamController? = null,
+    sunshineState: SunshineStreamState = SunshineStreamState(),
+    sunshineIdentityAvailable: Boolean = false,
+    sunshinePairing: Boolean = false,
+    sunshineError: String? = null,
+    onProbeSunshine: () -> Unit = {},
+    onPairSunshine: (String) -> Unit = {},
+    onStartSunshine: () -> Unit = {},
+    onStopSunshine: () -> Unit = {},
     actionStatus: String? = null,
     canUndo: Boolean = false,
     onUndo: () -> Unit = {},
@@ -61,6 +72,7 @@ internal fun SessionControlDeck(
     if (!visible) return
     LaunchedEffect(Unit) {
         onRefresh()
+        if (fullScreen) onProbeSunshine()
         while (true) {
             delay(2_000)
             onRefresh()
@@ -165,6 +177,10 @@ internal fun SessionControlDeck(
                                 pages.SaveableStateProvider("remote") {
                                     CompanionRemotePad(snapshot, enabled, onInvokeAction, compact = compactRemote, onPreview = onPreview,
                                         preview = preview, previewLoading = previewLoading, previewError = previewError,
+                                        sunshineController = sunshineController, sunshineState = sunshineState,
+                                        sunshineIdentityAvailable = sunshineIdentityAvailable, sunshinePairing = sunshinePairing,
+                                        sunshineError = sunshineError, onProbeSunshine = onProbeSunshine,
+                                        onPairSunshine = onPairSunshine, onStartSunshine = onStartSunshine, onStopSunshine = onStopSunshine,
                                         bounded = boundedRemote) {
                                         selectedPage = "desktop"
                                         scope.launch { contentScrollState.scrollTo(0) }

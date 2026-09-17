@@ -16,6 +16,7 @@ members = [
     "lumina-web-gateway",
     "lumina-vnc-gateway",
     "lumina-rdp",
+    "lumina-sunshine",
     "lumina-relay",
 ]
 

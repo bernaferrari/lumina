@@ -1,0 +1,34 @@
+package com.luminaflex.engine.sunshine
+
+import kotlinx.coroutines.flow.StateFlow
+
+data class SunshineStreamRequest(
+    val host: String,
+    val identityJson: String,
+    val codec: String,
+    val width: Int = 1280,
+    val height: Int = 720,
+    val fps: Int = 30,
+    val bitrateKbps: Int = 6000,
+)
+
+enum class SunshineStreamPhase { IDLE, WAITING_FOR_SURFACE, CONNECTING, STREAMING, FAILED }
+
+data class SunshineStreamState(
+    val phase: SunshineStreamPhase = SunshineStreamPhase.IDLE,
+    val decodedFrames: Long = 0,
+    val width: Int = 0,
+    val height: Int = 0,
+    val error: String? = null,
+)
+
+/** One controller owns one stream and its presentation surface. Close with its UI owner. */
+expect class SunshineStreamController() {
+    val state: StateFlow<SunshineStreamState>
+    fun start(request: SunshineStreamRequest)
+    fun stop()
+    fun close()
+}
+
+expect suspend fun sunshineGenerateClientIdentity(deviceName: String): String
+expect suspend fun sunshinePairClient(host: String, pin: String, identityJson: String): String
