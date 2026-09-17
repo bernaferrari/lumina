@@ -623,6 +623,223 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 }
 
 
+
+
+public protocol SunshineConnectionProtocol: AnyObject, Sendable {
+    
+    func pollFrame() throws  -> LuminaEncodedPacket?
+    
+    func requestIdr() throws 
+    
+    func sendKey(keyCode: UInt32, pressed: Bool) throws 
+    
+    func sendMouseButton(button: UInt8, pressed: Bool) throws 
+    
+    func sendMouseMoveAbsolute(x: Float, y: Float) throws 
+    
+    func sendMouseMoveRelative(dx: Float, dy: Float) throws 
+    
+    func sendScroll(dx: Float, dy: Float) throws 
+    
+    func sendText(text: String) throws 
+    
+    func stop() 
+    
+}
+open class SunshineConnection: SunshineConnectionProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_lumina_ffi_fn_clone_sunshineconnection(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_lumina_ffi_fn_free_sunshineconnection(handle, $0) }
+    }
+
+    
+    /**
+     * Blocking setup. Call off the UI thread; always stop the returned object,
+     * including if the caller was cancelled while setup was in progress.
+     */
+public static func `open`(host: String, identityJson: String, codec: String, width: UInt32, height: UInt32, fps: UInt32, bitrateKbps: UInt32)throws  -> SunshineConnection  {
+    return try  FfiConverterTypeSunshineConnection_lift(try rustCallWithError(FfiConverterTypeSunshineError_lift) {
+    uniffi_lumina_ffi_fn_constructor_sunshineconnection_open(
+        FfiConverterString.lower(host),
+        FfiConverterString.lower(identityJson),
+        FfiConverterString.lower(codec),
+        FfiConverterUInt32.lower(width),
+        FfiConverterUInt32.lower(height),
+        FfiConverterUInt32.lower(fps),
+        FfiConverterUInt32.lower(bitrateKbps),$0
+    )
+})
+}
+    
+
+    
+open func pollFrame()throws  -> LuminaEncodedPacket?  {
+    return try  FfiConverterOptionTypeLuminaEncodedPacket.lift(try rustCallWithError(FfiConverterTypeSunshineError_lift) {
+    uniffi_lumina_ffi_fn_method_sunshineconnection_poll_frame(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+open func requestIdr()throws   {try rustCallWithError(FfiConverterTypeSunshineError_lift) {
+    uniffi_lumina_ffi_fn_method_sunshineconnection_request_idr(
+            self.uniffiCloneHandle(),$0
+    )
+}
+}
+    
+open func sendKey(keyCode: UInt32, pressed: Bool)throws   {try rustCallWithError(FfiConverterTypeSunshineError_lift) {
+    uniffi_lumina_ffi_fn_method_sunshineconnection_send_key(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(keyCode),
+        FfiConverterBool.lower(pressed),$0
+    )
+}
+}
+    
+open func sendMouseButton(button: UInt8, pressed: Bool)throws   {try rustCallWithError(FfiConverterTypeSunshineError_lift) {
+    uniffi_lumina_ffi_fn_method_sunshineconnection_send_mouse_button(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt8.lower(button),
+        FfiConverterBool.lower(pressed),$0
+    )
+}
+}
+    
+open func sendMouseMoveAbsolute(x: Float, y: Float)throws   {try rustCallWithError(FfiConverterTypeSunshineError_lift) {
+    uniffi_lumina_ffi_fn_method_sunshineconnection_send_mouse_move_absolute(
+            self.uniffiCloneHandle(),
+        FfiConverterFloat.lower(x),
+        FfiConverterFloat.lower(y),$0
+    )
+}
+}
+    
+open func sendMouseMoveRelative(dx: Float, dy: Float)throws   {try rustCallWithError(FfiConverterTypeSunshineError_lift) {
+    uniffi_lumina_ffi_fn_method_sunshineconnection_send_mouse_move_relative(
+            self.uniffiCloneHandle(),
+        FfiConverterFloat.lower(dx),
+        FfiConverterFloat.lower(dy),$0
+    )
+}
+}
+    
+open func sendScroll(dx: Float, dy: Float)throws   {try rustCallWithError(FfiConverterTypeSunshineError_lift) {
+    uniffi_lumina_ffi_fn_method_sunshineconnection_send_scroll(
+            self.uniffiCloneHandle(),
+        FfiConverterFloat.lower(dx),
+        FfiConverterFloat.lower(dy),$0
+    )
+}
+}
+    
+open func sendText(text: String)throws   {try rustCallWithError(FfiConverterTypeSunshineError_lift) {
+    uniffi_lumina_ffi_fn_method_sunshineconnection_send_text(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(text),$0
+    )
+}
+}
+    
+open func stop()  {try! rustCall() {
+    uniffi_lumina_ffi_fn_method_sunshineconnection_stop(
+            self.uniffiCloneHandle(),$0
+    )
+}
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSunshineConnection: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = SunshineConnection
+
+    public static func lift(_ handle: UInt64) throws -> SunshineConnection {
+        return SunshineConnection(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: SunshineConnection) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SunshineConnection {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: SunshineConnection, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSunshineConnection_lift(_ handle: UInt64) throws -> SunshineConnection {
+    return try FfiConverterTypeSunshineConnection.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSunshineConnection_lower(_ value: SunshineConnection) -> UInt64 {
+    return FfiConverterTypeSunshineConnection.lower(value)
+}
+
+
+
+
 public struct HostStreamConfig: Equatable, Hashable {
     public var maxWidth: UInt32
     public var maxHeight: UInt32
@@ -899,7 +1116,7 @@ public struct LuminaRdpConnectConfig: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(host: String, port: UInt16, username: String, password: String, domain: String?, width: UInt16, height: UInt16,
+    public init(host: String, port: UInt16, username: String, password: String, domain: String?, width: UInt16, height: UInt16, 
         /**
          * Trust-on-first-use SHA-256 fingerprint pinned for this server; a
          * mismatched certificate is refused during the TLS upgrade.
@@ -1668,7 +1885,7 @@ public struct LuminaVncConnectConfig: Equatable, Hashable {
     public init(endpoint: String, password: String?, username: String?, 
         /**
          * AUTO | VNC_PASSWORD | MACOS_LOGIN | NONE
-         */authMode: String, ssh: LuminaVncSshConfig?, useTls: Bool,
+         */authMode: String, ssh: LuminaVncSshConfig?, useTls: Bool, 
         /**
          * Trust-on-first-use SHA-256 fingerprint pinned for this server; a
          * mismatched certificate is refused during the TLS upgrade.
@@ -1703,7 +1920,7 @@ public struct FfiConverterTypeLuminaVncConnectConfig: FfiConverterRustBuffer {
                 username: FfiConverterOptionString.read(from: &buf), 
                 authMode: FfiConverterString.read(from: &buf), 
                 ssh: FfiConverterOptionTypeLuminaVncSshConfig.read(from: &buf), 
-                useTls: FfiConverterBool.read(from: &buf),
+                useTls: FfiConverterBool.read(from: &buf), 
                 pinnedFingerprint: FfiConverterOptionString.read(from: &buf)
         )
     }
@@ -2000,6 +2217,106 @@ public func FfiConverterTypeLuminaFfiError_lift(_ buf: RustBuffer) throws -> Lum
 #endif
 public func FfiConverterTypeLuminaFfiError_lower(_ value: LuminaFfiError) -> RustBuffer {
     return FfiConverterTypeLuminaFfiError.lower(value)
+}
+
+
+public enum SunshineError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
+
+    
+    
+    case InvalidInput
+    case Identity
+    case Pairing
+    case UnsupportedCodec
+    case Session
+    case Stopped
+
+    
+
+    
+
+    
+    public var errorDescription: String? {
+        String(reflecting: self)
+    }
+    
+}
+
+#if compiler(>=6)
+extension SunshineError: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSunshineError: FfiConverterRustBuffer {
+    typealias SwiftType = SunshineError
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SunshineError {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        
+
+        
+        case 1: return .InvalidInput
+        case 2: return .Identity
+        case 3: return .Pairing
+        case 4: return .UnsupportedCodec
+        case 5: return .Session
+        case 6: return .Stopped
+
+         default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SunshineError, into buf: inout [UInt8]) {
+        switch value {
+
+        
+
+        
+        
+        case .InvalidInput:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .Identity:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .Pairing:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .UnsupportedCodec:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .Session:
+            writeInt(&buf, Int32(5))
+        
+        
+        case .Stopped:
+            writeInt(&buf, Int32(6))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSunshineError_lift(_ buf: RustBuffer) throws -> SunshineError {
+    return try FfiConverterTypeSunshineError.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSunshineError_lower(_ value: SunshineError) -> RustBuffer {
+    return FfiConverterTypeSunshineError.lower(value)
 }
 
 
@@ -3535,6 +3852,30 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeLuminaEncodedPacket: FfiConverterRustBuffer {
+    typealias SwiftType = LuminaEncodedPacket?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeLuminaEncodedPacket.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeLuminaEncodedPacket.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeLuminaVideoFrame: FfiConverterRustBuffer {
     typealias SwiftType = LuminaVideoFrame?
 
@@ -4590,6 +4931,22 @@ public func setSessionCredential(credential: String?)  {try! rustCall() {
     )
 }
 }
+public func sunshineGenerateIdentity(deviceName: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeSunshineError_lift) {
+    uniffi_lumina_ffi_fn_func_sunshine_generate_identity(
+        FfiConverterString.lower(deviceName),$0
+    )
+})
+}
+public func sunshinePair(host: String, pin: String, identityJson: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeSunshineError_lift) {
+    uniffi_lumina_ffi_fn_func_sunshine_pair(
+        FfiConverterString.lower(host),
+        FfiConverterString.lower(pin),
+        FfiConverterString.lower(identityJson),$0
+    )
+})
+}
 /**
  * Close a tunnel opened with [`tcp_tunnel_open`] by id. No-op if unknown.
  */
@@ -5222,6 +5579,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_set_session_credential() != 18521) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_sunshine_generate_identity() != 39498) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_sunshine_pair() != 54969) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_tcp_tunnel_close() != 14608) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5343,6 +5706,36 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_webrtc_start_frame_pump() != 141) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_poll_frame() != 10521) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_request_idr() != 12277) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_send_key() != 27004) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_send_mouse_button() != 10608) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_send_mouse_move_absolute() != 42042) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_send_mouse_move_relative() != 38867) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_send_scroll() != 12309) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_send_text() != 61175) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_stop() != 17302) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_constructor_sunshineconnection_open() != 55353) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_hostinputcallback_on_input_json() != 52020) {

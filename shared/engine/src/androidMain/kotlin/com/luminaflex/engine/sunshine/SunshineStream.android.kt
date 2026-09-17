@@ -203,6 +203,66 @@ actual fun sunshineAvailableCodecs(): Set<String> = buildSet {
     if (com.luminaflex.engine.decode.AndroidMediaCodecSupport.isDecoderAvailable(VideoCodec.H264)) add("h264")
 }
 
+/** Native Android adapter for [SunshineSession]; lifecycle remains in commonMain. */
+internal class AndroidSunshineSessionBackend : SunshineSessionBackend<Surface> {
+    override suspend fun open(request: SunshineStreamRequest, surface: Surface): SunshineSessionConnection {
+        check(surface.isValid) { "Sunshine output surface is invalid" }
+        ensureSunshineNative()
+        val decoder = SunshineSurfaceDecoder(
+            when (request.codec) {
+                "av1" -> VideoCodec.AV1
+                "hevc" -> VideoCodec.H265
+                else -> VideoCodec.H264
+            },
+            surface,
+        )
+        val native = uniffi.lumina_ffi.SunshineConnection.open(
+            request.host, request.identityJson, request.codec,
+            request.width.toUInt(), request.height.toUInt(), request.fps.toUInt(), request.bitrateKbps.toUInt(),
+        )
+        return AndroidSunshineSessionConnection(native, decoder, request)
+    }
+}
+
+private class AndroidSunshineSessionConnection(
+    private val native: uniffi.lumina_ffi.SunshineConnection,
+    private val decoder: SunshineSurfaceDecoder,
+    private val request: SunshineStreamRequest,
+) : SunshineSessionConnection {
+    private var closed = false
+    override suspend fun poll(): SunshineDecodedFrame? {
+        check(!closed) { "Sunshine connection is closed" }
+        val packet = native.pollFrame()
+        val rendered = if (packet == null) decoder.drainPending() else decoder.decode(EncodedVideoPacket(
+            packet.width.toInt(), packet.height.toInt(), packet.timestampUs.toLong(), packet.keyframe, packet.payload,
+        ))
+        return if (rendered > 0) SunshineDecodedFrame(
+            packet?.width?.toInt() ?: request.width,
+            packet?.height?.toInt() ?: request.height,
+            rendered.toLong(),
+        ) else null
+    }
+
+    override suspend fun sendInput(event: SunshineInputEvent) {
+        when (event) {
+            is SunshineInputEvent.MoveAbsolute -> native.sendMouseMoveAbsolute(event.x, event.y)
+            is SunshineInputEvent.MoveRelative -> native.sendMouseMoveRelative(event.dx, event.dy)
+            is SunshineInputEvent.Button -> native.sendMouseButton(event.button.toUByte(), event.pressed)
+            is SunshineInputEvent.Scroll -> native.sendScroll(event.dx, event.dy)
+            is SunshineInputEvent.Key -> native.sendKey(event.keyCode.toUInt(), event.pressed)
+            is SunshineInputEvent.Text -> native.sendText(event.text)
+        }
+    }
+
+    override suspend fun close() {
+        if (closed) return
+        closed = true
+        runCatching { native.stop() }
+        runCatching { native.destroy() }
+        decoder.release()
+    }
+}
+
 private val sunshineNativeLoaded by lazy {
     System.setProperty("jna.nounpack", "true")
     System.loadLibrary("lumina_ffi")
