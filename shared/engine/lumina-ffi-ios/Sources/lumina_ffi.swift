@@ -5200,6 +5200,20 @@ public func stopVpnTunnel()  {try! rustCall() {
     )
 }
 }
+public func decodeVpxFrame(codec: String, payload: Data, timestampUs: UInt64) -> LuminaVideoFrame?  {
+    return try!  FfiConverterOptionTypeLuminaVideoFrame.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_func_decode_vpx_frame(
+        FfiConverterString.lower(codec),
+        FfiConverterData.lower(payload),
+        FfiConverterUInt64.lower(timestampUs),$0
+    )
+})
+}
+public func releaseVpxDecoder()  {try! rustCall() {
+    uniffi_lumina_ffi_fn_func_release_vpx_decoder($0
+    )
+}
+}
 public func webrtcConnectHost(signalingUrl: String, sessionId: String, sessionToken: String?, stunUrl: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_webrtc_connect_host(
         FfiConverterString.lower(signalingUrl),
@@ -5682,6 +5696,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_stop_vpn_tunnel() != 43864) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_decode_vpx_frame() != 60268) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_release_vpx_decoder() != 18853) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_webrtc_connect_host() != 27493) {

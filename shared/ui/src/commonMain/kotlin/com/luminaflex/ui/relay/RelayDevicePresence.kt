@@ -1,5 +1,7 @@
 package com.luminaflex.ui.relay
 
+import kotlin.concurrent.Volatile
+
 import com.luminaflex.connectivity.relay.RelayDeviceRegistry
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.repository.ConfigRepository

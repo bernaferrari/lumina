@@ -129,3 +129,24 @@ tasks.named("cinteropLuminaFfiIosArm64") {
 koinCompiler {
     strictSafety = true
 }
+
+// CocoaPods otherwise misses newly added Swift files until a manual pod install.
+tasks.named("podInstallSyntheticIos") {
+    inputs.property("nativeSourceNames", provider {
+        fileTree("lumina-ffi-ios/Sources") { include("*.swift", "*.h") }
+            .files.map { it.name }.sorted().joinToString(";")
+    })
+}
+// Public Swift selectors are part of Kotlin/Native's input, not just link output.
+listOf("cinteropLuminaFfiIosSimulatorArm64", "cinteropLuminaFfiIosArm64").forEach { taskName ->
+    tasks.named(taskName) {
+        inputs.files(fileTree("lumina-ffi-ios/Sources") { include("*.swift", "*.h") })
+    }
+}
+listOf("podBuildLuminaFfiIosSimulator", "podBuildLuminaFfiIos").forEach { taskName ->
+    tasks.named(taskName) {
+        inputs.files(fileTree("lumina-ffi-ios") {
+            include("Sources/*.swift", "Sources/*.h", "Sources/*.modulemap", "LuminaRustFFI.xcframework/**/*.a")
+        })
+    }
+}

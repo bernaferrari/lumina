@@ -39,6 +39,7 @@ class AdaptiveQualityController(
     private val onConfigChange: (bitrateKbps: Int, maxFps: Int, maxWidth: Int, maxHeight: Int) -> Unit,
     initialPreset: QualityPreset = QualityPreset.AUTO,
 ) {
+    private val lock = QualityLock()
     private val window = ArrayDeque<StreamMetrics>(WINDOW_SIZE)
     private var emaLatencyMs = 0.0
     private var emaPacketLoss = 0.0
@@ -53,8 +54,7 @@ class AdaptiveQualityController(
     val level: StateFlow<AdaptiveQualityLevel> = _level.asStateFlow()
 
     /** The currently active user preset. */
-    @Synchronized
-    fun currentPreset(): QualityPreset = preset
+    fun currentPreset(): QualityPreset = lock.withLock { preset }
 
     /**
      * Switches the active preset.
@@ -62,9 +62,8 @@ class AdaptiveQualityController(
      * [QualityPreset.AUTO] (re-)enables adaptation; any manual preset freezes
      * the stream at that preset's fixed level immediately.
      */
-    @Synchronized
-    fun setPreset(preset: QualityPreset) {
-        if (this.preset == preset) return
+    fun setPreset(preset: QualityPreset) = lock.withLock {
+        if (this.preset == preset) return@withLock
         this.preset = preset
         consecutiveStableSamples = 0
         val cap = presetCap(preset)
@@ -83,8 +82,7 @@ class AdaptiveQualityController(
      * No-op beyond metrics bookkeeping while a manual (non-AUTO) preset is
      * active — the stream stays frozen at the preset's level.
      */
-    @Synchronized
-    fun updateMetrics(metrics: StreamMetrics) {
+    fun updateMetrics(metrics: StreamMetrics) = lock.withLock {
         // Rolling window of the last WINDOW_SIZE samples.
         window.addLast(metrics)
         while (window.size > WINDOW_SIZE) window.removeFirst()
@@ -101,7 +99,7 @@ class AdaptiveQualityController(
             emaPacketLoss = EMA_ALPHA * packetLoss + (1.0 - EMA_ALPHA) * emaPacketLoss
         }
 
-        if (preset != QualityPreset.AUTO) return // frozen
+        if (preset != QualityPreset.AUTO) return@withLock // frozen
 
         adapt()
     }

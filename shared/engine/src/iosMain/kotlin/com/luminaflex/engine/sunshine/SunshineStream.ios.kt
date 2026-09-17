@@ -1,19 +1,56 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 package com.luminaflex.engine.sunshine
 
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import com.luminaflex.engine.rust.IosFfiInterop
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.withContext
+import lumina_ffi.LuminaGpuVideoView
+import lumina_ffi.LuminaSunshineStream
 
 actual class SunshineStreamController actual constructor() {
-    private val mutableState = MutableStateFlow(SunshineStreamState())
-    actual val state: StateFlow<SunshineStreamState> = mutableState.asStateFlow()
-    actual fun start(request: SunshineStreamRequest) {
-        mutableState.value = SunshineStreamState(SunshineStreamPhase.FAILED, error = "Sunshine streaming is currently available on Android")
-    }
-    actual fun stop() { mutableState.value = SunshineStreamState() }
-    actual fun sendInput(event: SunshineInputEvent) { /* Native Sunshine is Android-only. */ }
-    actual fun close() { stop() }
+    private val session = SunshineSession(IosSunshineBackend())
+    actual val state = session.state
+    actual fun start(request: SunshineStreamRequest) = session.start(request)
+    actual fun stop() = session.stop()
+    actual fun sendInput(event: SunshineInputEvent) = session.sendInput(event)
+    actual fun close() = session.close()
+    fun attachSurface(view: LuminaGpuVideoView) = session.attachSurface(view)
+    fun detachSurface(view: LuminaGpuVideoView) = session.detachSurface(view)
 }
-actual suspend fun sunshineGenerateClientIdentity(deviceName: String): String = error("Sunshine pairing is currently available on Android")
-actual suspend fun sunshinePairClient(host: String, pin: String, identityJson: String): String = error("Sunshine pairing is currently available on Android")
-actual fun sunshineAvailableCodecs(): Set<String> = emptySet()
+
+private class IosSunshineBackend : SunshineSessionBackend<LuminaGpuVideoView> {
+    override suspend fun open(request: SunshineStreamRequest, surface: LuminaGpuVideoView): SunshineSessionConnection {
+        val native = LuminaSunshineStream(surface)
+        try {
+            IosFfiInterop.runBool("Open Sunshine") { native.openHost(request.host, request.identityJson, request.codec, request.width.toUInt(), request.height.toUInt(), request.fps.toUInt(), request.bitrateKbps.toUInt(), it) }
+            return object : SunshineSessionConnection {
+                override suspend fun poll(): SunshineDecodedFrame? {
+                    val presented = IosFfiInterop.runResult("Present Sunshine") { native.pollAndPresentAndReturnError(it) }
+                    return if (presented.boolValue) SunshineDecodedFrame(request.width, request.height) else null
+                }
+                override suspend fun sendInput(event: SunshineInputEvent) {
+                    IosFfiInterop.runBool("Send Sunshine input") { error ->
+                        when (event) {
+                            is SunshineInputEvent.MoveAbsolute -> native.sendMouseMoveAbsoluteWithX(event.x, event.y, error)
+                            is SunshineInputEvent.MoveRelative -> native.sendMouseMoveRelativeWithDx(event.dx, event.dy, error)
+                            is SunshineInputEvent.Button -> native.sendMouseButtonWithButton(event.button.toUByte(), event.pressed, error)
+                            is SunshineInputEvent.Scroll -> native.sendScrollWithDx(event.dx, event.dy, error)
+                            is SunshineInputEvent.Key -> native.sendKeyWithKeyCode(event.keyCode.toUInt(), event.pressed, error)
+                            is SunshineInputEvent.Text -> native.sendText(event.text, error)
+                        }
+                    }
+                }
+                override suspend fun close() { native.stop() }
+            }
+        } catch (error: Exception) { native.stop(); throw error }
+    }
+}
+
+actual suspend fun sunshineGenerateClientIdentity(deviceName: String): String = withContext(Dispatchers.IO) {
+    IosFfiInterop.runResult("Generate Sunshine identity") { LuminaSunshineStream.generateIdentityWithDeviceName(deviceName, it) }
+}
+actual suspend fun sunshinePairClient(host: String, pin: String, identityJson: String): String = withContext(Dispatchers.IO) {
+    IosFfiInterop.runResult("Pair Sunshine") { LuminaSunshineStream.pairWithHost(host, pin, identityJson, it) }
+}
+actual fun sunshineAvailableCodecs(): Set<String> = LuminaSunshineStream.availableCodecs().filterIsInstance<String>().toSet()
