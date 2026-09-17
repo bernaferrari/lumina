@@ -117,6 +117,8 @@ internal fun SessionControlDeck(
         ) {
             BoxWithConstraints {
                 val compactRemote = maxHeight < 720.dp
+                val compactLandscape = maxWidth > maxHeight && maxHeight < 480.dp
+                val compactDeckHeight = maxHeight.takeIf { compactLandscape }
                 val boundedRemote = fullScreen && maxHeight >= 580.dp && LocalDensity.current.fontScale <= 1.3f
             Column {
                 // The shell bar stays put while the selected page scrolls.
@@ -178,7 +180,7 @@ internal fun SessionControlDeck(
                                 }
                             } else if (selectedPage == "deck") {
                                 pages.SaveableStateProvider("deck") {
-                                    CompanionActionDeck(snapshot, favorites, enabled, onInvokeAction, onToggleFavorite)
+                                    CompanionActionDeck(snapshot, favorites, enabled, onInvokeAction, onToggleFavorite, compactHeight = compactDeckHeight)
                                 }
                             } else if (selectedPage == "remote") {
                                 pages.SaveableStateProvider("remote") {
@@ -212,17 +214,27 @@ internal fun SessionControlDeck(
                                 scope.launch { contentScrollState.scrollTo(0) }
                             }).background(if (selected) accent.copy(alpha = 0.08f) else Color.Transparent),
                         ) {
-                            Column(
-                                Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                            ) {
-                                Icon(when (page) { "remote" -> Icons.Rounded.TouchApp; "menu" -> Icons.Rounded.Search; "deck" -> Icons.Rounded.GridView; else -> Icons.Rounded.DesktopWindows }, null, Modifier.size(20.dp), tint = if (selected) accent else fg.copy(alpha = 0.7f))
-                                Text(
-                                    label,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) fg else fg.copy(alpha = 0.7f),
-                                )
+                            val icon = when (page) {
+                                "remote" -> Icons.Rounded.TouchApp
+                                "menu" -> Icons.Rounded.Search
+                                "deck" -> Icons.Rounded.GridView
+                                else -> Icons.Rounded.DesktopWindows
+                            }
+                            val tint = if (selected) accent else fg.copy(alpha = 0.7f)
+                            if (compactLandscape) {
+                                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                                    Icon(icon, null, Modifier.size(20.dp), tint = tint)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(label, style = MaterialTheme.typography.labelLarge, color = tint)
+                                }
+                            } else {
+                                Column(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
+                                    Icon(icon, null, Modifier.size(20.dp), tint = tint)
+                                    Text(label, style = MaterialTheme.typography.labelLarge, color = tint)
+                                }
                             }
                             Box(Modifier.fillMaxWidth().height(2.dp).background(if (selected) accent else Color.Transparent))
                         }
