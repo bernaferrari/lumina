@@ -65,8 +65,6 @@ internal fun CompanionActionDeck(
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Your deck", style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium)
-                if (!compact) Text(if (favorites.isEmpty()) "A few good moves. Make them yours." else "Your favorite moves, one tap away.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TextButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Rounded.Tune, null, Modifier.size(18.dp))
@@ -82,13 +80,13 @@ internal fun CompanionActionDeck(
                 val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
                 val columns = ((maxWidth.value + 12f) / (156f * fontScale + 12f)).toInt().coerceIn(1, 3)
                 Column(verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
-                    pads.chunked(columns).forEachIndexed { rowIndex, row ->
+                    pads.chunked(columns).forEach { row ->
                         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            row.forEachIndexed { column, favorite ->
+                            row.forEach { favorite ->
                                 key(favorite.key) {
                                     val action = resolveFavoriteAction(favorite, snapshot)
-                                    DeckPad(favorite, rowIndex * columns + column + 1, action != null && enabled,
-                                        if (action == null) "Unavailable" else if (!enabled) "Controls paused" else null,
+                                    DeckPad(favorite, action != null && enabled,
+                                        if (action == null) "Unavailable" else null,
                                         Modifier.weight(1f).fillMaxHeight(), compact, padHeight) { action?.let(onInvoke) }
                                 }
                             }
@@ -97,15 +95,14 @@ internal fun CompanionActionDeck(
                     }
                 }
             }
-            if (!compact) Text(if (favorites.isEmpty()) "Starter deck · Edit to choose your buttons" else "Saved for this computer · No stream needed",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!enabled) Text("Controls paused", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (editing) DeckEditor(catalog, favorites, onToggle) { editing = false }
 }
 
 @Composable
-private fun DeckPad(favorite: CompanionFavorite, number: Int, enabled: Boolean, status: String?, modifier: Modifier, compact: Boolean, padHeight: Dp, onClick: () -> Unit) {
+private fun DeckPad(favorite: CompanionFavorite, enabled: Boolean, status: String?, modifier: Modifier, compact: Boolean, padHeight: Dp, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberLuminaHaptics()
@@ -134,10 +131,7 @@ private fun DeckPad(favorite: CompanionFavorite, number: Int, enabled: Boolean, 
             }
         } else {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-                    Icon(deckIcon(favorite), null, Modifier.size(32.dp), tint = if (enabled) colors.primary else colors.onSurfaceVariant)
-                    Text(number.toString().padStart(2, '0'), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                }
+                Icon(deckIcon(favorite), null, Modifier.size(32.dp), tint = if (enabled) colors.primary else colors.onSurfaceVariant)
                 Spacer(Modifier.weight(1f))
                 Text(favorite.label, style = MaterialTheme.typography.titleMedium)
                 if (status != null) Text(status, style = MaterialTheme.typography.bodySmall)
@@ -184,7 +178,7 @@ internal fun DeckEditorContent(
     LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "heading") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Make it yours", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                Text("Edit deck", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
                 TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") }
             }
         }

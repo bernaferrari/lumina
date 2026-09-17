@@ -310,7 +310,6 @@ fun HomeScreen(
                             onDismissError = { viewModel.clearError() },
                             onRename = { host -> renameHostId = host.id; renameHostName = host.displayName },
                             onRemove = { pendingDeleteHost = it },
-                            showIntroduction = hasNoComputers,
                             otherComputers = {
                                 if (recordings.isNotEmpty()) {
                                     item { RecordingsHomeEntry(recordings = recordings, onOpen = { showRecordings = true }) }

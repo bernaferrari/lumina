@@ -122,10 +122,10 @@ internal fun CompanionPreviewViewport(
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Rounded.DesktopWindows, null, Modifier.size(24.dp), tint = colors.primary)
                     Text(when {
-                        loading -> "Looking at your desktop…"
+                        loading -> "Loading preview…"
                         !available -> "Controls without video"
-                        error != null -> "Preview unavailable · retry below"
-                        else -> "Your current app appears here"
+                        error != null -> "Preview unavailable · More → Refresh preview"
+                        else -> "No window preview"
                     }, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -168,8 +168,9 @@ internal fun CompanionPreviewViewport(
                 }
             }
         }
-        sunshineError?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
-        sunshineState.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
+        listOfNotNull(sunshineError, sunshineState.error).distinct().forEach {
+            Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        }
     }
     if (pairingDialog) {
         AlertDialog(

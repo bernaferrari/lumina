@@ -32,7 +32,6 @@ internal fun OmarchyHome(
     onDismissError: () -> Unit,
     onRename: (RemoteHost) -> Unit = {},
     onRemove: (RemoteHost) -> Unit = {},
-    showIntroduction: Boolean = hosts.isEmpty(),
     otherComputers: LazyListScope.() -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -47,9 +46,6 @@ internal fun OmarchyHome(
                 showPrimaryAction = hosts.isEmpty(),
                 onPrimaryAction = onAdd,
             )
-        }
-        if (showIntroduction) {
-            item { Text("Add your computer once. Your desktop is a tap away.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 14.dp)) }
         }
         if (error != null) {
             item {
@@ -155,24 +151,17 @@ internal fun OmarchyEditorialHero(
     Box(modifier.fillMaxWidth().clip(RectangleShape)) {
         OmarchyPixelField(Modifier.matchParentSize())
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 24.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (computerCount == 0) 24.dp else 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(
-                "YOUR DESKTOP, UNTETHERED",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
             LuminaPixelWordmark(Modifier.fillMaxWidth().height(58.dp))
             if (computerCount == 0) {
-                Text("Big desktop.\nPocket remote.", style = MaterialTheme.typography.headlineLarge)
+                Text(
+                    "Control your computer’s windows, workspaces, and apps.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            Text(
-                if (computerCount == 0) "Your windows, workspaces, and shortcuts.\nMade for your thumbs."
-                else "Your desktop is a tap away.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             if (showPrimaryAction) {
                 Button(
                     onClick = onPrimaryAction,
@@ -210,7 +199,7 @@ internal fun OmarchySetupSheet(
             Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(if (preview == null) "Add your Omarchy" else "Meet your computer", style = MaterialTheme.typography.headlineMedium)
+            Text(if (preview == null) "Add computer" else "Confirm computer", style = MaterialTheme.typography.headlineMedium)
             if (preview != null) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
