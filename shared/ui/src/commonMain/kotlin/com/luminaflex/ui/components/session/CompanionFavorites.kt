@@ -52,48 +52,25 @@ internal fun CompanionFavorites(
     onToggle: (CompanionFavorite) -> Unit,
 ) {
     if (favorites.isEmpty()) return
-    CompanionSection("Pinned")
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        favorites.distinctBy { it.key }.chunked(2).forEach { pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEach { favorite ->
-                    val action = resolveFavoriteAction(favorite, snapshot)
-                    Surface(
-                        modifier = Modifier.weight(1f),
-                        color = Color.Transparent,
-                        contentColor = foreground,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        shape = RectangleShape,
-                    ) {
-                        Column {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    if (action == null) "UNAVAILABLE" else "ACTION",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.weight(1f).padding(start = 12.dp),
-                                    color = foreground.copy(alpha = 0.75f),
-                                )
-                                FavoriteToggle(favorite, favorites, onToggle)
-                            }
-                            Column(
-                                Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                                    .clickable(enabled = enabled && action != null, role = Role.Button) { action?.let(onInvoke) }
-                                    .padding(start = 12.dp, end = 12.dp, bottom = 14.dp),
-                                verticalArrangement = Arrangement.Center,
-                            ) {
-                                Text(
-                                    favorite.label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (!enabled && action != null) Text("Controls paused", style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
+    CompanionSection("Pinned actions")
+    Column {
+        favorites.distinctBy { it.key }.forEach { favorite ->
+            val action = resolveFavoriteAction(favorite, snapshot)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(
+                    Modifier.weight(1f).heightIn(min = 52.dp)
+                        .clickable(enabled = enabled && action != null, role = Role.Button) { action?.let(onInvoke) }
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(favorite.label, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (action == null || !enabled) {
+                        Text(if (action == null) "Unavailable on this host" else "Controls paused", style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                FavoriteToggle(favorite, favorites, onToggle)
             }
+            androidx.compose.material3.HorizontalDivider(color = foreground.copy(alpha = 0.1f))
         }
     }
 }

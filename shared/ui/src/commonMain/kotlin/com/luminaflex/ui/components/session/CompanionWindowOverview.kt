@@ -1,10 +1,13 @@
 package com.luminaflex.ui.components.session
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -12,10 +15,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -33,6 +38,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.luminaflex.engine.protocol.DesktopCompanionAction
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
@@ -51,9 +57,11 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
     val canMove = enabled && "move_window_to_workspace" in snapshot.capabilities
     val destinations = snapshot.workspaces.filter { it.id > 0 && it.id != focused.workspaceId }.distinctBy { it.id }
     var moveMenu by remember { mutableStateOf(false) }
+    var arranging by rememberSaveable(active.id) { mutableStateOf(false) }
     var draggingAddress by remember { mutableStateOf<String?>(null) }
     var dragPoint by remember { mutableStateOf(Offset.Zero) }
     var dragStart by remember { mutableStateOf(Offset.Zero) }
+    var mapBounds by remember { mutableStateOf(Rect.Zero) }
     var handleBounds by remember { mutableStateOf(Rect.Zero) }
     var dropBounds by remember { mutableStateOf(Rect.Zero) }
     val destinationBounds = remember { mutableStateMapOf<Int, Rect>() }
@@ -70,7 +78,8 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
     val scheme = MaterialTheme.colorScheme
     val geometry = companionWindowLayout(windows)
     val textMeasurer = rememberTextMeasurer()
-    val mapTextStyle = MaterialTheme.typography.labelSmall.copy(color = scheme.onSurface)
+    val mapTextStyle = MaterialTheme.typography.bodySmall.copy(color = scheme.onSurface)
+    val monogramStyle = MaterialTheme.typography.headlineLarge.copy(color = scheme.primary, fontSize = 32.sp)
 
     fun focusStep(step: Int) {
         if (!latestEnabled) return
@@ -80,14 +89,43 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
         companionMoveAction(latestSnapshot, latestEnabled, address, workspace)?.let(latestInvoke)
     }
 
-    CompanionSection("Window overview")
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (geometry.isNotEmpty()) {
             Canvas(
-                Modifier.fillMaxWidth().height(96.dp).background(scheme.surfaceContainerLow).semantics {
-                    contentDescription =
-                        "Layout preview of ${geometry.size} windows. App content is not streamed. Use the window controls below."
-                },
+                Modifier.fillMaxWidth().height(192.dp).zIndex(if (draggingAddress != null) 2f else 0f).onGloballyPositioned { mapBounds = it.boundsInRoot() }
+                    .pointerInput(geometry, enabled) {
+                        detectTapGestures { position ->
+                            if (latestEnabled) companionWindowAt(geometry, size.width.toFloat(), size.height.toFloat(), position, 8.dp.toPx())?.let {
+                                latestInvoke(DesktopCompanionAction("focus_window", it))
+                            }
+                        }
+                    }
+                    .pointerInput(geometry, canMove, destinationIds) {
+                        if (!canMove || destinations.isEmpty()) return@pointerInput
+                        try {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = { position ->
+                                    draggingAddress = companionWindowAt(geometry, size.width.toFloat(), size.height.toFloat(), position, 8.dp.toPx())
+                                    if (draggingAddress != null) {
+                                        arranging = true
+                                        dragStart = mapBounds.topLeft + position
+                                        dragPoint = dragStart
+                                    }
+                                },
+                                onDragCancel = { draggingAddress = null },
+                                onDragEnd = {
+                                    val address = draggingAddress
+                                    val target = if (dropBounds.contains(dragPoint)) destinationIds.firstOrNull { destinationBounds[it]?.contains(dragPoint) == true } else null
+                                    draggingAddress = null
+                                    if (address != null && target != null) move(address, target)
+                                },
+                                onDrag = { change, amount -> if (draggingAddress != null) { change.consume(); dragPoint += amount } },
+                            )
+                        } finally { draggingAddress = null }
+                    }.semantics {
+                        contentDescription = "Workspace layout. Tap a window to focus; hold to move. No live video. Equivalent controls below."
+                    },
             ) {
                 val inset = 8.dp.toPx()
                 val extentX = geometry.maxOf { it.left + it.width }
@@ -95,10 +133,11 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                 val scale = minOf((size.width - inset * 2) / extentX, (size.height - inset * 2) / extentY)
                 val origin = Offset((size.width - extentX * scale) / 2, (size.height - extentY * scale) / 2)
                 geometry.forEach { tile ->
-                    val x = origin.x + tile.left * scale
-                    val y = origin.y + tile.top * scale
+                    val dragOffset = if (tile.address == draggingAddress) dragPoint - dragStart else Offset.Zero
+                    val x = origin.x + tile.left * scale + dragOffset.x
+                    val y = origin.y + tile.top * scale + dragOffset.y
                     val tileSize = Size(tile.width * scale, tile.height * scale)
-                    drawRect(
+                    drawRoundRect(
                         if (tile.address ==
                             focused.address
                         ) {
@@ -108,8 +147,9 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         },
                         Offset(x, y),
                         tileSize,
+                        cornerRadius = CornerRadius(8.dp.toPx()),
                     )
-                    drawRect(
+                    drawRoundRect(
                         if (tile.address ==
                             focused.address
                         ) {
@@ -119,10 +159,16 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         },
                         Offset(x, y),
                         tileSize,
-                        style = Stroke(1.dp.toPx()),
+                        cornerRadius = CornerRadius(8.dp.toPx()),
+                        style = Stroke(if (tile.address == draggingAddress || tile.address == focused.address) 2.dp.toPx() else 1.dp.toPx()),
                     )
                     if (tileSize.width > 40.dp.toPx() && tileSize.height > 24.dp.toPx()) {
-                        val label = windows.firstOrNull { it.address == tile.address }?.app.orEmpty()
+                        val window = windows.firstOrNull { it.address == tile.address }
+                        val label = window?.app.orEmpty()
+                        if (tileSize.height > 96.dp.toPx() && tileSize.width > 72.dp.toPx()) {
+                            val monogram = textMeasurer.measure(label.take(1).uppercase(), monogramStyle)
+                            drawText(monogram, topLeft = Offset(x + (tileSize.width - monogram.size.width) / 2, y + (tileSize.height - monogram.size.height) / 2))
+                        }
                         clipRect(x + 4.dp.toPx(), y, x + tileSize.width - 4.dp.toPx(), y + tileSize.height) {
                             drawText(
                                 textMeasurer,
@@ -140,7 +186,45 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                     }
                 }
             }
-            Text("Desktop layout · no video", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+            Text(when { draggingAddress != null -> "Release over a workspace to move"; !enabled -> "View only"; canMove -> "Tap to focus · hold to move"; else -> "Tap a window to focus" }, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            Text("Layout only · live video not connected", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+        }
+        if (arranging && "move_window_to_workspace" in snapshot.capabilities && destinations.isNotEmpty()) {
+            LazyRow(
+                modifier = Modifier.onGloballyPositioned {
+                    dropBounds = it.boundsInRoot()
+                },
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(destinations, key = { it.id }) { workspace ->
+                    DisposableEffect(workspace.id) { onDispose { destinationBounds.remove(workspace.id) } }
+                    Surface(
+                        modifier = Modifier.onGloballyPositioned { destinationBounds[workspace.id] = it.boundsInRoot() },
+                        color = if (draggingAddress != null && hovered == workspace.id) scheme.primary else scheme.surface,
+                        contentColor = if (draggingAddress != null && hovered == workspace.id) scheme.onPrimary else scheme.onSurface,
+                        shape = RectangleShape,
+                        border = BorderStroke(1.dp, if (draggingAddress != null) scheme.primary else scheme.outlineVariant),
+                    ) {
+                        Box(
+                            Modifier.heightIn(min = 48.dp).widthIn(min = 64.dp).padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("→ ${workspace.id}", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+            Text(
+                if (draggingAddress != null &&
+                    hovered != null
+                ) {
+                    "Release to move to workspace $hovered"
+                } else {
+                    "Move keeps your current workspace open"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
         }
         Surface(
             modifier = Modifier.zIndex(
@@ -152,9 +236,9 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                     0f
                 },
             ),
-            shape = RectangleShape,
-            border = BorderStroke(1.dp, scheme.primary),
-            color = scheme.surface,
+            shape = RoundedCornerShape(8.dp),
+            border = BorderStroke(1.dp, scheme.outlineVariant),
+            color = scheme.onSurface.copy(alpha = 0.035f),
         ) {
             Column {
                 Row(
@@ -186,12 +270,12 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                             focused.title.ifBlank {
                                 focused.app
                             },
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.titleMedium,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            "${windows.indexOf(focused) + 1}/${windows.size} · swipe to focus",
+                            "${windows.indexOf(focused) + 1} of ${windows.size} · swipe to switch",
                             style = MaterialTheme.typography.labelSmall,
                             color = scheme.onSurfaceVariant,
                         )
@@ -200,9 +284,10 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Focus next window")
                     }
                 }
-                if ("move_window_to_workspace" in snapshot.capabilities) {
+                if (arranging && "move_window_to_workspace" in snapshot.capabilities) {
                     HorizontalDivider(color = scheme.outlineVariant)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { arranging = false }) { Icon(Icons.Rounded.Close, "Done arranging") }
                         Row(
                             Modifier.weight(1f).heightIn(min = 48.dp).graphicsLayer {
                                 if (draggingAddress != null) {
@@ -274,43 +359,12 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                 }
             }
         }
-        if ("move_window_to_workspace" in snapshot.capabilities && destinations.isNotEmpty()) {
-            LazyRow(
-                modifier = Modifier.onGloballyPositioned {
-                    dropBounds = it.boundsInRoot()
-                },
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(destinations, key = { it.id }) { workspace ->
-                    DisposableEffect(workspace.id) { onDispose { destinationBounds.remove(workspace.id) } }
-                    Surface(
-                        modifier = Modifier.onGloballyPositioned { destinationBounds[workspace.id] = it.boundsInRoot() },
-                        color = if (draggingAddress != null && hovered == workspace.id) scheme.primary else scheme.surface,
-                        contentColor = if (draggingAddress != null && hovered == workspace.id) scheme.onPrimary else scheme.onSurface,
-                        shape = RectangleShape,
-                        border = BorderStroke(1.dp, if (draggingAddress != null) scheme.primary else scheme.outlineVariant),
-                    ) {
-                        Box(
-                            Modifier.heightIn(min = 48.dp).widthIn(min = 64.dp).padding(horizontal = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("→ ${workspace.id}", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                }
+        if (!arranging && "move_window_to_workspace" in snapshot.capabilities && destinations.isNotEmpty()) {
+            TextButton(onClick = { arranging = !arranging }, enabled = enabled, shape = RoundedCornerShape(8.dp)) {
+                Text("Arrange windows")
             }
-            Text(
-                if (draggingAddress != null &&
-                    hovered != null
-                ) {
-                    "Release to move to workspace $hovered"
-                } else {
-                    "Move keeps your current workspace open"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = scheme.onSurfaceVariant,
-            )
         }
+
     }
 }
 
@@ -358,4 +412,17 @@ internal fun companionWindowLayout(windows: List<DesktopCompanionWindow>): List<
             (it.height!! / extent).toFloat(),
         )
     }
+}
+
+/** Hit testing uses the same letterboxed compositor geometry as the map. */
+internal fun companionWindowAt(tiles: List<CompanionWindowTile>, width: Float, height: Float, position: Offset, inset: Float): String? {
+    if (tiles.isEmpty() || width <= inset * 2 || height <= inset * 2) return null
+    val extentX = tiles.maxOf { it.left + it.width }
+    val extentY = tiles.maxOf { it.top + it.height }
+    val scale = minOf((width - inset * 2) / extentX, (height - inset * 2) / extentY)
+    val origin = Offset((width - extentX * scale) / 2, (height - extentY * scale) / 2)
+    return tiles.asReversed().firstOrNull { tile ->
+        Rect(origin.x + tile.left * scale, origin.y + tile.top * scale,
+            origin.x + (tile.left + tile.width) * scale, origin.y + (tile.top + tile.height) * scale).contains(position)
+    }?.address
 }
