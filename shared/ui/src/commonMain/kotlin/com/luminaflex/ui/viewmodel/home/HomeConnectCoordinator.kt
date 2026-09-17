@@ -34,6 +34,7 @@ class HomeConnectCoordinator(
     private val relayBootstrapClient: RelayBootstrapClient,
     private val vncMachineStore: VncMachineStore,
     private val rdpMachineStore: RdpMachineStore,
+    private val hostRegistry: com.luminaflex.connectivity.registry.HostRegistry? = null,
 ) {
     fun normalizeRelayUrl(url: String): String? = HomeConnectValidation.normalizeRelayUrl(url)
 
@@ -136,6 +137,16 @@ class HomeConnectCoordinator(
     }
 
     suspend fun removeSavedHost(hostId: String) {
+        configRepository.updateConfig { config ->
+            config.copy(
+                connectivity = config.connectivity.copy(preconnectHosts = config.connectivity.preconnectHosts.filterNot { it.substringBefore('@') == hostId }),
+                security = config.security.copy(
+                    pairingCertificates = config.security.pairingCertificates - hostId,
+                    trustedCertFingerprints = config.security.trustedCertFingerprints - hostId,
+                ),
+            )
+        }
+        hostRegistry?.remove(hostId)
         hostRepository.removeHost(hostId)
         credentialVault.remove(hostId)
     }

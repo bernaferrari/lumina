@@ -34,10 +34,14 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
@@ -85,6 +89,7 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
     val state by viewModel.container.stateFlow.collectAsState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
+    var query by remember { mutableStateOf("") }
     var showAddDialog by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<SavedHost?>(null) }
     var pendingDelete by remember { mutableStateOf<SavedHost?>(null) }
@@ -92,7 +97,7 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
     Scaffold(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            LargeTopAppBar(
+            TopAppBar(
                 title = { Text(stringResource(Res.string.address_book_title)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -148,7 +153,20 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
                 ),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(hosts, key = { it.id }) { host ->
+                item {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text("Find a computer") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    )
+                }
+                val matchingHosts = hosts.filter { query.isBlank() || it.displayName.contains(query, true) || it.notes.contains(query, true) }
+                if (matchingHosts.isEmpty()) item {
+                    Text("No computers match your search.", modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                items(matchingHosts, key = { it.id }) { host ->
                     SavedHostRow(
                         host = host,
                         onConnect = { viewModel.connectToSavedHost(host) },
@@ -220,65 +238,32 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
 @Composable
 private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     val accent = host.colorHex?.let(::parseHexColor) ?: MaterialTheme.colorScheme.primary
+    var menuOpen by remember { mutableStateOf(false) }
     Surface(
+        onClick = onConnect,
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 2.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier =
-                Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.18f))
-                    .border(1.dp, accent.copy(alpha = 0.5f), CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = (host.displayName.firstOrNull() ?: '?').uppercaseChar().toString(),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = accent,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = host.displayName,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = friendlyPlatformLabel(host.platform),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (host.notes.isNotBlank()) {
-                    Text(
-                        text = host.notes,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(color = accent.copy(alpha = 0.15f), shape = MaterialTheme.shapes.medium, modifier = Modifier.size(48.dp)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text((host.displayName.firstOrNull() ?: '?').uppercaseChar().toString(), style = MaterialTheme.typography.titleLarge)
                 }
-                Text(
-                    text = host.hostId,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline,
-                )
             }
-            IconButton(onClick = onEdit) {
-                Icon(Icons.Rounded.Edit, contentDescription = stringResource(Res.string.ab_edit_cd))
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(host.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(friendlyPlatformLabel(host.platform), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (host.notes.isNotBlank()) Text(host.notes, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Rounded.Delete, contentDescription = stringResource(Res.string.ab_delete_cd))
+            Box {
+                IconButton(onClick = { menuOpen = true }) { Icon(Icons.Rounded.MoreVert, "Options for ${host.displayName}") }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(text = { Text("Edit computer") }, onClick = { menuOpen = false; onEdit() })
+                    DropdownMenuItem(text = { Text("Remove from library") }, onClick = { menuOpen = false; onDelete() })
+                }
             }
-            Spacer(Modifier.width(4.dp))
-            FilledTonalButton(onClick = onConnect) { Text(stringResource(Res.string.connect)) }
         }
     }
 }

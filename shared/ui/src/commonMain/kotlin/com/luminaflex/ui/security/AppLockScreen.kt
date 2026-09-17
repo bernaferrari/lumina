@@ -1,5 +1,10 @@
 package com.luminaflex.ui.security
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -115,7 +120,9 @@ fun AppLockScreen(
                         else -> false
                     }
                 }
-                .padding(horizontal = 28.dp, vertical = 48.dp),
+                .safeDrawingPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 28.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -135,7 +142,8 @@ fun AppLockScreen(
             )
             Spacer(modifier = Modifier.height(24.dp))
             Text(
-                text = "•".repeat(pin.length).ifEmpty { " " },
+                text = "•".repeat(pin.length).ifEmpty { "— — — —" },
+                modifier = Modifier.semantics { contentDescription = "${pin.length} digits entered" },
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )

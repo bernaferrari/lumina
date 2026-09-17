@@ -1,5 +1,6 @@
 package com.luminaflex.ui.components
 
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -51,6 +52,7 @@ fun LuminaInvitationSheet(
             modifier =
             Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -58,8 +60,7 @@ fun LuminaInvitationSheet(
             Text("Share invitation", style = MaterialTheme.typography.headlineSmall)
             Text(
                 text =
-                "Send this link to someone with Lumina. It opens a connect form " +
-                    "pre-filled with this device's ID — they just enter their side and connect.",
+                "Scan the code or share a link to connect to this device.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

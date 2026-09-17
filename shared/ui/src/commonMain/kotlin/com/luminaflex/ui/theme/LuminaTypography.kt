@@ -31,8 +31,8 @@ internal val LuminaExpressiveTypography =
         ),
         headlineLarge =
         TextStyle(
-            fontSize = 36.sp,
-            lineHeight = 44.sp,
+            fontSize = 32.sp,
+            lineHeight = 38.sp,
             fontWeight = FontWeight.Medium,
             letterSpacing = 0.sp,
         ),
@@ -52,8 +52,8 @@ internal val LuminaExpressiveTypography =
         ),
         titleLarge =
         TextStyle(
-            fontSize = 24.sp,
-            lineHeight = 30.sp,
+            fontSize = 22.sp,
+            lineHeight = 28.sp,
             fontWeight = FontWeight.Medium,
             letterSpacing = 0.sp,
         ),
@@ -76,7 +76,7 @@ internal val LuminaExpressiveTypography =
             fontSize = 16.sp,
             lineHeight = 24.sp,
             fontWeight = FontWeight.Normal,
-            letterSpacing = 0.5.sp,
+            letterSpacing = 0.1.sp,
         ),
         bodyMedium =
         TextStyle(
@@ -90,7 +90,7 @@ internal val LuminaExpressiveTypography =
             fontSize = 12.sp,
             lineHeight = 16.sp,
             fontWeight = FontWeight.Normal,
-            letterSpacing = 0.4.sp,
+            letterSpacing = 0.1.sp,
         ),
         labelLarge =
         TextStyle(
@@ -104,13 +104,13 @@ internal val LuminaExpressiveTypography =
             fontSize = 12.sp,
             lineHeight = 16.sp,
             fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.5.sp,
+            letterSpacing = 0.1.sp,
         ),
         labelSmall =
         TextStyle(
             fontSize = 11.sp,
             lineHeight = 16.sp,
             fontWeight = FontWeight.Medium,
-            letterSpacing = 0.5.sp,
+            letterSpacing = 0.1.sp,
         ),
     )

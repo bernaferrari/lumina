@@ -4,6 +4,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.ExperimentalMaterial3Api
+import com.luminaflex.ui.platform.prefersSettingsDialog
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -60,7 +69,7 @@ import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.RemotePointerMode
 
 /** Morphing Material 3 Expressive loading indicator — use instead of [CircularProgressIndicator]. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun LuminaLoadingIndicator(modifier: Modifier = Modifier, size: Dp = 28.dp, color: Color = MaterialTheme.colorScheme.primary) {
     Box(
@@ -78,7 +87,7 @@ fun LuminaLoadingIndicator(modifier: Modifier = Modifier, size: Dp = 28.dp, colo
 private data class SessionOverflowAction(val label: String, val icon: ImageVector, val selected: Boolean = false, val onClick: () -> Unit)
 
 /** Material 3 Expressive horizontal floating toolbar for remote session controls. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun LuminaSessionFloatingToolbar(
     onDisconnect: () -> Unit,
@@ -133,6 +142,14 @@ fun LuminaSessionFloatingToolbar(
 
     val overflowActions =
         buildList {
+            if (!prefersSettingsDialog) {
+                add(SessionOverflowAction(if (watchOnlyMode) "Enable control" else "View only", Icons.Rounded.Visibility, watchOnlyMode, onToggleWatchOnly))
+                add(SessionOverflowAction(fileTransferLabel, Icons.Rounded.UploadFile, onClick = onFileTransfer))
+                if (curtainSupported) add(SessionOverflowAction("Privacy curtain", Icons.Rounded.Theaters, curtainEnabled, onToggleCurtain))
+                add(SessionOverflowAction("Chat", Icons.AutoMirrored.Rounded.Chat, chatVisible, onChat))
+                add(SessionOverflowAction("Screenshot", Icons.Rounded.PhotoCamera, onClick = onScreenshot))
+                add(SessionOverflowAction("Disconnect", Icons.Rounded.PowerSettingsNew, onClick = onDisconnect))
+            }
             add(
                 SessionOverflowAction(
                     label = pointerMode.label,
@@ -285,13 +302,19 @@ fun LuminaSessionFloatingToolbar(
         expanded = true,
         modifier = modifier,
         colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-        shape = FloatingToolbarDefaults.ContainerShape,
+        shape = MaterialTheme.shapes.large,
         content = {
             Row(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (!prefersSettingsDialog) {
+                    LuminaToolbarAction(pointerMode.label, Icons.Rounded.TouchApp, pointerMode == RemotePointerMode.ABSOLUTE, onTogglePointerMode)
+                    if (onToggleKeyboard != null) LuminaToolbarAction("Keyboard", Icons.Rounded.Keyboard, keyboardVisible, onToggleKeyboard)
+                    else LuminaToolbarAction("Files", Icons.Rounded.UploadFile, false, onFileTransfer)
+                    LuminaToolbarAction("Paste", Icons.Rounded.ContentPaste, false, onClipboard)
+                } else {
                 LuminaToolbarAction("Disconnect", Icons.Rounded.PowerSettingsNew, false, onDisconnect)
                 LuminaToolbarAction(
                     label = if (watchOnlyMode) "Watching" else "Control",
@@ -328,6 +351,7 @@ fun LuminaSessionFloatingToolbar(
                     onClick = onChat,
                 )
                 LuminaToolbarAction("Capture", Icons.Rounded.PhotoCamera, false, onScreenshot)
+                }
 
                 Box {
                     LuminaToolbarAction(
@@ -337,7 +361,7 @@ fun LuminaSessionFloatingToolbar(
                         onClick = { overflowOpen = true },
                     )
                     DropdownMenu(
-                        expanded = overflowOpen,
+                        expanded = overflowOpen && prefersSettingsDialog,
                         onDismissRequest = { overflowOpen = false },
                     ) {
                         overflowActions.forEach { action ->
@@ -376,10 +400,36 @@ fun LuminaSessionFloatingToolbar(
             }
         },
     )
+    if (overflowOpen && !prefersSettingsDialog) {
+        ModalBottomSheet(onDismissRequest = { overflowOpen = false }) {
+            Text("Session tools", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(150.dp),
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(0.7f),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(overflowActions) { action ->
+                    Surface(
+                        onClick = { overflowOpen = false; action.onClick() },
+                        shape = MaterialTheme.shapes.medium,
+                        color = if (action.selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.heightIn(min = 88.dp),
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(action.icon, null, tint = MaterialTheme.colorScheme.primary)
+                            Text(action.label, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** Wavy progress bar for file transfers — Material 3 Expressive determinate indicator. */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun LuminaFileTransferProgress(label: String, progress: () -> Float, modifier: Modifier = Modifier) {
     Column(

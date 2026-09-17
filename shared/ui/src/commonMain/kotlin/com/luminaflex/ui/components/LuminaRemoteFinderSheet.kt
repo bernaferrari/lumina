@@ -58,7 +58,7 @@ fun LuminaRemoteFinderSheet(
             modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -67,7 +67,7 @@ fun LuminaRemoteFinderSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     if (!listing?.parentPath.isNullOrBlank()) {
                         IconButton(onClick = onNavigateUp) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Go up")
@@ -88,10 +88,10 @@ fun LuminaRemoteFinderSheet(
                     }
                 }
                 Row {
-                    IconButton(onClick = onRefresh) {
+                    IconButton(onClick = onRefresh, enabled = !loading) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Refresh")
                     }
-                    IconButton(onClick = onUploadHere) {
+                    IconButton(onClick = onUploadHere, enabled = !loading && listing != null && listing.error == null) {
                         Icon(Icons.Rounded.Upload, contentDescription = "Upload here")
                     }
                 }
@@ -155,6 +155,7 @@ fun LuminaRemoteFinderSheet(
                         modifier =
                         Modifier
                             .fillMaxWidth()
+                            .weight(1f, fill = false)
                             .heightIn(max = 420.dp),
                         contentPadding = PaddingValues(bottom = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -191,6 +192,7 @@ private fun RemoteFinderRow(entry: RemoteFileEntry, onClick: () -> Unit) {
         modifier =
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 64.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

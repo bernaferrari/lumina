@@ -499,7 +499,9 @@ class HomeViewModel(
         pendingPairingRaw = raw
         reduce { state.copy(pairingPreview = null, pairingError = null, pairingBusy = true) }
         pairingImport.previewPairing(raw).fold(
-            onSuccess = { preview -> reduce { state.copy(pairingPreview = preview, pairingBusy = false) } },
+            onSuccess = { preview ->
+                reduce { state.copy(pairingPreview = preview, pairingBusy = false) }
+            },
             onFailure = { error ->
                 val message = error.message ?: "Invalid pairing link"
                 reduce { state.copy(pairingError = message, pairingBusy = false) }
@@ -686,7 +688,7 @@ class HomeViewModel(
     }
 
     fun connectToHost(hostId: String, companionMode: Boolean = false) = intent {
-        val host = state.hosts.find { it.id == hostId }
+        val host = (state.hosts + state.savedHosts).find { it.id == hostId } ?: hostRepository.getHost(hostId)
         val displayName = host?.displayName ?: hostId
         interactionLogger.setSessionContext(hostId = hostId)
         interactionLogger.action("screen.home", "host.connect", mapOf("host_id" to hostId, "host_name" to displayName))

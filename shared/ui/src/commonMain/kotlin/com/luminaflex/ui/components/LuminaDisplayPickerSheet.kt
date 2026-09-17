@@ -1,5 +1,11 @@
 package com.luminaflex.ui.components
 
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -37,7 +43,7 @@ fun LuminaDisplayPickerSheet(
             modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
@@ -50,13 +56,15 @@ fun LuminaDisplayPickerSheet(
                     modifier =
                     Modifier
                         .fillMaxWidth()
-                        .clickable {
+                        .heightIn(min = 64.dp)
+                        .selectable(selected = selected, role = Role.RadioButton, onClick = {
                             onSelect(display.index)
                             onDismiss()
-                        }.padding(vertical = 12.dp),
+                        }).padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    RadioButton(selected = selected, onClick = null)
                     Icon(
                         imageVector = if (display.primary) Icons.Rounded.Star else Icons.Rounded.DesktopWindows,
                         contentDescription = null,

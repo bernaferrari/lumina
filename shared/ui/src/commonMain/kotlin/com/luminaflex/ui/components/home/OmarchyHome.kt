@@ -27,6 +27,9 @@ internal fun OmarchyHome(
     onDiscover: () -> Unit,
     onConnect: (RemoteHost) -> Unit,
     onDismissError: () -> Unit,
+    onRename: (RemoteHost) -> Unit = {},
+    onRemove: (RemoteHost) -> Unit = {},
+    showIntroduction: Boolean = hosts.isEmpty(),
     otherComputers: LazyListScope.() -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -35,7 +38,7 @@ internal fun OmarchyHome(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (hosts.isEmpty()) item {
+        if (showIntroduction) item {
             Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.primaryContainer) {
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Icon(Icons.Rounded.TouchApp, null, Modifier.size(40.dp))
@@ -58,17 +61,25 @@ internal fun OmarchyHome(
                 }
             }
         }
-        otherComputers()
-        if (hosts.isNotEmpty()) item { Text("Your computers", style = MaterialTheme.typography.titleLarge) }
+        if (hosts.isNotEmpty()) item { Text("Computers", style = MaterialTheme.typography.titleLarge) }
         items(hosts, key = { it.id }) { host ->
             ElevatedCard(onClick = { onConnect(host) }, modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Icon(Icons.Rounded.Computer, null, Modifier.size(32.dp))
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(host.displayName, style = MaterialTheme.typography.titleLarge)
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(Icons.Rounded.Computer, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(host.displayName, style = MaterialTheme.typography.titleMedium)
                         Text(if (host.id.startsWith("cert_")) "Open desktop controls" else "Connect to computer", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Icon(Icons.Rounded.ChevronRight, null)
+                    var optionsVisible by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { optionsVisible = true }) {
+                            Icon(Icons.Rounded.MoreVert, "Options for ${host.displayName}")
+                        }
+                        DropdownMenu(expanded = optionsVisible, onDismissRequest = { optionsVisible = false }) {
+                            DropdownMenuItem(text = { Text("Rename") }, onClick = { optionsVisible = false; onRename(host) })
+                            DropdownMenuItem(text = { Text("Remove computer") }, onClick = { optionsVisible = false; onRemove(host) })
+                        }
+                    }
                 }
             }
         }
@@ -80,6 +91,10 @@ internal fun OmarchyHome(
                 Text(if (discovering) "Looking nearby…" else "Find nearby computers")
             }
         }
+        // Saved Omarchy hosts stay primary. VNC/RDP and manual connection
+        // paths come after the host list so the first screen answers “what can
+        // I control now?” before presenting setup alternatives.
+        otherComputers()
     }
 }
 
@@ -104,11 +119,18 @@ internal fun OmarchySetupSheet(
         ) {
             Text(if (preview == null) "Add your Omarchy" else "Meet your computer", style = MaterialTheme.typography.headlineMedium)
             if (preview != null) {
-                Text(preview.name, style = MaterialTheme.typography.titleLarge)
-                Text(preview.address, style = MaterialTheme.typography.bodyLarge)
-                Text("Add this computer only if this link came directly from your host. It contains the key that lets this phone connect.")
-                Text("Computer fingerprint", style = MaterialTheme.typography.labelLarge)
-                Text(preview.certificateFingerprint.chunked(4).joinToString(" "), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(preview.name, style = MaterialTheme.typography.titleLarge)
+                        Text(preview.address, style = MaterialTheme.typography.bodyMedium)
+                        Text("Only add a computer when this link came directly from its host.", style = MaterialTheme.typography.bodySmall)
+                        Text("Fingerprint", style = MaterialTheme.typography.labelLarge)
+                        Text(preview.certificateFingerprint.chunked(4).joinToString(" "), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    }
+                }
                 Button(onClick = onConfirm, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                     Text(if (busy) "Adding computer…" else "Add & open controls")
                 }

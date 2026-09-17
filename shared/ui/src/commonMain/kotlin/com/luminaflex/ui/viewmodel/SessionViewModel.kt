@@ -418,12 +418,15 @@ class SessionViewModel(
         }
 
         if (negotiated.agreed.e2ee && negotiated.agreed.transport != TransportType.VNC) {
-            val certPath =
-                negotiated.hostCertB64?.let(::stageRelayHostCert)?.let(::resolveHostCertPath)
-                    ?: negotiated.certPath?.let(::resolveHostCertPath)
-                    ?: resolveHostCertPath(config.viewer.hostCertPath)
             val fingerprint =
-                runCatching { rustBridge.certFingerprint(certPath) }.getOrElse {
+                runCatching {
+                    val certPath = negotiated.hostCertB64?.let {
+                        requireNotNull(stageRelayHostCert(it)) { "Could not stage paired host certificate" }
+                    }?.let(::resolveHostCertPath)
+                        ?: negotiated.certPath?.let(::resolveHostCertPath)
+                        ?: resolveHostCertPath(config.viewer.hostCertPath)
+                    rustBridge.certFingerprint(certPath)
+                }.getOrElse {
                     val message = "Couldn't verify host certificate."
                     reduce {
                         state.copy(connectionStatus = ConnectionStatus.ERROR, errorMessage = message)
@@ -1302,7 +1305,7 @@ class SessionViewModel(
 
     fun refreshDesktopCompanion() = intent {
         val activeEngine = engine ?: return@intent
-        reduce { state.copy(companionLoading = true, companionErrorMessage = null) }
+        reduce { state.copy(companionLoading = true) }
         activeEngine.fetchDesktopCompanion()
             .onSuccess { snapshot ->
                 reduce {
@@ -1324,9 +1327,10 @@ class SessionViewModel(
     }
 
     fun invokeDesktopAction(action: DesktopCompanionAction) = intent {
-        if (state.watchOnlyMode) return@intent
+        if (state.watchOnlyMode || state.companionErrorMessage != null ||
+            state.connectionStatus != ConnectionStatus.CONNECTED || state.companionLoading) return@intent
         val activeEngine = engine ?: return@intent
-        reduce { state.copy(companionLoading = true, companionErrorMessage = null) }
+        reduce { state.copy(companionLoading = true) }
         activeEngine.invokeDesktopAction(action)
             .onSuccess { snapshot ->
                 reduce {

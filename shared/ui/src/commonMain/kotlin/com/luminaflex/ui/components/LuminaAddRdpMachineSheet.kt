@@ -1,5 +1,8 @@
 package com.luminaflex.ui.components
 
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,6 +61,7 @@ fun LuminaAddRdpMachineSheet(
     var sshUsername by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.sshTunnel?.username.orEmpty()) }
     var sshPassword by remember(existing?.id, visible) { mutableStateOf(existing?.sshTunnel?.password.orEmpty()) }
     var sshKeyPath by rememberSaveable(existing?.id, visible) { mutableStateOf(existing?.sshTunnel?.privateKeyPath.orEmpty()) }
+    var advanced by remember(existing?.id) { mutableStateOf(existing != null) }
     var confirmDiscard by remember(existing?.id, visible) { mutableStateOf(false) }
 
     val isDirty =
@@ -94,14 +98,14 @@ fun LuminaAddRdpMachineSheet(
     ModalBottomSheet(
         onDismissRequest = ::requestDismiss,
     ) {
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        Box(modifier = Modifier.fillMaxWidth().imePadding(), contentAlignment = Alignment.TopCenter) {
             Column(
                 modifier =
                 Modifier
                     .fillMaxWidth()
                     .widthIn(max = 720.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
+                    .padding(horizontal = 24.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -166,6 +170,10 @@ fun LuminaAddRdpMachineSheet(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                TextButton(onClick = { advanced = !advanced }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (advanced) "Hide connection options" else "Connection options")
+                }
+                if (advanced) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -236,6 +244,8 @@ fun LuminaAddRdpMachineSheet(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                }
 
                 Button(
                     onClick = {

@@ -1,5 +1,9 @@
 package com.luminaflex.ui.components
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -60,6 +64,7 @@ fun LuminaRemoteKeyboardSheet(
     if (!visible) return
 
     var draft by remember(visible) { mutableStateOf("") }
+    var showFunctionKeys by remember { mutableStateOf(false) }
     var deliveryMode by remember(visible) { mutableStateOf(RemoteTextDeliveryMode.TYPE) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -70,7 +75,9 @@ fun LuminaRemoteKeyboardSheet(
             modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp)
                 .luminaSafeDrawingPadding()
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -83,57 +90,21 @@ fun LuminaRemoteKeyboardSheet(
                 )
                 Column {
                     Text(
-                        text = "Type on remote",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "Remote keyboard",
+                        style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         text =
                         when (deliveryMode) {
                             RemoteTextDeliveryMode.PASTE ->
-                                "Paste mode inserts the full block — newlines included, no Enter per line."
+                                "Paste a complete block of text, including line breaks."
                             RemoteTextDeliveryMode.TYPE ->
-                                "Type mode sends keystrokes one character at a time."
+                                "Send text as individual keystrokes."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Special keys",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    (remoteNavigationKeys + remoteModifierKeys + remoteArrowKeys).forEach { key ->
-                        FilterChip(
-                            selected = false,
-                            onClick = { onSendSpecialKey(key) },
-                            label = { Text(key.label) },
-                        )
-                    }
-                }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    remoteFunctionKeys.forEach { key ->
-                        FilterChip(
-                            selected = false,
-                            onClick = { onSendSpecialKey(key) },
-                            label = { Text(key.label) },
-                        )
-                    }
                 }
             }
 
@@ -162,6 +133,7 @@ fun LuminaRemoteKeyboardSheet(
                 value = draft,
                 onValueChange = { draft = it },
                 modifier = Modifier.fillMaxWidth(),
+                label = { Text("Text to send") },
                 placeholder = {
                     Text(
                         if (deliveryMode == RemoteTextDeliveryMode.PASTE) {
@@ -172,7 +144,7 @@ fun LuminaRemoteKeyboardSheet(
                     )
                 },
                 minLines = 3,
-                maxLines = 10,
+                maxLines = 5,
             )
 
             Row(
@@ -188,7 +160,7 @@ fun LuminaRemoteKeyboardSheet(
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(Icons.Rounded.ContentPaste, contentDescription = null)
-                    Text("From clipboard", modifier = Modifier.padding(start = 6.dp))
+                    Text("Clipboard", modifier = Modifier.padding(start = 6.dp))
                 }
                 Button(
                     onClick = {
@@ -203,13 +175,52 @@ fun LuminaRemoteKeyboardSheet(
                     Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null)
                     Text(
                         when (deliveryMode) {
-                            RemoteTextDeliveryMode.PASTE -> "Paste to remote"
-                            RemoteTextDeliveryMode.TYPE -> "Type to remote"
+                            RemoteTextDeliveryMode.PASTE -> "Paste text"
+                            RemoteTextDeliveryMode.TYPE -> "Send text"
                         },
                         modifier = Modifier.padding(start = 6.dp),
                     )
                 }
             }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Special keys",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    (remoteNavigationKeys + remoteModifierKeys + remoteArrowKeys).forEach { key ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { onSendSpecialKey(key) },
+                            label = { Text(key.label) },
+                        )
+                    }
+                }
+                TextButton(onClick = { showFunctionKeys = !showFunctionKeys }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text(if (showFunctionKeys) "Hide function keys" else "Show function keys")
+                }
+                if (showFunctionKeys) FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    remoteFunctionKeys.forEach { key ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { onSendSpecialKey(key) },
+                            label = { Text(key.label) },
+                        )
+                    }
+                }
+            }
+
         }
     }
 }

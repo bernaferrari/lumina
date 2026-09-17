@@ -28,6 +28,7 @@ fun LuminaApp(
     sessionWindowHost: SessionWindowHost = NoOpSessionWindowHost,
     logAppClose: Boolean = false,
     initialDeepLink: String? = null,
+    deepLinkRevision: Int = 0,
 ) {
     val configRepository: ConfigRepository = koinInject()
     val interactionLogger: InteractionLogger = koinInject()
@@ -71,7 +72,7 @@ fun LuminaApp(
             RelayBootstrapOnLaunch()
             AppLockGate(config = config) {
                 PlatformChrome()
-                LuminaNavHost(initialDeepLink = initialDeepLink)
+                LuminaNavHost(initialDeepLink = initialDeepLink, deepLinkRevision = deepLinkRevision)
             }
         }
     }

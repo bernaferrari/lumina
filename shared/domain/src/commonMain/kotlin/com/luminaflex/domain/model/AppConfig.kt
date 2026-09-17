@@ -18,7 +18,7 @@ data class LuminaConfig(
 data class AppSettings(
     val theme: String = "system",
     /** Material color source: dynamic follows Android wallpaper; named values use a Lumina palette. */
-    val accent: String = "dynamic",
+    val accent: String = "omarchy",
     val toolbarLayout: String = "default",
     val savedLayouts: Map<String, String> = emptyMap(),
     /** Android: promoted ongoing / live-update style host notification. */
@@ -171,6 +171,8 @@ data class SecuritySettings(
     val trustedHosts: List<String> = emptyList(),
     /** hostId → SHA-256 certificate fingerprint (hex) for trust-on-first-use. */
     val trustedCertFingerprints: Map<String, String> = emptyMap(),
+    /** Imported pairing certificates keyed by their stable host identity. */
+    val pairingCertificates: Map<String, String> = emptyMap(),
     val auditLogging: Boolean = false,
     val onDisconnectAction: HostPowerAction = HostPowerAction.LOCK,
     /** CIDR allowlist enforced at the QUIC accept boundary (e.g. "192.168.1.0/24"). Empty = allow all. */
