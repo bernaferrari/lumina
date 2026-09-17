@@ -125,3 +125,31 @@ protocol core, validate and complete its AV1/FEC path against Sunshine captures,
 then add a platform decoder and JNI bridge. A from-scratch implementation is
 possible, but should be planned as the same six protocol planes rather than as
 one RTP feature.
+
+## September 17: legacy input transport and Android gestures
+
+Touch and Trackpad use the video viewport itself; the separate gesture pad is
+reserved for Hyprland window/workspace commands. Shared Compose code handles
+letterboxing, inverse zoom/pan coordinates, pinch, wheel scrolling, drag release,
+and bounded pointer inertia. Android queues ordered input off the UI thread and
+tags it with the exact native connection so reconnections discard stale input.
+
+Legacy input is encrypted even with control/media encryption disabled. The
+[Sunshine legacy handler](https://github.com/LizardByte/Sunshine/blob/v2026.516.143833/src/stream.cpp)
+expects an AES-128-GCM tag prefix, a big-endian encrypted-payload length, and a
+16-byte IV initialized from the launch RI key ID. Packets with at least 32 bytes
+of encrypted payload update that shared IV from their last 16 bytes. Lumina keeps
+all legacy input on one reliable ordered ENet channel. This does not implement
+modern encrypted control/media. Sending unwrapped Starfire input is invalid.
+
+An isolated Omarchy input lab received absolute/relative motion, click/release,
+wheel and arrow events while the native HEVC probe delivered 1800 frames over
+30 seconds. Android live motion and direct taps also worked in portrait and
+landscape, including a stream restart after rotation. A later Android session
+disconnected after about 108 seconds; sustained-session acceptance remains open.
+
+Full Unicode typing is withheld from the UI: scalar-sized packets still failed
+live Linux input testing. Navigation and modifier shortcuts remain available.
+Tests cover the legacy encryption envelope and IV chaining, letterbox/zoom math,
+click/drag cancellation, scroll versus tap, pinch in both modes, and inertia
+cancellation on a new contact. Physical-device feel has not yet been evaluated.

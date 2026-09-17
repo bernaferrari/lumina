@@ -12,6 +12,7 @@ use starfire_core::video::AccessUnit;
 pub use starfire_core::video::Codec;
 use std::net::{ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
+mod input_crypto;
 mod pairing;
 mod reassembly;
 mod rtsp;
@@ -155,6 +156,22 @@ pub struct Session {
     last_idr: Instant,
     last_loss_report: Instant,
     loss_count: i32,
+    input_cipher: input_crypto::InputCipher,
+    input_rel_remainder: (f32, f32),
+    input_scroll_remainder: (f32, f32),
+}
+
+/// A caller-owned input event. Text is intentionally absent: Sunshine's
+/// GameStream input packet has no Unicode text primitive; callers should use
+/// VK key events (or a clipboard path) for text entry.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InputEvent {
+    MoveAbsolute { x: f32, y: f32 },
+    MoveRelative { dx: f32, dy: f32 },
+    Button { button: u8, pressed: bool },
+    Scroll { dx: f32, dy: f32 },
+    Key { key_code: u32, pressed: bool },
+    Text(String),
 }
 
 impl Session {
@@ -301,6 +318,9 @@ impl Session {
             last_idr: Instant::now() - Duration::from_secs(1),
             last_loss_report: Instant::now(),
             loss_count: 0,
+            input_cipher: input_crypto::InputCipher::new(&launched.rikey, launched.rikey_id),
+            input_rel_remainder: (0.0, 0.0),
+            input_scroll_remainder: (0.0, 0.0),
         };
         out.ping();
         let _ = out.request_idr();
@@ -399,6 +419,95 @@ impl Session {
         Ok(())
     }
 
+    /// Encode and send one ordered native input event on Sunshine's reliable
+    /// control channel. Coordinates are normalized to this stream's viewport.
+    pub fn send_input(&mut self, event: InputEvent) -> Result<(), Error> {
+        use starfire_core::input::{
+            key, mouse_button, mouse_move_abs, mouse_move_rel, scroll_horizontal, scroll_vertical,
+            MouseButton,
+        };
+        if let InputEvent::Text(text) = event {
+            if text.is_empty() || text.len() > 16 * 1024 {
+                return Err(Error::Protocol("text input exceeds 16 KiB".into()));
+            }
+            // Sunshine's Linux backend interprets each Unicode packet as one
+            // code point (inputtino_keyboard.cpp unicode/to_hex), not a string.
+            // Sending chunks concatenates hex code points into an invalid one.
+            for character in text.chars() {
+                let mut bytes = [0; 4];
+                self.send_input_packet(&encode_text_input(character.encode_utf8(&mut bytes))?)?;
+            }
+            return Ok(());
+        }
+        let packet = match event {
+            InputEvent::MoveAbsolute { x, y } => {
+                if !x.is_finite() || !y.is_finite() {
+                    return Err(Error::Protocol("invalid absolute input coordinate".into()));
+                }
+                let x =
+                    (x.clamp(0.0, 1.0) * self.config.width.saturating_sub(1) as f32).round() as i16;
+                let y = (y.clamp(0.0, 1.0) * self.config.height.saturating_sub(1) as f32).round()
+                    as i16;
+                mouse_move_abs(
+                    x,
+                    y,
+                    self.config.width.min(i16::MAX as u32) as i16,
+                    self.config.height.min(i16::MAX as u32) as i16,
+                )
+            }
+            InputEvent::MoveRelative { dx, dy } => {
+                if !dx.is_finite() || !dy.is_finite() {
+                    return Err(Error::Protocol("invalid relative input delta".into()));
+                }
+                let send_dx = accumulate_delta(&mut self.input_rel_remainder.0, dx);
+                let send_dy = accumulate_delta(&mut self.input_rel_remainder.1, dy);
+                if send_dx == 0 && send_dy == 0 {
+                    return Ok(());
+                }
+                mouse_move_rel(send_dx, send_dy)
+            }
+            InputEvent::Button { button, pressed } => {
+                let button = match button {
+                    0 => MouseButton::Left,
+                    1 => MouseButton::Right,
+                    2 => MouseButton::Middle,
+                    _ => return Err(Error::Protocol("unsupported mouse button".into())),
+                };
+                mouse_button(button, pressed)
+            }
+            InputEvent::Scroll { dx, dy } => {
+                if !dx.is_finite() || !dy.is_finite() {
+                    return Err(Error::Protocol("invalid scroll delta".into()));
+                }
+                let send_h = accumulate_delta(&mut self.input_scroll_remainder.0, dx * 120.0);
+                let send_v = accumulate_delta(&mut self.input_scroll_remainder.1, dy * 120.0);
+                if send_h != 0 {
+                    self.send_input_packet(&scroll_horizontal(send_h))?;
+                }
+                if send_v == 0 {
+                    return Ok(());
+                }
+                scroll_vertical(send_v)
+            }
+            InputEvent::Key { key_code, pressed } => {
+                if key_code > u16::MAX as u32 {
+                    return Err(Error::Protocol("invalid virtual key code".into()));
+                }
+                key(key_code as u16, 0, pressed)
+            }
+            InputEvent::Text(_) => unreachable!(),
+        };
+        self.send_input_packet(&packet)
+    }
+
+    fn send_input_packet(&mut self, packet: &[u8]) -> Result<(), Error> {
+        // Legacy input uses a shared chained IV. Keep all packets on one ordered
+        // channel; separate channels can reorder packets and break decryption.
+        let encrypted = self.input_cipher.seal(packet)?;
+        self.control.send(0, &encrypted)?;
+        Ok(())
+    }
+
     /// Report aggregate loss to the host bitrate estimator.
     pub fn send_loss_stats(
         &mut self,
@@ -416,6 +525,31 @@ impl Session {
         self.control.send(0, &msg)?;
         Ok(())
     }
+}
+
+pub fn encode_text_input(text: &str) -> Result<Vec<u8>, Error> {
+    if text.is_empty() || text.len() > 32 {
+        return Err(Error::Protocol(
+            "text input must contain 1..32 UTF-8 bytes".into(),
+        ));
+    }
+    let mut packet = Vec::with_capacity(10 + text.len());
+    packet.extend_from_slice(&starfire_core::input::CTRL_TYPE_INPUT.to_le_bytes());
+    packet.extend_from_slice(&((4 + text.len()) as u32).to_be_bytes());
+    packet.extend_from_slice(&0x17u32.to_le_bytes());
+    packet.extend_from_slice(text.as_bytes());
+    Ok(packet)
+}
+
+fn clamp_i16(value: f32) -> i16 {
+    value.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16
+}
+
+fn accumulate_delta(remainder: &mut f32, delta: f32) -> i16 {
+    *remainder += delta;
+    let encoded = clamp_i16(*remainder);
+    *remainder -= encoded as f32;
+    encoded
 }
 
 impl Drop for Session {
@@ -466,5 +600,22 @@ mod tests {
     fn rejects_bad_pin() {
         let id = Identity::generate("test").unwrap();
         assert!(pair("127.0.0.1", "abc", id).is_err());
+    }
+
+    #[test]
+    fn utf8_text_packet_uses_sunshine_magic_and_bounded_length() {
+        let packet = encode_text_input("Olá").unwrap();
+        assert_eq!(&packet[0..2], &[0x06, 0x02]);
+        assert_eq!(&packet[6..10], &[0x17, 0, 0, 0]);
+        assert_eq!(&packet[10..], "Olá".as_bytes());
+        assert!(encode_text_input(&"x".repeat(33)).is_err());
+    }
+
+    #[test]
+    fn fractional_motion_is_carried_between_packets() {
+        let mut remainder = 0.0;
+        assert_eq!(accumulate_delta(&mut remainder, 0.4), 0);
+        assert_eq!(accumulate_delta(&mut remainder, 0.4), 1);
+        assert!((remainder - (-0.2)).abs() < f32::EPSILON);
     }
 }

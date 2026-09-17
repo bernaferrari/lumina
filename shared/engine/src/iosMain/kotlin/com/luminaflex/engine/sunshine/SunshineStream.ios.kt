@@ -11,6 +11,7 @@ actual class SunshineStreamController actual constructor() {
         mutableState.value = SunshineStreamState(SunshineStreamPhase.FAILED, error = "Sunshine streaming is currently available on Android")
     }
     actual fun stop() { mutableState.value = SunshineStreamState() }
+    actual fun sendInput(event: SunshineInputEvent) { /* Native Sunshine is Android-only. */ }
     actual fun close() { stop() }
 }
 actual suspend fun sunshineGenerateClientIdentity(deviceName: String): String = error("Sunshine pairing is currently available on Android")

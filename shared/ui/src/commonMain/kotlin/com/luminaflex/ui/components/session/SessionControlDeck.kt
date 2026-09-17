@@ -200,7 +200,7 @@ internal fun SessionControlDeck(
                                         sunshineError = sunshineError, onProbeSunshine = onProbeSunshine,
                                         onBeginSunshinePairing = onBeginSunshinePairing, onCancelSunshinePairing = onCancelSunshinePairing,
                                         onStartSunshine = onStartSunshine, onStopSunshine = onStopSunshine,
-                                        bounded = boundedRemote) {
+                                        bounded = boundedRemote, landscapeHeight = compactDeckHeight?.minus(130.dp)) {
                                         selectedPage = "desktop"
                                         scope.launch { contentScrollState.scrollTo(0) }
                                     }

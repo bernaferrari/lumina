@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -30,11 +31,13 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.luminaflex.engine.protocol.DesktopCompanionAction
 import com.luminaflex.engine.protocol.DesktopCompanionPreview
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.engine.sunshine.SunshineStreamController
 import com.luminaflex.engine.sunshine.SunshineStreamState
+import com.luminaflex.engine.sunshine.SunshineStreamPhase
 import kotlin.math.abs
 
 /** Discrete navigation, not mouse emulation: one completed swipe sends one action. */
@@ -61,10 +64,17 @@ internal fun CompanionRemotePad(
     onStartSunshine: () -> Unit = {},
     onStopSunshine: () -> Unit = {},
     bounded: Boolean = false,
+    landscapeHeight: Dp? = null,
     onOverview: () -> Unit,
 ) {
     var inApp by rememberSaveable { mutableStateOf("remote_navigation" in snapshot.capabilities) }
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var pointerControls by rememberSaveable { mutableStateOf(true) }
+    var pointerMode by rememberSaveable { mutableStateOf(SunshinePointerMode.Trackpad) }
+    var viewportTransform by remember(sunshineController) { mutableStateOf(SunshineViewportTransform()) }
+    val live = sunshineController != null && sunshineState.phase !in setOf(SunshineStreamPhase.IDLE, SunshineStreamPhase.FAILED)
+    val pointerEnabled = enabled && sunshineState.phase == SunshineStreamPhase.STREAMING
+    val showPointerControls = live && pointerControls
     var finger by remember { mutableStateOf<Offset?>(null) }
     val latestSnapshot by rememberUpdatedState(snapshot)
     val latestEnabled by rememberUpdatedState(enabled)
@@ -102,8 +112,8 @@ internal fun CompanionRemotePad(
         if (focused != null && "focused_preview" in snapshot.capabilities) onPreview()
     }
     BoxWithConstraints(Modifier.then(if (bounded) Modifier.fillMaxSize() else Modifier.fillMaxWidth())) {
-    val viewportHeight = if (bounded) (maxHeight * 0.23f).coerceIn(100.dp, 180.dp) else 120.dp
-    Column(Modifier.fillMaxWidth().then(if (bounded) Modifier.fillMaxHeight() else Modifier), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val viewportHeight = if (live && bounded) minOf(maxWidth * (9f / 16f) + 48.dp, maxHeight * 0.42f) else if (bounded) (maxHeight * 0.23f).coerceIn(100.dp, 180.dp) else 180.dp
+    val renderPreview: @Composable (Modifier) -> Unit = { viewportModifier ->
         CompanionPreviewViewport(
             preview = preview, focused = focused, loading = previewLoading, error = previewError,
             available = "focused_preview" in snapshot.capabilities, expanded = expanded,
@@ -113,8 +123,37 @@ internal fun CompanionRemotePad(
             sunshineError = sunshineError, onProbeSunshine = onProbeSunshine,
             onBeginSunshinePairing = onBeginSunshinePairing, onCancelSunshinePairing = onCancelSunshinePairing,
             onStartSunshine = onStartSunshine, onStopSunshine = onStopSunshine,
-            modifier = if (expanded && bounded) Modifier.weight(1f) else Modifier.height(if (expanded) 180.dp else viewportHeight),
+            inputEnabled = pointerEnabled, pointerMode = pointerMode,
+            liveTransform = viewportTransform, onLiveTransform = { viewportTransform = it },
+            modifier = viewportModifier,
         )
+    }
+    if (landscapeHeight != null && showPointerControls) {
+        Row(Modifier.fillMaxWidth().height(landscapeHeight.coerceAtLeast(220.dp)), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            renderPreview(Modifier.weight(1.2f).fillMaxHeight())
+            CompanionStreamControls(
+                mode = pointerMode, onMode = { pointerMode = it },
+                transform = viewportTransform, onTransform = { viewportTransform = it },
+                enabled = pointerEnabled, onInput = { sunshineController?.sendInput(it) },
+                onOmarchy = { pointerControls = false }, onOverview = onOverview,
+                modifier = Modifier.weight(1f).fillMaxHeight(), compact = true,
+            )
+        }
+        return@BoxWithConstraints
+    }
+    Column(Modifier.fillMaxWidth().then(if (bounded) Modifier.fillMaxHeight() else Modifier), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        renderPreview(if ((expanded || showPointerControls) && bounded) Modifier.weight(1f) else Modifier.height(if (expanded || showPointerControls) 240.dp else viewportHeight))
+        if (showPointerControls) {
+            CompanionStreamControls(
+                mode = pointerMode, onMode = { pointerMode = it; if (it == SunshinePointerMode.Touch) expanded = true },
+                transform = viewportTransform, onTransform = { viewportTransform = it },
+                enabled = pointerEnabled, onInput = { sunshineController?.sendInput(it) },
+                onOmarchy = { pointerControls = false }, onOverview = onOverview,
+                modifier = Modifier.fillMaxWidth(), compact = true,
+            )
+            return@Column
+        }
+        if (live) TextButton(onClick = { pointerControls = true }) { Text("Touch & trackpad") }
         if (bounded && !expanded) Spacer(Modifier.weight(1f))
         if (!inApp && !expanded) CompanionWindowCarousel(snapshot, enabled, invoke)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

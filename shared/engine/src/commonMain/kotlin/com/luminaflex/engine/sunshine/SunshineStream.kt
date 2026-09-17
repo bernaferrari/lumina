@@ -22,11 +22,21 @@ data class SunshineStreamState(
     val error: String? = null,
 )
 
+sealed class SunshineInputEvent {
+    data class MoveAbsolute(val x: Float, val y: Float) : SunshineInputEvent()
+    data class MoveRelative(val dx: Float, val dy: Float) : SunshineInputEvent()
+    data class Button(val button: Int, val pressed: Boolean) : SunshineInputEvent()
+    data class Scroll(val dx: Float, val dy: Float) : SunshineInputEvent()
+    data class Key(val keyCode: Int, val pressed: Boolean) : SunshineInputEvent()
+    data class Text(val text: String) : SunshineInputEvent()
+}
+
 /** One controller owns one stream and its presentation surface. Close with its UI owner. */
 expect class SunshineStreamController() {
     val state: StateFlow<SunshineStreamState>
     fun start(request: SunshineStreamRequest)
     fun stop()
+    fun sendInput(event: SunshineInputEvent)
     fun close()
 }
 

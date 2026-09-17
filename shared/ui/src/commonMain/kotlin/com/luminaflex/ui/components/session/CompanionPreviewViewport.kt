@@ -15,6 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -50,6 +52,10 @@ internal fun CompanionPreviewViewport(
     onCancelSunshinePairing: () -> Unit = {},
     onStartSunshine: () -> Unit = {},
     onStopSunshine: () -> Unit = {},
+    inputEnabled: Boolean = false,
+    pointerMode: SunshinePointerMode = SunshinePointerMode.Trackpad,
+    liveTransform: SunshineViewportTransform = SunshineViewportTransform(),
+    onLiveTransform: (SunshineViewportTransform) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -57,6 +63,8 @@ internal fun CompanionPreviewViewport(
     val image = remember(preview) { preview?.asset?.let(::decodeCompanionPreview) }
     var zoom by remember(focused?.address, expanded) { mutableStateOf(1f) }
     var pan by remember(focused?.address, expanded) { mutableStateOf(Offset.Zero) }
+    var displaySize by remember { mutableStateOf(Size.Zero) }
+    val videoSize = Size(sunshineState.width.takeIf { it > 0 }?.toFloat() ?: 1280f, sunshineState.height.takeIf { it > 0 }?.toFloat() ?: 720f)
     var pairingDialog by rememberSaveable { mutableStateOf(false) }
     val pairingHost = sunshineHost?.let(::displaySunshineHost) ?: "your computer"
     LaunchedEffect(sunshineIdentityAvailable) {
@@ -64,8 +72,17 @@ internal fun CompanionPreviewViewport(
     }
     val live = sunshineController != null && sunshineState.phase != SunshineStreamPhase.IDLE && sunshineState.phase != SunshineStreamPhase.FAILED
     val streaming = sunshineState.phase == SunshineStreamPhase.STREAMING
+    LaunchedEffect(displaySize, videoSize) {
+        onLiveTransform(liveTransform.copy(pan = SunshineViewportMath.clampPan(displaySize, videoSize, liveTransform.zoom, liveTransform.pan)))
+    }
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.onSurface.copy(alpha = 0.045f))) {
-        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .onSizeChanged { displaySize = Size(it.width.toFloat(), it.height.toFloat()) }
+            .then(if (streaming && inputEnabled) Modifier.sunshineGestures(
+                mode = pointerMode, displaySize = displaySize, videoSize = videoSize,
+                transform = liveTransform, onTransform = onLiveTransform,
+                onInput = { sunshineController?.sendInput(it.toSunshineInput()) },
+            ) else Modifier), contentAlignment = Alignment.Center) {
             if (live) {
                 BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     val ratio = if (sunshineState.width > 0 && sunshineState.height > 0) {
@@ -74,17 +91,10 @@ internal fun CompanionPreviewViewport(
                     val videoWidth = minOf(maxWidth, maxHeight * ratio)
                     SunshineVideoSurface(
                         controller = sunshineController,
-                        modifier = Modifier.size(videoWidth, videoWidth / ratio).pointerInput(expanded) {
-                            if (expanded) detectTransformGestures { _, delta, scale, _ ->
-                                zoom = (zoom * scale).coerceIn(1f, 4f)
-                                val limitX = size.width * (zoom - 1f) / 2f
-                                val limitY = size.height * (zoom - 1f) / 2f
-                                pan = Offset((pan.x + delta.x).coerceIn(-limitX, limitX), (pan.y + delta.y).coerceIn(-limitY, limitY))
-                            } else detectTapGestures(onTap = { onExpand() })
-                        },
-                        viewportZoom = zoom,
-                        viewportPanX = pan.x,
-                        viewportPanY = pan.y,
+                        modifier = Modifier.size(videoWidth, videoWidth / ratio),
+                        viewportZoom = liveTransform.zoom,
+                        viewportPanX = liveTransform.pan.x,
+                        viewportPanY = liveTransform.pan.y,
                         videoWidth = sunshineState.width.takeIf { it > 0 } ?: 1280,
                         videoHeight = sunshineState.height.takeIf { it > 0 } ?: 720,
                     )
@@ -119,7 +129,7 @@ internal fun CompanionPreviewViewport(
                 }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp).align(Alignment.BottomCenter))
-            if (expanded && (live || (current && image != null))) {
+            if (expanded && !live && current && image != null) {
                 Surface(Modifier.align(Alignment.TopEnd).padding(8.dp), shape = RoundedCornerShape(12.dp), color = colors.surface) {
                     Row {
                         IconButton(onClick = { zoom = (zoom - 0.5f).coerceAtLeast(1f); pan = Offset.Zero }, enabled = zoom > 1f) { Icon(Icons.Rounded.Remove, "Zoom out") }
@@ -130,10 +140,10 @@ internal fun CompanionPreviewViewport(
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(focused?.app?.ifBlank { "Your desktop" } ?: "Your desktop", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (live) "Desktop" else focused?.app?.ifBlank { "Your desktop" } ?: "Your desktop", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(if (streaming) "Live · Sunshine" else if (live) "Connecting · Sunshine" else if (current && image != null) "Still image" else "Current app", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
-            IconButton(onClick = onRefresh, enabled = available && focused != null && !loading) { Icon(Icons.Rounded.Refresh, "Refresh current app preview", Modifier.size(20.dp)) }
+            if (!live) IconButton(onClick = onRefresh, enabled = available && focused != null && !loading) { Icon(Icons.Rounded.Refresh, "Refresh current app preview", Modifier.size(20.dp)) }
             if (sunshineIdentityAvailable) {
                 IconButton(
                     onClick = if (live) onStopSunshine else onStartSunshine,
