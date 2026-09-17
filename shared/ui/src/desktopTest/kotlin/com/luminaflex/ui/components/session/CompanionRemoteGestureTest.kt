@@ -15,10 +15,10 @@ import kotlin.test.*
 /** Exercises hit testing through the centre button, not just the direction helper. */
 @OptIn(ExperimentalComposeUiApi::class)
 class CompanionRemoteGestureTest {
-    @Test fun centreButtonSwipeSendsOneArrowAndTapStillSendsEnter() {
+    @Test fun windowTapFocusesItsAddressAndNoDirectionalPadIsShown() {
         val actions = mutableListOf<DesktopCompanionAction>()
         val snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false,
-            capabilities = listOf("remote_navigation"))
+            windows = listOf(DesktopCompanionWindow("0x123", "Project", "Terminal", 1, focused = true)))
         val scene = ImageComposeScene(390, 844, Density(1f)) {
             LuminaTheme(darkTheme = true) {
                 CompanionRemotePad(snapshot, true, actions::add, bounded = true, onOverview = {})
@@ -26,32 +26,19 @@ class CompanionRemoteGestureTest {
         }
         fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
         try {
-            Snapshot.sendApplyNotifications()
+            Snapshot.sendApplyNotifications(); scene.render()
+            val nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+            assertFalse(nodes.any { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Select" } == true })
+            val window = nodes.single { it.config.getOrNull(SemanticsProperties.StateDescription) == "Focused window" }
+            val centre = window.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, centre, type = PointerType.Touch)
+            scene.sendPointerEvent(PointerEventType.Release, centre, type = PointerType.Touch)
             scene.render()
-            val select = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
-                .single { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Select" } == true }
-            val centre = select.boundsInRoot.center
-            fun send(event: PointerEventType, point: Offset) {
-                scene.sendPointerEvent(eventType = event, position = point, type = PointerType.Touch)
-                scene.render()
-            }
-            send(PointerEventType.Press, centre)
-            send(PointerEventType.Move, centre + Offset(90f, 0f))
-            send(PointerEventType.Release, centre + Offset(90f, 0f))
-            assertEquals(listOf(DesktopCompanionAction("remote_key", "right")), actions)
-            actions.clear()
-            send(PointerEventType.Press, centre)
-            send(PointerEventType.Release, centre)
-            assertEquals(listOf(DesktopCompanionAction("remote_key", "enter")), actions)
-            actions.clear()
-            send(PointerEventType.Press, centre)
-            send(PointerEventType.Move, centre + Offset(500f, 0f))
-            send(PointerEventType.Release, centre + Offset(500f, 0f))
-            assertTrue(actions.isEmpty(), "Releasing outside cancels the gesture")
+            assertEquals(listOf(DesktopCompanionAction("focus_window", "0x123")), actions)
         } finally { scene.close() }
     }
     @Test fun dividerResizesPreviewAndKeepsControlsReachable() {
-        val snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false, capabilities = listOf("remote_navigation"))
+        val snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false, capabilities = listOf("remote_navigation", "focused_preview"))
         val scene = ImageComposeScene(390, 844, Density(1f)) {
             LuminaTheme(darkTheme = true) { CompanionRemotePad(snapshot, true, {}, bounded = true, onOverview = {}) }
         }
@@ -68,7 +55,7 @@ class CompanionRemoteGestureTest {
             scene.sendPointerEvent(PointerEventType.Release, start + Offset(0f, 80f), type = PointerType.Touch)
             Snapshot.sendApplyNotifications(); scene.render()
             assertTrue(divider().boundsInRoot.top > before.top + 20f, "Dragging down gives more space to the screen")
-            val select = nodes().single { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Select" } == true }
+            val select = nodes().single { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Arrange" } == true }
             assertTrue(select.boundsInRoot.bottom < 844f)
             assertTrue(select.boundsInRoot.height >= 48f)
         } finally { scene.close() }

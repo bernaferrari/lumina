@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,7 +49,7 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
                     enabled = enabled,
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.035f),
-                    border = BorderStroke(1.dp, if (window.focused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+                    border = BorderStroke(1.dp, if (window.focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp).semantics { stateDescription = if (window.focused) "Focused window" else "Tap to focus window" },
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -58,15 +61,18 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                             if (icon != null) {
                                 Image(icon, contentDescription = null, modifier = Modifier.size(28.dp), contentScale = ContentScale.Fit)
+                            } else {
+                                Icon(Icons.Rounded.DesktopWindows, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
                             }
-                            Text(window.app.ifBlank { "Application" }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(window.app.ifBlank { "Application" }, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (window.focused) Text("Active", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         }
                         Text(window.title.ifBlank { window.app }, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
             Text("${pager.currentPage + 1} of ${windows.size} · swipe to browse, tap to focus", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp))
         }
     }
 }

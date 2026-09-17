@@ -76,8 +76,8 @@ internal fun CompanionPreviewViewport(
     LaunchedEffect(displaySize, videoSize) {
         onLiveTransform(liveTransform.copy(pan = SunshineViewportMath.clampPan(displaySize, videoSize, liveTransform.zoom, liveTransform.pan)))
     }
-    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.onSurface.copy(alpha = 0.045f))) {
-        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+    Column(modifier.fillMaxWidth().background(colors.background)) {
+        Box(Modifier.weight(1f).fillMaxWidth()
             .onSizeChanged { displaySize = Size(it.width.toFloat(), it.height.toFloat()) }
             .then(if (streaming && inputEnabled) Modifier.sunshineGestures(
                 mode = pointerMode, displaySize = displaySize, videoSize = videoSize,
@@ -139,7 +139,7 @@ internal fun CompanionPreviewViewport(
                     Text(if (streaming) "Live" else "Connecting…", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 }
             } else {
-                Text(focused?.app?.ifBlank { "Preview" } ?: "Preview", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (current && image != null) "Still · ${focused?.app?.ifBlank { "Preview" } ?: "Preview"}" else "Preview", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             if (sunshineIdentityAvailable) {
@@ -168,9 +168,21 @@ internal fun CompanionPreviewViewport(
                 }
             }
         }
-        listOfNotNull(sunshineError, sunshineState.error).distinct().forEach {
-            Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+        val streamErrors = listOfNotNull(sunshineError, sunshineState.error).distinct()
+        var showStreamError by remember { mutableStateOf(false) }
+        if (streamErrors.isNotEmpty()) {
+            TextButton(onClick = { showStreamError = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Icon(Icons.Rounded.Info, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Screen sharing unavailable", style = MaterialTheme.typography.labelMedium)
+            }
         }
+        if (showStreamError && streamErrors.isNotEmpty()) AlertDialog(
+            onDismissRequest = { showStreamError = false },
+            title = { Text("Screen sharing") },
+            text = { Text(streamErrors.joinToString("\n\n")) },
+            confirmButton = { TextButton(onClick = { showStreamError = false }) { Text("Done") } },
+        )
     }
     if (pairingDialog) {
         AlertDialog(
