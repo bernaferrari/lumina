@@ -16,6 +16,11 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 use std::time::Instant;
 
+#[path = "companion_menu.rs"]
+mod companion_menu;
+#[path = "companion_operation.rs"]
+mod companion_operation;
+
 const IPC_TIMEOUT: Duration = Duration::from_millis(600);
 const MAX_IPC_BYTES: usize = 1024 * 1024;
 const MAX_ITEMS: usize = 256;
@@ -46,9 +51,13 @@ fn handle_sync(request: &CompanionRequest, allow_input: bool) -> CompanionRespon
         {
             dispatch_semantic(request.action.action_type.as_str())
         }
+        "theme" if allow_input => dispatch_theme(request.action.target.as_deref()),
+        "menu_action" if allow_input => dispatch_menu_action(request.action.target.as_deref()),
         "workspace" | "focus_window" | "shortcut" | "focus_left" | "focus_right" | "focus_up"
         | "focus_down" | "workspace_next" | "workspace_previous" | "fullscreen" | "floating"
-        | "menu" | "theme_menu" | "system_menu" => Err("companion actions are disabled".to_owned()),
+        | "menu" | "theme_menu" | "system_menu" | "theme" | "menu_action" => {
+            Err("companion actions are disabled".to_owned())
+        }
         _ => Err("unsupported companion action".to_owned()),
     };
     match result {
@@ -132,6 +141,8 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
                 .chain(parse_safe_shortcuts(&binds))
                 .take(MAX_ITEMS)
                 .collect(),
+            menu: companion_menu::build(),
+            operation: companion_operation::current(),
             video_enabled: false,
         })
     }
@@ -275,6 +286,35 @@ fn dispatch_semantic(_action: &str) -> Result<DesktopCompanionSnapshot, String> 
 }
 
 #[cfg(target_os = "linux")]
+fn dispatch_theme(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    let theme = companion_menu::validate_theme_target(target)?;
+    if !companion_menu::theme_is_installed(&theme) {
+        return Err("theme target is stale or unavailable".to_owned());
+    }
+    companion_operation::start_fixed("/usr/bin/omarchy-theme-set", &[theme.as_str()], "Theme")?;
+    snapshot()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dispatch_theme(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    Err("Hyprland companion is only supported on Linux".to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_menu_action(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    let target = target.ok_or_else(|| "menu action target is required".to_owned())?;
+    let (program, args) = companion_menu::menu_action_command(target)
+        .ok_or_else(|| "menu action is unsupported or stale".to_owned())?;
+    companion_operation::start_fixed(program, args, "Omarchy toggle")?;
+    snapshot()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dispatch_menu_action(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    Err("Hyprland companion is only supported on Linux".to_owned())
+}
+
+#[cfg(target_os = "linux")]
 fn ensure_focused_window() -> Result<(), String> {
     let active = ipc_json("activewindow")?;
     let address = active
@@ -394,8 +434,13 @@ fn dispatch_safe_bind(dispatcher: &str, argument: &str) -> Result<(), String> {
 
 #[cfg(target_os = "linux")]
 fn run_omarchy_action(args: &[&str]) -> Result<(), String> {
+    run_fixed_command("omarchy", args)
+}
+
+#[cfg(target_os = "linux")]
+fn run_fixed_command(program: &str, args: &[&str]) -> Result<(), String> {
     use std::process::{Command, Stdio};
-    let mut child = Command::new("omarchy")
+    let mut child = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

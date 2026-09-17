@@ -31,6 +31,23 @@ impl Default for QuicConfig {
     }
 }
 
+impl QuicConfig {
+    /// Viewer sockets use an ephemeral port in the destination's address family.
+    pub fn client_for(remote: SocketAddr) -> Self {
+        Self {
+            bind_addr: SocketAddr::new(
+                if remote.is_ipv6() {
+                    std::net::Ipv6Addr::UNSPECIFIED.into()
+                } else {
+                    std::net::Ipv4Addr::UNSPECIFIED.into()
+                },
+                0,
+            ),
+            ..Self::default()
+        }
+    }
+}
+
 pub struct QuicServer {
     endpoint: Endpoint,
     identity: SelfSigned,

@@ -21,6 +21,9 @@ struct Args {
     /// Exercise only the already-active workspace and already-focused window.
     #[arg(long)]
     exercise_current: bool,
+    /// Require a non-empty host menu with valid parent links.
+    #[arg(long)]
+    expect_menu: bool,
 }
 async fn request(
     control: &mut ControlStream,
@@ -57,13 +60,7 @@ async fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     for attempt in 1..=2 {
         let cert = tls::load_certificate(&args.cert)?;
-        let client = QuicClient::with_trusted_cert(
-            QuicConfig {
-                bind_addr: "0.0.0.0:0".parse()?,
-                ..Default::default()
-            },
-            &cert,
-        )?;
+        let client = QuicClient::with_trusted_cert(QuicConfig::client_for(args.host), &cert)?;
         let connection = client.connect(args.host).await?;
         let mut control = connection.open_control_stream().await?;
         lumina_transport::client_handshake(&mut control, args.credential.as_bytes()).await?;
@@ -77,6 +74,32 @@ async fn main() -> anyhow::Result<()> {
             snapshot.supported && !snapshot.video_enabled,
             "expected supported video-free companion"
         );
+        if args.expect_menu {
+            anyhow::ensure!(!snapshot.menu.is_empty(), "expected a host menu");
+            let ids: std::collections::HashSet<_> =
+                snapshot.menu.iter().map(|item| item.id.as_str()).collect();
+            anyhow::ensure!(
+                ids.len() == snapshot.menu.len(),
+                "duplicate menu identifiers"
+            );
+            for item in &snapshot.menu {
+                anyhow::ensure!(
+                    item.parent_id
+                        .as_deref()
+                        .is_none_or(|parent| ids.contains(parent)),
+                    "orphan menu entry"
+                );
+            }
+            println!(
+                "menu: {} entries, {} actions",
+                snapshot.menu.len(),
+                snapshot
+                    .menu
+                    .iter()
+                    .filter(|item| item.action.is_some())
+                    .count()
+            );
+        }
         if args.exercise_current {
             if let Some(active) = snapshot.workspaces.iter().find(|w| w.active) {
                 let response = request(

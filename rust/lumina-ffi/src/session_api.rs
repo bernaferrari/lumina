@@ -53,9 +53,8 @@ pub fn initialize(session_id: String, relay_endpoint: Option<String>, capabiliti
     state.session_id = Some(session_id);
     state.negotiated_caps = caps;
     state.companion_mode = json.companion_mode;
-    if let Some(addr) = json.host_addr.and_then(|value| value.parse().ok()) {
-        state.host_addr = Some(addr);
-    }
+    state.host_addr = json.host_addr.as_ref().and_then(|value| value.parse().ok());
+    state.host_endpoint = json.host_addr;
     if let Some(cert_path) = json.cert_path {
         state.cert_path = PathBuf::from(cert_path);
     }
@@ -177,26 +176,64 @@ pub fn attach_present_view_to_parent(view: u64, parent: u64) -> bool {
     }
 }
 
+async fn resolve_host_endpoint(
+    endpoint: Option<&str>,
+) -> Result<std::net::SocketAddr, LuminaFfiError> {
+    let Some(endpoint) = endpoint else {
+        return Ok(DEFAULT_HOST);
+    };
+    if let Ok(address) = endpoint.parse::<std::net::SocketAddr>() {
+        return Ok(address);
+    }
+    if endpoint.is_empty() || endpoint.len() > 320 || endpoint.chars().any(char::is_whitespace) {
+        return Err(LuminaFfiError::ConnectionFailed);
+    }
+    let addresses = tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        tokio::net::lookup_host(endpoint),
+    )
+    .await
+    .map_err(|_| LuminaFfiError::ConnectionFailed)?
+    .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let mut addresses: Vec<_> = addresses.collect();
+    addresses.sort_by_key(|address| address.is_ipv6());
+    addresses
+        .into_iter()
+        .next()
+        .ok_or(LuminaFfiError::ConnectionFailed)
+}
+
 #[uniffi::export]
 pub fn connect() -> Result<(), LuminaFfiError> {
     // Arm the in-flight flag under the lock BEFORE any network work (including
     // the MoQ delegation, which re-checks via this same flag) so concurrent
     // connects cannot race past the `connected` check.
     let guard = begin_connect()?;
-    let (session_id, host_addr, cert_path, negotiated_caps) = {
+    let (session_id, host_endpoint, cert_path, negotiated_caps) = {
         let state = ENGINE.lock();
         let session_id = state
             .session_id
             .clone()
             .ok_or(LuminaFfiError::NotInitialized)?;
-        let host_addr = state.host_addr.unwrap_or(DEFAULT_HOST);
+        let host_endpoint = state.host_endpoint.clone();
         (
             session_id,
-            host_addr,
+            host_endpoint,
             state.cert_path.clone(),
             state.negotiated_caps.clone(),
         )
     };
+
+    let runtime =
+        Arc::new(tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
+    let host_addr = runtime.block_on(resolve_host_endpoint(host_endpoint.as_deref()))?;
+    {
+        let mut state = ENGINE.lock();
+        if state.disconnect_epoch != guard.disconnect_epoch {
+            return Err(LuminaFfiError::ConnectionFailed);
+        }
+        state.host_addr = Some(host_addr);
+    }
 
     if negotiated_caps.transport == TransportKind::Moq {
         // connect_moq_viewer() arms this same in-flight gate itself, so our
@@ -214,9 +251,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     }
 
     let cert = tls::load_certificate(&cert_path).map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    let runtime =
-        Arc::new(tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
-    let client = QuicClient::with_trusted_cert(QuicConfig::default(), &cert)
+    let client = QuicClient::with_trusted_cert(QuicConfig::client_for(host_addr), &cert)
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let connection = runtime
         .block_on(client.connect(host_addr))
@@ -401,6 +436,26 @@ pub fn select_display(index: u32) -> Result<(), LuminaFfiError> {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn host_resolution_accepts_dns_and_literals_but_never_invalid_fallback() {
+        assert_eq!(
+            super::resolve_host_endpoint(Some("[::1]:4433"))
+                .await
+                .unwrap()
+                .port(),
+            4433
+        );
+        assert!(super::resolve_host_endpoint(Some("localhost:4433"))
+            .await
+            .unwrap()
+            .ip()
+            .is_loopback());
+        assert!(super::resolve_host_endpoint(Some("not a host:4433"))
+            .await
+            .is_err());
+        assert!(super::resolve_host_endpoint(Some("")).await.is_err());
+    }
+
     use super::*;
     use parking_lot::MutexGuard;
     use std::sync::LazyLock;
@@ -430,6 +485,31 @@ mod tests {
             assert_eq!(state.negotiated_caps.max_width, 1920);
             assert_eq!(state.negotiated_caps.bitrate_kbps, 12_000); // serde default
         }
+    }
+
+    #[test]
+    fn initializing_dns_endpoint_discards_previous_resolved_address() {
+        let _guard = lock_engine_tests();
+        initialize(
+            "literal-host".into(),
+            None,
+            r#"{"host_addr":"127.0.0.1:4444"}"#.into(),
+        );
+        assert!(ENGINE.lock().host_addr.is_some());
+        initialize(
+            "dns-host".into(),
+            None,
+            r#"{"host_addr":"omarchy.example.ts.net:4444"}"#.into(),
+        );
+        {
+            let state = ENGINE.lock();
+            assert_eq!(
+                state.host_endpoint.as_deref(),
+                Some("omarchy.example.ts.net:4444")
+            );
+            assert!(state.host_addr.is_none());
+        }
+        initialize("reset-host".into(), None, "{}".into());
     }
 
     #[test]

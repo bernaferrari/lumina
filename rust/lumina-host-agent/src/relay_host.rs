@@ -7,6 +7,7 @@ use lumina_core::protocol::VideoPacket;
 use lumina_crypto::{encrypt_video_payload, Encryptor};
 use lumina_encode::video::EncodedVideoFrame;
 use lumina_encode::EncodedAudioFrame;
+use lumina_transport::latest::accept_encoded_frame;
 use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection, MAX_SCTP_MESSAGE_SIZE};
 use serde::Deserialize;
 use serde_json::Value;
@@ -242,16 +243,24 @@ async fn run_viewer_session(
     // Video forwarding: subscribe independently to the shared broadcast encoder.
     let mut video_rx = packet_tx.subscribe();
     let mut encryptor = Encryptor::new(&video_key);
+    // A broadcast lag can discard dependent interframes. After any lag, wait
+    // for the next keyframe before forwarding again so the viewer decoder can
+    // recover instead of receiving an unusable partial chain.
+    stream_config.request_keyframe();
+    let mut needs_keyframe = true;
     loop {
         match video_rx.recv().await {
-            Ok(mut encoded) => {
-                encoded =
-                    lumina_transport::latest::coalesce_latest_broadcast(&mut video_rx, encoded);
+            Ok(encoded) => {
+                if !accept_encoded_frame(&mut needs_keyframe, encoded.is_keyframe) {
+                    continue;
+                }
                 let mut payload = encoded.data;
                 match encrypt_video_payload(&mut encryptor, &payload) {
                     Ok(ciphertext) => payload = ciphertext,
                     Err(error) => {
                         warn!("relay video encrypt failed for session {session_id}: {error}");
+                        needs_keyframe = true;
+                        stream_config.request_keyframe();
                         continue;
                     }
                 }
@@ -274,6 +283,8 @@ async fn run_viewer_session(
                         "relay viewer session {session_id}: dropping {} byte video frame over SCTP max",
                         encoded_packet.len()
                     );
+                    needs_keyframe = true;
+                    stream_config.request_keyframe();
                     continue;
                 }
                 if connection.send_video(&encoded_packet).await.is_err() {
@@ -281,7 +292,10 @@ async fn run_viewer_session(
                     break;
                 }
             }
-            Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                needs_keyframe = true;
+                stream_config.request_keyframe();
+            }
             Err(broadcast::error::RecvError::Closed) => break,
         }
     }

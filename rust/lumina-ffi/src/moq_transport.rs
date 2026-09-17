@@ -207,19 +207,19 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
     // pump taking over.
     epoch.borrow_and_update();
 
-    use lumina_transport::latest::LatestSlot;
     use lumina_transport::StreamMetricsSampler;
 
-    let latest = Arc::new(LatestSlot::new());
-    let latest_reader = latest.clone();
+    // Preserve every encoded access unit in order. Coalescing a packet stream
+    // can discard an interframe that the decoder still needs as a reference.
+    let (encoded_tx, mut encoded_rx) =
+        mpsc::channel(lumina_transport::latest::ENCODED_QUEUE_CAPACITY);
 
     thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Runtime::new() else {
-            latest.close();
             return;
         };
-        let producer = Arc::clone(&latest);
         runtime.block_on(async move {
+            let mut needs_keyframe = true;
             loop {
                 let packet = recv_current_packet(&packet_rx, &mut epoch).await;
                 let Some(mut packet) = packet else {
@@ -233,25 +233,38 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
                                 packet.payload = plain;
                                 packet.encrypted = false;
                             }
-                            Err(_) => continue,
+                            Err(_) => {
+                                needs_keyframe = true;
+                                continue;
+                            }
                         },
-                        None => continue,
+                        None => {
+                            needs_keyframe = true;
+                            continue;
+                        }
                     }
                 }
-                producer.publish(packet);
+                if !lumina_transport::latest::accept_encoded_frame(
+                    &mut needs_keyframe,
+                    packet.keyframe,
+                ) {
+                    continue;
+                }
+                if encoded_tx.send(packet).await.is_err() {
+                    break;
+                }
             }
         });
-        latest.close();
     });
 
     thread::spawn(move || {
         let mut sampler = StreamMetricsSampler::new(latency_ms);
-        let mut last_timestamp = 0u64;
-        while let Some(packet) = latest_reader.wait_take_or_closed() {
-            if packet.timestamp_us <= last_timestamp {
+        let mut last_timestamp = None;
+        while let Some(packet) = encoded_rx.blocking_recv() {
+            if last_timestamp.is_some_and(|last| packet.timestamp_us <= last) {
                 continue;
             }
-            last_timestamp = packet.timestamp_us;
+            last_timestamp = Some(packet.timestamp_us);
             sampler.set_latency_ms(ENGINE.lock().latency_ms);
             sampler.record_frame(packet.timestamp_us, packet.payload.len());
             callback.on_packet(LuminaEncodedPacket {

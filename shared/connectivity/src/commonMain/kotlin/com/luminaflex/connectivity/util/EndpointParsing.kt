@@ -2,24 +2,51 @@ package com.luminaflex.connectivity.util
 
 internal data class HostPort(val host: String, val port: Int)
 
-internal fun formatHostPort(host: String, port: Int): String = "$host:$port"
+internal fun formatHostPort(host: String, port: Int): String {
+    val normalized = host.trim()
+    val bracketed = normalized.startsWith("[") && normalized.endsWith("]")
+    val raw = normalized.removePrefix("[").removeSuffix("]")
+    return if (raw.contains(':') && !bracketed) "[$raw]:$port" else "$normalized:$port"
+}
 
 internal fun parseHostPort(value: String, defaultPort: Int): HostPort? {
     val trimmed = value.trim()
-    if (trimmed.isEmpty()) return null
+    if (trimmed.isEmpty() || defaultPort !in 1..65535) return null
 
     val atIndex = trimmed.lastIndexOf('@')
     val endpoint = if (atIndex >= 0) trimmed.substring(atIndex + 1) else trimmed
 
-    val colonIndex = endpoint.lastIndexOf(':')
-    if (colonIndex <= 0 || colonIndex == endpoint.length - 1) {
-        return HostPort(host = endpoint, port = defaultPort)
+    if (endpoint.isEmpty() || endpoint.any { it.isWhitespace() || it.isISOControl() || it in "/\\?#" }) return null
+    if (endpoint.count { it == '[' } != endpoint.count { it == ']' } ||
+        endpoint.contains('[') != endpoint.startsWith('[')) {
+        return null
+    }
+    if (endpoint.startsWith("[") && endpoint.indexOf(']') > 0) {
+        val close = endpoint.indexOf(']')
+        val host = endpoint.substring(1, close)
+        if (!isIpv6Literal(host)) return null
+        val suffix = endpoint.substring(close + 1)
+        if (suffix.isEmpty()) return HostPort(host, defaultPort)
+        if (!suffix.startsWith(':')) return null
+        return HostPort(host, parsePort(suffix.drop(1)) ?: return null)
     }
 
+    // An unbracketed IPv6 literal has no unambiguous port separator.
+    if (endpoint.count { it == ':' } > 1) return if (isIpv6Literal(endpoint)) HostPort(endpoint, defaultPort) else null
+    if (endpoint.contains('[') || endpoint.contains(']') || endpoint.startsWith(':')) return null
+
+    val colonIndex = endpoint.lastIndexOf(':')
+    if (colonIndex <= 0) {
+        return HostPort(host = endpoint, port = defaultPort)
+    }
+    if (colonIndex == endpoint.length - 1) return null
+
     val host = endpoint.substring(0, colonIndex)
-    val port = endpoint.substring(colonIndex + 1).toIntOrNull() ?: return null
+    val port = parsePort(endpoint.substring(colonIndex + 1)) ?: return null
     return HostPort(host = host, port = port)
 }
+
+private fun parsePort(value: String): Int? = value.toIntOrNull()?.takeIf { it in 1..65535 }
 
 internal data class PreconnectEntry(val id: String, val displayName: String, val host: String, val port: Int)
 
@@ -39,6 +66,16 @@ internal fun parsePreconnectEntry(raw: String, defaultPort: Int): PreconnectEntr
         )
     }
 
+    if (trimmed.startsWith("[") || looksLikeBareIpv6(trimmed)) {
+        val hostPort = parseHostPort(trimmed, defaultPort) ?: return null
+        return PreconnectEntry(
+            id = "preconnect_${hostPort.host}",
+            displayName = hostPort.host,
+            host = hostPort.host,
+            port = hostPort.port,
+        )
+    }
+
     val at = trimmed.indexOf('@')
     if (at > 0) {
         val name = trimmed.substring(0, at)
@@ -48,7 +85,7 @@ internal fun parsePreconnectEntry(raw: String, defaultPort: Int): PreconnectEntr
 
     val parts = trimmed.split(':')
     if (parts.size >= 3) {
-        val port = parts.last().toIntOrNull() ?: return null
+        val port = parsePort(parts.last()) ?: return null
         val host = parts[parts.size - 2]
         val name = parts.dropLast(2).joinToString(":")
         val label = name.ifBlank { host }
@@ -62,4 +99,29 @@ internal fun parsePreconnectEntry(raw: String, defaultPort: Int): PreconnectEntr
         host = hostPort.host,
         port = hostPort.port,
     )
+}
+
+private fun looksLikeBareIpv6(value: String): Boolean =
+    value.contains(':') && value.all { it == ':' || it == '.' || it.isDigit() || it.lowercaseChar() in 'a'..'f' }
+
+/** Validate literals locally; never perform DNS to decide whether text is IPv6. */
+internal fun isIpv6Literal(value: String): Boolean {
+    val address = value.substringBefore('%')
+    if (value.contains('%') && (value.count { it == '%' } != 1 || value.substringAfter('%').isEmpty() ||
+            value.substringAfter('%').any { !it.isLetterOrDigit() && it !in "_.-" })) return false
+    val halves = address.split("::")
+    if (halves.size > 2) return false
+    val groups = halves.flatMap { if (it.isEmpty()) emptyList() else it.split(':') }
+    var count = 0
+    for ((index, group) in groups.withIndex()) {
+        if (group.contains('.')) {
+            val octets = group.split('.')
+            if (index != groups.lastIndex || octets.size != 4 || octets.any { it.isEmpty() || it.any { c -> c !in '0'..'9' } || it.toIntOrNull() !in 0..255 }) return false
+            count += 2
+        } else {
+            if (group.isEmpty() || group.length > 4 || group.any { it.lowercaseChar() !in "0123456789abcdef" }) return false
+            count++
+        }
+    }
+    return if (halves.size == 2) count < 8 else count == 8
 }

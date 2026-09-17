@@ -8,6 +8,7 @@ use lumina_core::protocol::VideoPacket;
 use lumina_crypto::{encrypt_video_payload, password_video_key, Encryptor};
 use lumina_encode::video::EncodedVideoFrame;
 use lumina_moq::{spawn_moq_publisher, DEFAULT_NAMESPACE, DEFAULT_RELAY_PORT};
+use lumina_transport::latest::accept_encoded_frame;
 use std::path::Path;
 use tokio::sync::broadcast;
 use url::Url;
@@ -32,15 +33,23 @@ pub fn spawn_if_enabled(
         let rt = tokio::runtime::Runtime::new().expect("tokio");
         let mut encryptor =
             (!credential.is_empty()).then(|| Encryptor::new(&password_video_key(&credential)));
+        // A broadcast lag or a failed payload transform can lose a decoder
+        // reference. Keep the stream silent until a keyframe re-establishes
+        // a decodable chain.
+        let mut needs_keyframe = true;
         rt.block_on(async move {
             loop {
                 match encoded_rx.recv().await {
                     Ok(encoded) => {
+                        if !accept_encoded_frame(&mut needs_keyframe, encoded.is_keyframe) {
+                            continue;
+                        }
                         let (payload, encrypted) = match encryptor.as_mut() {
                             Some(enc) => match encrypt_video_payload(enc, &encoded.data) {
                                 Ok(ciphertext) => (ciphertext, true),
                                 Err(error) => {
                                     tracing::warn!("MOQ payload encrypt failed: {error}");
+                                    needs_keyframe = true;
                                     continue;
                                 }
                             },
@@ -56,7 +65,9 @@ pub fn spawn_if_enabled(
                         };
                         let _ = video_tx.send(packet);
                     }
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        needs_keyframe = true;
+                    }
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
             }

@@ -70,8 +70,22 @@ does not count as user input for the host idle policy.
 Theme discovery supports Omarchy's current state directory and its older config
 location. Hyprland semantic control uses its local IPC socket. Host-defined shell
 commands and arbitrary Lua bindings are not exposed as executable phone actions.
-Menu actions open the desktop menu; full phone-native menu mirroring is separate
-work. Unsupported compositors return an explicit unavailable state.
+The Menu tab navigates host-provided items locally, with search and breadcrumbs.
+It imports supported entries from Omarchy's default JSONC menu and its
+`~/.config/omarchy/extensions/omarchy-menu.jsonc` override (honoring `XDG_CONFIG_HOME`).
+Labels and hierarchy follow that metadata. Supported branches currently include
+Style → Theme and Trigger → Toggle (notifications, nightlight, menu bar, window
+gaps). Only installed themes and fixed executable actions are exposed. Arbitrary
+shell expressions, conditional guards, and provider scripts are not executed;
+unsupported and empty branches stay hidden. The legacy menu shortcut still opens
+the desktop menu.
+
+Theme/toggle operations are serialized and report running, succeeded or failed.
+They finish independently of the requesting phone connection, so disconnecting
+does not terminate a partially applied theme. The next snapshot reports the latest
+operation status. Theme and toggle effects still need physical-phone acceptance;
+the live smoke check only reads their catalog and refocuses the current window.
+Unsupported compositors return an explicit unavailable state.
 
 The Sunshine module currently performs bounded, read-only `/serverinfo` discovery.
 Pairing, app listing and streaming inside Lumina are **not implemented yet**; the
@@ -92,6 +106,41 @@ LUMINA_DEVICE_PASSWORD='your-host-password' cargo run -p lumina-host-agent \
   --manifest-path rust/Cargo.toml --example companion_probe -- \
   --host HOST_IP:4433 --cert /path/to/host-cert.der --exercise-current
 ```
+
+## Tailscale connections
+
+Use an existing Tailscale installation on the host and phone; Lumina does not join
+or administer the tailnet. Save the host's Tailscale address or MagicDNS name with
+its Lumina port. The native QUIC connection resolves DNS with a deadline, fails
+instead of reusing a stale address, and uses an ephemeral client socket in the
+correct IP family. IPv6 endpoints use `[address]:port` notation.
+
+With Tailscale enabled and preferred over LAN, registered peer names can resolve
+to Tailscale addresses while retaining the configured port. Desktop discovery
+reads bounded CLI status (including the macOS app bundle); Android only reports
+Tailscale when it finds relevant interface evidence. iOS cannot introspect the
+other app's VPN state and reports status unavailable; explicit addresses and
+MagicDNS names can still connect through the OS network stack.
+
+A successful name lookup does not establish reachability. Tailnet access rules,
+firewalls and the listening address still apply. The integration does not change
+those policies. Current resolution prefers an IPv4 DNS result when both families
+are returned; automatic racing/fallback across all returned addresses is not yet
+implemented.
+
+On September 17, the Mac-to-Omarchy authenticated companion probe passed twice on
+each Tailscale address family, including menu parent validation and current
+workspace/window actions, without any video stream or firewall modification.
+This test used two machines on the same LAN through their Tailscale addresses;
+it does not establish off-site or DERP-relayed performance. A separate Tailscale
+IPv4 video probe also decoded three authenticated 640×360 AV1 frames, disconnected,
+and repeated successfully.
+
+Encoded access units now use small FIFO queues rather than latest-frame slots in
+FFI and gateway paths. Decoded presentation frames can still be coalesced. Relays
+request a keyframe after encoder broadcast lag and skip dependent frames until
+resynchronization. These are correctness changes, not a measured latency claim;
+real congestion and decoder-continuity acceptance remains outstanding.
 
 ## Virtual input access
 

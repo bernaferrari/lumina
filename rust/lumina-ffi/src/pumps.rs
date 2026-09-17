@@ -68,22 +68,24 @@ fn spawn_packet_pump<F>(
 ) where
     F: Fn(LuminaEncodedPacket) + Send + 'static,
 {
-    use lumina_transport::latest::LatestSlot;
     use lumina_transport::StreamMetricsSampler;
 
-    let latest = Arc::new(LatestSlot::new());
-    let latest_reader = latest.clone();
+    // Encoded access units are reference chained. A latest-value slot is safe
+    // for decoded presentation frames, but dropping an interframe here leaves
+    // the downstream decoder without a reference. Keep a bounded FIFO instead;
+    // backpressure the network reader when the callback is slower than decode.
+    let (packet_tx, mut packet_rx) =
+        tokio::sync::mpsc::channel(lumina_transport::latest::ENCODED_QUEUE_CAPACITY);
 
     thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Runtime::new() else {
             tracing::error!("failed to create viewer runtime for encoded frame pump");
-            latest.close();
             return;
         };
         let mut stream = stream;
         let decryptor = decryptor.clone();
-        let producer = Arc::clone(&latest);
         runtime.block_on(async move {
+            let mut needs_keyframe = true;
             loop {
                 let mut packet = match stream.recv_packet().await {
                     Ok(packet) => packet,
@@ -91,26 +93,35 @@ fn spawn_packet_pump<F>(
                 };
                 if let Some(decryptor) = decryptor.as_ref() {
                     if !crate::viewer_pump::maybe_decrypt_packet(&mut packet, decryptor) {
+                        needs_keyframe = true;
                         continue;
                     }
                 } else if packet.encrypted {
+                    needs_keyframe = true;
                     continue;
                 }
-                producer.publish(packet);
+                if !lumina_transport::latest::accept_encoded_frame(
+                    &mut needs_keyframe,
+                    packet.keyframe,
+                ) {
+                    continue;
+                }
+                if packet_tx.send(packet).await.is_err() {
+                    break;
+                }
             }
         });
-        latest.close();
     });
 
     thread::spawn(move || {
         let mut sampler = StreamMetricsSampler::new(latency_ms);
-        let mut last_timestamp = 0u64;
+        let mut last_timestamp = None;
 
-        while let Some(packet) = latest_reader.wait_take_or_closed() {
-            if packet.timestamp_us <= last_timestamp {
+        while let Some(packet) = packet_rx.blocking_recv() {
+            if last_timestamp.is_some_and(|last| packet.timestamp_us <= last) {
                 continue;
             }
-            last_timestamp = packet.timestamp_us;
+            last_timestamp = Some(packet.timestamp_us);
             sampler.set_latency_ms(ENGINE.lock().latency_ms);
             sampler.record_frame(packet.timestamp_us, packet.payload.len());
             on_packet(LuminaEncodedPacket {

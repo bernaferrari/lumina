@@ -26,11 +26,11 @@ use std::io::Read;
 use std::sync::Arc;
 use std::thread;
 use tokio::runtime::Runtime;
+use tokio::sync::mpsc;
 
 #[cfg(feature = "software-decode")]
 use lumina_decode::VideoDecoder;
 
-use lumina_transport::latest::LatestSlot;
 use lumina_transport::StreamMetricsSampler;
 
 use crate::viewer_pump;
@@ -677,14 +677,16 @@ pub fn webrtc_start_encoded_frame_pump(
     let callback: Arc<dyn EncodedPacketCallback> = Arc::from(callback);
     let metrics_callback: Arc<dyn MetricsCallback> = Arc::from(metrics_callback);
 
-    let latest = Arc::new(LatestSlot::new());
-    let latest_reader = latest.clone();
+    // Preserve encoded packet order. Replacing a pending interframe breaks the
+    // decoder's reference chain, so use bounded backpressure instead.
+    let (packet_tx, mut packet_rx) =
+        mpsc::channel(lumina_transport::latest::ENCODED_QUEUE_CAPACITY);
     let video_connection = connection.clone();
     let metrics_connection = connection;
 
     thread::spawn(move || {
-        let producer = Arc::clone(&latest);
         runtime.block_on(async move {
+            let mut needs_keyframe = true;
             loop {
                 let encoded = match video_connection.recv_video().await {
                     Ok(bytes) => bytes,
@@ -692,30 +694,42 @@ pub fn webrtc_start_encoded_frame_pump(
                 };
                 let mut packet = match lumina_core::protocol::VideoPacket::decode(&encoded) {
                     Ok(packet) => packet,
-                    Err(_) => continue,
+                    Err(_) => {
+                        needs_keyframe = true;
+                        continue;
+                    }
                 };
                 if let Some(decryptor) = decryptor.as_ref() {
                     if !viewer_pump::maybe_decrypt_packet(&mut packet, decryptor) {
+                        needs_keyframe = true;
                         continue;
                     }
                 } else if packet.encrypted {
+                    needs_keyframe = true;
                     continue;
                 }
-                producer.publish(packet);
+                if !lumina_transport::latest::accept_encoded_frame(
+                    &mut needs_keyframe,
+                    packet.keyframe,
+                ) {
+                    continue;
+                }
+                if packet_tx.send(packet).await.is_err() {
+                    break;
+                }
             }
         });
-        latest.close();
     });
 
     thread::spawn(move || {
         let mut sampler = StreamMetricsSampler::new(0.0);
-        let mut last_timestamp = 0u64;
+        let mut last_timestamp = None;
 
-        while let Some(packet) = latest_reader.wait_take_or_closed() {
-            if packet.timestamp_us <= last_timestamp {
+        while let Some(packet) = packet_rx.blocking_recv() {
+            if last_timestamp.is_some_and(|last| packet.timestamp_us <= last) {
                 continue;
             }
-            last_timestamp = packet.timestamp_us;
+            last_timestamp = Some(packet.timestamp_us);
             sampler.set_latency_ms(metrics_connection.rtt_ms());
             sampler.record_frame(packet.timestamp_us, packet.payload.len());
             callback.on_packet(LuminaEncodedPacket {

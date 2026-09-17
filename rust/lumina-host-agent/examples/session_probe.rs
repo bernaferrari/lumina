@@ -22,13 +22,7 @@ struct Args {
 
 async fn probe_once(args: &Args) -> anyhow::Result<()> {
     let cert = tls::load_certificate(&args.cert)?;
-    let client = QuicClient::with_trusted_cert(
-        QuicConfig {
-            bind_addr: "0.0.0.0:0".parse()?,
-            ..Default::default()
-        },
-        &cert,
-    )?;
+    let client = QuicClient::with_trusted_cert(QuicConfig::client_for(args.host), &cert)?;
     let connection = client.connect(args.host).await?;
     let mut control = connection.open_control_stream().await?;
     let secret = client_handshake(

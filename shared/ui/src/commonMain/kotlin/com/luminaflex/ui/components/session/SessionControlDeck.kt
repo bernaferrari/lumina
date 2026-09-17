@@ -89,11 +89,12 @@ internal fun SessionControlDeck(
     }
 
     var query by remember { mutableStateOf("") }
+    var menuVisible by remember { mutableStateOf(false) }
     val theme = companionTheme(snapshot?.theme)
     val surface = theme.background
     val foreground = theme.foreground
     val accent = theme.accent
-    val muted = readableHostColor(MaterialTheme.colorScheme.onSurfaceVariant, foreground)
+    val muted = foreground
     val content = snapshot
 
     Surface(
@@ -121,7 +122,7 @@ internal fun SessionControlDeck(
                             else -> content.message ?: "This host does not expose desktop controls"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = foreground,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -148,16 +149,60 @@ internal fun SessionControlDeck(
                     DeckMessage(content?.message ?: "Desktop controls are not available for this host.", muted, onRefresh)
                 }
                 else -> {
-                    CompanionContent(
-                        snapshot = content,
-                        query = query,
-                        onQueryChange = { query = it },
-                        watchOnly = watchOnly,
-                        actionsStale = errorMessage != null,
-                        accent = accent,
-                        foreground = foreground,
-                        onInvokeAction = onInvokeAction,
-                    )
+                    content.operation?.let { operation ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (operation.status == "running") CircularProgressIndicator(modifier = Modifier.size(18.dp), color = accent, strokeWidth = 2.dp)
+                            Text(
+                                text = when (operation.status) {
+                                    "running" -> "${operation.label}…"
+                                    "succeeded" -> "${operation.label}: done"
+                                    "failed" -> "${operation.label}: ${operation.message ?: "could not complete"}"
+                                    else -> operation.label
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    if (content.menu.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("Desktop", "Menu").forEachIndexed { index, label ->
+                                FilterChip(
+                                    selected = menuVisible == (index == 1),
+                                    onClick = { menuVisible = index == 1 },
+                                    label = { Text(label) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        labelColor = foreground, selectedLabelColor = foreground,
+                                        selectedContainerColor = accent.copy(alpha = 0.24f),
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    if (menuVisible && content.menu.isNotEmpty()) {
+                        if (watchOnly || errorMessage != null) {
+                            Text(if (watchOnly) "View-only: you can browse the menu." else "Desktop state is stale. Refresh before using actions.")
+                        }
+                        CompanionMenu(
+                            items = content.menu,
+                            actionsEnabled = !watchOnly && errorMessage == null && content.operation?.status != "running",
+                            foreground = foreground,
+                            accent = accent,
+                            onInvokeAction = onInvokeAction,
+                        )
+                    } else {
+                        CompanionContent(
+                            snapshot = content,
+                            query = query,
+                            onQueryChange = { query = it },
+                            watchOnly = watchOnly,
+                            actionsStale = errorMessage != null,
+                            accent = accent,
+                            foreground = foreground,
+                            onInvokeAction = onInvokeAction,
+                        )
+                    }
                 }
             }
         }
@@ -183,7 +228,7 @@ private fun CompanionContent(
     val shortcuts = snapshot.shortcuts.filter { shortcut ->
         normalizedQuery.isBlank() || listOf(shortcut.label, shortcut.shortcut, shortcut.id).any { it.contains(normalizedQuery, true) }
     }
-    val muted = readableHostColor(MaterialTheme.colorScheme.onSurfaceVariant, foreground)
+    val muted = foreground
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -350,7 +395,7 @@ private fun WindowRow(window: DesktopCompanionWindow, enabled: Boolean, muted: C
         onClick = { if (enabled) onInvokeAction(DesktopCompanionAction("focus_window", window.address)) },
         enabled = enabled,
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
+        colors = CardDefaults.cardColors(containerColor = muted.copy(alpha = 0.08f), contentColor = muted),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
@@ -431,6 +476,3 @@ internal fun companionContrastRatio(first: Color, second: Color): Float {
     val dark = minOf(luminance(first), luminance(second))
     return (light + 0.05f) / (dark + 0.05f)
 }
-
-private fun readableHostColor(candidate: Color, foreground: Color): Color =
-    if (companionContrastRatio(candidate, foreground) >= 3f) candidate else foreground

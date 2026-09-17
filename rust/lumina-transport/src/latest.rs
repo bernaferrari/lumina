@@ -122,9 +122,25 @@ pub fn coalesce_latest_broadcast<T: Clone>(
     latest
 }
 
+/// Small FIFO window for encoded access units; larger queues add avoidable delay.
+pub const ENCODED_QUEUE_CAPACITY: usize = 4;
+
+/// Decide whether an encoded access unit may enter a decoder chain.
+///
+/// Once a receiver has lagged or rejected a packet, dependent interframes are
+/// unusable until the next keyframe. Keeping this gate next to the queue
+/// primitives makes every transport apply the same recovery rule.
+pub fn accept_encoded_frame(needs_keyframe: &mut bool, keyframe: bool) -> bool {
+    if *needs_keyframe && !keyframe {
+        return false;
+    }
+    *needs_keyframe = false;
+    true
+}
+
 #[cfg(test)]
 mod tests {
-    use super::LatestSlot;
+    use super::{accept_encoded_frame, LatestSlot};
     use std::sync::Arc;
     use std::time::Duration;
 
@@ -149,5 +165,17 @@ mod tests {
         slot.close();
 
         assert_eq!(handle.join().expect("waiter exits"), None);
+    }
+
+    #[test]
+    fn encoded_gate_drops_dependents_after_loss_until_keyframe() {
+        let mut needs_keyframe = true;
+        assert!(!accept_encoded_frame(&mut needs_keyframe, false));
+        assert!(accept_encoded_frame(&mut needs_keyframe, true));
+        assert!(accept_encoded_frame(&mut needs_keyframe, false));
+
+        needs_keyframe = true;
+        assert!(!accept_encoded_frame(&mut needs_keyframe, false));
+        assert!(accept_encoded_frame(&mut needs_keyframe, true));
     }
 }

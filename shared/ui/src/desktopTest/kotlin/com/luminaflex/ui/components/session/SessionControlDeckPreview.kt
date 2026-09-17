@@ -1,7 +1,10 @@
 package com.luminaflex.ui.components.session
 
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.DesktopCompanionAction
+import com.luminaflex.engine.protocol.DesktopCompanionMenuItem
 import com.luminaflex.engine.protocol.DesktopCompanionShortcut
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.engine.protocol.DesktopCompanionTheme
@@ -54,6 +57,14 @@ private val sampleDesktopCompanionSnapshot =
             DesktopCompanionShortcut("fullscreen", "Fullscreen", "fullscreen"),
             DesktopCompanionShortcut("focus_right", "Focus right", "focus-right"),
         ),
+        menu = listOf(
+            DesktopCompanionMenuItem("omarchy:trigger", label = "Trigger"),
+            DesktopCompanionMenuItem("omarchy:trigger:toggle", "omarchy:trigger", "Toggle"),
+            DesktopCompanionMenuItem("omarchy:trigger:toggle:nightlight", "omarchy:trigger:toggle", "Nightlight", action = DesktopCompanionAction("menu_action", "trigger.toggle.nightlight")),
+            DesktopCompanionMenuItem("omarchy:style", label = "Style"),
+            DesktopCompanionMenuItem("omarchy:style:theme", "omarchy:style", "Theme"),
+            DesktopCompanionMenuItem("omarchy:style:theme:tokyo-night", "omarchy:style:theme", "Tokyo Night", action = DesktopCompanionAction("theme", "tokyo-night")),
+        ),
         videoEnabled = false,
     )
 
@@ -62,7 +73,13 @@ private val sampleDesktopCompanionSnapshot =
 fun main() {
     val image = androidx.compose.ui.renderComposeScene(860, 1700, androidx.compose.ui.unit.Density(2f)) {
         androidx.compose.material3.MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme()) {
-            SessionControlDeckPreview()
+            if (java.lang.Boolean.getBoolean("companion.preview.menu")) {
+                androidx.compose.material3.Surface(color = androidx.compose.ui.graphics.Color(0xFF1A1B26), contentColor = androidx.compose.ui.graphics.Color(0xFFC0CAF5)) {
+                    androidx.compose.foundation.layout.Column(modifier = androidx.compose.ui.Modifier.padding(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                        CompanionMenu(sampleDesktopCompanionSnapshot.menu, true, androidx.compose.ui.graphics.Color(0xFFC0CAF5), androidx.compose.ui.graphics.Color(0xFF7AA2F7), {})
+                    }
+                }
+            } else SessionControlDeckPreview()
         }
     }
     val output = java.io.File(System.getProperty("companion.preview.path", "/tmp/lumina-companion-preview.png"))
