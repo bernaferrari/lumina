@@ -27,7 +27,7 @@ fun SessionControlDeckPreview() {
         favorites = listOf(
             com.luminaflex.domain.model.CompanionFavorite(
                 com.luminaflex.domain.model.CompanionFavoriteSource.SHORTCUT,
-                "fullscreen",
+                "semantic:fullscreen",
                 "Fullscreen",
             ),
             com.luminaflex.domain.model.CompanionFavorite(
@@ -36,7 +36,7 @@ fun SessionControlDeckPreview() {
                 "Nightlight",
             ),
         ),
-        snapshot = sampleDesktopCompanionSnapshot,
+        snapshot = if (java.lang.Boolean.getBoolean("companion.preview.windows")) sampleDesktopCompanionSnapshot.copy(capabilities = listOf("move_window_to_workspace")) else sampleDesktopCompanionSnapshot,
         loading = false,
         errorMessage = null,
         watchOnly = false,
@@ -68,8 +68,9 @@ private val sampleDesktopCompanionSnapshot =
             DesktopCompanionWindow("0x03", "main.kt", "Neovim", 2, focused = false, x = 1280, y = 0, width = 1280, height = 1440),
         ),
         shortcuts = listOf(
+            DesktopCompanionShortcut("semantic:floating", "Toggle floating", ""),
             DesktopCompanionShortcut("focus_left", "Focus left", "Super + ←"),
-            DesktopCompanionShortcut("fullscreen", "Fullscreen", "Super + F"),
+            DesktopCompanionShortcut("semantic:fullscreen", "Fullscreen", "Super + F"),
             DesktopCompanionShortcut("focus_right", "Focus right", "Super + →"),
         ),
         menu = listOf(
@@ -90,7 +91,7 @@ private val sampleDesktopCompanionSnapshot =
                 action = DesktopCompanionAction("theme", "tokyo-night"),
             ),
         ),
-        capabilities = listOf("move_window_to_workspace"),
+        capabilities = listOf("move_window_to_workspace", "remote_navigation"),
         videoEnabled = false,
     )
 

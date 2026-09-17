@@ -22,6 +22,8 @@ mod companion_menu;
 mod companion_operation;
 #[path = "companion_overview.rs"]
 mod companion_overview;
+#[path = "companion_remote.rs"]
+mod companion_remote;
 
 const IPC_TIMEOUT: Duration = Duration::from_millis(600);
 const MAX_IPC_BYTES: usize = 1024 * 1024;
@@ -48,6 +50,7 @@ fn handle_sync(request: &CompanionRequest, allow_input: bool) -> CompanionRespon
         "move_window_to_workspace" if allow_input => {
             dispatch_move_window(request.action.target.as_deref())
         }
+        "remote_key" if allow_input => dispatch_remote_key(request.action.target.as_deref()),
         "shortcut" if allow_input => dispatch_shortcut(request.action.target.as_deref()),
         "focus_left" | "focus_right" | "focus_up" | "focus_down" | "workspace_next"
         | "workspace_previous" | "fullscreen" | "floating" | "menu" | "theme_menu"
@@ -74,7 +77,8 @@ fn handle_sync(request: &CompanionRequest, allow_input: bool) -> CompanionRespon
         | "system_menu"
         | "theme"
         | "menu_action"
-        | "move_window_to_workspace" => Err("companion actions are disabled".to_owned()),
+        | "move_window_to_workspace"
+        | "remote_key" => Err("companion actions are disabled".to_owned()),
         _ => Err("unsupported companion action".to_owned()),
     };
     match result {
@@ -104,6 +108,12 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
             .and_then(|v| v.get("address"))
             .and_then(as_string);
 
+        let mut capabilities = vec!["move_window_to_workspace".to_owned()];
+        if ipc_json("version").is_ok_and(|version| {
+            companion_remote::available(&version, active_window.as_ref(), &clients)
+        }) {
+            capabilities.push("remote_navigation".to_owned());
+        }
         let windows = clients
             .as_array()
             .into_iter()
@@ -171,7 +181,7 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
                 .collect(),
             menu: companion_menu::build(),
             operation: companion_operation::current(),
-            capabilities: vec!["move_window_to_workspace".to_owned()],
+            capabilities,
             video_enabled: false,
         })
     }
@@ -236,6 +246,27 @@ fn dispatch_move_window(target: Option<&str>) -> Result<DesktopCompanionSnapshot
 #[cfg(not(target_os = "linux"))]
 fn dispatch_move_window(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
     Err("Hyprland companion is only supported on Linux".to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_remote_key(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    // Validate the complete input vocabulary before any compositor access.
+    companion_remote::key_name(target)?;
+    let version = ipc_json("version")?;
+    let active = ipc_json("activewindow")?;
+    let clients = ipc_json("clients")?;
+    if !companion_remote::available(&version, Some(&active), &clients) {
+        return Err("remote navigation requires a focused native Wayland app and a supported Hyprland version".to_owned());
+    }
+    let lua = companion_remote::uses_lua(&version).ok_or("remote navigation is unavailable")?;
+    ipc_command(&companion_remote::command(target, lua)?)?;
+    snapshot()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dispatch_remote_key(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    companion_remote::key_name(target)?;
+    Err("Hyprland remote navigation is only supported on Linux".to_owned())
 }
 
 #[cfg(target_os = "linux")]
@@ -879,6 +910,24 @@ mod tests {
             Some("companion actions are disabled")
         );
         assert!(response.snapshot.is_none());
+    }
+
+    #[test]
+    fn remote_navigation_requires_input_permission_before_parsing() {
+        let response = handle_sync(
+            &CompanionRequest {
+                request_id: "remote-deny".into(),
+                action: CompanionAction {
+                    action_type: "remote_key".into(),
+                    target: Some("invalid".into()),
+                },
+            },
+            false,
+        );
+        assert_eq!(
+            response.error.as_deref(),
+            Some("companion actions are disabled")
+        );
     }
 
     #[test]

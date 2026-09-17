@@ -59,7 +59,7 @@ internal fun SessionControlDeck(
             onRefresh()
         }
     }
-    var menuVisible by rememberSaveable { mutableStateOf(false) }
+    var selectedPage by rememberSaveable { mutableStateOf("remote") }
     val pages = rememberSaveableStateHolder()
     val contentScrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
@@ -93,6 +93,8 @@ internal fun SessionControlDeck(
             contentColor = fg,
             shape = RectangleShape,
         ) {
+            BoxWithConstraints {
+                val compactRemote = maxHeight < 720.dp
             Column {
                 // The shell bar stays put while the selected page scrolls.
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -142,9 +144,16 @@ internal fun SessionControlDeck(
                             snapshot.operation?.let { op ->
                                 Text("${op.label} · ${op.status}", style = MaterialTheme.typography.bodySmall, color = accent)
                             }
-                            if (menuVisible) {
+                            if (selectedPage == "menu") {
                                 pages.SaveableStateProvider("menu") {
                                     CompanionMenu(snapshot.menu, enabled, fg, accent, onInvokeAction, favorites, onToggleFavorite)
+                                }
+                            } else if (selectedPage == "remote") {
+                                pages.SaveableStateProvider("remote") {
+                                    CompanionRemotePad(snapshot, enabled, onInvokeAction, compact = compactRemote) {
+                                        selectedPage = "desktop"
+                                        scope.launch { contentScrollState.scrollTo(0) }
+                                    }
                                 }
                             } else {
                                 pages.SaveableStateProvider("desktop") {
@@ -156,11 +165,11 @@ internal fun SessionControlDeck(
                 }
                 HorizontalDivider(color = fg.copy(alpha = 0.1f))
                 Row(Modifier.fillMaxWidth()) {
-                    listOf(false to "Desktop", true to "Menu").forEach { (menu, label) ->
-                        val selected = menuVisible == menu
+                    listOf("remote" to "Remote", "desktop" to "Desktop", "menu" to "Menu").forEach { (page, label) ->
+                        val selected = selectedPage == page
                         Column(
                             Modifier.weight(1f).selectable(selected, role = Role.Tab, onClick = {
-                                menuVisible = menu
+                                selectedPage = page
                                 scope.launch { contentScrollState.scrollTo(0) }
                             }).background(if (selected) accent.copy(alpha = 0.08f) else Color.Transparent),
                         ) {
@@ -169,8 +178,8 @@ internal fun SessionControlDeck(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
                             ) {
-                                Icon(if (menu) Icons.Rounded.Search else Icons.Rounded.DesktopWindows, null, Modifier.size(20.dp), tint = if (selected) accent else fg.copy(alpha = 0.7f))
-                                Spacer(Modifier.width(12.dp))
+                                Icon(when (page) { "remote" -> Icons.Rounded.TouchApp; "menu" -> Icons.Rounded.Search; else -> Icons.Rounded.DesktopWindows }, null, Modifier.size(20.dp), tint = if (selected) accent else fg.copy(alpha = 0.7f))
+                                Spacer(Modifier.width(6.dp))
                                 Text(
                                     label,
                                     style = MaterialTheme.typography.labelLarge,
@@ -183,6 +192,7 @@ internal fun SessionControlDeck(
                 }
             }
         }
+    }
     }
 }
 

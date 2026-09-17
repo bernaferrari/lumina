@@ -1,0 +1,26 @@
+# Omarchy touch map
+
+This map describes the phone controls that LuminaFlex can safely offer for an Omarchy/Hyprland host. It uses semantic host actions and current snapshot data; it does not invent a keyboard shortcut or pretend that a video stream is present.
+
+| Desktop behavior | Phone gesture or control | Current status | Semantic action / boundary |
+| --- | --- | --- | --- |
+| Move focus between tiled windows | In **Windows** mode, swipe the remote pad up/down/left/right; tap **Overview** to open the workspace layout | Implemented | `focus_up`, `focus_down`, `focus_left`, `focus_right`; tap opens the geometry overview |
+| Browse running windows | Swipe the carousel in Windows remote mode, then tap a card to focus it | Implemented | Browsing stays local; a tap sends `focus_window` using the live client address |
+| Cycle focused windows | Swipe the focused-app card on Desktop or use its left/right arrows | Implemented | `focus_window` within the current workspace |
+| Change workspace | Swipe the workspace heading, tap a numbered workspace, or use previous/next buttons | Implemented | `workspace` with the live workspace id; boundary swipes are no-ops |
+| Move an existing window to another workspace | Long-press a window tile, drag to a destination workspace, release; the explicit **Move** menu is the fallback | Implemented | `move_window_to_workspace`, with stale client/workspace validation |
+| Navigate inside a focused native app | Switch to **In app** mode, swipe the pad or press the visible arrow, Enter, Escape, Tab, or Delete buttons | Implemented when the snapshot advertises `remote_navigation` | `remote_key`; the host requires a focused native Wayland app and supported Hyprland remote-navigation support |
+| Toggle fullscreen or floating | Use Fullscreen or Float/Tile in Windows remote mode; host shortcuts remain in the catalog | Implemented | `fullscreen` / `floating`; the host chooses the compatible Hyprland dispatch form |
+| Open Omarchy menus | Tap the corresponding host menu item; folders are navigated locally in the phone menu | Implemented for verified metadata and fixed allowlisted actions | `menu_action`, `menu`, `theme_menu`, or `system_menu`; unavailable entries are omitted or disabled |
+| Fill the screen by dropping a window into a center target | Labeled fullscreen drop zone | Planned | Needs an explicit window-specific fullscreen state change; do not overload an unlabeled center drop or blindly toggle state |
+| Resize a tile or window | — | Planned | Requires a separate geometry action with bounds, stale-target checks, and a touch affordance; current overview only moves windows between workspaces |
+| Reorder tiles within a workspace | — | Planned | The overview reflects Hyprland geometry but does not change split order or layout direction |
+| Close a window | — | Planned | No close action is exposed yet; do not map a swipe to destructive close |
+| Type arbitrary text | — | Planned for companion remote | The companion pad sends navigation keys only; other session keyboard paths are separate |
+| Live screen preview through Sunshine | — | Planned | Sunshine integration currently provides read-only discovery; companion-only sessions deliberately run without capture or encoding |
+
+## Interaction rules
+
+- Running windows come from the host's live Hyprland `clients` snapshot. Installed applications are not currently enumerated or launchable; an app launcher needs a separate, explicitly allowlisted host capability.
+- A swipe emits at most one semantic action when it crosses the threshold. A cancelled drag, a disabled/watch-only state, a stale snapshot, or a boundary swipe emits nothing.
+- The phone should keep the semantic controls usable without video. A future Sunshine client can add preview alongside this map without changing the focus/workspace/menu action vocabulary.
