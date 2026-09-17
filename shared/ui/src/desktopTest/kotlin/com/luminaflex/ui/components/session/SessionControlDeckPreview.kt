@@ -63,9 +63,9 @@ private val sampleDesktopCompanionSnapshot =
             DesktopCompanionWorkspace(3, "chat", active = false, windows = 3),
         ),
         windows = listOf(
-            DesktopCompanionWindow("0x01", "Remote session", "Alacritty", 1, focused = true),
-            DesktopCompanionWindow("0x02", "LuminaFlex", "Chromium", 1, focused = false),
-            DesktopCompanionWindow("0x03", "main.kt", "Neovim", 2, focused = false),
+            DesktopCompanionWindow("0x01", "Remote session", "Alacritty", 1, focused = true, x = 0, y = 0, width = 1280, height = 1440),
+            DesktopCompanionWindow("0x02", "LuminaFlex", "Chromium", 1, focused = false, x = 1280, y = 0, width = 1280, height = 1440),
+            DesktopCompanionWindow("0x03", "main.kt", "Neovim", 2, focused = false, x = 1280, y = 0, width = 1280, height = 1440),
         ),
         shortcuts = listOf(
             DesktopCompanionShortcut("focus_left", "Focus left", "Super + ←"),
@@ -90,6 +90,7 @@ private val sampleDesktopCompanionSnapshot =
                 action = DesktopCompanionAction("theme", "tokyo-night"),
             ),
         ),
+        capabilities = listOf("move_window_to_workspace"),
         videoEnabled = false,
     )
 

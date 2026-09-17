@@ -19,6 +19,16 @@ Reference: https://quickshell.org/ and https://omarchy.org/manual/themes/.
 - Pairing previews the host and certificate fingerprint before saving credentials.
 - Desktop controls occupy a dedicated screen without streaming overlays.
 - Workspace swiping uses a dedicated stage; the workspace rail scrolls and taps.
+- Window overview renders real compositor bounds as a labelled layout map, not
+  captured pixels. Swipe the current-window card to focus another window; arrows
+  provide the same operation. Order is stable by window address within a workspace.
+- Hosts advertising `move_window_to_workspace` enable a long-press drag handle and
+  workspace drop targets, plus an accessible Move menu. A drop outside the target
+  rail cancels. Moves preserve the current workspace and revalidate host state.
+- Geometry/move support requires matching host and native Android libraries.
+  Older hosts retain window focus controls without advertising unsupported moves.
+- Running windows are distinct from the installed-app launcher catalog. Live app
+  thumbnails, in-app interaction, and Sunshine streaming remain separate work.
 - Desktop and Menu navigation stays in a persistent bottom dock; each page
   retains its navigation state.
 - Windows follow the active workspace, with focused windows first. All windows

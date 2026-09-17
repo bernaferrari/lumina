@@ -4,10 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class DesktopCompanionAction(
-    @SerialName("type") val type: String,
-    val target: String? = null,
-)
+data class DesktopCompanionAction(@SerialName("type") val type: String, val target: String? = null)
 
 @Serializable
 internal data class CompanionWireResponse(
@@ -27,24 +24,15 @@ data class DesktopCompanionSnapshot(
     val shortcuts: List<DesktopCompanionShortcut> = emptyList(),
     val menu: List<DesktopCompanionMenuItem> = emptyList(),
     val operation: DesktopCompanionOperation? = null,
+    val capabilities: List<String> = emptyList(),
     @SerialName("video_enabled") val videoEnabled: Boolean,
 )
 
 @Serializable
-data class DesktopCompanionTheme(
-    val name: String,
-    val background: String,
-    val foreground: String,
-    val accent: String,
-)
+data class DesktopCompanionTheme(val name: String, val background: String, val foreground: String, val accent: String)
 
 @Serializable
-data class DesktopCompanionWorkspace(
-    val id: Int,
-    val name: String,
-    val active: Boolean,
-    val windows: Int,
-)
+data class DesktopCompanionWorkspace(val id: Int, val name: String, val active: Boolean, val windows: Int)
 
 @Serializable
 data class DesktopCompanionWindow(
@@ -53,14 +41,15 @@ data class DesktopCompanionWindow(
     val app: String,
     @SerialName("workspace_id") val workspaceId: Int,
     val focused: Boolean,
+    val x: Int? = null,
+    val y: Int? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+    val floating: Boolean = false,
 )
 
 @Serializable
-data class DesktopCompanionShortcut(
-    val id: String,
-    val label: String,
-    val shortcut: String,
-)
+data class DesktopCompanionShortcut(val id: String, val label: String, val shortcut: String)
 
 /** Host-provided hierarchy; folders navigate locally and leaves carry semantic actions. */
 @Serializable
@@ -73,8 +62,4 @@ data class DesktopCompanionMenuItem(
 )
 
 @Serializable
-data class DesktopCompanionOperation(
-    val label: String,
-    val status: String,
-    val message: String? = null,
-)
+data class DesktopCompanionOperation(val label: String, val status: String, val message: String? = null)

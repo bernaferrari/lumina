@@ -44,6 +44,8 @@ pub struct DesktopCompanionSnapshot {
     pub menu: Vec<CompanionMenuItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<CompanionOperation>,
+    #[serde(default)]
+    pub capabilities: Vec<String>,
     pub video_enabled: bool,
 }
 
@@ -92,6 +94,16 @@ pub struct CompanionWindow {
     pub app: String,
     pub workspace_id: i32,
     pub focused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<i32>,
+    #[serde(default)]
+    pub floating: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -114,6 +126,31 @@ impl CompanionResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_snapshot_defaults_overview_fields_and_new_geometry_round_trips() {
+        let old = serde_json::json!({
+            "schema":1,"supported":true,"workspaces":[],"shortcuts":[],"video_enabled":false,
+            "windows":[{"address":"0xabc","title":"Terminal","app":"terminal","workspace_id":1,"focused":true}]
+        });
+        let mut snapshot: DesktopCompanionSnapshot = serde_json::from_value(old).unwrap();
+        assert!(snapshot.capabilities.is_empty());
+        assert_eq!(snapshot.windows[0].x, None);
+        assert!(!snapshot.windows[0].floating);
+        snapshot
+            .capabilities
+            .push("move_window_to_workspace".into());
+        let window = &mut snapshot.windows[0];
+        window.x = Some(-1920);
+        window.y = Some(24);
+        window.width = Some(1000);
+        window.height = Some(800);
+        window.floating = true;
+        let encoded = serde_json::to_value(&snapshot).unwrap();
+        assert_eq!(encoded["windows"][0]["x"], -1920);
+        let decoded: DesktopCompanionSnapshot = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, snapshot);
+    }
 
     #[test]
     fn request_uses_wire_type_field() {
@@ -143,6 +180,7 @@ mod tests {
                 shortcuts: vec![],
                 menu: vec![],
                 operation: None,
+                capabilities: vec![],
                 video_enabled: false,
             }),
             error: None,

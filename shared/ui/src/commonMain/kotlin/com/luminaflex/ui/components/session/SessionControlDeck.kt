@@ -219,6 +219,7 @@ private fun DesktopPage(
     val fg = MaterialTheme.colorScheme.onSurface
     val accent = MaterialTheme.colorScheme.primary
     WorkspaceStrip(snapshot.workspaces, enabled, invoke)
+    CompanionWindowOverview(snapshot, enabled, invoke)
     CompanionFavorites(favorites, snapshot, enabled, fg, invoke, onToggleFavorite)
     OutlinedTextField(
         value = query, onValueChange = { query = it }, singleLine = true,
