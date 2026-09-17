@@ -65,6 +65,7 @@ internal fun CompanionPreviewViewport(
     var pan by remember(focused?.address, expanded) { mutableStateOf(Offset.Zero) }
     var displaySize by remember { mutableStateOf(Size.Zero) }
     val videoSize = Size(sunshineState.width.takeIf { it > 0 }?.toFloat() ?: 1280f, sunshineState.height.takeIf { it > 0 }?.toFloat() ?: 720f)
+    var previewOptions by remember { mutableStateOf(false) }
     var pairingDialog by rememberSaveable { mutableStateOf(false) }
     val pairingHost = sunshineHost?.let(::displaySunshineHost) ?: "your computer"
     LaunchedEffect(sunshineIdentityAvailable) {
@@ -129,21 +130,13 @@ internal fun CompanionPreviewViewport(
                 }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp).align(Alignment.BottomCenter))
-            if (expanded && !live && current && image != null) {
-                Surface(Modifier.align(Alignment.TopEnd).padding(8.dp), shape = RoundedCornerShape(12.dp), color = colors.surface) {
-                    Row {
-                        IconButton(onClick = { zoom = (zoom - 0.5f).coerceAtLeast(1f); pan = Offset.Zero }, enabled = zoom > 1f) { Icon(Icons.Rounded.Remove, "Zoom out") }
-                        IconButton(onClick = { zoom = (zoom + 0.5f).coerceAtMost(4f) }, enabled = zoom < 4f) { Icon(Icons.Rounded.Add, "Zoom in") }
-                    }
-                }
-            }
+
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(if (live) "Desktop" else focused?.app?.ifBlank { "Your desktop" } ?: "Your desktop", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(if (streaming) "Live · Sunshine" else if (live) "Connecting · Sunshine" else if (current && image != null) "Still image" else "Current app", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
-            if (!live) IconButton(onClick = onRefresh, enabled = available && focused != null && !loading) { Icon(Icons.Rounded.Refresh, "Refresh current app preview", Modifier.size(20.dp)) }
             if (sunshineIdentityAvailable) {
                 IconButton(
                     onClick = if (live) onStopSunshine else onStartSunshine,
@@ -154,7 +147,21 @@ internal fun CompanionPreviewViewport(
                     Icon(Icons.Rounded.Link, "Pair Sunshine", Modifier.size(20.dp))
                 }
             }
-            IconButton(onClick = onExpand) { Icon(if (expanded) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull, if (expanded) "Collapse preview" else "Expand preview", Modifier.size(20.dp)) }
+            if (!inputEnabled) Box {
+                IconButton(onClick = { previewOptions = true }) { Icon(Icons.Rounded.MoreHoriz, "Preview options", Modifier.size(20.dp)) }
+                DropdownMenu(expanded = previewOptions, onDismissRequest = { previewOptions = false }) {
+                    if (!live) DropdownMenuItem(text = { Text("Refresh preview") }, enabled = available && focused != null && !loading,
+                        onClick = { previewOptions = false; onRefresh() })
+                    if (!inputEnabled) DropdownMenuItem(text = { Text(if (expanded) "Smaller preview" else "Larger preview") },
+                        onClick = { previewOptions = false; onExpand() })
+                    if (!live && expanded && image != null) {
+                        DropdownMenuItem(text = { Text("Zoom in") }, enabled = zoom < 4f, onClick = { zoom = (zoom + .5f).coerceAtMost(4f); previewOptions = false })
+                        DropdownMenuItem(text = { Text("Fit preview") }, enabled = zoom > 1f, onClick = { zoom = 1f; pan = Offset.Zero; previewOptions = false })
+                    }
+                    if (live && inputEnabled) DropdownMenuItem(text = { Text("Fit desktop") }, enabled = liveTransform.zoom > 1f,
+                        onClick = { onLiveTransform(SunshineViewportTransform()); previewOptions = false })
+                }
+            }
         }
         sunshineError?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
         sunshineState.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
