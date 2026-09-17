@@ -45,6 +45,7 @@ internal fun SessionControlDeck(
     errorMessage: String?,
     watchOnly: Boolean,
     onRefresh: () -> Unit,
+    onReconnect: () -> Unit = onRefresh,
     onDismiss: () -> Unit,
     onInvokeAction: (DesktopCompanionAction) -> Unit,
     onPreview: () -> Unit = {},
@@ -141,7 +142,11 @@ internal fun SessionControlDeck(
                     Box {
                         IconButton(onClick = { connectionMenu = true }) { Icon(Icons.Rounded.MoreHoriz, "Connection options") }
                         DropdownMenu(expanded = connectionMenu, onDismissRequest = { connectionMenu = false }) {
-                            DropdownMenuItem(text = { Text("Refresh desktop") }, enabled = !loading, onClick = { connectionMenu = false; onRefresh() })
+                            DropdownMenuItem(
+                                text = { Text(if (errorMessage != null) "Reconnect" else "Refresh desktop") },
+                                enabled = !loading || errorMessage != null,
+                                onClick = { connectionMenu = false; if (errorMessage != null) onReconnect() else onRefresh() },
+                            )
                             DropdownMenuItem(text = { Text(if (fullScreen) "Disconnect" else "Close controls") }, onClick = { connectionMenu = false; onDismiss() })
                         }
                     }
@@ -160,16 +165,20 @@ internal fun SessionControlDeck(
                         }
                         snapshot == null || !snapshot.supported -> {
                             Text(errorMessage ?: snapshot?.message ?: "Desktop controls are unavailable.")
-                            OutlinedButton(onClick = onRefresh, shape = RectangleShape) { Text("RETRY CONNECTION") }
+                            OutlinedButton(onClick = onReconnect, shape = RectangleShape) { Text("RECONNECT") }
                         }
                         else -> {
                             if (watchOnly ||
                                 errorMessage != null
                             ) {
-                                Text(
-                                    if (watchOnly) "View only — controls paused" else errorMessage ?: "Refresh to use desktop actions again.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        if (watchOnly) "View only — controls paused" else "Connection interrupted. Your desktop controls are paused.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (errorMessage != null) TextButton(onClick = onReconnect) { Text("Reconnect") }
+                                }
                             }
                             snapshot.operation?.let { op ->
                                 Text("${op.label} · ${op.status}", style = MaterialTheme.typography.bodySmall, color = accent)

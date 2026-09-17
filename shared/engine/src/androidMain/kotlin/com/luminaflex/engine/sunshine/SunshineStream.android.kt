@@ -3,6 +3,7 @@ package com.luminaflex.engine.sunshine
 import android.view.Surface
 import android.os.SystemClock
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicBoolean
 import com.luminaflex.domain.model.VideoCodec
 import com.luminaflex.engine.decode.EncodedVideoPacket
 import kotlinx.coroutines.*
@@ -12,6 +13,7 @@ actual class SunshineStreamController actual constructor() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private data class Attempt(val id: Long, val request: SunshineStreamRequest)
     private val generation = AtomicLong()
+    private val closed = AtomicBoolean(false)
     private val request = MutableStateFlow<Attempt?>(null)
     private val surface = MutableStateFlow<Surface?>(null)
     private val mutableState = MutableStateFlow(SunshineStreamState())
@@ -36,19 +38,30 @@ actual class SunshineStreamController actual constructor() {
     }
 
     actual fun start(request: SunshineStreamRequest) {
+        check(!closed.get()) { "Sunshine stream controller is closed" }
         require(request.host.isNotBlank() && request.identityJson.isNotBlank())
-        require(request.codec in setOf("av1", "hevc"))
+        require(request.codec in setOf("av1", "hevc", "h264"))
         require(request.width in 1..7680 && request.height in 1..4320)
         require(request.fps in 1..120 && request.bitrateKbps in 1..100_000)
         this.request.value = Attempt(generation.incrementAndGet(), request)
     }
 
     actual fun stop() { request.value = null }
-    actual fun close() { scope.cancel(); surface.value = null }
+    actual fun close() {
+        if (closed.compareAndSet(false, true)) {
+            request.value = null
+            surface.value = null
+            scope.cancel()
+        }
+    }
 
     /** Called only by this controller's SurfaceView; never touches the global decoder. */
-    fun attachSurface(output: Surface) { surface.value = output }
-    fun detachSurface(output: Surface) { surface.compareAndSet(output, null) }
+    fun attachSurface(output: Surface) {
+        if (!closed.get() && output.isValid) surface.value = output
+    }
+    fun detachSurface(output: Surface) {
+        if (!closed.get()) surface.compareAndSet(output, null)
+    }
 
     private suspend fun stream(request: SunshineStreamRequest, output: Surface) {
         var connection: uniffi.lumina_ffi.SunshineConnection? = null
@@ -56,7 +69,14 @@ actual class SunshineStreamController actual constructor() {
         try {
             mutableState.value = SunshineStreamState(SunshineStreamPhase.CONNECTING)
             // Validate local decode capability before asking Sunshine to start a session.
-            decoder = SunshineSurfaceDecoder(if (request.codec == "av1") VideoCodec.AV1 else VideoCodec.H265, output)
+            decoder = SunshineSurfaceDecoder(
+                when (request.codec) {
+                    "av1" -> VideoCodec.AV1
+                    "hevc" -> VideoCodec.H265
+                    else -> VideoCodec.H264
+                },
+                output,
+            )
             ensureSunshineNative()
             connection = uniffi.lumina_ffi.SunshineConnection.open(
                 request.host, request.identityJson, request.codec,
@@ -83,6 +103,12 @@ actual class SunshineStreamController actual constructor() {
                     )
                 }
                 if (packet == null) delay(8)
+            }
+            // SurfaceHolder can report destruction after the native surface has
+            // already become invalid. Do not leave the UI claiming a live stream
+            // while waiting for the replacement surface callback.
+            if (currentCoroutineContext().isActive && !output.isValid) {
+                mutableState.value = SunshineStreamState(SunshineStreamPhase.WAITING_FOR_SURFACE)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -117,6 +143,12 @@ actual suspend fun sunshineGenerateClientIdentity(deviceName: String): String = 
 actual suspend fun sunshinePairClient(host: String, pin: String, identityJson: String): String = withContext(Dispatchers.IO) {
     ensureSunshineNative()
     uniffi.lumina_ffi.sunshinePair(host, pin, identityJson)
+}
+
+actual fun sunshineAvailableCodecs(): Set<String> = buildSet {
+    if (com.luminaflex.engine.decode.AndroidMediaCodecSupport.isDecoderAvailable(VideoCodec.AV1)) add("av1")
+    if (com.luminaflex.engine.decode.AndroidMediaCodecSupport.isDecoderAvailable(VideoCodec.H265)) add("hevc")
+    if (com.luminaflex.engine.decode.AndroidMediaCodecSupport.isDecoderAvailable(VideoCodec.H264)) add("h264")
 }
 
 private val sunshineNativeLoaded by lazy {

@@ -1,7 +1,6 @@
 package com.luminaflex.engine.sunshine
 
 import io.ktor.client.HttpClient
-import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.prepareGet
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsChannel
@@ -17,14 +16,7 @@ import kotlinx.coroutines.withTimeout
  */
 class SunshineProbe(client: HttpClient? = null) {
     private val ownsClient = client == null
-    private val client = client ?: HttpClient {
-        followRedirects = false
-        install(HttpTimeout) {
-            connectTimeoutMillis = REQUEST_TIMEOUT_MS
-            requestTimeoutMillis = REQUEST_TIMEOUT_MS
-            socketTimeoutMillis = REQUEST_TIMEOUT_MS
-        }
-    }
+    private val client = client ?: sunshineHttpClient()
     suspend fun probe(endpoint: SunshineEndpoint): Result<SunshineServerInfo> {
         if (!isSafeSunshineHost(endpoint.host)) {
             return Result.failure(SunshineProbeError.InvalidEndpoint("unsafe Sunshine host").asException())
@@ -69,7 +61,13 @@ class SunshineProbe(client: HttpClient? = null) {
     }
 }
 
-class SunshineProbeException(val error: SunshineProbeError) : Exception(error.toString())
+class SunshineProbeException(val error: SunshineProbeError) : Exception(error.userMessage())
+
+private fun SunshineProbeError.userMessage(): String = when (this) {
+    is SunshineProbeError.InvalidEndpoint -> message
+    is SunshineProbeError.HttpFailure -> message
+    is SunshineProbeError.InvalidResponse -> message
+}
 
 private suspend fun readBounded(channel: io.ktor.utils.io.ByteReadChannel): String {
     val bytes = ByteArray(MAX_SERVERINFO_BYTES)

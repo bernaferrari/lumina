@@ -45,6 +45,7 @@ import com.luminaflex.engine.sunshine.SunshineProbe
 import com.luminaflex.engine.sunshine.SunshineServerInfo
 import com.luminaflex.engine.sunshine.SunshineStreamController
 import com.luminaflex.engine.sunshine.SunshineStreamRequest
+import com.luminaflex.engine.sunshine.sunshineAvailableCodecs
 import com.luminaflex.engine.sunshine.sunshineGenerateClientIdentity
 import com.luminaflex.engine.sunshine.sunshinePairClient
 import com.luminaflex.eventlog.InteractionLogger
@@ -1374,7 +1375,38 @@ class SessionViewModel(
                     reduce { if (isCurrent()) state.copy(companionSnapshot = snapshot, companionErrorMessage = null) else state }
                 }.onFailure { error ->
                     if (error is kotlinx.coroutines.CancellationException) throw error
-                    reduce { if (isCurrent()) state.copy(companionErrorMessage = error.message ?: "Desktop companion is unavailable.") else state }
+                    val message = error.message ?: "Desktop companion is unavailable."
+                    val config = configRepository.getConfig()
+                    val shouldReconnect =
+                        isCurrent() &&
+                            companionSession &&
+                            config.app.autoReconnectSessions &&
+                            sessionConnect.isTransientDisconnect(message) &&
+                            autoReconnectJob?.isActive != true
+                    if (shouldReconnect) {
+                        // A companion request timeout usually means the control
+                        // stream died while the media session still looked alive.
+                        // Re-enter the normal reconnect path so a restarted host
+                        // can recover without leaving the deck permanently disabled.
+                        val connectionMessage = classifyConnectionError(error)
+                        reduce {
+                            if (isCurrent()) {
+                                state.copy(
+                                    connectionStatus = ConnectionStatus.RECONNECTING,
+                                    errorMessage = connectionMessage,
+                                    companionErrorMessage = null,
+                                    companionLoading = false,
+                                )
+                            } else {
+                                state
+                            }
+                        }
+                        if (engine === activeEngine && state.hostId == hostId && state.connectionStatus == ConnectionStatus.RECONNECTING) {
+                            scheduleAutoReconnect(connectionMessage)
+                        }
+                    } else {
+                        reduce { if (isCurrent()) state.copy(companionErrorMessage = message) else state }
+                    }
                 }
             } finally {
                 reduce { if (isCurrent()) state.copy(companionLoading = false) else state }
@@ -1556,18 +1588,25 @@ class SessionViewModel(
             return@intent
         }
         if (state.hostId != hostId || state.resolvedEndpoint != endpoint) return@intent
-        if (!probe.supportsAv1Main8()) {
+        val codec = sunshinePreferredCodec(
+            probe.serverCodecModeSupport,
+            // The stream controller performs the platform decoder check before
+            // opening the connection; keep this set limited to codecs exposed
+            // by the current client decoder ladder.
+            sunshineAvailableCodecs(),
+        )
+        if (codec == null) {
             reduce {
                 state.copy(
                     sunshineServerInfo = probe,
                     sunshineIdentityAvailable = true,
-                    sunshineErrorMessage = "This Sunshine host does not advertise AV1. HEVC fallback is not enabled yet.",
+                    sunshineErrorMessage = "This Sunshine host has no codec supported by this device (AV1, HEVC, or H264).",
                 )
             }
             return@intent
         }
         reduce { state.copy(sunshineServerInfo = probe, sunshineIdentityAvailable = true, sunshineErrorMessage = null) }
-        sunshineStreamController.start(SunshineStreamRequest(host = host, identityJson = identity, codec = "av1"))
+        sunshineStreamController.start(SunshineStreamRequest(host = host, identityJson = identity, codec = codec))
     }
 
     fun stopSunshineStream() = intent { sunshineStreamController.stop() }
@@ -1839,8 +1878,14 @@ private fun sunshineHost(endpoint: String?): String? {
     return if (value.count { it == ':' } == 1) value.substringBefore(':') else value
 }
 
-private fun SunshineServerInfo.supportsAv1Main8(): Boolean =
-    (serverCodecModeSupport and 0x0001_0000u) != 0u
+internal fun sunshinePreferredCodec(serverFlags: UInt, decoderCodecs: Set<String>): String? {
+    val advertised = buildSet {
+        if ((serverFlags and 0x0001_0000u) != 0u) add("av1")
+        if ((serverFlags and 0x0000_0100u) != 0u) add("hevc")
+        if ((serverFlags and 0x0000_0001u) != 0u) add("h264")
+    }
+    return listOf("av1", "hevc", "h264").firstOrNull { it in advertised && it in decoderCodecs }
+}
 
 internal object ConnectionErrorMessages {
     const val HOST_NOT_FOUND = "Host not found — check the address and try again"

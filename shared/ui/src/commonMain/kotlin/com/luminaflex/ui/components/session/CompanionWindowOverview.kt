@@ -27,7 +27,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -61,6 +62,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
     var draggingAddress by remember { mutableStateOf<String?>(null) }
     var dragPoint by remember { mutableStateOf(Offset.Zero) }
     var dragStart by remember { mutableStateOf(Offset.Zero) }
+    var moveCancelled by remember { mutableStateOf(false) }
     var mapBounds by remember { mutableStateOf(Rect.Zero) }
     var handleBounds by remember { mutableStateOf(Rect.Zero) }
     var dropBounds by remember { mutableStateOf(Rect.Zero) }
@@ -108,17 +110,21 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                 onDragStart = { position ->
                                     draggingAddress = companionWindowAt(geometry, size.width.toFloat(), size.height.toFloat(), position, 8.dp.toPx())
                                     if (draggingAddress != null) {
+                                        moveCancelled = false
                                         arranging = true
                                         dragStart = mapBounds.topLeft + position
                                         dragPoint = dragStart
                                     }
                                 },
-                                onDragCancel = { draggingAddress = null },
+                                onDragCancel = {
+                                    if (draggingAddress != null) moveCancelled = true
+                                    draggingAddress = null
+                                },
                                 onDragEnd = {
                                     val address = draggingAddress
-                                    val target = if (dropBounds.contains(dragPoint)) destinationIds.firstOrNull { destinationBounds[it]?.contains(dragPoint) == true } else null
+                                    val target = companionWindowDropTarget(dragPoint, dropBounds, destinationIds, destinationBounds)
                                     draggingAddress = null
-                                    if (address != null && target != null) move(address, target)
+                                    if (address != null && target != null) move(address, target) else if (address != null) moveCancelled = true
                                 },
                                 onDrag = { change, amount -> if (draggingAddress != null) { change.consume(); dragPoint += amount } },
                             )
@@ -202,11 +208,13 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         modifier = Modifier.onGloballyPositioned { destinationBounds[workspace.id] = it.boundsInRoot() },
                         color = if (draggingAddress != null && hovered == workspace.id) scheme.primary else scheme.surface,
                         contentColor = if (draggingAddress != null && hovered == workspace.id) scheme.onPrimary else scheme.onSurface,
-                        shape = RectangleShape,
+                        shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, if (draggingAddress != null) scheme.primary else scheme.outlineVariant),
                     ) {
                         Box(
-                            Modifier.heightIn(min = 48.dp).widthIn(min = 64.dp).padding(horizontal = 12.dp),
+                            Modifier.heightIn(min = 56.dp).widthIn(min = 72.dp).padding(horizontal = 12.dp).semantics {
+                                contentDescription = "Move window to workspace ${workspace.id}, ${workspace.name}"
+                            },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text("→ ${workspace.id}", style = MaterialTheme.typography.labelLarge)
@@ -219,6 +227,8 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                     hovered != null
                 ) {
                     "Release to move to workspace $hovered"
+                } else if (moveCancelled) {
+                    "Move cancelled · release over a workspace to commit"
                 } else {
                     "Move keeps your current workspace open"
                 },
@@ -289,34 +299,30 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = { arranging = false }) { Icon(Icons.Rounded.Close, "Done arranging") }
                         Row(
-                            Modifier.weight(1f).heightIn(min = 48.dp).graphicsLayer {
-                                if (draggingAddress != null) {
-                                    translationX = dragPoint.x - dragStart.x
-                                    translationY = dragPoint.y - dragStart.y
-                                }
+                            Modifier.weight(1f).heightIn(min = 48.dp).drawWithContent {
+                                // Move the drawing, not the gesture's coordinate system.
+                                val delta = if (draggingAddress != null) dragPoint - dragStart else Offset.Zero
+                                translate(delta.x, delta.y) { this@drawWithContent.drawContent() }
                             }.background(scheme.surface).onGloballyPositioned { handleBounds = it.boundsInRoot() }
                                 .pointerInput(focused.address, canMove, destinationIds) {
                                     if (!canMove || destinations.isEmpty()) return@pointerInput
                                     try {
                                         detectDragGesturesAfterLongPress(
                                             onDragStart = { offset ->
+                                                moveCancelled = false
                                                 draggingAddress = focused.address
                                                 dragStart = handleBounds.topLeft + offset
                                                 dragPoint = dragStart
                                             },
-                                            onDragCancel = { draggingAddress = null },
+                                            onDragCancel = {
+                                                if (draggingAddress != null) moveCancelled = true
+                                                draggingAddress = null
+                                            },
                                             onDragEnd = {
                                                 val address = draggingAddress
-                                                val target = if (dropBounds.contains(dragPoint)) {
-                                                    destinationIds.firstOrNull {
-                                                        destinationBounds[it]?.contains(dragPoint) ==
-                                                            true
-                                                    }
-                                                } else {
-                                                    null
-                                                }
+                                                val target = companionWindowDropTarget(dragPoint, dropBounds, destinationIds, destinationBounds)
                                                 draggingAddress = null
-                                                if (address != null && target != null) move(address, target)
+                                                if (address != null && target != null) move(address, target) else if (address != null) moveCancelled = true
                                             },
                                             onDrag = { change, delta ->
                                                 change.consume()
@@ -326,7 +332,9 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                     } finally {
                                         draggingAddress = null
                                     }
-                                }.padding(horizontal = 12.dp),
+                                }.padding(horizontal = 12.dp).semantics {
+                                    contentDescription = "Move focused window. Hold and drag to a workspace, or choose Move from the menu."
+                                },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -387,6 +395,17 @@ internal fun companionMoveAction(
     if (!Regex("0x[0-9a-fA-F]+").matches(address) || address.length > 66) return null
     if (workspaceId <= 0 || workspaceId == window.workspaceId || snapshot.workspaces.none { it.id == workspaceId }) return null
     return DesktopCompanionAction("move_window_to_workspace", "$address@$workspaceId")
+}
+
+/** Resolves a completed drag against measured workspace targets; outside releases cancel. */
+internal fun companionWindowDropTarget(
+    dragPoint: Offset,
+    dropBounds: Rect,
+    destinationIds: List<Int>,
+    destinationBounds: Map<Int, Rect>,
+): Int? {
+    if (!dropBounds.contains(dragPoint)) return null
+    return destinationIds.firstOrNull { destinationBounds[it]?.contains(dragPoint) == true }
 }
 
 internal data class CompanionWindowTile(val address: String, val left: Float, val top: Float, val width: Float, val height: Float)

@@ -73,6 +73,12 @@ pub fn handshake(url: &str, cfg: &AnnounceConfig, codec: Codec) -> Result<RtspSe
         None,
         &[
             ("Content-type", "application/sdp"),
+            // Sunshine's RTSP parser is case-sensitive for this request
+            // header (despite HTTP/RTSP header names being case-insensitive).
+            // Starfire also emits its automatic `Content-Length`; this
+            // compatibility spelling is intentionally sent first so Sunshine
+            // records the body length instead of treating it as zero.
+            ("Content-length", &body.len().to_string()),
             ("Session", session_id.as_str()),
             gs,
         ],
@@ -171,6 +177,7 @@ mod tests {
         let c = AnnounceConfig::default();
         assert!(announce(&c, Codec::Av1, "h").contains("bitStreamFormat:2"));
         assert!(announce(&c, Codec::Hevc, "h").contains("bitStreamFormat:1"));
+        assert!(announce(&c, Codec::H264, "h").contains("bitStreamFormat:0"));
     }
 
     #[test]

@@ -8,8 +8,10 @@ import android.os.Build
 import com.luminaflex.domain.model.VideoCodec
 
 internal object AndroidMediaCodecSupport {
-    private const val PROBE_WIDTH = 1920
-    private const val PROBE_HEIGHT = 1080
+    // Match the initial Sunshine request so a device that supports the target
+    // stream is not rejected merely because its decoder caps omit 1080p.
+    private const val PROBE_WIDTH = 1280
+    private const val PROBE_HEIGHT = 720
     private const val REALTIME_OPERATING_RATE = 120f
 
     fun findDecoderMime(preferred: VideoCodec): String {
@@ -21,6 +23,12 @@ internal object AndroidMediaCodecSupport {
                 ) != null
         }
     }
+
+    fun isDecoderAvailable(codec: VideoCodec): Boolean = runCatching {
+        val mime = mimeForCodec(codec) ?: return false
+        val codecList = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+        codecList.findDecoderForFormat(createLowLatencyDecodeFormat(mime, PROBE_WIDTH, PROBE_HEIGHT)) != null
+    }.getOrDefault(false)
 
     fun findEncoderMime(preferred: VideoCodec): Pair<String, VideoCodec> {
         val candidates =

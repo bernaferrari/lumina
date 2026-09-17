@@ -15,3 +15,4 @@ actual class SunshineStreamController actual constructor() {
 }
 actual suspend fun sunshineGenerateClientIdentity(deviceName: String): String = error("Sunshine pairing is currently available on Android")
 actual suspend fun sunshinePairClient(host: String, pin: String, identityJson: String): String = error("Sunshine pairing is currently available on Android")
+actual fun sunshineAvailableCodecs(): Set<String> = emptySet()

@@ -8,14 +8,16 @@ DRY_RUN=0
 ADDRESS=""
 PAIRING=""
 HOST_BINARY=""
+BIND="0.0.0.0:4433"
 HOST_LABEL="${LUMINA_HOST_NAME:-$(hostname)}"
 for arg in "$@"; do
   case "$arg" in
     --binary=*) HOST_BINARY="${arg#*=}" ;;
+    --bind=*) BIND="${arg#*=}" ;;
     --dry-run) DRY_RUN=1 ;;
     --address=*) ADDRESS="${arg#*=}" ;;
     --pairing=*) PAIRING="${arg#*=}" ;;
-    *) echo "usage: $0 [--dry-run] [--binary=PATH] [--address=HOST:PORT] [--pairing=PATH]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--dry-run] [--binary=PATH] [--bind=IP:PORT] [--address=HOST:PORT] [--pairing=PATH]" >&2; exit 2 ;;
   esac
 done
 
@@ -35,7 +37,9 @@ if (( ! DRY_RUN )); then
     cargo build --manifest-path "$ROOT/rust/Cargo.toml" --release -p lumina-host-agent
     HOST_BINARY="$ROOT/rust/target/release/lumina-host-agent"
   fi
-  install -m 0755 "$HOST_BINARY" "$BIN_DIR/lumina-host-agent"
+  # Replace the inode atomically so upgrading a running host cannot truncate it.
+  install -m 0755 "$HOST_BINARY" "$BIN_DIR/lumina-host-agent.next"
+  mv -f "$BIN_DIR/lumina-host-agent.next" "$BIN_DIR/lumina-host-agent"
   if [[ ! -s "$PASSWORD_FILE" ]]; then
     umask 077
     head -c 32 /dev/urandom | base64 | tr -d '\n' > "$PASSWORD_FILE"
@@ -61,6 +65,8 @@ unit_quote() {
 EXECUTABLE=$(unit_quote "$BIN_DIR/lumina-host-agent")
 IDENTITY_ARG=$(unit_quote "$IDENTITY_DIR")
 PASSWORD_ARG=$(unit_quote "$PASSWORD_FILE")
+BIND_ARG=$(unit_quote "$BIND")
+NAME_ARG=$(unit_quote "$HOST_LABEL")
 if ((DRY_RUN)); then
   printf 'Would write user service: %s\n' "$SERVICE"
 else
@@ -71,7 +77,7 @@ After=graphical-session.target
 PartOf=graphical-session.target
 
 [Service]
-ExecStart=$EXECUTABLE --companion-only --identity-dir $IDENTITY_ARG --device-password-file $PASSWORD_ARG
+ExecStart=$EXECUTABLE --companion-only --bind $BIND_ARG --host-name $NAME_ARG --identity-dir $IDENTITY_ARG --device-password-file $PASSWORD_ARG
 Restart=on-failure
 
 [Install]

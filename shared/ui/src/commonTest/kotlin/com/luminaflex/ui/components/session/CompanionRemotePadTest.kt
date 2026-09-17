@@ -58,4 +58,10 @@ class CompanionRemotePadTest {
             assertNull(companionRemoteAction(snapshot, true, true, key))
         }
     }
+
+    @Test fun workspaceStripSwipesCommitOneAdjacentWorkspaceAndCancelShortTravel() {
+        assertEquals(2, companionWorkspaceTargetIndex(activeIndex = 1, dragDistance = -60f, workspaceCount = 3))
+        assertEquals(0, companionWorkspaceTargetIndex(activeIndex = 1, dragDistance = 60f, workspaceCount = 3))
+        assertNull(companionWorkspaceTargetIndex(activeIndex = 1, dragDistance = 47f, workspaceCount = 3))
+    }
 }

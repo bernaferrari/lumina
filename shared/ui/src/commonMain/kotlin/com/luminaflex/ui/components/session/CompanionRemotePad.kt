@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -19,7 +20,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
@@ -74,6 +77,7 @@ internal fun CompanionRemotePad(
     val workspaceIndex = workspaces.indexOfFirst { it.active }
     val workspace = workspaces.getOrNull(workspaceIndex)
     val threshold = with(LocalDensity.current) { 36.dp.toPx() }
+    val density = LocalDensity.current.density
     val haptic = LocalHapticFeedback.current
     val colors = MaterialTheme.colorScheme
 
@@ -88,8 +92,9 @@ internal fun CompanionRemotePad(
         if (inApp) dispatch("enter") else latestOverview()
     }
     fun switchWorkspace(index: Int) {
-        if (latestEnabled && index in workspaces.indices) {
-            latestInvoke(DesktopCompanionAction("workspace", workspaces[index].id.toString()))
+        val currentWorkspaces = latestSnapshot.workspaces.distinctBy { it.id }.sortedBy { it.id }
+        if (latestEnabled && latestSnapshot.supported && index in currentWorkspaces.indices) {
+            latestInvoke(DesktopCompanionAction("workspace", currentWorkspaces[index].id.toString()))
         }
     }
 
@@ -132,6 +137,48 @@ internal fun CompanionRemotePad(
         Box(
             Modifier.fillMaxWidth().height(if (expanded) 164.dp else if (compact) 164.dp else 232.dp).clip(RoundedCornerShape(24.dp))
                 .background(colors.onSurface.copy(alpha = if (padEnabled) 0.055f else 0.025f))
+                .pointerInput(inApp, padEnabled, focused?.address) {
+                    if (!padEnabled) return@pointerInput
+                    try {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            val start = down.position
+                            var current = start
+                            var moved = false
+                            var cancelled = false
+                            var releasedInside = false
+                            while (!cancelled) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (event.changes.any { it.id != down.id && it.pressed }) {
+                                    cancelled = true
+                                    break
+                                }
+                                current = change.position
+                                finger = current
+                                val released = change.changedToUpIgnoreConsumed()
+                                if ((current - start).getDistance() > viewConfiguration.touchSlop) {
+                                    moved = true
+                                }
+                                if (moved) change.consume()
+                                if (released) {
+                                    releasedInside = current.x in 0f..size.width.toFloat() && current.y in 0f..size.height.toFloat()
+                                    break
+                                }
+                                if (!change.pressed) {
+                                    cancelled = true
+                                    break
+                                }
+                            }
+                            if (!cancelled && moved && releasedInside) {
+                                companionRemoteDirection(current.x - start.x, current.y - start.y, threshold)?.let(::dispatch)
+                            }
+                            finger = null
+                        }
+                    } finally {
+                        finger = null
+                    }
+                }
                 .semantics { contentDescription = if (inApp) "App navigation touchpad. Swipe for arrow keys; tap for Enter." else "Window navigation touchpad. Swipe to focus a window; tap for overview." },
         ) {
             Canvas(
@@ -171,11 +218,7 @@ internal fun CompanionRemotePad(
                                 change.consume()
                             }
                             finger = null
-                            if (!cancelled && releasedInside) {
-                                val delta = current - start
-                                val direction = companionRemoteDirection(delta.x, delta.y, threshold)
-                                if (direction != null) dispatch(direction) else if (!moved) select()
-                            }
+                            if (!cancelled && releasedInside && !moved) select()
                         }
                     } finally {
                         finger = null
@@ -230,14 +273,41 @@ internal fun CompanionRemotePad(
                 }
             }
         }
-        Surface(color = Color.Transparent) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { switchWorkspace(workspaceIndex - 1) }, enabled = enabled && workspaceIndex > 0) {
+        Surface(
+            color = Color.Transparent,
+            modifier = Modifier.semantics { contentDescription = "Workspace switcher. Swipe left or right to change workspace." },
+        ) {
+            Row(
+                Modifier.fillMaxWidth().pointerInput(workspaces.map { it.id }, enabled, snapshot.supported) {
+                    var distance = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { distance = 0f },
+                        onDragCancel = { distance = 0f },
+                        onDragEnd = {
+                            val currentWorkspaces = latestSnapshot.workspaces.distinctBy { it.id }.sortedBy { it.id }
+                            val currentIndex = currentWorkspaces.indexOfFirst { it.active }.takeIf { it >= 0 }
+                            companionWorkspaceTargetIndex(currentIndex, distance / density, currentWorkspaces.size)?.let(::switchWorkspace)
+                            distance = 0f
+                        },
+                        onHorizontalDrag = { change, amount ->
+                            if (latestEnabled && latestSnapshot.supported) {
+                                change.consume()
+                                distance += amount
+                            }
+                        },
+                    )
+                },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { switchWorkspace(workspaceIndex - 1) }, enabled = enabled && snapshot.supported && workspaceIndex > 0) {
                     Icon(Icons.Rounded.ChevronLeft, "Previous workspace")
                 }
-                Text(workspace?.let { "${it.id} · ${it.name}" } ?: "No active workspace", style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                IconButton(onClick = { switchWorkspace(workspaceIndex + 1) }, enabled = enabled && workspaceIndex >= 0 && workspaceIndex < workspaces.lastIndex) {
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(workspace?.let { "${it.id} · ${it.name}" } ?: "No active workspace", style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Swipe to switch", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                }
+                IconButton(onClick = { switchWorkspace(workspaceIndex + 1) }, enabled = enabled && snapshot.supported && workspaceIndex >= 0 && workspaceIndex < workspaces.lastIndex) {
                     Icon(Icons.Rounded.ChevronRight, "Next workspace")
                 }
             }

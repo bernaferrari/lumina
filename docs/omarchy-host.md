@@ -87,11 +87,29 @@ operation status. Theme and toggle effects still need physical-phone acceptance;
 the live smoke check only reads their catalog and refocuses the current window.
 Unsupported compositors return an explicit unavailable state.
 
-The Sunshine module currently performs bounded, read-only `/serverinfo` discovery.
-Pairing, app listing and streaming inside Lumina are **not implemented yet**; the
-control deck labels that limitation. Existing custom Lumina screen sharing remains
-available through the regular session entry. Starting video from a control-only
-session requires a separate streaming connection.
+The Sunshine integration includes bounded `/serverinfo` discovery, native pairing,
+app listing and an Android streaming/decoder path. Sustained live playback has
+not yet passed acceptance. Codec selection prefers AV1, then HEVC, then H.264,
+using the intersection of host capabilities and local decoder support. Audio playback and hosts
+requiring GameStream media/control encryption remain unsupported. The companion
+continues working independently when streaming is unavailable.
+
+For daily use, install a matching host executable as a graphical-session user
+service. This preserves the pairing identity and password across reinstalls:
+
+```bash
+./scripts/setup-omarchy.sh --binary=/path/to/lumina-host-agent \
+  --bind=YOUR_TAILSCALE_IP:4433 --address=YOUR_TAILSCALE_IP:4433 \
+  --pairing="$HOME/.config/lumina/pairing.txt"
+systemctl --user status lumina-host-agent.service
+```
+
+Run this inside the logged-in Hyprland session. `--bind` controls the listening
+interface; `--address` is the reachable address exported to the phone. Omitting
+`--bind` listens on all IPv4 interfaces. Share the pairing file only with your
+phone: it contains a credential. The installer replaces the executable atomically
+and restarts the service while retaining the saved identity. Consumer binary
+distribution and off-site acceptance are still pending.
 
 Both direct clients and hosts must be rebuilt together: after authentication they
 now explicitly negotiate whether the session requires video. Older direct clients

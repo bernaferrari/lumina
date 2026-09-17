@@ -100,6 +100,7 @@ impl SunshineConnection {
         let codec = match codec.as_str() {
             "av1" => lumina_sunshine::Codec::Av1,
             "hevc" => lumina_sunshine::Codec::Hevc,
+            "h264" => lumina_sunshine::Codec::H264,
             _ => return Err(SunshineError::InvalidInput),
         };
         let config = SessionConfig {

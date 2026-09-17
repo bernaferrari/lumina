@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
                XDG_BIN_HOME=str(home / ".local/bin"), TEST_LOG=str(log),
                PATH=f"{commands}:{os.environ['PATH']}", WAYLAND_DISPLAY="wayland-test")
-    args = ["bash", str(script), f"--binary={fake}", "--address=100.64.0.1:4433",
+    args = ["bash", str(script), f"--binary={fake}", "--bind=100.64.0.1:4455", "--address=100.64.0.1:4455",
             f"--pairing={home / 'pair.txt'}"]
     subprocess.run(args, env=env, check=True, capture_output=True)
     credential = home / ".config/lumina/host-password"
@@ -30,6 +30,7 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     assert len(before) > 32 and credential.stat().st_mode & 0o777 == 0o600
     service = (home / ".config/systemd/user/lumina-host-agent.service").read_text()
     assert "$$literal %%value" in service
+    assert '--bind "100.64.0.1:4455"' in service
     assert "--device-password-file" in service and before.decode() not in service
     calls = log.read_text()
     assert calls.index("host-export") < calls.index("systemctl --user restart")
