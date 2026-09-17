@@ -1,5 +1,6 @@
 package com.luminaflex.ui.components.session
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import com.luminaflex.domain.model.CompanionFavorite
 import com.luminaflex.domain.model.CompanionFavoriteSource
 import com.luminaflex.engine.protocol.*
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.pow
@@ -59,6 +61,8 @@ internal fun SessionControlDeck(
     }
     var menuVisible by rememberSaveable { mutableStateOf(false) }
     val pages = rememberSaveableStateHolder()
+    val contentScrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
     val theme = companionTheme(snapshot?.theme)
     val fg = theme.foreground
     val accent = theme.accent
@@ -93,37 +97,28 @@ internal fun SessionControlDeck(
                 // The shell bar stays put while the selected page scrolls.
                 Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(vertical = 16.dp)) {
-                        Text("LUMINA", style = MaterialTheme.typography.titleSmall, letterSpacing = 3.sp, color = accent)
-                        Text(
-                            hostName?.takeIf {
-                                it.isNotBlank()
-                            } ?: "omarchy",
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Text(hostName?.takeIf { it.isNotBlank() } ?: "Omarchy", style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(when {
+                            errorMessage != null -> "Connection needs attention"
+                            watchOnly -> "View only"
+                            snapshot?.supported == true -> "Connected"
+                            loading -> "Connecting…"
+                            else -> "Offline"
+                        }, style = MaterialTheme.typography.bodySmall, color = fg.copy(alpha = 0.7f))
                     }
-                    Text(
-                        when {
-                            errorMessage != null -> "! STALE"
-                            watchOnly -> "VIEW"
-                            snapshot?.supported == true -> "● LIVE"
-                            loading -> "LINKING"
-                            else -> "OFFLINE"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accent,
-                    )
-                    IconButton(onClick = onRefresh, enabled = !loading) {
-                        Icon(Icons.Rounded.Refresh, "Refresh desktop", Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, if (fullScreen) "Disconnect" else "Close controls", Modifier.size(18.dp))
+                    var connectionMenu by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { connectionMenu = true }) { Icon(Icons.Rounded.MoreHoriz, "Connection options") }
+                        DropdownMenu(expanded = connectionMenu, onDismissRequest = { connectionMenu = false }) {
+                            DropdownMenuItem(text = { Text("Refresh desktop") }, enabled = !loading, onClick = { connectionMenu = false; onRefresh() })
+                            DropdownMenuItem(text = { Text(if (fullScreen) "Disconnect" else "Close controls") }, onClick = { connectionMenu = false; onDismiss() })
+                        }
                     }
                 }
-                HorizontalDivider(color = accent.copy(alpha = 0.45f))
+
                 Column(
-                    Modifier.weight(1f, fill = fullScreen).verticalScroll(rememberScrollState()).padding(20.dp),
+                    Modifier.weight(1f, fill = fullScreen).verticalScroll(contentScrollState).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     when {
@@ -153,19 +148,20 @@ internal fun SessionControlDeck(
                                 }
                             } else {
                                 pages.SaveableStateProvider("desktop") {
-                                    DesktopPage(snapshot, enabled, favorites, onToggleFavorite, onInvokeAction)
+                                    DesktopPage(snapshot, enabled, favorites, onToggleFavorite, onInvokeAction) { scope.launch { contentScrollState.scrollTo(0) } }
                                 }
                             }
                         }
                     }
                 }
-                HorizontalDivider(color = accent.copy(alpha = 0.45f))
+                HorizontalDivider(color = fg.copy(alpha = 0.1f))
                 Row(Modifier.fillMaxWidth()) {
-                    listOf(false to "DESKTOP", true to "MENU").forEachIndexed { index, (menu, label) ->
+                    listOf(false to "Desktop", true to "Menu").forEach { (menu, label) ->
                         val selected = menuVisible == menu
                         Column(
                             Modifier.weight(1f).selectable(selected, role = Role.Tab, onClick = {
                                 menuVisible = menu
+                                scope.launch { contentScrollState.scrollTo(0) }
                             }).background(if (selected) accent.copy(alpha = 0.08f) else Color.Transparent),
                         ) {
                             Row(
@@ -173,7 +169,7 @@ internal fun SessionControlDeck(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center,
                             ) {
-                                Text("0${index + 1}", color = accent, style = MaterialTheme.typography.labelSmall)
+                                Icon(if (menu) Icons.Rounded.Search else Icons.Rounded.DesktopWindows, null, Modifier.size(20.dp), tint = if (selected) accent else fg.copy(alpha = 0.7f))
                                 Spacer(Modifier.width(12.dp))
                                 Text(
                                     label,
@@ -194,9 +190,8 @@ internal fun SessionControlDeck(
 internal fun CompanionSection(title: String, trailing: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            title.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
-            letterSpacing = 1.5.sp,
+            title,
+            style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
@@ -211,16 +206,30 @@ private fun DesktopPage(
     favorites: List<CompanionFavorite>,
     onToggleFavorite: (CompanionFavorite) -> Unit,
     invoke: (DesktopCompanionAction) -> Unit,
+    onNavigate: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var allWindows by rememberSaveable { mutableStateOf(false) }
+    var browsing by rememberSaveable { mutableStateOf(false) }
     val active = snapshot.workspaces.firstOrNull { it.active }
     val windows = companionVisibleWindows(snapshot, query, allWindows)
     val fg = MaterialTheme.colorScheme.onSurface
     val accent = MaterialTheme.colorScheme.primary
-    WorkspaceStrip(snapshot.workspaces, enabled, invoke)
-    CompanionWindowOverview(snapshot, enabled, invoke)
-    CompanionFavorites(favorites, snapshot, enabled, fg, invoke, onToggleFavorite)
+    if (!browsing) {
+        WorkspaceStrip(snapshot.workspaces, enabled, invoke)
+        CompanionWindowOverview(snapshot, enabled, invoke)
+        OutlinedButton(onClick = { browsing = true; allWindows = true; onNavigate() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(8.dp)) {
+            Icon(Icons.Rounded.Search, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Find a window or shortcut")
+        }
+        CompanionFavorites(favorites, snapshot, enabled, fg, invoke, onToggleFavorite)
+        return
+    }
+    TextButton(onClick = { browsing = false; query = ""; onNavigate() }, shape = RoundedCornerShape(8.dp)) {
+        Icon(Icons.Rounded.ChevronLeft, null)
+        Text("Back to desktop")
+    }
     OutlinedTextField(
         value = query, onValueChange = { query = it }, singleLine = true,
         placeholder = { Text("Find a window or shortcut", style = MaterialTheme.typography.bodyMedium) },
@@ -335,7 +344,7 @@ private fun DesktopPage(
             }
         }
     }
-    Text("SCREEN SHARING / coming later", style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.7f))
+
 }
 
 @Composable
@@ -369,17 +378,17 @@ private fun WorkspaceStrip(workspaces: List<DesktopCompanionWorkspace>, enabled:
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("WORKSPACE ${active?.id ?: "—"}", style = MaterialTheme.typography.labelSmall, color = accent, letterSpacing = 1.sp)
+                Text("Workspace ${active?.id ?: "—"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
                     active?.name?.ifBlank {
                         active.id.toString()
                     } ?: "Desktop",
-                    style = MaterialTheme.typography.headlineLarge,
+                    style = MaterialTheme.typography.headlineMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    "${active?.windows ?: 0} windows · swipe to switch",
+                    "${active?.windows ?: 0} windows",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -400,8 +409,8 @@ private fun WorkspaceStrip(workspaces: List<DesktopCompanionWorkspace>, enabled:
                     enabled = enabled,
                     color = if (workspace.active) accent else Color.Transparent,
                     contentColor = if (workspace.active) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurface,
-                    shape = RectangleShape,
-                    border = BorderStroke(1.dp, if (workspace.active) accent else MaterialTheme.colorScheme.outlineVariant),
+                    shape = RoundedCornerShape(8.dp),
+
                     modifier = Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp).semantics { selected = workspace.active },
                 ) {
                     Box(Modifier.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {

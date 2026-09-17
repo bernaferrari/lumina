@@ -21,8 +21,8 @@ internal fun MobileWelcome(onConnect: () -> Unit, onShare: () -> Unit, onDismiss
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 LuminaBrandMark(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
-                Text("LUMINA / START", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f).padding(start = 10.dp))
-                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("SKIP") }
+                Text("Get started", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 10.dp))
+                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Explore first") }
             }
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 20.dp)) {
                 Column(
@@ -31,29 +31,20 @@ internal fun MobileWelcome(onConnect: () -> Unit, onShare: () -> Unit, onDismiss
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Icon(Icons.Rounded.DesktopWindows, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
-                        Text("REMOTE DESKTOP", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        Text("Remote desktop", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     }
-                    Text("Your desktop,\nwithin reach.", style = MaterialTheme.typography.headlineLarge)
+                    Text("Your desktop, within reach.", style = MaterialTheme.typography.headlineLarge)
                     Text(
                         "Connect to Omarchy and control workspaces, windows, and actions without opening a video stream.",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                WelcomeFeature(
-                    Icons.Rounded.TouchApp,
-                    "Touch controls",
-                    "Swipe workspaces. Tap a window. Use the menu from one compact surface.",
-                )
-                WelcomeFeature(
-                    Icons.Rounded.Palette,
-                    "Host theme",
-                    "The companion surface follows the colors and labels already on your desktop.",
-                )
-                WelcomeFeature(Icons.Rounded.VpnLock, "Pair once", "Connect locally, or use Tailscale when you’re away.")
+                WelcomeFeature(Icons.Rounded.TouchApp, "Touch controls", "Swipe workspaces and tap windows from one compact surface.")
+                WelcomeFeature(Icons.Rounded.VpnLock, "Pair once", "Connect locally or use Tailscale when you’re away.")
             }
             Button(onClick = onConnect, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RectangleShape) {
-                Text("ADD COMPUTER")
+                Text("Add computer")
                 Spacer(Modifier.width(10.dp))
                 Icon(Icons.Rounded.Add, null)
             }

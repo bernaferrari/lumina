@@ -5,7 +5,8 @@ user-supplied Omarchy 4 / Quickshell menu screenshot: a thin rectangular frame,
 contiguous command rows, small icons, restrained selection fills, and monospaced
 labels. This replaces the previous rounded Material dashboard direction.
 
-JetBrains Mono is bundled under its upstream SIL Open Font License. The default
+Reading text uses proportional system type; JetBrains Mono remains for technical
+labels and is bundled under its upstream SIL Open Font License. The default
 dark colors follow Tokyo Night; live companion surfaces use the host's theme,
 with text contrast corrected when needed. Alternative accents and light mode
 remain available. Panes have 0–4dp corners and touch targets remain at least 48dp.
@@ -17,10 +18,18 @@ Reference: https://quickshell.org/ and https://omarchy.org/manual/themes/.
 - Welcome leads directly to adding a computer, with phone sharing secondary.
 - Home puts saved computers before discovery and alternative connection methods.
 - Pairing previews the host and certificate fingerprint before saving credentials.
-- Desktop controls occupy a dedicated screen without streaming overlays.
+- Desktop controls center on one workspace and its focused app. Arrange mode
+  reveals movement controls; the full window/shortcut catalog opens from Find.
+  Secondary connection actions live in an overflow menu. Pinned actions stay
+  available without repeating the entire command catalog on the primary view.
+- This is an interpretation of content-first hierarchy and progressive disclosure,
+  informed by https://developer.apple.com/design/human-interface-guidelines/disclosure-controls;
+  it is not a claim about how Apple or OpenAI would design this particular app.
 - Workspace swiping uses a dedicated stage; the workspace rail scrolls and taps.
 - Window overview renders real compositor bounds as a labelled layout map, not
-  captured pixels. Swipe the current-window card to focus another window; arrows
+  captured pixels. Tap a window in the map to focus it; hold to pick it up and
+  drag it onto an existing workspace destination. Drop outside cancels. Swipe the
+  current-window card to focus another window; arrows
   provide the same operation. Order is stable by window address within a workspace.
 - Hosts advertising `move_window_to_workspace` enable a long-press drag handle and
   workspace drop targets, plus an accessible Move menu. A drop outside the target

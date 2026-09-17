@@ -22,6 +22,17 @@ class CompanionWindowOverviewTest {
         videoEnabled = false,
     )
 
+    @Test fun mapHitTestingMatchesLetterboxingAndDrawOrder() {
+        val tiles = listOf(
+            CompanionWindowTile("left", 0f, 0f, 0.5f, 0.5f),
+            CompanionWindowTile("right", 0.5f, 0f, 0.5f, 0.5f),
+        )
+        assertEquals("left", companionWindowAt(tiles, 400f, 400f, androidx.compose.ui.geometry.Offset(100f, 200f), 8f))
+        assertEquals("right", companionWindowAt(tiles, 400f, 400f, androidx.compose.ui.geometry.Offset(300f, 200f), 8f))
+        assertNull(companionWindowAt(tiles, 400f, 400f, androidx.compose.ui.geometry.Offset(100f, 20f), 8f))
+        assertNull(companionWindowAt(tiles, 10f, 10f, androidx.compose.ui.geometry.Offset.Zero, 8f))
+    }
+
     @Test fun swipeOrderStaysStableWhenHostReordersWindows() {
         val snapshot = snapshot()
         assertEquals("0x10", companionWindowNeighbor(snapshot, 1)?.address)

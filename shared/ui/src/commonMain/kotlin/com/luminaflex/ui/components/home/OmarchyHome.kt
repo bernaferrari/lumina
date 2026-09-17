@@ -46,15 +46,15 @@ internal fun OmarchyHome(
                     Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Text("NO COMPUTERS", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    Text("Your desktop,\nwithin reach.", style = MaterialTheme.typography.headlineLarge)
+                    Text("No computers yet", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text("Your desktop, within reach.", style = MaterialTheme.typography.headlineLarge)
                     Text(
                         "Pair Omarchy once to control workspaces, windows, and menu actions from your phone.",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Button(onClick = onAdd, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RectangleShape) {
-                        Text("SET UP OMARCHY")
+                        Text("Set up Omarchy")
                     }
                 }
             }
@@ -65,21 +65,21 @@ internal fun OmarchyHome(
                     Modifier.fillMaxWidth().padding(vertical = 16.dp).border(1.dp, MaterialTheme.colorScheme.error).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("CONNECTION ERROR", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                    Text("Connection error", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
                     Text(error, style = MaterialTheme.typography.bodyMedium)
                     Text(
                         "Check the host and network, then try again.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    TextButton(onClick = onDismissError, modifier = Modifier.heightIn(min = 48.dp)) { Text("DISMISS") }
+                    TextButton(onClick = onDismissError, modifier = Modifier.heightIn(min = 48.dp)) { Text("Dismiss") }
                 }
             }
         }
         if (hosts.isNotEmpty()) {
             item {
                 Text(
-                    "COMPUTERS",
+                    "Computers",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 20.dp, bottom = 8.dp),
@@ -98,7 +98,7 @@ internal fun OmarchyHome(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(host.displayName, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            if (host.id.startsWith("cert_")) "OPEN DESKTOP CONTROLS" else "CONNECT TO COMPUTER",
+                            if (host.id.startsWith("cert_")) "Open desktop controls" else "Connect to computer",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -136,7 +136,7 @@ internal fun OmarchyHome(
                     Icon(Icons.Rounded.Radar, null)
                 }
                 Spacer(Modifier.width(8.dp))
-                Text(if (discovering) "LOOKING NEARBY…" else "FIND NEARBY COMPUTERS")
+                Text(if (discovering) "Looking nearby…" else "Find nearby computers")
             }
         }
         // Saved Omarchy hosts stay primary. VNC/RDP and manual connection

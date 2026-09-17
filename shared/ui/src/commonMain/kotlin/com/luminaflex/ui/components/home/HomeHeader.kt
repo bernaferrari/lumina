@@ -1,5 +1,6 @@
 package com.luminaflex.ui.components.home
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -16,9 +17,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
 import com.luminaflex.ui.components.LuminaBrandMark
-import com.luminaflex.ui.platform.prefersSettingsDialog
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -38,13 +39,14 @@ internal fun HomeTopAppBar(
     TopAppBar(
         modifier = modifier.padding(horizontal = 8.dp),
         title = {
-            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 LuminaBrandMark(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                Text(
-                    text = if (prefersSettingsDialog) "LUMINA / OMARCHY" else "LUMINA",
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(start = 10.dp),
-                )
+                Column(modifier = Modifier.padding(start = 10.dp)) {
+                    Text("Lumina", style = MaterialTheme.typography.titleMedium)
+                    if (statusMessage.isNotBlank()) {
+                        Text(statusMessage, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
             }
         },
         actions = {
