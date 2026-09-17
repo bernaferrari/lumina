@@ -12,12 +12,25 @@ use starfire_core::video::AccessUnit;
 pub use starfire_core::video::Codec;
 use std::net::{ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
+mod pairing;
 mod reassembly;
 mod rtsp;
 
 const MAX_DATAGRAM: usize = 2048;
 const MAX_PACKETS_PER_POLL: usize = 32;
 const STALL_TIMEOUT: Duration = Duration::from_secs(10);
+// Sunshine codec-mode bits validated by the host capture fixtures. Starfire's
+// provisional CodecCaps mapping predates these values and is not used here.
+const CODEC_AV1_MAIN8: u32 = 0x10000;
+const CODEC_HEVC_MAIN8: u32 = 0x100;
+
+fn codec_advertised(mask: u32, codec: Codec) -> bool {
+    match codec {
+        Codec::Av1 => mask & CODEC_AV1_MAIN8 != 0,
+        Codec::Hevc => mask & CODEC_HEVC_MAIN8 != 0,
+        Codec::H264 => false,
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -88,22 +101,21 @@ pub fn pair(host: &str, pin: &str, mut identity: Identity) -> Result<Identity, E
             "PIN must contain four decimal digits".into(),
         ));
     }
-    let inner = identity.inner();
-    let pairing = PairingClient::new(host, 47989, inner.clone());
-    let salt = starfire_core::pairing::crypto::random_bytes::<16>()?;
-    let server = pairing.pair(&salt, pin)?;
-    if server.is_empty() {
-        return Err(Error::Identity(
-            "pairing returned an empty server certificate".into(),
-        ));
+    let mut inner = identity.inner();
+    if inner.unique_id.len() != 16 || !inner.unique_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Error::Identity("invalid client identifier".into()));
     }
-    let server_der = starfire_core::https::cert_pem_to_der(&server)?;
+    inner.device_name = pairing::query_component(&inner.device_name);
+    let mut pairing_client = PairingClient::new(host, 47989, inner.clone());
+    pairing_client.timeout = Duration::from_secs(120);
+    let salt = starfire_core::pairing::crypto::random_bytes::<16>()?;
+    let server_der = pairing::pair_verified(&pairing_client, &salt, pin)?;
     let https = starfire_core::https::HttpsClient::new(
         &inner.cert_pem,
         &inner.key_pem,
         Some(server_der.clone()),
     )?;
-    pairing.pair_challenge(&https, 47984)?;
+    pairing_client.pair_challenge(&https, 47984)?;
     identity.server_cert_der = Some(server_der);
     Ok(identity)
 }
@@ -174,11 +186,7 @@ impl Session {
         if info.current_game.unwrap_or(0) != 0 {
             return Err(Error::HostBusy);
         }
-        let codec_ok = match config.codec {
-            Codec::Av1 => info.codec_caps().av1,
-            Codec::Hevc => info.codec_caps().hevc,
-            Codec::H264 => info.negotiated_codec() == Some(Codec::H264),
-        };
+        let codec_ok = codec_advertised(info.server_codec_mode_support.unwrap_or(0), config.codec);
         if !codec_ok {
             return Err(Error::CodecUnavailable {
                 requested: config.codec,
@@ -420,6 +428,12 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn codec_mode_bits_are_independent() {
+        assert!(codec_advertised(0x10101, Codec::Av1));
+        assert!(codec_advertised(0x10101, Codec::Hevc));
+        assert!(!codec_advertised(0x100, Codec::Av1));
+    }
     #[test]
     fn session_is_thread_safe_for_ffi_storage() {
         fn assert_send<T: Send>() {}

@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +43,7 @@ internal fun CompanionPreviewViewport(
     sunshineIdentityAvailable: Boolean = false,
     sunshinePairing: Boolean = false,
     sunshinePairingPin: String? = null,
+    sunshineHost: String? = null,
     sunshineError: String? = null,
     onProbeSunshine: () -> Unit = {},
     onBeginSunshinePairing: () -> Unit = {},
@@ -56,6 +58,7 @@ internal fun CompanionPreviewViewport(
     var zoom by remember(focused?.address, expanded) { mutableStateOf(1f) }
     var pan by remember(focused?.address, expanded) { mutableStateOf(Offset.Zero) }
     var pairingDialog by rememberSaveable { mutableStateOf(false) }
+    val pairingHost = sunshineHost?.let(::displaySunshineHost) ?: "your computer"
     LaunchedEffect(sunshineIdentityAvailable) {
         if (sunshineIdentityAvailable) pairingDialog = false
     }
@@ -64,13 +67,26 @@ internal fun CompanionPreviewViewport(
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.onSurface.copy(alpha = 0.045f))) {
         Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
             if (live) {
-                SunshineVideoSurface(
-                    controller = sunshineController!!,
-                    modifier = Modifier.fillMaxSize(),
-                    viewportZoom = zoom,
-                    viewportPanX = pan.x,
-                    viewportPanY = pan.y,
-                )
+                BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val ratio = if (sunshineState.width > 0 && sunshineState.height > 0) {
+                        sunshineState.width.toFloat() / sunshineState.height
+                    } else 16f / 9f
+                    val videoWidth = minOf(maxWidth, maxHeight * ratio)
+                    SunshineVideoSurface(
+                        controller = sunshineController,
+                        modifier = Modifier.size(videoWidth, videoWidth / ratio).pointerInput(expanded) {
+                            if (expanded) detectTransformGestures { _, delta, scale, _ ->
+                                zoom = (zoom * scale).coerceIn(1f, 4f)
+                                val limitX = size.width * (zoom - 1f) / 2f
+                                val limitY = size.height * (zoom - 1f) / 2f
+                                pan = Offset((pan.x + delta.x).coerceIn(-limitX, limitX), (pan.y + delta.y).coerceIn(-limitY, limitY))
+                            } else detectTapGestures(onTap = { onExpand() })
+                        },
+                        viewportZoom = zoom,
+                        viewportPanX = pan.x,
+                        viewportPanY = pan.y,
+                    )
+                }
                 if (sunshineState.phase != SunshineStreamPhase.STREAMING) {
                     Text(
                         if (sunshineState.phase == SunshineStreamPhase.WAITING_FOR_SURFACE) "Preparing live screen…" else "Connecting to Sunshine…",
@@ -80,8 +96,8 @@ internal fun CompanionPreviewViewport(
                     )
                 }
             } else if (current && image != null) {
-                Image(image, "Still preview of ${focused?.app}", contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().pointerInput(expanded, focused?.address) {
+                Image(image, "Still preview of ${focused.app}", contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().pointerInput(expanded, focused.address) {
                         if (expanded) detectTransformGestures { _, delta, scale, _ ->
                             zoom = (zoom * scale).coerceIn(1f, 4f)
                             val limitX = size.width * (zoom - 1f) / 2f
@@ -101,7 +117,7 @@ internal fun CompanionPreviewViewport(
                 }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp).align(Alignment.BottomCenter))
-            if (expanded && current && image != null) {
+            if (expanded && (live || (current && image != null))) {
                 Surface(Modifier.align(Alignment.TopEnd).padding(8.dp), shape = RoundedCornerShape(12.dp), color = colors.surface) {
                     Row {
                         IconButton(onClick = { zoom = (zoom - 0.5f).coerceAtLeast(1f); pan = Offset.Zero }, enabled = zoom > 1f) { Icon(Icons.Rounded.Remove, "Zoom out") }
@@ -133,11 +149,11 @@ internal fun CompanionPreviewViewport(
     }
     if (pairingDialog) {
         AlertDialog(
-            onDismissRequest = { pairingDialog = false },
+            onDismissRequest = { if (!sunshinePairing) pairingDialog = false },
             title = { Text("Pair Sunshine") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(if (sunshinePairingPin == null) "Lumina will create a PIN and begin pairing. Enter it in Sunshine at https://${focused?.address ?: "your computer"}:47990." else "Enter this PIN in Sunshine at https://${focused?.address ?: "your computer"}:47990.")
+                    Text(if (sunshinePairingPin == null) "Lumina will create a PIN and begin pairing. Enter it in Sunshine at https://$pairingHost:47990." else "Enter this PIN in Sunshine at https://$pairingHost:47990.")
                     sunshinePairingPin?.let { Text(it, style = MaterialTheme.typography.displaySmall, color = colors.primary) }
                     sunshineError?.let { Text(it, color = colors.error) }
                 }
@@ -148,4 +164,10 @@ internal fun CompanionPreviewViewport(
             dismissButton = { TextButton(onClick = { onCancelSunshinePairing(); pairingDialog = false }) { Text("Cancel") } },
         )
     }
+}
+
+private fun displaySunshineHost(endpoint: String): String {
+    val value = endpoint.trim().removePrefix("https://").removePrefix("http://").substringBefore('/')
+    if (value.startsWith('[')) return "[${value.substringBefore(']').removePrefix("[")}]"
+    return if (value.count { it == ':' } == 1) value.substringBefore(':') else value
 }
