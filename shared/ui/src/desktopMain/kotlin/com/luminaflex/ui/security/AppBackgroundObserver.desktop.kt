@@ -10,12 +10,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalWindowInfo
 
 @Composable
-actual fun ObserveAppBackground(onBackground: () -> Unit) {
+actual fun ObserveAppBackground(onBackground: () -> Unit, onForeground: () -> Unit) {
     val isWindowFocused = LocalWindowInfo.current.isWindowFocused
     val currentOnBackground = rememberUpdatedState(onBackground)
+    val currentOnForeground = rememberUpdatedState(onForeground)
     var wasFocused by remember { mutableStateOf(isWindowFocused) }
     LaunchedEffect(isWindowFocused) {
         if (wasFocused && !isWindowFocused) currentOnBackground.value()
+        if (!wasFocused && isWindowFocused) currentOnForeground.value()
         wasFocused = isWindowFocused
     }
 }

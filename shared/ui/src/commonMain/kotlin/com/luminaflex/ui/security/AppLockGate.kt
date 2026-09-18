@@ -14,9 +14,9 @@ fun AppLockGate(config: LuminaConfig, content: @Composable () -> Unit) {
     val pinHash = config.security.pinHash
     val lockRequired = config.security.requirePin && !pinHash.isNullOrBlank()
 
-    ObserveAppBackground {
+    ObserveAppBackground(onBackground = {
         if (lockRequired) unlocked = false
-    }
+    })
 
     if (!lockRequired || unlocked) {
         content()

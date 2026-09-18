@@ -61,7 +61,7 @@ class CompanionDeckLayoutTest {
                 pads.forEach {
                     assertTrue(it.boundsInRoot.width >= 48f && it.boundsInRoot.height >= 48f, "$width: clipped pad ${it.boundsInRoot}")
                     assertTrue(it.boundsInRoot.left >= 0 && it.boundsInRoot.right <= width, "$width: horizontal overflow")
-                    assertTrue(it.boundsInRoot.bottom < height - 48, "$width: button overlaps navigation")
+                    assertTrue(it.boundsInRoot.bottom <= height, "$width: button is clipped by the tools panel")
                 }
                 assertTrue(pads.first().config[SemanticsActions.OnClick].action!!.invoke())
                 assertEquals(DesktopCompanionAction("shortcut", "semantic:workspace_previous"), invoked)

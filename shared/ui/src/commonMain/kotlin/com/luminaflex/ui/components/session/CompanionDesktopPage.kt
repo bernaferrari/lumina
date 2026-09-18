@@ -157,7 +157,12 @@ private fun WindowStoryStage(window: DesktopCompanionWindow, image: ImageBitmap?
 internal fun WindowStoryIcon(window: DesktopCompanionWindow, modifier: Modifier) {
     val icon = remember(window.icon) { window.icon?.let { decodeCompanionIcon(it.dataBase64, it.mimeType, it.width, it.height) } }
     if (icon != null) Image(icon, null, modifier, contentScale = ContentScale.Fit)
-    else Icon(Icons.Rounded.DesktopWindows, null, modifier, tint = MaterialTheme.colorScheme.primary)
+    else Icon(when {
+        window.app.contains("foot", true) || window.app.contains("terminal", true) -> Icons.Rounded.Terminal
+        window.app.contains("chrom", true) || window.app.contains("firefox", true) -> Icons.Rounded.Language
+        window.app.contains("code", true) -> Icons.Rounded.Code
+        else -> Icons.Rounded.Apps
+    }, null, modifier, tint = MaterialTheme.colorScheme.primary)
 }
 
 @Composable

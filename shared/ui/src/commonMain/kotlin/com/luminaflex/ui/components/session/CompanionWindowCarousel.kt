@@ -54,22 +54,22 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            HorizontalPager(state = pager, pageSize = PageSize.Fixed(80.dp),
-                contentPadding = PaddingValues(horizontal = ((maxWidth - 80.dp) / 2).coerceAtLeast(0.dp)), pageSpacing = 8.dp,
+            HorizontalPager(state = pager, pageSize = PageSize.Fixed(88.dp),
+                contentPadding = PaddingValues(horizontal = ((maxWidth - 88.dp) / 2).coerceAtLeast(0.dp)), pageSpacing = 8.dp,
                 flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(5)),
-                key = { windows[it].address }, modifier = Modifier.fillMaxWidth().height(100.dp)) { page ->
+                key = { windows[it].address }, modifier = Modifier.fillMaxWidth().height(86.dp)) { page ->
                 val window = windows[page]
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(onClick = {
                         if (pager.settledPage == page) { if (enabled) invoke(DesktopCompanionAction("focus_window", window.address)) }
                         else scope.launch { pager.animateScrollToPage(page) }
-                    }, enabled = enabled, shape = CircleShape,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .04f),
-                        border = BorderStroke(1.5.dp, if (pager.currentPage == page) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = .3f)),
-                        modifier = Modifier.size(60.dp).semantics { stateDescription = if (window.focused) "Focused window" else "Tap to focus window" }) {
-                        Box(Modifier.padding(12.dp), contentAlignment = Alignment.Center) { WindowStoryIcon(window, Modifier.size(30.dp)) }
+                    }, enabled = enabled, shape = RoundedCornerShape(12.dp),
+                        color = if (pager.currentPage == page) MaterialTheme.colorScheme.primary.copy(alpha = .14f) else MaterialTheme.colorScheme.onSurface.copy(alpha = .045f),
+                        border = if (pager.currentPage == page) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .5f)) else null,
+                        modifier = Modifier.size(width = 64.dp, height = 52.dp).semantics { stateDescription = if (window.focused) "Focused window" else "Tap to focus window" }) {
+                        Box(Modifier.padding(10.dp), contentAlignment = Alignment.Center) { WindowStoryIcon(window, Modifier.size(30.dp)) }
                     }
-                    Text(window.app.ifBlank { "App" }, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(companionWindowLabel(window), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -80,4 +80,16 @@ internal fun companionQuickAction(snapshot: DesktopCompanionSnapshot, enabled: B
     if (!enabled || !snapshot.supported || snapshot.windows.none { it.focused }) return null
     if (id !in setOf("semantic:fullscreen", "semantic:floating")) return null
     return snapshot.shortcuts.firstOrNull { it.id == id }?.let { DesktopCompanionAction("shortcut", it.id) }
+}
+
+/** Human-readable labels without leaking reverse-domain IDs into the dock. */
+internal fun companionWindowLabel(window: com.luminaflex.engine.protocol.DesktopCompanionWindow): String {
+    val app = window.app.trim()
+    return when (app.lowercase()) {
+        "foot", "footclient", "alacritty", "kitty" -> "Terminal"
+        "org.omarchy.agent" -> "Omarchy"
+        "grok-next-alpha" -> "Grok"
+        else -> app.substringAfterLast('.').split('-', '_').filter { it.isNotBlank() }
+            .joinToString(" ") { it.replaceFirstChar { char -> char.uppercase() } }.ifBlank { "Application" }
+    }
 }
