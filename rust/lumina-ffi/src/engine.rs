@@ -13,6 +13,7 @@ use lumina_transport::quic::{ControlRecvHalf, ControlSendHalf, VideoStream};
 use parking_lot::Mutex;
 
 use crate::errors::LuminaFfiError;
+use crate::transport_registry::{NativeTransportKind, TransportLease, TransportRegistry};
 use crate::types::{
     AudioCallback, ChatCallback, ClipboardCallback, CollabCallback, FileTransferCallback,
     FrameCallback, LuminaDisplay, LuminaVideoFrame, MetricsCallback,
@@ -128,6 +129,8 @@ pub(crate) struct EngineState {
     /// The only live viewer lease.  All asynchronous native work must retain
     /// a clone and validate it before publishing into this state.
     session_registry: SessionRegistry,
+    pub(crate) transport_registry: TransportRegistry,
+    pub(crate) transport_leases: HashMap<NativeTransportKind, TransportLease>,
     pub(crate) session_manager: SessionManager,
     pub(crate) session_id: Option<String>,
     pub(crate) host_addr: Option<SocketAddr>,
@@ -191,6 +194,8 @@ impl Default for EngineState {
     fn default() -> Self {
         Self {
             session_registry: SessionRegistry::default(),
+            transport_registry: TransportRegistry::default(),
+            transport_leases: HashMap::new(),
             session_manager: SessionManager::new(),
             session_id: None,
             host_addr: None,
@@ -240,6 +245,9 @@ impl EngineState {
     /// before any fields are cleared, so a late worker cannot republish stale
     /// data while teardown is in progress.
     pub(crate) fn replace_session(&mut self) -> SessionLease {
+        if let Some(previous) = self.session_registry.current() {
+            self.transport_registry.invalidate_session(&previous);
+        }
         if let Some(id) = self.session_id.clone() {
             let _ = self
                 .session_manager
@@ -256,6 +264,9 @@ impl EngineState {
     /// initialized yet.  Advancing the generation is important: an old
     /// control pump must not match the generation of a later pending request.
     pub(crate) fn invalidate_session(&mut self) {
+        if let Some(previous) = self.session_registry.current() {
+            self.transport_registry.invalidate_session(&previous);
+        }
         let generation = self.session_registry.invalidate();
         self.disconnect_epoch = self.disconnect_epoch.wrapping_add(1);
         if let Some(id) = self.session_id.clone() {
@@ -277,6 +288,34 @@ impl EngineState {
 
     pub(crate) fn owns_session(&self, lease: &SessionLease) -> bool {
         self.session_registry.owns(lease)
+    }
+
+    pub(crate) fn install_transport(
+        &mut self,
+        session: &SessionLease,
+        kind: NativeTransportKind,
+    ) -> Option<TransportLease> {
+        if !self.owns_session(session) {
+            return None;
+        }
+        let lease = self.transport_registry.open(session.clone(), kind)?;
+        self.transport_leases.insert(kind, lease.clone());
+        Some(lease)
+    }
+
+    pub(crate) fn transport_lease(&self, kind: NativeTransportKind) -> Option<TransportLease> {
+        self.transport_leases.get(&kind).cloned()
+    }
+
+    pub(crate) fn owns_transport(&self, lease: &TransportLease) -> bool {
+        self.transport_registry.accepts(lease)
+    }
+
+    #[cfg(feature = "webrtc")]
+    pub(crate) fn close_transport(&mut self, lease: &TransportLease) {
+        let _ = self.transport_registry.close(lease);
+        self.transport_leases
+            .retain(|_, current| current.generation() != lease.generation());
     }
 
     pub(crate) fn credential_for(&self, lease: &SessionLease) -> Option<Vec<u8>> {
@@ -333,7 +372,12 @@ impl EngineState {
         self.rtt_poller_alive
             .store(false, std::sync::atomic::Ordering::Release);
         self.switched_sides = false;
+        self.transport_leases.clear();
     }
+}
+
+pub(crate) fn transport_is_current(lease: &TransportLease) -> bool {
+    ENGINE.lock().owns_transport(lease)
 }
 
 pub(crate) static ENGINE: std::sync::LazyLock<Mutex<EngineState>> =

@@ -15,6 +15,7 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 
 use crate::errors::LuminaFfiError;
+use crate::transport_registry::NativeTransportKind;
 use crate::types::LuminaDisplay;
 use crate::{
     client_handshake,
@@ -523,6 +524,9 @@ pub fn connect() -> Result<(), LuminaFfiError> {
         state.control_receiver = Some(control_receiver);
         state.control_generation = session.generation();
         state.quic_connection = Some(quic_connection);
+        state
+            .install_transport(&session, NativeTransportKind::Quic)
+            .ok_or(LuminaFfiError::ConnectionFailed)?;
         state.displays = displays;
         state.latency_ms = latency_ms;
         state.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&video_key))));

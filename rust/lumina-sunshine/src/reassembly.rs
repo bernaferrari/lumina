@@ -315,4 +315,29 @@ mod tests {
         assert_eq!(actual, expected);
         assert_eq!(recovered, expected);
     }
+
+    #[test]
+    fn loss_beyond_captured_parity_budget_does_not_emit_partial_frame() {
+        let mut bytes = include_bytes!("../tests/fixtures/first-hevc-frame.bin").as_slice();
+        let mut reassembler = Reassembler::new(Codec::Hevc);
+        let mut emitted = None;
+        let first_frame = rtp::parse_header(&bytes[2..]).unwrap().frame_index;
+        while bytes.len() >= 2 {
+            let n = u16::from_le_bytes([bytes[0], bytes[1]]) as usize;
+            let packet = &bytes[2..2 + n];
+            bytes = &bytes[2 + n..];
+            let header = rtp::parse_header(packet).unwrap();
+            if header.frame_index != first_frame {
+                break;
+            }
+            // The fixture has 35 data and 7 parity shards. Removing eight
+            // data shards leaves fewer than the k=35 shards required for a
+            // Reed-Solomon solve, so a partial frame must never be emitted.
+            if header.shard_index < 8 {
+                continue;
+            }
+            emitted = emitted.or_else(|| reassembler.push(packet));
+        }
+        assert!(emitted.is_none());
+    }
 }

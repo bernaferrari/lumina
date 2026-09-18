@@ -3,7 +3,6 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::sync::LazyLock;
 use std::thread;
 
 use lumina_core::capabilities::TransportKind;
@@ -18,8 +17,9 @@ use lumina_moq::{
 use lumina_transport::quic::{QuicClient, QuicConfig};
 use lumina_transport::tls;
 use parking_lot::Mutex;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 
+use crate::transport_registry::{NativeTransportKind, TransportLease};
 #[cfg(feature = "software-decode")]
 use crate::viewer_pump;
 use crate::{
@@ -31,25 +31,30 @@ pub(crate) fn clear_moq_flag() {
     let mut state = ENGINE.lock();
     state.moq_active = false;
     state.moq_packet_rx = None;
+    if let Some(lease) = state.transport_leases.remove(&NativeTransportKind::Moq) {
+        let _ = state.transport_registry.close(&lease);
+    }
 }
 
-/// Bumped whenever a new MoQ video pump starts; the previous pump's packet
-/// loop selects on this and exits, releasing its `packet_rx` mutex instead of
-/// pinning it across `recv().await` (a second pump would otherwise deadlock
-/// against the first or steal packets).
-static MOQ_PUMP_EPOCH: LazyLock<(watch::Sender<u64>, watch::Receiver<u64>)> =
-    LazyLock::new(|| watch::channel(0));
-
-/// Receive one packet, aborting as soon as a newer MoQ video pump takes over
-/// (the bumped epoch resolves the select arm and drops the mutex guard).
+/// Receive one packet while the owning transport remains live. The bounded
+/// timeout lets disconnect/replacement invalidate the lease without relying on
+/// a process-global cancellation channel that could stop another session.
 async fn recv_current_packet(
     packet_rx: &Arc<Mutex<mpsc::Receiver<VideoPacket>>>,
-    epoch: &mut watch::Receiver<u64>,
+    transport: &TransportLease,
 ) -> Option<VideoPacket> {
-    let mut guard = packet_rx.lock();
-    tokio::select! {
-        packet = guard.recv() => packet,
-        _ = epoch.changed() => None,
+    loop {
+        if !transport.is_active() {
+            return None;
+        }
+        let received = {
+            let mut guard = packet_rx.lock();
+            tokio::time::timeout(std::time::Duration::from_millis(100), guard.recv()).await
+        };
+        match received {
+            Ok(packet) => return packet,
+            Err(_) => continue,
+        }
     }
 }
 
@@ -184,6 +189,9 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
         )))))
     };
     state.moq_active = true;
+    state
+        .install_transport(&guard.session, NativeTransportKind::Moq)
+        .ok_or(LuminaFfiError::ConnectionFailed)?;
     state.connected = true;
     state.connecting = false; // published: hand off to disconnect-time teardown
     std::mem::forget(guard);
@@ -197,23 +205,20 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
 
 pub(crate) fn spawn_moq_encoded_packet_pump(
     packet_rx: Arc<Mutex<mpsc::Receiver<VideoPacket>>>,
+    transport: TransportLease,
+    decryptor: Option<Arc<Mutex<Decryptor>>>,
     latency_ms: f64,
     metrics_callback: Option<Arc<dyn MetricsCallback>>,
     callback: Arc<dyn EncodedPacketCallback>,
 ) {
-    // Retire any previous MoQ video pump before this one starts consuming.
-    MOQ_PUMP_EPOCH.0.send_modify(|epoch| *epoch += 1);
-    let mut epoch = MOQ_PUMP_EPOCH.1.clone();
-    // Consume this spawn's own bump so the loop below only wakes on the NEXT
-    // pump taking over.
-    epoch.borrow_and_update();
-
     use lumina_transport::StreamMetricsSampler;
 
     // Preserve every encoded access unit in order. Coalescing a packet stream
     // can discard an interframe that the decoder still needs as a reference.
     let (encoded_tx, mut encoded_rx) =
         mpsc::channel(lumina_transport::latest::ENCODED_QUEUE_CAPACITY);
+    let receive_transport = transport.clone();
+    let receive_decryptor = decryptor.clone();
 
     thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Runtime::new() else {
@@ -222,13 +227,12 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
         runtime.block_on(async move {
             let mut needs_keyframe = true;
             loop {
-                let packet = recv_current_packet(&packet_rx, &mut epoch).await;
+                let packet = recv_current_packet(&packet_rx, &receive_transport).await;
                 let Some(mut packet) = packet else {
                     break;
                 };
                 if packet.encrypted {
-                    let decryptor = ENGINE.lock().decryptor.clone();
-                    match decryptor.as_ref() {
+                    match receive_decryptor.as_ref() {
                         Some(dec) => match dec.lock().decrypt_packet_unchecked(&packet.payload) {
                             Ok(plain) => {
                                 packet.payload = plain;
@@ -262,6 +266,9 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
         let mut sampler = StreamMetricsSampler::new(latency_ms);
         let mut last_timestamp = None;
         while let Some(packet) = encoded_rx.blocking_recv() {
+            if !crate::engine::transport_is_current(&transport) {
+                break;
+            }
             sampler.record_queue_depth(
                 encoded_rx.len(),
                 lumina_transport::latest::ENCODED_QUEUE_CAPACITY,
@@ -272,6 +279,9 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
             last_timestamp = Some(packet.timestamp_us);
             sampler.set_latency_ms(ENGINE.lock().latency_ms);
             sampler.record_frame(packet.timestamp_us, packet.payload.len());
+            if !crate::engine::transport_is_current(&transport) {
+                break;
+            }
             callback.on_packet(LuminaEncodedPacket {
                 width: packet.width,
                 height: packet.height,
@@ -290,21 +300,16 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
 
 pub(crate) fn spawn_moq_frame_pump(
     packet_rx: Arc<Mutex<mpsc::Receiver<VideoPacket>>>,
+    transport: TransportLease,
+    decryptor: Option<Arc<Mutex<Decryptor>>>,
+    negotiated_codec: lumina_core::capabilities::VideoCodec,
     frame_callback: Arc<dyn crate::FrameCallback>,
     metrics_callback: Option<Arc<dyn MetricsCallback>>,
     latency_ms: f64,
 ) {
-    // Retire any previous MoQ video pump before this one starts consuming.
-    MOQ_PUMP_EPOCH.0.send_modify(|epoch| *epoch += 1);
-    let mut epoch = MOQ_PUMP_EPOCH.1.clone();
-    // Consume this spawn's own bump so the loop below only wakes on the NEXT
-    // pump taking over.
-    epoch.borrow_and_update();
-
     #[cfg(feature = "software-decode")]
     {
         use lumina_decode::VideoDecoder;
-        let negotiated_codec = ENGINE.lock().negotiated_caps.video_codec;
         thread::spawn(move || {
             let Ok(runtime) = tokio::runtime::Runtime::new() else {
                 return;
@@ -313,15 +318,14 @@ pub(crate) fn spawn_moq_frame_pump(
                 tracing::error!("MOQ: failed to create {:?} decoder", negotiated_codec);
                 return;
             };
-            let mut pump_state = viewer_pump::DecodePumpState::new();
+            let mut pump_state = viewer_pump::DecodePumpState::for_session(transport.session());
             runtime.block_on(async move {
                 loop {
-                    let packet = recv_current_packet(&packet_rx, &mut epoch).await;
+                    let packet = recv_current_packet(&packet_rx, &transport).await;
                     let Some(mut packet) = packet else {
                         break;
                     };
                     if packet.encrypted {
-                        let decryptor = ENGINE.lock().decryptor.clone();
                         match decryptor.as_ref() {
                             Some(dec) => match dec.lock().decrypt_packet_unchecked(&packet.payload)
                             {
@@ -349,9 +353,15 @@ pub(crate) fn spawn_moq_frame_pump(
     }
     #[cfg(not(feature = "software-decode"))]
     {
-        let _ = (packet_rx, frame_callback, metrics_callback, latency_ms);
+        let _ = (
+            packet_rx,
+            transport,
+            decryptor,
+            negotiated_codec,
+            frame_callback,
+            metrics_callback,
+            latency_ms,
+        );
         tracing::warn!("MOQ frame pump requires software-decode feature");
     }
-    #[cfg(not(feature = "software-decode"))]
-    let _ = epoch;
 }

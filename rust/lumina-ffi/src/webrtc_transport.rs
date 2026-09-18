@@ -33,6 +33,7 @@ use lumina_decode::VideoDecoder;
 
 use lumina_transport::StreamMetricsSampler;
 
+use crate::transport_registry::{NativeTransportKind, TransportLease};
 use crate::viewer_pump;
 use crate::{
     AudioCallback, ChatCallback, ClipboardCallback, CollabCallback, EncodedPacketCallback,
@@ -72,6 +73,7 @@ struct WebRtcEngineState {
     collab_callback: Option<Arc<dyn CollabCallback>>,
     audio_callback: Option<Arc<dyn AudioCallback>>,
     chat_callback: Option<Arc<dyn ChatCallback>>,
+    transport: Option<TransportLease>,
 }
 
 /// RAII guard for the in-flight `connecting` flag: any early `?` failure
@@ -103,6 +105,7 @@ static WEBRTC: Mutex<WebRtcEngineState> = Mutex::new(WebRtcEngineState {
     collab_callback: None,
     audio_callback: None,
     chat_callback: None,
+    transport: None,
 });
 
 pub(crate) fn is_connected() -> bool {
@@ -117,7 +120,7 @@ pub(crate) fn send_control(message: ControlMessage) -> Result<(), LuminaFfiError
     // Clone the Arcs out under a short lock: holding WEBRTC across block_on
     // serializes every input event and clipboard dispatch behind one send.
     let payload = message.encode();
-    let (connection, runtime) = {
+    let (connection, runtime, transport) = {
         let state = WEBRTC.lock();
         let connection = state
             .connection
@@ -127,8 +130,15 @@ pub(crate) fn send_control(message: ControlMessage) -> Result<(), LuminaFfiError
             .runtime
             .clone()
             .ok_or(LuminaFfiError::NotInitialized)?;
-        (connection, runtime)
+        let transport = state
+            .transport
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        (connection, runtime, transport)
     };
+    if !crate::engine::transport_is_current(&transport) {
+        return Err(LuminaFfiError::NotInitialized);
+    }
     runtime
         .block_on(connection.send_control(&payload))
         .map_err(|_| LuminaFfiError::Transport)
@@ -204,6 +214,10 @@ pub fn webrtc_connect_viewer(
     };
 
     let _ = cert_path; // host auth comes from the relay session; E2EE key is credential-derived
+    let session = crate::engine::ENGINE
+        .lock()
+        .current_session()
+        .ok_or(LuminaFfiError::NotInitialized)?;
     let credential = crate::engine::ENGINE
         .lock()
         .viewer_credential
@@ -265,16 +279,22 @@ pub fn webrtc_connect_viewer(
         }
     };
 
+    let transport = crate::engine::ENGINE
+        .lock()
+        .install_transport(&session, NativeTransportKind::WebRtc)
+        .ok_or(LuminaFfiError::ConnectionFailed)?;
     let mut state = WEBRTC.lock();
     // Final re-validation under the same hold that publishes: a disconnect
     // that raced the handshake must win (mirrors session_api::connect).
     if state.disconnect_epoch != guard.disconnect_epoch {
+        crate::engine::ENGINE.lock().close_transport(&transport);
         return Err(LuminaFfiError::ConnectionFailed);
     }
     state.connection = Some(Arc::clone(&connection));
     state.runtime = Some(runtime);
     state.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&session_key))));
     state.role = Some(WebRtcRole::Viewer);
+    state.transport = Some(transport);
     state.displays.clear();
     state.connecting = false; // published: hand off to teardown
     std::mem::forget(guard);
@@ -302,6 +322,10 @@ pub fn webrtc_connect_host(
     let guard = WebRtcConnectGuard {
         disconnect_epoch: gate_epoch,
     };
+    let session = crate::engine::ENGINE
+        .lock()
+        .current_session()
+        .ok_or(LuminaFfiError::NotInitialized)?;
     let runtime = Arc::new(Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
     let rtc_config = WebRtcConfig {
         signaling_url,
@@ -351,11 +375,16 @@ pub fn webrtc_connect_host(
         }
     };
 
+    let transport = crate::engine::ENGINE
+        .lock()
+        .install_transport(&session, NativeTransportKind::WebRtc)
+        .ok_or(LuminaFfiError::ConnectionFailed)?;
     {
         let mut state = WEBRTC.lock();
         // Final re-validation under the same hold that publishes: a disconnect
         // that raced connect/handshake must win (mirrors session_api::connect).
         if state.disconnect_epoch != guard.disconnect_epoch {
+            crate::engine::ENGINE.lock().close_transport(&transport);
             return Err(LuminaFfiError::ConnectionFailed);
         }
         state.connection = Some(connection.clone());
@@ -363,18 +392,22 @@ pub fn webrtc_connect_host(
         state.decryptor = None;
         state.encryptor = Some(Arc::new(Mutex::new(Encryptor::new(&video_key))));
         state.role = Some(WebRtcRole::Host);
+        state.transport = Some(transport.clone());
         state.displays.clear();
         state.connecting = false; // published: hand off to teardown
         std::mem::forget(guard);
     }
 
     thread::spawn(move || {
-        runtime.block_on(run_webrtc_host_control_loop(connection));
+        runtime.block_on(run_webrtc_host_control_loop(connection, transport));
     });
     Ok(())
 }
 
-async fn run_webrtc_host_control_loop(connection: Arc<WebRtcConnection>) {
+async fn run_webrtc_host_control_loop(
+    connection: Arc<WebRtcConnection>,
+    transport: TransportLease,
+) {
     use lumina_core::control::{
         MSG_CLIPBOARD, MSG_CURTAIN, MSG_FILE_ACK, MSG_FILE_CHUNK, MSG_FILE_DOWNLOAD_REQUEST,
         MSG_FILE_START, MSG_INPUT, MSG_LIST_DIR, MSG_LIST_DISPLAYS, MSG_SELECT_DISPLAY,
@@ -385,6 +418,9 @@ async fn run_webrtc_host_control_loop(connection: Arc<WebRtcConnection>) {
     };
 
     loop {
+        if !crate::engine::transport_is_current(&transport) {
+            break;
+        }
         let payload = match connection.recv_control().await {
             Ok(bytes) => bytes,
             Err(_) => break,
@@ -610,7 +646,7 @@ pub(crate) fn host_send_video(encoded: &[u8]) -> Result<(), LuminaFfiError> {
         );
         return Ok(());
     }
-    let (connection, runtime) = {
+    let (connection, runtime, transport) = {
         let state = WEBRTC.lock();
         if state.role != Some(WebRtcRole::Host) {
             return Err(LuminaFfiError::NotInitialized);
@@ -623,8 +659,15 @@ pub(crate) fn host_send_video(encoded: &[u8]) -> Result<(), LuminaFfiError> {
             .runtime
             .clone()
             .ok_or(LuminaFfiError::NotInitialized)?;
-        (connection, runtime)
+        let transport = state
+            .transport
+            .clone()
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        (connection, runtime, transport)
     };
+    if !crate::engine::transport_is_current(&transport) {
+        return Err(LuminaFfiError::NotInitialized);
+    }
     runtime
         .block_on(connection.send_video(encoded))
         .map_err(|_| LuminaFfiError::Transport)
@@ -632,21 +675,27 @@ pub(crate) fn host_send_video(encoded: &[u8]) -> Result<(), LuminaFfiError> {
 
 #[uniffi::export]
 pub fn webrtc_disconnect() {
-    let mut state = WEBRTC.lock();
-    // Invalidate any handshake still in flight so its late publish is refused.
-    state.disconnect_epoch += 1;
-    state.connection = None;
-    state.runtime = None;
-    state.decryptor = None;
-    state.encryptor = None;
-    state.role = None;
-    state.displays.clear();
-    state.pending_display_response = None;
-    state.pending_directory_response = None;
-    // A connect handshake racing this teardown fails its late publish via the
-    // epoch re-check above; the guard's Drop clears `connecting` on any other
-    // early failure path.
-    state.connecting = false;
+    let transport = {
+        let mut state = WEBRTC.lock();
+        // Invalidate any handshake still in flight so its late publish is refused.
+        state.disconnect_epoch += 1;
+        state.connection = None;
+        state.runtime = None;
+        state.decryptor = None;
+        state.encryptor = None;
+        state.role = None;
+        state.displays.clear();
+        state.pending_display_response = None;
+        state.pending_directory_response = None;
+        // A connect handshake racing this teardown fails its late publish via the
+        // epoch re-check above; the guard's Drop clears `connecting` on any other
+        // early failure path.
+        state.connecting = false;
+        state.transport.take()
+    };
+    if let Some(transport) = transport {
+        crate::engine::ENGINE.lock().close_transport(&transport);
+    }
 }
 
 #[uniffi::export]
@@ -664,16 +713,18 @@ pub fn webrtc_start_encoded_frame_pump(
     callback: Box<dyn EncodedPacketCallback>,
     metrics_callback: Box<dyn MetricsCallback>,
 ) {
-    let (connection, runtime, decryptor) = {
+    let (connection, runtime, decryptor, transport) = {
         let state = WEBRTC.lock();
         (
             state.connection.clone(),
             state.runtime.clone(),
             state.decryptor.clone(),
+            state.transport.clone(),
         )
     };
     let Some(connection) = connection else { return };
     let Some(runtime) = runtime else { return };
+    let Some(transport) = transport else { return };
     let callback: Arc<dyn EncodedPacketCallback> = Arc::from(callback);
     let metrics_callback: Arc<dyn MetricsCallback> = Arc::from(metrics_callback);
 
@@ -683,11 +734,15 @@ pub fn webrtc_start_encoded_frame_pump(
         mpsc::channel(lumina_transport::latest::ENCODED_QUEUE_CAPACITY);
     let video_connection = connection.clone();
     let metrics_connection = connection;
+    let receive_transport = transport.clone();
 
     thread::spawn(move || {
         runtime.block_on(async move {
             let mut needs_keyframe = true;
             loop {
+                if !crate::engine::transport_is_current(&receive_transport) {
+                    break;
+                }
                 let encoded = match video_connection.recv_video().await {
                     Ok(bytes) => bytes,
                     Err(_) => break,
@@ -726,6 +781,9 @@ pub fn webrtc_start_encoded_frame_pump(
         let mut last_timestamp = None;
 
         while let Some(packet) = packet_rx.blocking_recv() {
+            if !crate::engine::transport_is_current(&transport) {
+                break;
+            }
             sampler.record_queue_depth(
                 packet_rx.len(),
                 lumina_transport::latest::ENCODED_QUEUE_CAPACITY,
@@ -756,16 +814,18 @@ pub fn webrtc_start_frame_pump(
     frame_callback: Box<dyn FrameCallback>,
     metrics_callback: Box<dyn MetricsCallback>,
 ) {
-    let (connection, runtime, decryptor) = {
+    let (connection, runtime, decryptor, transport) = {
         let state = WEBRTC.lock();
         (
             state.connection.clone(),
             state.runtime.clone(),
             state.decryptor.clone(),
+            state.transport.clone(),
         )
     };
     let Some(connection) = connection else { return };
     let Some(runtime) = runtime else { return };
+    let Some(transport) = transport else { return };
     let frame_callback: Arc<dyn FrameCallback> = Arc::from(frame_callback);
     let metrics_callback: Arc<dyn MetricsCallback> = Arc::from(metrics_callback);
 
@@ -775,6 +835,7 @@ pub fn webrtc_start_frame_pump(
             connection,
             runtime,
             decryptor,
+            transport,
             frame_callback,
             metrics_callback,
         );
@@ -792,9 +853,12 @@ pub fn webrtc_start_frame_pump(
             );
             return;
         };
-        let mut pump_state = viewer_pump::DecodePumpState::new();
+        let mut pump_state = viewer_pump::DecodePumpState::for_session(transport.session());
         runtime.block_on(async move {
             loop {
+                if !crate::engine::transport_is_current(&transport) {
+                    break;
+                }
                 let encoded = match connection.recv_video().await {
                     Ok(bytes) => bytes,
                     Err(_) => break,
@@ -834,16 +898,24 @@ pub fn webrtc_start_control_pump(
         state.chat_callback = Some(Arc::from(chat_callback));
     }
 
-    let (connection, runtime) = {
+    let (connection, runtime, transport) = {
         let state = WEBRTC.lock();
-        (state.connection.clone(), state.runtime.clone())
+        (
+            state.connection.clone(),
+            state.runtime.clone(),
+            state.transport.clone(),
+        )
     };
     let Some(connection) = connection else { return };
     let Some(runtime) = runtime else { return };
+    let Some(transport) = transport else { return };
 
     thread::spawn(move || {
         runtime.block_on(async move {
             loop {
+                if !crate::engine::transport_is_current(&transport) {
+                    break;
+                }
                 let payload = match connection.recv_control().await {
                     Ok(bytes) => bytes,
                     Err(_) => break,

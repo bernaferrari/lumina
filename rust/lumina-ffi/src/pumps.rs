@@ -20,6 +20,7 @@ use parking_lot::Mutex;
 
 use crate::control_api::dispatch_clipboard_payload;
 use crate::engine::{to_lumina_display, ENGINE};
+use crate::transport_registry::{NativeTransportKind, TransportLease};
 use crate::types::{
     AudioCallback, ChatCallback, ClipboardCallback, CollabCallback, EncodedPacketCallback,
     FileTransferCallback, FrameCallback, LuminaEncodedPacket, MetricsCallback,
@@ -61,6 +62,7 @@ pub(crate) fn spawn_quic_rtt_poller(alive: Arc<std::sync::atomic::AtomicBool>) {
 
 fn spawn_packet_pump<F>(
     stream: VideoStream,
+    transport: TransportLease,
     latency_ms: f64,
     metrics_callback: Option<Arc<dyn MetricsCallback>>,
     decryptor: Option<Arc<Mutex<Decryptor>>>,
@@ -118,6 +120,9 @@ fn spawn_packet_pump<F>(
         let mut last_timestamp = None;
 
         while let Some(packet) = packet_rx.blocking_recv() {
+            if !crate::engine::transport_is_current(&transport) {
+                break;
+            }
             sampler.record_queue_depth(
                 packet_rx.len(),
                 lumina_transport::latest::ENCODED_QUEUE_CAPACITY,
@@ -128,6 +133,9 @@ fn spawn_packet_pump<F>(
             last_timestamp = Some(packet.timestamp_us);
             sampler.set_latency_ms(ENGINE.lock().latency_ms);
             sampler.record_frame(packet.timestamp_us, packet.payload.len());
+            if !crate::engine::transport_is_current(&transport) {
+                break;
+            }
             on_packet(LuminaEncodedPacket {
                 width: packet.width,
                 height: packet.height,
@@ -150,10 +158,13 @@ pub fn start_encoded_frame_pump(callback: Box<dyn EncodedPacketCallback>) {
     enum PumpSource {
         Moq {
             packet_rx: Arc<Mutex<tokio::sync::mpsc::Receiver<lumina_core::protocol::VideoPacket>>>,
+            transport: TransportLease,
+            decryptor: Option<Arc<Mutex<Decryptor>>>,
         },
         Quic {
             stream: VideoStream,
             decryptor: Option<Arc<Mutex<Decryptor>>>,
+            transport: TransportLease,
         },
     }
 
@@ -166,14 +177,25 @@ pub fn start_encoded_frame_pump(callback: Box<dyn EncodedPacketCallback>) {
             let Some(packet_rx) = state.moq_packet_rx.clone() else {
                 return;
             };
-            PumpSource::Moq { packet_rx }
+            let Some(transport) = state.transport_lease(NativeTransportKind::Moq) else {
+                return;
+            };
+            PumpSource::Moq {
+                packet_rx,
+                transport,
+                decryptor: state.decryptor.clone(),
+            }
         } else {
             let Some(stream) = state.video_stream.take() else {
+                return;
+            };
+            let Some(transport) = state.transport_lease(NativeTransportKind::Quic) else {
                 return;
             };
             PumpSource::Quic {
                 stream,
                 decryptor: state.decryptor.clone(),
+                transport,
             }
         };
         let callback: Arc<dyn EncodedPacketCallback> = Arc::from(callback);
@@ -183,17 +205,28 @@ pub fn start_encoded_frame_pump(callback: Box<dyn EncodedPacketCallback>) {
     };
 
     match source {
-        PumpSource::Moq { packet_rx } => {
+        PumpSource::Moq {
+            packet_rx,
+            transport,
+            decryptor,
+        } => {
             crate::moq_transport::spawn_moq_encoded_packet_pump(
                 packet_rx,
+                transport,
+                decryptor,
                 latency_ms,
                 metrics_callback,
                 callback,
             );
         }
-        PumpSource::Quic { stream, decryptor } => {
+        PumpSource::Quic {
+            stream,
+            decryptor,
+            transport,
+        } => {
             spawn_packet_pump(
                 stream,
+                transport,
                 latency_ms,
                 metrics_callback,
                 decryptor,
@@ -208,6 +241,14 @@ pub fn start_encoded_frame_pump(callback: Box<dyn EncodedPacketCallback>) {
 #[uniffi::export]
 pub fn start_frame_pump(callback: Box<dyn FrameCallback>) {
     let mut state = ENGINE.lock();
+    let transport_kind = if state.moq_active {
+        NativeTransportKind::Moq
+    } else {
+        NativeTransportKind::Quic
+    };
+    let Some(transport) = state.transport_lease(transport_kind) else {
+        return;
+    };
     state.frame_callback = Some(Arc::from(callback));
 
     if !state.connected {
@@ -224,6 +265,9 @@ pub fn start_frame_pump(callback: Box<dyn FrameCallback>) {
         let latency_ms = state.latency_ms;
         crate::moq_transport::spawn_moq_frame_pump(
             packet_rx,
+            transport,
+            state.decryptor.clone(),
+            state.negotiated_caps.video_codec,
             callback,
             metrics_callback,
             latency_ms,
@@ -243,7 +287,14 @@ pub fn start_frame_pump(callback: Box<dyn FrameCallback>) {
 
     #[cfg(not(feature = "software-decode"))]
     {
-        let _ = (stream, callback, metrics_callback, latency_ms, decryptor);
+        let _ = (
+            stream,
+            transport,
+            callback,
+            metrics_callback,
+            latency_ms,
+            decryptor,
+        );
         tracing::warn!(
             "start_frame_pump requires software-decode feature; use start_encoded_frame_pump"
         );
@@ -262,10 +313,13 @@ pub fn start_frame_pump(callback: Box<dyn FrameCallback>) {
             tracing::error!("failed to create software {:?} decoder", negotiated_codec);
             return;
         };
-        let mut pump_state = crate::viewer_pump::DecodePumpState::new();
+        let mut pump_state = crate::viewer_pump::DecodePumpState::for_session(transport.session());
 
         runtime.block_on(async move {
             loop {
+                if !crate::engine::transport_is_current(&transport) {
+                    break;
+                }
                 let mut packet = match stream.recv_packet().await {
                     Ok(packet) => packet,
                     Err(_) => break,
@@ -299,6 +353,14 @@ pub fn start_control_pump(
     chat_callback: Box<dyn ChatCallback>,
 ) {
     let mut state = ENGINE.lock();
+    let transport_kind = if state.moq_active {
+        NativeTransportKind::Moq
+    } else {
+        NativeTransportKind::Quic
+    };
+    let Some(transport) = state.transport_lease(transport_kind) else {
+        return;
+    };
     let control_generation = state.control_generation;
     state.clipboard_callback = Some(Arc::from(clipboard_callback));
     state.file_callback = Some(Arc::from(file_callback));
@@ -322,6 +384,9 @@ pub fn start_control_pump(
         };
         runtime.block_on(async move {
             loop {
+                if !crate::engine::transport_is_current(&transport) {
+                    break;
+                }
                 let message = match control.recv_message().await {
                     Ok(message) => message,
                     Err(error) => {

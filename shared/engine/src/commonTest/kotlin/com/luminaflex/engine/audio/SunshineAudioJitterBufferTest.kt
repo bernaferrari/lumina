@@ -20,9 +20,10 @@ class SunshineAudioJitterBufferTest {
         assertTrue(buffer.offer(packet(0)))
         assertTrue(buffer.offer(packet(960))) // 20 ms at 48 kHz
 
-        assertEquals(listOf(0L), buffer.drain(0).map { it.rtpTimestamp })
-        assertTrue(buffer.drain(10_000).isEmpty())
-        assertEquals(listOf(960L), buffer.drain(20_000).map { it.rtpTimestamp })
+        assertTrue(buffer.drain(0).isEmpty())
+        assertTrue(buffer.drain(19_999).isEmpty())
+        assertEquals(listOf(0L), buffer.drain(20_000).map { it.rtpTimestamp })
+        assertEquals(listOf(960L), buffer.drain(40_000).map { it.rtpTimestamp })
     }
 
     @Test
@@ -35,7 +36,8 @@ class SunshineAudioJitterBufferTest {
         assertEquals(2, buffer.stats().queuedPackets)
         assertEquals(16, buffer.stats().queuedBytes)
         assertEquals(1, buffer.stats().droppedPackets)
-        assertEquals(listOf(960L), buffer.drain(0).map { it.rtpTimestamp })
+        assertTrue(buffer.drain(0).isEmpty())
+        assertEquals(listOf(960L), buffer.drain(20_000).map { it.rtpTimestamp })
     }
 
     @Test
@@ -56,5 +58,27 @@ class SunshineAudioJitterBufferTest {
         assertEquals(0, buffer.stats().queuedPackets)
         assertEquals(0, buffer.stats().queuedBytes)
         assertTrue(buffer.offer(packet(0)))
+    }
+
+    @Test
+    fun rtpTimestampWrapDoesNotRewindTheAudioClock() {
+        val buffer = SunshineAudioJitterBuffer(maxBytes = 32, maxPacketBytes = 16)
+        assertTrue(buffer.offer(packet(0xfffffff0L)))
+        assertTrue(buffer.offer(packet(0x000003b0L))) // +960 samples after wrap
+
+        assertTrue(buffer.drain(0).isEmpty())
+        assertEquals(listOf(0xfffffff0L), buffer.drain(20_000).map { it.rtpTimestamp })
+        assertEquals(listOf(0x000003b0L), buffer.drain(40_000).map { it.rtpTimestamp })
+    }
+
+    @Test
+    fun formatChangeIsDroppedUntilTheClockIsReset() {
+        val buffer = SunshineAudioJitterBuffer(maxBytes = 32, maxPacketBytes = 16)
+        assertTrue(buffer.offer(packet(0)))
+        assertFalse(buffer.offer(packet(960).copy(sampleRate = 24_000)))
+        assertEquals(1, buffer.stats().queuedPackets)
+
+        buffer.reset()
+        assertTrue(buffer.offer(packet(0).copy(sampleRate = 24_000)))
     }
 }
