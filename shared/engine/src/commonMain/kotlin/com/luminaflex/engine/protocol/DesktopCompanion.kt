@@ -77,6 +77,7 @@ data class DesktopCompanionMenuItem(
     val label: String,
     val description: String? = null,
     val action: DesktopCompanionAction? = null,
+    val icon: DesktopCompanionAsset? = null,
 )
 
 @Serializable

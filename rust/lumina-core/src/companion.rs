@@ -91,6 +91,9 @@ pub struct CompanionMenuItem {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Optional bounded PNG resolved from the host's XDG desktop entry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<CompanionAsset>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<CompanionAction>,
 }

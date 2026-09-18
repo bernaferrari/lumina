@@ -175,16 +175,19 @@ internal fun SessionControlDeck(
                     }
                     // Tools cover the remote but keep its native video surface mounted.
                     if (toolPage != null && snapshot != null) Surface(Modifier.fillMaxSize(), color = bg) {
-                        Column(Modifier.fillMaxSize()) {
-                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(if (toolPage == "deck") "Deck" else "Menu", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                TextButton(onClick = { toolPage = null }) { Text("Done") }
-                            }
-                            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
-                                if (toolPage == "deck") pages.SaveableStateProvider("deck") {
-                                    CompanionActionDeck(snapshot, favorites, enabled, onInvokeAction, onToggleFavorite, compactHeight = toolHeight.takeIf { it < 480.dp })
-                                } else pages.SaveableStateProvider("menu") {
-                                    CompanionMenu(snapshot.menu, enabled, fg, accent, onInvokeAction, favorites, onToggleFavorite)
+                        if (toolPage == "menu") pages.SaveableStateProvider("menu") {
+                            CompanionMenu(snapshot.menu, enabled, fg, accent, onInvokeAction, favorites, onToggleFavorite, onDismiss = { toolPage = null })
+                        } else {
+                            com.luminaflex.ui.platform.LuminaBackHandler { toolPage = null }
+                            Column(Modifier.fillMaxSize()) {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Deck", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                    TextButton(onClick = { toolPage = null }) { Text("Done") }
+                                }
+                                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
+                                    pages.SaveableStateProvider("deck") {
+                                        CompanionActionDeck(snapshot, favorites, enabled, onInvokeAction, onToggleFavorite, compactHeight = toolHeight.takeIf { it < 480.dp })
+                                    }
                                 }
                             }
                         }
