@@ -145,9 +145,10 @@ unset OPUS_LIB_DIR OPUS_STATIC OPUS_NO_PKG VPX_LIB_DIR VPX_INCLUDE_DIR VPX_STATI
 mkdir -p "$BINDINGS_DIR"
 
 echo "==> Desktop dylib for Kotlin UniFFI bindings..."
-if [[ ! -f "target/${TARGET}/liblumina_ffi.dylib" ]]; then
-  cargo "${CARGO_BUILD_ARGS[@]}" -p lumina-ffi
-fi
+# Always let Cargo check source freshness before binding generation. Testing
+# only for file existence can regenerate Kotlin from a stale desktop dylib
+# after a Rust FFI surface changes.
+cargo "${CARGO_BUILD_ARGS[@]}" -p lumina-ffi
 
 echo "==> UniFFI bindings..."
 mkdir -p ../shared/engine/generated/uniffi
