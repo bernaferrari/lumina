@@ -10,7 +10,7 @@ use starfire_core::pairing::{ClientIdentity, PairingClient};
 use starfire_core::rtsp::AnnounceConfig;
 use starfire_core::video::AccessUnit;
 pub use starfire_core::video::Codec;
-use std::net::{ToSocketAddrs, UdpSocket};
+use std::net::{Ipv6Addr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 mod input_crypto;
 mod pairing;
@@ -253,10 +253,36 @@ impl Session {
             .next()
             .and_then(|v| v.trim_end_matches('/').parse().ok())
             .unwrap_or(48010);
+        // Bind before RTSP SETUP so the advertised client ports belong to
+        // this session. Fixed 50000/50001 ports made two viewers contend for
+        // the same receive sockets and could fail an unrelated session.
+        let video = match bind_receive_socket(host) {
+            Ok(v) => v,
+            Err(e) => {
+                if owns_launched_app {
+                    let _ = client.cancel();
+                }
+                return Err(e.into());
+            }
+        };
+        let audio = match bind_receive_socket(host) {
+            Ok(v) => v,
+            Err(e) => {
+                if owns_launched_app {
+                    let _ = client.cancel();
+                }
+                return Err(e.into());
+            }
+        };
+        let client_ports = rtsp::ClientPorts {
+            video: video.local_addr()?.port(),
+            audio: audio.local_addr()?.port(),
+        };
         let setup = match rtsp::handshake(
-            &format!("rtsp://{host}:{rtsp_port}"),
+            &format!("rtsp://{}:{rtsp_port}", format_host(host)),
             &announced,
             config.codec,
+            client_ports,
         ) {
             Ok(v) => v,
             Err(e) => {
@@ -266,7 +292,7 @@ impl Session {
                 return Err(e.into());
             }
         };
-        let addr = match format!("{host}:{}", setup.ports.control_port)
+        let addr = match format!("{}:{}", format_host(host), setup.ports.control_port)
             .to_socket_addrs()
             .and_then(|mut a| {
                 a.next().ok_or_else(|| {
@@ -296,16 +322,7 @@ impl Session {
                 return Err(e.into());
             }
         };
-        let video = match UdpSocket::bind("0.0.0.0:50000") {
-            Ok(v) => v,
-            Err(e) => {
-                if owns_launched_app {
-                    let _ = client.cancel();
-                }
-                return Err(e.into());
-            }
-        };
-        if let Err(e) = video.connect(format!("{host}:{}", setup.ports.video_port)) {
+        if let Err(e) = video.connect(format!("{}:{}", format_host(host), setup.ports.video_port)) {
             if owns_launched_app {
                 let _ = client.cancel();
             }
@@ -317,16 +334,7 @@ impl Session {
             }
             return Err(e.into());
         }
-        let audio = match UdpSocket::bind("0.0.0.0:50001") {
-            Ok(v) => v,
-            Err(e) => {
-                if owns_launched_app {
-                    let _ = client.cancel();
-                }
-                return Err(e.into());
-            }
-        };
-        if let Err(e) = audio.connect(format!("{host}:{}", setup.ports.audio_port)) {
+        if let Err(e) = audio.connect(format!("{}:{}", format_host(host), setup.ports.audio_port)) {
             if owns_launched_app {
                 let _ = client.cancel();
             }
@@ -560,6 +568,33 @@ impl Session {
         self.control.send(0, &msg)?;
         Ok(())
     }
+}
+
+fn format_host(host: &str) -> String {
+    let trimmed = host.trim_start_matches('[').trim_end_matches(']');
+    if trimmed.parse::<Ipv6Addr>().is_ok() {
+        format!("[{trimmed}]")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn bind_receive_socket(host: &str) -> Result<UdpSocket, Error> {
+    let endpoint = format!("{}:0", format_host(host));
+    let addresses: Vec<_> = endpoint.to_socket_addrs()?.collect();
+    for address in addresses {
+        let bind_address = if address.is_ipv4() {
+            "0.0.0.0:0"
+        } else {
+            "[::]:0"
+        };
+        if let Ok(socket) = UdpSocket::bind(bind_address) {
+            return Ok(socket);
+        }
+    }
+    Err(Error::Protocol(format!(
+        "no local receive socket available for endpoint {host}"
+    )))
 }
 
 pub fn encode_text_input(text: &str) -> Result<Vec<u8>, Error> {

@@ -37,6 +37,8 @@ async fn request(
             action: CompanionAction {
                 action_type: kind.into(),
                 target,
+                generation: None,
+                revision: None,
             },
         }))
         .await?;

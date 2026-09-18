@@ -67,6 +67,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     private suspend fun connectInternal(session: NegotiatedSession, companionMode: Boolean): Result<Unit> = runCatching {
+        latestDesktopSnapshot = null
         bridge.configureFileTransfer()
         // The certificate supplied by pairing must be the same certificate the
         // transport verifies, rather than an unrelated default certificate file.
@@ -192,6 +193,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         bridge.disconnect()
         isConnected = false
         _displays.value = emptyList()
+        latestDesktopSnapshot = null
     }
 
     override suspend fun sendCollaboratorCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean): Result<Unit> =
@@ -204,15 +206,16 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     private val companionJson = Json { ignoreUnknownKeys = true }
+    private var latestDesktopSnapshot: DesktopCompanionSnapshot? = null
 
     override suspend fun fetchDesktopCompanion(): Result<DesktopCompanionSnapshot> =
         invokeDesktopCompanion(DesktopCompanionAction(type = "snapshot"))
 
     override suspend fun invokeDesktopAction(action: DesktopCompanionAction): Result<DesktopCompanionSnapshot> =
-        invokeDesktopCompanion(action)
+        invokeDesktopCompanion(latestDesktopSnapshot?.let(action::scopedTo) ?: action)
 
     override suspend fun setDesktopVideoEnabled(enabled: Boolean): Result<Unit> = runCatching {
-        invokeDesktopCompanion(DesktopCompanionAction("video", enabled.toString())).getOrThrow()
+        invokeDesktopAction(DesktopCompanionAction("video", enabled.toString())).getOrThrow()
     }
 
     private suspend fun invokeDesktopCompanion(action: DesktopCompanionAction): Result<DesktopCompanionSnapshot> = runCatching {
@@ -223,7 +226,8 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
             },
         )
         response.error?.let { error -> error(error) }
-        response.snapshot ?: error("Desktop companion returned no snapshot")
+        response.snapshot?.also { latestDesktopSnapshot = it }
+            ?: error("Desktop companion returned no snapshot")
     }.onFailure { error ->
         if (error is CancellationException) throw error
     }

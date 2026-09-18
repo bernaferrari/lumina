@@ -6,10 +6,188 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Stable semantic identity for a companion action. The wire format remains a
+/// string so older clients can continue sending actions, while host code can
+/// authorize a closed set of known actions before dispatching them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompanionActionKind {
+    Snapshot,
+    FocusedPreview,
+    Video,
+    Workspace,
+    FocusWindow,
+    MoveWindowToWorkspace,
+    PasteText,
+    RemoteKey,
+    Shortcut,
+    FocusLeft,
+    FocusRight,
+    FocusUp,
+    FocusDown,
+    WorkspaceNext,
+    WorkspacePrevious,
+    Fullscreen,
+    Floating,
+    Menu,
+    ThemeMenu,
+    SystemMenu,
+    Theme,
+    MenuAction,
+    Unknown,
+}
+
+/// Host capability needed to execute a semantic action. Capabilities are
+/// evaluated from current host state at execution time; the client's snapshot
+/// is only a hint for rendering controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompanionCapability {
+    Snapshot,
+    FocusedPreview,
+    Video,
+    WorkspaceControl,
+    WindowFocus,
+    WindowMove,
+    PasteText,
+    RemoteNavigation,
+    Shortcut,
+    SemanticControl,
+    Theme,
+    MenuAction,
+}
+
+/// Session permission required in addition to a host capability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompanionPermission {
+    None,
+    Input,
+    Clipboard,
+    InputAndClipboard,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompanionActionPolicy {
+    pub capability: CompanionCapability,
+    pub permission: CompanionPermission,
+}
+
+impl CompanionActionKind {
+    pub fn from_wire(value: &str) -> Self {
+        match value {
+            "snapshot" => Self::Snapshot,
+            "focused_preview" => Self::FocusedPreview,
+            "video" => Self::Video,
+            "workspace" => Self::Workspace,
+            "focus_window" => Self::FocusWindow,
+            "move_window_to_workspace" => Self::MoveWindowToWorkspace,
+            "paste_text" => Self::PasteText,
+            "remote_key" => Self::RemoteKey,
+            "shortcut" => Self::Shortcut,
+            "focus_left" => Self::FocusLeft,
+            "focus_right" => Self::FocusRight,
+            "focus_up" => Self::FocusUp,
+            "focus_down" => Self::FocusDown,
+            "workspace_next" => Self::WorkspaceNext,
+            "workspace_previous" => Self::WorkspacePrevious,
+            "fullscreen" => Self::Fullscreen,
+            "floating" => Self::Floating,
+            "menu" => Self::Menu,
+            "theme_menu" => Self::ThemeMenu,
+            "system_menu" => Self::SystemMenu,
+            "theme" => Self::Theme,
+            "menu_action" => Self::MenuAction,
+            _ => Self::Unknown,
+        }
+    }
+
+    pub const fn policy(self) -> CompanionActionPolicy {
+        use CompanionActionKind::*;
+        match self {
+            Snapshot => CompanionActionPolicy {
+                capability: CompanionCapability::Snapshot,
+                permission: CompanionPermission::None,
+            },
+            FocusedPreview => CompanionActionPolicy {
+                capability: CompanionCapability::FocusedPreview,
+                permission: CompanionPermission::None,
+            },
+            Video => CompanionActionPolicy {
+                capability: CompanionCapability::Video,
+                permission: CompanionPermission::None,
+            },
+            Workspace | WorkspaceNext | WorkspacePrevious => CompanionActionPolicy {
+                capability: CompanionCapability::WorkspaceControl,
+                permission: CompanionPermission::Input,
+            },
+            FocusWindow => CompanionActionPolicy {
+                capability: CompanionCapability::WindowFocus,
+                permission: CompanionPermission::Input,
+            },
+            MoveWindowToWorkspace => CompanionActionPolicy {
+                capability: CompanionCapability::WindowMove,
+                permission: CompanionPermission::Input,
+            },
+            PasteText => CompanionActionPolicy {
+                capability: CompanionCapability::PasteText,
+                permission: CompanionPermission::InputAndClipboard,
+            },
+            RemoteKey => CompanionActionPolicy {
+                capability: CompanionCapability::RemoteNavigation,
+                permission: CompanionPermission::Input,
+            },
+            Shortcut => CompanionActionPolicy {
+                capability: CompanionCapability::Shortcut,
+                permission: CompanionPermission::Input,
+            },
+            FocusLeft | FocusRight | FocusUp | FocusDown | Fullscreen | Floating | Menu
+            | ThemeMenu | SystemMenu => CompanionActionPolicy {
+                capability: CompanionCapability::SemanticControl,
+                permission: CompanionPermission::Input,
+            },
+            Theme => CompanionActionPolicy {
+                capability: CompanionCapability::Theme,
+                permission: CompanionPermission::Input,
+            },
+            MenuAction => CompanionActionPolicy {
+                capability: CompanionCapability::MenuAction,
+                permission: CompanionPermission::Input,
+            },
+            Unknown => CompanionActionPolicy {
+                capability: CompanionCapability::Snapshot,
+                permission: CompanionPermission::None,
+            },
+        }
+    }
+}
+
+/// Validated request correlation token. It deliberately remains a transparent
+/// helper over the legacy `request_id` JSON field.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CompanionCorrelationId(String);
+
+impl CompanionCorrelationId {
+    pub fn parse(value: &str) -> Result<Self, String> {
+        let length = value.chars().count();
+        if value.is_empty() || length > 128 || value.chars().any(char::is_control) {
+            return Err("invalid companion request correlation id".to_owned());
+        }
+        Ok(Self(value.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CompanionRequest {
     pub request_id: String,
     pub action: CompanionAction,
+}
+
+impl CompanionRequest {
+    pub fn correlation_id(&self) -> Result<CompanionCorrelationId, String> {
+        CompanionCorrelationId::parse(&self.request_id)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -18,6 +196,22 @@ pub struct CompanionAction {
     pub action_type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// Optional snapshot token. Omitted by older clients, in which case the
+    /// host preserves legacy behavior and performs its live target checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
+}
+
+impl CompanionAction {
+    pub fn kind(&self) -> CompanionActionKind {
+        CompanionActionKind::from_wire(&self.action_type)
+    }
+
+    pub fn policy(&self) -> CompanionActionPolicy {
+        self.kind().policy()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -55,6 +249,18 @@ pub struct DesktopCompanionSnapshot {
     /// this metadata; clients should keep their existing viewport behavior.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_viewport: Option<DesktopCompanionViewport>,
+    /// Host instance identity. Zero is the backward-compatible value for
+    /// snapshots produced by older hosts.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub generation: u64,
+    /// Monotonic host-state revision within a generation. Zero means that the
+    /// host did not provide a revision token.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub revision: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -156,6 +362,10 @@ pub struct CompanionShortcut {
 }
 
 impl CompanionResponse {
+    pub fn correlation_id(&self) -> Result<CompanionCorrelationId, String> {
+        CompanionCorrelationId::parse(&self.request_id)
+    }
+
     pub fn error(request_id: impl Into<String>, error: impl Into<String>) -> Self {
         Self {
             request_id: request_id.into(),
@@ -224,11 +434,15 @@ mod tests {
             action: CompanionAction {
                 action_type: "snapshot".into(),
                 target: None,
+                generation: None,
+                revision: None,
             },
         };
         let value: serde_json::Value = serde_json::to_value(request).unwrap();
         assert_eq!(value["action"]["type"], "snapshot");
         assert!(value["action"].get("action_type").is_none());
+        assert!(value["action"].get("generation").is_none());
+        assert!(value["action"].get("revision").is_none());
     }
 
     #[test]
@@ -268,11 +482,43 @@ mod tests {
                 video_enabled: false,
                 focused_preview: None,
                 workspace_viewport: None,
+                generation: 0,
+                revision: 0,
             }),
             error: None,
         };
         let decoded: CompanionResponse =
             serde_json::from_slice(&serde_json::to_vec(&response).unwrap()).unwrap();
         assert_eq!(decoded, response);
+        let encoded = serde_json::to_value(response).unwrap();
+        assert!(encoded["snapshot"].get("generation").is_none());
+        assert!(encoded["snapshot"].get("revision").is_none());
+    }
+
+    #[test]
+    fn old_action_wire_defaults_to_no_snapshot_precondition() {
+        let action: CompanionAction = serde_json::from_value(serde_json::json!({
+            "type": "workspace", "target": "2"
+        }))
+        .unwrap();
+        assert_eq!(action.generation, None);
+        assert_eq!(action.revision, None);
+        assert_eq!(action.kind(), CompanionActionKind::Workspace);
+        assert_eq!(action.policy().permission, CompanionPermission::Input);
+    }
+
+    #[test]
+    fn correlation_id_is_validated_without_changing_wire_shape() {
+        let request = CompanionRequest {
+            request_id: "request-1".into(),
+            action: CompanionAction {
+                action_type: "snapshot".into(),
+                target: None,
+                generation: None,
+                revision: None,
+            },
+        };
+        assert_eq!(request.correlation_id().unwrap().as_str(), "request-1");
+        assert!(CompanionCorrelationId::parse("bad\nrequest").is_err());
     }
 }

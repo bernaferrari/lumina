@@ -64,10 +64,11 @@ interface ProtocolEngine {
     /** Permission responses received from the peer (host grants/denies). */
     fun observePermissionResponses(): Flow<PermissionResponse> = emptyFlow()
 
-    suspend fun selectDisplay(index: Int): Result<Unit> = Result.success(Unit)
+    suspend fun selectDisplay(index: Int): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Display selection is unavailable for this transport"))
 
     suspend fun sendCollaboratorCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean): Result<Unit> =
-        Result.success(Unit)
+        Result.failure(UnsupportedOperationException("Collaborator cursors are unavailable for this transport"))
 
     suspend fun sendInputEvent(event: InputEvent): Result<Unit>
 
@@ -84,19 +85,22 @@ interface ProtocolEngine {
 
     suspend fun sendPasteText(text: String): Result<Unit> = sendInputEvent(InputEvent.PasteText(text))
 
-    suspend fun sendCurtain(enabled: Boolean): Result<Unit> = Result.success(Unit)
+    suspend fun sendCurtain(enabled: Boolean): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Curtain mode is unavailable for this transport"))
 
     suspend fun sendPowerAction(action: PowerAction): Result<Unit> =
         Result.failure(UnsupportedOperationException("Power actions are not available for this transport"))
 
     suspend fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String): Result<Unit> =
-        Result.success(Unit)
+        Result.failure(UnsupportedOperationException("Stream configuration is unavailable for this transport"))
 
     /** Ask the peer to grant an action the local profile currently denies. */
-    suspend fun sendPermissionRequest(action: String, reason: String): Result<Unit> = Result.success(Unit)
+    suspend fun sendPermissionRequest(action: String, reason: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Permission requests are unavailable for this transport"))
 
     /** Reply to a permission request: grant (once/always) or deny. */
-    suspend fun sendPermissionResponse(action: String, granted: Boolean, scope: PermissionScope): Result<Unit> = Result.success(Unit)
+    suspend fun sendPermissionResponse(action: String, granted: Boolean, scope: PermissionScope): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Permission responses are unavailable for this transport"))
 
     suspend fun sendClipboard(data: ClipboardPayload): Result<Unit>
 
@@ -109,7 +113,11 @@ interface ProtocolEngine {
         Result.failure(UnsupportedOperationException("Remote finder unavailable"))
 
     suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> =
-        requestFileTransfer(FileTransferRequest(localPath, TransferDirection.UPLOAD))
+        Result.failure(
+            UnsupportedOperationException(
+                "Upload to a remote directory is unavailable for this transport",
+            ),
+        )
 
     suspend fun startAudio(): Result<Unit>
 

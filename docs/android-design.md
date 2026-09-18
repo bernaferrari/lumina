@@ -49,7 +49,8 @@ Reference: https://support.apple.com/en-ca/guide/tv/atvb701cadc1/tvos.
 - Geometry/move support requires matching host and native Android libraries.
   Older hosts retain window focus controls without advertising unsupported moves.
 - Running windows are distinct from the installed-app launcher catalog. Live app
-  thumbnails, in-app interaction, and Sunshine streaming remain separate work.
+  thumbnails and in-app interaction remain separate work; Sunshine streaming is a
+  separate session path with partial emulator evidence.
 - Desktop and Menu navigation stays in a persistent bottom dock; each page
   retains its navigation state.
 - Windows follow the active workspace, with focused windows first. All windows
@@ -81,5 +82,6 @@ real host state, workspace/window controls, reconnection, long labels, compact
 landscape/keyboard layouts, and light/dark appearance. Track unfinished acceptance
 and feature work in beads under `remote-tfo`, not in this document.
 
-Sunshine streaming remains a separate implementation milestone. The companion
-never presents a loading screen as evidence of a working remote session.
+Sunshine streaming remains a separately gated implementation milestone. The
+companion never presents a loading screen as evidence of a working remote session;
+platform and runtime evidence lives in the capability/evidence manifest.

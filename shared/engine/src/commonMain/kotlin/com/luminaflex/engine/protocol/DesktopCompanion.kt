@@ -4,7 +4,61 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class DesktopCompanionAction(@SerialName("type") val type: String, val target: String? = null)
+data class DesktopCompanionAction(
+    @SerialName("type") val type: String,
+    val target: String? = null,
+    /** Optional host snapshot token; omitted for backward-compatible actions. */
+    val generation: Long? = null,
+    val revision: Long? = null,
+) {
+    val kind: DesktopCompanionActionKind
+        get() = DesktopCompanionActionKind.fromWire(type)
+
+    /** Attach the snapshot token without sending zero-valued legacy defaults. */
+    fun scopedTo(snapshot: DesktopCompanionSnapshot): DesktopCompanionAction = copy(
+        generation = snapshot.generation.takeIf { it != 0L },
+        revision = snapshot.revision.takeIf { it != 0L },
+    )
+}
+
+enum class DesktopCompanionActionKind(val wireName: String, val permission: DesktopCompanionPermission) {
+    SNAPSHOT("snapshot", DesktopCompanionPermission.NONE),
+    FOCUSED_PREVIEW("focused_preview", DesktopCompanionPermission.NONE),
+    VIDEO("video", DesktopCompanionPermission.NONE),
+    WORKSPACE("workspace", DesktopCompanionPermission.INPUT),
+    FOCUS_WINDOW("focus_window", DesktopCompanionPermission.INPUT),
+    MOVE_WINDOW_TO_WORKSPACE("move_window_to_workspace", DesktopCompanionPermission.INPUT),
+    PASTE_TEXT("paste_text", DesktopCompanionPermission.INPUT_AND_CLIPBOARD),
+    REMOTE_KEY("remote_key", DesktopCompanionPermission.INPUT),
+    SHORTCUT("shortcut", DesktopCompanionPermission.INPUT),
+    FOCUS_LEFT("focus_left", DesktopCompanionPermission.INPUT),
+    FOCUS_RIGHT("focus_right", DesktopCompanionPermission.INPUT),
+    FOCUS_UP("focus_up", DesktopCompanionPermission.INPUT),
+    FOCUS_DOWN("focus_down", DesktopCompanionPermission.INPUT),
+    WORKSPACE_NEXT("workspace_next", DesktopCompanionPermission.INPUT),
+    WORKSPACE_PREVIOUS("workspace_previous", DesktopCompanionPermission.INPUT),
+    FULLSCREEN("fullscreen", DesktopCompanionPermission.INPUT),
+    FLOATING("floating", DesktopCompanionPermission.INPUT),
+    MENU("menu", DesktopCompanionPermission.INPUT),
+    THEME_MENU("theme_menu", DesktopCompanionPermission.INPUT),
+    SYSTEM_MENU("system_menu", DesktopCompanionPermission.INPUT),
+    THEME("theme", DesktopCompanionPermission.INPUT),
+    MENU_ACTION("menu_action", DesktopCompanionPermission.INPUT),
+    UNKNOWN("", DesktopCompanionPermission.NONE),
+    ;
+
+    companion object {
+        fun fromWire(value: String): DesktopCompanionActionKind =
+            entries.firstOrNull { it.wireName == value } ?: UNKNOWN
+    }
+}
+
+enum class DesktopCompanionPermission {
+    NONE,
+    INPUT,
+    CLIPBOARD,
+    INPUT_AND_CLIPBOARD,
+}
 
 @Serializable
 internal data class CompanionWireResponse(
@@ -28,6 +82,10 @@ data class DesktopCompanionSnapshot(
     @SerialName("video_enabled") val videoEnabled: Boolean,
     @SerialName("focused_preview") val focusedPreview: DesktopCompanionPreview? = null,
     @SerialName("workspace_viewport") val workspaceViewport: DesktopCompanionViewport? = null,
+    /** Zero is the backward-compatible value supplied by older hosts. */
+    val generation: Long = 0L,
+    /** Zero means the host did not supply a state revision. */
+    val revision: Long = 0L,
 )
 
 @Serializable

@@ -66,7 +66,7 @@ flowchart TD
 | `app/web` | Browser/PWA viewer: AV1 via WebCodecs, WebSocket (LAN) or WebRTC (relay) |
 | `host-agent/` (root module `:host-agent`) | Kotlin launcher for the headless Rust host agent |
 
-### Rust workspace (`rust/`, 16 crates)
+### Rust workspace (`rust/`, 17 crates)
 
 | Crate | Responsibility |
 |-------|----------------|
@@ -77,6 +77,7 @@ flowchart TD
 | `lumina-encode` | Video/audio encoding: AV1 (rav1e/SVT/VideoToolbox/MediaCodec), VP8/9, Opus |
 | `lumina-decode` | AV1/VP8/VP9 decode: dav1d (sw), VideoToolbox (hw) |
 | `lumina-transport` | QUIC (quinn), WebRTC (webrtc-rs default; optional str0m), latest-frame-wins queues, metrics |
+| `lumina-sunshine` | Bounded Sunshine GameStream pairing, RTSP/RTP session, input encryption, and encoded access units |
 | `lumina-moq` | Media-over-QUIC subscriber/publisher transport |
 | `lumina-discovery` | Cross-platform mDNS/Bonjour (`_lumina._tcp`) host discovery |
 | `lumina-vnc` | RFB 3.8 VNC viewer client (TCP + clipboard) |

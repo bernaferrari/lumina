@@ -1,17 +1,20 @@
 //! Semantic companion controls for Hyprland/Omarchy hosts.
 //!
 //! The module is intentionally independent of the network/control loop.  The
-//! caller authenticates the request and supplies the existing input permission;
-//! this code only performs bounded, allowlisted compositor operations.
+//! caller authenticates the request and supplies the existing scoped
+//! permissions; this code only performs bounded, allowlisted compositor
+//! operations.
 
 use lumina_core::companion::{
-    CompanionRequest, CompanionResponse, CompanionShortcut, CompanionTheme,
-    DesktopCompanionSnapshot,
+    CompanionActionKind, CompanionCapability, CompanionPermission, CompanionRequest,
+    CompanionResponse, CompanionShortcut, CompanionTheme, DesktopCompanionSnapshot,
 };
 #[cfg(target_os = "linux")]
 use lumina_core::companion::{CompanionWindow, CompanionWorkspace};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 use std::time::Duration;
 #[cfg(target_os = "linux")]
 use std::time::Instant;
@@ -29,10 +32,10 @@ mod companion_remote;
 
 #[path = "companion_text.rs"]
 mod companion_text;
-#[path = "companion_workspaces.rs"]
-mod companion_workspaces;
 #[path = "companion_viewport.rs"]
 mod companion_viewport;
+#[path = "companion_workspaces.rs"]
+mod companion_workspaces;
 
 const IPC_TIMEOUT: Duration = Duration::from_millis(600);
 const MAX_IPC_BYTES: usize = 1024 * 1024;
@@ -40,10 +43,31 @@ const MAX_ITEMS: usize = 256;
 const MAX_TEXT_CHARS: usize = 512;
 const MAX_ASSET_RESPONSE_BYTES: usize = 512 * 1024;
 
+static DESKTOP_REVISION: AtomicU64 = AtomicU64::new(0);
+static DESKTOP_GENERATION: OnceLock<u64> = OnceLock::new();
+
+/// The companion permission profile is deliberately narrower than the host's
+/// complete control profile. A request must pass both this scope check and
+/// the live capability check below before any compositor or shell operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CompanionPermissions {
+    pub input: bool,
+    pub clipboard: bool,
+}
+
+impl CompanionPermissions {
+    pub(crate) const fn new(input: bool, clipboard: bool) -> Self {
+        Self { input, clipboard }
+    }
+}
+
 /// Handle one semantic request without blocking Tokio's reactor.
-pub(crate) async fn handle(request: CompanionRequest, allow_input: bool) -> CompanionResponse {
+pub(crate) async fn handle(
+    request: CompanionRequest,
+    permissions: CompanionPermissions,
+) -> CompanionResponse {
     let request_id = request.request_id.clone();
-    match tokio::task::spawn_blocking(move || handle_sync(&request, allow_input)).await {
+    match tokio::task::spawn_blocking(move || handle_sync(&request, permissions)).await {
         Ok(response) => response,
         Err(error) => {
             CompanionResponse::error(request_id, format!("companion worker failed: {error}"))
@@ -51,52 +75,37 @@ pub(crate) async fn handle(request: CompanionRequest, allow_input: bool) -> Comp
     }
 }
 
-fn handle_sync(request: &CompanionRequest, allow_input: bool) -> CompanionResponse {
-    let result = match request.action.action_type.as_str() {
-        "snapshot" => snapshot(),
+fn handle_sync(request: &CompanionRequest, permissions: CompanionPermissions) -> CompanionResponse {
+    let result = authorize(request, permissions).and_then(|kind| match kind {
+        CompanionActionKind::Snapshot => snapshot(),
         // The current capture pipeline is intentionally isolated from the
         // companion worker. Keep the request explicit and truthful until a
         // bounded visible-region capture seam is available.
-        "focused_preview" => focused_preview(request.action.target.as_deref()),
-        "video" => Err("video is negotiated by the session layer".to_owned()),
-        "workspace" if allow_input => dispatch_workspace(request.action.target.as_deref()),
-        "focus_window" if allow_input => dispatch_focus_window(request.action.target.as_deref()),
-        "move_window_to_workspace" if allow_input => {
+        CompanionActionKind::FocusedPreview => focused_preview(request.action.target.as_deref()),
+        CompanionActionKind::Video => Err("video is negotiated by the session layer".to_owned()),
+        CompanionActionKind::Workspace => dispatch_workspace(request.action.target.as_deref()),
+        CompanionActionKind::FocusWindow => dispatch_focus_window(request.action.target.as_deref()),
+        CompanionActionKind::MoveWindowToWorkspace => {
             dispatch_move_window(request.action.target.as_deref())
         }
-        "paste_text" if allow_input => dispatch_paste_text(request.action.target.as_deref()),
-        "remote_key" if allow_input => dispatch_remote_key(request.action.target.as_deref()),
-        "shortcut" if allow_input => dispatch_shortcut(request.action.target.as_deref()),
-        "focus_left" | "focus_right" | "focus_up" | "focus_down" | "workspace_next"
-        | "workspace_previous" | "fullscreen" | "floating" | "menu" | "theme_menu"
-        | "system_menu"
-            if allow_input =>
-        {
-            dispatch_semantic(request.action.action_type.as_str())
-        }
-        "theme" if allow_input => dispatch_theme(request.action.target.as_deref()),
-        "menu_action" if allow_input => dispatch_menu_action(request.action.target.as_deref()),
-        "workspace"
-        | "focus_window"
-        | "shortcut"
-        | "focus_left"
-        | "focus_right"
-        | "focus_up"
-        | "focus_down"
-        | "workspace_next"
-        | "workspace_previous"
-        | "fullscreen"
-        | "floating"
-        | "menu"
-        | "theme_menu"
-        | "system_menu"
-        | "theme"
-        | "menu_action"
-        | "move_window_to_workspace"
-        | "paste_text"
-        | "remote_key" => Err("companion actions are disabled".to_owned()),
-        _ => Err("unsupported companion action".to_owned()),
-    };
+        CompanionActionKind::PasteText => dispatch_paste_text(request.action.target.as_deref()),
+        CompanionActionKind::RemoteKey => dispatch_remote_key(request.action.target.as_deref()),
+        CompanionActionKind::Shortcut => dispatch_shortcut(request.action.target.as_deref()),
+        CompanionActionKind::FocusLeft
+        | CompanionActionKind::FocusRight
+        | CompanionActionKind::FocusUp
+        | CompanionActionKind::FocusDown
+        | CompanionActionKind::WorkspaceNext
+        | CompanionActionKind::WorkspacePrevious
+        | CompanionActionKind::Fullscreen
+        | CompanionActionKind::Floating
+        | CompanionActionKind::Menu
+        | CompanionActionKind::ThemeMenu
+        | CompanionActionKind::SystemMenu => dispatch_semantic(request.action.action_type.as_str()),
+        CompanionActionKind::Theme => dispatch_theme(request.action.target.as_deref()),
+        CompanionActionKind::MenuAction => dispatch_menu_action(request.action.target.as_deref()),
+        CompanionActionKind::Unknown => Err("unsupported companion action".to_owned()),
+    });
     match result {
         Ok(snapshot) => CompanionResponse {
             request_id: request.request_id.clone(),
@@ -107,9 +116,127 @@ fn handle_sync(request: &CompanionRequest, allow_input: bool) -> CompanionRespon
     }
 }
 
+fn authorize(
+    request: &CompanionRequest,
+    permissions: CompanionPermissions,
+) -> Result<CompanionActionKind, String> {
+    request.correlation_id()?;
+    let kind = request.action.kind();
+    if kind == CompanionActionKind::Unknown {
+        return Err("unsupported companion action".to_owned());
+    }
+
+    match request.action.policy().permission {
+        CompanionPermission::None => {}
+        CompanionPermission::Input if !permissions.input => {
+            return Err("companion actions are disabled".to_owned())
+        }
+        CompanionPermission::Clipboard if !permissions.clipboard => {
+            return Err("companion clipboard permission is disabled".to_owned())
+        }
+        CompanionPermission::InputAndClipboard => {
+            if !permissions.input {
+                return Err("companion actions are disabled".to_owned());
+            }
+            if !permissions.clipboard {
+                return Err("companion clipboard permission is disabled".to_owned());
+            }
+        }
+        CompanionPermission::Input | CompanionPermission::Clipboard => {}
+    }
+
+    validate_snapshot_token(&request.action)?;
+    check_live_capability(kind, request.action.policy().capability)?;
+    Ok(kind)
+}
+
+fn validate_snapshot_token(action: &lumina_core::companion::CompanionAction) -> Result<(), String> {
+    let Some(expected_generation) = action.generation else {
+        if action.revision.is_some() {
+            return Err("desktop state token is incomplete".to_owned());
+        }
+        return Ok(());
+    };
+    if expected_generation != desktop_generation() {
+        return Err("desktop state is stale; host generation changed".to_owned());
+    }
+    if let Some(expected_revision) = action.revision {
+        let current_revision = DESKTOP_REVISION.load(Ordering::Acquire);
+        if expected_revision != current_revision {
+            return Err("desktop state is stale; refresh the companion snapshot".to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn check_live_capability(
+    _kind: CompanionActionKind,
+    capability: CompanionCapability,
+) -> Result<(), String> {
+    match capability {
+        CompanionCapability::FocusedPreview => {
+            #[cfg(target_os = "linux")]
+            if !Path::new("/usr/bin/grim").is_file() {
+                return Err("focused preview capability is unavailable".to_owned());
+            }
+            #[cfg(not(target_os = "linux"))]
+            return Err("focused preview capability is unavailable".to_owned());
+        }
+        CompanionCapability::PasteText | CompanionCapability::RemoteNavigation => {
+            #[cfg(target_os = "linux")]
+            {
+                let version = ipc_json("version")?;
+                let active = ipc_json("activewindow").ok();
+                let clients = ipc_json("clients")?;
+                if !companion_remote::available(&version, active.as_ref(), &clients) {
+                    return Err(
+                        "companion capability requires a focused native Wayland app".to_owned()
+                    );
+                }
+                if _kind == CompanionActionKind::PasteText
+                    && !Path::new("/usr/bin/wl-copy").is_file()
+                {
+                    return Err("paste text capability is unavailable".to_owned());
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            return Err("Hyprland companion capability is unavailable".to_owned());
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn desktop_generation() -> u64 {
+    *DESKTOP_GENERATION.get_or_init(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos() as u64)
+            .unwrap_or(1);
+        let pid = u64::from(std::process::id());
+        let generation = nanos ^ pid.rotate_left(17);
+        if generation == 0 {
+            1
+        } else {
+            generation
+        }
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn next_desktop_revision() -> u64 {
+    DESKTOP_REVISION
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            Some(current.saturating_add(1))
+        })
+        .unwrap_or(u64::MAX)
+}
+
 fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
     #[cfg(target_os = "linux")]
     {
+        let generation = desktop_generation();
+        let revision = next_desktop_revision();
         let workspaces = ipc_json("workspaces")?;
         let clients = ipc_json("clients")?;
         let active_workspace = ipc_json("activeworkspace").ok();
@@ -215,7 +342,9 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
             message: None,
             theme: read_theme(),
             workspaces,
-            workspace_viewport: ipc_json("monitors").ok().and_then(|monitors| companion_viewport::from_monitors(&monitors, active_id)),
+            workspace_viewport: ipc_json("monitors")
+                .ok()
+                .and_then(|monitors| companion_viewport::from_monitors(&monitors, active_id)),
             windows,
             shortcuts: semantic_shortcuts()
                 .into_iter()
@@ -231,6 +360,8 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
                 window_address: None,
                 asset: None,
             }),
+            generation,
+            revision,
         })
     }
     #[cfg(not(target_os = "linux"))]
@@ -311,7 +442,10 @@ fn dispatch_move_window(target: Option<&str>) -> Result<DesktopCompanionSnapshot
     // The bar advertises empty slots before Hyprland creates them.
     if let Some(items) = workspaces.as_array_mut() {
         for id in companion_workspaces::declared_ids() {
-            if !items.iter().any(|item| item.get("id").and_then(as_i32) == Some(id)) {
+            if !items
+                .iter()
+                .any(|item| item.get("id").and_then(as_i32) == Some(id))
+            {
                 items.push(serde_json::json!({ "id": id }));
             }
         }
@@ -334,7 +468,9 @@ fn dispatch_paste_text(target: Option<&str>) -> Result<DesktopCompanionSnapshot,
     let active = ipc_json("activewindow")?;
     let clients = ipc_json("clients")?;
     if !companion_remote::available(&version, Some(&active), &clients) {
-        return Err("Paste requires a focused native Wayland app and supported Hyprland version".into());
+        return Err(
+            "Paste requires a focused native Wayland app and supported Hyprland version".into(),
+        );
     }
     let lua = companion_remote::uses_lua(&version).ok_or("Paste is unavailable")?;
     companion_text::copy(text)?;
@@ -1000,9 +1136,11 @@ mod tests {
                 action: CompanionAction {
                     action_type: "move_window_to_workspace".into(),
                     target: Some("malformed".into()),
+                    generation: None,
+                    revision: None,
                 },
             },
-            false,
+            CompanionPermissions::new(false, false),
         );
         assert_eq!(
             response.error.as_deref(),
@@ -1019,9 +1157,11 @@ mod tests {
                 action: CompanionAction {
                     action_type: "remote_key".into(),
                     target: Some("invalid".into()),
+                    generation: None,
+                    revision: None,
                 },
             },
-            false,
+            CompanionPermissions::new(false, false),
         );
         assert_eq!(
             response.error.as_deref(),
@@ -1037,9 +1177,11 @@ mod tests {
                 action: CompanionAction {
                     action_type: "workspace".into(),
                     target: Some("1".into()),
+                    generation: None,
+                    revision: None,
                 },
             },
-            false,
+            CompanionPermissions::new(false, false),
         );
         assert_eq!(
             response.error.as_deref(),
@@ -1060,5 +1202,41 @@ mod tests {
         assert_eq!(theme.background, "#111111");
         assert_eq!(theme.accent, "#ff00aa");
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn stale_snapshot_token_is_rejected_before_compositor_dispatch() {
+        let request = CompanionRequest {
+            request_id: "stale".into(),
+            action: CompanionAction {
+                action_type: "workspace".into(),
+                target: Some("1".into()),
+                generation: Some(desktop_generation().wrapping_add(1)),
+                revision: Some(1),
+            },
+        };
+        let response = handle_sync(&request, CompanionPermissions::new(true, true));
+        assert_eq!(
+            response.error.as_deref(),
+            Some("desktop state is stale; host generation changed")
+        );
+    }
+
+    #[test]
+    fn paste_requires_both_input_and_clipboard_scope() {
+        let request = CompanionRequest {
+            request_id: "paste".into(),
+            action: CompanionAction {
+                action_type: "paste_text".into(),
+                target: Some("hello".into()),
+                generation: None,
+                revision: None,
+            },
+        };
+        let response = handle_sync(&request, CompanionPermissions::new(true, false));
+        assert_eq!(
+            response.error.as_deref(),
+            Some("companion clipboard permission is disabled")
+        );
     }
 }

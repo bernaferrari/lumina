@@ -36,6 +36,11 @@ The scorecard refuses to infer device quality from compile-only CI. Until all
 required evidence exists and every score is at least 8.5, its top-level
 `nine_everywhere` field remains `false`.
 
+Platform-specific capability claims are recorded separately in the versioned
+[capability/evidence manifest](CAPABILITY_EVIDENCE.md). Its `unknown` result is
+intentional: physical-device, public/off-site, and CI-to-runtime gaps are not
+treated as passing evidence.
+
 ## Controlled competitor procedure
 
 Use a 10-minute static-workload segment and a 10-minute high-motion segment at
@@ -55,3 +60,8 @@ remote endpoints, and user files.
 When the app has run, the bundle also includes `runtime-health.json`: aggregate
 launch/clean-shutdown/crash counts, timestamps, platform, and a sanitized
 exception-class category. It never includes exception messages or stack traces.
+
+The bundle's `system.json` also records the product version, Git revision, OS,
+architecture, kernel, and UTC capture time. This is a safe build-identity note
+for the archive; it identifies what was captured without claiming that the
+identified build passed a platform runtime gate.
