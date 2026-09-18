@@ -206,6 +206,18 @@ pub async fn run_control_loop(
                 if message.kind == MSG_INPUT && permissions.input {
                     last_input.store(now_millis(), Ordering::Relaxed);
                 }
+                if control_message_requires_lease(message.kind) {
+                    let owns_lease = lease_registry.can_mutate(&session_id, now_millis());
+                    if !owns_lease {
+                        release_input_if_control_lease_lost(
+                            &mut input,
+                            lease_registry,
+                            &session_id,
+                        );
+                        warn!(session = %session_id, kind = message.kind, "control mutation rejected: companion control lease is not owned");
+                        continue;
+                    }
+                }
                 if let Err(error) = handle_control_message(
                     &mut stream,
                     message,
@@ -285,6 +297,16 @@ pub async fn run_control_loop(
 
 pub(crate) fn raw_input_authorized(permissions: HostPermissions, owns_lease: bool) -> bool {
     permissions.input && owns_lease
+}
+
+/// Mutations that affect shared desktop/video control state must be issued by
+/// the current companion controller on every transport. File and clipboard
+/// permissions remain separate capabilities and do not grant desktop control.
+pub(crate) fn control_message_requires_lease(kind: u8) -> bool {
+    matches!(
+        kind,
+        MSG_CURTAIN | MSG_SET_SCROLL_DIR | MSG_SELECT_DISPLAY | MSG_STREAM_CONFIG
+    )
 }
 
 pub(crate) fn release_input_if_control_lease_lost(

@@ -19,7 +19,9 @@ use tokio::time::{self, MissedTickBehavior};
 use tracing::{info, warn};
 
 use crate::clipboard_sync::set_host_clipboard;
-use crate::control::{release_input_if_control_lease_lost, HostPermissions};
+use crate::control::{
+    control_message_requires_lease, release_input_if_control_lease_lost, HostPermissions,
+};
 use crate::curtain::set_curtain;
 use crate::file_ops;
 use crate::input_injection;
@@ -258,19 +260,24 @@ async fn handle_message(
 }
 
 fn is_lease_mutation(kind: u8) -> bool {
-    matches!(kind, MSG_SET_SCROLL_DIR | MSG_INPUT | MSG_CURTAIN)
+    kind == MSG_INPUT || control_message_requires_lease(kind)
 }
 
 #[cfg(test)]
 mod tests {
     use super::is_lease_mutation;
-    use lumina_core::control::{MSG_CLIPBOARD, MSG_CURTAIN, MSG_INPUT, MSG_SET_SCROLL_DIR};
+    use lumina_core::control::{
+        MSG_CLIPBOARD, MSG_CURTAIN, MSG_INPUT, MSG_SELECT_DISPLAY, MSG_SET_SCROLL_DIR,
+        MSG_STREAM_CONFIG,
+    };
 
     #[test]
     fn relay_mutations_share_the_control_lease_boundary() {
         assert!(is_lease_mutation(MSG_INPUT));
         assert!(is_lease_mutation(MSG_SET_SCROLL_DIR));
         assert!(is_lease_mutation(MSG_CURTAIN));
+        assert!(is_lease_mutation(MSG_SELECT_DISPLAY));
+        assert!(is_lease_mutation(MSG_STREAM_CONFIG));
         assert!(!is_lease_mutation(MSG_CLIPBOARD));
     }
 }
