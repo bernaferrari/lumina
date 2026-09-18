@@ -157,8 +157,8 @@ internal fun SessionControlDeck(
                                 TextButton(onClick = onDismiss) { Text("Cancel") }
                             } else {
                                 if (snapshot?.supported == true) {
-                                    TextButton(onClick = { toolPage = "deck" }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(48.dp)) { Text("Deck", style = MaterialTheme.typography.labelMedium) }
-                                    TextButton(onClick = { toolPage = "menu" }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(48.dp)) { Text("Menu", style = MaterialTheme.typography.labelMedium) }
+                                    IconButton(onClick = { toolPage = "deck" }) { Icon(CompanionToolbarIcons.Deck, "Deck", tint = fg, modifier = Modifier.size(22.dp)) }
+                                    IconButton(onClick = { toolPage = "menu" }) { Icon(CompanionToolbarIcons.Menu, "Menu", tint = fg, modifier = Modifier.size(22.dp)) }
                                 }
                                 if (canUndo && enabled) TextButton(onClick = onUndo) { Text("Undo") }
                                 var connectionMenu by remember { mutableStateOf(false) }
