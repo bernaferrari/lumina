@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -72,25 +74,16 @@ internal fun CompanionMenu(
     val currentId = folder?.id
     val visible = menu.visibleItems(currentId, query)
 
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (folder != null) {
+    if (folder != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = {
                 folderId = folder.parentId
                 query = ""
             }) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to ${menu.folder(folder.parentId)?.label ?: "menu"}")
             }
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(folder?.label ?: "Menu", style = MaterialTheme.typography.titleMedium)
-            if (folder != null) {
-                Text(
-                    menu.breadcrumb(currentId),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = foreground.copy(alpha = 0.72f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(folder.label, style = MaterialTheme.typography.titleMedium)
             }
         }
     }
@@ -98,11 +91,11 @@ internal fun CompanionMenu(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Go to an app or action") },
+            placeholder = { Text("Go…") },
             shape = RectangleShape,
             singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search menu" },
-            leadingIcon = { Text(">", color = accent) },
             trailingIcon = if (query.isNotEmpty()) {
                 { IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, contentDescription = "Clear menu search") } }
             } else {
@@ -134,7 +127,7 @@ internal fun CompanionMenu(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 56.dp)
+                        .heightIn(min = 48.dp)
                         .combinedClickable(
                             enabled = canInvoke,
                             role = Role.Button,
@@ -143,7 +136,11 @@ internal fun CompanionMenu(
                                     folderId = item.id
                                     query = ""
                                 } else if (actionsEnabled) {
-                                    item.action?.let(onInvokeAction)
+                                    if (isDestructiveMenuItem(item)) {
+                                        confirmation = item
+                                    } else {
+                                        item.action?.let(onInvokeAction)
+                                    }
                                 }
                             },
                             onLongClick = if (!isFolder && item.action != null) {
@@ -160,7 +157,7 @@ internal fun CompanionMenu(
                         modifier = Modifier.padding(end = 14.dp).size(18.dp),
                     )
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(item.label, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(item.label, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val detail = if (query.isNotBlank()) menu.breadcrumb(item.parentId) else item.description
                         if (!detail.isNullOrBlank()) {
                             Text(detail, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -168,30 +165,57 @@ internal fun CompanionMenu(
                     }
                     if (isFolder) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Open ${item.label}", tint = accent)
                 }
-                if (item != visible.last()) {
-                    androidx.compose.material3.HorizontalDivider(color = foreground.copy(alpha = 0.12f))
-                }
             }
         }
     }
+    confirmation?.let { item ->
+        AlertDialog(
+            onDismissRequest = { confirmation = null },
+            title = { Text("Confirm ${item.label}") },
+            text = { Text("This action will run on your computer and may close sessions or change system files.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmation = null
+                    item.action?.let(onInvokeAction)
+                }) { Text("Continue") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmation = null }) { Text("Cancel") }
+            },
+        )
+    }
 }
 
-private fun companionMenuIcon(item: DesktopCompanionMenuItem, isFolder: Boolean) = when {
-    isFolder -> when {
-        item.id.contains("app", ignoreCase = true) -> Icons.Rounded.Apps
-        item.id.contains("style", ignoreCase = true) || item.id.contains("theme", ignoreCase = true) -> Icons.Rounded.Palette
-        item.id.contains("setup", ignoreCase = true) || item.id.contains("system", ignoreCase = true) -> Icons.Rounded.Settings
-        else -> Icons.Rounded.FolderOpen
+internal fun isDestructiveMenuItem(item: DesktopCompanionMenuItem): Boolean {
+    val values = listOf(
+        item.id.lowercase(),
+        item.action?.type?.lowercase().orEmpty(),
+        item.action?.target?.lowercase().orEmpty(),
+    )
+    return values.any { value ->
+        value == "system.shutdown" || value == "system.reboot" || value == "system.logout" ||
+            value == "system.suspend" || value == "system.hibernate" ||
+            value.startsWith("remove.") || value.startsWith("update.config.")
     }
-    item.id.contains("install", ignoreCase = true) || item.id.contains("download", ignoreCase = true) -> Icons.Rounded.Download
-    item.id.contains("update", ignoreCase = true) -> Icons.Rounded.SystemUpdate
-    item.id.contains("about", ignoreCase = true) -> Icons.Rounded.Info
-    else -> Icons.Rounded.Bolt
+}
+
+private fun companionMenuIcon(item: DesktopCompanionMenuItem, isFolder: Boolean) = when (item.id.removePrefix("omarchy:").substringBefore('.')) {
+    "apps" -> Icons.Rounded.Apps
+    "learn" -> Icons.Rounded.School
+    "trigger" -> Icons.Rounded.Bolt
+    "style" -> Icons.Rounded.Palette
+    "setup" -> Icons.Rounded.Settings
+    "install" -> Icons.Rounded.Download
+    "remove" -> Icons.Rounded.DeleteOutline
+    "update" -> Icons.Rounded.Refresh
+    "about" -> Icons.Rounded.Info
+    "system" -> Icons.Rounded.PowerSettingsNew
+    else -> if (isFolder) Icons.Rounded.FolderOpen else Icons.Rounded.Bolt
 }
 
 /** Bound and validate the hierarchy before using host IDs as Compose list keys. */
 internal class CompanionMenuIndex(items: List<DesktopCompanionMenuItem>) {
-    private val unique = items.take(256).filter { it.id.isNotBlank() && it.label.isNotBlank() }.distinctBy { it.id }.associateBy { it.id }
+    private val unique = items.take(1024).filter { it.id.isNotBlank() && it.label.isNotBlank() }.distinctBy { it.id }.associateBy { it.id }
     private val valid = unique.values.filter { item ->
         val seen = mutableSetOf(item.id)
         var parent = item.parentId

@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import java.io.ByteArrayOutputStream
 
 actual fun copyScreenshotPng(width: Int, height: Int, rgba: ByteArray, stride: Int): Boolean {
+    val context = clipboardContext ?: return false
+    val manager = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return false
     if (width <= 0 || height <= 0 || stride < width * 4) return false
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val pixels = IntArray(width * height)
@@ -25,8 +27,9 @@ actual fun copyScreenshotPng(width: Int, height: Int, rgba: ByteArray, stride: I
         output.toByteArray()
     }
     bitmap.recycle()
-    writeClipboardContent(ClipboardContent.Image(bytes, "sunshine.png"))
-    val context = clipboardContext ?: return false
-    val manager = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return false
-    return manager.primaryClip?.itemCount?.let { it > 0 } == true
+    val file = java.io.File(context.cacheDir, "lumina-screenshot-${System.nanoTime()}.png")
+    file.writeBytes(bytes)
+    val uri = androidx.core.content.FileProvider.getUriForFile(context, "com.luminaflex.app.FileKitFileProvider", file)
+    manager.setPrimaryClip(android.content.ClipData.newUri(context.contentResolver, "Screenshot", uri))
+    return manager.primaryClip?.getItemAt(0)?.uri == uri
 }

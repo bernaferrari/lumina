@@ -47,4 +47,22 @@ class CompanionMenuIndexTest {
         assertEquals(listOf(terminal), menu.visibleItems(null, "terminal"))
         assertEquals("Apps", menu.breadcrumb(terminal.parentId))
     }
+
+    @Test fun destructiveLeavesRequireConfirmationClassification() {
+        assertTrue(isDestructiveMenuItem(DesktopCompanionMenuItem(
+            "power-off",
+            label = "Power off",
+            action = DesktopCompanionAction("menu_action", "system.shutdown"),
+        )))
+        assertTrue(isDestructiveMenuItem(DesktopCompanionMenuItem(
+            "update.config.apply",
+            label = "Apply update",
+            action = DesktopCompanionAction("menu_action", "update.config.apply"),
+        )))
+        assertTrue(!isDestructiveMenuItem(DesktopCompanionMenuItem(
+            "apps.terminal",
+            label = "Terminal",
+            action = DesktopCompanionAction("menu_action", "apps.terminal"),
+        )))
+    }
 }

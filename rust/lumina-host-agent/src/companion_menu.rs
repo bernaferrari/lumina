@@ -2,7 +2,11 @@
 //! resolves commands from its own current, user-owned menu configuration.
 use lumina_core::companion::{CompanionAction, CompanionMenuItem};
 use serde_json::{Map, Value};
-use std::{collections::{BTreeSet, HashSet}, io::Read, path::{Path, PathBuf}};
+use std::{
+    collections::{BTreeSet, HashSet},
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 #[path = "companion_menu_apps.rs"]
 mod apps;
@@ -12,12 +16,21 @@ const MAX_ITEMS: usize = 1024;
 pub(crate) fn build() -> Vec<CompanionMenuItem> {
     // Menu snapshots are polled with window state; don't repeatedly launch guard
     // processes or rescan desktop files at that frequency.
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, Vec<CompanionMenuItem>)>>> = std::sync::OnceLock::new();
-    let mut cache = CACHE.get_or_init(|| std::sync::Mutex::new(None)).lock().unwrap();
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<Option<(std::time::Instant, Vec<CompanionMenuItem>)>>,
+    > = std::sync::OnceLock::new();
+    let mut cache = CACHE
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+        .unwrap();
     if let Some((at, rows)) = cache.as_ref() {
-        if at.elapsed() < std::time::Duration::from_secs(5) { return rows.clone(); }
+        if at.elapsed() < std::time::Duration::from_secs(5) {
+            return rows.clone();
+        }
     }
-    let rows = load_catalog().map(|data| catalog(&data)).unwrap_or_default();
+    let rows = load_catalog()
+        .map(|data| catalog(&data))
+        .unwrap_or_default();
     *cache = Some((std::time::Instant::now(), rows.clone()));
     rows
 }
@@ -26,7 +39,13 @@ pub(crate) fn build() -> Vec<CompanionMenuItem> {
 /// supplied by the phone, or a deleted/hidden/stale entry.
 pub(crate) fn menu_action_command(id: &str) -> Option<String> {
     let data = load_catalog()?;
-    if !catalog(&data).iter().any(|row| row.action.as_ref().is_some_and(|a| a.target.as_deref() == Some(id))) { return None; }
+    if !catalog(&data).iter().any(|row| {
+        row.action
+            .as_ref()
+            .is_some_and(|a| a.target.as_deref() == Some(id))
+    }) {
+        return None;
+    }
     let command = text(data.get(id)?, "action");
     (!command.is_empty()).then(|| command.to_owned())
 }
@@ -40,25 +59,58 @@ fn load_catalog() -> Option<Map<String, Value>> {
 
 fn catalog(metadata: &Map<String, Value>) -> Vec<CompanionMenuItem> {
     fn visible(id: &str, data: &Map<String, Value>, visited: &mut HashSet<String>) -> bool {
-        let Some(node) = data.get(id) else { return false; };
-        if !visited.insert(id.to_owned()) || visited.len() > 32 || node.get("_visible") == Some(&Value::Bool(false)) { return false; }
-        if !text(node, "action").is_empty() { return true; }
-        let target = if text(node, "target").is_empty() { id } else { text(node, "target") };
-        data.iter().any(|(child_id, child)| parent(child_id, child).as_deref() == Some(target) && visible(child_id, data, &mut visited.clone()))
-    }
-    metadata.iter().filter(|(id, _)| id.as_str() != "root").filter_map(|(id, node)| {
-        if !visible(id, metadata, &mut HashSet::new()) { return None; }
-        let mut ancestor = parent(id, node);
-        let mut seen = HashSet::from([id.clone()]);
-        while let Some(current) = ancestor {
-            if !seen.insert(current.clone()) || seen.len() > 32 || !visible(&current, metadata, &mut HashSet::new()) { return None; }
-            ancestor = parent(&current, metadata.get(&current)?);
+        let Some(node) = data.get(id) else {
+            return false;
+        };
+        if !visited.insert(id.to_owned())
+            || visited.len() > 32
+            || node.get("_visible") == Some(&Value::Bool(false))
+        {
+            return false;
         }
-        let action = (!text(node, "action").is_empty()).then(|| CompanionAction { action_type: "menu_action".into(), target: Some(id.clone()) });
-        let mut row = item(id, node, action);
-        if node.get("_checked") == Some(&Value::Bool(true)) { row.label.push_str(" ✓"); }
-        Some(row)
-    }).take(MAX_ITEMS).collect()
+        if !text(node, "action").is_empty() {
+            return true;
+        }
+        let target = if text(node, "target").is_empty() {
+            id
+        } else {
+            text(node, "target")
+        };
+        data.iter().any(|(child_id, child)| {
+            parent(child_id, child).as_deref() == Some(target)
+                && visible(child_id, data, &mut visited.clone())
+        })
+    }
+    metadata
+        .iter()
+        .filter(|(id, _)| id.as_str() != "root")
+        .filter_map(|(id, node)| {
+            if !visible(id, metadata, &mut HashSet::new()) {
+                return None;
+            }
+            let mut ancestor = parent(id, node);
+            let mut seen = HashSet::from([id.clone()]);
+            while let Some(current) = ancestor {
+                if !seen.insert(current.clone())
+                    || seen.len() > 32
+                    || !visible(&current, metadata, &mut HashSet::new())
+                {
+                    return None;
+                }
+                ancestor = parent(&current, metadata.get(&current)?);
+            }
+            let action = (!text(node, "action").is_empty()).then(|| CompanionAction {
+                action_type: "menu_action".into(),
+                target: Some(id.clone()),
+            });
+            let mut row = item(id, node, action);
+            if node.get("_checked") == Some(&Value::Bool(true)) {
+                row.label.push_str(" ✓");
+            }
+            Some(row)
+        })
+        .take(MAX_ITEMS)
+        .collect()
 }
 
 // Match the shell's visibility/checked expressions, evaluated on the host from
@@ -69,55 +121,120 @@ fn evaluate_guards(data: &mut Map<String, Value>) {
     for (id, node) in data.iter() {
         for (field, result) in [("when", "_visible"), ("checked", "_checked")] {
             let expression = text(node, field);
-            if expression.is_empty() { continue; }
+            if expression.is_empty() {
+                continue;
+            }
             let n = checks.len();
             checks.push((id.clone(), result));
             script.push_str(&format!("if ( {expression} ) >/dev/null 2>&1; then printf '{n}:1\\n'; else printf '{n}:0\\n'; fi\n"));
         }
     }
-    if checks.is_empty() { return; }
+    if checks.is_empty() {
+        return;
+    }
     // Fail closed if evaluation times out instead of advertising commands whose
     // prerequisites are unknown. timeout terminates the process group as well.
-    for (id, result) in &checks { data[id][*result] = Value::Bool(false); }
-    let Some(output) = local_output("bash", &["-c", &script]) else { return; };
+    for (id, result) in &checks {
+        data[id][*result] = Value::Bool(false);
+    }
+    let Some(output) = local_output("bash", &["-c", &script]) else {
+        return;
+    };
     for line in output.lines() {
         if let Some((n, value)) = line.split_once(':') {
-            if let Some((id, result)) = n.parse::<usize>().ok().and_then(|n| checks.get(n)) { data[id][*result] = Value::Bool(value == "1"); }
+            if let Some((id, result)) = n.parse::<usize>().ok().and_then(|n| checks.get(n)) {
+                data[id][*result] = Value::Bool(value == "1");
+            }
         }
     }
 }
 
 fn local_output(program: &str, args: &[&str]) -> Option<String> {
-    let mut child = std::process::Command::new("timeout").args(["--kill-after=1", "4", program]).args(args)
-        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+    let mut child = std::process::Command::new("timeout")
+        .args(["--kill-after=1", "4", program])
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
     let mut bytes = Vec::new();
-    child.stdout.take()?.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    child
+        .stdout
+        .take()?
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
     let status = child.wait().ok()?;
-    (status.success() && bytes.len() <= MAX_BYTES as usize).then(|| String::from_utf8_lossy(&bytes).into_owned())
+    (status.success() && bytes.len() <= MAX_BYTES as usize)
+        .then(|| String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn shell_quote(s: &str) -> String { format!("'{}'", s.replace('\'', "'\\''")) }
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
 
 fn add_providers(data: &mut Map<String, Value>) {
-    let providers: Vec<_> = data.iter().filter(|(_, node)| !text(node, "provider").is_empty()).map(|(id, node)| (id.clone(), text(node, "provider").to_owned())).collect();
+    let providers: Vec<_> = data
+        .iter()
+        .filter(|(_, node)| !text(node, "provider").is_empty())
+        .map(|(id, node)| (id.clone(), text(node, "provider").to_owned()))
+        .collect();
     for (id, provider) in providers {
         let rows = match provider.as_str() {
             "apps" => apps::entries(&omarchy_root()),
-            "fonts" => local_output("omarchy-font-list", &[]).unwrap_or_default().lines().filter(|s| !s.trim().is_empty()).map(|value| (value.to_owned(), format!("omarchy-font-set {}", shell_quote(value)))).collect(),
-            "power-profiles" => local_output("omarchy-powerprofiles-list", &[]).unwrap_or_default().lines().filter(|s| !s.trim().is_empty()).map(|value| (value.to_owned(), format!("omarchy-powerprofiles-set autodetect {}", shell_quote(value)))).collect(),
+            "fonts" => local_output("omarchy-font-list", &[])
+                .unwrap_or_default()
+                .lines()
+                .filter(|s| !s.trim().is_empty())
+                .map(|value| {
+                    (
+                        value.to_owned(),
+                        format!("omarchy-font-set {}", shell_quote(value)),
+                    )
+                })
+                .collect(),
+            "power-profiles" => local_output("omarchy-powerprofiles-list", &[])
+                .unwrap_or_default()
+                .lines()
+                .filter(|s| !s.trim().is_empty())
+                .map(|value| {
+                    (
+                        value.to_owned(),
+                        format!(
+                            "omarchy-powerprofiles-set autodetect {}",
+                            shell_quote(value)
+                        ),
+                    )
+                })
+                .collect(),
             _ => Vec::new(),
         };
         for (label, command) in rows.into_iter().take(512) {
             // Stable content-based id, independent of the provider's current order.
-            let row_id = format!("{id}.entry:{}", label.as_bytes().iter().map(|b| format!("{b:02x}")).collect::<String>());
-            if data.contains_key(&row_id) { continue; }
-            data.insert(row_id, serde_json::json!({"parent":id,"label":label,"action":command}));
+            let row_id = format!(
+                "{id}.entry:{}",
+                label
+                    .as_bytes()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            );
+            if data.contains_key(&row_id) {
+                continue;
+            }
+            data.insert(
+                row_id,
+                serde_json::json!({"parent":id,"label":label,"action":command}),
+            );
         }
     }
 }
 
 fn omarchy_root() -> PathBuf {
-    std::env::var_os("OMARCHY_PATH").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/usr/share/omarchy"))
+    std::env::var_os("OMARCHY_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/usr/share/omarchy"))
 }
 
 fn item(id: &str, node: &Value, action: Option<CompanionAction>) -> CompanionMenuItem {
@@ -316,17 +433,40 @@ mod tests {
     fn complete_root_menu_preserves_source_order_and_actions() {
         let source = parse_jsonc(r#"{"apps":{"label":"Apps"},"apps.a":{"label":"Terminal","action":"gtk-launch foot"},"learn":{"label":"Learn"},"learn.keys":{"label":"Keybindings","action":"omarchy-menu-keybindings"},"system":{"label":"System"},"system.lock":{"label":"Lock","action":"omarchy-system-lock"}}"#).unwrap();
         let menu = catalog(&source);
-        assert_eq!(menu.iter().filter(|r| r.parent_id.is_none()).map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Apps","Learn","System"]);
-        assert_eq!(menu.last().unwrap().action.as_ref().unwrap().target.as_deref(), Some("system.lock"));
+        assert_eq!(
+            menu.iter()
+                .filter(|r| r.parent_id.is_none())
+                .map(|r| r.label.as_str())
+                .collect::<Vec<_>>(),
+            ["Apps", "Learn", "System"]
+        );
+        assert_eq!(
+            menu.last()
+                .unwrap()
+                .action
+                .as_ref()
+                .unwrap()
+                .target
+                .as_deref(),
+            Some("system.lock")
+        );
     }
     #[test]
     fn hidden_ancestors_cycles_and_empty_folders_are_omitted() {
         let source = parse_jsonc(r#"{"hidden":{"label":"Hidden","_visible":false},"hidden.leaf":{"label":"Leaf","action":"x"},"empty":{"label":"Empty"},"cycle":{"parent":"cycle","label":"Cycle","action":"x"},"valid":{"label":"Visible","action":"x","_checked":true}}"#).unwrap();
-        assert_eq!(catalog(&source).iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Visible ✓"]);
+        assert_eq!(
+            catalog(&source)
+                .iter()
+                .map(|r| r.label.as_str())
+                .collect::<Vec<_>>(),
+            ["Visible ✓"]
+        );
     }
     #[test]
     fn jsonc_preserves_strings_and_rejects_unterminated_comments() {
-        let parsed = parse_jsonc(r#"{/*comment*/"items":{"link":{"label":"https://host/,}/*x*/",},},}"#).unwrap();
+        let parsed =
+            parse_jsonc(r#"{/*comment*/"items":{"link":{"label":"https://host/,}/*x*/",},},}"#)
+                .unwrap();
         assert_eq!(parsed["link"]["label"], "https://host/,}/*x*/");
         assert!(parse_jsonc("{/*").is_err());
     }
@@ -336,6 +476,8 @@ mod tests {
     }
     #[test]
     fn theme_targets_cannot_escape_roots_or_become_options() {
-        for invalid in ["", ".", "..", ".hidden", "-x", "a/b", "a b", "a;reboot"] { assert!(validate_theme_target(Some(invalid)).is_err()); }
+        for invalid in ["", ".", "..", ".hidden", "-x", "a/b", "a b", "a;reboot"] {
+            assert!(validate_theme_target(Some(invalid)).is_err());
+        }
     }
 }

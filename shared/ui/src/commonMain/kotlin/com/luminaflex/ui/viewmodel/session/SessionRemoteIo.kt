@@ -67,8 +67,10 @@ class SessionRemoteIo {
     }
 
     suspend fun uploadFile(engine: ProtocolEngine?, path: String, permissions: SessionPermissions): Result<FileTransferHandle>? {
-        if (path.isBlank() || !permissions.allowsFileTransfer()) return null
-        return engine?.requestFileTransfer(
+        if (path.isBlank()) return Result.failure(IllegalArgumentException("No file selected"))
+        if (!permissions.allowsFileTransfer()) return Result.failure(IllegalStateException("File transfer is disabled"))
+        val protocolEngine = engine ?: return Result.failure(IllegalStateException("Session is not connected"))
+        return protocolEngine.requestFileTransfer(
             FileTransferRequest(path = path, direction = TransferDirection.UPLOAD),
         )
     }

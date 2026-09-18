@@ -332,6 +332,9 @@ fun SessionScreen(
                         onCancelSunshinePairing = { viewModel.cancelSunshinePairing() },
                         onStartSunshine = { viewModel.startSunshineStream() },
                         onStopSunshine = { viewModel.stopSunshineStream() },
+                        onScreenshot = { copy -> viewModel.takeSunshineScreenshot(copy) },
+                        screenshotBusy = state.screenshotBusy,
+                        onSendImage = pickImage,
                         actionStatus = state.companionFeedback?.message,
                         canUndo = !state.companionLoading && state.companionFeedback?.validUndo(state.companionSnapshot) != null,
                         onUndo = { viewModel.undoDesktopMove() },
@@ -347,22 +350,6 @@ fun SessionScreen(
                                     .padding(horizontal = 12.dp, vertical = 12.dp)
                             },
                     )
-
-                    if (state.companionMode &&
-                        state.connectionStatus == ConnectionStatus.CONNECTED &&
-                        !state.watchOnlyMode
-                    ) {
-                        IconButton(
-                            onClick = pickImage,
-                            modifier =
-                                Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .luminaSafeDrawingPadding()
-                                    .padding(12.dp),
-                        ) {
-                            Icon(Icons.Rounded.Image, contentDescription = "Send image")
-                        }
-                    }
 
                     WhiteboardOverlay(
                         active = state.annotationMode,
