@@ -1,6 +1,10 @@
 # Contributing to LuminaFlex
 
-LuminaFlex is Kotlin Multiplatform + Compose over a Rust core. This gets you from clone to a passing build.
+LuminaFlex is Kotlin Multiplatform + Compose over a Rust core. This gets you
+from clone to a local build; it does not make CI, physical-device, off-site,
+packaged-iOS, or signed-release claims. See the
+[contributor/operator guide](docs/CONTRIBUTOR_OPERATOR_GUIDE.md) for the
+evidence boundaries and operator workflow.
 
 ## Development environment
 
@@ -147,7 +151,14 @@ make rust-prune-light # remove only incremental and dSYM caches
 
 1. Branch from `main`; keep PRs focused — one concern each.
 2. Imperative title; link the issue in the body.
-3. CI must pass: Rust build/clippy/test, Kotlin desktop tests + Android assemble, web tests, relay smoke, cargo-deny (advisories/bans/licenses). Transitive advisories that cannot be bumped are listed with reasons in `deny.toml`. The Codecov upload step requires a repo **`CODECOV_TOKEN`** Actions secret (`fail_ci_if_error: true`) — without it the `rust` job fails at coverage upload. GitHub withholds secrets from fork-PR runs, so external contributors will see that step red; maintainers re-run coverage on the PR branch or merge and rely on CI on `main`.
-4. Local pre-flight: `./scripts/ship.sh` (web + clippy + tests). **Don't run `ship.sh --publish` in a PR** — CI is the gate.
+3. Treat CI as a separate maintainer/review gate: it may run Rust
+   build/clippy/test, Kotlin desktop tests + Android assemble, web tests, relay
+   smoke, and cargo-deny. A local pass is not a CI result, and a missing or
+   failed CI job must remain visible rather than being converted into a local
+   release claim. Transitive advisories that cannot be bumped are listed with
+   reasons in `deny.toml`.
+4. Local pre-flight: `./scripts/ship.sh` (web + clippy + tests). The script
+   never commits or pushes unless `--publish` is explicitly supplied; do not
+   use `--publish` for a review-only change.
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) for design context and [docs/SECURITY.md](docs/SECURITY.md) before touching crypto or relay code.

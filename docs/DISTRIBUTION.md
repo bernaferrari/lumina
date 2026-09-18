@@ -1,17 +1,24 @@
 # Distribution (Chrome Remote Desktop parity — P6)
 
-End users cannot complete the CRD experience without installable artifacts. Engineering checklist:
+This page describes engineering artifacts and operator paths, not a published
+release. The repository currently supports source builds and local unsigned
+desktop packaging. No row below should be read as evidence of CI, physical,
+off-site, packaged-iOS, signing, notarization, or store validation.
 
 | Channel | Deliverable | Status |
 |---------|-------------|--------|
-| **macOS** | Signed `.dmg` or Mac App Store; notarized host + viewer | Unsigned DMG build verified; signing planned |
+| **macOS** | Signed `.dmg` or Mac App Store; notarized host + viewer | Local unsigned packaging path; signing/notarization unknown |
 | **Windows** | Signed MSI/MSIX; auto-update channel | Planned |
 | **Android** | Play Store listing; MediaProjection disclosures | Planned |
-| **iOS** | App Store viewer (host optional) | Planned |
+| **iOS** | Signed app shell with embedded current native framework | Framework/source integration only; packaged app and signing unknown |
 | **Chrome** | [Chrome Web Store](https://chrome.google.com/webstore) extension (not “Load unpacked”) | Planned |
-| **Relay** | Hosted HTTPS relay with TURN (`GET /v1/bootstrap`) | Self-host via `docker-compose.prod.yml` today |
+| **Relay** | Hosted HTTPS relay with TURN (`GET /v1/bootstrap`) | Self-host configuration exists; hosted/off-site acceptance unknown |
 
 ## Self-host relay (operators)
+
+The following is an operator configuration path, not a claim that the resulting
+relay has been deployed or accepted on a public network. Use a private test
+host first and keep the production environment file out of version control.
 
 ```bash
 cp infra/relay/prod.env.example infra/relay/prod.env
@@ -92,7 +99,7 @@ SKIP_MOBILE=1 ./scripts/build-rust.sh release
 # use packageMsi on Windows or packageDeb on Linux
 ```
 
-Artifacts land under `app/desktop/build/compose/binaries/main/` (`dmg`, `msi`, `deb`) and are copied to `./dist/` by `package-desktop.sh`. macOS Gatekeeper will block unsigned builds until you sign and notarize.
+Artifacts land under `app/desktop/build/compose/binaries/main/` (`dmg`, `msi`, `deb`) and are copied to `./dist/` by `package-desktop.sh`. macOS Gatekeeper will block unsigned builds until you sign and notarize. A locally produced installer is not a signed-distribution or clean-install result.
 
 ### Artifact identity manifest (LF-04/LF-42)
 
@@ -116,8 +123,36 @@ network, run the collector directly:
 
 The collector requires explicit artifact paths and fails for missing files. It
 does not invoke `cargo build`, `cargo run`, `gradle`, package managers, or
-network tools. Run its focused fixture test with:
+network tools. Its `collection.build_status` remains `not-recorded` even when
+the path came from a local build. Run its focused fixture test with:
 
 ```bash
 ./scripts/test-artifact-identity.sh
 ```
+
+## Local operator/contributor checklist
+
+Before sharing a build or asking for help, capture only the evidence needed for
+the question:
+
+```bash
+./scripts/release-metadata.sh --check
+./scripts/support-bundle.sh
+```
+
+For a package, also retain `dist/SHA256SUMS`,
+`dist/release-metadata.json`, and `dist/artifact-identity.json`. These identify
+the source and files observed on one machine; they do not attest to signing,
+notarization, CI, physical devices, an iOS app shell, or off-site behavior.
+
+For the first Linux host path, run `./scripts/setup-omarchy.sh --dry-run`, then
+the host `--doctor` command from [`omarchy-host.md`](omarchy-host.md) inside the
+logged-in graphical session. A successful doctor check means that known local
+prerequisites were found; it is not a remote-session acceptance result.
+
+The current known release limits are deliberately explicit: desktop Sunshine
+playback is unsupported, Sunshine audio playback is not claimed, the iOS
+XCFramework is not a distributable signed app, and the host/relay workflows are
+source/development paths. Use `CAPABILITY_EVIDENCE.md` and its JSON companion
+for the per-capability result vocabulary (`verified`, `partial`, `unsupported`,
+`unknown`).

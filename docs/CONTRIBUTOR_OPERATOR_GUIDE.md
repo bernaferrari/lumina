@@ -5,6 +5,12 @@ simulator observations, and release support are separate claims; the current
 status of platform claims is recorded in
 [`CAPABILITY_EVIDENCE.json`](CAPABILITY_EVIDENCE.json).
 
+This guide describes reproducible local work only. It intentionally does not
+claim a green CI run, a physical-device result, an off-site or DERP/WAN result,
+an installable/signed iOS application, or a signed/notarized distribution.
+Record unavailable evidence as `unknown` or `unsupported` instead of inferring
+it from a build, a simulator, or a same-LAN exercise.
+
 ## Reproducible local setup
 
 Use the checked-in toolchain and wrappers:
@@ -30,6 +36,38 @@ cargo test --manifest-path rust/Cargo.toml -p lumina-host-agent --all-targets
 
 Run `make test` before a broad merge. Do not turn a missing platform toolchain,
 failed CI job, or unavailable physical device into a passing evidence record.
+
+### Small local evidence ladder
+
+From a clean checkout, these checks exercise the repository's local contracts
+without requiring private files or a remote service:
+
+```bash
+git status --short
+./scripts/release-metadata.sh --check
+./scripts/test-release-metadata.sh
+./scripts/test-artifact-identity.sh
+python3 scripts/test-support-bundle.py
+```
+
+The broader local gate is `make test` (or `./scripts/ship.sh` when the full
+Rust/Kotlin/web pre-flight is desired). Those commands test the checkout and
+its available local toolchains; they do not validate CI, physical devices,
+off-site networks, packaged iOS, signing, notarization, or store delivery.
+
+Use the following meanings when reporting results:
+
+| Local action | It establishes | It does not establish |
+|---|---|---|
+| `release-metadata.sh --check` | Gradle, Rust, Android, iOS podspec, and web-extension version sources agree | that anything built, tested, signed, or shipped |
+| `test-release-metadata.sh` | the version-drift fixture and deterministic JSON contract pass | that the current platform can package or run |
+| `test-artifact-identity.sh` | the hash/identity collector handles its fixture safely | that an artifact was built, tested, trusted, or signed |
+| `test-support-bundle.py` | the diagnostics allowlist and rejection path pass | that the captured product runtime is healthy |
+| `make test` / `ship.sh` | the configured local correctness gates pass | CI status or runtime equivalence on other platforms |
+
+Do not attach generated `build/`, `dist/`, credentials, pairing files, or
+runtime configuration to an issue unless the report explicitly requires it and
+the sensitive fields have been removed.
 
 ## Module and extension boundaries
 
@@ -70,6 +108,22 @@ For a deliberate source checkout deployment, use the host guide in
 [`docs/omarchy-host.md`](omarchy-host.md). Do not weaken firewall, compositor,
 or input policy automatically to make setup appear successful.
 
+For a local operator smoke path, keep the development relay on its documented
+local ports and bring it up only for the duration of the exercise:
+
+```bash
+docker compose up --build
+# run the host/viewer exercise from docs/omarchy-host.md or the app
+docker compose down
+```
+
+The compose stack is development infrastructure, not a hosted or off-site
+relay deployment. Before operating a real relay, use
+[`DISTRIBUTION.md`](DISTRIBUTION.md), review TLS and TURN settings, keep
+`RELAY_STATE_KEY` in a secret manager outside the data volume, and make a
+backup/rotation plan. The repository does not claim that a public relay or
+cross-network route has been accepted.
+
 ## Diagnostics and privacy
 
 Generate the allowlist-only support archive with:
@@ -78,11 +132,30 @@ Generate the allowlist-only support archive with:
 ./scripts/support-bundle.sh
 ```
 
-The archive contains build identity and generated quality evidence only. It
-excludes logs, credentials, endpoints, hostnames, IP addresses, clipboard
-contents, screenshots, and user files. New diagnostic fields require an
-explicit privacy review and an allowlist update; never add raw exceptions or
+The archive contains build identity and explicitly allowlisted generated
+quality evidence only. It excludes logs, credentials, endpoints, hostnames, IP
+addresses, clipboard contents, screenshots, and user files. Inspect the
+generated manifest before sharing it. This archive proves what metadata was
+captured; it does not prove that the identified build passed a runtime,
+physical-device, off-site, CI, or release gate. New diagnostic fields require
+an explicit privacy review and an allowlist update; never add raw exceptions or
 session payloads.
+
+For release-oriented local artifacts:
+
+```bash
+./scripts/package-desktop.sh
+# or, when current Rust release binaries already exist and only the CLI bundle is needed:
+SKIP_RUST=1 SKIP_GRADLE=1 ./scripts/package-desktop.sh
+```
+
+`package-desktop.sh` is fail-closed for the current desktop OS and writes
+`dist/SHA256SUMS`, `dist/release-metadata.json`, and
+`dist/artifact-identity.json`. It produces unsigned local artifacts only;
+these files are identity/provenance observations, not signing, notarization,
+CI, packaged-iOS, physical-device, or store evidence. The mobile build script
+can produce native libraries/XCFrameworks, but the repository still has no
+distributable signed iOS app shell.
 
 ## Security and contribution workflow
 
@@ -104,6 +177,13 @@ Before opening a change:
    when the change crosses module boundaries.
 5. Record unavailable runtime evidence as `unknown` or `unsupported`; do not
    promote CI, emulator, simulator, or same-LAN observations to release claims.
+
+For changes that add or redistribute a component, check its license/notice
+source (including `rust/lumina-sunshine/NOTICE-STARFIRE` where applicable),
+record any upstream modification, and keep the distribution status in
+`docs/DISTRIBUTION.md` truthful. Documentation changes should link to a
+repeatable local command or to an evidence-manifest entry rather than using a
+version number, commit title, or badge as proof.
 
 The repository's root `AGENTS.md` is authoritative for session completion and
 beads synchronization requirements.

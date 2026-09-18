@@ -18,6 +18,19 @@ In particular, emulator/simulator evidence does not become physical-device
 evidence, a CI compile does not become runtime equivalence, and a Tailscale lab
 does not become public/off-site WAN acceptance.
 
+The local identity helpers are intentionally narrower than capability evidence:
+
+- `./scripts/release-metadata.sh --check` checks that version sources agree; it
+  does not build or sign anything.
+- `./scripts/artifact-identity.sh --artifact NAME=PATH ...` hashes explicit
+  existing files and records source/toolchain identity; it does not prove that
+  an artifact was built, tested, installed, or trusted.
+- `./scripts/support-bundle.sh` packages an explicit allowlist of metadata and
+  generated evidence; it does not turn missing runtime evidence into a pass.
+- `./scripts/package-desktop.sh` is a local unsigned packaging path for the
+  current desktop OS. It does not provide a signed installer, a packaged iOS
+  app, or store/release validation.
+
 For a privacy-safe build identity and diagnostics archive, run:
 
 ```bash
@@ -29,4 +42,5 @@ and allowlisted generated quality evidence. It excludes logs, environment
 variables, credentials, account identifiers, addresses, hostnames, clipboard
 contents, screenshots, endpoints, and user files. The script's `system.json`
 build identity is descriptive evidence for the captured archive, not proof of
-runtime support.
+runtime support, CI status, physical-device behavior, off-site networking,
+signing, or distribution readiness.
