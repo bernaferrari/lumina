@@ -5,6 +5,8 @@ set -euo pipefail
 # safe to preview with --dry-run.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DRY_RUN=0
+ACTION="install"
+DELETE_TRUST=0
 ADDRESS=""
 PAIRING=""
 HOST_BINARY=""
@@ -15,9 +17,11 @@ for arg in "$@"; do
     --binary=*) HOST_BINARY="${arg#*=}" ;;
     --bind=*) BIND="${arg#*=}" ;;
     --dry-run) DRY_RUN=1 ;;
+    --uninstall) ACTION="uninstall" ;;
+    --delete-trust) DELETE_TRUST=1 ;;
     --address=*) ADDRESS="${arg#*=}" ;;
     --pairing=*) PAIRING="${arg#*=}" ;;
-    *) echo "usage: $0 [--dry-run] [--binary=PATH] [--bind=IP:PORT] [--address=HOST:PORT] [--pairing=PATH]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--dry-run] [--uninstall [--delete-trust]] [--binary=PATH] [--bind=IP:PORT] [--address=HOST:PORT] [--pairing=PATH]" >&2; exit 2 ;;
   esac
 done
 
@@ -27,10 +31,32 @@ IDENTITY_DIR="$DATA_DIR/host-identity"
 PASSWORD_FILE="$DATA_DIR/host-password"
 SERVICE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 run() { if ((DRY_RUN)); then printf '+ %q' "$@"; printf '\n'; else "$@"; fi; }
+run_optional() { if ((DRY_RUN)); then printf '+ %q' "$@"; printf '\n'; else "$@" || true; fi; }
 
 if [[ -n "$PAIRING" && -z "$ADDRESS" || -z "$PAIRING" && -n "$ADDRESS" ]]; then
   echo "Use --address and --pairing together." >&2; exit 2
 fi
+
+SERVICE="$SERVICE_DIR/lumina-host-agent.service"
+if [[ "$ACTION" == "uninstall" ]]; then
+  [[ -z "$ADDRESS" && -z "$PAIRING" && -z "$HOST_BINARY" ]] || {
+    echo "--uninstall cannot be combined with --binary, --address, or --pairing." >&2
+    exit 2
+  }
+  run_optional systemctl --user disable --now lumina-host-agent.service
+  run_optional rm -f "$SERVICE" "$BIN_DIR/lumina-host-agent"
+  if ((DELETE_TRUST)); then
+    run rm -f "$PASSWORD_FILE"
+    run rm -rf "$IDENTITY_DIR"
+    echo "Omarchy host service and trust data removed."
+  else
+    echo "Omarchy host service removed; trust data retained at $DATA_DIR."
+    echo "Run again with --uninstall --delete-trust to remove the host identity and password."
+  fi
+  run_optional systemctl --user daemon-reload
+  exit 0
+fi
+
 run mkdir -p "$BIN_DIR" "$IDENTITY_DIR" "$SERVICE_DIR"
 if (( ! DRY_RUN )); then
   if [[ -z "$HOST_BINARY" ]]; then
@@ -38,6 +64,9 @@ if (( ! DRY_RUN )); then
     HOST_BINARY="$ROOT/rust/target/release/lumina-host-agent"
   fi
   # Replace the inode atomically so upgrading a running host cannot truncate it.
+  if [[ -x "$BIN_DIR/lumina-host-agent" ]]; then
+    cp -f "$BIN_DIR/lumina-host-agent" "$BIN_DIR/lumina-host-agent.previous"
+  fi
   install -m 0755 "$HOST_BINARY" "$BIN_DIR/lumina-host-agent.next"
   mv -f "$BIN_DIR/lumina-host-agent.next" "$BIN_DIR/lumina-host-agent"
   if [[ ! -s "$PASSWORD_FILE" ]]; then
@@ -51,7 +80,6 @@ else
   run head -c 32 /dev/urandom '>' "$PASSWORD_FILE"
 fi
 
-SERVICE="$SERVICE_DIR/lumina-host-agent.service"
 # systemd expands both specifiers and environment references in ExecStart.
 unit_quote() {
   local value="$1"
@@ -97,4 +125,18 @@ if ((${#session_vars[@]})); then
 fi
 run systemctl --user enable lumina-host-agent.service
 run systemctl --user restart lumina-host-agent.service
+if (( ! DRY_RUN )); then
+  if ! systemctl --user is-active --quiet lumina-host-agent.service; then
+    echo "Host service failed its post-update health check; attempting rollback." >&2
+    if [[ -x "$BIN_DIR/lumina-host-agent.previous" ]]; then
+      mv -f "$BIN_DIR/lumina-host-agent.previous" "$BIN_DIR/lumina-host-agent"
+      systemctl --user restart lumina-host-agent.service || true
+    fi
+    exit 1
+  fi
+  rm -f "$BIN_DIR/lumina-host-agent.previous"
+else
+  run systemctl --user is-active --quiet lumina-host-agent.service
+  run rm -f "$BIN_DIR/lumina-host-agent.previous"
+fi
 echo "Omarchy host setup complete. Pairing export requires --address and --pairing."
