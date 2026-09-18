@@ -12,6 +12,21 @@ data class SunshineStreamRequest(
     val bitrateKbps: Int = 6000,
 )
 
+/** Capabilities backed by the platform's native Sunshine session and presenter. */
+enum class SunshinePlaybackCapability {
+    VIDEO,
+    AUDIO,
+}
+
+/** Raised when a platform cannot safely provide a requested Sunshine capability. */
+class SunshineUnsupportedCapabilityException(
+    val capability: SunshinePlaybackCapability,
+    val platform: String,
+    operation: String,
+) : UnsupportedOperationException(
+        "Sunshine ${capability.name.lowercase()} playback is unavailable on $platform for $operation",
+    )
+
 enum class SunshineStreamPhase { IDLE, WAITING_FOR_SURFACE, CONNECTING, STREAMING, FAILED }
 
 data class SunshineStreamState(
@@ -51,3 +66,6 @@ expect suspend fun sunshinePairClient(host: String, pin: String, identityJson: S
 
 /** Codecs the local platform can decode for a Sunshine surface. */
 expect fun sunshineAvailableCodecs(): Set<String>
+
+/** Native Sunshine playback capabilities actually available on this platform. */
+expect fun sunshinePlaybackCapabilities(): Set<SunshinePlaybackCapability>

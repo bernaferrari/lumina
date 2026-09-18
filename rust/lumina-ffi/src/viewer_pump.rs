@@ -13,7 +13,7 @@ use lumina_transport::StreamMetricsSampler;
 #[cfg(feature = "software-decode")]
 use crate::engine::SessionLease;
 #[cfg(feature = "software-decode")]
-use crate::{FrameCallback, LuminaStreamMetrics, LuminaVideoFrame, MetricsCallback};
+use crate::{FrameCallback, LuminaVideoFrame, MetricsCallback};
 
 pub(crate) fn maybe_decrypt_packet(packet: &mut VideoPacket, decryptor: &Mutex<Decryptor>) -> bool {
     if !packet.encrypted {
@@ -106,6 +106,9 @@ pub(crate) fn process_video_packet(
     let decode_started = std::time::Instant::now();
     let transport_us = (latency_ms * 1000.0).max(0.0) as u64;
     let now_us = unix_now_us();
+    state
+        .sampler
+        .record_delivered(packet.timestamp_us, packet.payload.len());
     if let Some(surface) = crate::presentation::surface_for(&state.session) {
         match decoder.decode_zero_copy(
             &packet.payload,
@@ -123,12 +126,14 @@ pub(crate) fn process_video_packet(
                 let height = decoded.height;
                 let timestamp_us = decoded.timestamp_us;
                 let pixel_buffer = decoded.take_pixel_buffer_ptr();
+                state.sampler.record_decoded();
                 let presented = crate::presentation::enqueue(
                     &surface,
                     pixel_buffer,
                     i64::try_from(timestamp_us).unwrap_or(i64::MAX),
                 );
                 if presented {
+                    state.sampler.record_presented();
                     maybe_cache_gpu_screenshot(
                         width,
                         height,
@@ -151,7 +156,6 @@ pub(crate) fn process_video_packet(
                         width,
                         height,
                         timestamp_us,
-                        packet.payload.len(),
                         latency_ms,
                         frame_callback,
                         &session,
@@ -216,9 +220,7 @@ pub(crate) fn process_video_packet(
     };
 
     state.sampler.set_latency_ms(latency_ms);
-    state
-        .sampler
-        .record_frame(packet.timestamp_us, packet.payload.len());
+    state.sampler.record_decoded();
     let frame = LuminaVideoFrame {
         width: decoded.width,
         height: decoded.height,
@@ -251,6 +253,7 @@ pub(crate) fn process_video_packet(
     if !emit_frame_callback_if_current(&state.session, frame_callback, frame) {
         return;
     }
+    state.sampler.record_presented();
 
     let Some(metrics_callback) = metrics_callback else {
         return;
@@ -261,13 +264,7 @@ pub(crate) fn process_video_packet(
     if !state.session_is_current() {
         return;
     }
-    metrics_callback.on_metrics(LuminaStreamMetrics {
-        latency_ms: snapshot.latency_ms,
-        fps: snapshot.fps,
-        bitrate_kbps: snapshot.bitrate_kbps,
-        packet_loss: snapshot.packet_loss,
-        jitter_ms: snapshot.jitter_ms,
-    });
+    metrics_callback.on_metrics(snapshot.into());
 }
 
 #[cfg(feature = "software-decode")]
@@ -275,7 +272,6 @@ fn emit_gpu_frame(
     width: u32,
     height: u32,
     timestamp_us: u64,
-    payload_len: usize,
     latency_ms: f64,
     frame_callback: &Arc<dyn FrameCallback>,
     session: &SessionLease,
@@ -286,7 +282,6 @@ fn emit_gpu_frame(
         return;
     }
     state.sampler.set_latency_ms(latency_ms);
-    state.sampler.record_frame(timestamp_us, payload_len);
     // Empty RGBA tells Compose to skip Skia; screenshot pixels live in last_frame.
     let _ = emit_frame_callback_if_current(
         session,
@@ -381,13 +376,7 @@ fn emit_metrics(
     let Some(snapshot) = state.sampler.maybe_snapshot(15) else {
         return;
     };
-    metrics_callback.on_metrics(LuminaStreamMetrics {
-        latency_ms: snapshot.latency_ms,
-        fps: snapshot.fps,
-        bitrate_kbps: snapshot.bitrate_kbps,
-        packet_loss: snapshot.packet_loss,
-        jitter_ms: snapshot.jitter_ms,
-    });
+    metrics_callback.on_metrics(snapshot.into());
 }
 
 #[cfg(all(test, feature = "software-decode"))]

@@ -37,7 +37,7 @@ use crate::viewer_pump;
 use crate::{
     AudioCallback, ChatCallback, ClipboardCallback, CollabCallback, EncodedPacketCallback,
     FileTransferCallback, FrameCallback, LuminaDisplay, LuminaEncodedPacket, LuminaFfiError,
-    LuminaStreamMetrics, MetricsCallback,
+    MetricsCallback,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -726,6 +726,10 @@ pub fn webrtc_start_encoded_frame_pump(
         let mut last_timestamp = None;
 
         while let Some(packet) = packet_rx.blocking_recv() {
+            sampler.record_queue_depth(
+                packet_rx.len(),
+                lumina_transport::latest::ENCODED_QUEUE_CAPACITY,
+            );
             if last_timestamp.is_some_and(|last| packet.timestamp_us <= last) {
                 continue;
             }
@@ -741,13 +745,7 @@ pub fn webrtc_start_encoded_frame_pump(
             });
 
             if let Some(snapshot) = sampler.maybe_snapshot(15) {
-                metrics_callback.on_metrics(LuminaStreamMetrics {
-                    latency_ms: snapshot.latency_ms,
-                    fps: snapshot.fps,
-                    bitrate_kbps: snapshot.bitrate_kbps,
-                    packet_loss: snapshot.packet_loss,
-                    jitter_ms: snapshot.jitter_ms,
-                });
+                metrics_callback.on_metrics(snapshot.into());
             }
         }
     });

@@ -4,6 +4,8 @@ import android.view.Surface
 import android.util.Log
 import com.luminaflex.domain.model.VideoCodec
 import com.luminaflex.engine.audio.RemoteAudioPlayer
+import com.luminaflex.engine.audio.SunshineAudioJitterBuffer
+import com.luminaflex.engine.audio.SunshineAudioPacket
 import com.luminaflex.engine.decode.EncodedVideoPacket
 import kotlinx.coroutines.*
 
@@ -33,6 +35,11 @@ actual fun sunshineAvailableCodecs(): Set<String> = buildSet {
     if (com.luminaflex.engine.decode.AndroidMediaCodecSupport.isDecoderAvailable(VideoCodec.H265)) add("hevc")
     if (com.luminaflex.engine.decode.AndroidMediaCodecSupport.isDecoderAvailable(VideoCodec.H264)) add("h264")
 }
+
+actual fun sunshinePlaybackCapabilities(): Set<SunshinePlaybackCapability> = setOf(
+    SunshinePlaybackCapability.VIDEO,
+    SunshinePlaybackCapability.AUDIO,
+)
 
 /** Native Android adapter for [SunshineSession]; lifecycle remains in commonMain. */
 internal class AndroidSunshineSessionBackend : SunshineSessionBackend<Surface> {
@@ -72,6 +79,7 @@ private class AndroidSunshineSessionConnection(
 ) : SunshineSessionConnection {
     private var closed = false
     private val audioPlayer = RemoteAudioPlayer()
+    private val audioBuffer = SunshineAudioJitterBuffer()
 
     override suspend fun poll(): SunshineDecodedFrame? {
         check(!closed) { "Sunshine connection is closed" }
@@ -82,11 +90,18 @@ private class AndroidSunshineSessionConnection(
             // owns the platform queue and drops when its bounded queue is full.
             for (index in 0 until MAX_AUDIO_PACKETS_PER_POLL) {
                 val audio = native.pollAudio() ?: break
-                audioPlayer.playPcm(
-                    samples = audio.pcmS16le,
-                    sampleRate = audio.sampleRate.toInt(),
-                    channels = audio.channels.toInt(),
+                audioBuffer.offer(
+                    SunshineAudioPacket(
+                        sequence = audio.sequence.toInt(),
+                        rtpTimestamp = audio.rtpTimestamp.toLong(),
+                        sampleRate = audio.sampleRate.toInt(),
+                        channels = audio.channels.toInt(),
+                        pcmS16le = audio.pcmS16le,
+                    ),
                 )
+            }
+            audioBuffer.drain(System.nanoTime() / 1_000L).forEach { audio ->
+                audioPlayer.playPcm(audio.pcmS16le, audio.sampleRate, audio.channels)
             }
             val packet = native.pollFrame()
             val rendered = if (packet == null) decoder.drainPending() else decoder.decode(EncodedVideoPacket(
@@ -117,6 +132,7 @@ private class AndroidSunshineSessionConnection(
     override suspend fun close() {
         if (closed) return
         closed = true
+        audioBuffer.reset()
         audioPlayer.stop()
         runCatching { native.stop() }
         runCatching { native.destroy() }

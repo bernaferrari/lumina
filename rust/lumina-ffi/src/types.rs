@@ -1,4 +1,5 @@
 use lumina_core::file_browser::DirListPayload;
+use lumina_transport::StreamMetricsSnapshot;
 
 #[derive(uniffi::Record, Clone)]
 pub struct LuminaVideoFrame {
@@ -25,6 +26,40 @@ pub struct LuminaStreamMetrics {
     pub bitrate_kbps: f64,
     pub packet_loss: f64,
     pub jitter_ms: f64,
+    pub delivered_frames: u64,
+    pub delivered_fps: f64,
+    pub decoded_frames: u64,
+    pub decoded_fps: f64,
+    pub presented_frames: u64,
+    pub presented_fps: f64,
+    pub frame_age_ms: f64,
+    pub queue_depth: u32,
+    pub queue_capacity: u32,
+    pub backpressure_ms: f64,
+    pub backpressure_events: u64,
+}
+
+impl From<StreamMetricsSnapshot> for LuminaStreamMetrics {
+    fn from(snapshot: StreamMetricsSnapshot) -> Self {
+        Self {
+            latency_ms: snapshot.latency_ms,
+            fps: snapshot.fps,
+            bitrate_kbps: snapshot.bitrate_kbps,
+            packet_loss: snapshot.packet_loss,
+            jitter_ms: snapshot.jitter_ms,
+            delivered_frames: snapshot.delivered_frames,
+            delivered_fps: snapshot.delivered_fps,
+            decoded_frames: snapshot.decoded_frames,
+            decoded_fps: snapshot.decoded_fps,
+            presented_frames: snapshot.presented_frames,
+            presented_fps: snapshot.presented_fps,
+            frame_age_ms: snapshot.frame_age_ms,
+            queue_depth: snapshot.queue_depth,
+            queue_capacity: snapshot.queue_capacity,
+            backpressure_ms: snapshot.backpressure_ms,
+            backpressure_events: snapshot.backpressure_events,
+        }
+    }
 }
 
 #[derive(uniffi::Record, Clone)]

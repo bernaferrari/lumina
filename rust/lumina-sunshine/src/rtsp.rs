@@ -199,14 +199,8 @@ pub fn handshake(
         )));
     }
     let sdp = parse_sdp(&describe.body)?;
-    // Sunshine always requests CONTROL_V2 (bit 0) as a preference, including
-    // on LANs where media encryption is optional. Other requested bits signal
-    // mandatory media encryption, which this backend cannot yet fulfill.
-    if requires_encrypted_media(sdp.encryption_requested) && cfg.encryption_enabled == 0 {
-        return Err(Error::Protocol(
-            "host requests encrypted media; plaintext-only backend refused before ANNOUNCE".into(),
-        ));
-    }
+    let mut announced = cfg.clone();
+    announced.encryption_enabled = selected_encryption(&sdp)?;
     let target = c.target().to_string();
     let mut ports = StreamSetup::default();
     let mut session_id = String::new();
@@ -270,7 +264,7 @@ pub fn handshake(
     if session_id.is_empty() {
         return Err(Error::Protocol("SETUP returned no Session header".into()));
     }
-    let body = announce(cfg, codec, &target);
+    let body = announce(&announced, codec, &target);
     let r = c.request(
         "ANNOUNCE",
         None,
@@ -306,8 +300,32 @@ pub fn handshake(
     })
 }
 
+#[cfg(test)]
 fn requires_encrypted_media(requested: u32) -> bool {
-    requested & !1 != 0
+    requested & (crate::ENC_VIDEO | crate::ENC_AUDIO) != 0
+}
+
+pub(crate) fn selected_encryption(sdp: &SdpInfo) -> Result<u32, Error> {
+    let known = crate::ENC_CONTROL_V2 | crate::ENC_VIDEO | crate::ENC_AUDIO;
+    if sdp.encryption_requested & !known != 0 {
+        return Err(Error::Protocol(
+            "host requests an unsupported Sunshine encryption mode".into(),
+        ));
+    }
+    let enabled = sdp.encryption_supported & known;
+    if sdp.encryption_requested & crate::ENC_CONTROL_V2 != 0 && enabled & crate::ENC_CONTROL_V2 == 0
+    {
+        return Err(Error::Protocol(
+            "host requests control v2 encryption but does not advertise it".into(),
+        ));
+    }
+    let required_media = sdp.encryption_requested & (crate::ENC_VIDEO | crate::ENC_AUDIO);
+    if required_media & !enabled != 0 {
+        return Err(Error::Protocol(
+            "host requires media encryption that this host does not advertise".into(),
+        ));
+    }
+    Ok(enabled)
 }
 
 fn parse_sdp(body: &[u8]) -> Result<SdpInfo, Error> {
@@ -373,7 +391,14 @@ fn announce(c: &AnnounceConfig, codec: Codec, host: &str) -> String {
         "a=x-nv-aqos.coupledAq:1".into(),
         format!("a=x-nv-general.serverAddress:{host}"),
         "a=x-nv-general.featureFlags:135".into(),
-        "a=x-nv-general.useReliableUdp:1".into(),
+        format!(
+            "a=x-nv-general.useReliableUdp:{}",
+            if c.encryption_enabled & crate::ENC_CONTROL_V2 != 0 {
+                13
+            } else {
+                1
+            }
+        ),
         format!(
             "a=x-nv-clientSupportHevc:{}",
             u8::from(matches!(codec, Codec::Hevc))
@@ -516,10 +541,51 @@ mod tests {
     }
 
     #[test]
-    fn default_control_preference_does_not_imply_mandatory_media_encryption() {
+    fn control_preference_does_not_imply_mandatory_media_encryption() {
         assert!(!requires_encrypted_media(0));
-        assert!(!requires_encrypted_media(1));
-        assert!(requires_encrypted_media(7));
+        assert!(!requires_encrypted_media(crate::ENC_CONTROL_V2));
+        assert!(requires_encrypted_media(crate::ENC_VIDEO));
+        assert!(requires_encrypted_media(crate::ENC_AUDIO));
+    }
+
+    #[test]
+    fn encryption_negotiation_is_advertised_and_fail_closed() {
+        // Pinned Starfire SdpInfo fixture: encryption_supported=5 means
+        // control v2 (1) + audio (4), while encryption_requested=1 makes
+        // control v2 mandatory. The negotiated mask preserves both bits.
+        let pinned = SdpInfo {
+            encryption_supported: crate::ENC_CONTROL_V2 | crate::ENC_AUDIO,
+            encryption_requested: crate::ENC_CONTROL_V2,
+            ..Default::default()
+        };
+        assert_eq!(selected_encryption(&pinned).unwrap(), 5);
+
+        let sdp = SdpInfo {
+            encryption_supported: crate::ENC_CONTROL_V2 | crate::ENC_VIDEO | crate::ENC_AUDIO,
+            encryption_requested: crate::ENC_CONTROL_V2,
+            ..Default::default()
+        };
+        assert_eq!(selected_encryption(&sdp).unwrap(), 7);
+
+        let unsupported = SdpInfo {
+            encryption_requested: 0x08,
+            ..Default::default()
+        };
+        assert!(selected_encryption(&unsupported).is_err());
+
+        let mandatory_missing = SdpInfo {
+            encryption_supported: crate::ENC_CONTROL_V2,
+            encryption_requested: crate::ENC_CONTROL_V2 | crate::ENC_VIDEO,
+            ..Default::default()
+        };
+        assert!(selected_encryption(&mandatory_missing).is_err());
+    }
+
+    #[test]
+    fn control_v2_selects_reliable_udp_13() {
+        let mut cfg = AnnounceConfig::default();
+        cfg.encryption_enabled = crate::ENC_CONTROL_V2;
+        assert!(announce(&cfg, Codec::Hevc, "host").contains("useReliableUdp:13"));
     }
 
     #[test]

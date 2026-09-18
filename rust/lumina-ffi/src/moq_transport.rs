@@ -24,7 +24,7 @@ use tokio::sync::{mpsc, watch};
 use crate::viewer_pump;
 use crate::{
     to_lumina_display, EncodedPacketCallback, LuminaDisplay, LuminaEncodedPacket, LuminaFfiError,
-    LuminaStreamMetrics, MetricsCallback, ENGINE,
+    MetricsCallback, ENGINE,
 };
 
 pub(crate) fn clear_moq_flag() {
@@ -262,6 +262,10 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
         let mut sampler = StreamMetricsSampler::new(latency_ms);
         let mut last_timestamp = None;
         while let Some(packet) = encoded_rx.blocking_recv() {
+            sampler.record_queue_depth(
+                encoded_rx.len(),
+                lumina_transport::latest::ENCODED_QUEUE_CAPACITY,
+            );
             if last_timestamp.is_some_and(|last| packet.timestamp_us <= last) {
                 continue;
             }
@@ -278,13 +282,7 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
             if let (Some(metrics_callback), Some(snapshot)) =
                 (metrics_callback.as_ref(), sampler.maybe_snapshot(15))
             {
-                metrics_callback.on_metrics(LuminaStreamMetrics {
-                    latency_ms: snapshot.latency_ms,
-                    fps: snapshot.fps,
-                    bitrate_kbps: snapshot.bitrate_kbps,
-                    packet_loss: snapshot.packet_loss,
-                    jitter_ms: snapshot.jitter_ms,
-                });
+                metrics_callback.on_metrics(snapshot.into());
             }
         }
     });

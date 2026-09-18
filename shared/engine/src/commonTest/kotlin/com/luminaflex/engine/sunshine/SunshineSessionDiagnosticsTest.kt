@@ -104,6 +104,23 @@ class SunshineSessionDiagnosticsTest {
         assertTrue(diagnostic.userMessage.isNotBlank())
     }
 
+    @Test
+    fun unsupportedPlatformCapabilityMapsToStableRedactedFailure() {
+        val error = SunshineUnsupportedCapabilityException(
+            capability = SunshinePlaybackCapability.AUDIO,
+            platform = "ios",
+            operation = "native Sunshine audio session",
+        )
+        val diagnostic = sunshineSessionDiagnostic(error)
+
+        assertEquals(SunshineSessionDiagnosticCode.UNSUPPORTED_CAPABILITY, diagnostic.code)
+        assertEquals(SunshineSessionDiagnosticCategory.CAPABILITY, diagnostic.category)
+        assertEquals(SunshineSessionRecoveryAction.NONE, diagnostic.recoveryAction)
+        assertEquals(SunshineSessionRecoveryState.NONE, diagnostic.recoveryState)
+        assertFalse(diagnostic.userMessage.contains("ios"))
+        assertFalse(diagnostic.userMessage.contains("audio"))
+    }
+
     private fun assertDiagnostic(
         error: Throwable,
         context: SunshineFailureContext,

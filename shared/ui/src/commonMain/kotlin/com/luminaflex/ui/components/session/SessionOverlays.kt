@@ -145,6 +145,16 @@ internal fun SessionDevMetrics(state: SessionUiState) {
         detailLines =
         buildList {
             add("Quality · ${state.streamQualityLabel}")
+            if (state.metrics.deliveredFps > 0.0 || state.metrics.decodedFps > 0.0 || state.metrics.presentedFps > 0.0) {
+                add(
+                    "Frames · ${state.metrics.deliveredFps.roundToInt()} delivered · " +
+                        "${state.metrics.decodedFps.roundToInt()} decoded · " +
+                        "${state.metrics.presentedFps.roundToInt()} presented",
+                )
+            }
+            if (state.metrics.frameAgeMs > 0.0) {
+                add("Frame age · ${state.metrics.frameAgeMs.roundToInt()} ms")
+            }
             if (!state.viewportPreset.isFull) {
                 add("Window size · ${state.viewportPreset.label}")
             }

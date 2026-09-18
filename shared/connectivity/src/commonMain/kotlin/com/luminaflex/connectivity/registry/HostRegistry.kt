@@ -17,6 +17,7 @@ data class RegisteredHost(
     val platform: Platform,
     val path: ConnectivityPath,
     val transport: TransportType = TransportType.QUIC,
+    val routeState: HostRouteState = HostRouteState.cached(path),
 )
 
 @Singleton
@@ -45,17 +46,83 @@ class HostRegistry {
 
     suspend fun snapshot(): List<RegisteredHost> = mutex.withLock { hosts.values.toList() }
 
-    // Cached endpoints remain useful for connection attempts, but are not presence.
-    suspend fun toRemoteHosts(discoveredIds: Set<String>): List<RemoteHost> = snapshot().filter { it.id in discoveredIds }.map { entry ->
-        RemoteHost(
-            id = entry.id,
-            displayName = entry.displayName,
-            platform = entry.platform,
-            online = entry.path != ConnectivityPath.PRECONNECT,
-            address = entry.address,
-            port = entry.port,
-            path = entry.path,
-            capabilities = Capability(transport = entry.transport),
+    /**
+     * Cached endpoints remain useful for connection attempts, but are not presence.
+     *
+     * [preserveCachedEndpoints] is used only when one of the discovery backends failed.
+     * It keeps the address-book surface stable while marking retained entries offline;
+     * an exception or an empty source result must never turn stale cache into presence.
+     */
+    suspend fun toRemoteHosts(
+        discoveredIds: Set<String>,
+        preserveCachedEndpoints: Boolean = false,
+    ): List<RemoteHost> = snapshot()
+        .filter { it.id in discoveredIds || preserveCachedEndpoints }
+        .map { entry ->
+            RemoteHost(
+                id = entry.id,
+                displayName = entry.displayName,
+                platform = entry.platform,
+                online = entry.id in discoveredIds && entry.routeState.isAuthoritativelyPresent,
+                address = entry.address,
+                port = entry.port,
+                path = entry.path,
+                capabilities = Capability(transport = entry.transport),
+            )
+        }
+
+    /**
+     * Entries absent from a completed discovery snapshot are unknown, not absent and not
+     * present. Keep their endpoint while removing the stale presence claim. A backend
+     * failure can pass [RecoveryState.RETRY_DISCOVERY] to make the retry actionable.
+     */
+    suspend fun markUndiscovered(
+        discoveredIds: Set<String>,
+        recovery: RecoveryState = RecoveryState.NONE,
+    ) = mutex.withLock {
+        hosts.keys.toList().forEach { id ->
+            val entry = hosts[id] ?: return@forEach
+            if (id !in discoveredIds) {
+                hosts[id] = entry.copy(
+                    routeState = entry.routeState.copy(
+                        presenceSource = PresenceSource.NONE,
+                        presence = PresenceState.UNKNOWN,
+                        recovery = recovery,
+                    ),
+                )
+            }
+        }
+    }
+
+    suspend fun markDiscoveryFailure(discoveredIds: Set<String>) =
+        markUndiscovered(discoveredIds, recovery = RecoveryState.RETRY_DISCOVERY)
+
+    suspend fun markReachable(id: String): HostRouteState? = updateRouteState(id) { state ->
+        state.copy(
+            reachability = ReachabilityState.REACHABLE,
+            recovery = RecoveryState.NONE,
         )
     }
+
+    suspend fun markReachabilityFailure(id: String): HostRouteState? = updateRouteState(id) { state ->
+        state.copy(
+            reachability = ReachabilityState.FAILED,
+            recovery = RecoveryState.RETRY_ROUTE,
+        )
+    }
+
+    suspend fun markRecoveryFailure(id: String): HostRouteState? = updateRouteState(id) { state ->
+        state.copy(
+            reachability = ReachabilityState.FAILED,
+            recovery = RecoveryState.FAILED,
+        )
+    }
+
+    private suspend fun updateRouteState(id: String, transform: (HostRouteState) -> HostRouteState): HostRouteState? =
+        mutex.withLock {
+            val existing = hosts[id] ?: return@withLock null
+            val next = transform(existing.routeState)
+            hosts[id] = existing.copy(routeState = next)
+            next
+        }
 }

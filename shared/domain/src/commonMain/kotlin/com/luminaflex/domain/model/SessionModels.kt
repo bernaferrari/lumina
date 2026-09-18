@@ -137,6 +137,14 @@ data class StreamMetrics(
     val bitrateKbps: Double = 0.0,
     val packetLoss: Double = 0.0,
     val jitterMs: Double = 0.0,
+    val deliveredFps: Double = 0.0,
+    val decodedFps: Double = 0.0,
+    val presentedFps: Double = 0.0,
+    val frameAgeMs: Double = 0.0,
+    val queueDepth: Int = 0,
+    val queueCapacity: Int = 0,
+    val backpressureMs: Double = 0.0,
+    val backpressureEvents: Long = 0,
     val resolution: Resolution = Resolution.HD_1080P,
 )
 

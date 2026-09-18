@@ -1,10 +1,14 @@
 package com.luminaflex.connectivity.resolver
 
+import com.luminaflex.connectivity.registry.EndpointAvailability
 import com.luminaflex.connectivity.registry.HostRegistry
+import com.luminaflex.connectivity.registry.HostRouteState
+import com.luminaflex.connectivity.registry.PresenceSource
+import com.luminaflex.connectivity.registry.PresenceState
+import com.luminaflex.connectivity.registry.RecoveryState
 import com.luminaflex.connectivity.relay.RelayDeviceRegistry
 import com.luminaflex.connectivity.relay.isRelayDeviceId
 import com.luminaflex.connectivity.tailscale.TailscaleProbe
-import com.luminaflex.connectivity.tailscale.matchesTailscalePeer
 import com.luminaflex.connectivity.util.formatHostPort
 import com.luminaflex.connectivity.util.parseHostPort
 import com.luminaflex.connectivity.util.parsePreconnectEntry
@@ -20,6 +24,7 @@ import com.luminaflex.domain.model.ConnectivityPath
 import com.luminaflex.domain.model.ResolvedEndpoint
 import com.luminaflex.domain.model.iceServersFromConfig
 import com.luminaflex.domain.repository.ConfigRepository
+import kotlinx.coroutines.CancellationException
 import org.koin.core.annotation.Singleton
 
 @Singleton(binds = [HostEndpointResolver::class])
@@ -30,8 +35,13 @@ class DefaultHostEndpointResolver(
     private val tailscaleProbe: TailscaleProbe,
     private val wireguardProbe: WireGuardProbe,
 ) : HostEndpointResolver {
-    override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> =
-        runCatching { resolveInternal(hostId, profile) }
+    override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> = try {
+        Result.success(resolveInternal(hostId, profile))
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Throwable) {
+        Result.failure(error)
+    }
 
     private suspend fun resolveInternal(hostId: String, profile: ConnectionProfile): ResolvedEndpoint {
         val config = configRepository.getConfig()
@@ -86,18 +96,45 @@ class DefaultHostEndpointResolver(
                         hostCertB64 = pairingCertificate,
                         path = ConnectivityPath.PRECONNECT,
                     )
-                }
+            }
         }
 
         val tailscaleWanted = connectivity.tailscaleEnabled || profile.tailscaleEnabled
         val registered = hostRegistry.get(hostId) ?: hostRegistry.findByName(hostId)
-        if (tailscaleWanted && connectivity.preferTailscaleOverLan) {
+        val cachedPreconnect = connectivity.preconnectHosts
+            .mapNotNull { parsePreconnectEntry(it, defaultPort) }
+            .firstOrNull { it.id == hostId || it.displayName.equals(hostId, ignoreCase = true) }
+        val cachedEndpointAvailable = registered?.address?.isNotBlank() == true || cachedPreconnect != null
+        if (!connectivity.directP2P && !profile.tailscaleEnabled) {
+            return relayFallbackOrThrow(
+                hostId = hostId,
+                relayUrl = relayUrl,
+                relayFallback = connectivity.relayFallback,
+                cachedEndpointAvailable = cachedEndpointAvailable,
+                failure = RouteResolutionFailure.DIRECT_ROUTE_DISABLED,
+                presenceSource = PresenceSource.NONE,
+            )
+        }
+        val tailscaleRouteRequired = profile.tailscaleEnabled ||
+            (tailscaleWanted && connectivity.preferTailscaleOverLan)
+        if (tailscaleWanted && (connectivity.preferTailscaleOverLan || profile.tailscaleEnabled)) {
             val registeredPort = registered?.port ?: defaultPort
             resolveTailscale(hostId, registeredPort, pairingCertificate)?.let { return it }
             registered?.let { known ->
                 resolveTailscale(known.displayName, known.port, pairingCertificate)?.let { return it }
                 resolveTailscale(known.id, known.port, pairingCertificate)?.let { return it }
             }
+        }
+
+        if (tailscaleRouteRequired) {
+            return relayFallbackOrThrow(
+                hostId = hostId,
+                relayUrl = relayUrl,
+                relayFallback = connectivity.relayFallback,
+                cachedEndpointAvailable = cachedEndpointAvailable,
+                failure = RouteResolutionFailure.TAILSCALE_PEER_UNAVAILABLE,
+                presenceSource = PresenceSource.TAILSCALE,
+            )
         }
 
         registered?.takeIf { !it.address.isNullOrBlank() }?.let { registered ->
@@ -108,22 +145,19 @@ class DefaultHostEndpointResolver(
             )
         }
 
-        connectivity.preconnectHosts
-            .mapNotNull { parsePreconnectEntry(it, defaultPort) }
-            .firstOrNull { it.id == hostId || it.displayName.equals(hostId, ignoreCase = true) }
-            ?.let { entry ->
-                val address =
-                    if (entry.port in VNC_DEFAULT_PORT..5999) {
-                        formatVncHostAddress(entry.host, entry.port)
-                    } else {
-                        formatHostPort(entry.host, entry.port)
-                    }
-                return ResolvedEndpoint(
-                    hostAddress = address,
-                    hostCertB64 = pairingCertificate,
-                    path = ConnectivityPath.PRECONNECT,
-                )
-            }
+        cachedPreconnect?.let { entry ->
+            val address =
+                if (entry.port in VNC_DEFAULT_PORT..5999) {
+                    formatVncHostAddress(entry.host, entry.port)
+                } else {
+                    formatHostPort(entry.host, entry.port)
+                }
+            return ResolvedEndpoint(
+                hostAddress = address,
+                hostCertB64 = pairingCertificate,
+                path = ConnectivityPath.PRECONNECT,
+            )
+        }
 
         if (tailscaleWanted) {
             resolveTailscale(hostId, defaultPort, pairingCertificate)?.let { return it }
@@ -158,23 +192,15 @@ class DefaultHostEndpointResolver(
             }
         }
 
-        if (relayUrl != null && connectivity.relayFallback && !connectivity.directP2P) {
-            return ResolvedEndpoint(
-                hostAddress = null,
-                relayEndpoint = relayUrl,
-                path = ConnectivityPath.RELAY,
+        if (!connectivity.directP2P) {
+            return relayFallbackOrThrow(
+                hostId = hostId,
+                relayUrl = relayUrl,
+                relayFallback = connectivity.relayFallback,
+                cachedEndpointAvailable = cachedEndpointAvailable,
+                failure = RouteResolutionFailure.DIRECT_ROUTE_DISABLED,
+                presenceSource = PresenceSource.NONE,
             )
-        }
-
-        if (relayUrl != null && connectivity.relayFallback && tailscaleWanted) {
-            val tailscale = tailscaleProbe.status()
-            if (!tailscale.available || tailscale.peers.none { it.online && matchesTailscalePeer(it, hostId) }) {
-                return ResolvedEndpoint(
-                    hostAddress = null,
-                    relayEndpoint = relayUrl,
-                    path = ConnectivityPath.RELAY,
-                )
-            }
         }
 
         return ResolvedEndpoint(
@@ -191,6 +217,34 @@ class DefaultHostEndpointResolver(
                 path = ConnectivityPath.TAILSCALE,
             )
         }
+
+    private fun relayFallbackOrThrow(
+        hostId: String,
+        relayUrl: String?,
+        relayFallback: Boolean,
+        cachedEndpointAvailable: Boolean,
+        failure: RouteResolutionFailure,
+        presenceSource: PresenceSource,
+    ): ResolvedEndpoint {
+        if (relayUrl != null && relayFallback) {
+            return ResolvedEndpoint(
+                hostAddress = null,
+                relayEndpoint = relayUrl,
+                path = ConnectivityPath.RELAY,
+            )
+        }
+
+        throw RouteResolutionException(
+            hostId = hostId,
+            failure = failure,
+            state = HostRouteState(
+                endpointAvailability = if (cachedEndpointAvailable) EndpointAvailability.CACHED else EndpointAvailability.NONE,
+                presenceSource = presenceSource,
+                presence = PresenceState.UNKNOWN,
+                recovery = RecoveryState.RETRY_ROUTE,
+            ),
+        )
+    }
 
     companion object {
         private val LOCAL_HOST_IDS = setOf("local", "default", "manual", "localhost")
