@@ -35,4 +35,16 @@ class CompanionMenuIndexTest {
         assertNull(menu.folder("themes"))
         assertEquals(listOf(style), menu.visibleItems(null, ""))
     }
+
+    @Test fun searchKeepsHostOrderAcrossNestedCommands() {
+        val apps = DesktopCompanionMenuItem("apps", label = "Apps")
+        val terminal = DesktopCompanionMenuItem("terminal", "apps", "Terminal", action = DesktopCompanionAction("menu_action", "terminal"))
+        val settings = DesktopCompanionMenuItem("settings", label = "Settings")
+        val appearance = DesktopCompanionMenuItem("appearance", "settings", "Appearance", action = DesktopCompanionAction("menu_action", "appearance"))
+        val menu = CompanionMenuIndex(listOf(apps, terminal, settings, appearance))
+
+        assertEquals(listOf(apps, settings), menu.visibleItems(null, ""))
+        assertEquals(listOf(terminal), menu.visibleItems(null, "terminal"))
+        assertEquals("Apps", menu.breadcrumb(terminal.parentId))
+    }
 }

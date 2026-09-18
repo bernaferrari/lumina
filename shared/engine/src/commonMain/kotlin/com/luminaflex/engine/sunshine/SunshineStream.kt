@@ -22,6 +22,8 @@ data class SunshineStreamState(
     val error: String? = null,
 )
 
+data class SunshineScreenshot(val width: Int, val height: Int, val rgba: ByteArray, val stride: Int)
+
 sealed class SunshineInputEvent {
     data class MoveAbsolute(val x: Float, val y: Float) : SunshineInputEvent()
     data class MoveRelative(val dx: Float, val dy: Float) : SunshineInputEvent()
@@ -39,6 +41,8 @@ expect class SunshineStreamController() {
     fun sendInput(event: SunshineInputEvent)
     fun close()
 }
+
+expect suspend fun SunshineStreamController.captureScreenshot(): SunshineScreenshot?
 
 expect suspend fun sunshineGenerateClientIdentity(deviceName: String): String
 expect suspend fun sunshinePairClient(host: String, pin: String, identityJson: String): String

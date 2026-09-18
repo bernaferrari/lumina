@@ -26,3 +26,23 @@ fun rememberFilePickerLauncher(onFilePicked: (String) -> Unit): () -> Unit {
         }
     return remember(picker) { { picker.launch() } }
 }
+
+/** Gallery/image picker that feeds the same staged upload pipeline as file transfer. */
+@Composable
+fun rememberImagePickerLauncher(onImagePicked: (String) -> Unit): () -> Unit {
+    val scope = rememberCoroutineScope()
+    val picker =
+        rememberFilePickerLauncher(
+            type = io.github.vinceglb.filekit.dialogs.FileKitType.Image,
+            dialogSettings = FileKitDialogSettings.createDefault(),
+        ) { file ->
+            if (file == null) return@rememberFilePickerLauncher
+            scope.launch {
+                stagePlatformFileForTransfer(file).fold(
+                    onSuccess = onImagePicked,
+                    onFailure = { onImagePicked(FILE_STAGING_FAILED) },
+                )
+            }
+        }
+    return remember(picker) { { picker.launch() } }
+}

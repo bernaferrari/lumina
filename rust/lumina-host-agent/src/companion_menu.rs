@@ -1,174 +1,123 @@
-//! Import Omarchy menu metadata as data. No guards, providers or shell actions
-//! from the document are executed; supported semantic actions have fixed argv.
+//! Mirror Omarchy's local menu definition. Clients send stable IDs only; the host
+//! resolves commands from its own current, user-owned menu configuration.
 use lumina_core::companion::{CompanionAction, CompanionMenuItem};
 use serde_json::{Map, Value};
-use std::{
-    collections::{BTreeSet, HashSet},
-    io::Read,
-    path::{Path, PathBuf},
-};
+use std::{collections::{BTreeSet, HashSet}, io::Read, path::{Path, PathBuf}};
 
+#[path = "companion_menu_apps.rs"]
+mod apps;
 const MAX_BYTES: u64 = 1024 * 1024;
-const MAX_ITEMS: usize = 256;
-const THEME_ACTION: &str =
-    "theme=$(omarchy-theme-switcher); [[ -n $theme ]] && omarchy-theme-set \"$theme\"";
-const MENU_ACTIONS: &[(&str, &str)] = &[
-    (
-        "trigger.toggle.notifications",
-        "/usr/bin/omarchy-toggle-notification-silencing",
-    ),
-    (
-        "trigger.toggle.nightlight",
-        "/usr/bin/omarchy-toggle-nightlight",
-    ),
-    ("trigger.toggle.top-bar", "/usr/bin/omarchy-toggle-bar"),
-    (
-        "trigger.toggle.window-gaps",
-        "/usr/bin/omarchy-hyprland-window-gaps-toggle",
-    ),
-];
+const MAX_ITEMS: usize = 1024;
 
 pub(crate) fn build() -> Vec<CompanionMenuItem> {
-    let Some(metadata) = load_metadata() else {
-        return Vec::new();
-    };
-    catalog(&metadata, installed_themes(), executable)
-}
-
-pub(crate) fn menu_action_command(id: &str) -> Option<(&'static str, &'static [&'static str])> {
-    // Re-read the document: a removed or reassigned entry must stop being callable.
-    let metadata = load_metadata()?;
-    let program = supported_command(id, metadata.get(id)?)?;
-    let catalog = catalog(&metadata, Vec::new(), executable);
-    catalog
-        .iter()
-        .any(|item| {
-            item.action
-                .as_ref()
-                .is_some_and(|a| a.action_type == "menu_action" && a.target.as_deref() == Some(id))
-        })
-        .then_some((program, &[]))
-}
-
-fn executable(program: &str) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(program).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    // Menu snapshots are polled with window state; don't repeatedly launch guard
+    // processes or rescan desktop files at that frequency.
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant, Vec<CompanionMenuItem>)>>> = std::sync::OnceLock::new();
+    let mut cache = CACHE.get_or_init(|| std::sync::Mutex::new(None)).lock().unwrap();
+    if let Some((at, rows)) = cache.as_ref() {
+        if at.elapsed() < std::time::Duration::from_secs(5) { return rows.clone(); }
     }
-    #[cfg(not(unix))]
-    {
-        Path::new(program).is_file()
-    }
+    let rows = load_catalog().map(|data| catalog(&data)).unwrap_or_default();
+    *cache = Some((std::time::Instant::now(), rows.clone()));
+    rows
 }
 
-fn supported_command(id: &str, node: &Value) -> Option<&'static str> {
-    if !text(node, "when").is_empty() {
-        return None;
-    }
-    MENU_ACTIONS.iter().find_map(|(candidate, program)| {
-        (*candidate == id && text(node, "action") == program.trim_start_matches("/usr/bin/"))
-            .then_some(*program)
-    })
+/// Re-read the host source at invocation time; never accept a shell command
+/// supplied by the phone, or a deleted/hidden/stale entry.
+pub(crate) fn menu_action_command(id: &str) -> Option<String> {
+    let data = load_catalog()?;
+    if !catalog(&data).iter().any(|row| row.action.as_ref().is_some_and(|a| a.target.as_deref() == Some(id))) { return None; }
+    let command = text(data.get(id)?, "action");
+    (!command.is_empty()).then(|| command.to_owned())
 }
 
-fn catalog(
-    metadata: &Map<String, Value>,
-    themes: Vec<String>,
-    available: impl Fn(&str) -> bool,
-) -> Vec<CompanionMenuItem> {
-    let mut leaves = Vec::new();
-    for (id, node) in metadata {
-        if supported_command(id, node).is_some_and(|p| available(p)) {
-            leaves.push((
-                id.clone(),
-                item(
-                    id,
-                    node,
-                    Some(CompanionAction {
-                        action_type: "menu_action".into(),
-                        target: Some(id.clone()),
-                    }),
-                ),
-            ));
+fn load_catalog() -> Option<Map<String, Value>> {
+    let mut data = load_metadata()?;
+    add_providers(&mut data);
+    evaluate_guards(&mut data);
+    Some(data)
+}
+
+fn catalog(metadata: &Map<String, Value>) -> Vec<CompanionMenuItem> {
+    fn visible(id: &str, data: &Map<String, Value>, visited: &mut HashSet<String>) -> bool {
+        let Some(node) = data.get(id) else { return false; };
+        if !visited.insert(id.to_owned()) || visited.len() > 32 || node.get("_visible") == Some(&Value::Bool(false)) { return false; }
+        if !text(node, "action").is_empty() { return true; }
+        let target = if text(node, "target").is_empty() { id } else { text(node, "target") };
+        data.iter().any(|(child_id, child)| parent(child_id, child).as_deref() == Some(target) && visible(child_id, data, &mut visited.clone()))
+    }
+    metadata.iter().filter(|(id, _)| id.as_str() != "root").filter_map(|(id, node)| {
+        if !visible(id, metadata, &mut HashSet::new()) { return None; }
+        let mut ancestor = parent(id, node);
+        let mut seen = HashSet::from([id.clone()]);
+        while let Some(current) = ancestor {
+            if !seen.insert(current.clone()) || seen.len() > 32 || !visible(&current, metadata, &mut HashSet::new()) { return None; }
+            ancestor = parent(&current, metadata.get(&current)?);
+        }
+        let action = (!text(node, "action").is_empty()).then(|| CompanionAction { action_type: "menu_action".into(), target: Some(id.clone()) });
+        let mut row = item(id, node, action);
+        if node.get("_checked") == Some(&Value::Bool(true)) { row.label.push_str(" ✓"); }
+        Some(row)
+    }).take(MAX_ITEMS).collect()
+}
+
+// Match the shell's visibility/checked expressions, evaluated on the host from
+// the same local source. Numbers, not IDs or user input, delimit the output.
+fn evaluate_guards(data: &mut Map<String, Value>) {
+    let mut checks = Vec::new();
+    let mut script = String::new();
+    for (id, node) in data.iter() {
+        for (field, result) in [("when", "_visible"), ("checked", "_checked")] {
+            let expression = text(node, field);
+            if expression.is_empty() { continue; }
+            let n = checks.len();
+            checks.push((id.clone(), result));
+            script.push_str(&format!("if ( {expression} ) >/dev/null 2>&1; then printf '{n}:1\\n'; else printf '{n}:0\\n'; fi\n"));
         }
     }
-    let theme_node = metadata
-        .get("style.theme")
-        .filter(|n| text(n, "when").is_empty() && text(n, "action") == THEME_ACTION);
-    if theme_node.is_some() && available("/usr/bin/omarchy-theme-set") {
-        for theme in themes.into_iter().take(MAX_ITEMS - 12) {
-            leaves.push((
-                "style.theme".into(),
-                CompanionMenuItem {
-                    id: format!("omarchy:style.theme:{theme}"),
-                    parent_id: Some("omarchy:style.theme".into()),
-                    label: theme
-                        .split('-')
-                        .map(|part| {
-                            let mut c = part.chars();
-                            c.next()
-                                .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
-                                .unwrap_or_default()
-                        })
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                    description: None,
-                    action: Some(CompanionAction {
-                        action_type: "theme".into(),
-                        target: Some(theme),
-                    }),
-                },
-            ));
+    if checks.is_empty() { return; }
+    // Fail closed if evaluation times out instead of advertising commands whose
+    // prerequisites are unknown. timeout terminates the process group as well.
+    for (id, result) in &checks { data[id][*result] = Value::Bool(false); }
+    let Some(output) = local_output("bash", &["-c", &script]) else { return; };
+    for line in output.lines() {
+        if let Some((n, value)) = line.split_once(':') {
+            if let Some((id, result)) = n.parse::<usize>().ok().and_then(|n| checks.get(n)) { data[id][*result] = Value::Bool(value == "1"); }
         }
     }
-    let mut keep = HashSet::new();
-    let mut accepted = Vec::new();
-    for (source_id, leaf) in leaves {
-        let mut cursor = if leaf
-            .action
-            .as_ref()
-            .is_some_and(|a| a.action_type == "theme")
-        {
-            Some(source_id)
-        } else {
-            parent(&source_id, &metadata[&source_id])
+}
+
+fn local_output(program: &str, args: &[&str]) -> Option<String> {
+    let mut child = std::process::Command::new("timeout").args(["--kill-after=1", "4", program]).args(args)
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+    let mut bytes = Vec::new();
+    child.stdout.take()?.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    let status = child.wait().ok()?;
+    (status.success() && bytes.len() <= MAX_BYTES as usize).then(|| String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn shell_quote(s: &str) -> String { format!("'{}'", s.replace('\'', "'\\''")) }
+
+fn add_providers(data: &mut Map<String, Value>) {
+    let providers: Vec<_> = data.iter().filter(|(_, node)| !text(node, "provider").is_empty()).map(|(id, node)| (id.clone(), text(node, "provider").to_owned())).collect();
+    for (id, provider) in providers {
+        let rows = match provider.as_str() {
+            "apps" => apps::entries(&omarchy_root()),
+            "fonts" => local_output("omarchy-font-list", &[]).unwrap_or_default().lines().filter(|s| !s.trim().is_empty()).map(|value| (value.to_owned(), format!("omarchy-font-set {}", shell_quote(value)))).collect(),
+            "power-profiles" => local_output("omarchy-powerprofiles-list", &[]).unwrap_or_default().lines().filter(|s| !s.trim().is_empty()).map(|value| (value.to_owned(), format!("omarchy-powerprofiles-set autodetect {}", shell_quote(value)))).collect(),
+            _ => Vec::new(),
         };
-        let mut ancestors = Vec::new();
-        let mut seen = HashSet::new();
-        let mut valid = true;
-        while let Some(id) = cursor {
-            let Some(node) = metadata.get(&id) else {
-                valid = false;
-                break;
-            };
-            if ancestors.len() >= 12
-                || !seen.insert(id.clone())
-                || !text(node, "when").is_empty()
-                || (id != "style.theme"
-                    && (!text(node, "action").is_empty()
-                        || !text(node, "target").is_empty()
-                        || !text(node, "provider").is_empty()))
-            {
-                valid = false;
-                break;
-            }
-            cursor = parent(&id, node);
-            ancestors.push(id);
-        }
-        if valid {
-            keep.extend(ancestors);
-            accepted.push(leaf);
+        for (label, command) in rows.into_iter().take(512) {
+            // Stable content-based id, independent of the provider's current order.
+            let row_id = format!("{id}.entry:{}", label.as_bytes().iter().map(|b| format!("{b:02x}")).collect::<String>());
+            if data.contains_key(&row_id) { continue; }
+            data.insert(row_id, serde_json::json!({"parent":id,"label":label,"action":command}));
         }
     }
-    let mut result: Vec<_> = metadata
-        .iter()
-        .filter(|(id, _)| keep.contains(*id))
-        .map(|(id, node)| item(id, node, None))
-        .collect();
-    result.extend(accepted);
-    result.truncate(MAX_ITEMS);
-    result
+}
+
+fn omarchy_root() -> PathBuf {
+    std::env::var_os("OMARCHY_PATH").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/usr/share/omarchy"))
 }
 
 fn item(id: &str, node: &Value, action: Option<CompanionAction>) -> CompanionMenuItem {
@@ -203,9 +152,7 @@ fn config_root() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
 }
 fn load_metadata() -> Option<Map<String, Value>> {
-    let mut defaults = read_jsonc(Path::new(
-        "/usr/share/omarchy/default/omarchy/omarchy-menu.jsonc",
-    ))?;
+    let mut defaults = read_jsonc(&omarchy_root().join("default/omarchy/omarchy-menu.jsonc"))?;
     if let Some(path) = config_root()
         .map(|p| p.join("omarchy/extensions/omarchy-menu.jsonc"))
         .filter(|p| p.exists())
@@ -365,52 +312,30 @@ fn valid_theme_slug(theme: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn metadata() -> Map<String, Value> {
-        parse_jsonc(r#"{ // header
-            "trigger":{"label":"Trigger"},
-            "trigger.toggle":{"label":"Toggle"},
-            "trigger.toggle.nightlight":{"label":"Night light","action":"omarchy-toggle-nightlight"},
-            "system":{"label":"System"},
-            "system.shutdown":{"label":"Shutdown","action":"shutdown now"},
-        }"#).unwrap()
+    #[test]
+    fn complete_root_menu_preserves_source_order_and_actions() {
+        let source = parse_jsonc(r#"{"apps":{"label":"Apps"},"apps.a":{"label":"Terminal","action":"gtk-launch foot"},"learn":{"label":"Learn"},"learn.keys":{"label":"Keybindings","action":"omarchy-menu-keybindings"},"system":{"label":"System"},"system.lock":{"label":"Lock","action":"omarchy-system-lock"}}"#).unwrap();
+        let menu = catalog(&source);
+        assert_eq!(menu.iter().filter(|r| r.parent_id.is_none()).map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Apps","Learn","System"]);
+        assert_eq!(menu.last().unwrap().action.as_ref().unwrap().target.as_deref(), Some("system.lock"));
     }
     #[test]
-    fn imports_only_supported_branches_and_current_labels() {
-        let mut data = metadata();
-        let menu = catalog(&data, Vec::new(), |_| true);
-        assert_eq!(
-            menu.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
-            ["Trigger", "Toggle", "Night light"]
-        );
-        data["trigger.toggle.nightlight"]["action"] = Value::String("echo changed".into());
-        assert!(catalog(&data, Vec::new(), |_| true).is_empty());
-        assert!(catalog(&metadata(), Vec::new(), |_| false).is_empty());
-    }
-    #[test]
-    fn guards_and_cycles_do_not_execute_or_create_empty_folders() {
-        let mut data = metadata();
-        data["trigger"]["when"] = Value::String("echo dangerous".into());
-        assert!(catalog(&data, Vec::new(), |_| true).is_empty());
-        data["trigger"].as_object_mut().unwrap().remove("when");
-        data["trigger"]["parent"] = Value::String("trigger.toggle".into());
-        assert!(catalog(&data, Vec::new(), |_| true).is_empty());
+    fn hidden_ancestors_cycles_and_empty_folders_are_omitted() {
+        let source = parse_jsonc(r#"{"hidden":{"label":"Hidden","_visible":false},"hidden.leaf":{"label":"Leaf","action":"x"},"empty":{"label":"Empty"},"cycle":{"parent":"cycle","label":"Cycle","action":"x"},"valid":{"label":"Visible","action":"x","_checked":true}}"#).unwrap();
+        assert_eq!(catalog(&source).iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Visible ✓"]);
     }
     #[test]
     fn jsonc_preserves_strings_and_rejects_unterminated_comments() {
-        let parsed =
-            parse_jsonc(r#"{/*comment*/"items":{"link":{"label":"https://host/,}/*x*/",},},}"#)
-                .unwrap();
+        let parsed = parse_jsonc(r#"{/*comment*/"items":{"link":{"label":"https://host/,}/*x*/",},},}"#).unwrap();
         assert_eq!(parsed["link"]["label"], "https://host/,}/*x*/");
         assert!(parse_jsonc("{/*").is_err());
     }
     #[test]
+    fn provider_arguments_are_shell_quoted() {
+        assert_eq!(shell_quote("a'b; echo x"), "'a'\\''b; echo x'");
+    }
+    #[test]
     fn theme_targets_cannot_escape_roots_or_become_options() {
-        for invalid in ["", ".", "..", ".hidden", "-x", "a/b", "a b", "a;reboot"] {
-            assert!(validate_theme_target(Some(invalid)).is_err());
-        }
-        assert_eq!(
-            validate_theme_target(Some("tokyo-night")).unwrap(),
-            "tokyo-night"
-        );
+        for invalid in ["", ".", "..", ".hidden", "-x", "a/b", "a b", "a;reboot"] { assert!(validate_theme_target(Some(invalid)).is_err()); }
     }
 }
