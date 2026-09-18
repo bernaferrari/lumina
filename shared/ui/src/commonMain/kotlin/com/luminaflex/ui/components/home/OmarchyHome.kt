@@ -2,11 +2,14 @@ package com.luminaflex.ui.components.home
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -67,7 +70,7 @@ internal fun OmarchyHome(
         if (hosts.isNotEmpty()) {
             item {
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 12.dp),
+                    Modifier.fillMaxWidth().padding(top = 12.dp).computerPanelEdge(top = true).padding(start = 14.dp, end = 4.dp),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 ) {
                     Text("Computers", style = MaterialTheme.typography.labelMedium,
@@ -80,17 +83,18 @@ internal fun OmarchyHome(
                 }
             }
         }
-        items(hosts, key = { it.id }) { host ->
-            Column(Modifier.fillMaxWidth()) {
+        itemsIndexed(hosts, key = { _, host -> host.id }) { index, host ->
+            Column(Modifier.fillMaxWidth().computerPanelEdge(bottom = index == hosts.lastIndex)) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable {
                         onConnect(host)
-                    }.padding(vertical = 12.dp),
+                    }.padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Icon(Icons.Rounded.Computer, null, Modifier.size(22.dp).padding(1.dp), tint = MaterialTheme.colorScheme.primary)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(host.displayName, style = MaterialTheme.typography.titleMedium)
+                        Text(host.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
                             if (host.id.startsWith("cert_")) "Open desktop controls" else "Connect to computer",
                             style = MaterialTheme.typography.labelSmall,
@@ -114,7 +118,10 @@ internal fun OmarchyHome(
                         }
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (index < hosts.lastIndex) HorizontalDivider(
+                    modifier = Modifier.padding(start = 48.dp, end = 14.dp),
+                    thickness = 0.5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                )
             }
         }
         item {
@@ -137,6 +144,20 @@ internal fun OmarchyHome(
         // paths come after the host list so the first screen answers “what can
         // I control now?” before presenting setup alternatives.
         otherComputers()
+    }
+}
+
+/** Continuous edges across lazy rows keep the group framed without eager composition. */
+@Composable
+private fun Modifier.computerPanelEdge(top: Boolean = false, bottom: Boolean = false): Modifier {
+    val edge = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
+    return drawBehind {
+        val stroke = 1.dp.toPx()
+        val inset = stroke / 2
+        drawLine(edge, Offset(inset, 0f), Offset(inset, size.height), stroke)
+        drawLine(edge, Offset(size.width - inset, 0f), Offset(size.width - inset, size.height), stroke)
+        if (top) drawLine(edge, Offset(0f, inset), Offset(size.width, inset), stroke)
+        if (bottom) drawLine(edge, Offset(0f, size.height - inset), Offset(size.width, size.height - inset), stroke)
     }
 }
 
