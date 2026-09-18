@@ -19,10 +19,11 @@ use tokio::time::{self, MissedTickBehavior};
 use tracing::{info, warn};
 
 use crate::clipboard_sync::set_host_clipboard;
-use crate::control::HostPermissions;
+use crate::control::{release_input_if_control_lease_lost, HostPermissions};
 use crate::curtain::set_curtain;
 use crate::file_ops;
 use crate::input_injection;
+use crate::session_media::companion_lease;
 use crate::stream_runtime::StreamRuntimeConfig;
 
 pub async fn run_webrtc_control_loop(
@@ -30,8 +31,11 @@ pub async fn run_webrtc_control_loop(
     display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
     mut audio_rx: broadcast::Receiver<EncodedAudioFrame>,
+    session_id: String,
     permissions: HostPermissions,
 ) {
+    let _lease_guard = companion_lease::SessionLeaseGuard::new(&session_id);
+    let lease_registry = companion_lease::global_registry();
     if let Ok(displays) = list_displays() {
         let payload = ControlMessage::display_list(&displays).encode();
         let _ = connection.send_control(&payload).await;
@@ -66,6 +70,7 @@ pub async fn run_webrtc_control_loop(
                 }
             }
             _ = input_status_poll.tick() => {
+                release_input_if_control_lease_lost(&mut input, lease_registry, &session_id);
                 if let Some(event) = input.take_failure() {
                     connection
                         .send_control(&ControlMessage::chat(event.wire_message(), true).encode())
@@ -89,6 +94,14 @@ pub async fn run_webrtc_control_loop(
                     }
                 };
                 let download_connection = Arc::clone(&connection);
+                if is_lease_mutation(message.kind) {
+                    let owns_lease = lease_registry.can_mutate(&session_id, crate::now_millis());
+                    if !owns_lease {
+                        release_input_if_control_lease_lost(&mut input, lease_registry, &session_id);
+                        warn!(session = %session_id, kind = message.kind, "relay WebRTC mutation rejected: companion control lease is not owned");
+                        continue;
+                    }
+                }
                 if let Err(error) = handle_message(
                     &connection,
                     message,
@@ -117,7 +130,7 @@ async fn handle_message(
     input: &mut input_injection::InputInjector,
 ) -> lumina_core::error::Result<()> {
     match message.kind {
-        MSG_SET_SCROLL_DIR => match message.parse_scroll_dir() {
+        MSG_SET_SCROLL_DIR if permissions.input => match message.parse_scroll_dir() {
             Ok(reversed) => input.set_reverse_scroll(reversed),
             Err(error) => warn!("invalid scroll-direction payload: {error}"),
         },
@@ -242,4 +255,22 @@ async fn handle_message(
         }
     }
     Ok(())
+}
+
+fn is_lease_mutation(kind: u8) -> bool {
+    matches!(kind, MSG_SET_SCROLL_DIR | MSG_INPUT | MSG_CURTAIN)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_lease_mutation;
+    use lumina_core::control::{MSG_CLIPBOARD, MSG_CURTAIN, MSG_INPUT, MSG_SET_SCROLL_DIR};
+
+    #[test]
+    fn relay_mutations_share_the_control_lease_boundary() {
+        assert!(is_lease_mutation(MSG_INPUT));
+        assert!(is_lease_mutation(MSG_SET_SCROLL_DIR));
+        assert!(is_lease_mutation(MSG_CURTAIN));
+        assert!(!is_lease_mutation(MSG_CLIPBOARD));
+    }
 }
