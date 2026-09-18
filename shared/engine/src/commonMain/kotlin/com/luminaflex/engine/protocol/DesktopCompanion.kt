@@ -67,6 +67,8 @@ enum class DesktopCompanionActionKind(val wireName: String, val permission: Desk
     MOVE_WINDOW_TO_WORKSPACE("move_window_to_workspace", DesktopCompanionPermission.INPUT),
     REORDER_WINDOW("reorder_window", DesktopCompanionPermission.INPUT),
     RESIZE_WINDOW("resize_window", DesktopCompanionPermission.INPUT),
+    FULLSCREEN_WINDOW("fullscreen_window", DesktopCompanionPermission.INPUT),
+    FLOATING_WINDOW("floating_window", DesktopCompanionPermission.INPUT),
     PASTE_TEXT("paste_text", DesktopCompanionPermission.INPUT_AND_CLIPBOARD),
     REMOTE_KEY("remote_key", DesktopCompanionPermission.INPUT),
     SHORTCUT("shortcut", DesktopCompanionPermission.INPUT),

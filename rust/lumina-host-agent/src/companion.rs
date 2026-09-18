@@ -357,6 +357,12 @@ fn handle_sync(
         CompanionActionKind::ResizeWindow => {
             dispatch_resize_window(request.action.target.as_deref())
         }
+        CompanionActionKind::FullscreenWindow => {
+            dispatch_window_state(request.action.target.as_deref(), "fullscreen")
+        }
+        CompanionActionKind::FloatingWindow => {
+            dispatch_window_state(request.action.target.as_deref(), "floating")
+        }
         CompanionActionKind::PasteText => dispatch_paste_text(request.action.target.as_deref()),
         CompanionActionKind::RemoteKey => {
             dispatch_remote_key(request.action.target.as_deref(), input)
@@ -568,6 +574,17 @@ fn check_live_capability(
             #[cfg(not(target_os = "linux"))]
             return Err("Hyprland companion capability is unavailable".to_owned());
         }
+        CompanionCapability::WindowState => {
+            #[cfg(target_os = "linux")]
+            {
+                let version = ipc_json("version")?;
+                if companion_remote::uses_lua(&version).is_none() {
+                    return Err("window state dispatchers are unavailable".to_owned());
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            return Err("Hyprland companion capability is unavailable".to_owned());
+        }
         _ => {}
     }
     Ok(())
@@ -706,6 +723,7 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
         if ipc_json("version").is_ok_and(|version| companion_remote::uses_lua(&version).is_some()) {
             capabilities.push("reorder_window".to_owned());
             capabilities.push("resize_window".to_owned());
+            capabilities.push("window_state".to_owned());
         }
         let mut asset_budget = MAX_ASSET_RESPONSE_BYTES;
         let windows = clients
@@ -932,6 +950,38 @@ fn dispatch_resize_window(target: Option<&str>) -> Result<DesktopCompanionSnapsh
 
 #[cfg(not(target_os = "linux"))]
 fn dispatch_resize_window(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    Err("Hyprland companion is only supported on Linux".to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_window_state(
+    target: Option<&str>,
+    state: &str,
+) -> Result<DesktopCompanionSnapshot, String> {
+    let clients = ipc_json("clients")?;
+    let active_workspace = ipc_json("activeworkspace")?;
+    let address = companion_overview::validate_current_window(target, &clients, &active_workspace)?;
+    dispatch_focus_window_command(&address)?;
+    let (legacy, lua) = match state {
+        "fullscreen" => (
+            "dispatch fullscreen".to_owned(),
+            lua_window_fullscreen_command(&address),
+        ),
+        "floating" => (
+            "dispatch togglefloating".to_owned(),
+            lua_window_floating_command(&address),
+        ),
+        _ => return Err("unsupported window state action".to_owned()),
+    };
+    dispatch_legacy_or_lua(&legacy, &lua)?;
+    snapshot()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dispatch_window_state(
+    _target: Option<&str>,
+    _state: &str,
+) -> Result<DesktopCompanionSnapshot, String> {
     Err("Hyprland companion is only supported on Linux".to_owned())
 }
 
@@ -1213,6 +1263,20 @@ fn lua_focus_window_command(address: &str) -> String {
 #[cfg(target_os = "linux")]
 fn lua_focus_direction_command(direction: &str) -> String {
     format!(r##"dispatch hl.dsp.focus({{ direction = "{direction}" }})"##)
+}
+
+#[cfg(target_os = "linux")]
+fn lua_window_fullscreen_command(address: &str) -> String {
+    format!(
+        r##"dispatch hl.dsp.window.fullscreen({{ window = "address:{address}", action = "toggle" }})"##
+    )
+}
+
+#[cfg(target_os = "linux")]
+fn lua_window_floating_command(address: &str) -> String {
+    format!(
+        r##"dispatch hl.dsp.window.float({{ window = "address:{address}", action = "toggle" }})"##
+    )
 }
 
 #[cfg(target_os = "linux")]
