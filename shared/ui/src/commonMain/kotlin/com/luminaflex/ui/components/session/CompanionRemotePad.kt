@@ -227,8 +227,11 @@ internal fun CompanionRemotePad(
                             onDragStart = { distance = 0f },
                             onDragCancel = { distance = 0f },
                             onDragEnd = {
-                                companionWorkspaceFlingAction(latestSnapshot, latestEnabled, distance / density)?.let(latestInvoke)
+                                // Clear before invoking: action callbacks may synchronously recompose or
+                                // cancel this pointer scope, and a completed fling must never leak into the next one.
+                                val committedDistance = distance / density
                                 distance = 0f
+                                companionWorkspaceFlingAction(latestSnapshot, latestEnabled, committedDistance)?.let(latestInvoke)
                             },
                             onHorizontalDrag = { change, amount ->
                                 if (companionWorkspaceGestureEnabled(latestSnapshot, latestEnabled)) {
