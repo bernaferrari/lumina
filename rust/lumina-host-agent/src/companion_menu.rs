@@ -1,9 +1,10 @@
 //! Mirror Omarchy's local menu definition. Clients send stable IDs only; the host
 //! resolves commands from its own current, user-owned menu configuration.
 use lumina_core::companion::{CompanionAction, CompanionMenuItem};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     io::Read,
     path::{Path, PathBuf},
 };
@@ -13,6 +14,13 @@ mod apps;
 const MAX_BYTES: u64 = 1024 * 1024;
 const MAX_ITEMS: usize = 1024;
 const MAX_MENU_ICON_BYTES: usize = 512 * 1024;
+const MAX_PROVIDER_BYTES: u64 = 256 * 1024;
+const MAX_PROVIDER_ROWS: usize = 512;
+const MAX_PROVIDER_COUNT: usize = 32;
+const MAX_PROVIDER_LABEL_CHARS: usize = 128;
+const MAX_PROVIDER_VALUE_CHARS: usize = 256;
+const MAX_PROVIDER_ACTION_CHARS: usize = 1024;
+const MAX_PROVIDER_ICON_CHARS: usize = 256;
 
 pub(crate) fn build() -> Vec<CompanionMenuItem> {
     // Menu snapshots are polled with window state; don't repeatedly launch guard
@@ -64,6 +72,7 @@ fn load_catalog() -> Option<Map<String, Value>> {
     let mut data = load_metadata()?;
     add_providers(&mut data);
     evaluate_guards(&mut data);
+    expand_target_links(&mut data);
     Some(data)
 }
 
@@ -77,6 +86,9 @@ fn catalog(metadata: &Map<String, Value>) -> Vec<CompanionMenuItem> {
             || node.get("_visible") == Some(&Value::Bool(false))
         {
             return false;
+        }
+        if !text(node, "provider").is_empty() {
+            return true;
         }
         if !text(node, "action").is_empty() || !text(node, "app_launch_id").is_empty() {
             return true;
@@ -202,7 +214,33 @@ fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ProviderRow {
+    value: String,
+    label: String,
+    action: Option<String>,
+    app_launch_id: Option<String>,
+    icon: String,
+    checked: bool,
+}
+#[derive(Clone, Debug, Deserialize)]
+struct ProviderExportRow {
+    label: String,
+    #[serde(default)]
+    value: Option<String>,
+    #[serde(default)]
+    current: bool,
+    #[serde(default)]
+    icon: String,
+    action: String,
+}
+#[derive(Debug, Deserialize)]
+struct ProviderExport {
+    providers: BTreeMap<String, Vec<ProviderExportRow>>,
+}
+
 fn add_providers(data: &mut Map<String, Value>) {
+    let exported = read_provider_export().unwrap_or_default();
     struct ProviderRow {
         row_id: String,
         label: String,
@@ -217,7 +255,7 @@ fn add_providers(data: &mut Map<String, Value>) {
         .map(|(id, node)| (id.clone(), text(node, "provider").to_owned()))
         .collect();
     for (id, provider) in providers {
-        let rows = match provider.as_str() {
+        let rows: Vec<ProviderRow> = match provider.as_str() {
             "apps" => apps::entries(&omarchy_root())
                 .into_iter()
                 .map(|row| ProviderRow {
@@ -275,7 +313,29 @@ fn add_providers(data: &mut Map<String, Value>) {
                     }
                 })
                 .collect(),
-            _ => Vec::new(),
+            _ => exported
+                .get(&provider)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|row| {
+                    let value = row.value.unwrap_or_else(|| row.label.clone());
+                    ProviderRow {
+                        row_id: format!(
+                            "{id}.entry:{}",
+                            value
+                                .as_bytes()
+                                .iter()
+                                .map(|b| format!("{b:02x}"))
+                                .collect::<String>()
+                        ),
+                        label: row.label,
+                        action: Some(row.action),
+                        app_launch_id: None,
+                        icon: row.icon,
+                    }
+                })
+                .collect(),
         };
         for row in rows.into_iter().take(512) {
             // Provider rows remain stable when discovery order changes. App
@@ -300,6 +360,108 @@ fn add_providers(data: &mut Map<String, Value>) {
             }
             data.insert(row_id, node);
         }
+    }
+}
+
+fn read_provider_export() -> Option<BTreeMap<String, Vec<ProviderExportRow>>> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(runtime.join("omarchy/menu/providers.json"))
+        .ok()?
+        .take(MAX_PROVIDER_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_PROVIDER_BYTES {
+        return None;
+    }
+    parse_provider_export(std::str::from_utf8(&bytes).ok()?).ok()
+}
+
+fn parse_provider_export(raw: &str) -> Result<BTreeMap<String, Vec<ProviderExportRow>>, String> {
+    if raw.len() as u64 > MAX_PROVIDER_BYTES {
+        return Err("provider export too large".into());
+    }
+    let export: ProviderExport = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    if export.providers.len() > MAX_PROVIDER_COUNT {
+        return Err("too many providers".into());
+    }
+    let mut total = 0;
+    for (provider, rows) in &export.providers {
+        if !valid_menu_id(provider) || rows.len() > MAX_PROVIDER_ROWS {
+            return Err("invalid provider export".into());
+        }
+        total += rows.len();
+        if total > MAX_ITEMS {
+            return Err("too many provider rows".into());
+        }
+        for row in rows {
+            for (value, limit) in [
+                (&row.label, MAX_PROVIDER_LABEL_CHARS),
+                (&row.action, MAX_PROVIDER_ACTION_CHARS),
+                (&row.icon, MAX_PROVIDER_ICON_CHARS),
+            ] {
+                if (value.is_empty() && !std::ptr::eq(value, &row.icon))
+                    || value.chars().count() > limit
+                    || value.chars().any(char::is_control)
+                {
+                    return Err("invalid provider row".into());
+                }
+            }
+            if row.value.as_deref().is_some_and(|v| {
+                v.chars().count() > MAX_PROVIDER_VALUE_CHARS || v.chars().any(char::is_control)
+            }) {
+                return Err("invalid provider value".into());
+            }
+        }
+    }
+    Ok(export.providers)
+}
+
+fn valid_menu_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn expand_target_links(data: &mut Map<String, Value>) {
+    let source = data.clone();
+    let mut additions = Map::new();
+    let links: Vec<_> = source
+        .iter()
+        .filter(|(_, n)| {
+            text(n, "action").is_empty()
+                && text(n, "app_launch_id").is_empty()
+                && !text(n, "target").is_empty()
+        })
+        .map(|(id, n)| (id.clone(), text(n, "target").to_owned()))
+        .collect();
+    for (link, target) in links {
+        if !source.contains_key(&target) || link == target {
+            continue;
+        }
+        let children: Vec<_> = source
+            .iter()
+            .filter(|(id, n)| parent(id, n).as_deref() == Some(target.as_str()))
+            .map(|(id, n)| (id.clone(), n.clone()))
+            .collect();
+        for (child, mut node) in children {
+            let clone_id = format!("{link}.link.{}", child.replace('.', "_"));
+            if clone_id.len() > 128 || source.contains_key(&clone_id) {
+                continue;
+            }
+            node["parent"] = Value::String(link.clone());
+            additions.insert(clone_id, node);
+        }
+    }
+    for (id, node) in additions {
+        if data.len() >= MAX_ITEMS {
+            break;
+        }
+        data.entry(id).or_insert(node);
     }
 }
 
@@ -452,7 +614,7 @@ fn parse_jsonc(raw: &str) -> Result<Map<String, Value>, String> {
     }
     Ok(map
         .iter()
-        .filter(|(id, n)| n.is_object() && id.len() <= 128 && !id.is_empty())
+        .filter(|(id, n)| n.is_object() && valid_menu_id(id))
         .map(|(id, n)| (id.clone(), n.clone()))
         .collect())
 }
@@ -551,6 +713,33 @@ mod tests {
     #[test]
     fn provider_arguments_are_shell_quoted() {
         assert_eq!(shell_quote("a'b; echo x"), "'a'\\''b; echo x'");
+    }
+
+    #[test]
+    fn provider_export_fixture_is_bounded_and_host_action_stays_off_wire() {
+        let raw = r#"{"providers":{"weather":[{"label":"Today","value":"today","action":"sh -c 'bad'"}]}}"#;
+        let providers = parse_provider_export(raw).unwrap();
+        let row = &providers["weather"][0];
+        assert_eq!(row.value.as_deref(), Some("today"));
+        let mut data =
+            parse_jsonc(r#"{"weather":{"label":"Weather","provider":"weather"}}"#).unwrap();
+        add_providers(&mut data);
+        assert!(catalog(&data).iter().all(
+            |row| row.action.as_ref().map(|a| a.target.as_deref()) != Some(Some("sh -c 'bad'"))
+        ));
+    }
+
+    #[test]
+    fn target_link_fixture_accepts_only_existing_targets() {
+        let mut data = parse_jsonc(r#"{"style":{"label":"Style"},"style.theme":{"label":"Theme","action":"safe"},"setup":{"label":"Setup"},"setup.appearance":{"label":"Appearance","target":"style"},"bad":{"label":"Bad","target":"../../etc"}}"#).unwrap();
+        expand_target_links(&mut data);
+        let menu = catalog(&data);
+        assert!(menu.iter().any(|row| row.label == "Appearance"));
+        assert!(menu
+            .iter()
+            .any(|row| row.label == "Theme"
+                && row.parent_id == Some("omarchy:setup.appearance".into())));
+        assert!(!menu.iter().any(|row| row.label == "Bad"));
     }
 
     #[test]
