@@ -2,7 +2,7 @@
   "schema": 1,
   "manifest_version": "2026-09-18",
   "product": "LuminaFlex",
-  "scope": "Sunshine integration and related platform/release evidence",
+  "scope": "Sunshine integration, companion synchronization, and related platform/release evidence",
   "result_values": {
     "verified": "The named scenario was directly exercised or covered by a focused automated test.",
     "partial": "Some parts of the named scenario were exercised, but an explicit limitation remains.",

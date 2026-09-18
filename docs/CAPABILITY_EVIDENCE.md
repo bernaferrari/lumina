@@ -1,6 +1,8 @@
 # Capability and evidence manifest
 
 The machine-readable source of truth is [`CAPABILITY_EVIDENCE.json`](CAPABILITY_EVIDENCE.json).
+It covers Sunshine, companion synchronization, native session safety, and the
+platform/release gates that constrain those claims.
 It is versioned with the repository and records the platform, backend, build,
 scenario, date, and result for each claim. The result vocabulary is deliberately
 small:
