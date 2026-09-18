@@ -460,6 +460,13 @@ async fn handle_control_message(
                     })
                     .unwrap_or((stream_w, stream_h));
                 input.inject_input(&json, stream_w, stream_h, display_w, display_h);
+                if let Some(status) = input.take_status() {
+                    if let Some(message) = status.user_message() {
+                        stream
+                            .send_message(&ControlMessage::chat(message, true))
+                            .await?;
+                    }
+                }
                 audit::record_input_injection(session_id, classify_input_kind(&json));
             }
             Err(error) => warn!("invalid input payload: {error}"),

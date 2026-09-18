@@ -129,6 +129,85 @@
       "limitations": [
         "CI evidence must not be promoted to a passing physical-device, audio, encrypted-media, desktop, or off-site result."
       ]
+    },
+    {
+      "id": "companion-native-session-ownership",
+      "platform": "macOS host test target",
+      "backend": "lumina-ffi session leases and viewer callback pump",
+      "build": "Cargo workspace source at version 0.1.0",
+      "scenario": "Retired native session generations cannot publish callbacks, frames, credentials, or cleanup into a replacement session",
+      "date": "2026-09-18",
+      "result": "partial",
+      "evidence": "The lumina-ffi library suite passed 32 focused tests, including stale callback, disconnect epoch, replacement cleanup, and credential ownership cases; the run was repeated five times.",
+      "limitations": [
+        "The current registry still serializes the process-global active viewer rather than proving two simultaneous native sessions.",
+        "No physical surface or packaged mobile artifact was exercised."
+      ]
+    },
+    {
+      "id": "companion-desktop-sync-and-transforms",
+      "platform": "macOS host test target",
+      "backend": "lumina-host-agent companion synchronization, assets, and viewport transforms",
+      "build": "Cargo workspace source at version 0.1.0",
+      "scenario": "Bounded event-assisted reconciliation, stale desktop revisions, asset limits, and scale/rotation/negative-origin coordinate mapping",
+      "date": "2026-09-18",
+      "result": "partial",
+      "evidence": "The host-agent all-target test suite passed 74 tests, including bounded asset cache, stale snapshot rejection, and mixed-scale/rotation/negative-origin transform cases.",
+      "limitations": [
+        "Linux Hyprland event-socket behavior and compositor restart/hotplug recovery were not exercised on this macOS host."
+      ]
+    },
+    {
+      "id": "companion-pairing-transaction",
+      "platform": "Kotlin desktop test target",
+      "backend": "PairingImportCoordinator and credential repository boundary",
+      "build": "Current shared connectivity source",
+      "scenario": "Idempotent pairing import compensates host/config/credential/profile writes after failure or cancellation",
+      "date": "2026-09-18",
+      "result": "verified",
+      "evidence": "Focused coordinator tests cover equivalent re-import, restoration of existing state, cancellation compensation, and explicit rollback-recovery failure; the full desktop connectivity test task passed.",
+      "limitations": [
+        "This is local persistence evidence, not proof of per-device enrollment, host revocation, or physical-device onboarding."
+      ]
+    },
+    {
+      "id": "companion-input-failure-release",
+      "platform": "macOS host test target",
+      "backend": "lumina-host-agent persistent native input owner",
+      "build": "Cargo workspace source at version 0.1.0",
+      "scenario": "Input queue overflow or backend death becomes a typed viewer-visible failure and releases held keys/buttons",
+      "date": "2026-09-18",
+      "result": "verified",
+      "evidence": "The host-agent binary test suite passed 76 tests, including queue overflow, backend panic, worker-thread ownership, and held-key/button cleanup cases.",
+      "limitations": [
+        "The tests use a fake native backend and do not establish physical-device input latency or compositor behavior."
+      ]
+    },
+    {
+      "id": "session-intent-negotiation",
+      "platform": "Kotlin desktop test target",
+      "backend": "shared engine versioned session-intent contract",
+      "build": "Current shared engine source",
+      "scenario": "Legacy and versioned control/video intent negotiation handles unknown optional features and rejects unsupported versions with bounded errors",
+      "date": "2026-09-18",
+      "result": "verified",
+      "evidence": "Focused desktop engine tests cover legacy compatibility, common-mode negotiation, unknown-feature ignoring, payload bounds, and stable unsupported-version responses.",
+      "limitations": [
+        "This is a local protocol-contract test; old/new peer interoperability and network transport behavior remain unexercised."
+      ]
+    },
+    {
+      "id": "typed-endpoint-racing",
+      "platform": "macOS host test target",
+      "backend": "lumina-ffi native session endpoint selection",
+      "build": "Cargo workspace source at version 0.1.0",
+      "scenario": "Bounded DNS candidates and address families fall back within one connection budget while retaining the pinned certificate",
+      "date": "2026-09-18",
+      "result": "partial",
+      "evidence": "The lumina-ffi suite passed 34 tests, including candidate deduplication, unreachable-first fallback, cancellation, and shared-deadline behavior.",
+      "limitations": [
+        "No cross-network, Tailscale relay, NAT, or physical route acceptance was run."
+      ]
     }
   ]
 }
