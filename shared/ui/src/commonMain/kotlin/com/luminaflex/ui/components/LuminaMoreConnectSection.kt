@@ -3,6 +3,10 @@ package com.luminaflex.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -48,8 +52,10 @@ fun LuminaMoreConnectSection(
 ) {
     var expanded by rememberSaveable { mutableStateOf(expandedByDefault) }
 
-    LuminaExpressiveSurface(modifier = modifier) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Surface(modifier = modifier.padding(top = 12.dp), shape = RectangleShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f))) {
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             Row(
                 modifier =
                 Modifier
@@ -64,15 +70,11 @@ fun LuminaMoreConnectSection(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "More ways to connect",
+                        text = "Connect by address",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    Text(
-                        text = "Only if your device isn't showing up above.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+
                 }
                 Icon(
                     imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
@@ -86,12 +88,13 @@ fun LuminaMoreConnectSection(
                 enter = expandVertically(),
                 exit = shrinkVertically(),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.padding(top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    LuminaManualConnectCard(onConnect = onManualConnect)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
                     LuminaSimpleStatusCard(
                         tailscaleActive = tailscaleActive,
                         onConnectFromAnywhere = onConnectFromAnywhere,
                     )
-                    LuminaManualConnectCard(onConnect = onManualConnect)
                     if (!showRelay && onRelayUrlDraftChange != null && onApplyRelayUrl != null) {
                         LuminaRelayUrlCard(
                             relayUrlDraft = relayUrlDraft,
