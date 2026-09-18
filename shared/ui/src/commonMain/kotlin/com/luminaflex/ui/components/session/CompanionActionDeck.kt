@@ -55,6 +55,8 @@ internal fun CompanionActionDeck(
     onToggle: (CompanionFavorite) -> Unit,
     compactHeight: Dp? = null,
     onDismiss: (() -> Unit)? = null,
+    unavailableReason: String? = null,
+    onRetry: (() -> Unit)? = null,
 ) {
     val compact = compactHeight != null
     // Leave room for the host bar, deck toolbar, navigation, and spacing.
@@ -102,7 +104,10 @@ internal fun CompanionActionDeck(
                     }
                 }
             }
-            if (!enabled) Text("Controls paused", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!enabled && unavailableReason != null) {
+                Text(unavailableReason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (onRetry != null) TextButton(onClick = onRetry) { Text("Try again") }
+            }
         }
     }
     if (editing) DeckEditor(catalog, favorites, onToggle) { editing = false }

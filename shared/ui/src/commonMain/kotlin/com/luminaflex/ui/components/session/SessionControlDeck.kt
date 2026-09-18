@@ -234,7 +234,9 @@ internal fun SessionControlDeck(
                             Column(Modifier.fillMaxWidth().heightIn(max = toolHeight * .8f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                                 pages.SaveableStateProvider("deck") {
                                     CompanionActionDeck(snapshot, favorites, enabled, onInvokeAction, onToggleFavorite,
-                                        compactHeight = toolHeight * .8f - 64.dp, onDismiss = { toolPage = null })
+                                        compactHeight = toolHeight * .8f - 64.dp, onDismiss = { toolPage = null },
+                                        unavailableReason = companionControlsUnavailableReason(snapshot, watchOnly, errorMessage),
+                                        onRetry = if (errorMessage != null && !watchOnly) onRefresh else null)
                                 }
                             }
                         }
@@ -243,6 +245,15 @@ internal fun SessionControlDeck(
             }
         }
     }
+}
+
+internal fun companionControlsUnavailableReason(snapshot: DesktopCompanionSnapshot?, watchOnly: Boolean, errorMessage: String?): String? = when {
+    watchOnly -> "View-only mode. Desktop actions are disabled."
+    errorMessage != null -> "Couldn’t update desktop controls. Try again."
+    snapshot == null -> "Connecting to your computer…"
+    !snapshot.supported -> "Desktop controls aren’t supported on this computer."
+    snapshot.operation?.status == "running" -> "Waiting for ${snapshot.operation?.label?.takeIf { it.isNotBlank() } ?: "the current command"} to finish…"
+    else -> null
 }
 
 @Composable
