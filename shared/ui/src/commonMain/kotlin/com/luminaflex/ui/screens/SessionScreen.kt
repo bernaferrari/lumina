@@ -1,20 +1,14 @@
 package com.luminaflex.ui.screens
 
-import com.luminaflex.ui.components.LuminaAmbientBackground
-import com.luminaflex.ui.components.session.companionTheme
-import com.luminaflex.ui.viewmodel.session.validUndo
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.background
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -28,21 +22,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Image
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.HotCornerAction
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.security.SessionPermissionPolicy
 import com.luminaflex.engine.sunshine.SunshineStreamState
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
 import com.luminaflex.ui.components.HotCornerOverlay
+import com.luminaflex.ui.components.LuminaAmbientBackground
 import com.luminaflex.ui.components.LuminaDisplayPickerSheet
 import com.luminaflex.ui.components.LuminaRemoteFinderSheet
 import com.luminaflex.ui.components.LuminaRemoteKeyboardSheet
@@ -58,11 +49,11 @@ import com.luminaflex.ui.components.session.SessionQueueIndicator
 import com.luminaflex.ui.components.session.SessionTopOverlay
 import com.luminaflex.ui.components.session.SessionTunnelSheet
 import com.luminaflex.ui.components.session.SessionVideoRegion
+import com.luminaflex.ui.components.session.companionTheme
 import com.luminaflex.ui.components.session.sessionControlUnavailableReason
+import com.luminaflex.ui.platform.CompanionSystemBars
 import com.luminaflex.ui.platform.FILE_PICKER_UNAVAILABLE
 import com.luminaflex.ui.platform.FILE_STAGING_FAILED
-import com.luminaflex.ui.platform.CompanionSystemBars
-import com.luminaflex.ui.security.ObserveAppBackground
 import com.luminaflex.ui.platform.ObserveSessionPictureInPicture
 import com.luminaflex.ui.platform.TrackInteractionSurface
 import com.luminaflex.ui.platform.luminaSafeDrawingPadding
@@ -71,9 +62,13 @@ import com.luminaflex.ui.platform.rememberImagePickerLauncher
 import com.luminaflex.ui.platform.rememberSessionFileDropModifier
 import com.luminaflex.ui.platform.rememberSessionWindowHost
 import com.luminaflex.ui.res.*
+import com.luminaflex.ui.security.ObserveAppBackground
 import com.luminaflex.ui.theme.LuminaExpressiveMotion
 import com.luminaflex.ui.viewmodel.SessionViewModel
 import com.luminaflex.ui.viewmodel.connectivityPathLabel
+import com.luminaflex.ui.viewmodel.session.validUndo
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 
@@ -296,11 +291,13 @@ fun SessionScreen(
                         .padding(padding)
                         .then(sessionFileDropModifier),
                 ) {
-                    if (!state.companionMode) SessionVideoRegion(
-                        state = state,
-                        viewModel = viewModel,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    if (!state.companionMode) {
+                        SessionVideoRegion(
+                            state = state,
+                            viewModel = viewModel,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
 
                     SessionControlDeck(
                         visible = state.companionDeckVisible,
@@ -338,7 +335,9 @@ fun SessionScreen(
                         screenshotBusy = state.screenshotBusy,
                         onSendImage = pickImage,
                         fileTransferEnabled = state.connectionStatus == ConnectionStatus.CONNECTED &&
-                            SessionPermissionPolicy.checkFileTransfer(state.permissions) is com.luminaflex.domain.security.PermissionDecision.Allow,
+                            SessionPermissionPolicy.checkFileTransfer(
+                                state.permissions,
+                            ) is com.luminaflex.domain.security.PermissionDecision.Allow,
                         fileTransferUnavailableReason = sessionControlUnavailableReason(
                             state.connectionStatus == ConnectionStatus.CONNECTED,
                             SessionPermissionPolicy.checkFileTransfer(state.permissions),
@@ -347,16 +346,16 @@ fun SessionScreen(
                         canUndo = !state.companionLoading && state.companionFeedback?.validUndo(state.companionSnapshot) != null,
                         onUndo = { viewModel.undoDesktopMove() },
                         modifier =
-                            if (state.companionMode) {
-                                Modifier
-                                    .align(Alignment.Center)
-                                    .fillMaxWidth()
-                            } else {
-                                Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .luminaSafeDrawingPadding()
-                                    .padding(horizontal = 12.dp, vertical = 12.dp)
-                            },
+                        if (state.companionMode) {
+                            Modifier
+                                .align(Alignment.Center)
+                                .fillMaxWidth()
+                        } else {
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .luminaSafeDrawingPadding()
+                                .padding(horizontal = 12.dp, vertical = 12.dp)
+                        },
                     )
 
                     WhiteboardOverlay(
@@ -365,21 +364,23 @@ fun SessionScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
 
-                    if (!state.companionMode) SessionTopOverlay(
-                        state = state,
-                        config = config,
-                        viewModel = viewModel,
-                        sessionTitle = sessionTitle,
-                        pathLabel = pathLabel,
-                        showControlsHint = showControlsHint,
-                        onDismissControlsHint = { showControlsHint = false },
-                        modifier =
-                        Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .luminaSafeDrawingPadding()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
+                    if (!state.companionMode) {
+                        SessionTopOverlay(
+                            state = state,
+                            config = config,
+                            viewModel = viewModel,
+                            sessionTitle = sessionTitle,
+                            pathLabel = pathLabel,
+                            showControlsHint = showControlsHint,
+                            onDismissControlsHint = { showControlsHint = false },
+                            modifier =
+                            Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .luminaSafeDrawingPadding()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
 
                     SessionQueueIndicator(
                         position = state.queuePosition,
@@ -397,10 +398,10 @@ fun SessionScreen(
                             pickFile = pickFile,
                             developerMode = config.features.developerMode,
                             modifier =
-                                Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .luminaSafeDrawingPadding()
-                                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .luminaSafeDrawingPadding()
+                                .padding(horizontal = 16.dp, vertical = 16.dp),
                         )
                     }
 

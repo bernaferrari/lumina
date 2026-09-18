@@ -1,21 +1,21 @@
 package com.luminaflex.ui.components.session
 
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import kotlinx.coroutines.coroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import kotlin.math.sqrt
-import kotlin.math.abs
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.sqrt
 
 /** Input vocabulary deliberately independent of the Sunshine transport module. */
 sealed interface SunshineGestureEvent {
@@ -62,7 +62,17 @@ private fun Float.pow(power: Float): Float = kotlin.math.exp(kotlin.math.ln(this
 /** Fit-center and transformed viewport calculations shared by the gesture layer and UI. */
 object SunshineViewportMath {
     fun imageRect(display: Size, video: Size): Size {
-        if (!display.width.isFinite() || !display.height.isFinite() || !video.width.isFinite() || !video.height.isFinite() || display.width <= 0f || display.height <= 0f || video.width <= 0f || video.height <= 0f) return Size.Zero
+        if (!display.width.isFinite() ||
+            !display.height.isFinite() ||
+            !video.width.isFinite() ||
+            !video.height.isFinite() ||
+            display.width <= 0f ||
+            display.height <= 0f ||
+            video.width <= 0f ||
+            video.height <= 0f
+        ) {
+            return Size.Zero
+        }
         val scale = minOf(display.width / video.width, display.height / video.height)
         return Size(video.width * scale, video.height * scale)
     }
@@ -77,7 +87,13 @@ object SunshineViewportMath {
             Offset(display.width / 2f, display.height / 2f)
         val left = (display.width - image.width) / 2f
         val top = (display.height - image.height) / 2f
-        if (untransformed.x < left || untransformed.x > left + image.width || untransformed.y < top || untransformed.y > top + image.height) return null
+        if (untransformed.x < left ||
+            untransformed.x > left + image.width ||
+            untransformed.y < top ||
+            untransformed.y > top + image.height
+        ) {
+            return null
+        }
         return Offset(((untransformed.x - left) / image.width).coerceIn(0f, 1f), ((untransformed.y - top) / image.height).coerceIn(0f, 1f))
     }
 
@@ -92,9 +108,14 @@ object SunshineViewportMath {
     /** Projects a point in video pixels through the current fit-center transform. */
     fun videoPointToDisplay(display: Size, video: Size, transform: SunshineViewportTransform, point: Offset): Offset? {
         val image = imageRect(display, video)
-        if (image == Size.Zero || !point.x.isFinite() || !point.y.isFinite() ||
-            point.x !in 0f..video.width || point.y !in 0f..video.height
-        ) return null
+        if (image == Size.Zero ||
+            !point.x.isFinite() ||
+            !point.y.isFinite() ||
+            point.x !in 0f..video.width ||
+            point.y !in 0f..video.height
+        ) {
+            return null
+        }
         val left = (display.width - image.width) / 2f
         val top = (display.height - image.height) / 2f
         val imagePoint = Offset(left + point.x / video.width * image.width, top + point.y / video.height * image.height)
@@ -129,10 +150,17 @@ object SunshineViewportMath {
             }
             return direction * amount * amount * extent * step
         }
-        return transform.copy(pan = clampPan(display, video, transform.zoom, transform.pan + Offset(
-            edgeMotion(displayPoint.x, display.width),
-            edgeMotion(displayPoint.y, display.height),
-        )))
+        return transform.copy(
+            pan = clampPan(
+                display,
+                video,
+                transform.zoom,
+                transform.pan + Offset(
+                    edgeMotion(displayPoint.x, display.width),
+                    edgeMotion(displayPoint.y, display.height),
+                ),
+            ),
+        )
     }
 
     /** Advances the camera while direct input is held near an edge of a zoomed viewport. */
@@ -145,11 +173,16 @@ object SunshineViewportMath {
         maxStepFraction: Float = 0.018f,
     ): SunshineViewportTransform {
         val zoom = transform.zoom.coerceIn(1f, 4f)
-        if (zoom <= 1f || imageRect(display, video) == Size.Zero ||
-            !pointer.x.isFinite() || !pointer.y.isFinite() ||
-            pointer.x !in 0f..display.width || pointer.y !in 0f..display.height ||
+        if (zoom <= 1f ||
+            imageRect(display, video) == Size.Zero ||
+            !pointer.x.isFinite() ||
+            !pointer.y.isFinite() ||
+            pointer.x !in 0f..display.width ||
+            pointer.y !in 0f..display.height ||
             mapToNormalized(pointer, display, video, transform) == null
-        ) return transform.copy(zoom = zoom)
+        ) {
+            return transform.copy(zoom = zoom)
+        }
 
         val edge = edgeFraction.coerceIn(0.08f, 0.35f)
         fun edgeMotion(position: Float, extent: Float): Float {
@@ -239,7 +272,10 @@ fun Modifier.sunshineGestures(
                         return
                     }
                     val current = trackedVideoPointer ?: SunshineViewportMath.mapToNormalized(
-                        Offset(displaySize.width / 2f, displaySize.height / 2f), displaySize, videoSize, localTransform,
+                        Offset(displaySize.width / 2f, displaySize.height / 2f),
+                        displaySize,
+                        videoSize,
+                        localTransform,
                     )?.let { Offset(it.x * videoSize.width, it.y * videoSize.height) }
                         ?: Offset(videoSize.width / 2f, videoSize.height / 2f)
                     val next = Offset(
@@ -259,7 +295,9 @@ fun Modifier.sunshineGestures(
                         val remainingHold = viewConfiguration.longPressTimeoutMillis - (lastTime - first.uptimeMillis)
                         val event = if (!moved && !held && !multiStarted && remainingHold > 0L) {
                             withTimeoutOrNull(remainingHold) { awaitPointerEvent() }
-                        } else awaitPointerEvent()
+                        } else {
+                            awaitPointerEvent()
+                        }
                         if (event == null) {
                             if (mode == SunshinePointerMode.Trackpad || absolute(first.position)) {
                                 emit(SunshineGestureEvent.Button(0, true))
@@ -270,7 +308,10 @@ fun Modifier.sunshineGestures(
                             if (cancelled) break
                             continue
                         }
-                        if (event.changes.any { it.isConsumed }) { cancelled = true; break }
+                        if (event.changes.any { it.isConsumed }) {
+                            cancelled = true
+                            break
+                        }
                         lastTime = event.changes.maxOf { it.uptimeMillis }
                         val active = event.changes.filter { it.pressed }
                         maxPointers = maxOf(maxPointers, active.size)
@@ -283,7 +324,10 @@ fun Modifier.sunshineGestures(
                             break
                         }
                         if (active.size >= 2) {
-                            if (held) { emit(SunshineGestureEvent.Button(0, false)); held = false }
+                            if (held) {
+                                emit(SunshineGestureEvent.Button(0, false))
+                                held = false
+                            }
                             val centroid = active.map { it.position }.reduce { a, b -> a + b } / active.size.toFloat()
                             val radius = (active[0].position - active[1].position).getDistance() / 2f
                             if (!multiStarted) {
@@ -295,7 +339,9 @@ fun Modifier.sunshineGestures(
                             }
                             val panDistance = (centroid - multiStart).getDistance()
                             val pinchDistance = abs(radius - startRadius)
-                            if (multiAction == 0 && (panDistance > viewConfiguration.touchSlop || pinchDistance > viewConfiguration.touchSlop)) {
+                            if (multiAction == 0 &&
+                                (panDistance > viewConfiguration.touchSlop || pinchDistance > viewConfiguration.touchSlop)
+                            ) {
                                 multiAction = if (mode == SunshinePointerMode.Touch || pinchDistance > viewConfiguration.touchSlop) 2 else 1
                                 multiMoved = true
                             }
@@ -305,7 +351,11 @@ fun Modifier.sunshineGestures(
                                 val effectiveScale = nextZoom / localTransform.zoom
                                 val center = Offset(displaySize.width / 2f, displaySize.height / 2f)
                                 val nextPan = centroid - center - (previousCentroid - center - localTransform.pan) * effectiveScale
-                                localTransform = SunshineViewportTransform(nextZoom, SunshineViewportMath.clampPan(displaySize, videoSize, nextZoom, nextPan))
+                                localTransform =
+                                    SunshineViewportTransform(
+                                        nextZoom,
+                                        SunshineViewportMath.clampPan(displaySize, videoSize, nextZoom, nextPan),
+                                    )
                                 trackedVideoPointer = null
                                 updateTransform(localTransform)
                             } else if (multiAction == 1) {
@@ -323,17 +373,20 @@ fun Modifier.sunshineGestures(
                             if (!moved && total.getDistance() > viewConfiguration.touchSlop) {
                                 moved = true
                                 if (mode == SunshinePointerMode.Touch && !held && absolute(first.position)) {
-                                    emit(SunshineGestureEvent.Button(0, true)); held = true
+                                    emit(SunshineGestureEvent.Button(0, true))
+                                    held = true
                                 }
                                 if (mode == SunshinePointerMode.Trackpad) {
                                     trackpadDelta(total)
+                                } else if (held) {
+                                    absolute(change.position, followPointer = true)
                                 }
-                                else if (held) absolute(change.position, followPointer = true)
                             } else if (moved || held) {
                                 if (mode == SunshinePointerMode.Trackpad) {
                                     trackpadDelta(delta)
+                                } else if (held) {
+                                    absolute(change.position, followPointer = true)
                                 }
-                                else if (held) absolute(change.position, followPointer = true)
                             }
                             lastPosition = change.position
                         }
@@ -342,21 +395,27 @@ fun Modifier.sunshineGestures(
                     val inside = lastPosition.x in 0f..displaySize.width && lastPosition.y in 0f..displaySize.height
                     if (!cancelled && !moved && !multiMoved && !held && inside && maxPointers <= 3) {
                         if (mode == SunshinePointerMode.Trackpad || absolute(first.position)) {
-                            val button = when (maxPointers) { 2 -> 1; 3 -> 2; else -> 0 }
+                            val button = when (maxPointers) {
+                                2 -> 1
+                                3 -> 2
+                                else -> 0
+                            }
                             emit(SunshineGestureEvent.Button(button, true))
                             emit(SunshineGestureEvent.Button(button, false))
                         }
                     } else if (!cancelled && moved && !held && !multiStarted && mode == SunshinePointerMode.Trackpad) {
                         val measured = velocity.calculateVelocity()
                         val initial = Offset(measured.x, measured.y)
-                        if (initial.getDistance() >= 220f) inertia = animationScope.launch {
-                            var elapsed = 0L
-                            while (elapsed < TrackpadInertia.Default.maxDurationMillis) {
-                                delay(16L)
-                                val next = TrackpadInertia.velocityAt(initial, elapsed)
-                                if (next.getDistance() < TrackpadInertia.Default.minVelocity) break
-                                trackpadDelta(next * 0.016f)
-                                elapsed += 16L
+                        if (initial.getDistance() >= 220f) {
+                            inertia = animationScope.launch {
+                                var elapsed = 0L
+                                while (elapsed < TrackpadInertia.Default.maxDurationMillis) {
+                                    delay(16L)
+                                    val next = TrackpadInertia.velocityAt(initial, elapsed)
+                                    if (next.getDistance() < TrackpadInertia.Default.minVelocity) break
+                                    trackpadDelta(next * 0.016f)
+                                    elapsed += 16L
+                                }
                             }
                         }
                     }

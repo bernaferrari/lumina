@@ -5,17 +5,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
-import androidx.compose.material3.ExperimentalMaterial3Api
-import com.luminaflex.ui.platform.prefersSettingsDialog
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -46,6 +42,7 @@ import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material.icons.rounded.VpnLock
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalFloatingToolbar
@@ -54,6 +51,8 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.LoadingIndicatorDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -69,6 +68,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.RemotePointerMode
+import com.luminaflex.ui.platform.prefersSettingsDialog
 
 /** Morphing Material 3 Expressive loading indicator — use instead of [CircularProgressIndicator]. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
@@ -165,13 +165,34 @@ fun LuminaSessionFloatingToolbar(
     val overflowActions =
         buildList {
             if (!prefersSettingsDialog) {
-                add(SessionOverflowAction(if (watchOnlyMode) "Enable control" else "View only", Icons.Rounded.Visibility, watchOnlyMode, onToggleWatchOnly))
-                add(SessionOverflowAction(fileTransferLabel, Icons.Rounded.UploadFile, onClick = onFileTransfer,
-                    enabled = fileTransferEnabled, disabledReason = fileTransferDisabledReason))
+                add(
+                    SessionOverflowAction(
+                        if (watchOnlyMode) "Enable control" else "View only",
+                        Icons.Rounded.Visibility,
+                        watchOnlyMode,
+                        onToggleWatchOnly,
+                    ),
+                )
+                add(
+                    SessionOverflowAction(
+                        fileTransferLabel,
+                        Icons.Rounded.UploadFile,
+                        onClick = onFileTransfer,
+                        enabled = fileTransferEnabled,
+                        disabledReason = fileTransferDisabledReason,
+                    ),
+                )
                 if (curtainSupported) add(SessionOverflowAction("Privacy curtain", Icons.Rounded.Theaters, curtainEnabled, onToggleCurtain))
                 add(SessionOverflowAction("Chat", Icons.AutoMirrored.Rounded.Chat, chatVisible, onChat))
-                add(SessionOverflowAction("Screenshot", Icons.Rounded.PhotoCamera, onClick = onScreenshot,
-                    enabled = screenshotEnabled, disabledReason = screenshotDisabledReason))
+                add(
+                    SessionOverflowAction(
+                        "Screenshot",
+                        Icons.Rounded.PhotoCamera,
+                        onClick = onScreenshot,
+                        enabled = screenshotEnabled,
+                        disabledReason = screenshotDisabledReason,
+                    ),
+                )
                 add(SessionOverflowAction("Disconnect", Icons.Rounded.PowerSettingsNew, onClick = onDisconnect))
             }
             add(
@@ -342,67 +363,92 @@ fun LuminaSessionFloatingToolbar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (!prefersSettingsDialog) {
-                    LuminaToolbarAction(pointerMode.label, Icons.Rounded.TouchApp, pointerMode == RemotePointerMode.ABSOLUTE, onTogglePointerMode)
+                    LuminaToolbarAction(
+                        pointerMode.label,
+                        Icons.Rounded.TouchApp,
+                        pointerMode == RemotePointerMode.ABSOLUTE,
+                        onTogglePointerMode,
+                    )
                     if (keyboardSupported) {
                         LuminaToolbarAction(
-                            "Keyboard", Icons.Rounded.Keyboard, keyboardVisible, onToggleKeyboard ?: {},
-                            enabled = keyboardEnabled, disabledReason = keyboardDisabledReason,
+                            "Keyboard",
+                            Icons.Rounded.Keyboard,
+                            keyboardVisible,
+                            onToggleKeyboard ?: {},
+                            enabled = keyboardEnabled,
+                            disabledReason = keyboardDisabledReason,
                         )
                     } else {
                         LuminaToolbarAction(
-                            "Files", Icons.Rounded.UploadFile, false, onFileTransfer,
-                            enabled = fileTransferEnabled, disabledReason = fileTransferDisabledReason,
+                            "Files",
+                            Icons.Rounded.UploadFile,
+                            false,
+                            onFileTransfer,
+                            enabled = fileTransferEnabled,
+                            disabledReason = fileTransferDisabledReason,
                         )
                     }
                     LuminaToolbarAction(
-                        "Paste", Icons.Rounded.ContentPaste, false, onClipboard,
-                        enabled = clipboardEnabled, disabledReason = clipboardDisabledReason,
+                        "Paste",
+                        Icons.Rounded.ContentPaste,
+                        false,
+                        onClipboard,
+                        enabled = clipboardEnabled,
+                        disabledReason = clipboardDisabledReason,
                     )
                 } else {
-                LuminaToolbarAction("Disconnect", Icons.Rounded.PowerSettingsNew, false, onDisconnect)
-                LuminaToolbarAction(
-                    label = if (watchOnlyMode) "Watching" else "Control",
-                    icon = if (watchOnlyMode) Icons.Rounded.Visibility else Icons.Rounded.TouchApp,
-                    selected = watchOnlyMode,
-                    onClick = onToggleWatchOnly,
-                )
-                LuminaToolbarAction(
-                    label = pointerMode.label,
-                    icon =
-                    when (pointerMode) {
-                        RemotePointerMode.TRACKPAD -> Icons.Rounded.Swipe
-                        RemotePointerMode.ABSOLUTE -> Icons.Rounded.Mouse
-                    },
-                    selected = pointerMode == RemotePointerMode.ABSOLUTE,
-                    onClick = onTogglePointerMode,
-                )
-                LuminaToolbarAction(
-                    fileTransferLabel, Icons.Rounded.UploadFile, false, onFileTransfer,
-                    enabled = fileTransferEnabled, disabledReason = fileTransferDisabledReason,
-                )
-                if (curtainSupported) {
-                    LuminaToolbarAction("Privacy", Icons.Rounded.Theaters, curtainEnabled, onToggleCurtain)
-                }
-                if (touchBarSupported) {
+                    LuminaToolbarAction("Disconnect", Icons.Rounded.PowerSettingsNew, false, onDisconnect)
                     LuminaToolbarAction(
-                        label = "Touch Bar",
-                        icon = Icons.Rounded.KeyboardCommandKey,
-                        selected = touchBarVisible,
-                        onClick = onToggleTouchBar ?: {},
-                        enabled = touchBarEnabled,
-                        disabledReason = touchBarDisabledReason,
+                        label = if (watchOnlyMode) "Watching" else "Control",
+                        icon = if (watchOnlyMode) Icons.Rounded.Visibility else Icons.Rounded.TouchApp,
+                        selected = watchOnlyMode,
+                        onClick = onToggleWatchOnly,
                     )
-                }
-                LuminaToolbarAction(
-                    label = if (chatVisible) "Close chat" else "Chat",
-                    icon = Icons.AutoMirrored.Rounded.Chat,
-                    selected = chatVisible,
-                    onClick = onChat,
-                )
-                LuminaToolbarAction(
-                    "Capture", Icons.Rounded.PhotoCamera, false, onScreenshot,
-                    enabled = screenshotEnabled, disabledReason = screenshotDisabledReason,
-                )
+                    LuminaToolbarAction(
+                        label = pointerMode.label,
+                        icon =
+                        when (pointerMode) {
+                            RemotePointerMode.TRACKPAD -> Icons.Rounded.Swipe
+                            RemotePointerMode.ABSOLUTE -> Icons.Rounded.Mouse
+                        },
+                        selected = pointerMode == RemotePointerMode.ABSOLUTE,
+                        onClick = onTogglePointerMode,
+                    )
+                    LuminaToolbarAction(
+                        fileTransferLabel,
+                        Icons.Rounded.UploadFile,
+                        false,
+                        onFileTransfer,
+                        enabled = fileTransferEnabled,
+                        disabledReason = fileTransferDisabledReason,
+                    )
+                    if (curtainSupported) {
+                        LuminaToolbarAction("Privacy", Icons.Rounded.Theaters, curtainEnabled, onToggleCurtain)
+                    }
+                    if (touchBarSupported) {
+                        LuminaToolbarAction(
+                            label = "Touch Bar",
+                            icon = Icons.Rounded.KeyboardCommandKey,
+                            selected = touchBarVisible,
+                            onClick = onToggleTouchBar ?: {},
+                            enabled = touchBarEnabled,
+                            disabledReason = touchBarDisabledReason,
+                        )
+                    }
+                    LuminaToolbarAction(
+                        label = if (chatVisible) "Close chat" else "Chat",
+                        icon = Icons.AutoMirrored.Rounded.Chat,
+                        selected = chatVisible,
+                        onClick = onChat,
+                    )
+                    LuminaToolbarAction(
+                        "Capture",
+                        Icons.Rounded.PhotoCamera,
+                        false,
+                        onScreenshot,
+                        enabled = screenshotEnabled,
+                        disabledReason = screenshotDisabledReason,
+                    )
                 }
 
                 Box {
@@ -458,7 +504,11 @@ fun LuminaSessionFloatingToolbar(
     )
     if (overflowOpen && !prefersSettingsDialog) {
         ModalBottomSheet(onDismissRequest = { overflowOpen = false }) {
-            Text("Session tools", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
+            Text(
+                "Session tools",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+            )
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(150.dp),
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(0.7f),
@@ -468,10 +518,18 @@ fun LuminaSessionFloatingToolbar(
             ) {
                 items(overflowActions) { action ->
                     Surface(
-                        onClick = { overflowOpen = false; action.onClick() },
+                        onClick = {
+                            overflowOpen = false
+                            action.onClick()
+                        },
                         enabled = action.enabled,
                         shape = MaterialTheme.shapes.medium,
-                        color = if (action.selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        color =
+                        if (action.selected) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
                         modifier = Modifier.heightIn(min = 88.dp).semantics {
                             action.disabledReason?.let { stateDescription = "Unavailable: $it" }
                         },

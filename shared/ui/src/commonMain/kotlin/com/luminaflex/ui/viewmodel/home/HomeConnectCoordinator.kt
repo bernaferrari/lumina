@@ -139,7 +139,12 @@ class HomeConnectCoordinator(
     suspend fun removeSavedHost(hostId: String) {
         configRepository.updateConfig { config ->
             config.copy(
-                connectivity = config.connectivity.copy(preconnectHosts = config.connectivity.preconnectHosts.filterNot { it.substringBefore('@') == hostId }),
+                connectivity = config.connectivity.copy(
+                    preconnectHosts = config.connectivity.preconnectHosts.filterNot {
+                        it.substringBefore('@') ==
+                            hostId
+                    },
+                ),
                 viewer = config.viewer.copy(companionFavorites = config.viewer.companionFavorites - hostId),
                 security = config.security.copy(
                     pairingCertificates = config.security.pairingCertificates - hostId,

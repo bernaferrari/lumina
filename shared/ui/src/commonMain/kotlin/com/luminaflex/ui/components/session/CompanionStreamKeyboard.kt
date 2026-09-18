@@ -4,9 +4,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Keyboard
@@ -15,8 +15,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -43,8 +43,7 @@ internal fun streamKeyChord(keyCode: Int, modifiers: Set<Int> = emptySet()): Lis
  * Text is only delivered through the separately advertised semantic paste action;
  * an empty draft remains the explicit Enter action.
  */
-internal fun streamTextSubmission(text: String): List<SunshineInputEvent> =
-    if (text.isEmpty()) streamKeyChord(0x0D) else emptyList()
+internal fun streamTextSubmission(text: String): List<SunshineInputEvent> = if (text.isEmpty()) streamKeyChord(0x0D) else emptyList()
 
 internal data class StreamKeyboardGate(
     val enabled: Boolean,
@@ -90,8 +89,7 @@ internal fun streamKeyboardGate(
     else -> StreamKeyboardGate(true)
 }
 
-internal fun streamKeyboardVisibility(requestedVisible: Boolean, gate: StreamKeyboardGate): Boolean =
-    requestedVisible && gate.enabled
+internal fun streamKeyboardVisibility(requestedVisible: Boolean, gate: StreamKeyboardGate): Boolean = requestedVisible && gate.enabled
 
 @Composable
 internal fun streamKeyboardStateDescription(gate: StreamKeyboardGate): String = if (gate.enabled) {
@@ -205,14 +203,24 @@ internal fun CompanionStreamKeyboard(
                 }
                 TextField(
                     value = draft,
-                    onValueChange = { if (textEntryAvailable && it.encodeToByteArray().size <= 16 * 1024) { feedback = null; onDraftChange(it) } },
+                    onValueChange = {
+                        if (textEntryAvailable &&
+                            it.encodeToByteArray().size <= 16 * 1024
+                        ) {
+                            feedback = null
+                            onDraftChange(it)
+                        }
+                    },
                     enabled = textEntryAvailable,
                     label = { Text(stringResource(Res.string.companion_text_paste_label)) },
                     placeholder = {
                         Text(
                             stringResource(
-                                if (textEntryAvailable) Res.string.companion_text_paste_placeholder
-                                else Res.string.companion_text_paste_unavailable_label,
+                                if (textEntryAvailable) {
+                                    Res.string.companion_text_paste_placeholder
+                                } else {
+                                    Res.string.companion_text_paste_unavailable_label
+                                },
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                         )
@@ -233,18 +241,23 @@ internal fun CompanionStreamKeyboard(
                         unfocusedIndicatorColor = MaterialTheme.colorScheme.outlineVariant,
                     ),
                 )
-                if (draft.isEmpty()) IconButton(onClick = {
-                    streamKeyChord(0x08).forEach(onInput)
-                    feedback = StreamKeyboardFeedback(backspaceSent)
-                }) {
-                    Icon(Icons.AutoMirrored.Rounded.Backspace, stringResource(Res.string.companion_backspace_cd), Modifier.size(20.dp))
+                if (draft.isEmpty()) {
+                    IconButton(onClick = {
+                        streamKeyChord(0x08).forEach(onInput)
+                        feedback = StreamKeyboardFeedback(backspaceSent)
+                    }) {
+                        Icon(Icons.AutoMirrored.Rounded.Backspace, stringResource(Res.string.companion_backspace_cd), Modifier.size(20.dp))
+                    }
                 }
                 IconButton(onClick = { submit() }) {
                     Icon(
                         if (draft.isEmpty()) Icons.AutoMirrored.Rounded.KeyboardReturn else Icons.Rounded.ContentPaste,
                         stringResource(
-                            if (draft.isEmpty()) Res.string.companion_enter_cd
-                            else Res.string.companion_paste_text_cd,
+                            if (draft.isEmpty()) {
+                                Res.string.companion_enter_cd
+                            } else {
+                                Res.string.companion_paste_text_cd
+                            },
                         ),
                         tint = MaterialTheme.colorScheme.primary,
                     )
@@ -271,10 +284,7 @@ internal fun CompanionStreamKeyboard(
     }
 }
 
-private data class StreamKeyboardFeedback(
-    val text: String,
-    val isError: Boolean = false,
-)
+private data class StreamKeyboardFeedback(val text: String, val isError: Boolean = false)
 
 /** Compact sheet adapter for session layouts that do not host the inline bar. */
 @OptIn(ExperimentalMaterial3Api::class)

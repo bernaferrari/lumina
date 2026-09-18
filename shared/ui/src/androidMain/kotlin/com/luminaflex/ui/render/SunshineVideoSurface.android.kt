@@ -9,7 +9,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.luminaflex.engine.sunshine.SunshineStreamController
 
 @Composable
-actual fun SunshineVideoSurface(controller: SunshineStreamController, modifier: Modifier, viewportZoom: Float, viewportPanX: Float, viewportPanY: Float, videoWidth: Int, videoHeight: Int) {
+actual fun SunshineVideoSurface(
+    controller: SunshineStreamController,
+    modifier: Modifier,
+    viewportZoom: Float,
+    viewportPanX: Float,
+    viewportPanY: Float,
+    videoWidth: Int,
+    videoHeight: Int,
+) {
     var attached by remember(controller) { mutableStateOf<Surface?>(null) }
     DisposableEffect(controller) {
         onDispose { attached?.let(controller::detachSurface) }

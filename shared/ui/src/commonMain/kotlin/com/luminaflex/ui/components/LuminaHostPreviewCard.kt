@@ -195,7 +195,10 @@ fun LuminaHostPreviewCard(
                             onOpenCompanion?.let { openCompanion ->
                                 DropdownMenuItem(
                                     text = { Text("Open companion") },
-                                    onClick = { menuOpen = false; openCompanion() },
+                                    onClick = {
+                                        menuOpen = false
+                                        openCompanion()
+                                    },
                                 )
                             }
                             onRename?.let {

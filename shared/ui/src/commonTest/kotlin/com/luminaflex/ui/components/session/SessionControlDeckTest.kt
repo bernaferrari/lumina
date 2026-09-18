@@ -1,9 +1,9 @@
 package com.luminaflex.ui.components.session
 
+import androidx.compose.ui.graphics.Color
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
-import androidx.compose.ui.graphics.Color
 
 class SessionControlDeckTest {
     @Test

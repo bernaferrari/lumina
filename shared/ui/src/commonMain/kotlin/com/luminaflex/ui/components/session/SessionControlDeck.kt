@@ -1,15 +1,10 @@
 package com.luminaflex.ui.components.session
 
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -17,23 +12,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.luminaflex.domain.model.CompanionFavorite
-import com.luminaflex.domain.model.CompanionFavoriteSource
 import com.luminaflex.engine.protocol.*
 import com.luminaflex.engine.sunshine.SunshineStreamController
 import com.luminaflex.engine.sunshine.SunshineStreamState
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.pow
@@ -130,12 +117,19 @@ internal fun SessionControlDeck(
         else -> null
     }
     MaterialTheme(colorScheme = scheme) {
-        Surface(modifier.fillMaxWidth().then(if (fullScreen) Modifier.fillMaxHeight() else Modifier.heightIn(min = 420.dp)), color = bg, contentColor = fg) {
+        Surface(
+            modifier.fillMaxWidth().then(if (fullScreen) Modifier.fillMaxHeight() else Modifier.heightIn(min = 420.dp)),
+            color = bg,
+            contentColor = fg,
+        ) {
             BoxWithConstraints {
                 val toolHeight = maxHeight
                 Box(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             BoxWithConstraints(Modifier.weight(1f)) {
                                 val workspaces = snapshot?.workspaces?.distinctBy { it.id }.orEmpty()
                                 // Keep workspace tabs comfortably tappable. The row is
@@ -150,7 +144,8 @@ internal fun SessionControlDeck(
                                             shape = RoundedCornerShape(4.dp),
                                             colors = ButtonDefaults.textButtonColors(
                                                 containerColor = if (workspace.active) accent.copy(alpha = .14f) else Color.Transparent,
-                                                contentColor = if (workspace.active) accent else fg.copy(alpha = .65f)),
+                                                contentColor = if (workspace.active) accent else fg.copy(alpha = .65f),
+                                            ),
                                             contentPadding = PaddingValues(0.dp),
                                             modifier = Modifier.width(tabWidth).height(48.dp).semantics {
                                                 contentDescription = "Workspace ${workspace.id}"
@@ -164,77 +159,180 @@ internal fun SessionControlDeck(
                                 }
                             }
                             val connecting = (loading && snapshot == null) ||
-                                (sunshineVideoEnabled && sunshineIdentityAvailable && sunshineError == null &&
-                                    sunshineState.phase in listOf(com.luminaflex.engine.sunshine.SunshineStreamPhase.IDLE, com.luminaflex.engine.sunshine.SunshineStreamPhase.WAITING_FOR_SURFACE, com.luminaflex.engine.sunshine.SunshineStreamPhase.CONNECTING))
+                                (
+                                    sunshineVideoEnabled &&
+                                        sunshineIdentityAvailable &&
+                                        sunshineError == null &&
+                                        sunshineState.phase in
+                                        listOf(
+                                            com.luminaflex.engine.sunshine.SunshineStreamPhase.IDLE,
+                                            com.luminaflex.engine.sunshine.SunshineStreamPhase.WAITING_FOR_SURFACE,
+                                            com.luminaflex.engine.sunshine.SunshineStreamPhase.CONNECTING,
+                                        )
+                                    )
                             if (connecting) {
                                 TextButton(onClick = onDismiss) { Text("Cancel") }
                             } else {
                                 if (snapshot?.supported == true) {
-                                    IconButton(onClick = { toolPage = "deck" }) { Icon(CompanionToolbarIcons.Deck, "Deck", tint = fg, modifier = Modifier.size(22.dp)) }
-                                    IconButton(onClick = { toolPage = "menu" }) { Icon(CompanionToolbarIcons.Menu, "Menu", tint = fg, modifier = Modifier.size(22.dp)) }
+                                    IconButton(onClick = {
+                                        toolPage = "deck"
+                                    }) { Icon(CompanionToolbarIcons.Deck, "Deck", tint = fg, modifier = Modifier.size(22.dp)) }
+                                    IconButton(onClick = {
+                                        toolPage = "menu"
+                                    }) { Icon(CompanionToolbarIcons.Menu, "Menu", tint = fg, modifier = Modifier.size(22.dp)) }
                                 }
                                 var connectionMenu by remember { mutableStateOf(false) }
                                 Box {
                                     IconButton(onClick = { connectionMenu = true }) { Icon(Icons.Rounded.Tune, "Session controls") }
                                     DropdownMenu(connectionMenu, { connectionMenu = false }) {
-                                        if (canUndo && enabled) DropdownMenuItem(text = { Text("Undo") },
-                                            onClick = { connectionMenu = false; onUndo() })
-                                        SunshinePointerMode.entries.forEach { mode ->
-                                            DropdownMenuItem(text = { Text("${mode.name} mode") },
-                                                trailingIcon = { if (pointerMode == mode) Icon(Icons.Rounded.Check, "Selected") },
-                                                onClick = { pointerMode = mode; connectionMenu = false })
+                                        if (canUndo && enabled) {
+                                            DropdownMenuItem(
+                                                text = { Text("Undo") },
+                                                onClick = {
+                                                    connectionMenu = false
+                                                    onUndo()
+                                                },
+                                            )
                                         }
-                                        DropdownMenuItem(text = { Text("Fit desktop") },
-                                            onClick = { fitRequest++; connectionMenu = false })
+                                        SunshinePointerMode.entries.forEach { mode ->
+                                            DropdownMenuItem(
+                                                text = { Text("${mode.name} mode") },
+                                                trailingIcon = { if (pointerMode == mode) Icon(Icons.Rounded.Check, "Selected") },
+                                                onClick = {
+                                                    pointerMode = mode
+                                                    connectionMenu = false
+                                                },
+                                            )
+                                        }
+                                        DropdownMenuItem(
+                                            text = { Text("Fit desktop") },
+                                            onClick = {
+                                                fitRequest++
+                                                connectionMenu = false
+                                            },
+                                        )
                                         if (snapshot != null) {
                                             val focused = snapshot.windows.firstOrNull { it.focused }
-                                            listOf("semantic:fullscreen" to "Fullscreen window", "semantic:floating" to if (focused?.floating == true) "Tile window" else "Float window").forEach { (id, label) ->
-                                                DropdownMenuItem(text = { Text(label) }, enabled = companionQuickAction(snapshot, enabled, id) != null,
+                                            listOf(
+                                                "semantic:fullscreen" to "Fullscreen window",
+                                                "semantic:floating" to if (focused?.floating ==
+                                                    true
+                                                ) {
+                                                    "Tile window"
+                                                } else {
+                                                    "Float window"
+                                                },
+                                            ).forEach { (id, label) ->
+                                                DropdownMenuItem(
+                                                    text = { Text(label) },
+                                                    enabled =
+                                                    companionQuickAction(snapshot, enabled, id) != null,
                                                     modifier = Modifier.semantics {
-                                                        if (companionQuickAction(snapshot, enabled, id) == null && controlsUnavailableReason != null) {
+                                                        if (companionQuickAction(snapshot, enabled, id) == null &&
+                                                            controlsUnavailableReason != null
+                                                        ) {
                                                             stateDescription = "Unavailable: $controlsUnavailableReason"
                                                         }
                                                     },
-                                                    onClick = { connectionMenu = false; companionQuickAction(snapshot, enabled, id)?.let(onInvokeAction) })
+                                                    onClick = {
+                                                        connectionMenu = false
+                                                        companionQuickAction(snapshot, enabled, id)?.let(onInvokeAction)
+                                                    },
+                                                )
                                             }
-                                            if (focused != null && "move_window_to_workspace" in snapshot.capabilities) snapshot.workspaces.filter { it.id > 0 && it.id != focused.workspaceId }.forEach { destination ->
-                                                DropdownMenuItem(text = { Text("Move to workspace ${destination.id}") }, enabled = enabled,
-                                                    onClick = { connectionMenu = false; companionMoveAction(snapshot, enabled, focused.address, destination.id)?.let(onInvokeAction) })
+                                            if (focused != null &&
+                                                "move_window_to_workspace" in snapshot.capabilities
+                                            ) {
+                                                snapshot.workspaces.filter {
+                                                    it.id > 0 &&
+                                                        it.id != focused.workspaceId
+                                                }.forEach { destination ->
+                                                    DropdownMenuItem(
+                                                        text = { Text("Move to workspace ${destination.id}") },
+                                                        enabled = enabled,
+                                                        onClick = {
+                                                            connectionMenu = false
+                                                            companionMoveAction(
+                                                                snapshot,
+                                                                enabled,
+                                                                focused.address,
+                                                                destination.id,
+                                                            )?.let(onInvokeAction)
+                                                        },
+                                                    )
+                                                }
                                             }
                                         }
                                         HorizontalDivider()
                                         val captureEnabled = screenshotUnavailableReason == null
-                                        DropdownMenuItem(text = { Text("Save screenshot") }, enabled = captureEnabled,
+                                        DropdownMenuItem(
+                                            text = { Text("Save screenshot") },
+                                            enabled = captureEnabled,
                                             modifier = Modifier.semantics {
                                                 screenshotUnavailableReason?.let { stateDescription = "Unavailable: $it" }
                                             },
-                                            onClick = { connectionMenu = false; onScreenshot(false) })
-                                        DropdownMenuItem(text = { Text("Copy screenshot") }, enabled = captureEnabled,
+                                            onClick = {
+                                                connectionMenu = false
+                                                onScreenshot(false)
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Copy screenshot") },
+                                            enabled = captureEnabled,
                                             modifier = Modifier.semantics {
                                                 screenshotUnavailableReason?.let { stateDescription = "Unavailable: $it" }
                                             },
-                                            onClick = { connectionMenu = false; onScreenshot(true) })
+                                            onClick = {
+                                                connectionMenu = false
+                                                onScreenshot(true)
+                                            },
+                                        )
                                         val sendImageReason = when {
                                             !fileTransferEnabled -> fileTransferUnavailableReason ?: "File transfer is disabled."
                                             !enabled -> controlsUnavailableReason
                                             else -> null
                                         }
-                                        DropdownMenuItem(text = { Text("Send image…") }, enabled = sendImageReason == null,
+                                        DropdownMenuItem(
+                                            text = { Text("Send image…") },
+                                            enabled = sendImageReason == null,
                                             modifier = Modifier.semantics {
                                                 sendImageReason?.let { stateDescription = "Unavailable: $it" }
                                             },
-                                            onClick = { connectionMenu = false; onSendImage() })
-                                        DropdownMenuItem(text = { Text(if (sunshineVideoEnabled) "Turn video off" else "Turn video on") },
-                                            onClick = { connectionMenu = false; onSunshineVideoEnabledChange(!sunshineVideoEnabled) })
-                                        DropdownMenuItem(text = { Text("Reconnect") }, onClick = { connectionMenu = false; onReconnect() })
-                                        DropdownMenuItem(text = { Text("Disconnect") }, onClick = { connectionMenu = false; onDismiss() })
+                                            onClick = {
+                                                connectionMenu = false
+                                                onSendImage()
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(if (sunshineVideoEnabled) "Turn video off" else "Turn video on") },
+                                            onClick = {
+                                                connectionMenu = false
+                                                onSunshineVideoEnabledChange(!sunshineVideoEnabled)
+                                            },
+                                        )
+                                        DropdownMenuItem(text = { Text("Reconnect") }, onClick = {
+                                            connectionMenu = false
+                                            onReconnect()
+                                        })
+                                        DropdownMenuItem(text = { Text("Disconnect") }, onClick = {
+                                            connectionMenu = false
+                                            onDismiss()
+                                        })
                                     }
                                 }
                             }
                         }
-                        if (watchOnly || errorMessage != null) Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (watchOnly) "View only" else errorMessage ?: "Desktop controls disconnected", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                            if (errorMessage != null) TextButton(onClick = onReconnect) { Text("Reconnect") }
+                        if (watchOnly ||
+                            errorMessage != null
+                        ) {
+                            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (watchOnly) "View only" else errorMessage ?: "Desktop controls disconnected",
+                                    Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                if (errorMessage != null) TextButton(onClick = onReconnect) { Text("Reconnect") }
+                            }
                         }
                         actionStatus?.takeIf { it.isNotBlank() }?.let { status ->
                             Text(
@@ -252,35 +350,60 @@ internal fun SessionControlDeck(
                             )
                         }
                         if (snapshot?.supported == true) {
-                            CompanionLiveRemote(snapshot, enabled, onInvokeAction, sunshineController, sunshineState,
-                                sunshineVideoEnabled, sunshineIdentityAvailable, sunshinePairing, sunshinePairingPin, sunshineHost, sunshineError,
+                            CompanionLiveRemote(
+                                snapshot, enabled, onInvokeAction, sunshineController, sunshineState,
+                                sunshineVideoEnabled,
+                                sunshineIdentityAvailable,
+                                sunshinePairing,
+                                sunshinePairingPin,
+                                sunshineHost,
+                                sunshineError,
                                 onRetry = { if (sunshineIdentityAvailable) onStartSunshine() else onProbeSunshine() },
                                 onPair = onBeginSunshinePairing, onCancelPair = onCancelSunshinePairing,
                                 mode = pointerMode, fitRequest = fitRequest,
                                 unavailableReason = controlsUnavailableReason,
                                 onOverview = { toolPage = "overview" },
-                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 4.dp))
-                        } else Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                if (loading) CircularProgressIndicator(Modifier.size(24.dp))
-                                Text(errorMessage ?: snapshot?.message ?: "Connecting to your computer…", style = MaterialTheme.typography.bodyMedium)
-                                if (!loading) TextButton(onClick = onReconnect) { Text("Reconnect") }
+                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        } else {
+                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                Column(
+                                    Modifier.padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    if (loading) CircularProgressIndicator(Modifier.size(24.dp))
+                                    Text(
+                                        errorMessage ?: snapshot?.message ?: "Connecting to your computer…",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    if (!loading) TextButton(onClick = onReconnect) { Text("Reconnect") }
+                                }
                             }
                         }
                     }
                     // Tools cover the remote but keep its native video surface mounted.
-                    if (toolPage == "menu" && snapshot != null) Surface(Modifier.fillMaxSize(), color = bg) {
-                        pages.SaveableStateProvider("menu") {
-                            CompanionMenu(snapshot.menu, enabled, fg, accent, onInvokeAction, favorites, onToggleFavorite, onDismiss = { toolPage = null })
+                    if (toolPage == "menu" && snapshot != null) {
+                        Surface(Modifier.fillMaxSize(), color = bg) {
+                            pages.SaveableStateProvider("menu") {
+                                CompanionMenu(snapshot.menu, enabled, fg, accent, onInvokeAction, favorites, onToggleFavorite, onDismiss = {
+                                    toolPage =
+                                        null
+                                })
+                            }
                         }
                     }
-                    if (toolPage == "overview" && snapshot != null) Surface(Modifier.fillMaxSize(), color = bg) {
-                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("Windows", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                                TextButton(onClick = { toolPage = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") }
+                    if (toolPage == "overview" && snapshot != null) {
+                        Surface(Modifier.fillMaxSize(), color = bg) {
+                            Column(
+                                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+                            ) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Windows", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                                    TextButton(onClick = { toolPage = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") }
+                                }
+                                CompanionWindowOverview(snapshot, enabled, onInvokeAction)
                             }
-                            CompanionWindowOverview(snapshot, enabled, onInvokeAction)
                         }
                     }
                     if (toolPage == "deck" && snapshot != null) {
@@ -290,12 +413,18 @@ internal fun SessionControlDeck(
                             containerColor = bg,
                             contentColor = fg,
                         ) {
-                            Column(Modifier.fillMaxWidth().heightIn(max = toolHeight * .8f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                            Column(
+                                Modifier.fillMaxWidth().heightIn(
+                                    max = toolHeight * .8f,
+                                ).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp),
+                            ) {
                                 pages.SaveableStateProvider("deck") {
-                                    CompanionActionDeck(snapshot, favorites, enabled, onInvokeAction, onToggleFavorite,
+                                    CompanionActionDeck(
+                                        snapshot, favorites, enabled, onInvokeAction, onToggleFavorite,
                                         compactHeight = toolHeight * .8f - 64.dp, onDismiss = { toolPage = null },
                                         unavailableReason = companionControlsUnavailableReason(snapshot, watchOnly, errorMessage),
-                                        onRetry = if (errorMessage != null && !watchOnly) onRefresh else null)
+                                        onRetry = if (errorMessage != null && !watchOnly) onRefresh else null,
+                                    )
                                 }
                             }
                         }
@@ -306,14 +435,17 @@ internal fun SessionControlDeck(
     }
 }
 
-internal fun companionControlsUnavailableReason(snapshot: DesktopCompanionSnapshot?, watchOnly: Boolean, errorMessage: String?): String? = when {
-    watchOnly -> "View-only mode. Desktop actions are disabled."
-    errorMessage != null -> "Couldn’t update desktop controls. Try again."
-    snapshot == null -> "Connecting to your computer…"
-    !snapshot.supported -> "Desktop controls aren’t supported on this computer."
-    snapshot.operation?.status == "running" -> "Waiting for ${snapshot.operation?.label?.takeIf { it.isNotBlank() } ?: "the current command"} to finish…"
-    else -> null
-}
+internal fun companionControlsUnavailableReason(snapshot: DesktopCompanionSnapshot?, watchOnly: Boolean, errorMessage: String?): String? =
+    when {
+        watchOnly -> "View-only mode. Desktop actions are disabled."
+        errorMessage != null -> "Couldn’t update desktop controls. Try again."
+        snapshot == null -> "Connecting to your computer…"
+        !snapshot.supported -> "Desktop controls aren’t supported on this computer."
+        snapshot.operation?.status == "running" -> "Waiting for ${snapshot.operation?.label?.takeIf {
+            it.isNotBlank()
+        } ?: "the current command"} to finish…"
+        else -> null
+    }
 
 @Composable
 internal fun CompanionSection(title: String, trailing: @Composable () -> Unit = {}) {

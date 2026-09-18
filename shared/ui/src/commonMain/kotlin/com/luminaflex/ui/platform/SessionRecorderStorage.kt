@@ -109,11 +109,9 @@ internal class SessionRecorderStorage(
         return dir.takeIf { completed }
     }
 
-    private fun canAppend(currentBytes: Long, payloadBytes: Long, headerBytes: Long): Boolean {
-        return !failed &&
-            payloadBytes in 0..maxFrameBytes &&
-            currentBytes <= maxTrackBytes - headerBytes - payloadBytes
-    }
+    private fun canAppend(currentBytes: Long, payloadBytes: Long, headerBytes: Long): Boolean = !failed &&
+        payloadBytes in 0..maxFrameBytes &&
+        currentBytes <= maxTrackBytes - headerBytes - payloadBytes
 
     private fun failRecording() {
         failed = true

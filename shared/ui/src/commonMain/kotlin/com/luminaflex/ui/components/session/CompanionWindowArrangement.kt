@@ -1,9 +1,9 @@
 package com.luminaflex.ui.components.session
 
-import com.luminaflex.engine.protocol.DesktopCompanionAction
-import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import com.luminaflex.engine.protocol.DesktopCompanionAction
+import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import kotlin.math.roundToInt
 
 /**
@@ -54,11 +54,8 @@ internal sealed interface CompanionWindowGestureResult {
 
     data class Cancel(val reason: CompanionWindowGestureCancelReason, val message: String) : CompanionWindowGestureResult
 
-    data class Unavailable(
-        val operation: CompanionWindowOperation,
-        val reason: CompanionWindowUnavailableReason,
-        val message: String,
-    ) : CompanionWindowGestureResult
+    data class Unavailable(val operation: CompanionWindowOperation, val reason: CompanionWindowUnavailableReason, val message: String) :
+        CompanionWindowGestureResult
 }
 
 internal fun companionWindowReorderGesture(
@@ -85,8 +82,13 @@ internal fun companionWindowReorderGesture(
     val source = snapshot.windows.firstOrNull { it.address == sourceAddress }
     val target = snapshot.windows.firstOrNull { it.address == targetAddress }
     val activeWorkspaceId = snapshot.workspaces.firstOrNull { it.active }?.id
-    if (!isCompanionWindowAddress(sourceAddress) || source == null || !isCompanionWindowAddress(targetAddress) || target == null ||
-        activeWorkspaceId == null || source.workspaceId != activeWorkspaceId || target.workspaceId != activeWorkspaceId
+    if (!isCompanionWindowAddress(sourceAddress) ||
+        source == null ||
+        !isCompanionWindowAddress(targetAddress) ||
+        target == null ||
+        activeWorkspaceId == null ||
+        source.workspaceId != activeWorkspaceId ||
+        target.workspaceId != activeWorkspaceId
     ) {
         return CompanionWindowGestureResult.Unavailable(
             CompanionWindowOperation.REORDER_TILES,
@@ -113,7 +115,9 @@ internal fun companionWindowReorderGesture(
             type = COMPANION_REORDER_WINDOW_CAPABILITY,
             target = "${source.address}@${target.address}@${placement.wireName}",
         ),
-        message = "Release committed: place ${source.app.ifBlank { "window" }} ${placement.wireName} ${target.app.ifBlank { "the target window" }}.",
+        message = "Release committed: place ${source.app.ifBlank {
+            "window"
+        }} ${placement.wireName} ${target.app.ifBlank { "the target window" }}.",
     )
 }
 
@@ -197,8 +201,7 @@ private fun companionWindowUnavailable(
     return null
 }
 
-internal fun isCompanionWindowAddress(address: String): Boolean =
-    address.length <= 66 && Regex("0x[0-9a-fA-F]+").matches(address)
+internal fun isCompanionWindowAddress(address: String): Boolean = address.length <= 66 && Regex("0x[0-9a-fA-F]+").matches(address)
 
 /** Returns the corner handle target using the same letterboxed map transform as the overview. */
 internal fun companionWindowResizeHandleAt(

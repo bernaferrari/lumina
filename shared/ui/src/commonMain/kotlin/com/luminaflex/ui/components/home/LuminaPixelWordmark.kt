@@ -30,9 +30,11 @@ internal fun LuminaPixelWordmark(modifier: Modifier = Modifier) {
         val top = (size.height - cell * 7f) / 2f
         luminaLetters.forEachIndexed { letter, rows ->
             rows.forEachIndexed { row, bits ->
-                for (col in 0..4) if (bits and (1 shl (4 - col)) != 0) {
-                    val color = if (row < 2) lerp(accent, ink, 0.45f) else accent.copy(alpha = 1f - (row - 2) * 0.12f)
-                    drawRect(color, Offset(left + (letter * 6 + col) * cell, top + row * cell), Size(cell, cell))
+                for (col in 0..4) {
+                    if (bits and (1 shl (4 - col)) != 0) {
+                        val color = if (row < 2) lerp(accent, ink, 0.45f) else accent.copy(alpha = 1f - (row - 2) * 0.12f)
+                        drawRect(color, Offset(left + (letter * 6 + col) * cell, top + row * cell), Size(cell, cell))
+                    }
                 }
             }
         }

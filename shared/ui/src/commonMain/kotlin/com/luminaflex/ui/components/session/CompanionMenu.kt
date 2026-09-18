@@ -1,45 +1,36 @@
 package com.luminaflex.ui.components.session
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
-import com.luminaflex.ui.platform.LuminaBackHandler
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.*
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,15 +41,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.CompanionFavorite
 import com.luminaflex.domain.model.CompanionFavoriteSource
 import com.luminaflex.engine.protocol.DesktopCompanionAction
 import com.luminaflex.engine.protocol.DesktopCompanionMenuItem
+import com.luminaflex.ui.platform.LuminaBackHandler
 
 /** Local navigation over host metadata; only a leaf selection crosses the network. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -83,20 +76,45 @@ internal fun CompanionMenu(
     val visible = menu.visibleItems(currentId, query)
 
     val navigateBack: () -> Unit = {
-        if (query.isNotEmpty()) query = ""
-        else if (folder != null) folderId = folder.parentId
-        else onDismiss()
+        if (query.isNotEmpty()) {
+            query = ""
+        } else if (folder != null) {
+            folderId = folder.parentId
+        } else {
+            onDismiss()
+        }
     }
     LuminaBackHandler(onBack = navigateBack)
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             IconButton(onClick = navigateBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = when { query.isNotEmpty() -> "Clear menu search"; folder == null -> "Back to remote"; else -> "Back to ${menu.folder(folder.parentId)?.label ?: "menu"}" })
+                Icon(
+                    Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = when {
+                        query.isNotEmpty() -> "Clear menu search"
+                        folder ==
+                            null -> "Back to remote"
+                        else -> "Back to ${menu.folder(folder.parentId)?.label ?: "menu"}"
+                    },
+                )
             }
-            Text(folder?.label ?: "Menu", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                folder?.label ?: "Menu",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             TextButton(onClick = onDismiss) { Text("Done") }
         }
-        Column(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp).border(BorderStroke(1.dp, foreground.copy(alpha = 0.35f)), RectangleShape)) {
+        Column(
+            Modifier.weight(
+                1f,
+            ).padding(horizontal = 16.dp, vertical = 8.dp).border(BorderStroke(1.dp, foreground.copy(alpha = 0.35f)), RectangleShape),
+        ) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -155,28 +173,55 @@ internal fun CompanionMenu(
                                 },
                                 onLongClick = if (!isFolder && item.action != null) {
                                     { onToggleFavorite(CompanionFavorite(CompanionFavoriteSource.MENU, item.id, item.label)) }
-                                } else null,
+                                } else {
+                                    null
+                                },
                             )
                             .padding(horizontal = 12.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val bitmap = remember(item.icon) { item.icon?.let { decodeCompanionIcon(it.dataBase64, it.mimeType, it.width, it.height) } }
+                        val bitmap =
+                            remember(item.icon) { item.icon?.let { decodeCompanionIcon(it.dataBase64, it.mimeType, it.width, it.height) } }
                         Box(Modifier.padding(end = 14.dp).size(22.dp), contentAlignment = Alignment.Center) {
-                            if (bitmap != null) Image(
-                                bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(),
-                                colorFilter = if (item.icon?.kind == "menu_glyph")
-                                    androidx.compose.ui.graphics.ColorFilter.tint(MaterialTheme.colorScheme.onSurface) else null,
-                            )
-                            else Icon(if (isFolder) Icons.Rounded.FolderOpen else Icons.Rounded.Apps, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                            if (bitmap != null) {
+                                Image(
+                                    bitmap,
+                                    contentDescription = null,
+                                    modifier = Modifier.fillMaxSize(),
+                                    colorFilter = if (item.icon?.kind == "menu_glyph") {
+                                        androidx.compose.ui.graphics.ColorFilter.tint(MaterialTheme.colorScheme.onSurface)
+                                    } else {
+                                        null
+                                    },
+                                )
+                            } else {
+                                Icon(
+                                    if (isFolder) Icons.Rounded.FolderOpen else Icons.Rounded.Apps,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(item.label, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                item.label,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             val detail = if (query.isNotBlank()) menu.breadcrumb(item.parentId) else item.description
                             if (!detail.isNullOrBlank()) {
                                 Text(detail, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
-                        if (isFolder) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Open ${item.label}", tint = accent)
+                        if (isFolder) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "Open ${item.label}",
+                                tint = accent,
+                            )
+                        }
                     }
                 }
             }
@@ -207,9 +252,13 @@ internal fun isDestructiveMenuItem(item: DesktopCompanionMenuItem): Boolean {
         item.action?.target?.lowercase().orEmpty(),
     )
     return values.any { value ->
-        value == "system.shutdown" || value == "system.reboot" || value == "system.logout" ||
-            value == "system.suspend" || value == "system.hibernate" ||
-            value.startsWith("remove.") || value.startsWith("update.config.")
+        value == "system.shutdown" ||
+            value == "system.reboot" ||
+            value == "system.logout" ||
+            value == "system.suspend" ||
+            value == "system.hibernate" ||
+            value.startsWith("remove.") ||
+            value.startsWith("update.config.")
     }
 }
 
@@ -244,9 +293,12 @@ internal class CompanionMenuIndex(items: List<DesktopCompanionMenuItem>) {
         } else {
             valid.filter { item ->
                 val inSection = parentId == null || generateSequence(item.parentId) { byId[it]?.parentId }.any { it == parentId }
-                inSection && (item.label.contains(search, ignoreCase = true) ||
-                    item.description.orEmpty().contains(search, ignoreCase = true) ||
-                    breadcrumb(item.parentId).contains(search, ignoreCase = true))
+                inSection &&
+                    (
+                        item.label.contains(search, ignoreCase = true) ||
+                            item.description.orEmpty().contains(search, ignoreCase = true) ||
+                            breadcrumb(item.parentId).contains(search, ignoreCase = true)
+                        )
             }
         }
     }

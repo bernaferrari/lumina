@@ -50,18 +50,18 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -1307,8 +1307,11 @@ private fun <T> SettingsDropdown(
             shape = shape,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
-            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(selectedLabel, style = MaterialTheme.typography.titleSmall)
@@ -1330,7 +1333,6 @@ private fun <T> SettingsDropdown(
                 )
             }
         }
-
     }
 }
 
@@ -1458,9 +1460,14 @@ private fun ThemeSwatch(theme: String, seedColor: Color?, isSelected: Boolean, d
     ) {
         Surface(shape = RoundedCornerShape(8.dp), color = displayColor, modifier = Modifier.size(28.dp)) {
             Box(contentAlignment = Alignment.Center) {
-                if (isSelected) Icon(Icons.Rounded.Check, contentDescription = null,
-                    tint = if (displayColor.luminance() > 0.45f) Color.Black else Color.White,
-                    modifier = Modifier.size(18.dp))
+                if (isSelected) {
+                    Icon(
+                        Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = if (displayColor.luminance() > 0.45f) Color.Black else Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
         Text(theme.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall)

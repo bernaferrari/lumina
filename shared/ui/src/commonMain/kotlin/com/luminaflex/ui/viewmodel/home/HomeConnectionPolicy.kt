@@ -8,11 +8,9 @@ package com.luminaflex.ui.viewmodel.home
  * of which home entry point initiated the connection.
  */
 object HomeConnectionPolicy {
-    fun sessionRouteForHost(hostId: String): SessionRoute =
-        if (hostId.startsWith("cert_")) SessionRoute.COMPANION else SessionRoute.STREAM
+    fun sessionRouteForHost(hostId: String): SessionRoute = if (hostId.startsWith("cert_")) SessionRoute.COMPANION else SessionRoute.STREAM
 
-    fun companionModeForHost(hostId: String): Boolean =
-        sessionRouteForHost(hostId) == SessionRoute.COMPANION
+    fun companionModeForHost(hostId: String): Boolean = sessionRouteForHost(hostId) == SessionRoute.COMPANION
 
     enum class SessionRoute {
         COMPANION,

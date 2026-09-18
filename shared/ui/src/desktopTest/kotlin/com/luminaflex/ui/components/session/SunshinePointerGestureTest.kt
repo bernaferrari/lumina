@@ -8,10 +8,10 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.scene.ComposeScenePointer
-import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.scene.ComposeScenePointer
 import androidx.compose.ui.unit.Density
 import kotlin.test.*
 
@@ -20,19 +20,35 @@ class SunshinePointerGestureTest {
     private fun withScene(mode: SunshinePointerMode, test: (ImageComposeScene, MutableList<SunshineGestureEvent>) -> Unit) {
         val events = mutableListOf<SunshineGestureEvent>()
         val scene = ImageComposeScene(400, 400, Density(1f)) {
-            Box(Modifier.fillMaxSize().sunshineGestures(mode, Size(400f, 400f), Size(800f, 400f), SunshineViewportTransform(), onInput = events::add))
+            Box(
+                Modifier.fillMaxSize().sunshineGestures(
+                    mode,
+                    Size(400f, 400f),
+                    Size(800f, 400f),
+                    SunshineViewportTransform(),
+                    onInput = events::add,
+                ),
+            )
         }
-        try { Snapshot.sendApplyNotifications(); scene.render(); test(scene, events) } finally { scene.close() }
+        try {
+            Snapshot.sendApplyNotifications()
+            scene.render()
+            test(scene, events)
+        } finally {
+            scene.close()
+        }
     }
     private fun ImageComposeScene.send(type: PointerEventType, point: Offset, time: Long) {
         sendPointerEvent(eventType = type, position = point, type = PointerType.Touch, timeMillis = time)
         render(time * 1_000_000)
     }
+
     @Test fun trackpadTapDoesNotTeleportPointer() = withScene(SunshinePointerMode.Trackpad) { scene, events ->
         scene.send(PointerEventType.Press, Offset(150f, 150f), 100)
         scene.send(PointerEventType.Release, Offset(150f, 150f), 150)
         assertEquals(listOf<SunshineGestureEvent>(SunshineGestureEvent.Button(0, true), SunshineGestureEvent.Button(0, false)), events)
     }
+
     @Test fun directTouchRejectsLetterboxAndMapsImageCentre() = withScene(SunshinePointerMode.Touch) { scene, events ->
         scene.send(PointerEventType.Press, Offset(200f, 20f), 100)
         scene.send(PointerEventType.Release, Offset(200f, 20f), 150)
@@ -42,14 +58,17 @@ class SunshinePointerGestureTest {
         assertEquals(SunshineGestureEvent.MoveAbsolute(.5f, .5f), events.first())
         assertEquals(SunshineGestureEvent.Button(0, false), events.last())
     }
+
     @Test fun touchDragReleasesButtonWhenSurfaceDisappears() = withScene(SunshinePointerMode.Touch) { scene, events ->
         scene.send(PointerEventType.Press, Offset(200f, 200f), 100)
         scene.send(PointerEventType.Move, Offset(260f, 200f), 200)
         assertTrue(events.contains(SunshineGestureEvent.Button(0, true)))
         scene.setContent { Box(Modifier.fillMaxSize()) }
-        Snapshot.sendApplyNotifications(); scene.render(300_000_000)
+        Snapshot.sendApplyNotifications()
+        scene.render(300_000_000)
         assertEquals(SunshineGestureEvent.Button(0, false), events.last())
     }
+
     @Test fun smallTrackpadMovesAccumulateWithoutClicking() = withScene(SunshinePointerMode.Trackpad) { scene, events ->
         scene.send(PointerEventType.Press, Offset(100f, 200f), 100)
         repeat(30) { scene.send(PointerEventType.Move, Offset(101f + it, 200f), 120L + it * 20) }
@@ -57,6 +76,7 @@ class SunshinePointerGestureTest {
         assertTrue(events.filterIsInstance<SunshineGestureEvent.MoveRelative>().sumOf { it.dx.toDouble() } >= 58)
         assertTrue(events.none { it is SunshineGestureEvent.Button })
     }
+
     @Test fun twoFingerScrollNeverEndsInRightClick() = withScene(SunshinePointerMode.Trackpad) { scene, events ->
         fun pointers(type: PointerEventType, y: Float, pressed: Boolean, time: Long, second: Boolean = true) {
             val points = mutableListOf(ComposeScenePointer(PointerId(1), Offset(140f, y), pressed, PointerType.Touch))
@@ -70,9 +90,16 @@ class SunshinePointerGestureTest {
         pointers(PointerEventType.Move, 254f, true, 200)
         pointers(PointerEventType.Release, 254f, false, 240)
         assertTrue(events.any { it is SunshineGestureEvent.Scroll })
-        assertTrue(events.none { it is SunshineGestureEvent.Button || it is SunshineGestureEvent.MoveAbsolute || it is SunshineGestureEvent.MoveRelative })
+        assertTrue(
+            events.none {
+                it is SunshineGestureEvent.Button ||
+                    it is SunshineGestureEvent.MoveAbsolute ||
+                    it is SunshineGestureEvent.MoveRelative
+            },
+        )
         assertTrue(events.filterIsInstance<SunshineGestureEvent.Scroll>().all { kotlin.math.abs(it.dy) < 1f })
     }
+
     @Test fun twoFingerTapRightClicksWithoutMovingPointer() = withScene(SunshinePointerMode.Trackpad) { scene, events ->
         fun points(pressed: Boolean, second: Boolean) = buildList {
             add(ComposeScenePointer(PointerId(1), Offset(100f, 200f), pressed, PointerType.Touch))
@@ -108,28 +135,47 @@ class SunshinePointerGestureTest {
             val events = mutableListOf<SunshineGestureEvent>()
             val transforms = mutableListOf<SunshineViewportTransform>()
             val scene = ImageComposeScene(400, 400, Density(1f)) {
-                Box(Modifier.fillMaxSize().sunshineGestures(mode, Size(400f, 400f), Size(800f, 400f), SunshineViewportTransform(), onTransform = transforms::add, onInput = events::add))
+                Box(
+                    Modifier.fillMaxSize().sunshineGestures(
+                        mode,
+                        Size(400f, 400f),
+                        Size(800f, 400f),
+                        SunshineViewportTransform(),
+                        onTransform = transforms::add,
+                        onInput = events::add,
+                    ),
+                )
             }
             fun send(type: PointerEventType, radius: Float, pressed: Boolean, time: Long) {
-                scene.sendPointerEvent(eventType = type, pointers = listOf(
-                    ComposeScenePointer(PointerId(1), Offset(200f - radius, 200f), pressed, PointerType.Touch),
-                    ComposeScenePointer(PointerId(2), Offset(200f + radius, 200f), pressed, PointerType.Touch),
-                ), timeMillis = time)
+                scene.sendPointerEvent(
+                    eventType = type,
+                    pointers = listOf(
+                        ComposeScenePointer(PointerId(1), Offset(200f - radius, 200f), pressed, PointerType.Touch),
+                        ComposeScenePointer(PointerId(2), Offset(200f + radius, 200f), pressed, PointerType.Touch),
+                    ),
+                    timeMillis = time,
+                )
                 scene.render(time * 1_000_000)
             }
             try {
-                Snapshot.sendApplyNotifications(); scene.render()
-                scene.sendPointerEvent(eventType = PointerEventType.Press, pointers = listOf(
-                    ComposeScenePointer(PointerId(1), Offset(150f, 200f), true, PointerType.Touch),
-                ), timeMillis = 100)
+                Snapshot.sendApplyNotifications()
+                scene.render()
+                scene.sendPointerEvent(
+                    eventType = PointerEventType.Press,
+                    pointers = listOf(
+                        ComposeScenePointer(PointerId(1), Offset(150f, 200f), true, PointerType.Touch),
+                    ),
+                    timeMillis = 100,
+                )
                 scene.render(100_000_000)
                 send(PointerEventType.Press, 50f, true, 120)
                 send(PointerEventType.Move, 100f, true, 160)
                 send(PointerEventType.Release, 100f, false, 200)
                 assertEquals(2f, transforms.last().zoom, "Pinch must zoom in $mode")
                 assertTrue(events.isEmpty(), "Pinching must not send desktop input in $mode: $events")
-            } finally { scene.close() }
+            } finally {
+                scene.close()
+            }
         }
     }
-
 }

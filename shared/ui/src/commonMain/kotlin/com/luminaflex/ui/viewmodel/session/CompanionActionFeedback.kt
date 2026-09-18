@@ -18,10 +18,17 @@ internal fun companionActionFeedback(
         val old = before?.windows?.find { it.address == address }
         val moved = after.windows.find { it.address == address }
         if (destination != null && moved?.workspaceId == destination) {
-            val undo = if (parts.size == 2 && old != null && old.workspaceId > 0 &&
-                old.workspaceId != destination && "conditional_window_move" in after.capabilities &&
+            val undo = if (parts.size == 2 &&
+                old != null &&
+                old.workspaceId > 0 &&
+                old.workspaceId != destination &&
+                "conditional_window_move" in after.capabilities &&
                 after.workspaces.any { it.id == old.workspaceId }
-            ) DesktopCompanionAction("move_window_to_workspace", "$address@${old.workspaceId}@$destination") else null
+            ) {
+                DesktopCompanionAction("move_window_to_workspace", "$address@${old.workspaceId}@$destination")
+            } else {
+                null
+            }
             return CompanionActionFeedback("Moved to workspace $destination", undo)
         }
     }

@@ -96,8 +96,14 @@ private const val STEP_COUNT = 3
 fun OnboardingWizard(onDismiss: () -> Unit, onConnectToComputer: () -> Unit, onShareComputer: () -> Unit, modifier: Modifier = Modifier) {
     if (!com.luminaflex.ui.platform.prefersSettingsDialog) {
         com.luminaflex.ui.components.home.MobileWelcome(
-            onConnect = { onDismiss(); onConnectToComputer() },
-            onShare = { onDismiss(); onShareComputer() },
+            onConnect = {
+                onDismiss()
+                onConnectToComputer()
+            },
+            onShare = {
+                onDismiss()
+                onShareComputer()
+            },
             onDismiss = onDismiss,
         )
         return

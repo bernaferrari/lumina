@@ -30,17 +30,32 @@ class CompanionFavoritesTest {
     }
 
     @Test fun unavailableOrInvalidMenuEntriesCannotExecuteSavedActions() {
-        val snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false,
-            menu = listOf(DesktopCompanionMenuItem("night", parentId = "missing", label = "Night", action = DesktopCompanionAction("menu_action", "night"))))
+        val snapshot = DesktopCompanionSnapshot(
+            schema = 1,
+            supported = true,
+            videoEnabled = false,
+            menu = listOf(
+                DesktopCompanionMenuItem(
+                    "night",
+                    parentId = "missing",
+                    label = "Night",
+                    action = DesktopCompanionAction("menu_action", "night"),
+                ),
+            ),
+        )
         assertNull(resolveFavoriteAction(menu, snapshot))
         assertNull(resolveFavoriteAction(shortcut, snapshot))
     }
 
     @Test fun favoritesResolveOnlyFromCurrentSupportedMetadata() {
         val action = DesktopCompanionAction("menu_action", "night")
-        val snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false,
+        val snapshot = DesktopCompanionSnapshot(
+            schema = 1,
+            supported = true,
+            videoEnabled = false,
             shortcuts = listOf(DesktopCompanionShortcut("terminal", "Terminal", "Super + Enter")),
-            menu = listOf(DesktopCompanionMenuItem("night", label = "Night", action = action)))
+            menu = listOf(DesktopCompanionMenuItem("night", label = "Night", action = action)),
+        )
         assertEquals(action, resolveFavoriteAction(menu, snapshot))
         assertEquals(DesktopCompanionAction("shortcut", "terminal"), resolveFavoriteAction(shortcut, snapshot))
         assertNull(resolveFavoriteAction(menu, snapshot.copy(supported = false)))

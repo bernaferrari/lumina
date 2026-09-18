@@ -1,13 +1,10 @@
 package com.luminaflex.ui.viewmodel
 
-import kotlin.concurrent.Volatile
-
-import com.luminaflex.domain.model.CompanionFavorite
-import com.luminaflex.domain.model.toggleCompanionFavorite
 import com.luminaflex.connectivity.ConnectivityManager
 import com.luminaflex.connectivity.rdp.isRdpSession
 import com.luminaflex.connectivity.vnc.isMacOsVncTarget
 import com.luminaflex.connectivity.vnc.isVncSession
+import com.luminaflex.domain.model.CompanionFavorite
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.LuminaConfig
@@ -19,6 +16,7 @@ import com.luminaflex.domain.model.StreamingSettings
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.domain.model.VncAuthMode
+import com.luminaflex.domain.model.toggleCompanionFavorite
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.security.CredentialVault
 import com.luminaflex.domain.security.SessionPermissions
@@ -26,11 +24,7 @@ import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.engine.platform.stageRelayHostCert
 import com.luminaflex.engine.protocol.ClipboardPayload
 import com.luminaflex.engine.protocol.ConnectionEvent
-import com.luminaflex.ui.viewmodel.session.CompanionActionFeedback
-import com.luminaflex.ui.viewmodel.session.companionActionFeedback
-import com.luminaflex.ui.viewmodel.session.validUndo
 import com.luminaflex.engine.protocol.DesktopCompanionAction
-import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.PowerAction
 import com.luminaflex.engine.protocol.ProtocolEngine
@@ -48,22 +42,23 @@ import com.luminaflex.engine.sunshine.SunshineServerInfo
 import com.luminaflex.engine.sunshine.SunshineStreamController
 import com.luminaflex.engine.sunshine.SunshineStreamPhase
 import com.luminaflex.engine.sunshine.SunshineStreamRequest
+import com.luminaflex.engine.sunshine.captureScreenshot
 import com.luminaflex.engine.sunshine.sunshineAvailableCodecs
 import com.luminaflex.engine.sunshine.sunshineGenerateClientIdentity
 import com.luminaflex.engine.sunshine.sunshinePairClient
-import com.luminaflex.engine.sunshine.captureScreenshot
 import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.plugins.SessionPluginCoordinator
 import com.luminaflex.ui.components.RemoteSpecialKey
 import com.luminaflex.ui.components.RemoteTextDeliveryMode
-import com.luminaflex.ui.platform.isSessionRecordingExportSupported
-import com.luminaflex.ui.platform.sunshineGeneratePairingPin
-import com.luminaflex.ui.platform.saveScreenshotPng
 import com.luminaflex.ui.platform.copyScreenshotPng
+import com.luminaflex.ui.platform.isSessionRecordingExportSupported
+import com.luminaflex.ui.platform.saveScreenshotPng
+import com.luminaflex.ui.platform.sunshineGeneratePairingPin
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.ui.viewmodel.session.AutoReconnectDecision
-import com.luminaflex.ui.viewmodel.session.CompanionRequestGate
 import com.luminaflex.ui.viewmodel.session.CertTrustDecision
+import com.luminaflex.ui.viewmodel.session.CompanionActionFeedback
+import com.luminaflex.ui.viewmodel.session.CompanionRequestGate
 import com.luminaflex.ui.viewmodel.session.SessionChatController
 import com.luminaflex.ui.viewmodel.session.SessionConnectCoordinator
 import com.luminaflex.ui.viewmodel.session.SessionDisplayController
@@ -75,10 +70,12 @@ import com.luminaflex.ui.viewmodel.session.SessionMediaServices
 import com.luminaflex.ui.viewmodel.session.SessionRemoteIo
 import com.luminaflex.ui.viewmodel.session.SessionTunnelController
 import com.luminaflex.ui.viewmodel.session.SessionViewportController
+import com.luminaflex.ui.viewmodel.session.companionActionFeedback
+import com.luminaflex.ui.viewmodel.session.validUndo
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -90,6 +87,7 @@ import org.koin.core.annotation.Named
 import org.orbitmvi.orbit.Container
 import org.orbitmvi.orbit.ContainerHost
 import org.orbitmvi.orbit.container
+import kotlin.concurrent.Volatile
 
 @Factory
 class SessionViewModel(
@@ -131,7 +129,12 @@ class SessionViewModel(
         scope.launch {
             configRepository.observeConfig().collectLatest { config ->
                 intent {
-                    reduce { state.copy(smoothScaling = config.viewer.smoothScaling, companionFavorites = config.viewer.companionFavorites[state.hostId].orEmpty()) }
+                    reduce {
+                        state.copy(
+                            smoothScaling = config.viewer.smoothScaling,
+                            companionFavorites = config.viewer.companionFavorites[state.hostId].orEmpty(),
+                        )
+                    }
                 }
             }
         }
@@ -147,8 +150,10 @@ class SessionViewModel(
     val sunshineStreamController = SunshineStreamController()
     private var sunshinePairingJob: Job? = null
     private var sunshinePairingSequence = 0L
+
     /** Prevents a failed automatic start from being retried by recomposition. */
     private var sunshineAutoStartSession: String? = null
+
     /** Invalidates a probe that is suspended while the app/session is being stopped. */
     @Volatile
     private var sunshineStartGeneration = 0L
@@ -157,6 +162,7 @@ class SessionViewModel(
     @Volatile
     private var closed = false
     private var lastProfile: ConnectionProfile? = null
+
     /** Preserved across reconnects so a companion session never silently becomes video. */
     private var companionSession = false
 
@@ -168,6 +174,7 @@ class SessionViewModel(
 
     /** Pending auto-reconnect backoff coroutine; cancelled when the user takes over. */
     private var autoReconnectJob: Job? = null
+
     /** Current Orbit connection intent, cancellable immediately by the user. */
     @Volatile
     private var activeConnectJob: Job? = null
@@ -773,180 +780,182 @@ class SessionViewModel(
         negotiated: NegotiatedSession,
         streaming: StreamingSettings,
         qualityProfile: StreamQualityProfile,
-    ) = trackConnectJob(intent {
-        val relayEndpoint = negotiated.relayEndpoint
-        if (relayEndpoint != null) {
-            connectivity.connectViaRelay(profile.hostId, relayEndpoint)
-        } else {
-            connectivity.connectP2P(profile.hostId)
-        }
-
-        kotlinx.coroutines.currentCoroutineContext().ensureActive()
-        val protocolEngine =
-            engineFactory.create(
-                transport = negotiated.agreed.transport,
-                capabilities = negotiated.agreed,
-            )
-        engine = protocolEngine
-
-        val vncSession = negotiated.agreed.transport == TransportType.VNC
-        val rdpSession = negotiated.agreed.transport == TransportType.RDP
-        val protocolBridgeSession = vncSession || rdpSession
-        reduce {
-            state.copy(
-                isVncSession = vncSession,
-                isRdpSession = rdpSession,
-                vncSftpAvailable = vncSession && negotiated.sshTunnel != null,
-                rdpSftpAvailable = rdpSession && negotiated.sshTunnel != null,
-            )
-        }
-        val colorSpace = qualityProfile.colorSpace.name
-        val adaptiveActive =
-            setupAdaptiveQuality(
-                protocolEngine = protocolEngine,
-                colorSpace = colorSpace,
-                adaptiveEnabled = streaming.adaptiveQuality && !protocolBridgeSession,
-            )
-        reduce { state.copy(adaptiveQualityActive = adaptiveActive) }
-
-        val connectResult =
-            if (companionSession) {
-                protocolEngine.connectDesktopCompanion(negotiated)
+    ) = trackConnectJob(
+        intent {
+            val relayEndpoint = negotiated.relayEndpoint
+            if (relayEndpoint != null) {
+                connectivity.connectViaRelay(profile.hostId, relayEndpoint)
             } else {
-                protocolEngine.connect(negotiated)
+                connectivity.connectP2P(profile.hostId)
             }
-        kotlinx.coroutines.currentCoroutineContext().ensureActive()
-        connectResult
-            .onSuccess {
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                interactionLogger.setSessionContext(sessionId = negotiated.sessionId, hostId = hostId)
-                interactionLogger.state(
-                    "screen.session",
-                    "connection_status",
-                    mapOf(
-                        "status" to ConnectionStatus.CONNECTED.name,
-                        "session_id" to negotiated.sessionId,
-                        "transport" to negotiated.agreed.transport.name,
-                    ),
+
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            val protocolEngine =
+                engineFactory.create(
+                    transport = negotiated.agreed.transport,
+                    capabilities = negotiated.agreed,
                 )
-                configRepository.updateConfig { config ->
-                    config.copy(
-                        viewer =
-                        config.viewer.copy(
-                            lastConnectedHostId = hostId,
-                            lastConnectedHostName = config.viewer.lastConnectedHostName ?: hostId,
+            engine = protocolEngine
+
+            val vncSession = negotiated.agreed.transport == TransportType.VNC
+            val rdpSession = negotiated.agreed.transport == TransportType.RDP
+            val protocolBridgeSession = vncSession || rdpSession
+            reduce {
+                state.copy(
+                    isVncSession = vncSession,
+                    isRdpSession = rdpSession,
+                    vncSftpAvailable = vncSession && negotiated.sshTunnel != null,
+                    rdpSftpAvailable = rdpSession && negotiated.sshTunnel != null,
+                )
+            }
+            val colorSpace = qualityProfile.colorSpace.name
+            val adaptiveActive =
+                setupAdaptiveQuality(
+                    protocolEngine = protocolEngine,
+                    colorSpace = colorSpace,
+                    adaptiveEnabled = streaming.adaptiveQuality && !protocolBridgeSession,
+                )
+            reduce { state.copy(adaptiveQualityActive = adaptiveActive) }
+
+            val connectResult =
+                if (companionSession) {
+                    protocolEngine.connectDesktopCompanion(negotiated)
+                } else {
+                    protocolEngine.connect(negotiated)
+                }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            connectResult
+                .onSuccess {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    interactionLogger.setSessionContext(sessionId = negotiated.sessionId, hostId = hostId)
+                    interactionLogger.state(
+                        "screen.session",
+                        "connection_status",
+                        mapOf(
+                            "status" to ConnectionStatus.CONNECTED.name,
+                            "session_id" to negotiated.sessionId,
+                            "transport" to negotiated.agreed.transport.name,
                         ),
                     )
-                }
-                negotiated.vncPassword?.let { savedPassword ->
-                    scope.launch {
-                        runCatching {
-                            credentialVault.saveVncPassword(
-                                hostId = hostId,
-                                displayName = state.hostDisplayName,
-                                password = savedPassword,
-                            )
-                        }.onFailure { error ->
-                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                            if (error is kotlinx.coroutines.CancellationException) throw error
-                            postSideEffect(
-                                SessionSideEffect.ShowToast(
-                                    error.message ?: "Couldn't save the VNC password on this device.",
-                                ),
-                            )
-                        }
-                    }
-                }
-                val bridgeRecording = protocolBridgeSession && isSessionRecordingExportSupported()
-                autoReconnectAttempts = 0
-                reduce {
-                    state.copy(
-                        connectionStatus = ConnectionStatus.CONNECTED,
-                        collaborationSupported = negotiated.agreed.collaboration && !protocolBridgeSession,
-                        collaborationEnabled = false,
-                        audioSupported =
-                        (negotiated.agreed.bidirectionalAudio && !protocolBridgeSession) ||
-                            rdpSession,
-                        audioEnabled = false,
-                        recordingSupported =
-                        if (protocolBridgeSession) {
-                            bridgeRecording
-                        } else {
-                            negotiated.agreed.recording
-                        },
-                        partialRecording = protocolBridgeSession,
-                        recordingEnabled = false,
-                        curtainMode = false,
-                    )
-                }
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                if (state.sunshineVideoEnabled && companionSession) startSunshineStream(autoStart = true)
-                // The semantic deck is useful alongside video as well as in
-                // control-only mode; fetch its snapshot whenever the session
-                // transport exposes the companion API.
-                refreshDesktopCompanion()
-                pluginCoordinator.onSessionConnected(negotiated.sessionId)
-                if (!companionSession) {
-                    engineObserver.observe(
-                        protocolEngine = protocolEngine,
-                        currentViewportPreset = { state.viewportPreset },
-                    )
-                }
-                // A manual preset freezes the stream at its fixed level; apply it on connect so
-                // it takes effect immediately. AUTO adapts up/down from the negotiated config.
-                adaptiveQuality?.let { controller ->
-                    if (controller.currentPreset() != QualityPreset.AUTO) {
-                        val level = controller.level.value
-                        scope.launch {
-                            protocolEngine.sendStreamConfig(
-                                maxWidth = level.width,
-                                maxHeight = level.height,
-                                bitrateKbps = level.bitrateKbps,
-                                maxFps = level.maxFps,
-                                colorSpace = colorSpace,
-                            )
-                        }
-                    }
-                }
-            }.onFailure { error ->
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                if (error is kotlinx.coroutines.CancellationException) throw error
-                if (vncSession && isVncAuthFailure(error)) {
-                    reduce {
-                        state.copy(
-                            connectionStatus = ConnectionStatus.NEGOTIATING,
-                            errorMessage = null,
-                            pendingVncAuth =
-                            PendingVncAuth(
-                                hostId = hostId,
-                                displayName = state.hostDisplayName,
-                                authMode = profile.vncAuthMode,
-                                username = profile.vncUsername,
+                    configRepository.updateConfig { config ->
+                        config.copy(
+                            viewer =
+                            config.viewer.copy(
+                                lastConnectedHostId = hostId,
+                                lastConnectedHostName = config.viewer.lastConnectedHostName ?: hostId,
                             ),
                         )
                     }
-                    pendingVncNegotiated = negotiated
-                    return@intent
-                }
-                val message = classifyConnectionError(error)
-                interactionLogger.state(
-                    "screen.session",
-                    "connection_status",
-                    mapOf("status" to ConnectionStatus.ERROR.name, "error" to message),
-                )
-                reduce {
-                    state.copy(
-                        connectionStatus = ConnectionStatus.ERROR,
-                        errorMessage = message,
+                    negotiated.vncPassword?.let { savedPassword ->
+                        scope.launch {
+                            runCatching {
+                                credentialVault.saveVncPassword(
+                                    hostId = hostId,
+                                    displayName = state.hostDisplayName,
+                                    password = savedPassword,
+                                )
+                            }.onFailure { error ->
+                                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                if (error is kotlinx.coroutines.CancellationException) throw error
+                                postSideEffect(
+                                    SessionSideEffect.ShowToast(
+                                        error.message ?: "Couldn't save the VNC password on this device.",
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    val bridgeRecording = protocolBridgeSession && isSessionRecordingExportSupported()
+                    autoReconnectAttempts = 0
+                    reduce {
+                        state.copy(
+                            connectionStatus = ConnectionStatus.CONNECTED,
+                            collaborationSupported = negotiated.agreed.collaboration && !protocolBridgeSession,
+                            collaborationEnabled = false,
+                            audioSupported =
+                            (negotiated.agreed.bidirectionalAudio && !protocolBridgeSession) ||
+                                rdpSession,
+                            audioEnabled = false,
+                            recordingSupported =
+                            if (protocolBridgeSession) {
+                                bridgeRecording
+                            } else {
+                                negotiated.agreed.recording
+                            },
+                            partialRecording = protocolBridgeSession,
+                            recordingEnabled = false,
+                            curtainMode = false,
+                        )
+                    }
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (state.sunshineVideoEnabled && companionSession) startSunshineStream(autoStart = true)
+                    // The semantic deck is useful alongside video as well as in
+                    // control-only mode; fetch its snapshot whenever the session
+                    // transport exposes the companion API.
+                    refreshDesktopCompanion()
+                    pluginCoordinator.onSessionConnected(negotiated.sessionId)
+                    if (!companionSession) {
+                        engineObserver.observe(
+                            protocolEngine = protocolEngine,
+                            currentViewportPreset = { state.viewportPreset },
+                        )
+                    }
+                    // A manual preset freezes the stream at its fixed level; apply it on connect so
+                    // it takes effect immediately. AUTO adapts up/down from the negotiated config.
+                    adaptiveQuality?.let { controller ->
+                        if (controller.currentPreset() != QualityPreset.AUTO) {
+                            val level = controller.level.value
+                            scope.launch {
+                                protocolEngine.sendStreamConfig(
+                                    maxWidth = level.width,
+                                    maxHeight = level.height,
+                                    bitrateKbps = level.bitrateKbps,
+                                    maxFps = level.maxFps,
+                                    colorSpace = colorSpace,
+                                )
+                            }
+                        }
+                    }
+                }.onFailure { error ->
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    if (vncSession && isVncAuthFailure(error)) {
+                        reduce {
+                            state.copy(
+                                connectionStatus = ConnectionStatus.NEGOTIATING,
+                                errorMessage = null,
+                                pendingVncAuth =
+                                PendingVncAuth(
+                                    hostId = hostId,
+                                    displayName = state.hostDisplayName,
+                                    authMode = profile.vncAuthMode,
+                                    username = profile.vncUsername,
+                                ),
+                            )
+                        }
+                        pendingVncNegotiated = negotiated
+                        return@intent
+                    }
+                    val message = classifyConnectionError(error)
+                    interactionLogger.state(
+                        "screen.session",
+                        "connection_status",
+                        mapOf("status" to ConnectionStatus.ERROR.name, "error" to message),
                     )
+                    reduce {
+                        state.copy(
+                            connectionStatus = ConnectionStatus.ERROR,
+                            errorMessage = message,
+                        )
+                    }
+                    postSideEffect(SessionSideEffect.ShowToast(message))
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    scheduleAutoReconnect(message)
                 }
-                postSideEffect(SessionSideEffect.ShowToast(message))
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                scheduleAutoReconnect(message)
-            }
-        pendingNegotiated = null
-        pendingVncNegotiated = null
-    })
+            pendingNegotiated = null
+            pendingVncNegotiated = null
+        },
+    )
 
     /** Selects a quality preset. AUTO adapts to the network; the others freeze the level. */
     fun setQualityPreset(preset: QualityPreset) = intent {
@@ -1358,9 +1367,12 @@ class SessionViewModel(
 
     /** Saves the current decoded Sunshine surface without capturing app chrome. */
     fun takeSunshineScreenshot(copyToClipboard: Boolean = false) = intent {
-        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.screenshotBusy ||
+        if (state.connectionStatus != ConnectionStatus.CONNECTED ||
+            state.screenshotBusy ||
             sunshineStreamController.state.value.phase != SunshineStreamPhase.STREAMING
-        ) return@intent
+        ) {
+            return@intent
+        }
         reduce { state.copy(screenshotBusy = true) }
         val result = try {
             sunshineStreamController.captureScreenshot()?.let { frame ->
@@ -1453,7 +1465,8 @@ class SessionViewModel(
     fun refreshDesktopCompanion() = intent {
         val activeEngine = engine ?: return@intent
         val hostId = state.hostId
-        fun isCurrent() = engine === activeEngine && state.hostId == hostId &&
+        fun isCurrent() = engine === activeEngine &&
+            state.hostId == hostId &&
             state.connectionStatus == ConnectionStatus.CONNECTED
         if (!isCurrent()) return@intent
         companionRequests.refresh {
@@ -1508,9 +1521,11 @@ class SessionViewModel(
     fun invokeDesktopAction(action: DesktopCompanionAction) = intent {
         val activeEngine = engine ?: return@intent
         val hostId = state.hostId
-        fun isCurrent() = engine === activeEngine && state.hostId == hostId &&
+        fun isCurrent() = engine === activeEngine &&
+            state.hostId == hostId &&
             state.connectionStatus == ConnectionStatus.CONNECTED
-        fun canInvoke() = isCurrent() && !state.watchOnlyMode && state.companionErrorMessage == null && state.companionSnapshot?.supported == true
+        fun canInvoke() =
+            isCurrent() && !state.watchOnlyMode && state.companionErrorMessage == null && state.companionSnapshot?.supported == true
         if (!canInvoke()) return@intent
         val sequence = ++companionActionSequence
         reduce { state.copy(companionFeedback = CompanionActionFeedback("Waiting for desktop…")) }
@@ -1518,7 +1533,15 @@ class SessionViewModel(
         // snapshot instead of silently discarding a tap on an enabled control.
         companionRequests.action {
             if (!canInvoke()) {
-                reduce { if (isCurrent() && sequence == companionActionSequence) state.copy(companionFeedback = CompanionActionFeedback("Action cancelled")) else state }
+                reduce {
+                    if (isCurrent() &&
+                        sequence == companionActionSequence
+                    ) {
+                        state.copy(companionFeedback = CompanionActionFeedback("Action cancelled"))
+                    } else {
+                        state
+                    }
+                }
                 return@action
             }
             val before = state.companionSnapshot
@@ -1528,15 +1551,61 @@ class SessionViewModel(
             val request = action.scopedTo(before ?: return@action).copy(
                 actionId = action.actionId ?: "ui-action-$sequence",
             )
-            reduce { if (isCurrent()) state.copy(companionLoading = true, companionFeedback = if (sequence == companionActionSequence) CompanionActionFeedback("Sending…") else state.companionFeedback) else state }
+            reduce {
+                if (isCurrent()) {
+                    state.copy(
+                        companionLoading = true,
+                        companionFeedback = if (sequence ==
+                            companionActionSequence
+                        ) {
+                            CompanionActionFeedback("Sending…")
+                        } else {
+                            state.companionFeedback
+                        },
+                    )
+                } else {
+                    state
+                }
+            }
             try {
                 val result = activeEngine.invokeDesktopAction(request)
                 if (!isCurrent()) return@action
                 result.onSuccess { snapshot ->
-                    reduce { if (isCurrent()) state.copy(companionSnapshot = snapshot, companionErrorMessage = null, companionFeedback = if (sequence == companionActionSequence) companionActionFeedback(request, before, snapshot) else state.companionFeedback) else state }
+                    reduce {
+                        if (isCurrent()) {
+                            state.copy(
+                                companionSnapshot = snapshot,
+                                companionErrorMessage = null,
+                                companionFeedback = if (sequence ==
+                                    companionActionSequence
+                                ) {
+                                    companionActionFeedback(request, before, snapshot)
+                                } else {
+                                    state.companionFeedback
+                                },
+                            )
+                        } else {
+                            state
+                        }
+                    }
                 }.onFailure { error ->
                     if (error is kotlinx.coroutines.CancellationException) throw error
-                    reduce { if (isCurrent()) state.copy(companionErrorMessage = error.message ?: "Desktop action could not be applied.", companionFeedback = if (sequence == companionActionSequence) CompanionActionFeedback("Action failed") else state.companionFeedback) else state }
+                    reduce {
+                        if (isCurrent()) {
+                            state.copy(
+                                companionErrorMessage = error.message ?: "Desktop action could not be applied.",
+                                companionFeedback = if (sequence ==
+                                    companionActionSequence
+                                ) {
+                                    CompanionActionFeedback("Action failed")
+                                } else {
+                                    state.companionFeedback
+                                },
+                            )
+                        } else {
+                            state
+                        }
+                    }
                 }
             } finally {
                 reduce { if (isCurrent()) state.copy(companionLoading = false) else state }
@@ -1553,7 +1622,8 @@ class SessionViewModel(
         val address = snapshot.windows.firstOrNull { it.focused }?.address ?: return@intent
         if (state.connectionStatus != ConnectionStatus.CONNECTED) return@intent
         val sequence = ++companionPreviewSequence
-        fun isCurrent() = engine === activeEngine && sequence == companionPreviewSequence && state.connectionStatus == ConnectionStatus.CONNECTED
+        fun isCurrent() =
+            engine === activeEngine && sequence == companionPreviewSequence && state.connectionStatus == ConnectionStatus.CONNECTED
         reduce { state.copy(companionPreviewLoading = true, companionPreviewError = null) }
         companionRequests.action {
             if (!isCurrent()) return@action
@@ -1568,14 +1638,21 @@ class SessionViewModel(
                 if (!isCurrent()) return@action
                 result.onSuccess { snapshot ->
                     val preview = snapshot.focusedPreview
-                    val sameWindow = preview?.status != "ready" || (preview.windowAddress == address &&
-                        snapshot.windows.any { it.address == address && it.focused })
+                    val sameWindow = preview?.status != "ready" ||
+                        (
+                            preview.windowAddress == address &&
+                                snapshot.windows.any { it.address == address && it.focused }
+                            )
                     reduce {
-                        if (isCurrent()) state.copy(
-                            companionSnapshot = snapshot,
-                            companionPreview = preview.takeIf { sameWindow },
-                            companionPreviewError = if (!sameWindow) "The focused window changed. Try again." else null,
-                        ) else state
+                        if (isCurrent()) {
+                            state.copy(
+                                companionSnapshot = snapshot,
+                                companionPreview = preview.takeIf { sameWindow },
+                                companionPreviewError = if (!sameWindow) "The focused window changed. Try again." else null,
+                            )
+                        } else {
+                            state
+                        }
                     }
                 }.onFailure { error ->
                     if (error is kotlinx.coroutines.CancellationException) throw error
@@ -1607,9 +1684,27 @@ class SessionViewModel(
         probeSunshineHost(host).fold(
             onSuccess = { info ->
                 val saved = credentialVault.sunshineIdentity(state.hostId) != null
-                reduce { if (state.hostId == hostId && state.resolvedEndpoint == endpoint) state.copy(sunshineServerInfo = info, sunshineIdentityAvailable = saved, sunshineErrorMessage = null) else state }
+                reduce {
+                    if (state.hostId == hostId &&
+                        state.resolvedEndpoint == endpoint
+                    ) {
+                        state.copy(sunshineServerInfo = info, sunshineIdentityAvailable = saved, sunshineErrorMessage = null)
+                    } else {
+                        state
+                    }
+                }
             },
-            onFailure = { error -> reduce { if (state.hostId == hostId && state.resolvedEndpoint == endpoint) state.copy(sunshineErrorMessage = error.message ?: "Sunshine could not be reached.") else state } },
+            onFailure = { error ->
+                reduce {
+                    if (state.hostId == hostId &&
+                        state.resolvedEndpoint == endpoint
+                    ) {
+                        state.copy(sunshineErrorMessage = error.message ?: "Sunshine could not be reached.")
+                    } else {
+                        state
+                    }
+                }
+            },
         )
     }
 
@@ -1640,14 +1735,27 @@ class SessionViewModel(
                 if (container.stateFlow.value.hostId != hostId ||
                     container.stateFlow.value.resolvedEndpoint != endpoint ||
                     sunshinePairingSequence != sequence
-                ) return@launch
+                ) {
+                    return@launch
+                }
                 intent {
                     if (state.hostId == hostId && state.resolvedEndpoint == endpoint && sunshinePairingSequence == sequence) {
-                        reduce { state.copy(sunshineServerInfo = probe, sunshineIdentityAvailable = true, sunshineErrorMessage = null, sunshinePairingPin = null) }
+                        reduce {
+                            state.copy(
+                                sunshineServerInfo = probe,
+                                sunshineIdentityAvailable = true,
+                                sunshineErrorMessage = null,
+                                sunshinePairingPin = null,
+                            )
+                        }
                     }
                 }
-                if (container.stateFlow.value.sunshineVideoEnabled && companionSession && sunshinePairingSequence == sequence &&
-                    container.stateFlow.value.hostId == hostId && container.stateFlow.value.resolvedEndpoint == endpoint) {
+                if (container.stateFlow.value.sunshineVideoEnabled &&
+                    companionSession &&
+                    sunshinePairingSequence == sequence &&
+                    container.stateFlow.value.hostId == hostId &&
+                    container.stateFlow.value.resolvedEndpoint == endpoint
+                ) {
                     // The initial connect may have attempted before credentials existed.
                     sunshineAutoStartSession = null
                     startSunshineStream(autoStart = true)
@@ -1656,7 +1764,17 @@ class SessionViewModel(
                 throw cancelled
             } catch (error: Throwable) {
                 intent {
-                    if (state.hostId == hostId && sunshinePairingSequence == sequence) reduce { state.copy(sunshineErrorMessage = error.message ?: "Sunshine pairing failed.", sunshinePairingPin = null) }
+                    if (state.hostId == hostId &&
+                        sunshinePairingSequence == sequence
+                    ) {
+                        reduce {
+                            state.copy(
+                                sunshineErrorMessage =
+                                error.message ?: "Sunshine pairing failed.",
+                                sunshinePairingPin = null,
+                            )
+                        }
+                    }
                 }
             } finally {
                 intent {
@@ -1703,7 +1821,9 @@ class SessionViewModel(
         if (phase == SunshineStreamPhase.WAITING_FOR_SURFACE ||
             phase == SunshineStreamPhase.CONNECTING ||
             phase == SunshineStreamPhase.STREAMING
-        ) return@intent
+        ) {
+            return@intent
+        }
         if (autoStart) {
             if (!state.sunshineVideoEnabled || sunshineAutoStartSession == sessionKey) return@intent
             // Mark before the network probe so duplicate queued intents cannot race it.
@@ -1721,7 +1841,16 @@ class SessionViewModel(
             return@intent
         }
         val probe = probeSunshineHost(host).getOrElse { error ->
-            reduce { if (sunshineStartGeneration == startGeneration && state.hostId == hostId && state.resolvedEndpoint == endpoint) state.copy(sunshineErrorMessage = error.message ?: "Sunshine could not be reached.") else state }
+            reduce {
+                if (sunshineStartGeneration == startGeneration &&
+                    state.hostId == hostId &&
+                    state.resolvedEndpoint == endpoint
+                ) {
+                    state.copy(sunshineErrorMessage = error.message ?: "Sunshine could not be reached.")
+                } else {
+                    state
+                }
+            }
             return@intent
         }
         if (sunshineStartGeneration != startGeneration || state.hostId != hostId || state.resolvedEndpoint != endpoint) return@intent

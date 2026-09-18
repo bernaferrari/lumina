@@ -5,12 +5,16 @@ import kotlin.test.*
 
 class CompanionActionDeckTest {
     @Test fun starterDeckUsesOnlyAdvertisedSemanticActionsInPredictableOrder() {
-        val snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false,
+        val snapshot = DesktopCompanionSnapshot(
+            schema = 1,
+            supported = true,
+            videoEnabled = false,
             shortcuts = listOf(
                 DesktopCompanionShortcut("semantic:menu", "My menu", ""),
                 DesktopCompanionShortcut("bind-custom", "Custom command", "Super + X"),
                 DesktopCompanionShortcut("semantic:workspace_next", "Next", ""),
-            ))
+            ),
+        )
         assertEquals(listOf("semantic:workspace_next", "semantic:menu"), starterDeck(snapshot).map { it.id })
         assertTrue(starterDeck(snapshot.copy(supported = false)).isEmpty())
         assertTrue(starterDeck(snapshot.copy(shortcuts = emptyList())).isEmpty())
@@ -18,13 +22,17 @@ class CompanionActionDeckTest {
 
     @Test fun catalogExcludesFoldersOrphanedMenuActionsAndDuplicateShortcutIds() {
         val action = DesktopCompanionAction("menu_action", "nightlight")
-        val snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false,
+        val snapshot = DesktopCompanionSnapshot(
+            schema = 1,
+            supported = true,
+            videoEnabled = false,
             shortcuts = listOf(DesktopCompanionShortcut("same", "Original", ""), DesktopCompanionShortcut("same", "Duplicate", "")),
             menu = listOf(
                 DesktopCompanionMenuItem("folder", label = "Display"),
                 DesktopCompanionMenuItem("night", parentId = "folder", label = "Night light", action = action),
                 DesktopCompanionMenuItem("orphan", parentId = "missing", label = "Orphan", action = action),
-            ))
+            ),
+        )
         val catalog = deckCatalog(snapshot)
         assertEquals(listOf("same", "night"), catalog.map { it.id })
         assertEquals(action, resolveFavoriteAction(catalog.last(), snapshot))

@@ -13,19 +13,32 @@ import kotlin.test.*
 @OptIn(ExperimentalComposeUiApi::class)
 class CompanionCarouselTest {
     private fun nodes(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::nodes)
+
     @Test fun desktopFocusCentersSquareTileWithoutSendingFocusBack() {
-        var snapshot by mutableStateOf(DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = true,
-            windows = listOf(
-                DesktopCompanionWindow("a", "Left", "Terminal", 1, true, x = 0, y = 0, width = 800, height = 600),
-                DesktopCompanionWindow("b", "Right", "Browser", 1, false, x = 800, y = 0, width = 800, height = 600)),
-            workspaceViewport = DesktopCompanionViewport(0, 0, 1600, 600),
-            shortcuts = listOf(DesktopCompanionShortcut("semantic:focus_right", "Focus right", ""))))
+        var snapshot by mutableStateOf(
+            DesktopCompanionSnapshot(
+                schema = 1,
+                supported = true,
+                videoEnabled = true,
+                windows = listOf(
+                    DesktopCompanionWindow("a", "Left", "Terminal", 1, true, x = 0, y = 0, width = 800, height = 600),
+                    DesktopCompanionWindow("b", "Right", "Browser", 1, false, x = 800, y = 0, width = 800, height = 600),
+                ),
+                workspaceViewport = DesktopCompanionViewport(0, 0, 1600, 600),
+                shortcuts = listOf(DesktopCompanionShortcut("semantic:focus_right", "Focus right", "")),
+            ),
+        )
         val actions = mutableListOf<DesktopCompanionAction>()
         val scene = ImageComposeScene(390, 76, Density(1f)) {
             LuminaTheme(darkTheme = true) { CompanionWindowCarousel(snapshot, true, actions::add) }
         }
         var frame = 0L
-        fun settle() { repeat(45) { Snapshot.sendApplyNotifications(); scene.render(++frame * 16_666_667L) } }
+        fun settle() {
+            repeat(45) {
+                Snapshot.sendApplyNotifications()
+                scene.render(++frame * 16_666_667L)
+            }
+        }
         fun all() = scene.semanticsOwners.flatMap { nodes(it.rootSemanticsNode) }
         try {
             settle()
@@ -47,6 +60,8 @@ class CompanionCarouselTest {
             assertEquals(tile.boundsInRoot.width, tile.boundsInRoot.height, .1f)
             assertEquals(195f, tile.boundsInRoot.center.x, 1f)
             assertEquals(1, actions.size, "Host focus synchronization must not send a second focus action")
-        } finally { scene.close() }
+        } finally {
+            scene.close()
+        }
     }
 }

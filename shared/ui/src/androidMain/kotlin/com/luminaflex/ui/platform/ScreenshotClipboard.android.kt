@@ -11,7 +11,10 @@ actual fun copyScreenshotPng(width: Int, height: Int, rgba: ByteArray, stride: I
     val pixels = IntArray(width * height)
     for (y in 0 until height) {
         val row = y * stride
-        if (row + width * 4 > rgba.size) { bitmap.recycle(); return false }
+        if (row + width * 4 > rgba.size) {
+            bitmap.recycle()
+            return false
+        }
         for (x in 0 until width) {
             val offset = row + x * 4
             val r = rgba[offset].toInt() and 0xFF
@@ -23,7 +26,10 @@ actual fun copyScreenshotPng(width: Int, height: Int, rgba: ByteArray, stride: I
     }
     bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
     val bytes = ByteArrayOutputStream().use { output ->
-        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) { bitmap.recycle(); return false }
+        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {
+            bitmap.recycle()
+            return false
+        }
         output.toByteArray()
     }
     bitmap.recycle()
