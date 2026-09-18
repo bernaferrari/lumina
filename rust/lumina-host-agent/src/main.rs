@@ -1285,6 +1285,18 @@ fn run_capture_encode_loop(
                 continue;
             }
         };
+        if let Some(recovered_display) = capture.active_display_index() {
+            if recovered_display != active_display {
+                info!(
+                    "capture output re-enumerated: display {active_display} -> {recovered_display}"
+                );
+                active_display = recovered_display;
+                display_index.store(recovered_display, Ordering::SeqCst);
+                previous = None;
+                differ.reset();
+                force_keyframe = true;
+            }
+        }
         let zero_copy = raw_frame.prefers_zero_copy_encode(active_max_width, active_max_height);
         if !zero_copy {
             raw_frame.ensure_cpu_pixels();

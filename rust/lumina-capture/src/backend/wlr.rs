@@ -8,14 +8,34 @@ use libwayshot_xcap::{output::OutputInfo, reexport::Transform, WayshotConnection
 use lumina_core::control::DisplayInfo;
 use lumina_core::error::{LuminaError, Result};
 
+use crate::backend::output_identity::{
+    fallback_output_index, matching_output_index, LinuxOutputIdentity, OutputCandidate,
+};
 use crate::backend::CaptureBackend;
 use crate::frame::{CapturedFrame, PixelFormat};
 use crate::pipeline::CaptureConfig;
 
 fn sorted_outputs(connection: &WayshotConnection) -> Vec<OutputInfo> {
     let mut outputs = connection.get_all_outputs().to_vec();
-    outputs.sort_by(|left, right| left.name.cmp(&right.name));
+    outputs.sort_by(|left, right| {
+        left.name
+            .cmp(&right.name)
+            .then(left.description.cmp(&right.description))
+    });
     outputs
+}
+
+fn candidates(outputs: &[OutputInfo]) -> Vec<OutputCandidate> {
+    outputs
+        .iter()
+        .enumerate()
+        .filter_map(|(index, output)| {
+            Some(OutputCandidate {
+                identity: LinuxOutputIdentity::new(output.name.clone())?,
+                index,
+            })
+        })
+        .collect()
 }
 
 pub(crate) fn list_displays() -> Result<Vec<DisplayInfo>> {
@@ -44,6 +64,8 @@ pub(crate) fn list_displays() -> Result<Vec<DisplayInfo>> {
 pub(crate) struct WlrBackend {
     connection: WayshotConnection,
     output: OutputInfo,
+    output_identity: LinuxOutputIdentity,
+    active_index: usize,
 }
 
 impl WlrBackend {
@@ -59,22 +81,82 @@ impl WlrBackend {
         }
         let connection = WayshotConnection::new().map_err(map_wayshot)?;
         let outputs = sorted_outputs(&connection);
-        let output = outputs
-            .into_iter()
-            .nth(config.display_index)
-            .ok_or_else(|| {
-                LuminaError::Capture(format!("display {} not found", config.display_index))
-            })?;
-        Ok(Self { connection, output })
+        let output = outputs.get(config.display_index).cloned().ok_or_else(|| {
+            LuminaError::Capture(format!("display {} not found", config.display_index))
+        })?;
+        let output_identity = LinuxOutputIdentity::new(output.name.clone()).ok_or_else(|| {
+            LuminaError::Capture(format!(
+                "display {} has no safe compositor output identity",
+                config.display_index
+            ))
+        })?;
+        Ok(Self {
+            connection,
+            output,
+            output_identity,
+            active_index: config.display_index,
+        })
+    }
+
+    /// Re-enumerate once after a failed screencopy and rebind by compositor
+    /// identity.  If the requested output is gone, bind the deterministic
+    /// first output so the host can continue with an explicitly updated index.
+    fn recover_output(&mut self) -> Result<()> {
+        self.connection.refresh_outputs().map_err(map_wayshot)?;
+        let outputs = sorted_outputs(&self.connection);
+        let output_candidates = candidates(&outputs);
+
+        if let Some(index) = matching_output_index(&output_candidates, &self.output_identity) {
+            self.output = outputs[index].clone();
+            self.active_index = index;
+            tracing::info!(
+                output = self.output_identity.name(),
+                index,
+                "rebound Linux capture output after re-enumeration"
+            );
+            return Ok(());
+        }
+
+        let index = fallback_output_index(&output_candidates).ok_or_else(|| {
+            LuminaError::Capture("no named Linux outputs remain after re-enumeration".into())
+        })?;
+        let output = outputs[index].clone();
+        let fallback_identity = LinuxOutputIdentity::new(output.name.clone()).ok_or_else(|| {
+            LuminaError::Capture("re-enumerated Linux output has no safe identity".into())
+        })?;
+        tracing::warn!(
+            requested = self.output_identity.name(),
+            fallback = fallback_identity.name(),
+            index,
+            "requested Linux capture output disappeared; using first re-enumerated output"
+        );
+        self.output = output;
+        self.output_identity = fallback_identity;
+        self.active_index = index;
+        Ok(())
     }
 }
 
 impl CaptureBackend for WlrBackend {
     fn capture_frame(&mut self) -> Result<CapturedFrame> {
-        let image = self
-            .connection
-            .screenshot_single_output(&self.output, true)
-            .map_err(map_wayshot)?;
+        let image = match self.connection.screenshot_single_output(&self.output, true) {
+            Ok(image) => image,
+            Err(first_error) => {
+                let first_error = first_error.to_string();
+                self.recover_output().map_err(|recovery_error| {
+                    LuminaError::Capture(format!(
+                        "wlroots capture failed: {first_error}; output recovery failed: {recovery_error}"
+                    ))
+                })?;
+                self.connection
+                    .screenshot_single_output(&self.output, true)
+                    .map_err(|retry_error| {
+                        LuminaError::Capture(format!(
+                            "wlroots capture failed: {first_error}; retry after output recovery failed: {retry_error}"
+                        ))
+                    })?
+            }
+        };
         // Single-output wayshot capture returns the raw buffer orientation.
         let image = match self.output.transform {
             Transform::_90 => image.rotate90(),
@@ -99,6 +181,10 @@ impl CaptureBackend for WlrBackend {
             #[cfg(all(feature = "sck", target_os = "macos"))]
             pixel_buffer: None,
         })
+    }
+
+    fn active_display_index(&self) -> Option<usize> {
+        Some(self.active_index)
     }
 }
 

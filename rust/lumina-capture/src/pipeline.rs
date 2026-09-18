@@ -55,6 +55,11 @@ impl CapturePipeline {
         self.backend.capture_frame()
     }
 
+    /// Current backend index after any native output re-enumeration.
+    pub fn active_display_index(&self) -> Option<usize> {
+        self.backend.active_display_index()
+    }
+
     pub fn frames_captured(&self) -> u64 {
         self.frame_count
     }

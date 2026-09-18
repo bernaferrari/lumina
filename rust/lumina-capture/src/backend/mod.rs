@@ -10,6 +10,8 @@ mod linux;
 pub(crate) mod linux_session;
 #[cfg(all(target_os = "linux", feature = "xdamage"))]
 mod linux_xdamage;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod output_identity;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
 pub(crate) mod wlr;
 
@@ -28,6 +30,13 @@ use crate::pipeline::CaptureConfig;
 
 pub trait CaptureBackend {
     fn capture_frame(&mut self) -> Result<CapturedFrame>;
+
+    /// Return the current native display index when the backend can observe
+    /// that output re-enumeration changed it.  Most backends are index-bound
+    /// and therefore have no recovery metadata to report.
+    fn active_display_index(&self) -> Option<usize> {
+        None
+    }
 }
 
 #[cfg(feature = "camera")]
