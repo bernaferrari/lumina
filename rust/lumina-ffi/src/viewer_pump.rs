@@ -106,7 +106,7 @@ pub(crate) fn process_video_packet(
     let decode_started = std::time::Instant::now();
     let transport_us = (latency_ms * 1000.0).max(0.0) as u64;
     let now_us = unix_now_us();
-    if lumina_decode::present::is_active() {
+    if let Some(surface) = crate::presentation::surface_for(&state.session) {
         match decoder.decode_zero_copy(
             &packet.payload,
             packet.timestamp_us,
@@ -123,7 +123,8 @@ pub(crate) fn process_video_packet(
                 let height = decoded.height;
                 let timestamp_us = decoded.timestamp_us;
                 let pixel_buffer = decoded.take_pixel_buffer_ptr();
-                let presented = lumina_decode::present::enqueue(
+                let presented = crate::presentation::enqueue(
+                    &surface,
                     pixel_buffer,
                     i64::try_from(timestamp_us).unwrap_or(i64::MAX),
                 );
@@ -134,6 +135,7 @@ pub(crate) fn process_video_packet(
                         timestamp_us,
                         pixel_buffer,
                         &session,
+                        &surface,
                         state,
                     );
                     lumina_decode::release_pixel_buffer(pixel_buffer);
@@ -153,9 +155,10 @@ pub(crate) fn process_video_packet(
                         latency_ms,
                         frame_callback,
                         &session,
+                        &surface,
                         state,
                     );
-                    emit_metrics(metrics_callback, &session, state);
+                    emit_metrics(metrics_callback, &session, &surface, state);
                 } else {
                     lumina_decode::release_pixel_buffer(pixel_buffer);
                 }
@@ -276,9 +279,10 @@ fn emit_gpu_frame(
     latency_ms: f64,
     frame_callback: &Arc<dyn FrameCallback>,
     session: &SessionLease,
+    surface: &crate::presentation::PresentationLease,
     state: &mut DecodePumpState,
 ) {
-    if !state.session_is_current() {
+    if !state.session_is_current() || !crate::presentation::accepts_callback(surface) {
         return;
     }
     state.sampler.set_latency_ms(latency_ms);
@@ -328,9 +332,10 @@ fn maybe_cache_gpu_screenshot(
     timestamp_us: u64,
     pixel_buffer: *mut std::ffi::c_void,
     session: &SessionLease,
+    surface: &crate::presentation::PresentationLease,
     state: &mut DecodePumpState,
 ) {
-    if !state.session_is_current() {
+    if !state.session_is_current() || !crate::presentation::accepts_frame(surface) {
         return;
     }
     if state.last_screenshot_store_us != 0
@@ -361,12 +366,16 @@ fn maybe_cache_gpu_screenshot(
 fn emit_metrics(
     metrics_callback: Option<&Arc<dyn MetricsCallback>>,
     session: &SessionLease,
+    surface: &crate::presentation::PresentationLease,
     state: &mut DecodePumpState,
 ) {
     let Some(metrics_callback) = metrics_callback else {
         return;
     };
-    if !state.session_is_current() || !session.is_active() {
+    if !state.session_is_current()
+        || !session.is_active()
+        || !crate::presentation::accepts_callback(surface)
+    {
         return;
     }
     let Some(snapshot) = state.sampler.maybe_snapshot(15) else {
