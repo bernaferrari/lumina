@@ -108,7 +108,7 @@ internal fun SessionControlDeck(
         outline = fg.copy(alpha = 0.45f), outlineVariant = fg.copy(alpha = 0.2f),
         error = fg, onError = bg, errorContainer = bg, onErrorContainer = fg,
     )
-    val enabled = snapshot?.supported == true && !watchOnly && errorMessage == null && snapshot.operation?.status != "running"
+    val enabled = snapshot?.supported == true && !watchOnly && errorMessage == null
     val controlsUnavailableReason = companionControlsUnavailableReason(snapshot, watchOnly, errorMessage)
     val screenshotUnavailableReason = when {
         screenshotBusy -> "A screenshot is already being captured."
@@ -387,10 +387,19 @@ internal fun SessionControlDeck(
                     if (toolPage == "menu" && snapshot != null) {
                         Surface(Modifier.fillMaxSize(), color = bg) {
                             pages.SaveableStateProvider("menu") {
-                                CompanionMenu(snapshot.menu, enabled, fg, accent, onInvokeAction, favorites, onToggleFavorite, onDismiss = {
-                                    toolPage =
-                                        null
-                                })
+                                CompanionMenu(
+                                    snapshot.menu,
+                                    enabled,
+                                    fg,
+                                    accent,
+                                    onInvokeAction,
+                                    favorites,
+                                    onToggleFavorite,
+                                    operation = snapshot.operation,
+                                    onDismiss = {
+                                        toolPage = null
+                                    },
+                                )
                             }
                         }
                     }
@@ -442,9 +451,6 @@ internal fun companionControlsUnavailableReason(snapshot: DesktopCompanionSnapsh
         errorMessage != null -> "Couldn’t update desktop controls. Try again."
         snapshot == null -> "Connecting to your computer…"
         !snapshot.supported -> "Desktop controls aren’t supported on this computer."
-        snapshot.operation?.status == "running" -> "Waiting for ${snapshot.operation?.label?.takeIf {
-            it.isNotBlank()
-        } ?: "the current command"} to finish…"
         else -> null
     }
 
