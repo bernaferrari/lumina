@@ -1,20 +1,44 @@
 package com.luminaflex.connectivity.registry
 
 import com.luminaflex.domain.model.ConnectivityPath
+import com.luminaflex.domain.model.AuthenticatedReachability
+import com.luminaflex.domain.model.DiscoverySighting
+import com.luminaflex.domain.model.HostPresenceOutcome
+import com.luminaflex.domain.model.HostRouteKind
 import com.luminaflex.domain.model.Platform
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 
 class HostRegistryPresenceTest {
-    @Test fun cachedEndpointsAreNotCurrentPresence() = runBlocking {
+    @Test fun cachedEndpointsAndDiscoverySightingsAreNotAuthenticatedReachability() = runBlocking {
         val registry = HostRegistry()
         for ((id, path) in listOf("nearby" to ConnectivityPath.MDNS, "old" to ConnectivityPath.MDNS, "saved" to ConnectivityPath.PRECONNECT)) {
-            registry.upsert(RegisteredHost(id, id, "192.168.1.10", 4433, Platform.LINUX, path))
+            registry.upsert(
+                RegisteredHost(
+                    id,
+                    id,
+                    "192.168.1.10",
+                    4433,
+                    Platform.LINUX,
+                    path,
+                    routeState = if (id == "nearby") {
+                        HostRouteState.observed(PresenceSource.MDNS)
+                    } else {
+                        HostRouteState.cached(path)
+                    },
+                ),
+            )
         }
         val current = registry.toRemoteHosts(setOf("nearby", "saved"))
         assertEquals(setOf("nearby", "saved"), current.map { it.id }.toSet())
-        assertTrue(current.single { it.id == "nearby" }.online)
+        val nearby = current.single { it.id == "nearby" }
+        assertFalse(nearby.online)
+        assertEquals(DiscoverySighting.MDNS, nearby.presence.discoverySighting)
+        assertEquals(AuthenticatedReachability.UNKNOWN, nearby.presence.authenticatedReachability)
+        assertEquals(HostPresenceOutcome.DISCOVERED, nearby.presence.outcome)
+        assertEquals(HostRouteKind.LAN, nearby.presence.routeKind)
         assertFalse(current.single { it.id == "saved" }.online)
+        assertEquals(HostPresenceOutcome.UNKNOWN, current.single { it.id == "saved" }.presence.outcome)
         assertNotNull(registry.get("old"), "Cached addresses remain available for manual connection")
         assertTrue(registry.toRemoteHosts(emptySet()).isEmpty())
     }
@@ -37,6 +61,8 @@ class HostRegistryPresenceTest {
 
         assertEquals(listOf("cached"), retained.map { it.id })
         assertFalse(retained.single().online)
+        assertEquals(HostPresenceOutcome.UNKNOWN, retained.single().presence.outcome)
+        assertEquals(HostRouteKind.LAN, retained.single().presence.routeKind)
         assertEquals(EndpointAvailability.CACHED, registry.get("cached")?.routeState?.endpointAvailability)
         assertEquals(PresenceSource.NONE, registry.get("cached")?.routeState?.presenceSource)
         assertEquals(PresenceState.UNKNOWN, registry.get("cached")?.routeState?.presence)
@@ -61,6 +87,10 @@ class HostRegistryPresenceTest {
         val state = registry.get("relay-host")!!.routeState
 
         assertFalse(hosts.single().online)
+        assertEquals(DiscoverySighting.NOT_SIGHTED, hosts.single().presence.discoverySighting)
+        assertEquals(AuthenticatedReachability.UNKNOWN, hosts.single().presence.authenticatedReachability)
+        assertEquals(HostPresenceOutcome.UNKNOWN, hosts.single().presence.outcome)
+        assertEquals(HostRouteKind.PRODUCT_RELAY, hosts.single().presence.routeKind)
         assertEquals(EndpointAvailability.CACHED, state.endpointAvailability)
         assertEquals(PresenceSource.RELAY, state.presenceSource)
         assertEquals(PresenceState.ABSENT, state.presence)
@@ -83,7 +113,11 @@ class HostRegistryPresenceTest {
         val host = registry.toRemoteHosts(setOf("tail-peer")).single()
         val state = registry.get("tail-peer")!!.routeState
 
-        assertTrue(host.online)
+        assertFalse(host.online)
+        assertEquals(DiscoverySighting.TAILNET_PEER, host.presence.discoverySighting)
+        assertEquals(AuthenticatedReachability.UNKNOWN, host.presence.authenticatedReachability)
+        assertEquals(HostPresenceOutcome.DISCOVERED, host.presence.outcome)
+        assertEquals(HostRouteKind.TAILNET_UNKNOWN, host.presence.routeKind)
         assertEquals(EndpointAvailability.CACHED, state.endpointAvailability)
         assertEquals(PresenceSource.TAILSCALE, state.presenceSource)
         assertEquals(PresenceState.PRESENT, state.presence)
@@ -93,14 +127,61 @@ class HostRegistryPresenceTest {
         val registry = HostRegistry()
         registry.upsert(RegisteredHost("host", "Host", "10.0.0.4", 4433, Platform.LINUX, ConnectivityPath.MDNS))
 
-        registry.markReachabilityFailure("host")
+        registry.markReachable("host", verifiedAtEpochMs = 1_700_000_000_000L, routeKind = HostRouteKind.TAILNET_DIRECT)
+        var host = registry.toRemoteHosts(setOf("host")).single()
+        assertTrue(host.online)
+        assertEquals(HostPresenceOutcome.AUTHENTICATED_REACHABLE, host.presence.outcome)
+        assertEquals(AuthenticatedReachability.REACHABLE, host.presence.authenticatedReachability)
+        assertEquals(1_700_000_000_000L, host.presence.lastVerifiedEpochMs)
+        assertEquals(HostRouteKind.TAILNET_DIRECT, host.presence.routeKind)
+
+        registry.markReachabilityFailure(
+            "host",
+            verifiedAtEpochMs = 1_700_000_001_000L,
+            routeKind = HostRouteKind.TAILNET_RELAYED,
+        )
         var state = registry.get("host")!!.routeState
         assertEquals(ReachabilityState.FAILED, state.reachability)
         assertEquals(RecoveryState.RETRY_ROUTE, state.recovery)
+        host = registry.toRemoteHosts(setOf("host")).single()
+        assertFalse(host.online)
+        assertEquals(HostPresenceOutcome.OFFLINE, host.presence.outcome)
+        assertEquals(AuthenticatedReachability.OFFLINE, host.presence.authenticatedReachability)
+        assertEquals(1_700_000_001_000L, host.presence.lastVerifiedEpochMs)
+        assertEquals(HostRouteKind.TAILNET_RELAYED, host.presence.routeKind)
 
-        registry.markRecoveryFailure("host")
+        registry.markRecoveryFailure("host", verifiedAtEpochMs = 1_700_000_002_000L)
         state = registry.get("host")!!.routeState
         assertEquals(RecoveryState.FAILED, state.recovery)
-        assertEquals(PresenceState.PRESENT, state.presence)
+        assertEquals(ReachabilityState.FAILED, state.reachability)
+    }
+
+    @Test fun discoveryRefreshPreservesLastAuthenticatedVerification() = runBlocking {
+        val registry = HostRegistry()
+        registry.upsert(RegisteredHost("host", "Host", "192.168.1.10", 4433, Platform.LINUX, ConnectivityPath.MDNS))
+        registry.markReachable(
+            id = "host",
+            verifiedAtEpochMs = 1_700_000_000_000L,
+            routeKind = HostRouteKind.TAILNET_DIRECT,
+        )
+
+        registry.upsert(
+            RegisteredHost(
+                id = "host",
+                displayName = "Host",
+                address = "192.168.1.11",
+                port = 4433,
+                platform = Platform.LINUX,
+                path = ConnectivityPath.MDNS,
+                routeState = HostRouteState.observed(PresenceSource.MDNS),
+            ),
+        )
+
+        val host = registry.toRemoteHosts(setOf("host")).single()
+        assertEquals(DiscoverySighting.MDNS, host.presence.discoverySighting)
+        assertEquals(AuthenticatedReachability.REACHABLE, host.presence.authenticatedReachability)
+        assertEquals(1_700_000_000_000L, host.presence.lastVerifiedEpochMs)
+        assertEquals(HostRouteKind.LAN, host.presence.routeKind)
+        assertTrue(host.online)
     }
 }

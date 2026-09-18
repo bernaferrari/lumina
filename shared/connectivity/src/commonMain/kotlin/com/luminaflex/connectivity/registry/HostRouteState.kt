@@ -1,6 +1,11 @@
 package com.luminaflex.connectivity.registry
 
 import com.luminaflex.domain.model.ConnectivityPath
+import com.luminaflex.domain.model.AuthenticatedReachability
+import com.luminaflex.domain.model.DiscoverySighting
+import com.luminaflex.domain.model.HostPresence
+import com.luminaflex.domain.model.HostRouteKind
+import com.luminaflex.domain.model.toHostRouteKind
 
 /** Whether a connection address is available locally, independent of presence. */
 enum class EndpointAvailability {
@@ -44,30 +49,76 @@ data class HostRouteState(
     val presence: PresenceState,
     val reachability: ReachabilityState = ReachabilityState.UNKNOWN,
     val recovery: RecoveryState = RecoveryState.NONE,
+    /** Epoch time supplied by the authenticated probe/connection result. */
+    val lastVerifiedEpochMs: Long? = null,
+    /** Explicit route family; never inferred from discovery alone. */
+    val routeKind: HostRouteKind = HostRouteKind.UNKNOWN,
 ) {
+    /** Legacy discovery-only predicate; it is not authenticated reachability. */
     val isAuthoritativelyPresent: Boolean
         get() = presence == PresenceState.PRESENT && presenceSource != PresenceSource.NONE
 
+    val hasDiscoverySighting: Boolean
+        get() = isAuthoritativelyPresent
+
+    /** Domain representation used at the [com.luminaflex.domain.model.RemoteHost] seam. */
+    val typedPresence: HostPresence
+        get() = HostPresence(
+            discoverySighting = when {
+                presenceSource == PresenceSource.NONE -> DiscoverySighting.NONE
+                presence == PresenceState.PRESENT -> presenceSource.toDiscoverySighting()
+                presence == PresenceState.ABSENT -> DiscoverySighting.NOT_SIGHTED
+                else -> DiscoverySighting.NONE
+            },
+            authenticatedReachability = reachability.toAuthenticatedReachability(),
+            lastVerifiedEpochMs = lastVerifiedEpochMs,
+            routeKind = routeKind,
+        )
+
     companion object {
         fun cached(path: ConnectivityPath): HostRouteState = when (path) {
-            ConnectivityPath.MDNS -> observed(PresenceSource.MDNS)
-            ConnectivityPath.TAILSCALE -> observed(PresenceSource.TAILSCALE)
-            ConnectivityPath.RELAY -> observed(PresenceSource.RELAY)
+            ConnectivityPath.MDNS -> cachedOnly(path)
+            ConnectivityPath.TAILSCALE -> cachedOnly(path)
+            ConnectivityPath.RELAY -> cachedOnly(path)
             ConnectivityPath.PRECONNECT,
             ConnectivityPath.MANUAL,
             ConnectivityPath.DIRECT_P2P,
             ConnectivityPath.WIREGUARD,
-            -> HostRouteState(
-                endpointAvailability = EndpointAvailability.CACHED,
-                presenceSource = PresenceSource.NONE,
-                presence = PresenceState.UNKNOWN,
-            )
+            -> cachedOnly(path)
         }
 
         fun observed(source: PresenceSource, present: Boolean = true): HostRouteState = HostRouteState(
             endpointAvailability = EndpointAvailability.CACHED,
             presenceSource = source,
             presence = if (present) PresenceState.PRESENT else PresenceState.ABSENT,
+            routeKind = source.toHostRouteKind(),
+        )
+
+        private fun cachedOnly(path: ConnectivityPath): HostRouteState = HostRouteState(
+            endpointAvailability = EndpointAvailability.CACHED,
+            presenceSource = PresenceSource.NONE,
+            presence = PresenceState.UNKNOWN,
+            routeKind = path.toHostRouteKind(),
         )
     }
+}
+
+private fun PresenceSource.toDiscoverySighting(): DiscoverySighting = when (this) {
+    PresenceSource.NONE -> DiscoverySighting.NONE
+    PresenceSource.MDNS -> DiscoverySighting.MDNS
+    PresenceSource.TAILSCALE -> DiscoverySighting.TAILNET_PEER
+    PresenceSource.RELAY -> DiscoverySighting.PRODUCT_RELAY
+}
+
+private fun PresenceSource.toHostRouteKind(): HostRouteKind = when (this) {
+    PresenceSource.NONE -> HostRouteKind.UNKNOWN
+    PresenceSource.MDNS -> HostRouteKind.LAN
+    PresenceSource.TAILSCALE -> HostRouteKind.TAILNET_UNKNOWN
+    PresenceSource.RELAY -> HostRouteKind.PRODUCT_RELAY
+}
+
+private fun ReachabilityState.toAuthenticatedReachability(): AuthenticatedReachability = when (this) {
+    ReachabilityState.UNKNOWN -> AuthenticatedReachability.UNKNOWN
+    ReachabilityState.REACHABLE -> AuthenticatedReachability.REACHABLE
+    ReachabilityState.FAILED -> AuthenticatedReachability.OFFLINE
 }

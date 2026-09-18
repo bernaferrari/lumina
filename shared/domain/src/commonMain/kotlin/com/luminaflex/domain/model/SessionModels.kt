@@ -91,6 +91,8 @@ data class NegotiatedSession(
     val certPath: String? = null,
     val hostCertB64: String? = null,
     val connectionPath: ConnectivityPath? = null,
+    /** Route selected for the connection; reachability is still unknown until authenticated. */
+    val hostPresence: HostPresence = HostPresence.unknown(),
     val iceServers: List<IceServerConfig> = emptyList(),
     val vncAuthMode: VncAuthMode = VncAuthMode.AUTO,
     val vncUsername: String? = null,
@@ -159,6 +161,8 @@ data class RemoteHost(
     val address: String? = null,
     val port: Int = 4433,
     val path: ConnectivityPath = ConnectivityPath.MDNS,
+    /** Typed presence; [online] remains as a compatibility projection for older UI callers. */
+    val presence: HostPresence = HostPresence.unknown(routeKind = path.toHostRouteKind()),
 )
 
 @Serializable

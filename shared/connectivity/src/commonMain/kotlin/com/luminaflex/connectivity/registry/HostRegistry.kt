@@ -2,6 +2,7 @@ package com.luminaflex.connectivity.registry
 
 import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.ConnectivityPath
+import com.luminaflex.domain.model.HostRouteKind
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.model.TransportType
@@ -26,11 +27,11 @@ class HostRegistry {
     private val hosts = mutableMapOf<String, RegisteredHost>()
 
     suspend fun upsert(host: RegisteredHost) = mutex.withLock {
-        hosts[host.id] = host
+        hosts[host.id] = mergeExisting(hosts[host.id], host)
     }
 
     suspend fun upsertAll(entries: List<RegisteredHost>) = mutex.withLock {
-        entries.forEach { hosts[it.id] = it }
+        entries.forEach { hosts[it.id] = mergeExisting(hosts[it.id], it) }
     }
 
     suspend fun remove(id: String) = mutex.withLock { hosts.remove(id) }
@@ -63,11 +64,12 @@ class HostRegistry {
                 id = entry.id,
                 displayName = entry.displayName,
                 platform = entry.platform,
-                online = entry.id in discoveredIds && entry.routeState.isAuthoritativelyPresent,
+                online = entry.routeState.typedPresence.isReachable,
                 address = entry.address,
                 port = entry.port,
                 path = entry.path,
                 capabilities = Capability(transport = entry.transport),
+                presence = entry.routeState.typedPresence,
             )
         }
 
@@ -97,25 +99,52 @@ class HostRegistry {
     suspend fun markDiscoveryFailure(discoveredIds: Set<String>) =
         markUndiscovered(discoveredIds, recovery = RecoveryState.RETRY_DISCOVERY)
 
-    suspend fun markReachable(id: String): HostRouteState? = updateRouteState(id) { state ->
-        state.copy(
-            reachability = ReachabilityState.REACHABLE,
-            recovery = RecoveryState.NONE,
-        )
+    suspend fun markReachable(
+        id: String,
+        verifiedAtEpochMs: Long,
+        routeKind: HostRouteKind? = null,
+    ): HostRouteState? {
+        require(verifiedAtEpochMs >= 0) { "verifiedAtEpochMs must be non-negative" }
+        return updateRouteState(id) { state ->
+            state.copy(
+                reachability = ReachabilityState.REACHABLE,
+                recovery = RecoveryState.NONE,
+                lastVerifiedEpochMs = verifiedAtEpochMs,
+                routeKind = routeKind ?: state.routeKind,
+            )
+        }
     }
 
-    suspend fun markReachabilityFailure(id: String): HostRouteState? = updateRouteState(id) { state ->
-        state.copy(
-            reachability = ReachabilityState.FAILED,
-            recovery = RecoveryState.RETRY_ROUTE,
-        )
+    suspend fun markReachabilityFailure(
+        id: String,
+        verifiedAtEpochMs: Long,
+        routeKind: HostRouteKind? = null,
+    ): HostRouteState? {
+        require(verifiedAtEpochMs >= 0) { "verifiedAtEpochMs must be non-negative" }
+        return updateRouteState(id) { state ->
+            state.copy(
+                reachability = ReachabilityState.FAILED,
+                recovery = RecoveryState.RETRY_ROUTE,
+                lastVerifiedEpochMs = verifiedAtEpochMs,
+                routeKind = routeKind ?: state.routeKind,
+            )
+        }
     }
 
-    suspend fun markRecoveryFailure(id: String): HostRouteState? = updateRouteState(id) { state ->
-        state.copy(
-            reachability = ReachabilityState.FAILED,
-            recovery = RecoveryState.FAILED,
-        )
+    suspend fun markRecoveryFailure(
+        id: String,
+        verifiedAtEpochMs: Long,
+        routeKind: HostRouteKind? = null,
+    ): HostRouteState? {
+        require(verifiedAtEpochMs >= 0) { "verifiedAtEpochMs must be non-negative" }
+        return updateRouteState(id) { state ->
+            state.copy(
+                reachability = ReachabilityState.FAILED,
+                recovery = RecoveryState.FAILED,
+                lastVerifiedEpochMs = verifiedAtEpochMs,
+                routeKind = routeKind ?: state.routeKind,
+            )
+        }
     }
 
     private suspend fun updateRouteState(id: String, transform: (HostRouteState) -> HostRouteState): HostRouteState? =
@@ -125,4 +154,28 @@ class HostRegistry {
             hosts[id] = existing.copy(routeState = next)
             next
         }
+
+    /**
+     * Discovery refreshes only replace discovery evidence. A new sighting must
+     * not erase the last authenticated result or its verification time.
+     */
+    private fun mergeExisting(existing: RegisteredHost?, incoming: RegisteredHost): RegisteredHost {
+        if (existing == null) return incoming
+        val previous = existing.routeState
+        val next = incoming.routeState
+        val merged = next.copy(
+            reachability = if (next.reachability == ReachabilityState.UNKNOWN) {
+                previous.reachability
+            } else {
+                next.reachability
+            },
+            lastVerifiedEpochMs = next.lastVerifiedEpochMs ?: previous.lastVerifiedEpochMs,
+            recovery = if (next.recovery == RecoveryState.NONE && next.reachability == ReachabilityState.UNKNOWN) {
+                previous.recovery
+            } else {
+                next.recovery
+            },
+        )
+        return incoming.copy(routeState = merged)
+    }
 }
