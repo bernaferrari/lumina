@@ -21,7 +21,8 @@ class CompanionStreamKeyboardTest {
             streamLive = false,
         )
         assertFalse(noController.enabled)
-        assertEquals("Unavailable: Live video controller is unavailable.", noController.stateDescription)
+        assertEquals(StreamKeyboardUnavailableReason.VideoControllerUnavailable, noController.unavailableReason)
+        assertNull(noController.customUnavailableReason)
 
         val watchOnly = streamKeyboardGate(
             sessionInputEnabled = false,
@@ -30,7 +31,8 @@ class CompanionStreamKeyboardTest {
             unavailableReason = "View-only mode. Desktop input is disabled.",
         )
         assertFalse(watchOnly.enabled)
-        assertEquals("Unavailable: View-only mode. Desktop input is disabled.", watchOnly.stateDescription)
+        assertEquals(StreamKeyboardUnavailableReason.DesktopInputDisabled, watchOnly.unavailableReason)
+        assertEquals("View-only mode. Desktop input is disabled.", watchOnly.customUnavailableReason)
     }
 
     @Test fun visibilityAndFocusPlanClearWhenKeyboardClosesOrTextPasteIsUnavailable() {

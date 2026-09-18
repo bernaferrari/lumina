@@ -64,6 +64,36 @@ struct LinuxFacts {
 fn linux_report(facts: LinuxFacts) -> Report {
     let mut checks = Vec::new();
     if facts.wayland_session {
+        checks.push(Check {
+            id: "capture_backend",
+            status: if facts.hyprland && facts.wayland_socket {
+                Status::Present
+            } else if facts.wayland_socket {
+                Status::Unverified
+            } else {
+                Status::Blocked
+            },
+            detail: if facts.hyprland && facts.wayland_socket {
+                "Capture backend: direct Hyprland/wlroots screencopy. Output selection and live frame recovery still require a session test."
+            } else if facts.wayland_socket {
+                "Capture backend: xcap ScreenCast portal. Portal availability, consent and PipeWire frame delivery remain unverified."
+            } else {
+                "Capture backend: none selected because the Wayland socket is unavailable."
+            },
+        });
+        checks.push(Check {
+            id: "input_backend",
+            status: if facts.uinput_writable {
+                Status::Present
+            } else {
+                Status::Blocked
+            },
+            detail: if facts.uinput_writable {
+                "Input backend: Linux uinput. Device registration and compositor acceptance still require a live input test."
+            } else {
+                "Input backend: unavailable because /dev/uinput is not writable for this user."
+            },
+        });
         if !facts.hyprland {
             checks.push(Check {
             id: "xcap_monitor_discovery",
@@ -132,6 +162,24 @@ fn linux_report(facts: LinuxFacts) -> Report {
             },
         });
     } else {
+        checks.push(Check {
+            id: "capture_backend",
+            status: if facts.x11_display { Status::Present } else { Status::Blocked },
+            detail: if facts.x11_display {
+                "Capture backend: X11 screen capture. Monitor permissions and frame delivery still require a live session test."
+            } else {
+                "Capture backend: none selected because no graphical session is available."
+            },
+        });
+        checks.push(Check {
+            id: "input_backend",
+            status: if facts.x11_display { Status::Present } else { Status::Blocked },
+            detail: if facts.x11_display {
+                "Input backend: X11 desktop injection. Focus and modifier behavior still require a live session test."
+            } else {
+                "Input backend: none selected because no graphical session is available."
+            },
+        });
         checks.push(Check {
             id: "x11_session",
             status: if facts.x11_display { Status::Unverified } else { Status::Blocked },
@@ -245,6 +293,24 @@ mod tests {
                 Status::Unverified
             );
         }
+        assert_eq!(
+            report
+                .checks
+                .iter()
+                .find(|c| c.id == "capture_backend")
+                .unwrap()
+                .status,
+            Status::Present
+        );
+        assert_eq!(
+            report
+                .checks
+                .iter()
+                .find(|c| c.id == "input_backend")
+                .unwrap()
+                .status,
+            Status::Present
+        );
     }
 
     #[test]
@@ -261,6 +327,24 @@ mod tests {
                 .checks
                 .iter()
                 .find(|c| c.id == "uinput_access")
+                .unwrap()
+                .status,
+            Status::Blocked
+        );
+        assert_eq!(
+            report
+                .checks
+                .iter()
+                .find(|c| c.id == "capture_backend")
+                .unwrap()
+                .status,
+            Status::Blocked
+        );
+        assert_eq!(
+            report
+                .checks
+                .iter()
+                .find(|c| c.id == "input_backend")
                 .unwrap()
                 .status,
             Status::Blocked
@@ -282,6 +366,15 @@ mod tests {
             .checks
             .iter()
             .any(|c| c.id == "xcap_monitor_discovery"));
+        assert_eq!(
+            report
+                .checks
+                .iter()
+                .find(|c| c.id == "capture_backend")
+                .unwrap()
+                .status,
+            Status::Present
+        );
     }
 
     #[test]
@@ -293,5 +386,23 @@ mod tests {
         });
         assert!(!report.has_blockers());
         assert!(!report.checks.iter().any(|c| c.id == "uinput_access"));
+        assert_eq!(
+            report
+                .checks
+                .iter()
+                .find(|c| c.id == "capture_backend")
+                .unwrap()
+                .status,
+            Status::Present
+        );
+        assert_eq!(
+            report
+                .checks
+                .iter()
+                .find(|c| c.id == "input_backend")
+                .unwrap()
+                .status,
+            Status::Present
+        );
     }
 }

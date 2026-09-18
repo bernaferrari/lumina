@@ -161,6 +161,50 @@
     <string name="session_local_port">Lokaler Port</string>
     <string name="session_no_tunnels">Keine aktiven Tunnel</string>
 
+    <!-- Companion stream controls -->
+    <string name="companion_pointer_touch">Touch</string>
+    <string name="companion_pointer_trackpad">Trackpad</string>
+    <string name="companion_pointer_mode_change_cd">Zeigermodus ändern</string>
+    <string name="companion_keyboard_cd">Desktop-Tastatur und Tastenkürzel</string>
+    <string name="companion_omarchy_cd">Hyprland-Fernsteuerung öffnen</string>
+    <string name="companion_more_controls_cd">Weitere Desktop-Steuerelemente</string>
+    <string name="companion_fit_desktop">Desktop einpassen</string>
+    <string name="companion_click">Klick</string>
+    <string name="companion_right_click">Rechtsklick</string>
+    <string name="companion_window_overview">Fensterübersicht</string>
+    <string name="companion_gesture_guide">Gestenhilfe</string>
+    <string name="companion_gesture_title">Ein Desktop unter deinem Finger</string>
+    <string name="companion_gesture_trackpad">Trackpad: Wische, um den Zeiger zu bewegen. Ein kurzer Wisch gleitet kurz weiter; berühre es erneut zum Anhalten. Tippe zum Klicken, zweimal zum Doppelklick.</string>
+    <string name="companion_gesture_two_fingers">Zwei Finger: scrollen oder zum Zoomen zusammenziehen. Tippe mit zwei Fingern für einen Rechtsklick, mit drei für einen Mittelklick.</string>
+    <string name="companion_gesture_drag">Ziehen: Halte einen Finger still und bewege ihn dann. Zum Loslassen anheben.</string>
+    <string name="companion_gesture_touch">Touch: Tippe auf die gewünschte Klickposition. Mit zwei Fingern die Ansicht verschieben oder zoomen.</string>
+    <string name="companion_gesture_fit_keyboard">Einpassen stellt den gesamten Desktop wieder her. Die Tastatur enthält Strg, Alt, Umschalt, Super und Funktionstasten.</string>
+    <string name="companion_got_it">Verstanden</string>
+    <string name="companion_keyboard_input_available">Tastatureingabe verfügbar.</string>
+    <string name="companion_desktop_input_disabled">Desktop-Eingabe ist deaktiviert.</string>
+    <string name="companion_video_turned_off">Live-Video ist deaktiviert.</string>
+    <string name="companion_video_controller_unavailable">Live-Video-Controller ist nicht verfügbar.</string>
+    <string name="companion_video_not_streaming">Live-Video wird nicht übertragen.</string>
+    <string name="companion_keyboard_input_unavailable">Tastatureingabe ist nicht verfügbar.</string>
+    <string name="companion_keyboard_unavailable_state">Nicht verfügbar: %1$s</string>
+    <string name="companion_enter_sent">Eingabetaste an den Computer gesendet.</string>
+    <string name="companion_text_paste_requested">Einfügen von Text angefordert.</string>
+    <string name="companion_text_paste_unavailable_feedback">Texteinfügen ist für diese Verbindung nicht verfügbar.</string>
+    <string name="companion_backspace_sent">Rücktaste an den Computer gesendet.</string>
+    <string name="companion_remote_keyboard">Remote-Tastatur</string>
+    <string name="companion_keyboard_controls_text_unavailable">Tastatursteuerung verfügbar. Texteinfügen ist nicht verfügbar.</string>
+    <string name="companion_text_paste_focused">Eingabe zum Einfügen von Text ist fokussiert.</string>
+    <string name="companion_keyboard_text_paste_not_focused">Tastatursteuerung verfügbar. Texteingabe ist nicht fokussiert.</string>
+    <string name="companion_text_paste_unavailable_state">Nicht verfügbar: Texteinfügen ist für diese Verbindung nicht verfügbar.</string>
+    <string name="companion_show_phone_keyboard">Telefontastatur anzeigen</string>
+    <string name="companion_text_paste_label">Text einfügen</string>
+    <string name="companion_text_paste_placeholder">Text an den Computer einfügen…</string>
+    <string name="companion_text_paste_unavailable_label">Texteinfügen nicht verfügbar</string>
+    <string name="companion_backspace_cd">Rücktaste am Computer</string>
+    <string name="companion_enter_cd">Eingabetaste am Computer</string>
+    <string name="companion_paste_text_cd">Text einfügen</string>
+    <string name="companion_close_keyboard">Tastatur schließen</string>
+
     <!-- Connection status -->
     <string name="status_connected">Verbunden</string>
     <string name="status_connecting">Verbindung…</string>

@@ -27,6 +27,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.sunshine.SunshineInputEvent
+import com.luminaflex.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /** Every key press releases its modifiers, so cancellation cannot leave them held. */
 internal fun streamKeyChord(keyCode: Int, modifiers: Set<Int> = emptySet()): List<SunshineInputEvent> = buildList {
@@ -46,10 +48,15 @@ internal fun streamTextSubmission(text: String): List<SunshineInputEvent> =
 
 internal data class StreamKeyboardGate(
     val enabled: Boolean,
-    val reason: String? = null,
-) {
-    val stateDescription: String
-        get() = if (enabled) "Keyboard input available." else "Unavailable: ${reason ?: "Keyboard input is unavailable."}"
+    val unavailableReason: StreamKeyboardUnavailableReason? = null,
+    val customUnavailableReason: String? = null,
+)
+
+internal enum class StreamKeyboardUnavailableReason {
+    DesktopInputDisabled,
+    VideoTurnedOff,
+    VideoControllerUnavailable,
+    VideoNotStreaming,
 }
 
 /** One gate keeps the live keyboard, compact keyboard, and their semantics aligned. */
@@ -60,15 +67,47 @@ internal fun streamKeyboardGate(
     videoWanted: Boolean = true,
     unavailableReason: String? = null,
 ): StreamKeyboardGate = when {
-    !sessionInputEnabled -> StreamKeyboardGate(false, unavailableReason ?: "Desktop input is disabled.")
-    !videoWanted -> StreamKeyboardGate(false, "Live video is turned off.")
-    !controllerAvailable -> StreamKeyboardGate(false, "Live video controller is unavailable.")
-    !streamLive -> StreamKeyboardGate(false, "Live video is not streaming.")
+    !sessionInputEnabled -> StreamKeyboardGate(
+        enabled = false,
+        unavailableReason = StreamKeyboardUnavailableReason.DesktopInputDisabled,
+        customUnavailableReason = unavailableReason,
+    )
+    !videoWanted -> StreamKeyboardGate(
+        enabled = false,
+        unavailableReason = StreamKeyboardUnavailableReason.VideoTurnedOff,
+        customUnavailableReason = unavailableReason,
+    )
+    !controllerAvailable -> StreamKeyboardGate(
+        enabled = false,
+        unavailableReason = StreamKeyboardUnavailableReason.VideoControllerUnavailable,
+        customUnavailableReason = unavailableReason,
+    )
+    !streamLive -> StreamKeyboardGate(
+        enabled = false,
+        unavailableReason = StreamKeyboardUnavailableReason.VideoNotStreaming,
+        customUnavailableReason = unavailableReason,
+    )
     else -> StreamKeyboardGate(true)
 }
 
 internal fun streamKeyboardVisibility(requestedVisible: Boolean, gate: StreamKeyboardGate): Boolean =
     requestedVisible && gate.enabled
+
+@Composable
+internal fun streamKeyboardStateDescription(gate: StreamKeyboardGate): String = if (gate.enabled) {
+    stringResource(Res.string.companion_keyboard_input_available)
+} else {
+    val reason = gate.customUnavailableReason ?: stringResource(
+        when (gate.unavailableReason) {
+            StreamKeyboardUnavailableReason.DesktopInputDisabled -> Res.string.companion_desktop_input_disabled
+            StreamKeyboardUnavailableReason.VideoTurnedOff -> Res.string.companion_video_turned_off
+            StreamKeyboardUnavailableReason.VideoControllerUnavailable -> Res.string.companion_video_controller_unavailable
+            StreamKeyboardUnavailableReason.VideoNotStreaming -> Res.string.companion_video_not_streaming
+            null -> Res.string.companion_keyboard_input_unavailable
+        },
+    )
+    stringResource(Res.string.companion_keyboard_unavailable_state, reason)
+}
 
 internal enum class StreamKeyboardFocusAction {
     Request,
@@ -93,7 +132,18 @@ internal fun CompanionStreamKeyboard(
     val keyboard = LocalSoftwareKeyboardController.current
     val textEntryAvailable = onPaste != null
     var focused by remember { mutableStateOf(false) }
-    var feedback by remember { mutableStateOf<String?>(null) }
+    var feedback by remember { mutableStateOf<StreamKeyboardFeedback?>(null) }
+    val enterSent = stringResource(Res.string.companion_enter_sent)
+    val textPasteRequested = stringResource(Res.string.companion_text_paste_requested)
+    val textPasteUnavailable = stringResource(Res.string.companion_text_paste_unavailable_feedback)
+    val backspaceSent = stringResource(Res.string.companion_backspace_sent)
+    val remoteKeyboardDescription = stringResource(Res.string.companion_remote_keyboard)
+    val keyboardStateDescription = when {
+        !textEntryAvailable -> stringResource(Res.string.companion_keyboard_controls_text_unavailable)
+        focused -> stringResource(Res.string.companion_text_paste_focused)
+        else -> stringResource(Res.string.companion_keyboard_text_paste_not_focused)
+    }
+    val textPasteUnavailableState = stringResource(Res.string.companion_text_paste_unavailable_state)
 
     fun clearInputFocus() {
         focused = false
@@ -109,15 +159,15 @@ internal fun CompanionStreamKeyboard(
     fun submit() {
         if (draft.isEmpty()) {
             streamKeyChord(0x0D).forEach(onInput)
-            feedback = "Enter sent to computer."
+            feedback = StreamKeyboardFeedback(enterSent)
         } else if (onPaste != null) {
             onPaste(draft)
             onDraftChange("")
-            feedback = "Text paste requested."
+            feedback = StreamKeyboardFeedback(textPasteRequested)
         } else {
             // Never fall back to SunshineInputEvent.Text: the native Unicode path
             // is withheld until composition and layout behavior are reliable.
-            feedback = "Text paste is unavailable on this connection."
+            feedback = StreamKeyboardFeedback(textPasteUnavailable, isError = true)
         }
     }
 
@@ -136,12 +186,8 @@ internal fun CompanionStreamKeyboard(
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.semantics {
-            contentDescription = "Remote keyboard"
-            stateDescription = when {
-                !textEntryAvailable -> "Keyboard controls available. Text paste is unavailable."
-                focused -> "Text paste input is focused."
-                else -> "Keyboard controls available. Text paste input is not focused."
-            }
+            contentDescription = remoteKeyboardDescription
+            stateDescription = keyboardStateDescription
         },
     ) {
         Column(Modifier.fillMaxWidth()) {
@@ -150,19 +196,24 @@ internal fun CompanionStreamKeyboard(
                     onClick = { if (focus.requestFocus()) keyboard?.show() },
                     enabled = textEntryAvailable,
                     modifier = Modifier.semantics {
-                        if (!textEntryAvailable) stateDescription = "Unavailable: Text paste is unavailable on this connection."
+                        if (!textEntryAvailable) {
+                            stateDescription = textPasteUnavailableState
+                        }
                     },
                 ) {
-                    Icon(Icons.Rounded.Keyboard, "Show phone keyboard")
+                    Icon(Icons.Rounded.Keyboard, stringResource(Res.string.companion_show_phone_keyboard))
                 }
                 TextField(
                     value = draft,
                     onValueChange = { if (textEntryAvailable && it.encodeToByteArray().size <= 16 * 1024) { feedback = null; onDraftChange(it) } },
                     enabled = textEntryAvailable,
-                    label = { Text("Text paste") },
+                    label = { Text(stringResource(Res.string.companion_text_paste_label)) },
                     placeholder = {
                         Text(
-                            if (textEntryAvailable) "Paste text to computer…" else "Text paste unavailable",
+                            stringResource(
+                                if (textEntryAvailable) Res.string.companion_text_paste_placeholder
+                                else Res.string.companion_text_paste_unavailable_label,
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     },
@@ -184,29 +235,32 @@ internal fun CompanionStreamKeyboard(
                 )
                 if (draft.isEmpty()) IconButton(onClick = {
                     streamKeyChord(0x08).forEach(onInput)
-                    feedback = "Backspace sent to computer."
+                    feedback = StreamKeyboardFeedback(backspaceSent)
                 }) {
-                    Icon(Icons.AutoMirrored.Rounded.Backspace, "Backspace on computer", Modifier.size(20.dp))
+                    Icon(Icons.AutoMirrored.Rounded.Backspace, stringResource(Res.string.companion_backspace_cd), Modifier.size(20.dp))
                 }
                 IconButton(onClick = { submit() }) {
                     Icon(
                         if (draft.isEmpty()) Icons.AutoMirrored.Rounded.KeyboardReturn else Icons.Rounded.ContentPaste,
-                        if (draft.isEmpty()) "Enter on computer" else "Paste text",
+                        stringResource(
+                            if (draft.isEmpty()) Res.string.companion_enter_cd
+                            else Res.string.companion_paste_text_cd,
+                        ),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
                 IconButton(onClick = ::dismiss) {
-                    Icon(Icons.Rounded.Close, "Close keyboard", Modifier.size(20.dp))
+                    Icon(Icons.Rounded.Close, stringResource(Res.string.companion_close_keyboard), Modifier.size(20.dp))
                 }
             }
             feedback?.let { message ->
                 Text(
-                    message,
+                    message.text,
                     modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp).semantics {
                         liveRegion = LiveRegionMode.Polite
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (message.contains("unavailable", ignoreCase = true)) {
+                    color = if (message.isError) {
                         MaterialTheme.colorScheme.error
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -216,6 +270,11 @@ internal fun CompanionStreamKeyboard(
         }
     }
 }
+
+private data class StreamKeyboardFeedback(
+    val text: String,
+    val isError: Boolean = false,
+)
 
 /** Compact sheet adapter for session layouts that do not host the inline bar. */
 @OptIn(ExperimentalMaterial3Api::class)

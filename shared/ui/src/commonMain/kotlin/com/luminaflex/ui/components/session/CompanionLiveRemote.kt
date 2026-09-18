@@ -72,6 +72,7 @@ internal fun CompanionLiveRemote(
         unavailableReason = unavailableReason,
     )
     val inputEnabled = keyboardGate.enabled
+    val keyboardStateDescription = streamKeyboardStateDescription(keyboardGate)
     val videoSize = Size(stream.width.takeIf { it > 0 }?.toFloat() ?: 1280f, stream.height.takeIf { it > 0 }?.toFloat() ?: 720f)
     val focused = snapshot.windows.firstOrNull { it.focused }
     val workspace = snapshot.workspaces.firstOrNull { it.active }
@@ -135,7 +136,7 @@ internal fun CompanionLiveRemote(
                         shape = RoundedCornerShape(8.dp), color = colors.surface.copy(alpha = .94f),
                         border = BorderStroke(1.dp, colors.outlineVariant),
                         modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).size(48.dp).semantics {
-                            if (!keyboardGate.enabled) stateDescription = keyboardGate.stateDescription
+                            if (!keyboardGate.enabled) stateDescription = keyboardStateDescription
                         },
                     ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Keyboard, "Keyboard", Modifier.size(22.dp)) } }
                     Surface(
@@ -168,7 +169,7 @@ internal fun CompanionLiveRemote(
                         onClick = { keyboard = true },
                         enabled = keyboardGate.enabled,
                         modifier = Modifier.semantics {
-                            if (!keyboardGate.enabled) stateDescription = keyboardGate.stateDescription
+                            if (!keyboardGate.enabled) stateDescription = keyboardStateDescription
                         },
                     ) { Icon(Icons.Rounded.Keyboard, "Keyboard") }
                 }
