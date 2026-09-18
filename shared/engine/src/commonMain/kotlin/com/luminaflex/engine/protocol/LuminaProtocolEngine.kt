@@ -249,6 +249,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     override suspend fun sendCurtain(enabled: Boolean): Result<Unit> = runCatching {
+        requireConnected("Curtain")
         bridge.sendCurtain(enabled)
     }
 
@@ -258,6 +259,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
 
     override suspend fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String): Result<Unit> =
         runCatching {
+            requireConnected("Stream configuration")
             bridge.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
         }
 
@@ -270,6 +272,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = runCatching {
+        requireConnected("File transfer")
         val id =
             withContext(Dispatchers.Default) {
                 bridge.startFileTransfer(request.path, request.direction.name)
@@ -292,6 +295,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> = runCatching {
+        requireConnected("File upload")
         val id =
             withContext(Dispatchers.Default) {
                 bridge.startFileTransferTo(localPath, TransferDirection.UPLOAD.name, remoteDirectory)
@@ -300,6 +304,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
+        requireConnected("Display selection")
         bridge.selectDisplay(index)
         _displays.value = bridge.getDisplays()
     }

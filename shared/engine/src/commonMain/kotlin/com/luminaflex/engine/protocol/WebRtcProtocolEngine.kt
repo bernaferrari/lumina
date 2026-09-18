@@ -168,6 +168,7 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
     }
 
     override suspend fun sendCurtain(enabled: Boolean): Result<Unit> = runCatching {
+        requireConnected("Curtain")
         bridge.sendCurtain(enabled)
     }
 
@@ -177,6 +178,7 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
 
     override suspend fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String): Result<Unit> =
         runCatching {
+            requireConnected("Stream configuration")
             bridge.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
         }
 
@@ -189,11 +191,13 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
     }
 
     override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = runCatching {
+        requireConnected("File transfer")
         val id = bridge.startFileTransfer(request.path, request.direction.name)
         FileTransferHandle(id = id, totalBytes = 0)
     }
 
     override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
+        requireConnected("Display selection")
         bridge.selectDisplay(index)
         _displays.value = bridge.getDisplays()
     }

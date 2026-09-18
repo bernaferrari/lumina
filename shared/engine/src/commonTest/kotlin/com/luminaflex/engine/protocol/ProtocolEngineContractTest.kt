@@ -111,6 +111,40 @@ class ProtocolEngineContractTest {
     }
 
     @Test
+    fun native_adapters_reject_state_changing_actions_before_connection() = runBlocking {
+        val luminaEngines: List<ProtocolEngine> = listOf(
+            LuminaProtocolEngine(RustEngineBridge(), TransportType.QUIC),
+            LuminaProtocolEngine(RustEngineBridge(), TransportType.MOQ),
+            WebRtcProtocolEngine(RustEngineBridge()),
+        )
+
+        luminaEngines.forEach { engine ->
+            listOf(
+                engine.selectDisplay(0),
+                engine.sendCurtain(true),
+                engine.sendStreamConfig(1920, 1080, 4_000, 60, "srgb"),
+                engine.requestFileTransfer(FileTransferRequest("local.txt", TransferDirection.UPLOAD)),
+            ).forEach { result ->
+                assertTrue(result.isFailure)
+                assertIs<IllegalStateException>(result.exceptionOrNull())
+            }
+        }
+    }
+
+    @Test
+    fun native_upload_directory_default_never_turns_a_dropped_request_into_success() = runBlocking {
+        val engines: List<ProtocolEngine> = listOf(
+            LuminaProtocolEngine(RustEngineBridge(), TransportType.QUIC),
+            LuminaProtocolEngine(RustEngineBridge(), TransportType.MOQ),
+            WebRtcProtocolEngine(RustEngineBridge()),
+        )
+
+        engines.forEach { engine ->
+            assertTrue(engine.uploadFileToRemote("local.txt", "remote").isFailure)
+        }
+    }
+
+    @Test
     fun rdp_upload_targets_preserve_advertised_directory_identity() {
         assertEquals(RdpUploadTarget(RdpUploadBackend.SHARE, ""), resolveRdpUploadTarget(""))
         assertEquals(RdpUploadTarget(RdpUploadBackend.SHARE, "nested/folder"), resolveRdpUploadTarget("share:/nested/folder"))
