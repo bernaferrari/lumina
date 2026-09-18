@@ -35,6 +35,7 @@ pub enum CompanionActionKind {
     Menu,
     ThemeMenu,
     SystemMenu,
+    Scratchpad,
     Theme,
     MenuAction,
     Unknown,
@@ -200,6 +201,7 @@ impl CompanionActionKind {
             "menu" => Self::Menu,
             "theme_menu" => Self::ThemeMenu,
             "system_menu" => Self::SystemMenu,
+            "scratchpad" => Self::Scratchpad,
             "theme" => Self::Theme,
             "menu_action" => Self::MenuAction,
             _ => Self::Unknown,
@@ -270,6 +272,10 @@ impl CompanionActionKind {
             SystemMenu => CompanionActionPolicy {
                 capability: CompanionCapability::SemanticControl,
                 permission: CompanionPermission::System,
+            },
+            Scratchpad => CompanionActionPolicy {
+                capability: CompanionCapability::SemanticControl,
+                permission: CompanionPermission::Input,
             },
             Theme => CompanionActionPolicy {
                 capability: CompanionCapability::Theme,
@@ -957,6 +963,10 @@ mod tests {
         assert_eq!(
             CompanionActionKind::SystemMenu.policy().permission,
             CompanionPermission::System
+        );
+        assert_eq!(
+            CompanionActionKind::Scratchpad.policy().permission,
+            CompanionPermission::Input
         );
         assert_eq!(
             CompanionActionKind::MenuAction.policy().permission,

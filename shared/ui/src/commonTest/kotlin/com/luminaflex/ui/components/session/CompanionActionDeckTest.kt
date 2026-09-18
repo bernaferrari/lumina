@@ -11,11 +11,15 @@ class CompanionActionDeckTest {
             videoEnabled = false,
             shortcuts = listOf(
                 DesktopCompanionShortcut("semantic:menu", "My menu", ""),
+                DesktopCompanionShortcut("semantic:scratchpad", "Scratchpad", ""),
                 DesktopCompanionShortcut("bind-custom", "Custom command", "Super + X"),
                 DesktopCompanionShortcut("semantic:workspace_next", "Next", ""),
             ),
         )
-        assertEquals(listOf("semantic:workspace_next", "semantic:menu"), starterDeck(snapshot).map { it.id })
+        assertEquals(
+            listOf("semantic:workspace_next", "semantic:scratchpad", "semantic:menu"),
+            starterDeck(snapshot).map { it.id },
+        )
         assertTrue(starterDeck(snapshot.copy(supported = false)).isEmpty())
         assertTrue(starterDeck(snapshot.copy(shortcuts = emptyList())).isEmpty())
     }

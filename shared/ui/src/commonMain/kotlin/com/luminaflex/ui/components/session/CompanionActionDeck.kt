@@ -48,7 +48,7 @@ internal fun deckCatalog(snapshot: DesktopCompanionSnapshot): List<CompanionFavo
 }
 
 internal fun starterDeck(snapshot: DesktopCompanionSnapshot): List<CompanionFavorite> {
-    val order = listOf("workspace_previous", "workspace_next", "fullscreen", "floating", "menu", "theme_menu")
+    val order = listOf("workspace_previous", "workspace_next", "fullscreen", "floating", "scratchpad", "menu", "theme_menu")
     val catalog = deckCatalog(snapshot).associateBy { it.key }
     return order.mapNotNull { catalog["SHORTCUT:semantic:$it"] }
 }
@@ -285,6 +285,7 @@ private fun deckIcon(favorite: CompanionFavorite): ImageVector = when (favorite.
     "workspace_next" -> Icons.Rounded.ChevronRight
     "fullscreen" -> Icons.Rounded.Fullscreen
     "floating" -> Icons.Rounded.PictureInPictureAlt
+    "scratchpad" -> Icons.Rounded.Inventory2
     "menu" -> Icons.Rounded.Apps
     "theme_menu" -> Icons.Rounded.Palette
     "focus_left" -> Icons.Rounded.ArrowBack

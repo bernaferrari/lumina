@@ -42,6 +42,7 @@ This map describes the phone controls that LuminaFlex can safely offer for an Om
 - A swipe emits at most one semantic action when it crosses the threshold. A cancelled drag, a disabled/watch-only state, a stale snapshot, or a boundary swipe emits nothing.
 - The phone keeps the semantic controls usable without video. The Sunshine client adds preview as a separate session path without changing the focus/workspace/menu action vocabulary; its platform limits are recorded in the capability/evidence manifest. Roomy landscape, tablet, and desktop surfaces use a split video/control layout with a fixed-width dock, while portrait and short-height surfaces keep the stacked layout so video and touch targets retain usable space.
 - A running theme, app-launch, or shell operation only gates actions that could start another host operation (`menu`, `menu_action`, `theme`, `theme_menu`, and `system_menu`). Workspace, focus, window arrangement, pointer, and keyboard controls remain available while the host reports the operation as running; the host still rejects duplicate operations authoritatively.
+- The deck advertises a fixed `scratchpad` semantic action when the host supports the companion: it toggles Hyprland's `magic` special workspace without accepting a workspace name or command from the phone. It remains separate from on-video pointer/trackpad gestures.
 
 ## Action feedback and reconnection
 
