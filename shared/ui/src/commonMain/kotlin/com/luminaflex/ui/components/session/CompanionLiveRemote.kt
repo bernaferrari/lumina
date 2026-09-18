@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -52,6 +53,7 @@ internal fun CompanionLiveRemote(
     onCancelPair: () -> Unit,
     mode: SunshinePointerMode,
     fitRequest: Int,
+    unavailableReason: String? = null,
     modifier: Modifier = Modifier,
 ) {
     var controlsExpanded by rememberSaveable { mutableStateOf(true) }
@@ -61,7 +63,7 @@ internal fun CompanionLiveRemote(
     var keyboardDraft by remember { mutableStateOf("") }
     var pairingDialog by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
-    val live = stream.phase == SunshineStreamPhase.STREAMING
+    val live = controller != null && stream.phase == SunshineStreamPhase.STREAMING
     val inputEnabled = enabled && live && videoWanted
     val videoSize = Size(stream.width.takeIf { it > 0 }?.toFloat() ?: 1280f, stream.height.takeIf { it > 0 }?.toFloat() ?: 720f)
     val focused = snapshot.windows.firstOrNull { it.focused }
@@ -69,11 +71,27 @@ internal fun CompanionLiveRemote(
     LaunchedEffect(fitRequest) { transform = SunshineViewportTransform() }
     LaunchedEffect(viewport, videoSize) { transform = transform.copy(pan = SunshineViewportMath.clampPan(viewport, videoSize, transform.zoom, transform.pan)) }
     LaunchedEffect(paired) { if (paired) pairingDialog = false }
+    LaunchedEffect(inputEnabled, videoWanted) {
+        if (!inputEnabled) {
+            keyboard = false
+            keyboardDraft = ""
+        }
+    }
 
     BoxWithConstraints(modifier.fillMaxSize().then(if (keyboard) Modifier.imePadding() else Modifier)) {
         val video: @Composable (Modifier) -> Unit = { videoModifier ->
             Box(videoModifier.clip(RoundedCornerShape(12.dp)).background(colors.background)
                 .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
+                .semantics {
+                    contentDescription = "Remote desktop video"
+                    if (!inputEnabled) {
+                        stateDescription = unavailableReason ?: when {
+                            !videoWanted -> "Video is turned off."
+                            !live -> "Live video is not streaming."
+                            else -> "Desktop input is disabled."
+                        }
+                    }
+                }
                 .then(if (inputEnabled) Modifier.sunshineGestures(mode, viewport, videoSize, transform, { transform = it }, { controller?.sendInput(it.toSunshineInput()) }) else Modifier),
                 contentAlignment = Alignment.Center) {
                 // Keep the native view attached through connecting/failure; no still-image fallback.
@@ -109,7 +127,9 @@ internal fun CompanionLiveRemote(
                         onClick = { keyboard = true }, enabled = inputEnabled,
                         shape = RoundedCornerShape(8.dp), color = colors.surface.copy(alpha = .94f),
                         border = BorderStroke(1.dp, colors.outlineVariant),
-                        modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).size(48.dp),
+                        modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).size(48.dp).semantics {
+                            if (!inputEnabled) stateDescription = "Unavailable: ${unavailableReason ?: "Desktop input is disabled."}"
+                        },
                     ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Keyboard, "Keyboard", Modifier.size(22.dp)) } }
                     Surface(
                         onClick = { controlsExpanded = true },
@@ -128,7 +148,7 @@ internal fun CompanionLiveRemote(
                     exit = shrinkVertically(tween(180), shrinkTowards = Alignment.Bottom) + fadeOut(tween(120)),
                 ) {
                 Column {
-                CompanionWindowCarousel(snapshot, enabled, invoke)
+                CompanionWindowCarousel(snapshot, enabled, invoke, unavailableReason)
                 }
                 }
                 HorizontalDivider(color = colors.onSurface.copy(alpha = 0.10f))
@@ -137,7 +157,13 @@ internal fun CompanionLiveRemote(
                         Icon(if (controlsExpanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
                             if (controlsExpanded) "Hide window controls" else "Show window controls", tint = colors.onSurface)
                     }
-                    IconButton(onClick = { keyboard = true }, enabled = inputEnabled) { Icon(Icons.Rounded.Keyboard, "Keyboard") }
+                    IconButton(
+                        onClick = { keyboard = true },
+                        enabled = inputEnabled,
+                        modifier = Modifier.semantics {
+                            if (!inputEnabled) stateDescription = "Unavailable: ${unavailableReason ?: "Desktop input is disabled."}"
+                        },
+                    ) { Icon(Icons.Rounded.Keyboard, "Keyboard") }
                 }
             }
         }
@@ -145,7 +171,7 @@ internal fun CompanionLiveRemote(
             if (videoWanted) video(Modifier.weight(1f).fillMaxWidth()) else Spacer(Modifier.weight(1f))
             CompanionStreamKeyboard(
                 visible = keyboard && inputEnabled, draft = keyboardDraft, onDraftChange = { keyboardDraft = it },
-                onPaste = if ("paste_text" in snapshot.capabilities) { text -> invoke(DesktopCompanionAction("paste_text", text)) } else null,
+                onPaste = if (inputEnabled && "paste_text" in snapshot.capabilities) { text -> invoke(DesktopCompanionAction("paste_text", text)) } else null,
                 onDismiss = { keyboard = false }, onInput = { controller?.sendInput(it) },
             )
             if ((!keyboard || !inputEnabled) && (controlsExpanded || !videoWanted)) dock(Modifier.fillMaxWidth())

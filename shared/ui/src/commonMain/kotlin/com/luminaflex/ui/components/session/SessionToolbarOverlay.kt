@@ -43,6 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.ConnectionStatus
+import com.luminaflex.domain.security.PermissionDecision
+import com.luminaflex.domain.security.SessionPermissionPolicy
 import com.luminaflex.engine.protocol.PowerAction
 import com.luminaflex.ui.components.ConnectionFailedIllustration
 import com.luminaflex.ui.components.LuminaFileTransferProgress
@@ -56,6 +58,11 @@ import com.luminaflex.ui.theme.LuminaExpressiveMotion
 import com.luminaflex.ui.viewmodel.SessionUiState
 import com.luminaflex.ui.viewmodel.SessionViewModel
 import org.jetbrains.compose.resources.stringResource
+
+internal fun sessionControlUnavailableReason(connected: Boolean, decision: PermissionDecision): String? {
+    if (!connected) return "Session is not connected."
+    return (decision as? PermissionDecision.Deny)?.reason
+}
 
 /**
  * Session status + toolbar cluster, extracted from
@@ -202,6 +209,27 @@ internal fun SessionFloatingToolbar(
 ) {
     val spatialSpec = LuminaExpressiveMotion.defaultSpatialSpec<IntOffset>()
     val effectsSpec = LuminaExpressiveMotion.defaultEffectsSpec<Float>()
+    val connected = state.connectionStatus == ConnectionStatus.CONNECTED
+    val fileTransferReason = sessionControlUnavailableReason(
+        connected,
+        SessionPermissionPolicy.checkFileTransfer(state.permissions),
+    )
+    val clipboardReason = sessionControlUnavailableReason(
+        connected,
+        SessionPermissionPolicy.checkClipboard(state.permissions),
+    )
+    val inputReason = sessionControlUnavailableReason(
+        connected,
+        SessionPermissionPolicy.checkInput(state.permissions),
+    )
+    val screenshotReason = when {
+        !connected -> "Session is not connected."
+        state.screenshotBusy -> "A screenshot is already being captured."
+        else -> null
+    }
+    val keyboardSupported = prefersOnScreenKeyboard
+    val keyboardEnabled = keyboardSupported && inputReason == null
+    val touchBarEnabled = state.macVncTarget && inputReason == null
     var powerMenuVisible by remember { mutableStateOf(false) }
     var transferDialogVisible by remember { mutableStateOf(false) }
     var pendingPowerAction by remember { mutableStateOf<PowerAction?>(null) }
@@ -223,6 +251,12 @@ internal fun SessionFloatingToolbar(
             onClipboard = { viewModel.sendFromClipboard() },
             onRemoteFinder = { viewModel.openRemoteFinder() },
             onFileTransfer = pickFile,
+            fileTransferEnabled = fileTransferReason == null,
+            fileTransferDisabledReason = fileTransferReason,
+            clipboardEnabled = clipboardReason == null,
+            clipboardDisabledReason = clipboardReason,
+            remoteFinderEnabled = fileTransferReason == null,
+            remoteFinderDisabledReason = fileTransferReason,
             fileTransferLabel =
             if (prefersOnScreenKeyboard) {
                 stringResource(
@@ -256,22 +290,29 @@ internal fun SessionFloatingToolbar(
             viewportBarVisible = state.viewportPresetBarVisible,
             keyboardVisible = state.keyboardSheetVisible,
             onToggleKeyboard =
-            if (prefersOnScreenKeyboard && !state.watchOnlyMode) {
+            if (keyboardSupported && keyboardEnabled) {
                 { viewModel.toggleKeyboardSheet() }
             } else {
                 null
             },
-            touchBarSupported = state.macVncTarget && !state.watchOnlyMode,
+            keyboardSupported = keyboardSupported,
+            keyboardEnabled = keyboardEnabled,
+            keyboardDisabledReason = inputReason ?: "On-screen keyboard is unavailable on this device.",
+            touchBarSupported = state.macVncTarget,
             touchBarVisible = state.touchBarSheetVisible,
             onToggleTouchBar =
-            if (state.macVncTarget && !state.watchOnlyMode) {
+            if (state.macVncTarget && touchBarEnabled) {
                 { viewModel.toggleTouchBarSheet() }
             } else {
                 null
             },
+            touchBarEnabled = touchBarEnabled,
+            touchBarDisabledReason = inputReason ?: "Touch Bar is unavailable for this session.",
             onChat = { viewModel.toggleChat() },
             chatVisible = state.chatVisible,
             onScreenshot = { viewModel.takeScreenshot() },
+            screenshotEnabled = screenshotReason == null,
+            screenshotDisabledReason = screenshotReason,
             onToggleAnnotation = { viewModel.toggleAnnotationMode() },
             annotationMode = state.annotationMode,
             onSwitchSides = { viewModel.switchSides() },

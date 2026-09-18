@@ -36,6 +36,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.luminaflex.ui.theme.LocalLuminaExpressiveTokens
@@ -357,7 +359,15 @@ fun LuminaGlassMetricsPanel(
 }
 
 @Composable
-fun LuminaToolbarAction(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun LuminaToolbarAction(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    disabledReason: String? = null,
+) {
     val containerColor by animateColorAsState(
         targetValue =
         if (selected) {
@@ -386,9 +396,12 @@ fun LuminaToolbarAction(label: String, icon: ImageVector, selected: Boolean, onC
     ) {
         Surface(
             onClick = onClick,
+            enabled = enabled,
             shape = CircleShape,
             color = containerColor,
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier.size(48.dp).semantics {
+                disabledReason?.let { stateDescription = "Unavailable: $it" }
+            },
         ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                 Icon(

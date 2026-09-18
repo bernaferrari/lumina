@@ -64,6 +64,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.RemotePointerMode
@@ -84,7 +86,14 @@ fun LuminaLoadingIndicator(modifier: Modifier = Modifier, size: Dp = 28.dp, colo
     }
 }
 
-private data class SessionOverflowAction(val label: String, val icon: ImageVector, val selected: Boolean = false, val onClick: () -> Unit)
+private data class SessionOverflowAction(
+    val label: String,
+    val icon: ImageVector,
+    val selected: Boolean = false,
+    val onClick: () -> Unit,
+    val enabled: Boolean = true,
+    val disabledReason: String? = null,
+)
 
 /** Material 3 Expressive horizontal floating toolbar for remote session controls. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
@@ -98,6 +107,12 @@ fun LuminaSessionFloatingToolbar(
     onClipboard: () -> Unit,
     onRemoteFinder: () -> Unit,
     onFileTransfer: () -> Unit,
+    fileTransferEnabled: Boolean = true,
+    fileTransferDisabledReason: String? = null,
+    clipboardEnabled: Boolean = true,
+    clipboardDisabledReason: String? = null,
+    remoteFinderEnabled: Boolean = true,
+    remoteFinderDisabledReason: String? = null,
     onToggleCollab: () -> Unit,
     onToggleAudio: () -> Unit,
     recordingSupported: Boolean = false,
@@ -116,14 +131,21 @@ fun LuminaSessionFloatingToolbar(
     viewportBarVisible: Boolean,
     keyboardVisible: Boolean = false,
     onToggleKeyboard: (() -> Unit)? = null,
+    keyboardSupported: Boolean = onToggleKeyboard != null,
+    keyboardEnabled: Boolean = onToggleKeyboard != null,
+    keyboardDisabledReason: String? = null,
     touchBarSupported: Boolean = false,
     touchBarVisible: Boolean = false,
     onToggleTouchBar: (() -> Unit)? = null,
+    touchBarEnabled: Boolean = onToggleTouchBar != null,
+    touchBarDisabledReason: String? = null,
     fileTransferLabel: String = "Send file",
     clipboardLabel: String = "Paste",
     onChat: () -> Unit = {},
     chatVisible: Boolean = false,
     onScreenshot: () -> Unit = {},
+    screenshotEnabled: Boolean = true,
+    screenshotDisabledReason: String? = null,
     onToggleAnnotation: () -> Unit = {},
     annotationMode: Boolean = false,
     onSwitchSides: () -> Unit = {},
@@ -144,10 +166,12 @@ fun LuminaSessionFloatingToolbar(
         buildList {
             if (!prefersSettingsDialog) {
                 add(SessionOverflowAction(if (watchOnlyMode) "Enable control" else "View only", Icons.Rounded.Visibility, watchOnlyMode, onToggleWatchOnly))
-                add(SessionOverflowAction(fileTransferLabel, Icons.Rounded.UploadFile, onClick = onFileTransfer))
+                add(SessionOverflowAction(fileTransferLabel, Icons.Rounded.UploadFile, onClick = onFileTransfer,
+                    enabled = fileTransferEnabled, disabledReason = fileTransferDisabledReason))
                 if (curtainSupported) add(SessionOverflowAction("Privacy curtain", Icons.Rounded.Theaters, curtainEnabled, onToggleCurtain))
                 add(SessionOverflowAction("Chat", Icons.AutoMirrored.Rounded.Chat, chatVisible, onChat))
-                add(SessionOverflowAction("Screenshot", Icons.Rounded.PhotoCamera, onClick = onScreenshot))
+                add(SessionOverflowAction("Screenshot", Icons.Rounded.PhotoCamera, onClick = onScreenshot,
+                    enabled = screenshotEnabled, disabledReason = screenshotDisabledReason))
                 add(SessionOverflowAction("Disconnect", Icons.Rounded.PowerSettingsNew, onClick = onDisconnect))
             }
             add(
@@ -189,6 +213,8 @@ fun LuminaSessionFloatingToolbar(
                     label = "Remote files",
                     icon = Icons.Rounded.Folder,
                     onClick = onRemoteFinder,
+                    enabled = remoteFinderEnabled,
+                    disabledReason = remoteFinderDisabledReason,
                 ),
             )
             add(
@@ -196,25 +222,31 @@ fun LuminaSessionFloatingToolbar(
                     label = clipboardLabel,
                     icon = Icons.Rounded.ContentPaste,
                     onClick = onClipboard,
+                    enabled = clipboardEnabled,
+                    disabledReason = clipboardDisabledReason,
                 ),
             )
-            if (onToggleKeyboard != null) {
+            if (keyboardSupported) {
                 add(
                     SessionOverflowAction(
                         label = "Keyboard",
                         icon = Icons.Rounded.Keyboard,
                         selected = keyboardVisible,
-                        onClick = onToggleKeyboard,
+                        onClick = onToggleKeyboard ?: {},
+                        enabled = keyboardEnabled,
+                        disabledReason = keyboardDisabledReason,
                     ),
                 )
             }
-            if (touchBarSupported && onToggleTouchBar != null) {
+            if (touchBarSupported) {
                 add(
                     SessionOverflowAction(
                         label = "Touch Bar",
                         icon = Icons.Rounded.KeyboardCommandKey,
                         selected = touchBarVisible,
-                        onClick = onToggleTouchBar,
+                        onClick = onToggleTouchBar ?: {},
+                        enabled = touchBarEnabled,
+                        disabledReason = touchBarDisabledReason,
                     ),
                 )
             }
@@ -311,9 +343,21 @@ fun LuminaSessionFloatingToolbar(
             ) {
                 if (!prefersSettingsDialog) {
                     LuminaToolbarAction(pointerMode.label, Icons.Rounded.TouchApp, pointerMode == RemotePointerMode.ABSOLUTE, onTogglePointerMode)
-                    if (onToggleKeyboard != null) LuminaToolbarAction("Keyboard", Icons.Rounded.Keyboard, keyboardVisible, onToggleKeyboard)
-                    else LuminaToolbarAction("Files", Icons.Rounded.UploadFile, false, onFileTransfer)
-                    LuminaToolbarAction("Paste", Icons.Rounded.ContentPaste, false, onClipboard)
+                    if (keyboardSupported) {
+                        LuminaToolbarAction(
+                            "Keyboard", Icons.Rounded.Keyboard, keyboardVisible, onToggleKeyboard ?: {},
+                            enabled = keyboardEnabled, disabledReason = keyboardDisabledReason,
+                        )
+                    } else {
+                        LuminaToolbarAction(
+                            "Files", Icons.Rounded.UploadFile, false, onFileTransfer,
+                            enabled = fileTransferEnabled, disabledReason = fileTransferDisabledReason,
+                        )
+                    }
+                    LuminaToolbarAction(
+                        "Paste", Icons.Rounded.ContentPaste, false, onClipboard,
+                        enabled = clipboardEnabled, disabledReason = clipboardDisabledReason,
+                    )
                 } else {
                 LuminaToolbarAction("Disconnect", Icons.Rounded.PowerSettingsNew, false, onDisconnect)
                 LuminaToolbarAction(
@@ -332,16 +376,21 @@ fun LuminaSessionFloatingToolbar(
                     selected = pointerMode == RemotePointerMode.ABSOLUTE,
                     onClick = onTogglePointerMode,
                 )
-                LuminaToolbarAction(fileTransferLabel, Icons.Rounded.UploadFile, false, onFileTransfer)
+                LuminaToolbarAction(
+                    fileTransferLabel, Icons.Rounded.UploadFile, false, onFileTransfer,
+                    enabled = fileTransferEnabled, disabledReason = fileTransferDisabledReason,
+                )
                 if (curtainSupported) {
                     LuminaToolbarAction("Privacy", Icons.Rounded.Theaters, curtainEnabled, onToggleCurtain)
                 }
-                if (touchBarSupported && onToggleTouchBar != null) {
+                if (touchBarSupported) {
                     LuminaToolbarAction(
                         label = "Touch Bar",
                         icon = Icons.Rounded.KeyboardCommandKey,
                         selected = touchBarVisible,
-                        onClick = onToggleTouchBar,
+                        onClick = onToggleTouchBar ?: {},
+                        enabled = touchBarEnabled,
+                        disabledReason = touchBarDisabledReason,
                     )
                 }
                 LuminaToolbarAction(
@@ -350,7 +399,10 @@ fun LuminaSessionFloatingToolbar(
                     selected = chatVisible,
                     onClick = onChat,
                 )
-                LuminaToolbarAction("Capture", Icons.Rounded.PhotoCamera, false, onScreenshot)
+                LuminaToolbarAction(
+                    "Capture", Icons.Rounded.PhotoCamera, false, onScreenshot,
+                    enabled = screenshotEnabled, disabledReason = screenshotDisabledReason,
+                )
                 }
 
                 Box {
@@ -389,6 +441,10 @@ fun LuminaSessionFloatingToolbar(
                                         },
                                     )
                                 },
+                                enabled = action.enabled,
+                                modifier = Modifier.semantics {
+                                    action.disabledReason?.let { stateDescription = "Unavailable: $it" }
+                                },
                                 onClick = {
                                     overflowOpen = false
                                     action.onClick()
@@ -413,9 +469,12 @@ fun LuminaSessionFloatingToolbar(
                 items(overflowActions) { action ->
                     Surface(
                         onClick = { overflowOpen = false; action.onClick() },
+                        enabled = action.enabled,
                         shape = MaterialTheme.shapes.medium,
                         color = if (action.selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.heightIn(min = 88.dp),
+                        modifier = Modifier.heightIn(min = 88.dp).semantics {
+                            action.disabledReason?.let { stateDescription = "Unavailable: $it" }
+                        },
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(action.icon, null, tint = MaterialTheme.colorScheme.primary)

@@ -17,6 +17,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -93,8 +95,13 @@ internal fun CompanionActionDeck(
                             row.forEach { favorite ->
                                 key(favorite.key) {
                                     val action = resolveFavoriteAction(favorite, snapshot)
+                                    val disabledReason = when {
+                                        action == null -> "This action is no longer advertised by this computer."
+                                        !enabled -> unavailableReason ?: "Desktop actions are disabled."
+                                        else -> null
+                                    }
                                     DeckPad(favorite, action != null && enabled,
-                                        if (action == null) "Unavailable" else null,
+                                        disabledReason,
                                         snapshot.menu.firstOrNull { it.id == favorite.id && favorite.source == CompanionFavoriteSource.MENU }?.icon,
                                         Modifier.weight(1f).fillMaxHeight(), compact, padHeight) { action?.let(onInvoke) }
                                 }
@@ -117,7 +124,7 @@ internal fun CompanionActionDeck(
 private fun DeckPad(
     favorite: CompanionFavorite,
     enabled: Boolean,
-    status: String?,
+        status: String?,
     hostIcon: com.luminaflex.engine.protocol.DesktopCompanionAsset?,
     modifier: Modifier,
     compact: Boolean,
@@ -136,6 +143,8 @@ private fun DeckPad(
         modifier = modifier.heightIn(min = padHeight).graphicsLayer {
             scaleX = if (pressed) 0.97f else 1f
             scaleY = if (pressed) 0.97f else 1f
+        }.semantics {
+            status?.let { stateDescription = "Unavailable: $it" }
         },
         shape = RoundedCornerShape(if (compact) 4.dp else 8.dp),
         color = colors.primary.copy(alpha = if (pressed) 0.22f else if (compact) 0.045f else 0.07f),
