@@ -1,7 +1,25 @@
 import AVFoundation
 import CoreMedia
+import CoreVideo
 import Foundation
 import VideoToolbox
+
+@objc public final class LuminaSunshineScreenshot: NSObject {
+    @objc public let width: UInt32
+    @objc public let height: UInt32
+    @objc public let timestampUs: UInt64
+    @objc public let rgba: NSData
+    @objc public let stride: UInt32
+
+    @objc public init(width: UInt32, height: UInt32, timestampUs: UInt64, rgba: NSData, stride: UInt32) {
+        self.width = width
+        self.height = height
+        self.timestampUs = timestampUs
+        self.rgba = rgba
+        self.stride = stride
+        super.init()
+    }
+}
 
 /// iOS Sunshine bridge. Blocking calls are deliberate: Kotlin invokes these
 /// methods from its IO dispatcher.
@@ -30,6 +48,15 @@ import VideoToolbox
         let presented = presenter.present(payload: packet.payload, width: packet.width, height: packet.height, timestampUs: packet.timestampUs)
         if !presented && Date().timeIntervalSince(lastIdr) >= 1 { try connection.requestIdr(); lastIdr = Date() }
         return NSNumber(value: presented)
+    }
+    @objc(captureScreenshotAndReturnError:)
+    public func captureScreenshot(_ error: NSErrorPointer) -> LuminaSunshineScreenshot? {
+        do {
+            return try presenter.snapshot()
+        } catch let failure {
+            error?.pointee = failure as NSError
+            return nil
+        }
     }
     private func currentConnection() -> SunshineConnection? { lock.lock(); defer { lock.unlock() }; return connection }
     @objc public func sendMouseMoveAbsolute(x: Float, y: Float) throws { try currentConnection()?.sendMouseMoveAbsolute(x: x, y: y) }
@@ -60,11 +87,100 @@ private final class LuminaSunshineVideoPresenter {
     private var format: CMVideoFormatDescription?
     private var codec: String?
     private var parameterSets: [Data] = []
+    private var decoder: VTDecompressionSession?
+    private var latestPixelBuffer: CVPixelBuffer?
+    private var latestTimestampUs: UInt64 = 0
+    private let pixelBufferLock = NSLock()
+
+    private let maxSnapshotPixels = 33_177_600
+    private let maxSnapshotBytes = 128 * 1024 * 1024
+    private let maxSnapshotWidth = 7_680
+    private let maxSnapshotHeight = 4_320
+
     init(view: LuminaGpuVideoView) { self.view = view }
     func setCodec(_ codec: String) { reset(); configuredCodec = codec }
     func reset() {
+        if let decoder {
+            VTDecompressionSessionWaitForAsynchronousFrames(decoder)
+            VTDecompressionSessionInvalidate(decoder)
+        }
+        decoder = nil
         format = nil; codec = nil; parameterSets = []
+        pixelBufferLock.lock()
+        latestPixelBuffer = nil
+        latestTimestampUs = 0
+        pixelBufferLock.unlock()
         if let view { DispatchQueue.main.async { view.displayLayer.flushAndRemoveImage() } }
+    }
+
+    func snapshot() throws -> LuminaSunshineScreenshot {
+        pixelBufferLock.lock()
+        guard let pixelBuffer = latestPixelBuffer else {
+            pixelBufferLock.unlock()
+            throw captureError("No decoded Sunshine frame is available for capture.")
+        }
+        let timestampUs = latestTimestampUs
+        pixelBufferLock.unlock()
+
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        guard width > 0, height > 0 else {
+            throw captureError("The decoded Sunshine frame has invalid dimensions.")
+        }
+        let maxBytesPerRow = maxSnapshotBytes / max(1, height)
+        guard width <= maxSnapshotWidth,
+              height <= maxSnapshotHeight,
+              width <= maxSnapshotPixels / height,
+              width <= maxBytesPerRow / 4,
+              width <= Int.max / 4,
+              width * height <= maxSnapshotPixels else {
+            throw captureError("The decoded Sunshine frame exceeds the screenshot limit.")
+        }
+
+        let pixelFormat = CVPixelBufferGetPixelFormatType(pixelBuffer)
+        guard pixelFormat == kCVPixelFormatType_32BGRA else {
+            throw captureError("The decoded Sunshine frame uses an unsupported pixel format.")
+        }
+        guard CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly) == kCVReturnSuccess else {
+            throw captureError("The decoded Sunshine frame could not be locked.")
+        }
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+        guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else {
+            throw captureError("The decoded Sunshine frame has no pixel buffer.")
+        }
+
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        let stride = width * 4
+        guard bytesPerRow >= stride,
+              bytesPerRow <= maxBytesPerRow else {
+            throw captureError("The decoded Sunshine frame has an invalid row stride.")
+        }
+
+        var rgba = Data(count: stride * height)
+        rgba.withUnsafeMutableBytes { destination in
+            guard let destinationBase = destination.baseAddress else { return }
+            let source = baseAddress.assumingMemoryBound(to: UInt8.self)
+            let target = destinationBase.assumingMemoryBound(to: UInt8.self)
+            for row in 0..<height {
+                let sourceRow = source.advanced(by: row * bytesPerRow)
+                let targetRow = target.advanced(by: row * stride)
+                for column in 0..<width {
+                    let sourcePixel = sourceRow.advanced(by: column * 4)
+                    let targetPixel = targetRow.advanced(by: column * 4)
+                    targetPixel[0] = sourcePixel[2]
+                    targetPixel[1] = sourcePixel[1]
+                    targetPixel[2] = sourcePixel[0]
+                    targetPixel[3] = sourcePixel[3]
+                }
+            }
+        }
+        return LuminaSunshineScreenshot(
+            width: UInt32(width),
+            height: UInt32(height),
+            timestampUs: timestampUs,
+            rgba: rgba as NSData,
+            stride: UInt32(stride),
+        )
     }
 
     func present(payload: Data, width: UInt32, height: UInt32, timestampUs: UInt64) -> Bool {
@@ -78,6 +194,7 @@ private final class LuminaSunshineVideoPresenter {
         if !sets.isEmpty && sets != parameterSets {
             if let next = makeFormat(nalus: sets, codec: kind, width: width, height: height) {
                 format = next; parameterSets = sets; codec = kind
+                configureDecoder(format: next, width: width, height: height)
             }
         }
         guard let format else { return false }
@@ -92,6 +209,7 @@ private final class LuminaSunshineVideoPresenter {
             let dictionary = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
             CFDictionarySetValue(dictionary, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(), Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
         }
+        decode(sample: sample)
         // Compressed interframes must stay ordered: never replace pending samples.
         // The shared session invokes this on IO; synchronizing only presentation
         // bounds memory without copying decoded pixels through Kotlin.
@@ -101,6 +219,70 @@ private final class LuminaSunshineVideoPresenter {
             view.displayLayer.enqueue(sample)
             return view.displayLayer.status == .rendering
         }
+    }
+
+    private func configureDecoder(format: CMVideoFormatDescription, width: UInt32, height: UInt32) {
+        if let decoder {
+            VTDecompressionSessionWaitForAsynchronousFrames(decoder)
+            VTDecompressionSessionInvalidate(decoder)
+        }
+        decoder = nil
+        var callback = VTDecompressionOutputCallbackRecord(
+            decompressionOutputCallback: { refCon, _, status, _, imageBuffer, presentationTimeStamp, _ in
+                guard status == noErr, let refCon, let imageBuffer else { return }
+                let presenter = Unmanaged<LuminaSunshineVideoPresenter>.fromOpaque(refCon).takeUnretainedValue()
+                presenter.storeDecodedPixelBuffer(
+                    imageBuffer,
+                    timestampUs: presenter.timestampUs(from: presentationTimeStamp),
+                )
+            },
+            decompressionOutputRefCon: UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque()),
+        )
+        let attributes: [CFString: Any] = [
+            kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey: Int(width),
+            kCVPixelBufferHeightKey: Int(height),
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+        ]
+        var nextDecoder: VTDecompressionSession?
+        let status = VTDecompressionSessionCreate(
+            allocator: kCFAllocatorDefault,
+            formatDescription: format,
+            decoderSpecification: nil,
+            imageBufferAttributes: attributes as CFDictionary,
+            outputCallback: &callback,
+            decompressionSessionOut: &nextDecoder,
+        )
+        if status == noErr { decoder = nextDecoder }
+    }
+
+    private func decode(sample: CMSampleBuffer) {
+        guard let decoder else { return }
+        _ = VTDecompressionSessionDecodeFrame(
+            decoder,
+            sampleBuffer: sample,
+            flags: [],
+            frameRefcon: nil,
+            infoFlagsOut: nil,
+        )
+    }
+
+    private func storeDecodedPixelBuffer(_ pixelBuffer: CVImageBuffer, timestampUs: UInt64) {
+        guard CVPixelBufferGetPixelFormatType(pixelBuffer) == kCVPixelFormatType_32BGRA else { return }
+        pixelBufferLock.lock()
+        latestPixelBuffer = pixelBuffer
+        latestTimestampUs = timestampUs
+        pixelBufferLock.unlock()
+    }
+
+    private func timestampUs(from time: CMTime) -> UInt64 {
+        guard time.isValid, time.timescale > 0 else { return 0 }
+        let scaled = CMTimeConvertScale(time, timescale: 1_000_000, method: .roundHalfAwayFromZero)
+        return scaled.value >= 0 ? UInt64(scaled.value) : 0
+    }
+
+    private func captureError(_ message: String) -> NSError {
+        NSError(domain: "LuminaSunshine.Screenshot", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
 
     private func annexB(_ data: Data) -> [Data] {
