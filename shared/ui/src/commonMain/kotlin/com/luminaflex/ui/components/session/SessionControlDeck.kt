@@ -201,6 +201,21 @@ internal fun SessionControlDeck(
                             Text(if (watchOnly) "View only" else "Desktop controls disconnected", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                             if (errorMessage != null) TextButton(onClick = onReconnect) { Text("Reconnect") }
                         }
+                        actionStatus?.takeIf { it.isNotBlank() }?.let { status ->
+                            Text(
+                                status,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .semantics { liveRegion = LiveRegionMode.Polite },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (status.startsWith("Failed", ignoreCase = true)) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
                         if (snapshot?.supported == true) {
                             CompanionLiveRemote(snapshot, enabled, onInvokeAction, sunshineController, sunshineState,
                                 sunshineVideoEnabled, sunshineIdentityAvailable, sunshinePairing, sunshinePairingPin, sunshineHost, sunshineError,
