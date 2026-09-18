@@ -154,7 +154,24 @@ expect fun RustEngineBridge.sendTextInput(text: String)
 
 data class RustVideoFrame(val width: Int, val height: Int, val timestampUs: Long, val data: ByteArray, val stride: Int)
 
-data class RustStreamMetrics(val latencyMs: Double, val fps: Double, val bitrateKbps: Double, val packetLoss: Double, val jitterMs: Double)
+data class RustStreamMetrics(
+    val latencyMs: Double,
+    val fps: Double,
+    val bitrateKbps: Double,
+    val packetLoss: Double,
+    val jitterMs: Double,
+    val deliveredFrames: Long = 0,
+    val deliveredFps: Double = 0.0,
+    val decodedFrames: Long = 0,
+    val decodedFps: Double = 0.0,
+    val presentedFrames: Long = 0,
+    val presentedFps: Double = 0.0,
+    val frameAgeMs: Double = 0.0,
+    val queueDepth: Int = 0,
+    val queueCapacity: Int = 0,
+    val backpressureMs: Double = 0.0,
+    val backpressureEvents: Long = 0,
+)
 
 class RustBridgeSerializer {
     private val json = Json { ignoreUnknownKeys = true }

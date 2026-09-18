@@ -22,7 +22,7 @@ use crate::control_api::dispatch_clipboard_payload;
 use crate::engine::{to_lumina_display, ENGINE};
 use crate::types::{
     AudioCallback, ChatCallback, ClipboardCallback, CollabCallback, EncodedPacketCallback,
-    FileTransferCallback, FrameCallback, LuminaEncodedPacket, LuminaStreamMetrics, MetricsCallback,
+    FileTransferCallback, FrameCallback, LuminaEncodedPacket, MetricsCallback,
 };
 
 pub(crate) fn spawn_quic_rtt_poller(alive: Arc<std::sync::atomic::AtomicBool>) {
@@ -118,6 +118,10 @@ fn spawn_packet_pump<F>(
         let mut last_timestamp = None;
 
         while let Some(packet) = packet_rx.blocking_recv() {
+            sampler.record_queue_depth(
+                packet_rx.len(),
+                lumina_transport::latest::ENCODED_QUEUE_CAPACITY,
+            );
             if last_timestamp.is_some_and(|last| packet.timestamp_us <= last) {
                 continue;
             }
@@ -135,13 +139,7 @@ fn spawn_packet_pump<F>(
             if let (Some(metrics_callback), Some(snapshot)) =
                 (metrics_callback.as_ref(), sampler.maybe_snapshot(15))
             {
-                metrics_callback.on_metrics(LuminaStreamMetrics {
-                    latency_ms: snapshot.latency_ms,
-                    fps: snapshot.fps,
-                    bitrate_kbps: snapshot.bitrate_kbps,
-                    packet_loss: snapshot.packet_loss,
-                    jitter_ms: snapshot.jitter_ms,
-                });
+                metrics_callback.on_metrics(snapshot.into());
             }
         }
     });

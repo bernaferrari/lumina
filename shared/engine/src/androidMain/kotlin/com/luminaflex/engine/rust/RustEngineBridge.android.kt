@@ -264,6 +264,17 @@ actual class RustEngineBridge actual constructor() {
                             bitrateKbps = metrics.bitrateKbps,
                             packetLoss = metrics.packetLoss,
                             jitterMs = metrics.jitterMs,
+                            deliveredFrames = metrics.deliveredFrames.toLong(),
+                            deliveredFps = metrics.deliveredFps,
+                            decodedFrames = metrics.decodedFrames.toLong(),
+                            decodedFps = metrics.decodedFps,
+                            presentedFrames = metrics.presentedFrames.toLong(),
+                            presentedFps = metrics.presentedFps,
+                            frameAgeMs = metrics.frameAgeMs,
+                            queueDepth = metrics.queueDepth.toInt(),
+                            queueCapacity = metrics.queueCapacity.toInt(),
+                            backpressureMs = metrics.backpressureMs,
+                            backpressureEvents = metrics.backpressureEvents.toLong(),
                         ),
                     )
                 }

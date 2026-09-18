@@ -167,6 +167,14 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
                         bitrateKbps = metrics.bitrateKbps,
                         packetLoss = metrics.packetLoss,
                         jitterMs = metrics.jitterMs,
+                        deliveredFps = metrics.deliveredFps,
+                        decodedFps = metrics.decodedFps,
+                        presentedFps = metrics.presentedFps,
+                        frameAgeMs = metrics.frameAgeMs,
+                        queueDepth = metrics.queueDepth,
+                        queueCapacity = metrics.queueCapacity,
+                        backpressureMs = metrics.backpressureMs,
+                        backpressureEvents = metrics.backpressureEvents,
                     )
             }
 

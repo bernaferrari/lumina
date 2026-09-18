@@ -115,8 +115,15 @@ record_checksum() {
 BUNDLE_ARCHIVE="$DIST/lumina-host-bundle-${OS}.tar.gz"
 tar -czf "$BUNDLE_ARCHIVE" -C "$DIST" "$(basename "$STAGE")"
 record_checksum "$BUNDLE_ARCHIVE"
+IDENTITY_ARTIFACTS=(
+  --artifact "host-bundle=$BUNDLE_ARCHIVE"
+)
 
 if [[ "${SKIP_GRADLE:-0}" == "1" ]]; then
+  ./scripts/artifact-identity.sh \
+    --output "$DIST/artifact-identity.json" \
+    "${IDENTITY_ARTIFACTS[@]}" \
+    --artifact "sha256sums=$CHECKSUMS"
   echo "SKIP_GRADLE=1 — done (CLI bundle only)"
   exit 0
 fi
@@ -157,6 +164,7 @@ while IFS= read -r -d '' artifact; do
   destination="$DIST/$(basename "$artifact")"
   cp -f "$artifact" "$destination"
   record_checksum "$destination"
+  IDENTITY_ARTIFACTS+=(--artifact "$(basename "$destination")=$destination")
   artifact_count=$((artifact_count + 1))
 done < <(find "$PACKAGE_OUTPUT_DIR" -type f -name "*.${PACKAGE_EXT}" -print0)
 
@@ -164,6 +172,11 @@ if ((artifact_count == 0)); then
   echo "FAIL: $PACKAGE_TASK completed without producing a .${PACKAGE_EXT} in $PACKAGE_OUTPUT_DIR" >&2
   exit 1
 fi
+
+./scripts/artifact-identity.sh \
+  --output "$DIST/artifact-identity.json" \
+  "${IDENTITY_ARTIFACTS[@]}" \
+  --artifact "sha256sums=$CHECKSUMS"
 
 echo ""
 echo "Artifacts in $DIST:"

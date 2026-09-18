@@ -1,5 +1,10 @@
 use std::time::Instant;
 
+const MAX_FRAME_AGE_MS: f64 = 60_000.0;
+const MAX_QUEUE_DEPTH: usize = 65_535;
+const MAX_BACKPRESSURE_MS: f64 = 60_000.0;
+const UNIX_TIMESTAMP_MIN_US: u64 = 1_000_000_000_000;
+
 #[derive(Debug, Clone, Copy)]
 pub struct StreamMetricsSnapshot {
     pub latency_ms: f64,
@@ -7,6 +12,25 @@ pub struct StreamMetricsSnapshot {
     pub bitrate_kbps: f64,
     pub packet_loss: f64,
     pub jitter_ms: f64,
+    /// Saturating count of frames accepted by the viewer-side delivery stage.
+    pub delivered_frames: u64,
+    pub delivered_fps: f64,
+    /// Saturating count of frames for which decoding produced an output.
+    pub decoded_frames: u64,
+    pub decoded_fps: f64,
+    /// Saturating count of frames accepted by the presentation stage.
+    pub presented_frames: u64,
+    pub presented_fps: f64,
+    /// Bounded age at the most recently observed decode/presentation stage.
+    /// Wall-clock source timestamps use source age; other timestamp domains
+    /// fall back to viewer-local delivery-to-stage age.
+    pub frame_age_ms: f64,
+    /// Most recently observed bounded queue depth and configured capacity.
+    pub queue_depth: u32,
+    pub queue_capacity: u32,
+    /// Cumulative bounded time spent waiting on a backpressured stage.
+    pub backpressure_ms: f64,
+    pub backpressure_events: u64,
 }
 
 /// Rolling viewer-side stream metrics from frame arrivals.
@@ -20,6 +44,16 @@ pub struct StreamMetricsSampler {
     inferred_loss_frames: u64,
     latency_ms: f64,
     expected_frame_interval_us: u64,
+    delivered_frames: u64,
+    decoded_frames: u64,
+    presented_frames: u64,
+    frame_age_ms: f64,
+    last_delivered_at: Option<Instant>,
+    last_delivered_timestamp_us: u64,
+    queue_depth: u32,
+    queue_capacity: u32,
+    backpressure_ms: f64,
+    backpressure_events: u64,
 }
 
 impl StreamMetricsSampler {
@@ -34,6 +68,16 @@ impl StreamMetricsSampler {
             inferred_loss_frames: 0,
             latency_ms: latency_ms.max(0.0),
             expected_frame_interval_us: 16_667,
+            delivered_frames: 0,
+            decoded_frames: 0,
+            presented_frames: 0,
+            frame_age_ms: 0.0,
+            last_delivered_at: None,
+            last_delivered_timestamp_us: 0,
+            queue_depth: 0,
+            queue_capacity: 0,
+            backpressure_ms: 0.0,
+            backpressure_events: 0,
         }
     }
 
@@ -42,10 +86,17 @@ impl StreamMetricsSampler {
     }
 
     pub fn record_frame(&mut self, timestamp_us: u64, payload_len: usize) {
-        self.record_frame_at(timestamp_us, payload_len, Instant::now());
+        // Keep the original method as a delivery-stage alias for callers that
+        // predate the stage-specific API.
+        self.record_delivered(timestamp_us, payload_len);
     }
 
-    fn record_frame_at(&mut self, timestamp_us: u64, payload_len: usize, now: Instant) {
+    /// Record a frame entering the viewer pipeline.
+    pub fn record_delivered(&mut self, timestamp_us: u64, payload_len: usize) {
+        self.record_delivered_at(timestamp_us, payload_len, Instant::now());
+    }
+
+    fn record_delivered_at(&mut self, timestamp_us: u64, payload_len: usize, now: Instant) {
         let sender_gap_ms = if self.last_timestamp_us > 0 && timestamp_us > self.last_timestamp_us {
             Some((timestamp_us - self.last_timestamp_us) as f64 / 1_000.0)
         } else {
@@ -75,6 +126,61 @@ impl StreamMetricsSampler {
         self.bytes = self
             .bytes
             .saturating_add(u64::try_from(payload_len).unwrap_or(u64::MAX));
+        self.delivered_frames = self.delivered_frames.saturating_add(1);
+        self.last_delivered_at = Some(now);
+        self.last_delivered_timestamp_us = timestamp_us;
+    }
+
+    /// Record a frame that produced a decoded output.
+    pub fn record_decoded(&mut self) {
+        self.decoded_frames = self.decoded_frames.saturating_add(1);
+        self.observe_frame_age(Instant::now());
+    }
+
+    /// Record a frame accepted by the presentation stage.
+    pub fn record_presented(&mut self) {
+        self.presented_frames = self.presented_frames.saturating_add(1);
+        self.observe_frame_age(Instant::now());
+    }
+
+    /// Record the current occupancy of a bounded queue.
+    pub fn record_queue_depth(&mut self, depth: usize, capacity: usize) {
+        let bounded_capacity = capacity.min(MAX_QUEUE_DEPTH);
+        let bounded_depth = depth.min(bounded_capacity).min(MAX_QUEUE_DEPTH);
+        self.queue_depth = u32::try_from(bounded_depth).unwrap_or(u32::MAX);
+        self.queue_capacity = u32::try_from(bounded_capacity).unwrap_or(u32::MAX);
+    }
+
+    /// Record time spent waiting for a bounded stage to accept work.
+    pub fn record_backpressure(&mut self, waited: std::time::Duration) {
+        let waited_ms = (waited.as_secs_f64() * 1_000.0).clamp(0.0, MAX_BACKPRESSURE_MS);
+        self.backpressure_ms = (self.backpressure_ms + waited_ms).min(MAX_BACKPRESSURE_MS);
+        if waited_ms > 0.0 {
+            self.backpressure_events = self.backpressure_events.saturating_add(1);
+        }
+    }
+
+    fn observe_frame_age(&mut self, now: Instant) {
+        let Some(delivered_at) = self.last_delivered_at else {
+            return;
+        };
+        let local_age_ms = now
+            .saturating_duration_since(delivered_at)
+            .as_secs_f64()
+            .mul_add(1_000.0, 0.0)
+            .clamp(0.0, MAX_FRAME_AGE_MS);
+        let source_age_ms = if self.last_delivered_timestamp_us >= UNIX_TIMESTAMP_MIN_US {
+            let now_us = std::time::SystemTime::now()
+                .duration_since(std::time::SystemTime::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_micros().min(u128::from(u64::MAX)) as u64)
+                .unwrap_or(0);
+            now_us
+                .saturating_sub(self.last_delivered_timestamp_us)
+                .saturating_div(1_000) as f64
+        } else {
+            local_age_ms
+        };
+        self.frame_age_ms = source_age_ms.clamp(0.0, MAX_FRAME_AGE_MS);
     }
 
     pub fn maybe_snapshot(&self, every_n_frames: u64) -> Option<StreamMetricsSnapshot> {
@@ -91,6 +197,17 @@ impl StreamMetricsSampler {
             bitrate_kbps: (self.bytes as f64 * 8.0) / elapsed_secs / 1_000.0,
             packet_loss: loss,
             jitter_ms: self.jitter_ema_ms.max(0.0),
+            delivered_frames: self.delivered_frames,
+            delivered_fps: self.delivered_frames as f64 / elapsed_secs,
+            decoded_frames: self.decoded_frames,
+            decoded_fps: self.decoded_frames as f64 / elapsed_secs,
+            presented_frames: self.presented_frames,
+            presented_fps: self.presented_frames as f64 / elapsed_secs,
+            frame_age_ms: self.frame_age_ms,
+            queue_depth: self.queue_depth,
+            queue_capacity: self.queue_capacity,
+            backpressure_ms: self.backpressure_ms,
+            backpressure_events: self.backpressure_events,
         })
     }
 }
@@ -125,13 +242,46 @@ mod tests {
     fn jitter_tracks_timing_variation_not_frame_interval() {
         let mut sampler = StreamMetricsSampler::new(0.0);
         let start = Instant::now();
-        sampler.record_frame_at(16_667, 1_000, start);
-        sampler.record_frame_at(33_334, 1_000, start + Duration::from_micros(16_667));
+        sampler.record_delivered_at(16_667, 1_000, start);
+        sampler.record_delivered_at(33_334, 1_000, start + Duration::from_micros(16_667));
         let snapshot = sampler.maybe_snapshot(2).expect("metrics snapshot");
         assert!(
             snapshot.jitter_ms < 0.001,
             "jitter was {}ms",
             snapshot.jitter_ms
         );
+    }
+
+    #[test]
+    fn stage_counters_are_independent_and_recorded_in_snapshots() {
+        let mut sampler = StreamMetricsSampler::new(0.0);
+        sampler.record_frame(1, 10);
+        sampler.record_decoded();
+        sampler.record_presented();
+        sampler.record_frame(2, 10);
+        sampler.record_decoded();
+
+        let snapshot = sampler.maybe_snapshot(2).expect("metrics snapshot");
+        assert_eq!(snapshot.delivered_frames, 2);
+        assert!(snapshot.delivered_fps > 0.0);
+        assert_eq!(snapshot.decoded_frames, 2);
+        assert!(snapshot.decoded_fps > 0.0);
+        assert_eq!(snapshot.presented_frames, 1);
+        assert!(snapshot.presented_fps > 0.0);
+        assert!(snapshot.frame_age_ms >= 0.0);
+    }
+
+    #[test]
+    fn queue_and_backpressure_measurements_are_bounded() {
+        let mut sampler = StreamMetricsSampler::new(0.0);
+        sampler.record_frame(1, 1);
+        sampler.record_queue_depth(usize::MAX, usize::MAX);
+        sampler.record_backpressure(std::time::Duration::from_secs(90_000));
+
+        let snapshot = sampler.maybe_snapshot(1).expect("metrics snapshot");
+        assert_eq!(snapshot.queue_depth, 65_535);
+        assert_eq!(snapshot.queue_capacity, 65_535);
+        assert_eq!(snapshot.backpressure_ms, MAX_BACKPRESSURE_MS);
+        assert_eq!(snapshot.backpressure_events, 1);
     }
 }

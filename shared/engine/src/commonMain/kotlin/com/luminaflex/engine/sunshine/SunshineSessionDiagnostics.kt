@@ -12,6 +12,7 @@ enum class SunshineSessionDiagnosticCategory(val wireName: String) {
     TIMEOUT("timeout"),
     HOST_BUSY("host_busy"),
     INPUT("input"),
+    CAPABILITY("capability"),
     UNKNOWN("unknown"),
 }
 
@@ -125,6 +126,13 @@ enum class SunshineSessionDiagnosticCode(
         recoveryState = SunshineSessionRecoveryState.RECONNECT_REQUIRED,
         userMessage = "Remote input stopped. Reconnect to try again.",
     ),
+    UNSUPPORTED_CAPABILITY(
+        wireName = "unsupported_capability",
+        category = SunshineSessionDiagnosticCategory.CAPABILITY,
+        recoveryAction = SunshineSessionRecoveryAction.NONE,
+        recoveryState = SunshineSessionRecoveryState.NONE,
+        userMessage = "Sunshine playback is unavailable on this platform.",
+    ),
     UNKNOWN(
         wireName = "unknown",
         category = SunshineSessionDiagnosticCategory.UNKNOWN,
@@ -161,6 +169,9 @@ fun sunshineSessionDiagnostic(
     context: SunshineFailureContext = SunshineFailureContext.CONNECTION,
 ): SunshineSessionDiagnostic {
     if (error is SunshineSessionFailure) return SunshineSessionDiagnostic(error.diagnosticCode)
+    if (error is SunshineUnsupportedCapabilityException) {
+        return SunshineSessionDiagnostic(SunshineSessionDiagnosticCode.UNSUPPORTED_CAPABILITY)
+    }
     if (error is SunshineHostBusyException) return SunshineSessionDiagnostic(SunshineSessionDiagnosticCode.HOST_BUSY)
     if (error is TimeoutCancellationException) return SunshineSessionDiagnostic(SunshineSessionDiagnosticCode.TIMEOUT)
 

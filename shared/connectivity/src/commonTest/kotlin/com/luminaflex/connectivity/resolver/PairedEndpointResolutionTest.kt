@@ -1,5 +1,6 @@
 package com.luminaflex.connectivity.resolver
 
+import com.luminaflex.connectivity.registry.EndpointAvailability
 import com.luminaflex.connectivity.registry.HostRegistry
 import com.luminaflex.connectivity.registry.RegisteredHost
 import com.luminaflex.connectivity.relay.KtorRelayDeviceRegistry
@@ -12,6 +13,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class PairedEndpointResolutionTest {
     @Test
@@ -31,6 +34,37 @@ class PairedEndpointResolutionTest {
         assertEquals("100.107.85.3:4455", endpoint.hostAddress)
         assertEquals("pinned-der", endpoint.hostCertB64)
         assertEquals(ConnectivityPath.PRECONNECT, endpoint.path)
+    }
+
+    @Test
+    fun disabledDirectRouteDoesNotSilentlyResolveAHostAddress() = runBlocking {
+        val initial = LuminaConfig()
+        val repository = PairingConfig(
+            initial.copy(
+                connectivity = initial.connectivity.copy(
+                    directP2P = false,
+                    relayFallback = false,
+                ),
+            ),
+        )
+        val resolver = DefaultHostEndpointResolver(
+            repository,
+            HostRegistry(),
+            KtorRelayDeviceRegistry(repository),
+            TailscaleProbe(),
+            WireGuardProbe(),
+        )
+
+        val result = resolver.resolve(
+            "host.example",
+            ConnectionProfile(id = "test", name = "Test", hostId = "host.example"),
+        )
+
+        val error = result.exceptionOrNull()
+        assertIs<RouteResolutionException>(error)
+        assertEquals(RouteResolutionFailure.DIRECT_ROUTE_DISABLED, error.failure)
+        assertEquals(EndpointAvailability.NONE, error.state.endpointAvailability)
+        assertTrue(result.isFailure)
     }
 }
 

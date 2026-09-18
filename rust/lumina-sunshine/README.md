@@ -27,12 +27,15 @@ evidence, not a general release claim. See
 [`docs/CAPABILITY_EVIDENCE.json`](../../docs/CAPABILITY_EVIDENCE.json) for the
 dated scenarios and limits.
 
-Sunshine media remains plaintext-only in this backend: hosts requiring mandatory
-media encryption are rejected without changing their policy. Legacy Sunshine
-input is still AES-GCM encrypted on one ordered control channel even when media
-encryption is disabled. The native session validates and bounds encoded audio
-packets in a per-session queue for continuity, but no platform playback path is
-wired, so Sunshine audio is not played.
+Sunshine control v2 and the advertised RI-key media modes are implemented with
+bounded receive parsing: control/video use AES-GCM, while Sunshine audio's
+compatibility mode uses its specified AES-CBC/PKCS#7 format. Legacy Sunshine
+input remains nested inside the authenticated control-v2 envelope when that
+mode is negotiated. Unknown or unsupported host encryption flags fail before
+ANNOUNCE; audio CBC is intentionally documented as non-AEAD and is never
+treated as an authentication proof. The native session validates and bounds
+encoded audio packets in a per-session queue for continuity, but no platform
+playback path is wired, so Sunshine audio is not played.
 Physical-device, sustained/reconnect, public/off-site, and packaged iOS
 acceptance remain unknown unless the manifest records new evidence.
 Custom Sunshine ports and IPv6 are not yet supported by the FFI.

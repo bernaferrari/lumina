@@ -14,6 +14,7 @@ use std::collections::VecDeque;
 use std::net::{Ipv6Addr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 mod input_crypto;
+mod media_crypto;
 mod pairing;
 mod reassembly;
 mod rtsp;
@@ -28,6 +29,9 @@ const STALL_TIMEOUT: Duration = Duration::from_secs(10);
 const AUDIO_RTP_HEADER_LEN: usize = 12;
 const AUDIO_OPUS_PAYLOAD_TYPE: u8 = 97;
 const AUDIO_FEC_PAYLOAD_TYPE: u8 = 127;
+pub(crate) const ENC_CONTROL_V2: u32 = 0x01;
+pub(crate) const ENC_VIDEO: u32 = 0x02;
+pub(crate) const ENC_AUDIO: u32 = 0x04;
 // Sunshine codec-mode bits validated by the host capture fixtures. Starfire's
 // provisional CodecCaps mapping predates these values and is not used here.
 const CODEC_AV1_MAIN8: u32 = 0x10000;
@@ -364,6 +368,9 @@ pub struct Session {
     last_loss_report: Instant,
     loss_count: i32,
     input_cipher: input_crypto::InputCipher,
+    control_cipher: Option<media_crypto::ControlCipher>,
+    video_cipher: Option<media_crypto::VideoDecryptor>,
+    audio_cipher: Option<media_crypto::AudioDecryptor>,
     input_rel_remainder: (f32, f32),
     input_scroll_remainder: (f32, f32),
 }
@@ -503,6 +510,15 @@ impl Session {
                 return Err(e.into());
             }
         };
+        let encryption_enabled = match rtsp::selected_encryption(&setup.sdp) {
+            Ok(value) => value,
+            Err(error) => {
+                if owns_launched_app {
+                    let _ = client.cancel();
+                }
+                return Err(error);
+            }
+        };
         let addr = match format!("{}:{}", format_host(host), setup.ports.control_port)
             .to_socket_addrs()
             .and_then(|mut a| {
@@ -574,6 +590,12 @@ impl Session {
             last_loss_report: Instant::now(),
             loss_count: 0,
             input_cipher: input_crypto::InputCipher::new(&launched.rikey, launched.rikey_id),
+            control_cipher: (encryption_enabled & ENC_CONTROL_V2 != 0)
+                .then(|| media_crypto::ControlCipher::new(&launched.rikey)),
+            video_cipher: (encryption_enabled & ENC_VIDEO != 0)
+                .then(|| media_crypto::VideoDecryptor::new(&launched.rikey)),
+            audio_cipher: (encryption_enabled & ENC_AUDIO != 0)
+                .then(|| media_crypto::AudioDecryptor::new(&launched.rikey, launched.rikey_id)),
             input_rel_remainder: (0.0, 0.0),
             input_scroll_remainder: (0.0, 0.0),
         };
@@ -601,12 +623,7 @@ impl Session {
     }
 
     pub fn poll_frame(&mut self) -> Result<Option<EncodedFrame>, Error> {
-        if matches!(
-            self.control.poll()?,
-            Some(starfire_core::control::ControlEvent::Disconnected)
-        ) {
-            return Err(Error::Protocol("Sunshine control peer disconnected".into()));
-        }
+        self.poll_control()?;
         if self.last_ping.elapsed() >= Duration::from_millis(200) {
             self.ping();
         }
@@ -626,13 +643,20 @@ impl Session {
             if n > MAX_DATAGRAM {
                 return Err(Error::DatagramTooLarge);
             }
+            let decrypted = match self.video_cipher.as_mut() {
+                Some(cipher) => match cipher.open(&buf[..n]) {
+                    Ok(packet) => packet,
+                    Err(_) => continue,
+                },
+                None => buf[..n].to_vec(),
+            };
             if let Some(AccessUnit {
                 codec,
                 frame_index,
                 is_keyframe,
                 data,
                 ..
-            }) = self.depacketizer.push(&buf[..n])
+            }) = self.depacketizer.push(&decrypted)
             {
                 self.last_frame = Instant::now();
                 return Ok(Some(EncodedFrame {
@@ -687,7 +711,20 @@ impl Session {
                 continue;
             }
             match AudioPacket::parse(&datagram[..n]) {
-                Ok(packet) => self.audio_queue.push(packet),
+                Ok(mut packet) => {
+                    if packet.kind == AudioPacketKind::Opus {
+                        if let Some(cipher) = self.audio_cipher.as_ref() {
+                            match cipher.open(packet.sequence, &packet.payload) {
+                                Ok(payload) => packet.payload = payload,
+                                Err(_) => {
+                                    self.audio_queue.record_malformed();
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                    self.audio_queue.push(packet)
+                }
                 Err(_) => self.audio_queue.record_malformed(),
             }
         }
@@ -695,11 +732,9 @@ impl Session {
     }
 
     /// Ask Sunshine to emit a fresh keyframe after a decoder or packet-loss
-    /// reset. The Starfire control channel carries this plaintext when the
-    /// ANNOUNCE selects encryptionEnabled=0.
+    /// reset. Control v2 wraps this message in the RI-key AES-GCM envelope.
     pub fn request_idr(&mut self) -> Result<(), Error> {
-        self.control.send(0, &[0x02, 0x03, 0x00, 0x00])?;
-        Ok(())
+        self.send_control_packet(&[0x02, 0x03, 0x00, 0x00])
     }
 
     /// Encode and send one ordered native input event on Sunshine's reliable
@@ -784,11 +819,18 @@ impl Session {
     }
 
     fn send_input_packet(&mut self, packet: &[u8]) -> Result<(), Error> {
-        // Legacy input uses a shared chained IV. Keep all packets on one ordered
-        // channel; separate channels can reorder packets and break decryption.
-        let encrypted = self.input_cipher.seal(packet)?;
-        self.control.send(0, &encrypted)?;
-        Ok(())
+        let packet = if self.control_cipher.is_some() {
+            // Control v2 authenticates the raw input frame. The legacy input
+            // envelope would double-encrypt this packet and make Sunshine
+            // interpret its length field as ciphertext metadata.
+            packet.to_vec()
+        } else {
+            // Legacy input uses a shared chained IV. Keep all packets on one
+            // ordered channel; separate channels can reorder packets and
+            // break decryption.
+            self.input_cipher.seal(packet)?
+        };
+        self.send_control_packet(&packet)
     }
 
     /// Report aggregate loss to the host bitrate estimator.
@@ -805,8 +847,39 @@ impl Session {
         msg.extend_from_slice(&elapsed_ms.to_le_bytes());
         msg.extend_from_slice(&0i32.to_le_bytes());
         msg.extend_from_slice(&last_good_frame.to_le_bytes());
-        self.control.send(0, &msg)?;
+        self.send_control_packet(&msg)
+    }
+
+    fn send_control_packet(&mut self, plaintext: &[u8]) -> Result<(), Error> {
+        let packet = match self.control_cipher.as_mut() {
+            Some(cipher) => cipher.seal(plaintext)?,
+            None => plaintext.to_vec(),
+        };
+        self.control.send(0, &packet)?;
         Ok(())
+    }
+
+    fn poll_control(&mut self) -> Result<(), Error> {
+        let Some(event) = self.control.poll()? else {
+            return Ok(());
+        };
+        match event {
+            starfire_core::control::ControlEvent::Disconnected => {
+                Err(Error::Protocol("Sunshine control peer disconnected".into()))
+            }
+            starfire_core::control::ControlEvent::Connected => Ok(()),
+            starfire_core::control::ControlEvent::Message { data, .. } => {
+                if let Some(cipher) = self.control_cipher.as_mut() {
+                    // A bad or stale host packet must not tear down an
+                    // otherwise healthy session. Authentication and replay
+                    // failures are isolated to this message.
+                    if cipher.open(&data).is_err() {
+                        return Ok(());
+                    }
+                }
+                Ok(())
+            }
+        }
     }
 }
 

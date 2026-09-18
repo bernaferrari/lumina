@@ -11,6 +11,8 @@ thiserror = { workspace = true }
 ring = { workspace = true }
 x509-parser = "0.16"
 aes-gcm = "0.10.3"
+aes = "0.8"
+cbc = "0.1"
 
 # Starfire is an Apache-2.0 clean-room protocol core. Keep this revision pinned
 # until the protocol fixtures have been independently validated against Sunshine.

@@ -45,6 +45,14 @@ internal class RustStreamChannels(
                 bitrateKbps = rustMetrics.bitrateKbps,
                 packetLoss = rustMetrics.packetLoss,
                 jitterMs = rustMetrics.jitterMs,
+                deliveredFps = rustMetrics.deliveredFps,
+                decodedFps = rustMetrics.decodedFps,
+                presentedFps = rustMetrics.presentedFps,
+                frameAgeMs = rustMetrics.frameAgeMs,
+                queueDepth = rustMetrics.queueDepth,
+                queueCapacity = rustMetrics.queueCapacity,
+                backpressureMs = rustMetrics.backpressureMs,
+                backpressureEvents = rustMetrics.backpressureEvents,
             )
     }
 }

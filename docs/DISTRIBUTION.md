@@ -93,3 +93,31 @@ SKIP_MOBILE=1 ./scripts/build-rust.sh release
 ```
 
 Artifacts land under `app/desktop/build/compose/binaries/main/` (`dmg`, `msi`, `deb`) and are copied to `./dist/` by `package-desktop.sh`. macOS Gatekeeper will block unsigned builds until you sign and notarize.
+
+### Artifact identity manifest (LF-04/LF-42)
+
+`package-desktop.sh` writes `dist/artifact-identity.json` beside `SHA256SUMS`.
+The manifest records the source commit and worktree state, the installed Cargo
+and Rust versions, the checked-in Gradle wrapper version, Android JNI ABI
+library hashes, the UniFFI generated-binding identity, and a SHA-256 plus size
+for every package artifact. Its `collection.mode` is
+`local-filesystem-observation-only`; `collection.build_status` is
+`not-recorded`, so the file is evidence of identity, not a claim that a build
+or test ran.
+
+To collect identity for an existing artifact without rebuilding or using the
+network, run the collector directly:
+
+```bash
+./scripts/artifact-identity.sh \
+  --output dist/artifact-identity.json \
+  --artifact host-bundle=dist/lumina-host-bundle-$(uname -s | tr '[:upper:]' '[:lower:]').tar.gz
+```
+
+The collector requires explicit artifact paths and fails for missing files. It
+does not invoke `cargo build`, `cargo run`, `gradle`, package managers, or
+network tools. Run its focused fixture test with:
+
+```bash
+./scripts/test-artifact-identity.sh
+```

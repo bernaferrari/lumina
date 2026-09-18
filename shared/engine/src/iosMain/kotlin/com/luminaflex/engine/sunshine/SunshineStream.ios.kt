@@ -54,3 +54,10 @@ actual suspend fun sunshinePairClient(host: String, pin: String, identityJson: S
     IosFfiInterop.runResult("Pair Sunshine") { LuminaSunshineStream.pairWithHost(host, pin, identityJson, it) }
 }
 actual fun sunshineAvailableCodecs(): Set<String> = LuminaSunshineStream.availableCodecs().filterIsInstance<String>().toSet()
+
+// The checked-in iOS UniFFI binding exposes Sunshine pollFrame(), but not the
+// newer bounded pollAudio() record. Do not advertise audio until the matching
+// XCFramework and Swift binding are rebuilt together with that native API.
+actual fun sunshinePlaybackCapabilities(): Set<SunshinePlaybackCapability> = setOf(
+    SunshinePlaybackCapability.VIDEO,
+)

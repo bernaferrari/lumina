@@ -18,7 +18,7 @@
       "scenario": "Codec capability bits, codec-specific SDP, pairing proof rejection, bounded reassembly, packet loss/keyframe recovery, and legacy input encryption tests",
       "date": "2026-09-18",
       "result": "verified",
-      "evidence": "Focused lumina-sunshine tests cover protocol fixtures and the chained AES-GCM legacy input envelope.",
+      "evidence": "The lumina-sunshine suite passed 34 focused tests covering protocol fixtures, bounded reassembly/audio parsing, RI-key media/control tamper and replay cases, and the chained AES-GCM legacy input envelope.",
       "limitations": [
         "Unit and fixture tests do not establish interoperability, sustained playback, audio playback, or reconnect behavior on a device."
       ]
@@ -48,7 +48,8 @@
       "evidence": "The isolated simulator probe presented 1,051 H.264 samples in 35 seconds and the display layer reported rendering.",
       "limitations": [
         "This does not establish physical-iPhone latency, energy, HEVC, background/foreground, or full-app touch behavior.",
-        "The iOS XCFramework needs a native rebuild with the current cross-OpenSSL toolchain before current native changes can be claimed in a packaged iOS artifact."
+        "The iOS XCFramework needs a native rebuild with the current cross-OpenSSL toolchain before current native changes can be claimed in a packaged iOS artifact.",
+        "The checked-in Swift binding still has the legacy five-field LuminaStreamMetrics record and no Sunshine pollAudio selector; it was intentionally not regenerated without the matching rebuilt iOS dylib."
       ]
     },
     {
@@ -59,9 +60,9 @@
       "scenario": "Pair, open, decode, and present a Sunshine stream from the desktop target",
       "date": "2026-09-18",
       "result": "unsupported",
-      "evidence": "The desktop adapter reports that Sunshine streaming and pairing are currently Android-only; it does not silently claim a desktop surface.",
+      "evidence": "The desktop adapter can use the current JVM UniFFI API for Sunshine identity generation and pairing, but its playback controller reports the typed unsupported-capability diagnostic because this checkout has no safe path from Sunshine encoded packets into the desktop presenter.",
       "limitations": [
-        "Desktop Sunshine support requires a separate implementation and acceptance task."
+        "Desktop video and audio playback remain unsupported until a native packet-to-presenter decoder path is available and tested."
       ]
     },
     {
@@ -72,10 +73,23 @@
       "scenario": "Receive Sunshine audio and play it through the mobile viewer",
       "date": "2026-09-18",
       "result": "partial",
-      "evidence": "The native session validates and bounds encoded audio packets, decodes bounded Sunshine Opus frames with instance-owned decoder state, exposes PCM through UniFFI, and the Android connection drains a bounded number of frames into RemoteAudioPlayer.",
+      "evidence": "The native session validates and bounds encoded audio packets, decodes bounded Sunshine Opus frames with instance-owned decoder state, exposes PCM through UniFFI, and the Android connection feeds decoded PCM through a bounded RTP-timestamp-paced jitter buffer before RemoteAudioPlayer.",
       "limitations": [
-        "iOS and desktop Sunshine audio consumers are not wired, A/V clock synchronization and FEC recovery are not implemented, and no physical-device or sustained-playback run is recorded.",
+        "iOS and desktop Sunshine audio consumers are not wired, cross-stream A/V synchronization and FEC recovery are not implemented, and no physical-device or sustained-playback run is recorded.",
         "This is separate from LuminaFlex's non-Sunshine audio paths."
+      ]
+    },
+    {
+      "id": "sunshine-pipeline-stage-metrics",
+      "platform": "Rust transport and Kotlin engine",
+      "backend": "StreamMetricsSampler -> UniFFI -> shared StreamMetrics",
+      "build": "Current workspace source",
+      "scenario": "Observe delivered, decoded, and presented frame rates independently with bounded frame age and queue telemetry",
+      "date": "2026-09-18",
+      "result": "partial",
+      "evidence": "Rust transport tests cover independent stage counters and FPS, bounded frame age, queue depth/capacity, and backpressure bounds; the FFI record and JVM/Android bridge expose the stage fields while preserving legacy metrics.",
+      "limitations": [
+        "No physical-device, sustained-congestion, or input-to-photon campaign is recorded; production backpressure timing remains a follow-up measurement rather than a release claim."
       ]
     },
     {
@@ -85,11 +99,11 @@
       "build": "Current native Sunshine session backend",
       "scenario": "Connect to a Sunshine host that requires mandatory media encryption",
       "date": "2026-09-18",
-      "result": "unsupported",
-      "evidence": "The RTSP path refuses mandatory media-encryption requests before ANNOUNCE. Legacy Sunshine input remains AES-GCM encrypted on its ordered control channel even when media encryption is disabled.",
+      "result": "partial",
+      "evidence": "The native Sunshine path negotiates the advertised RI-key modes, wraps control v2 with AES-GCM, decrypts authenticated video datagrams, handles the specified audio AES-CBC compatibility mode, and has focused tamper, replay, wrong-key, and bounded-negotiation tests.",
       "limitations": [
-        "No host policy is weakened to make an encrypted-required session appear to work.",
-        "A trusted network does not turn mandatory media-encryption support into a verified capability."
+        "No live Sunshine host requiring each encrypted media mode was exercised in this run; audio CBC has no authentication tag and is not treated as proof of origin.",
+        "Physical-device, sustained, reconnect, and off-site packet-capture evidence remains open."
       ]
     },
     {
