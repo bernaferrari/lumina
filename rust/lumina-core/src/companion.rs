@@ -51,6 +51,19 @@ pub struct DesktopCompanionSnapshot {
     /// cannot provide a safe capture; clients must keep the text fallback.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focused_preview: Option<CompanionPreview>,
+    /// Optional logical-pixel viewport of the host workspace. Older hosts omit
+    /// this metadata; clients should keep their existing viewport behavior.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_viewport: Option<DesktopCompanionViewport>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DesktopCompanionViewport {
+    /// Logical-pixel bounds, rounded by the host before serialization.
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -188,6 +201,7 @@ mod tests {
         assert_eq!(snapshot.windows[0].x, None);
         assert!(!snapshot.windows[0].floating);
         assert!(snapshot.windows[0].icon.is_none());
+        assert!(snapshot.workspace_viewport.is_none());
         snapshot
             .capabilities
             .push("move_window_to_workspace".into());
@@ -218,6 +232,25 @@ mod tests {
     }
 
     #[test]
+    fn workspace_viewport_is_optional_and_round_trips_logical_pixels() {
+        let mut snapshot: DesktopCompanionSnapshot = serde_json::from_value(serde_json::json!({
+            "schema": 1, "supported": true, "workspaces": [], "windows": [],
+            "shortcuts": [], "video_enabled": false
+        }))
+        .unwrap();
+        snapshot.workspace_viewport = Some(DesktopCompanionViewport {
+            x: -1920,
+            y: 24,
+            width: 2560,
+            height: 1440,
+        });
+        let encoded = serde_json::to_value(&snapshot).unwrap();
+        assert_eq!(encoded["workspace_viewport"]["width"], 2560);
+        let decoded: DesktopCompanionSnapshot = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded.workspace_viewport, snapshot.workspace_viewport);
+    }
+
+    #[test]
     fn response_round_trips_optional_snapshot() {
         let response = CompanionResponse {
             request_id: "r2".into(),
@@ -234,6 +267,7 @@ mod tests {
                 capabilities: vec![],
                 video_enabled: false,
                 focused_preview: None,
+                workspace_viewport: None,
             }),
             error: None,
         };

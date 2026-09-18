@@ -4,6 +4,8 @@
 
 The live remote now places host-declared numbered workspaces in its top bar. Omarchy's installed `shell/plugins/bar/widgets/Workspaces.qml` supplies its literal `var ids` slots; live workspaces are merged with those empty slots. Invalid or unavailable metadata falls back to live workspaces. Switching and moving windows validate current host data, including declared empty slots.
 
+The square window strip separates keyboard focus from the monitor viewport. A shared frame marks windows intersecting the active workspace monitor (including partial edge windows); the focused tile has its own highlight. The strip centers the viewport group, so changing focus within a visible group does not recenter it. Monitor coordinates are converted to logical pixels with output scale and rotation. Geometry is not an occlusion map; overlapping floating windows can both be marked. Older hosts without viewport metadata retain focus-centered navigation.
+
 Deck opens as a compact bottom sheet over the mounted video. Menu favorites reuse host icon assets; menu font glyphs use the host foreground and application artwork retains its colors. Screenshot, input mode, fit-to-screen, window actions, video toggling, and disconnect are in the session overflow.
 
 The keyboard is an inline composer. On supported native Wayland apps, submitting text writes the Wayland clipboard and sends Shift+Insert, preserving embedded newlines as text. Empty-buffer Return and Backspace send explicit keys. The host advertises `paste_text` only when its navigation backend and `wl-copy` are available; other hosts use Sunshine UTF-8 input. Input is bounded to 16 KiB. Applications retain control over how pasted text is handled.
