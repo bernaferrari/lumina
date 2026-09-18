@@ -152,7 +152,7 @@
       "scenario": "Bounded event-assisted reconciliation, stale desktop revisions, asset limits, and scale/rotation/negative-origin coordinate mapping",
       "date": "2026-09-18",
       "result": "partial",
-      "evidence": "The host-agent all-target test suite passed 74 tests, including bounded asset cache, stale snapshot rejection, and mixed-scale/rotation/negative-origin transform cases.",
+      "evidence": "The host-agent all-target test suite passed 85 tests, including bounded asset cache, stale snapshot rejection, and mixed-scale/rotation/negative-origin transform cases.",
       "limitations": [
         "Linux Hyprland event-socket behavior and compositor restart/hotplug recovery were not exercised on this macOS host."
       ]
@@ -178,7 +178,7 @@
       "scenario": "Input queue overflow or backend death becomes a typed viewer-visible failure and releases held keys/buttons",
       "date": "2026-09-18",
       "result": "verified",
-      "evidence": "The host-agent binary test suite passed 76 tests, including queue overflow, backend panic, worker-thread ownership, and held-key/button cleanup cases.",
+      "evidence": "The host-agent binary test suite passed 85 tests, including queue overflow, backend panic, worker-thread ownership, and held-key/button cleanup cases.",
       "limitations": [
         "The tests use a fake native backend and do not establish physical-device input latency or compositor behavior."
       ]
@@ -207,6 +207,32 @@
       "evidence": "The lumina-ffi suite passed 34 tests, including candidate deduplication, unreachable-first fallback, cancellation, and shared-deadline behavior.",
       "limitations": [
         "No cross-network, Tailscale relay, NAT, or physical route acceptance was run."
+      ]
+    },
+    {
+      "id": "companion-control-ownership-lease",
+      "platform": "macOS host test target",
+      "backend": "lumina-host-agent companion control lease registry",
+      "build": "Cargo workspace source at version 0.1.0",
+      "scenario": "One authenticated viewer owns bounded semantic/input mutations while observers remain read-only; expiry, stale ownership, and disconnect release are fail-closed",
+      "date": "2026-09-18",
+      "result": "verified",
+      "evidence": "The lumina-core and host-agent suites passed 46 and 85 tests, including bounded acquire/renew/release parsing, concurrent acquisition, stale-handle rejection, expiry handoff, raw-input authorization, and held-input cleanup after lease loss.",
+      "limitations": [
+        "This verifies the local host-side contract with synthetic sessions; physical multi-viewer behavior, packaged clients, and cross-network acceptance remain unexercised."
+      ]
+    },
+    {
+      "id": "session-diagnostics-recovery",
+      "platform": "Kotlin desktop test target",
+      "backend": "shared engine Sunshine session diagnostics and recovery state",
+      "build": "Current shared engine source",
+      "scenario": "Route, identity, permission, decoder, timeout, host-busy, and input failures map to stable redacted codes, user remedies, and recovery states",
+      "date": "2026-09-18",
+      "result": "verified",
+      "evidence": "The full shared-engine desktop test task passed, including focused diagnostics mapping, wire-name stability, unknown-error redaction, and Sunshine session state integration tests.",
+      "limitations": [
+        "The contract is locally tested; packaged mobile UI presentation, device decoder failures, and runtime support-bundle export remain unexercised."
       ]
     }
   ]

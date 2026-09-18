@@ -8,6 +8,7 @@ import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SunshineSessionTest {
@@ -45,6 +46,26 @@ class SunshineSessionTest {
             "Sunshine has an active session that could not be resumed.",
             session.state.value.error,
         )
+        assertEquals(SunshineSessionDiagnosticCode.HOST_BUSY, session.state.value.diagnostic?.code)
+        assertEquals(SunshineSessionRecoveryState.RECONNECT_REQUIRED, session.state.value.recoveryState)
+        session.close()
+    }
+
+    @Test fun exposesSafeStructuredDiagnosticForBackendFailure() = runBlocking {
+        val session = SunshineSession(object : SunshineSessionBackend<String> {
+            override suspend fun open(request: SunshineStreamRequest, surface: String): SunshineSessionConnection {
+                throw IllegalStateException("permission denied credential=top-secret endpoint=https://user:pass@example.invalid")
+            }
+        })
+        session.attachSurface("a")
+        session.start(request())
+
+        waitFor { session.state.value.phase == SunshineStreamPhase.FAILED }
+        assertEquals(SunshineSessionDiagnosticCode.PERMISSION_REQUIRED, session.state.value.diagnostic?.code)
+        assertEquals(SunshineSessionRecoveryState.PERMISSION_REQUIRED, session.state.value.recoveryState)
+        assertEquals("Permission is required to use this session.", session.state.value.error)
+        assertFalse(session.state.value.error.orEmpty().contains("top-secret"))
+        assertFalse(session.state.value.error.orEmpty().contains("example.invalid"))
         session.close()
     }
 

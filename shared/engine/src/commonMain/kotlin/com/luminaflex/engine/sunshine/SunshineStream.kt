@@ -20,6 +20,8 @@ data class SunshineStreamState(
     val width: Int = 0,
     val height: Int = 0,
     val error: String? = null,
+    val diagnostic: SunshineSessionDiagnostic? = null,
+    val recoveryState: SunshineSessionRecoveryState = SunshineSessionRecoveryState.NONE,
 )
 
 data class SunshineScreenshot(val width: Int, val height: Int, val rgba: ByteArray, val stride: Int)

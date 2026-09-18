@@ -70,6 +70,83 @@ pub struct CompanionActionPolicy {
     pub permission: CompanionPermission,
 }
 
+/// The lease commands are deliberately kept outside `CompanionActionKind`.
+/// They are session-management messages handled by the host before semantic
+/// dispatch, rather than compositor actions that a platform adapter executes.
+pub const COMPANION_LEASE_ACQUIRE_ACTION: &str = "control_lease_acquire";
+pub const COMPANION_LEASE_RENEW_ACTION: &str = "control_lease_renew";
+pub const COMPANION_LEASE_RELEASE_ACTION: &str = "control_lease_release";
+
+pub const COMPANION_LEASE_DEFAULT_TTL_MILLIS: u64 = 10_000;
+pub const COMPANION_LEASE_MIN_TTL_MILLIS: u64 = 1_000;
+pub const COMPANION_LEASE_MAX_TTL_MILLIS: u64 = 30_000;
+
+/// The host associates this opaque epoch with the session that acquired the
+/// lease. It is not a capability on its own: every mutation is still checked
+/// against the current owner and expiry under the host-side mutex.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompanionLease {
+    pub owner_session_id: String,
+    pub lease_id: u64,
+    pub expires_at_millis: u64,
+}
+
+impl CompanionLease {
+    pub fn is_active_at(&self, now_millis: u64) -> bool {
+        now_millis < self.expires_at_millis
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompanionLeaseError {
+    InvalidSessionId,
+    InvalidTtl,
+    Busy,
+    NotOwner,
+    StaleLease,
+    Expired,
+}
+
+impl CompanionLeaseError {
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::InvalidSessionId => "invalid companion control lease session id",
+            Self::InvalidTtl => "companion control lease ttl is outside the bounded range",
+            Self::Busy => "companion control lease is held by another viewer",
+            Self::NotOwner => "companion control lease is not owned by this viewer",
+            Self::StaleLease => "companion control lease request is stale",
+            Self::Expired => "companion control lease has expired",
+        }
+    }
+}
+
+/// Host-facing request parsed from the `target` of a lease action. The
+/// session identity is deliberately supplied by the authenticated control
+/// loop, never by this untrusted JSON payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompanionLeaseCommand {
+    Acquire { ttl_millis: u64 },
+    Renew { ttl_millis: u64 },
+    Release,
+}
+
+impl CompanionLeaseCommand {
+    pub const fn ttl_millis(&self) -> Option<u64> {
+        match self {
+            Self::Acquire { ttl_millis } | Self::Renew { ttl_millis } => Some(*ttl_millis),
+            Self::Release => None,
+        }
+    }
+
+    pub fn validate_ttl(ttl_millis: u64) -> Result<(), CompanionLeaseError> {
+        if (COMPANION_LEASE_MIN_TTL_MILLIS..=COMPANION_LEASE_MAX_TTL_MILLIS).contains(&ttl_millis) {
+            Ok(())
+        } else {
+            Err(CompanionLeaseError::InvalidTtl)
+        }
+    }
+}
+
 impl CompanionActionKind {
     pub fn from_wire(value: &str) -> Self {
         match value {
@@ -188,6 +265,10 @@ impl CompanionRequest {
     pub fn correlation_id(&self) -> Result<CompanionCorrelationId, String> {
         CompanionCorrelationId::parse(&self.request_id)
     }
+
+    pub fn control_lease_command(&self) -> Result<Option<CompanionLeaseCommand>, String> {
+        self.action.control_lease_command()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -211,6 +292,43 @@ impl CompanionAction {
 
     pub fn policy(&self) -> CompanionActionPolicy {
         self.kind().policy()
+    }
+
+    pub fn control_lease_command(&self) -> Result<Option<CompanionLeaseCommand>, String> {
+        let is_acquire = self.action_type == COMPANION_LEASE_ACQUIRE_ACTION;
+        let is_renew = self.action_type == COMPANION_LEASE_RENEW_ACTION;
+        let is_release = self.action_type == COMPANION_LEASE_RELEASE_ACTION;
+        if !is_acquire && !is_renew && !is_release {
+            return Ok(None);
+        }
+
+        #[derive(Default, Deserialize)]
+        struct LeaseTarget {
+            ttl_millis: Option<u64>,
+        }
+
+        let target = self.target.as_deref().unwrap_or("{}");
+        if target.len() > 256 {
+            return Err("companion control lease payload is too large".to_owned());
+        }
+        let target: LeaseTarget = serde_json::from_str(target)
+            .map_err(|_| "invalid companion control lease payload".to_owned())?;
+        let ttl_millis = target
+            .ttl_millis
+            .unwrap_or(COMPANION_LEASE_DEFAULT_TTL_MILLIS);
+
+        let command = if is_acquire {
+            CompanionLeaseCommand::Acquire { ttl_millis }
+        } else if is_renew {
+            CompanionLeaseCommand::Renew { ttl_millis }
+        } else {
+            CompanionLeaseCommand::Release
+        };
+        if let Some(ttl_millis) = command.ttl_millis() {
+            CompanionLeaseCommand::validate_ttl(ttl_millis)
+                .map_err(|error| error.message().to_owned())?;
+        }
+        Ok(Some(command))
     }
 }
 
@@ -520,5 +638,67 @@ mod tests {
         };
         assert_eq!(request.correlation_id().unwrap().as_str(), "request-1");
         assert!(CompanionCorrelationId::parse("bad\nrequest").is_err());
+    }
+
+    #[test]
+    fn control_lease_commands_have_bounded_wire_parsing() {
+        let acquire = CompanionAction {
+            action_type: COMPANION_LEASE_ACQUIRE_ACTION.into(),
+            target: Some(r#"{"ttl_millis":5000}"#.into()),
+            generation: None,
+            revision: None,
+        };
+        assert_eq!(
+            acquire.control_lease_command().unwrap(),
+            Some(CompanionLeaseCommand::Acquire { ttl_millis: 5000 })
+        );
+        assert_eq!(acquire.kind(), CompanionActionKind::Unknown);
+
+        let renew = CompanionAction {
+            action_type: COMPANION_LEASE_RENEW_ACTION.into(),
+            target: None,
+            generation: None,
+            revision: None,
+        };
+        assert_eq!(
+            renew.control_lease_command().unwrap(),
+            Some(CompanionLeaseCommand::Renew {
+                ttl_millis: COMPANION_LEASE_DEFAULT_TTL_MILLIS
+            })
+        );
+
+        let release = CompanionAction {
+            action_type: COMPANION_LEASE_RELEASE_ACTION.into(),
+            target: None,
+            generation: None,
+            revision: None,
+        };
+        assert_eq!(
+            release.control_lease_command().unwrap(),
+            Some(CompanionLeaseCommand::Release)
+        );
+        assert!(CompanionAction {
+            action_type: COMPANION_LEASE_ACQUIRE_ACTION.into(),
+            target: Some(r#"{"ttl_millis":1}"#.into()),
+            generation: None,
+            revision: None,
+        }
+        .control_lease_command()
+        .is_err());
+    }
+
+    #[test]
+    fn companion_lease_expiry_is_exclusive_and_error_messages_are_stable() {
+        let lease = CompanionLease {
+            owner_session_id: "session-a".into(),
+            lease_id: 7,
+            expires_at_millis: 100,
+        };
+        assert!(lease.is_active_at(99));
+        assert!(!lease.is_active_at(100));
+        assert_eq!(
+            CompanionLeaseError::Busy.message(),
+            "companion control lease is held by another viewer"
+        );
     }
 }
