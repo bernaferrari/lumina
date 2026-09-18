@@ -13,6 +13,8 @@ mod linux_xdamage;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod output_identity;
 #[cfg(all(target_os = "linux", not(target_os = "android")))]
+mod wayland_portal;
+#[cfg(all(target_os = "linux", not(target_os = "android")))]
 pub(crate) mod wlr;
 
 #[cfg(not(target_os = "android"))]

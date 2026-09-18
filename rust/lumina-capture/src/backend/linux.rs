@@ -1,10 +1,9 @@
 //! Linux capture selection: direct screencopy on Hyprland, xcap elsewhere.
 //!
-//! xcap owns the Linux session selection. On Wayland it starts an xdg-desktop-portal
-//! ScreenCast session and consumes the resulting PipeWire stream; on Xorg it uses
-//! its X11 recorder. The caller must not substitute the `scrap` backend when xcap
-//! fails in a Wayland session: `scrap` is an X11 backend on Linux and cannot repair
-//! a portal or PipeWire failure.
+//! Generic Wayland uses the local bounded xdg-desktop-portal ScreenCast path;
+//! Xorg uses xcap's X11 recorder. The caller must not substitute the `scrap`
+//! backend when Linux capture fails in a Wayland session: `scrap` is an X11
+//! backend on Linux and cannot repair a portal or PipeWire failure.
 
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
@@ -29,8 +28,8 @@ pub(crate) fn is_wayland_session() -> bool {
     session_from_env() == LinuxSession::Wayland
 }
 
-/// Use direct screencopy on Hyprland. Elsewhere, try XDamage for X11 when
-/// enabled, then xcap's portal/X11 recorder.
+/// Use direct screencopy on Hyprland. Generic Wayland uses the portal backend;
+/// X11 tries XDamage when enabled, then xcap's X11 recorder.
 ///
 /// XDamage is preferred on X11 because the X server tracks changed regions for
 /// free; Wayland portals do not expose damage, so the xcap path is used there.
@@ -38,6 +37,10 @@ pub fn create(config: &CaptureConfig) -> Result<Box<dyn CaptureBackend>> {
     if super::linux_session::is_hyprland_session() {
         info!("Linux capture via direct wlroots screencopy (Hyprland)");
         return super::wlr::WlrBackend::new(config)
+            .map(|backend| Box::new(backend) as Box<dyn CaptureBackend>);
+    }
+    if is_wayland_session() {
+        return super::wayland_portal::WaylandPortalBackend::new(config)
             .map(|backend| Box::new(backend) as Box<dyn CaptureBackend>);
     }
     #[cfg(feature = "xdamage")]
@@ -64,18 +67,6 @@ pub struct LinuxBackend {
 
 impl LinuxBackend {
     pub fn new(config: &CaptureConfig) -> Result<Self> {
-        if is_wayland_session() {
-            let xdg_session_type = std::env::var("XDG_SESSION_TYPE").ok();
-            let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
-            if !linux_session::xcap_can_detect_wayland(
-                xdg_session_type.as_deref(),
-                wayland_display.as_deref(),
-            ) {
-                return Err(LuminaError::Capture(
-                    "Wayland session detected, but xcap cannot identify it; set XDG_SESSION_TYPE=wayland".into(),
-                ));
-            }
-        }
         let monitors = Monitor::all().map_err(map_xcap)?;
         let monitor = monitors
             .into_iter()
