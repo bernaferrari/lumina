@@ -29,9 +29,62 @@ BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 DATA_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/lumina"
 IDENTITY_DIR="$DATA_DIR/host-identity"
 PASSWORD_FILE="$DATA_DIR/host-password"
+INSTALL_METADATA="$DATA_DIR/install-metadata.json"
 SERVICE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 run() { if ((DRY_RUN)); then printf '+ %q' "$@"; printf '\n'; else "$@"; fi; }
 run_optional() { if ((DRY_RUN)); then printf '+ %q' "$@"; printf '\n'; else "$@" || true; fi; }
+
+write_install_metadata() {
+  local installed_binary="$1"
+  local previous_version="${2:-}"
+  python3 - "$INSTALL_METADATA" "$installed_binary" "$previous_version" "$BIND" "$HOST_LABEL" "$DATA_DIR" <<'PY'
+import hashlib
+import json
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+destination, binary, previous_version, bind, host_label, data_dir = sys.argv[1:]
+binary_path = Path(binary)
+if not binary_path.is_file():
+    raise SystemExit(f"FAIL: installed binary is missing: {binary}")
+metadata = {
+    "schema": "luminaflex.install-metadata/v1",
+    "product": "LuminaFlex",
+    "release_version": os.environ["LUMINA_INSTALL_VERSION"],
+    "updated_at_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+    "binary": {
+        "path": str(binary_path),
+        "size_bytes": binary_path.stat().st_size,
+        "sha256": hashlib.sha256(binary_path.read_bytes()).hexdigest(),
+    },
+    "service": {
+        "name": "lumina-host-agent.service",
+        "manager": "systemd --user",
+        "unit_path": str(Path(data_dir).parent / "systemd/user/lumina-host-agent.service"),
+        "bind": bind,
+        "host_name": host_label,
+    },
+    "trust": {
+        "identity_dir": str(Path(data_dir) / "host-identity"),
+        "credential_path": str(Path(data_dir) / "host-password"),
+        "retained_on_update": True,
+    },
+    "previous_release_version": previous_version or None,
+    "validation": {
+        "post_update_service_health": "active",
+        "rollback_binary": "removed_after_health_check",
+        "signing": "unknown",
+        "physical_device": "unknown",
+    },
+}
+path = Path(destination)
+path.parent.mkdir(parents=True, exist_ok=True)
+path.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+os.chmod(path, 0o600)
+PY
+}
 
 if [[ -n "$PAIRING" && -z "$ADDRESS" || -z "$PAIRING" && -n "$ADDRESS" ]]; then
   echo "Use --address and --pairing together." >&2; exit 2
@@ -44,7 +97,7 @@ if [[ "$ACTION" == "uninstall" ]]; then
     exit 2
   }
   run_optional systemctl --user disable --now lumina-host-agent.service
-  run_optional rm -f "$SERVICE" "$BIN_DIR/lumina-host-agent"
+  run_optional rm -f "$SERVICE" "$BIN_DIR/lumina-host-agent" "$INSTALL_METADATA"
   if ((DELETE_TRUST)); then
     run rm -f "$PASSWORD_FILE"
     run rm -rf "$IDENTITY_DIR"
@@ -55,6 +108,22 @@ if [[ "$ACTION" == "uninstall" ]]; then
   fi
   run_optional systemctl --user daemon-reload
   exit 0
+fi
+
+INSTALL_VERSION="$("$ROOT/scripts/release-metadata.sh" --version-only)"
+export LUMINA_INSTALL_VERSION="$INSTALL_VERSION"
+PREVIOUS_VERSION=""
+if [[ -f "$INSTALL_METADATA" ]]; then
+  PREVIOUS_VERSION="$(python3 - "$INSTALL_METADATA" <<'PY'
+import json
+import sys
+try:
+    value = json.load(open(sys.argv[1], encoding="utf-8")).get("release_version")
+except (OSError, ValueError, TypeError):
+    value = None
+print(value or "")
+PY
+)"
 fi
 
 run mkdir -p "$BIN_DIR" "$IDENTITY_DIR" "$SERVICE_DIR"
@@ -138,5 +207,9 @@ if (( ! DRY_RUN )); then
 else
   run systemctl --user is-active --quiet lumina-host-agent.service
   run rm -f "$BIN_DIR/lumina-host-agent.previous"
+  echo "Would write install metadata: $INSTALL_METADATA (release $INSTALL_VERSION)"
+fi
+if (( ! DRY_RUN )); then
+  write_install_metadata "$BIN_DIR/lumina-host-agent" "$PREVIOUS_VERSION"
 fi
 echo "Omarchy host setup complete. Pairing export requires --address and --pairing."

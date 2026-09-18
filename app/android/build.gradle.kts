@@ -22,8 +22,14 @@ android {
                 .get()
                 .toInt()
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode =
+            providers.gradleProperty("lumina.versionCode")
+                .get()
+                .toInt()
+        versionName =
+            providers.gradleProperty("lumina.version")
+                .get()
+                .removeSuffix("-SNAPSHOT")
     }
 
     buildFeatures {

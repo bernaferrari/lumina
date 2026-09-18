@@ -88,14 +88,10 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "LuminaFlex"
-            // Apple's jpackage backend rejects a leading-zero pre-release version.
-            // The product's semantic version remains in gradle.properties.
-            packageVersion =
-                if (luminaOsName.contains("mac")) {
-                    "1.0.0"
-                } else {
-                    providers.gradleProperty("lumina.version").get().removeSuffix("-SNAPSHOT")
-                }
+            // All desktop targets consume the same normalized release version.
+            // Keep the source version (including -SNAPSHOT) in gradle.properties;
+            // jpackage receives the installable artifact version only.
+            packageVersion = providers.gradleProperty("lumina.version").get().removeSuffix("-SNAPSHOT")
             description = "LuminaFlex Remote Desktop"
             vendor = "LuminaFlex"
             // jpackage copies this tree into the app resources dir

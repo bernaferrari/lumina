@@ -17,24 +17,38 @@ COMMIT="$(git rev-parse HEAD 2>/dev/null || printf 'unknown')"
 VERSION="$(git describe --tags --always 2>/dev/null || printf 'unknown')"
 KERNEL="$(uname -srm)"
 
-cat > "$STAGING/system.json" <<EOF
-{
-  "schema": 1,
-  "product": "LuminaFlex",
-  "version": "$VERSION",
-  "commit": "$COMMIT",
-  "os": "$(uname -s)",
-  "architecture": "$(uname -m)",
-  "kernel": "$KERNEL",
-  "captured_at_utc": "$STAMP"
-}
-EOF
+python3 - "$STAGING/system.json" "$VERSION" "$COMMIT" "$(uname -s)" "$(uname -m)" "$KERNEL" "$STAMP" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+destination, version, commit, os_name, architecture, kernel, captured_at = sys.argv[1:]
+Path(destination).write_text(json.dumps({
+    "schema": 1,
+    "product": "LuminaFlex",
+    "version": version,
+    "commit": commit,
+    "os": os_name,
+    "architecture": architecture,
+    "kernel": kernel,
+    "captured_at_utc": captured_at,
+}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+PY
 
 INCLUDED=()
 for evidence in latency.json reconnect.json codecs.json engineering-gates.json; do
   if [[ -f "build/quality/$evidence" ]]; then
     cp -f "build/quality/$evidence" "$STAGING/evidence/$evidence"
     INCLUDED+=("$evidence")
+  fi
+done
+
+# These are local identity/evidence records, not a claim that signing, CI,
+# physical devices, or public-network acceptance occurred.
+for metadata in dist/release-metadata.json dist/artifact-identity.json docs/CAPABILITY_EVIDENCE.json; do
+  if [[ -f "$metadata" ]]; then
+    cp -f "$metadata" "$STAGING/evidence/$(basename "$metadata")"
+    INCLUDED+=("$(basename "$metadata")")
   fi
 done
 
@@ -68,7 +82,7 @@ fi
 
 cat > "$STAGING/PRIVACY.txt" <<'EOF'
 This bundle is allowlist-only. It contains product/build metadata and generated
-quality measurements. It does not collect application logs, environment
+quality measurements and local release/capability identity records. It does not collect application logs, environment
 variables, credentials, device names, account identifiers, IP addresses,
 hostnames, clipboard contents, remote endpoints, screenshots, or user files.
 If available, runtime-health.json contains only aggregate launch, clean-shutdown,

@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="app_name">LuminaFlex</string>
+    <string name="lumina_remote_input_service_label">Contrôle à distance LuminaFlex</string>
     <string name="lumina_remote_input_description">Permet aux visualiseurs LuminaFlex de contrôler cet appareil pendant que le partage d\'écran est actif.</string>
 </resources>
