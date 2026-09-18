@@ -3924,12 +3924,15 @@ dependencies = [
  "libwayshot-xcap",
  "lumina-core",
  "parking_lot",
+ "pipewire",
+ "rand 0.9.4",
  "scrap",
  "screencapturekit",
  "serde",
  "thiserror 2.0.18",
  "tracing",
  "xcap",
+ "zbus",
 ]
 
 [[package]]

@@ -13,9 +13,9 @@ pub(crate) fn session_from_env() -> LinuxSession {
     session_from_values(xdg_session_type.as_deref(), wayland_display.as_deref())
 }
 
-/// Treat every nonempty `WAYLAND_DISPLAY` as Wayland for safety. xcap uses a
-/// narrower heuristic, so [`xcap_can_detect_wayland`] tells the caller whether
-/// it can safely construct xcap's Wayland recorder.
+/// Treat every nonempty `WAYLAND_DISPLAY` as Wayland for safety. Generic
+/// Wayland capture owns its portal session directly; it does not rely on
+/// xcap's narrower Wayland heuristic.
 pub(crate) fn session_from_values(
     xdg_session_type: Option<&str>,
     wayland_display: Option<&str>,
@@ -33,16 +33,6 @@ pub(crate) fn session_from_values(
     }
 }
 
-pub(crate) fn xcap_can_detect_wayland(
-    xdg_session_type: Option<&str>,
-    wayland_display: Option<&str>,
-) -> bool {
-    xdg_session_type == Some("wayland")
-        || wayland_display
-            .map(|value| value.to_ascii_lowercase().contains("wayland"))
-            .unwrap_or(false)
-}
-
 #[cfg(target_os = "linux")]
 pub(crate) fn is_hyprland_session() -> bool {
     std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|value| !value.is_empty())
@@ -55,7 +45,7 @@ pub(crate) fn is_hyprland_session() -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{session_from_values, xcap_can_detect_wayland, LinuxSession};
+    use super::{session_from_values, LinuxSession};
 
     #[test]
     fn any_nonempty_wayland_socket_blocks_x11_fallback() {
@@ -71,12 +61,6 @@ mod tests {
             session_from_values(Some("WAYLAND"), None),
             LinuxSession::Wayland
         );
-    }
-
-    #[test]
-    fn custom_socket_requires_session_type_for_xcap() {
-        assert!(!xcap_can_detect_wayland(None, Some("omarchy-0")));
-        assert!(xcap_can_detect_wayland(Some("wayland"), Some("omarchy-0")));
     }
 
     #[test]
