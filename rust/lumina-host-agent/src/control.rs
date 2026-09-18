@@ -30,6 +30,7 @@ use lumina_core::file_transfer::{
 static VIEWER_AUDIO_TX: LazyLock<SyncSender<(u32, u8, Vec<u8>)>> =
     LazyLock::new(audio_playback::spawn_viewer_audio_playback);
 use crate::power_action::{self, DisconnectPowerAction, RemotePowerAction};
+use crate::session_media::companion_lease;
 use crate::stream_runtime::StreamRuntimeConfig;
 
 #[derive(Clone, Copy, Debug)]
@@ -75,6 +76,12 @@ pub async fn run_control_loop(
     permissions: HostPermissions,
     companion_media: Option<(tokio::sync::watch::Sender<bool>, bool)>,
 ) -> Result<()> {
+    // The guard is intentionally created before the first fallible send so a
+    // disconnect/cancellation on any exit path releases only this session's
+    // companion control lease.
+    let _lease_guard = companion_lease::SessionLeaseGuard::new(&session_id);
+    let lease_registry = companion_lease::global_registry();
+
     {
         let displays = list_displays().unwrap_or_default();
         stream
@@ -99,6 +106,10 @@ pub async fn run_control_loop(
     // cancellation or disconnect, in the task that owns the handle.
     let mut input = input_injection::InputInjector::new();
     stream_config.request_keyframe();
+    // Control-only sessions still need the companion protocol for snapshots
+    // and lease handoff. This sender is not connected to video; it only keeps
+    // the existing session-media API uniform when no video sender exists.
+    let (fallback_media, _fallback_media_rx) = tokio::sync::watch::channel(false);
 
     loop {
         tokio::select! {
@@ -133,39 +144,65 @@ pub async fn run_control_loop(
                     }
                 };
                 if message.kind == lumina_core::control::MSG_COMPANION_REQUEST {
-                    if let Some((media, video_available)) = &companion_media {
-                        let response = crate::session_media::handle_companion(
-                            &message,
-                            media,
-                            permissions.input,
-                            permissions.clipboard,
-                            *video_available,
-                        )
-                        .await;
-                        if let Some(response) = response {
-                            if response.error.is_none() && permissions.input
-                                && serde_json::from_slice::<lumina_core::companion::CompanionRequest>(&message.payload)
-                                    .is_ok_and(|request| {
-                                        request.action.kind() != CompanionActionKind::Snapshot
-                                            && matches!(
-                                                request.action.policy().permission,
-                                                CompanionPermission::Input
-                                                    | CompanionPermission::InputAndClipboard,
-                                            )
-                                    }) {
-                                last_input.store(now_millis(), Ordering::Relaxed);
-                            }
-                            let payload = serde_json::to_vec(&response)
-                                .map_err(|error| lumina_core::error::LuminaError::Transport(error.to_string()))?;
-                            stream.send_message(&ControlMessage {
-                                kind: lumina_core::control::MSG_COMPANION_RESPONSE, payload,
-                            }).await?;
+                    let (media, video_available) = companion_media
+                        .as_ref()
+                        .map(|(media, video_available)| (media, *video_available))
+                        .unwrap_or((&fallback_media, false));
+                    let response = crate::session_media::handle_companion(
+                        &message,
+                        media,
+                        permissions.input,
+                        permissions.clipboard,
+                        video_available,
+                        &session_id,
+                        lease_registry,
+                    )
+                    .await;
+                    if let Some(response) = response {
+                        if response.error.is_none() && permissions.input
+                            && serde_json::from_slice::<lumina_core::companion::CompanionRequest>(&message.payload)
+                                .is_ok_and(|request| {
+                                    request.action.kind() != CompanionActionKind::Snapshot
+                                        && matches!(
+                                            request.action.policy().permission,
+                                            CompanionPermission::Input
+                                                | CompanionPermission::InputAndClipboard,
+                                        )
+                                }) {
+                            last_input.store(now_millis(), Ordering::Relaxed);
                         }
+                        let payload = serde_json::to_vec(&response)
+                            .map_err(|error| lumina_core::error::LuminaError::Transport(error.to_string()))?;
+                        stream.send_message(&ControlMessage {
+                            kind: lumina_core::control::MSG_COMPANION_RESPONSE, payload,
+                        }).await?;
                     }
+                    release_input_if_control_lease_lost(
+                        &mut input,
+                        lease_registry,
+                        &session_id,
+                    );
                     continue;
                 }
                 // Any injected input refreshes the idle-timeout clock. Checked
                 // before `message` is moved into the handler.
+                if message.kind == MSG_INPUT {
+                    let owns_lease = lease_registry.can_mutate(&session_id, now_millis());
+                    if !raw_input_authorized(permissions, owns_lease) {
+                        if !owns_lease {
+                            release_input_if_control_lease_lost(
+                                &mut input,
+                                lease_registry,
+                                &session_id,
+                            );
+                        }
+                    // Keep the existing permission gate fail-closed and add
+                    // ownership as a second requirement. In particular, a
+                    // read-only session never reaches InputInjector.
+                        warn!(session = %session_id, "raw input rejected: companion control lease is not owned");
+                        continue;
+                    }
+                }
                 if message.kind == MSG_INPUT && permissions.input {
                     last_input.store(now_millis(), Ordering::Relaxed);
                 }
@@ -189,6 +226,11 @@ pub async fn run_control_loop(
                 }
             }
             _ = clipboard_poll.tick() => {
+                release_input_if_control_lease_lost(
+                    &mut input,
+                    lease_registry,
+                    &session_id,
+                );
                 if permissions.clipboard {
                     if let Some(text) = read_host_clipboard_text() {
                     let already_synced = clipboard.last_host_text.as_deref() == Some(text.as_str())
@@ -235,6 +277,24 @@ pub async fn run_control_loop(
 
     Ok(())
 }
+
+pub(crate) fn raw_input_authorized(permissions: HostPermissions, owns_lease: bool) -> bool {
+    permissions.input && owns_lease
+}
+
+fn release_input_if_control_lease_lost(
+    input: &mut input_injection::InputInjector,
+    leases: &companion_lease::CompanionLeaseRegistry,
+    session_id: &str,
+) {
+    if !leases.can_mutate(session_id, now_millis()) {
+        // Replacing the per-session injector drops its native owner. The
+        // existing worker-owned cleanup then releases every held key/button,
+        // including when the lease expired without a new input packet.
+        *input = input_injection::InputInjector::new();
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(feature = "vpn"), allow(unused_variables))]
 async fn handle_control_message(
@@ -701,5 +761,38 @@ fn classify_input_kind(json: &str) -> &'static str {
         Some("touch") | Some("touch_start") | Some("touch_move") | Some("touch_end") => "touch",
         // mouse_move, mouse_button, mouse_scroll, and anything unrecognized.
         _ => "mouse",
+    }
+}
+
+#[cfg(test)]
+mod lease_tests {
+    use super::*;
+
+    #[test]
+    fn raw_input_requires_both_existing_permission_and_control_ownership() {
+        assert!(raw_input_authorized(
+            HostPermissions {
+                input: true,
+                clipboard: false,
+                files: false,
+            },
+            true,
+        ));
+        assert!(!raw_input_authorized(
+            HostPermissions {
+                input: true,
+                clipboard: false,
+                files: false,
+            },
+            false,
+        ));
+        assert!(!raw_input_authorized(
+            HostPermissions {
+                input: false,
+                clipboard: true,
+                files: true,
+            },
+            true,
+        ));
     }
 }

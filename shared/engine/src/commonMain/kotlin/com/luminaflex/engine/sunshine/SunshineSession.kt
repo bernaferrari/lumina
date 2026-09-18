@@ -38,8 +38,11 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
             for (input in inputs) {
                 if (active.value !== input.active || intent.value !== input.active.intent || state.value.phase != SunshineStreamPhase.STREAMING) continue
                 try { input.active.connection.sendInput(input.event) }
+                catch (timeout: TimeoutCancellationException) {
+                    fail(input.active.intent, timeout, SunshineFailureContext.INPUT)
+                }
                 catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { fail(input.active.intent, "Sunshine input stopped. Reconnect to try again.") }
+                catch (error: Exception) { fail(input.active.intent, error, SunshineFailureContext.INPUT) }
             }
         }
         scope.launch {
@@ -75,11 +78,10 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                             mutableState.value = SunshineStreamState(SunshineStreamPhase.STREAMING, frames, frame.width, frame.height)
                         } else delay(8)
                     }
+                } catch (timeout: TimeoutCancellationException) {
+                    fail(current, timeout, SunshineFailureContext.STREAM)
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: SunshineHostBusyException) {
-                    fail(current, "Sunshine has an active session that could not be resumed.")
-                }
-                catch (_: Exception) { fail(current, "Sunshine video stopped. Check the connection and decoder support, then retry.") }
+                catch (error: Exception) { fail(current, error, SunshineFailureContext.STREAM) }
                 finally {
                     active.value?.takeIf { it.intent === current }?.let { active.compareAndSet(it, null) }
                     withContext(NonCancellable) { runCatching { connection?.close() } }
@@ -103,12 +105,25 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
     fun sendInput(event: SunshineInputEvent) {
         val owner = active.value ?: return
         if (owner.intent !== intent.value || state.value.phase != SunshineStreamPhase.STREAMING) return
-        if (inputs.trySend(Input(owner, event)).isFailure) fail(owner.intent, "Input could not keep up. Reconnect to try again.")
+        if (inputs.trySend(Input(owner, event)).isFailure) {
+            fail(owner.intent, SunshineSessionDiagnostic(SunshineSessionDiagnosticCode.INPUT_FAILURE))
+        }
     }
-    private fun fail(owner: Intent<S>, message: String) {
+    private fun fail(
+        owner: Intent<S>,
+        error: Throwable,
+        context: SunshineFailureContext,
+    ) = fail(owner, sunshineSessionDiagnostic(error, context))
+
+    private fun fail(owner: Intent<S>, diagnostic: SunshineSessionDiagnostic) {
         if (intent.value !== owner) return
         failedRequest.value = owner.request
-        mutableState.value = SunshineStreamState(SunshineStreamPhase.FAILED, error = message)
+        mutableState.value = SunshineStreamState(
+            phase = SunshineStreamPhase.FAILED,
+            error = diagnostic.userMessage,
+            diagnostic = diagnostic,
+            recoveryState = diagnostic.recoveryState,
+        )
     }
     fun close() {
         intent.update { it.copy(request = null, surface = null, closed = true) }
