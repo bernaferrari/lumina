@@ -13,7 +13,10 @@ mkdir -p \
   "$FIXTURE/scripts" \
   "$FIXTURE/rust/lumina-ffi" \
   "$FIXTURE/shared/engine/generated/uniffi" \
-  "$FIXTURE/shared/engine/src/androidMain/jniLibs/arm64-v8a"
+  "$FIXTURE/shared/engine/src/androidMain/jniLibs/arm64-v8a" \
+  "$FIXTURE/shared/engine/lumina-ffi-ios/Sources" \
+  "$FIXTURE/shared/engine/lumina-ffi-ios/LuminaRustFFI.xcframework/ios-arm64/Headers" \
+  "$FIXTURE/shared/engine/lumina-ffi-ios/LuminaRustFFI.xcframework/ios-arm64-simulator/Headers"
 printf '%s\n' 'distributionUrl=https\://services.gradle.org/distributions/gradle-9.6.1-bin.zip' \
   > "$FIXTURE/gradle/wrapper/gradle-wrapper.properties"
 printf '%s\n' '[workspace]' > "$FIXTURE/rust/Cargo.toml"
@@ -23,6 +26,23 @@ printf '%s\n' 'bindgen' > "$FIXTURE/scripts/bindgen-kotlin.sh"
 printf '%s\n' 'lock' > "$FIXTURE/rust/Cargo.lock"
 printf '%s\n' 'generated-binding' > "$FIXTURE/shared/engine/generated/uniffi/bindings.kt"
 printf '%s\n' 'native-arm64' > "$FIXTURE/shared/engine/src/androidMain/jniLibs/arm64-v8a/liblumina_ffi.so"
+printf '%s\n' 'ffi_lumina_ffi_uniffi_contract_version' > "$FIXTURE/shared/engine/lumina-ffi-ios/LuminaRustFFI.xcframework/ios-arm64/liblumina_ffi.a"
+printf '%s\n' 'ffi_lumina_ffi_uniffi_contract_version' > "$FIXTURE/shared/engine/lumina-ffi-ios/LuminaRustFFI.xcframework/ios-arm64-simulator/liblumina_ffi.a"
+for name in LuminaSunshineStream.swift lumina_ffi.swift lumina_ffiFFI.h lumina_ffiFFI.modulemap; do
+  printf '%s\n' "$name" > "$FIXTURE/shared/engine/lumina-ffi-ios/Sources/$name"
+  cp -f "$FIXTURE/shared/engine/lumina-ffi-ios/Sources/$name" \
+    "$FIXTURE/shared/engine/lumina-ffi-ios/LuminaRustFFI.xcframework/ios-arm64/Headers/$name"
+  cp -f "$FIXTURE/shared/engine/lumina-ffi-ios/Sources/$name" \
+    "$FIXTURE/shared/engine/lumina-ffi-ios/LuminaRustFFI.xcframework/ios-arm64-simulator/Headers/$name"
+done
+cat > "$FIXTURE/shared/engine/lumina-ffi-ios/LuminaRustFFI.xcframework/Info.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>AvailableLibraries</key><array>
+<dict><key>LibraryIdentifier</key><string>ios-arm64</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>ios</string></dict>
+<dict><key>LibraryIdentifier</key><string>ios-arm64-simulator</string><key>SupportedArchitectures</key><array><string>arm64</string></array><key>SupportedPlatform</key><string>ios</string><key>SupportedPlatformVariant</key><string>simulator</string></dict>
+</array></dict></plist>
+EOF
 printf '%s\n' 'package' > "$FIXTURE/dist/example.tar.gz"
 
 git -C "$FIXTURE" init -q
@@ -63,6 +83,10 @@ generation = manifest["identity"]["generation"]
 assert generation["status"] == "present"
 assert generation["output_sha256"]
 assert generation["sha256"]
+ios = manifest["identity"]["ios"]
+assert ios["status"] == "aligned"
+assert ios["source"]["sha256"]
+assert ios["xcframework"]["slices"]["ios-arm64"]["contract_symbol_present"]
 assert all(not item["path"].startswith("/") for item in manifest["artifacts"])
 PY
 

@@ -6,6 +6,8 @@ plugins {
     kotlin("native.cocoapods")
 }
 
+val iosDeploymentTarget = providers.gradleProperty("lumina.ios.deploymentTarget").get()
+
 kotlin {
     applyDefaultHierarchyTemplate()
     jvmToolchain(17)
@@ -61,7 +63,7 @@ kotlin {
         summary = "LuminaFlex Rust engine bindings"
         homepage = "https://github.com/bernaferrari/luminaflex"
         version = "0.1.0"
-        ios.deploymentTarget = "15.0"
+        ios.deploymentTarget = iosDeploymentTarget
         pod("LuminaFfi") {
             version = "0.1.0"
             source = path(project.file("lumina-ffi-ios"))
