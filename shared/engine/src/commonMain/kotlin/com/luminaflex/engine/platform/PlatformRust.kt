@@ -44,7 +44,7 @@ expect object PlatformRust {
 
     fun vncSendClipboardImage(data: ByteArray, mimeType: String? = null)
 
-    fun vncFileChannelOpen(hostAddr: String, certPath: String)
+    fun vncFileChannelOpen(hostAddr: String, certPath: String, credential: String?)
 
     fun vncFileChannelClose()
 

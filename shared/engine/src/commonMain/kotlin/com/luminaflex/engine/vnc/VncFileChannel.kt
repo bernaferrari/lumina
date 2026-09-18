@@ -21,7 +21,7 @@ class VncFileChannel {
 
     fun isOpen(): Boolean = PlatformRust.vncFileChannelIsOpen()
 
-    suspend fun open(vncHostAddress: String?) {
+    suspend fun open(vncHostAddress: String?, credential: String?) {
         val quicAddr =
             resolveLuminaQuicAddress(vncHostAddress)
                 ?: error("Cannot resolve Lumina QUIC address from VNC host")
@@ -39,7 +39,7 @@ class VncFileChannel {
                 ),
             )
         }
-        PlatformRust.vncFileChannelOpen(quicAddr, certPath)
+        PlatformRust.vncFileChannelOpen(quicAddr, certPath, credential)
         openHost = quicAddr
     }
 

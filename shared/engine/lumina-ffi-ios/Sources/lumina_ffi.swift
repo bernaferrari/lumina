@@ -5151,10 +5151,11 @@ public func vncFileChannelIsOpen() -> Bool  {
     )
 })
 }
-public func vncFileChannelOpen(hostAddr: String, certPath: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+public func vncFileChannelOpen(hostAddr: String, certPath: String, credential: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_vnc_file_channel_open(
         FfiConverterString.lower(hostAddr),
-        FfiConverterString.lower(certPath),$0
+        FfiConverterString.lower(certPath),
+        FfiConverterOptionString.lower(credential),$0
     )
 }
 }
@@ -6090,7 +6091,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_is_open() != 11612) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_open() != 55350) {
+    if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_open() != 41129) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_file_channel_request_download() != 28959) {

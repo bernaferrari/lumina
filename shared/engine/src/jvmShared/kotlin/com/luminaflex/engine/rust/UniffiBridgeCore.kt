@@ -483,7 +483,8 @@ internal object UniffiBridgeCore {
 
     fun vncSendClipboardImage(data: ByteArray, mimeType: String?) = ffiJvmCall { uniffi.lumina_ffi.vncSendClipboardImage(data, mimeType) }
 
-    fun vncFileChannelOpen(hostAddr: String, certPath: String) = ffiJvmCall { uniffi.lumina_ffi.vncFileChannelOpen(hostAddr, certPath) }
+    fun vncFileChannelOpen(hostAddr: String, certPath: String, credential: String?) =
+        ffiJvmCall { uniffi.lumina_ffi.vncFileChannelOpen(hostAddr, certPath, credential) }
 
     fun vncFileChannelClose() {
         uniffi.lumina_ffi.vncFileChannelClose()

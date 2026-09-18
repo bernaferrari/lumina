@@ -525,10 +525,11 @@ import Security
     @objc public func vncFileChannelOpenWithHostAddr(
         _ hostAddr: String,
         certPath: String,
+        credential: String?,
         error: NSErrorPointer
     ) -> Bool {
         do {
-            try LuminaFfi.vncFileChannelOpen(hostAddr: hostAddr, certPath: certPath)
+            try LuminaFfi.vncFileChannelOpen(hostAddr: hostAddr, certPath: certPath, credential: credential)
             return true
         } catch let failure as LuminaFfiError {
             error?.pointee = failure as NSError
