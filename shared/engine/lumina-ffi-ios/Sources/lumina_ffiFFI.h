@@ -722,7 +722,7 @@ int8_t uniffi_lumina_ffi_fn_func_vnc_file_channel_is_open(RustCallStatus *_Nonnu
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_OPEN
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_OPEN
-void uniffi_lumina_ffi_fn_func_vnc_file_channel_open(RustBuffer host_addr, RustBuffer cert_path, RustCallStatus *_Nonnull out_status
+void uniffi_lumina_ffi_fn_func_vnc_file_channel_open(RustBuffer host_addr, RustBuffer cert_path, RustBuffer credential, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_VNC_FILE_CHANNEL_REQUEST_DOWNLOAD

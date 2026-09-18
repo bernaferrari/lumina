@@ -46,6 +46,27 @@ impl Default for FileChannelState {
 static FILE_CHANNEL: std::sync::LazyLock<Mutex<FileChannelState>> =
     std::sync::LazyLock::new(|| Mutex::new(FileChannelState::default()));
 
+fn require_file_channel_credential(credential: Option<String>) -> Result<String, LuminaFfiError> {
+    match credential {
+        Some(credential) if !credential.trim().is_empty() => Ok(credential),
+        _ => Err(LuminaFfiError::AuthFailed),
+    }
+}
+
+async fn authenticate_file_channel(
+    control_stream: &mut lumina_transport::quic::ControlStream,
+    credential: &str,
+) -> Result<(), LuminaFfiError> {
+    client_handshake(control_stream, credential.as_bytes())
+        .await
+        .map(|_| ())
+        // Once the control stream is open, authentication failures are
+        // intentionally reported uniformly. The credential is never included
+        // in an error or log message, and callers cannot mistake a rejected
+        // credential for an unauthenticated open channel.
+        .map_err(|_| LuminaFfiError::AuthFailed)
+}
+
 fn spawn_file_channel_control_loop(
     mut control: ControlRecvHalf,
     file: Option<Arc<dyn FileTransferCallback>>,
@@ -117,10 +138,15 @@ fn spawn_file_channel_control_loop(
 }
 
 #[uniffi::export]
-pub fn vnc_file_channel_open(host_addr: String, cert_path: String) -> Result<(), LuminaFfiError> {
+pub fn vnc_file_channel_open(
+    host_addr: String,
+    cert_path: String,
+    credential: Option<String>,
+) -> Result<(), LuminaFfiError> {
     if FILE_CHANNEL.lock().connected {
         return Err(LuminaFfiError::AlreadyConnected);
     }
+    let credential = require_file_channel_credential(credential)?;
 
     let host: SocketAddr = host_addr
         .parse()
@@ -141,9 +167,7 @@ pub fn vnc_file_channel_open(host_addr: String, cert_path: String) -> Result<(),
     let mut control_stream = runtime
         .block_on(connection.open_control_stream())
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    runtime
-        .block_on(client_handshake(&mut control_stream, b""))
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    runtime.block_on(authenticate_file_channel(&mut control_stream, &credential))?;
     runtime
         .block_on(lumina_transport::session_intent::client(
             &mut control_stream,
@@ -298,6 +322,115 @@ pub fn vnc_file_channel_start_transfer_to(
     });
 
     Ok(transfer_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{authenticate_file_channel, require_file_channel_credential};
+    use lumina_core::error::LuminaError;
+    use lumina_transport::quic::{QuicClient, QuicConfig, QuicServer};
+    use lumina_transport::server_handshake;
+    use std::net::SocketAddr;
+
+    const CREDENTIAL: &str = "vnc-file-channel-test-credential";
+
+    fn loopback_config() -> QuicConfig {
+        QuicConfig {
+            bind_addr: "127.0.0.1:0"
+                .parse::<SocketAddr>()
+                .expect("loopback address"),
+            ..QuicConfig::default()
+        }
+    }
+
+    #[test]
+    fn missing_or_blank_credentials_are_rejected_without_network_access() {
+        assert!(require_file_channel_credential(None).is_err());
+        assert!(require_file_channel_credential(Some(String::new())).is_err());
+        assert!(require_file_channel_credential(Some(" \t\n".into())).is_err());
+        assert_eq!(
+            require_file_channel_credential(Some(CREDENTIAL.into())).unwrap(),
+            CREDENTIAL
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn matching_credential_is_accepted_by_the_file_channel_handshake() {
+        let server = QuicServer::new(loopback_config()).expect("server bind");
+        let server_addr = server.local_addr().expect("server address");
+        let trusted_cert = server.identity().cert();
+
+        let host = async {
+            let connection = server.accept().await.expect("accept connection");
+            let mut control = connection
+                .accept_control_stream()
+                .await
+                .expect("accept control stream");
+            let result = server_handshake(&mut control, CREDENTIAL.as_bytes()).await;
+            if result.is_ok() {
+                // Keep the stream alive long enough for the server proof to
+                // reach the viewer before this test task drops the connection.
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            result
+        };
+        let viewer = async {
+            let client = QuicClient::with_trusted_cert(loopback_config(), &trusted_cert)
+                .expect("client bind");
+            let connection = client.connect(server_addr).await.expect("connect");
+            let mut control = connection
+                .open_control_stream()
+                .await
+                .expect("open control stream");
+            authenticate_file_channel(&mut control, CREDENTIAL).await
+        };
+
+        let (host_result, viewer_result) = tokio::join!(
+            tokio::time::timeout(std::time::Duration::from_secs(5), host),
+            tokio::time::timeout(std::time::Duration::from_secs(5), viewer),
+        );
+        assert!(host_result.expect("host handshake timed out").is_ok());
+        assert!(viewer_result.expect("viewer handshake timed out").is_ok());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn incorrect_credential_is_rejected_as_auth_failure() {
+        let server = QuicServer::new(loopback_config()).expect("server bind");
+        let server_addr = server.local_addr().expect("server address");
+        let trusted_cert = server.identity().cert();
+
+        let host = async {
+            let connection = server.accept().await.expect("accept connection");
+            let mut control = connection
+                .accept_control_stream()
+                .await
+                .expect("accept control stream");
+            server_handshake(&mut control, CREDENTIAL.as_bytes()).await
+        };
+        let viewer = async {
+            let client = QuicClient::with_trusted_cert(loopback_config(), &trusted_cert)
+                .expect("client bind");
+            let connection = client.connect(server_addr).await.expect("connect");
+            let mut control = connection
+                .open_control_stream()
+                .await
+                .expect("open control stream");
+            authenticate_file_channel(&mut control, "incorrect-credential").await
+        };
+
+        let (host_result, viewer_result) = tokio::join!(
+            tokio::time::timeout(std::time::Duration::from_secs(5), host),
+            tokio::time::timeout(std::time::Duration::from_secs(5), viewer),
+        );
+        assert!(matches!(
+            host_result.expect("host handshake timed out"),
+            Err(LuminaError::Auth(_))
+        ));
+        assert!(matches!(
+            viewer_result.expect("viewer handshake timed out"),
+            Err(super::LuminaFfiError::AuthFailed)
+        ));
+    }
 }
 
 #[uniffi::export]

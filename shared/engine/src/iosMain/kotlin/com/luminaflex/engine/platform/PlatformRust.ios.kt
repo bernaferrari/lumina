@@ -65,8 +65,8 @@ actual object PlatformRust {
         IosPlatformRustBridge.vncSendClipboardImage(data, mimeType)
     }
 
-    actual fun vncFileChannelOpen(hostAddr: String, certPath: String) {
-        IosPlatformRustBridge.vncFileChannelOpen(hostAddr, certPath)
+    actual fun vncFileChannelOpen(hostAddr: String, certPath: String, credential: String?) {
+        IosPlatformRustBridge.vncFileChannelOpen(hostAddr, certPath, credential)
     }
 
     actual fun vncFileChannelClose() {

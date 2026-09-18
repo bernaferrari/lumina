@@ -66,6 +66,7 @@ class VncProtocolEngine(
     private var pointerY = 0
     private var buttonMask = 0
     private var vncHostAddress: String? = null
+    private var fileChannelCredential: String? = null
     private var sshTunnel: SshTunnelConfig? = null
     private var sshSidecarOnly = false
     private var useMacClipboardScripts = true
@@ -112,6 +113,7 @@ class VncProtocolEngine(
         curtainDisplaySleep = session.curtainDisplaySleep
         val address = buildRustVncEndpoint(endpoint)
         val password = session.vncPassword ?: endpoint.password
+        fileChannelCredential = password
         val tunnelForVnc = session.sshTunnel?.takeUnless { sshSidecarOnly }
         PlatformRust.vncConnectConfig(
             VncConnectOptions(
@@ -130,7 +132,7 @@ class VncProtocolEngine(
             runCatching { openSftp(session.sshTunnel!!) }
                 .onFailure { println("WARN [VncProtocolEngine] SFTP open failed: ${it.message}") }
         } else {
-            runCatching { fileChannel.open(vncHostAddress) }
+            runCatching { fileChannel.open(vncHostAddress, fileChannelCredential) }
                 .onFailure { println("WARN [VncProtocolEngine] File channel open failed: ${it.message}") }
         }
     }
@@ -147,6 +149,7 @@ class VncProtocolEngine(
         buttonMask = 0
         _displays.value = emptyList()
         vncHostAddress = null
+        fileChannelCredential = null
         sshTunnel = null
         sshSidecarOnly = false
         useMacClipboardScripts = true
@@ -323,7 +326,7 @@ class VncProtocolEngine(
             return@runCatching FileTransferHandle(id = "sftp-upload-$remotePath", totalBytes = bytes)
         }
         if (!fileChannel.isOpen()) {
-            fileChannel.open(vncHostAddress)
+            fileChannel.open(vncHostAddress, fileChannelCredential)
         }
         check(fileChannel.isOpen()) {
             "File transfer requires a Lumina QUIC service on the same host (port $LUMINA_DEFAULT_PORT)."
@@ -340,7 +343,7 @@ class VncProtocolEngine(
             return@runCatching FileTransferHandle(id = "sftp-download-$remotePath", totalBytes = bytes)
         }
         if (!fileChannel.isOpen()) {
-            fileChannel.open(vncHostAddress)
+            fileChannel.open(vncHostAddress, fileChannelCredential)
         }
         val id = fileChannel.requestDownload(remotePath)
         FileTransferHandle(id = id, totalBytes = 0)

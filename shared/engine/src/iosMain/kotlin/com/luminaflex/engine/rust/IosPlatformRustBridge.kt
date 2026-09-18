@@ -156,9 +156,9 @@ internal object IosPlatformRustBridge {
         }
     }
 
-    fun vncFileChannelOpen(hostAddr: String, certPath: String) {
+    fun vncFileChannelOpen(hostAddr: String, certPath: String, credential: String?) {
         IosFfiInterop.runBool("vncFileChannelOpen") { errorPtr ->
-            bridge.vncFileChannelOpenWithHostAddr(hostAddr, certPath, errorPtr)
+            bridge.vncFileChannelOpenWithHostAddr(hostAddr, certPath, credential, errorPtr)
         }
     }
 

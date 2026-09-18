@@ -86,8 +86,8 @@ actual object PlatformRust {
         UniffiBridgeCore.vncSendClipboardImage(data, mimeType)
     }
 
-    actual fun vncFileChannelOpen(hostAddr: String, certPath: String) {
-        UniffiBridgeCore.vncFileChannelOpen(hostAddr, certPath)
+    actual fun vncFileChannelOpen(hostAddr: String, certPath: String, credential: String?) {
+        UniffiBridgeCore.vncFileChannelOpen(hostAddr, certPath, credential)
     }
 
     actual fun vncFileChannelClose() {
