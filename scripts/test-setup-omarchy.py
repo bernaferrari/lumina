@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run the installer against a temporary home and fake host/service manager."""
 import os
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -28,10 +29,17 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     credential = home / ".config/lumina/host-password"
     before = credential.read_bytes()
     assert len(before) > 32 and credential.stat().st_mode & 0o777 == 0o600
+    metadata_path = home / ".config/lumina/install-metadata.json"
+    metadata = json.loads(metadata_path.read_text())
+    assert metadata["schema"] == "luminaflex.install-metadata/v1"
+    assert metadata["binary"]["path"].endswith("/.local/bin/lumina-host-agent")
+    assert metadata["trust"]["retained_on_update"] is True
+    assert metadata["validation"]["signing"] == "unknown"
+    trust_store = home / ".config/lumina/host-identity/device-trust.json"
+    trust_store.write_text('{"device":"fixture"}\n')
     service = (home / ".config/systemd/user/lumina-host-agent.service").read_text()
     assert "$$literal %%value" in service
     assert '--bind "100.64.0.1:4455"' in service
-    trust_store = home / ".config/lumina/host-identity/device-trust.json"
     escaped_trust_store = str(trust_store).replace("$", "$$").replace("%", "%%")
     assert f'--trust-store "{escaped_trust_store}"' in service
     assert "--device-password-file" in service and before.decode() not in service
@@ -40,6 +48,18 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     assert "import-environment" in calls and "WAYLAND_DISPLAY" in calls
     subprocess.run(args, env=env, check=True, capture_output=True)
     assert credential.read_bytes() == before, "Reinstall must preserve paired credentials"
+    updated_metadata = json.loads(metadata_path.read_text())
+    assert updated_metadata["previous_release_version"] == metadata["release_version"]
+    subprocess.run(["bash", str(script), "--uninstall"], env=env, check=True, capture_output=True)
+    assert not (home / ".local/bin/lumina-host-agent").exists()
+    assert not metadata_path.exists()
+    assert credential.exists(), "Uninstall must retain trust data by default"
+    assert trust_store.exists(), "Uninstall must retain the device trust store by default"
+    subprocess.run(args, env=env, check=True, capture_output=True)
+    subprocess.run(["bash", str(script), "--uninstall", "--delete-trust"], env=env, check=True, capture_output=True)
+    assert not credential.exists()
+    assert not trust_store.exists()
+    assert not trust_store.parent.exists()
     invalid = subprocess.run(["bash", str(script), "--address=host:4433"], env=env, capture_output=True)
     assert invalid.returncode == 2
 print("Installer checks passed: private credentials, literal paths, export ordering, reinstall stability.")
