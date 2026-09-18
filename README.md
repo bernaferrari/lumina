@@ -59,7 +59,7 @@ or signed release status.
 | **Windows** | ✓ | ✓ | DXGI · Media Foundation | Compose Desktop |
 | **Linux** | Preview | ✓ | Hyprland screencopy / portal / X11 · software AV1 | Compose Desktop |
 | **Android** | ✓ | ✓ | MediaProjection · MediaCodec | Native, minSdk 26 |
-| **iOS** | — | ✓ | VideoToolbox / dav1d decode | Native, iOS 14+ |
+| **iOS** | — | ✓ | VideoToolbox / dav1d decode | Native, iOS 15+ |
 | **Web** | — | ✓ | WebCodecs | Browser / PWA |
 
 RDP and VNC are available on the Compose/JVM desktop targets. The full codec
@@ -170,9 +170,12 @@ make test       # formatting, dependency policy, and Rust/Kotlin/web tests
 make quality-9  # engineering gate plus runtime and evidence checks
 ```
 
-CI also compiles platform-specific Windows, macOS, iOS, and Android paths.
-Physical-device quality and competitor comparisons remain separate evidence
-gates; compile success is not substituted for real-device results.
+These are local gates. A local pass does not establish that the current CI run
+passed, and neither a compile nor an emulator/simulator observation substitutes
+for physical-device, off-site-network, packaged-iOS, or signed-distribution
+evidence. The status badge above is a link to the CI service, not a retained
+release-evidence record. Use the [contributor/operator guide](docs/CONTRIBUTOR_OPERATOR_GUIDE.md)
+for the exact local evidence commands and their limits.
 
 | Evidence | Guide |
 |---|---|
@@ -186,8 +189,10 @@ gates; compile success is not substituted for real-device results.
 
 The native clients, host and viewer flows, self-hosted relay, browser viewer,
 and major session capabilities exist in source and are actively developed.
-Remaining release work includes signing and notarization, store delivery,
-hosted infrastructure, and broader real-device validation.
+The supported workflow in this repository is a source build plus local,
+unsigned packaging. Remaining release work includes signing and notarization,
+store delivery, a packaged iOS app shell, hosted infrastructure, and broader
+physical/off-site validation.
 
 This repository deliberately does not claim that LuminaFlex is faster than
 RustDesk, AnyDesk, or another product until controlled results support that
