@@ -161,6 +161,50 @@
     <string name="session_local_port">Porta local</string>
     <string name="session_no_tunnels">Sem túneis ativos</string>
 
+    <!-- Companion stream controls -->
+    <string name="companion_pointer_touch">Toque</string>
+    <string name="companion_pointer_trackpad">Trackpad</string>
+    <string name="companion_pointer_mode_change_cd">Alterar modo do ponteiro</string>
+    <string name="companion_keyboard_cd">Teclado do ambiente de trabalho e atalhos</string>
+    <string name="companion_omarchy_cd">Abrir controlo remoto do Hyprland</string>
+    <string name="companion_more_controls_cd">Mais controlos do ambiente de trabalho</string>
+    <string name="companion_fit_desktop">Ajustar ambiente de trabalho</string>
+    <string name="companion_click">Clique</string>
+    <string name="companion_right_click">Clique direito</string>
+    <string name="companion_window_overview">Visão geral das janelas</string>
+    <string name="companion_gesture_guide">Guia de gestos</string>
+    <string name="companion_gesture_title">Um ambiente de trabalho na ponta dos dedos</string>
+    <string name="companion_gesture_trackpad">Trackpad: deslize para mover o ponteiro. Um movimento rápido faz o ponteiro deslizar brevemente; toque novamente para parar. Toque para clicar e toque duas vezes para duplo clique.</string>
+    <string name="companion_gesture_two_fingers">Dois dedos: desloque ou aproxime-os para fazer zoom. Toque com dois dedos para clicar com o botão direito; com três para clicar com o botão do meio.</string>
+    <string name="companion_gesture_drag">Arrastar: mantenha um dedo parado e depois mova-o. Levante-o para libertar.</string>
+    <string name="companion_gesture_touch">Toque: toque onde quer clicar. Use dois dedos para deslocar ou ampliar a vista.</string>
+    <string name="companion_gesture_fit_keyboard">Ajustar repõe o ambiente de trabalho completo. O teclado inclui Ctrl, Alt, Shift, Super e teclas de função.</string>
+    <string name="companion_got_it">Percebi</string>
+    <string name="companion_keyboard_input_available">Entrada de teclado disponível.</string>
+    <string name="companion_desktop_input_disabled">A entrada no ambiente de trabalho está desativada.</string>
+    <string name="companion_video_turned_off">O vídeo em direto está desligado.</string>
+    <string name="companion_video_controller_unavailable">O controlador de vídeo em direto não está disponível.</string>
+    <string name="companion_video_not_streaming">O vídeo em direto não está a transmitir.</string>
+    <string name="companion_keyboard_input_unavailable">A entrada de teclado não está disponível.</string>
+    <string name="companion_keyboard_unavailable_state">Indisponível: %1$s</string>
+    <string name="companion_enter_sent">Enter enviado para o computador.</string>
+    <string name="companion_text_paste_requested">Colagem de texto solicitada.</string>
+    <string name="companion_text_paste_unavailable_feedback">A colagem de texto não está disponível nesta ligação.</string>
+    <string name="companion_backspace_sent">Backspace enviado para o computador.</string>
+    <string name="companion_remote_keyboard">Teclado remoto</string>
+    <string name="companion_keyboard_controls_text_unavailable">Controlos do teclado disponíveis. A colagem de texto não está disponível.</string>
+    <string name="companion_text_paste_focused">A entrada para colar texto está focada.</string>
+    <string name="companion_keyboard_text_paste_not_focused">Controlos do teclado disponíveis. A entrada para colar texto não está focada.</string>
+    <string name="companion_text_paste_unavailable_state">Indisponível: a colagem de texto não está disponível nesta ligação.</string>
+    <string name="companion_show_phone_keyboard">Mostrar teclado do telemóvel</string>
+    <string name="companion_text_paste_label">Colar texto</string>
+    <string name="companion_text_paste_placeholder">Colar texto no computador…</string>
+    <string name="companion_text_paste_unavailable_label">Colagem de texto indisponível</string>
+    <string name="companion_backspace_cd">Backspace no computador</string>
+    <string name="companion_enter_cd">Enter no computador</string>
+    <string name="companion_paste_text_cd">Colar texto</string>
+    <string name="companion_close_keyboard">Fechar teclado</string>
+
     <!-- Connection status -->
     <string name="status_connected">Ligado</string>
     <string name="status_connecting">A ligar…</string>

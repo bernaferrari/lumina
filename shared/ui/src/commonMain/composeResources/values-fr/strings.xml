@@ -161,6 +161,50 @@
     <string name="session_local_port">Port local</string>
     <string name="session_no_tunnels">Aucun tunnel actif</string>
 
+    <!-- Companion stream controls -->
+    <string name="companion_pointer_touch">Tactile</string>
+    <string name="companion_pointer_trackpad">Pavé tactile</string>
+    <string name="companion_pointer_mode_change_cd">Changer le mode du pointeur</string>
+    <string name="companion_keyboard_cd">Clavier du bureau et raccourcis</string>
+    <string name="companion_omarchy_cd">Ouvrir le contrôle distant Hyprland</string>
+    <string name="companion_more_controls_cd">Plus de commandes du bureau</string>
+    <string name="companion_fit_desktop">Ajuster le bureau</string>
+    <string name="companion_click">Clic</string>
+    <string name="companion_right_click">Clic droit</string>
+    <string name="companion_window_overview">Vue d’ensemble des fenêtres</string>
+    <string name="companion_gesture_guide">Guide des gestes</string>
+    <string name="companion_gesture_title">Un bureau au bout des doigts</string>
+    <string name="companion_gesture_trackpad">Pavé tactile : faites glisser pour déplacer le pointeur. Un mouvement rapide le fait glisser brièvement ; touchez à nouveau pour l’arrêter. Touchez pour cliquer, deux fois pour double-cliquer.</string>
+    <string name="companion_gesture_two_fingers">Deux doigts : faites défiler ou pincez pour zoomer. Touchez avec deux doigts pour un clic droit, avec trois doigts pour un clic central.</string>
+    <string name="companion_gesture_drag">Glisser : gardez un doigt immobile, puis déplacez-le. Levez-le pour relâcher.</string>
+    <string name="companion_gesture_touch">Tactile : touchez l’endroit où cliquer. Deux doigts déplacent ou zooment la vue.</string>
+    <string name="companion_gesture_fit_keyboard">Ajuster restaure le bureau entier. Le clavier comprend Ctrl, Alt, Maj, Super et les touches de fonction.</string>
+    <string name="companion_got_it">Compris</string>
+    <string name="companion_keyboard_input_available">Saisie clavier disponible.</string>
+    <string name="companion_desktop_input_disabled">La saisie sur le bureau est désactivée.</string>
+    <string name="companion_video_turned_off">La vidéo en direct est désactivée.</string>
+    <string name="companion_video_controller_unavailable">Le contrôleur vidéo en direct est indisponible.</string>
+    <string name="companion_video_not_streaming">La vidéo en direct n’est pas diffusée.</string>
+    <string name="companion_keyboard_input_unavailable">La saisie clavier est indisponible.</string>
+    <string name="companion_keyboard_unavailable_state">Indisponible : %1$s</string>
+    <string name="companion_enter_sent">Entrée envoyée à l’ordinateur.</string>
+    <string name="companion_text_paste_requested">Demande de collage de texte envoyée.</string>
+    <string name="companion_text_paste_unavailable_feedback">Le collage de texte est indisponible sur cette connexion.</string>
+    <string name="companion_backspace_sent">Retour arrière envoyé à l’ordinateur.</string>
+    <string name="companion_remote_keyboard">Clavier distant</string>
+    <string name="companion_keyboard_controls_text_unavailable">Commandes clavier disponibles. Le collage de texte est indisponible.</string>
+    <string name="companion_text_paste_focused">Le champ de collage de texte a le focus.</string>
+    <string name="companion_keyboard_text_paste_not_focused">Commandes clavier disponibles. Le champ de collage de texte n’a pas le focus.</string>
+    <string name="companion_text_paste_unavailable_state">Indisponible : le collage de texte est indisponible sur cette connexion.</string>
+    <string name="companion_show_phone_keyboard">Afficher le clavier du téléphone</string>
+    <string name="companion_text_paste_label">Coller du texte</string>
+    <string name="companion_text_paste_placeholder">Coller du texte sur l’ordinateur…</string>
+    <string name="companion_text_paste_unavailable_label">Collage de texte indisponible</string>
+    <string name="companion_backspace_cd">Retour arrière sur l’ordinateur</string>
+    <string name="companion_enter_cd">Entrée sur l’ordinateur</string>
+    <string name="companion_paste_text_cd">Coller le texte</string>
+    <string name="companion_close_keyboard">Fermer le clavier</string>
+
     <!-- Connection status -->
     <string name="status_connected">Connecté</string>
     <string name="status_connecting">Connexion…</string>

@@ -161,6 +161,50 @@
     <string name="session_local_port">Puerto local</string>
     <string name="session_no_tunnels">Sin túneles activos</string>
 
+    <!-- Companion stream controls -->
+    <string name="companion_pointer_touch">Táctil</string>
+    <string name="companion_pointer_trackpad">Trackpad</string>
+    <string name="companion_pointer_mode_change_cd">Cambiar modo del puntero</string>
+    <string name="companion_keyboard_cd">Teclado del escritorio y atajos</string>
+    <string name="companion_omarchy_cd">Abrir control remoto de Hyprland</string>
+    <string name="companion_more_controls_cd">Más controles del escritorio</string>
+    <string name="companion_fit_desktop">Ajustar escritorio</string>
+    <string name="companion_click">Clic</string>
+    <string name="companion_right_click">Clic derecho</string>
+    <string name="companion_window_overview">Vista general de ventanas</string>
+    <string name="companion_gesture_guide">Guía de gestos</string>
+    <string name="companion_gesture_title">Un escritorio al alcance de tu mano</string>
+    <string name="companion_gesture_trackpad">Trackpad: desliza para mover el puntero. Un toque rápido lo hace deslizarse brevemente; toca de nuevo para detenerlo. Toca para hacer clic y dos veces para doble clic.</string>
+    <string name="companion_gesture_two_fingers">Dos dedos: desplázate o pellizca para hacer zoom. Toca con dos dedos para hacer clic derecho y con tres para hacer clic central.</string>
+    <string name="companion_gesture_drag">Arrastrar: mantén un dedo quieto y luego muévelo. Levántalo para soltar.</string>
+    <string name="companion_gesture_touch">Táctil: toca donde quieras hacer clic. Usa dos dedos para desplazar o ampliar la vista.</string>
+    <string name="companion_gesture_fit_keyboard">Ajustar restaura todo el escritorio. El teclado incluye Ctrl, Alt, Mayús, Super y las teclas de función.</string>
+    <string name="companion_got_it">Entendido</string>
+    <string name="companion_keyboard_input_available">Entrada de teclado disponible.</string>
+    <string name="companion_desktop_input_disabled">La entrada del escritorio está desactivada.</string>
+    <string name="companion_video_turned_off">El vídeo en directo está desactivado.</string>
+    <string name="companion_video_controller_unavailable">El controlador de vídeo en directo no está disponible.</string>
+    <string name="companion_video_not_streaming">El vídeo en directo no se está transmitiendo.</string>
+    <string name="companion_keyboard_input_unavailable">La entrada de teclado no está disponible.</string>
+    <string name="companion_keyboard_unavailable_state">No disponible: %1$s</string>
+    <string name="companion_enter_sent">Intro enviada al ordenador.</string>
+    <string name="companion_text_paste_requested">Pegado de texto solicitado.</string>
+    <string name="companion_text_paste_unavailable_feedback">El pegado de texto no está disponible en esta conexión.</string>
+    <string name="companion_backspace_sent">Retroceso enviado al ordenador.</string>
+    <string name="companion_remote_keyboard">Teclado remoto</string>
+    <string name="companion_keyboard_controls_text_unavailable">Controles del teclado disponibles. El pegado de texto no está disponible.</string>
+    <string name="companion_text_paste_focused">La entrada para pegar texto tiene el foco.</string>
+    <string name="companion_keyboard_text_paste_not_focused">Controles del teclado disponibles. La entrada para pegar texto no tiene el foco.</string>
+    <string name="companion_text_paste_unavailable_state">No disponible: el pegado de texto no está disponible en esta conexión.</string>
+    <string name="companion_show_phone_keyboard">Mostrar teclado del teléfono</string>
+    <string name="companion_text_paste_label">Pegar texto</string>
+    <string name="companion_text_paste_placeholder">Pegar texto en el ordenador…</string>
+    <string name="companion_text_paste_unavailable_label">Pegado de texto no disponible</string>
+    <string name="companion_backspace_cd">Retroceso en el ordenador</string>
+    <string name="companion_enter_cd">Intro en el ordenador</string>
+    <string name="companion_paste_text_cd">Pegar texto</string>
+    <string name="companion_close_keyboard">Cerrar teclado</string>
+
     <!-- Connection status -->
     <string name="status_connected">Conectado</string>
     <string name="status_connecting">Conectando…</string>

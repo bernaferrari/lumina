@@ -72,6 +72,7 @@ internal fun CompanionRemotePad(
         controllerAvailable = sunshineController != null,
         streamLive = sunshineState.phase == SunshineStreamPhase.STREAMING,
     )
+    val keyboardStateDescription = streamKeyboardStateDescription(keyboardGate)
     val showPointerControls = live && pointerControls
     val latestSnapshot by rememberUpdatedState(snapshot)
     val latestEnabled by rememberUpdatedState(enabled)
@@ -202,7 +203,7 @@ internal fun CompanionRemotePad(
             onClick = { showKeyboard = true },
             enabled = keyboardGate.enabled,
             modifier = Modifier.semantics {
-                if (!keyboardGate.enabled) stateDescription = keyboardGate.stateDescription
+                if (!keyboardGate.enabled) stateDescription = keyboardStateDescription
             },
         ) { Icon(Icons.Rounded.Keyboard, "Desktop keyboard") }
         if (live) {

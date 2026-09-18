@@ -275,6 +275,58 @@
       "limitations": [
         "The contract delegates proof verification and has no transport, persistence, reviewed cryptographic handshake, physical-device enrollment, or host-runtime integration yet."
       ]
+    },
+    {
+      "id": "sunshine-playback-contract",
+      "platform": "Kotlin desktop test target",
+      "backend": "shared engine Sunshine playback contract",
+      "build": "Current shared engine source",
+      "scenario": "Codec intersection, explicit fallback reason, bounded frame queue age/count, keyframe request pacing, and independent delivery-stage counters",
+      "date": "2026-09-18",
+      "result": "verified",
+      "evidence": "Focused playback-contract tests cover host/viewer codec intersection, no-common-codec failure, bounded queue eviction/age, monotonic keyframe gating, and delivered/decoded/presented counter independence.",
+      "limitations": [
+        "The contract is not a claim of live codec activation, sustained congestion behavior, or physical-device presentation performance."
+      ]
+    },
+    {
+      "id": "protocol-adapter-capability-contract",
+      "platform": "Kotlin desktop test target",
+      "backend": "shared engine browser/RDP/VNC adapter contract",
+      "build": "Current shared engine source",
+      "scenario": "Unsupported browser, RDP, and VNC operations fail before execution and authentication diagnostics contain no endpoint or credential data",
+      "date": "2026-09-18",
+      "result": "verified",
+      "evidence": "Focused adapter-contract tests verify conservative capability profiles, fail-closed execution/result validation, and redacted authentication/unsupported-operation diagnostics.",
+      "limitations": [
+        "The contract does not establish protocol interoperability, certificate validation, gateway confidentiality, or native-canvas interaction on a live adapter."
+      ]
+    },
+    {
+      "id": "safe-session-diagnostic-export",
+      "platform": "Kotlin desktop test target",
+      "backend": "shared domain and Sunshine diagnostic report contract",
+      "build": "Current shared domain/engine source",
+      "scenario": "Export bounded codec, route, frame-age, capability, build-compatibility, recovery, and remedy fields without identities, endpoints, credentials, content, or exception text",
+      "date": "2026-09-18",
+      "result": "verified",
+      "evidence": "Focused domain and engine tests verify schema bounds, stable remedy/code mapping, codec and frame-age classification, and redaction of sensitive exception material.",
+      "limitations": [
+        "No customer UI wiring, physical-device export, or live support-bundle capture is claimed."
+      ]
+    },
+    {
+      "id": "linux-backend-selection-report",
+      "platform": "Linux host-agent test target",
+      "backend": "lumina-host-agent prerequisite doctor",
+      "build": "Current Rust workspace source",
+      "scenario": "Report capture and input backend selection independently for Hyprland/wlroots, generic Wayland portal, and X11 sessions",
+      "date": "2026-09-18",
+      "result": "verified",
+      "evidence": "The host-agent suite passed 97 tests, including doctor cases that keep missing Wayland sockets, portal prerequisites, and uinput access explicit instead of masking them with XWayland or a generic session check.",
+      "limitations": [
+        "The report is prerequisite evidence; it does not validate portal consent, compositor restart/hotplug recovery, or a live input/capture session."
+      ]
     }
   ]
 }

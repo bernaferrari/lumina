@@ -164,6 +164,50 @@
     <string name="session_local_port">Local port</string>
     <string name="session_no_tunnels">No active tunnels</string>
 
+    <!-- Companion stream controls -->
+    <string name="companion_pointer_touch">Touch</string>
+    <string name="companion_pointer_trackpad">Trackpad</string>
+    <string name="companion_pointer_mode_change_cd">Change pointer mode</string>
+    <string name="companion_keyboard_cd">Desktop keyboard and shortcuts</string>
+    <string name="companion_omarchy_cd">Open Hyprland remote</string>
+    <string name="companion_more_controls_cd">More desktop controls</string>
+    <string name="companion_fit_desktop">Fit desktop</string>
+    <string name="companion_click">Click</string>
+    <string name="companion_right_click">Right-click</string>
+    <string name="companion_window_overview">Window overview</string>
+    <string name="companion_gesture_guide">Gesture guide</string>
+    <string name="companion_gesture_title">A desktop under your thumb</string>
+    <string name="companion_gesture_trackpad">Trackpad: swipe to move the pointer. A quick flick glides briefly; touch again to stop it. Tap to click; tap twice to double-click.</string>
+    <string name="companion_gesture_two_fingers">Two fingers: scroll, or pinch to zoom. Tap with two fingers to right-click; three to middle-click.</string>
+    <string name="companion_gesture_drag">Drag: hold one finger still, then move. Lift to release.</string>
+    <string name="companion_gesture_touch">Touch: tap where you want to click. Two fingers pan or zoom the view.</string>
+    <string name="companion_gesture_fit_keyboard">Fit restores the whole desktop. Keyboard includes Ctrl, Alt, Shift, Super, and function keys.</string>
+    <string name="companion_got_it">Got it</string>
+    <string name="companion_keyboard_input_available">Keyboard input available.</string>
+    <string name="companion_desktop_input_disabled">Desktop input is disabled.</string>
+    <string name="companion_video_turned_off">Live video is turned off.</string>
+    <string name="companion_video_controller_unavailable">Live video controller is unavailable.</string>
+    <string name="companion_video_not_streaming">Live video is not streaming.</string>
+    <string name="companion_keyboard_input_unavailable">Keyboard input is unavailable.</string>
+    <string name="companion_keyboard_unavailable_state">Unavailable: %1$s</string>
+    <string name="companion_enter_sent">Enter sent to computer.</string>
+    <string name="companion_text_paste_requested">Text paste requested.</string>
+    <string name="companion_text_paste_unavailable_feedback">Text paste is unavailable on this connection.</string>
+    <string name="companion_backspace_sent">Backspace sent to computer.</string>
+    <string name="companion_remote_keyboard">Remote keyboard</string>
+    <string name="companion_keyboard_controls_text_unavailable">Keyboard controls available. Text paste is unavailable.</string>
+    <string name="companion_text_paste_focused">Text paste input is focused.</string>
+    <string name="companion_keyboard_text_paste_not_focused">Keyboard controls available. Text paste input is not focused.</string>
+    <string name="companion_text_paste_unavailable_state">Unavailable: Text paste is unavailable on this connection.</string>
+    <string name="companion_show_phone_keyboard">Show phone keyboard</string>
+    <string name="companion_text_paste_label">Text paste</string>
+    <string name="companion_text_paste_placeholder">Paste text to computer…</string>
+    <string name="companion_text_paste_unavailable_label">Text paste unavailable</string>
+    <string name="companion_backspace_cd">Backspace on computer</string>
+    <string name="companion_enter_cd">Enter on computer</string>
+    <string name="companion_paste_text_cd">Paste text</string>
+    <string name="companion_close_keyboard">Close keyboard</string>
+
     <!-- Connection status -->
     <string name="status_connected">Connected</string>
     <string name="status_connecting">Connecting…</string>
