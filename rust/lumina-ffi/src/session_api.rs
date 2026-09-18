@@ -1,5 +1,7 @@
 //! Session lifecycle: initialize, connect/disconnect, display enumeration.
 
+use std::future::Future;
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -194,14 +196,14 @@ pub fn attach_present_view_to_parent(view: u64, parent: u64) -> bool {
     }
 }
 
-async fn resolve_host_endpoint(
-    endpoint: Option<&str>,
-) -> Result<std::net::SocketAddr, LuminaFfiError> {
+const MAX_ENDPOINT_CANDIDATES: usize = 4;
+
+async fn resolve_host_endpoints(endpoint: Option<&str>) -> Result<Vec<SocketAddr>, LuminaFfiError> {
     let Some(endpoint) = endpoint else {
-        return Ok(DEFAULT_HOST);
+        return Ok(vec![DEFAULT_HOST]);
     };
     if let Ok(address) = endpoint.parse::<std::net::SocketAddr>() {
-        return Ok(address);
+        return Ok(vec![address]);
     }
     if endpoint.is_empty() || endpoint.len() > 320 || endpoint.chars().any(char::is_whitespace) {
         return Err(LuminaFfiError::ConnectionFailed);
@@ -215,10 +217,12 @@ async fn resolve_host_endpoint(
     .map_err(|_| LuminaFfiError::ConnectionFailed)?;
     let mut addresses: Vec<_> = addresses.collect();
     addresses.sort_by_key(|address| address.is_ipv6());
-    addresses
-        .into_iter()
-        .next()
-        .ok_or(LuminaFfiError::ConnectionFailed)
+    addresses.dedup();
+    addresses.truncate(MAX_ENDPOINT_CANDIDATES);
+    if addresses.is_empty() {
+        return Err(LuminaFfiError::ConnectionFailed);
+    }
+    Ok(addresses)
 }
 
 /// Failed handshakes must not wait for an OS DNS worker during Runtime::drop.
@@ -272,14 +276,79 @@ where
     }
 }
 
+/// Try a bounded, typed set of socket candidates using one deadline. Each
+/// failed candidate gets a fair share of the remaining budget, so a blackhole
+/// on one family cannot consume the entire reconnect window before another
+/// family or route gets a chance.
+async fn connect_endpoint_candidates<R, T, F, Fut>(
+    attempts: Vec<(SocketAddr, T)>,
+    deadline: tokio::time::Instant,
+    mut cancelled: impl FnMut() -> bool,
+    mut connect: F,
+) -> Result<(SocketAddr, R), LuminaFfiError>
+where
+    F: FnMut(SocketAddr, T) -> Fut,
+    Fut: Future<Output = Result<R, LuminaFfiError>>,
+{
+    let attempts: Vec<_> = attempts.into_iter().take(MAX_ENDPOINT_CANDIDATES).collect();
+    let total_candidates = attempts.len();
+    for (index, (address, resource)) in attempts.into_iter().enumerate() {
+        if cancelled() || tokio::time::Instant::now() >= deadline {
+            return Err(LuminaFfiError::ConnectionFailed);
+        }
+
+        let remaining_candidates = (total_candidates - index).max(1) as u32;
+        let now = tokio::time::Instant::now();
+        let remaining = deadline.saturating_duration_since(now);
+        let attempt_deadline = now + remaining / remaining_candidates;
+        match connection_step(attempt_deadline, || cancelled(), connect(address, resource)).await {
+            Ok(result) => return Ok((address, result)),
+            Err(_) if cancelled() => return Err(LuminaFfiError::ConnectionFailed),
+            Err(_) => {}
+        }
+    }
+    Err(LuminaFfiError::ConnectionFailed)
+}
+
 fn create_viewer_client(
     runtime: &tokio::runtime::Runtime,
-    host_addr: std::net::SocketAddr,
+    host_addr: SocketAddr,
     cert_der: &[u8],
 ) -> Result<QuicClient, LuminaFfiError> {
     let _runtime_guard = runtime.enter();
     QuicClient::with_trusted_cert(QuicConfig::client_for(host_addr), &cert_der.to_vec().into())
         .map_err(|_| LuminaFfiError::ConnectionFailed)
+}
+
+async fn connect_quic_candidates(
+    runtime: &tokio::runtime::Runtime,
+    candidates: &[SocketAddr],
+    cert_der: &[u8],
+    deadline: tokio::time::Instant,
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<(SocketAddr, lumina_transport::quic::QuicConnection), LuminaFfiError> {
+    let mut attempts = Vec::with_capacity(candidates.len());
+    for address in candidates.iter().copied().take(MAX_ENDPOINT_CANDIDATES) {
+        if cancelled() {
+            return Err(LuminaFfiError::ConnectionFailed);
+        }
+        // The exact same pinned DER certificate is used for every route. A
+        // DNS/Tailscale address change changes only transport routing; it must
+        // never weaken the host identity check.
+        attempts.push((address, create_viewer_client(runtime, address, cert_der)?));
+    }
+    connect_endpoint_candidates(
+        attempts,
+        deadline,
+        &mut cancelled,
+        |address, client| async move {
+            client
+                .connect(address)
+                .await
+                .map_err(|_| LuminaFfiError::ConnectionFailed)
+        },
+    )
+    .await
 }
 
 #[uniffi::export]
@@ -308,21 +377,21 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     )));
     let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
     let session = guard.session.clone();
-    let cancelled = || {
+    let mut cancelled = || {
         let state = ENGINE.lock();
         state.disconnect_epoch != guard.disconnect_epoch || !state.owns_session(&session)
     };
-    let host_addr = runtime.block_on(connection_step(
+    let host_candidates = runtime.block_on(connection_step(
         deadline,
-        cancelled,
-        resolve_host_endpoint(host_endpoint.as_deref()),
+        &mut cancelled,
+        resolve_host_endpoints(host_endpoint.as_deref()),
     ))?;
     {
         let mut state = ENGINE.lock();
         if state.disconnect_epoch != guard.disconnect_epoch || !state.owns_session(&session) {
             return Err(LuminaFfiError::ConnectionFailed);
         }
-        state.host_addr = Some(host_addr);
+        state.host_addr = host_candidates.first().copied();
     }
 
     if negotiated_caps.transport == TransportKind::Moq {
@@ -346,21 +415,21 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     let cert = tls::load_certificate(&cert_path).map_err(|_| LuminaFfiError::ConnectionFailed)?;
     // JNI/Swift callers enter from ordinary OS threads. Quinn discovers its
     // reactor while constructing the endpoint, before connect() is polled.
-    let client = create_viewer_client(&runtime, host_addr, cert.as_ref())?;
-    let connection = runtime
-        .block_on(connection_step(
-            deadline,
-            cancelled,
-            client.connect(host_addr),
-        ))
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+    let (host_addr, connection) = runtime.block_on(connect_quic_candidates(
+        &runtime,
+        &host_candidates,
+        cert.as_ref(),
+        deadline,
+        &mut cancelled,
+    ))?;
+    ENGINE.lock().host_addr = Some(host_addr);
     let latency_ms = connection.rtt_ms();
     let quic_connection = connection.clone();
 
     let mut control_stream = runtime
         .block_on(connection_step(
             deadline,
-            cancelled,
+            &mut cancelled,
             connection.open_control_stream(),
         ))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
@@ -372,7 +441,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     let video_key = runtime
         .block_on(connection_step(
             deadline,
-            cancelled,
+            &mut cancelled,
             client_handshake(&mut control_stream, &credential),
         ))?
         .key(LABEL_VIDEO_S2C);
@@ -380,7 +449,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     runtime
         .block_on(connection_step(
             deadline,
-            cancelled,
+            &mut cancelled,
             lumina_transport::session_intent::client(&mut control_stream, !companion_mode),
         ))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
@@ -391,7 +460,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
             runtime
                 .block_on(connection_step(
                     deadline,
-                    cancelled,
+                    &mut cancelled,
                     connection.accept_video_stream(),
                 ))
                 .map_err(|_| LuminaFfiError::ConnectionFailed)?,
@@ -405,14 +474,14 @@ pub fn connect() -> Result<(), LuminaFfiError> {
         color_space: negotiated_caps.color_space,
     };
     runtime
-        .block_on(connection_step(deadline, cancelled, async {
+        .block_on(connection_step(deadline, &mut cancelled, async {
             control_stream
                 .send_message(&ControlMessage::stream_config(&stream_config))
                 .await
         }))
         .map_err(|_| LuminaFfiError::ConnectionFailed)?;
 
-    let display_message = runtime.block_on(connection_step(deadline, cancelled, async {
+    let display_message = runtime.block_on(connection_step(deadline, &mut cancelled, async {
         tokio::time::timeout(
             std::time::Duration::from_secs(3),
             control_stream.recv_message(),
@@ -534,22 +603,83 @@ pub fn select_display(index: u32) -> Result<(), LuminaFfiError> {
 mod tests {
     #[tokio::test]
     async fn host_resolution_accepts_dns_and_literals_but_never_invalid_fallback() {
-        assert_eq!(
-            super::resolve_host_endpoint(Some("[::1]:4433"))
-                .await
-                .unwrap()
-                .port(),
-            4433
-        );
-        assert!(super::resolve_host_endpoint(Some("localhost:4433"))
+        let literal = super::resolve_host_endpoints(Some("[::1]:4433"))
             .await
-            .unwrap()
-            .ip()
-            .is_loopback());
-        assert!(super::resolve_host_endpoint(Some("not a host:4433"))
+            .unwrap();
+        assert_eq!(literal, vec!["[::1]:4433".parse::<SocketAddr>().unwrap()]);
+
+        let dns = super::resolve_host_endpoints(Some("localhost:4433"))
+            .await
+            .unwrap();
+        assert!(dns.iter().all(|address| address.ip().is_loopback()));
+        assert!(dns.len() <= super::MAX_ENDPOINT_CANDIDATES);
+        assert!(super::resolve_host_endpoints(Some("not a host:4433"))
             .await
             .is_err());
-        assert!(super::resolve_host_endpoint(Some("")).await.is_err());
+        assert!(super::resolve_host_endpoints(Some("")).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn endpoint_candidates_fall_back_after_unreachable_first_route() {
+        let unreachable = "127.0.0.1:1".parse().unwrap();
+        let reachable = "100.64.0.42:4433".parse().unwrap();
+        let attempted = Arc::new(Mutex::new(Vec::new()));
+        let observed = attempted.clone();
+
+        let result = super::connect_endpoint_candidates(
+            vec![(unreachable, ()), (reachable, ())],
+            tokio::time::Instant::now() + std::time::Duration::from_secs(1),
+            || false,
+            move |address, ()| {
+                observed.lock().push(address);
+                async move {
+                    if address == unreachable {
+                        Err(LuminaFfiError::ConnectionFailed)
+                    } else {
+                        Ok(address)
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(result, (reachable, reachable));
+        assert_eq!(*attempted.lock(), vec![unreachable, reachable]);
+    }
+
+    #[tokio::test]
+    async fn endpoint_candidate_fallback_cancels_a_pending_route() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let trigger = cancelled.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            trigger.store(true, Ordering::SeqCst);
+        });
+        let attempted = Arc::new(Mutex::new(Vec::new()));
+        let observed = attempted.clone();
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            super::connect_endpoint_candidates(
+                vec![
+                    ("127.0.0.1:1".parse().unwrap(), ()),
+                    ("[::1]:4433".parse().unwrap(), ()),
+                ],
+                tokio::time::Instant::now() + CONNECT_TIMEOUT,
+                || cancelled.load(Ordering::SeqCst),
+                move |address, ()| {
+                    observed.lock().push(address);
+                    std::future::pending::<Result<SocketAddr, LuminaFfiError>>()
+                },
+            ),
+        )
+        .await
+        .expect("cancellation must interrupt candidate fallback");
+
+        assert!(result.is_err());
+        assert_eq!(attempted.lock().len(), 1);
     }
 
     use super::*;

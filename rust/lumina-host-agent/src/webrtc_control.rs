@@ -165,6 +165,13 @@ async fn handle_message(
                     .map(|d| (d.width, d.height))
                     .unwrap_or((max_w, max_h));
                 input.inject_input(&json, max_w, max_h, dw, dh);
+                if let Some(status) = input.take_status() {
+                    if let Some(message) = status.user_message() {
+                        connection
+                            .send_control(&ControlMessage::chat(message, true).encode())
+                            .await?;
+                    }
+                }
             }
         }
         MSG_CURTAIN if permissions.input => {
