@@ -103,7 +103,8 @@ class SqlDelightHostRepository(private val database: LuminaDatabase) : HostRepos
     private fun mergeHosts(saved: List<RemoteHost>, live: List<RemoteHost>): List<RemoteHost> {
         val byId = linkedMapOf<String, RemoteHost>()
         for (host in saved) {
-            byId[host.id] = host
+            // Persisted online flags describe a past session, not current presence.
+            byId[host.id] = host.copy(online = false)
         }
         for (host in live) {
             val existing = byId[host.id]

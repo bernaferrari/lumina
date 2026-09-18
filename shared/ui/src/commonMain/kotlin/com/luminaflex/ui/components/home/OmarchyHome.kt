@@ -96,9 +96,9 @@ internal fun OmarchyHome(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(host.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (host.id.startsWith("cert_")) "Open desktop controls" else "Connect to computer",
+                            if (host.online) "Online" else "Saved",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (host.online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     var optionsVisible by remember { mutableStateOf(false) }

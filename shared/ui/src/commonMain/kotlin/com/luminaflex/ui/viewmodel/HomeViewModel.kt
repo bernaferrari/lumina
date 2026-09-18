@@ -186,6 +186,7 @@ class HomeViewModel(
     }
 
     fun discoverHosts(showErrors: Boolean = true) = intent {
+        if (state.isDiscovering) return@intent
         interactionLogger.action("screen.home", "hosts.discover")
         reduce { state.copy(isDiscovering = true, error = null, statusMessage = "Looking for your computers…") }
         try {
@@ -260,7 +261,7 @@ class HomeViewModel(
                 isAutoConnecting = false,
             )
         }
-        if (state.settings.autoFindDevices && state.hosts.isEmpty()) {
+        if (state.settings.autoFindDevices) {
             discoverHosts(showErrors = false)
         }
     }

@@ -141,7 +141,7 @@ class DefaultConnectivityManager(
 
         hostRegistry.upsertAll(discovered.distinctBy { it.id })
 
-        val hosts = hostRegistry.toRemoteHosts()
+        val hosts = hostRegistry.toRemoteHosts(discovered.map { it.id }.toSet())
         hostRepository.publishDiscovered(hosts)
         connectionState.value =
             connectionState.value.copy(
