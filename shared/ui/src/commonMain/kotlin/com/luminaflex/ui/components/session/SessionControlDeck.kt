@@ -258,6 +258,7 @@ internal fun SessionControlDeck(
                                 onPair = onBeginSunshinePairing, onCancelPair = onCancelSunshinePairing,
                                 mode = pointerMode, fitRequest = fitRequest,
                                 unavailableReason = controlsUnavailableReason,
+                                onOverview = { toolPage = "overview" },
                                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 4.dp))
                         } else Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -271,6 +272,15 @@ internal fun SessionControlDeck(
                     if (toolPage == "menu" && snapshot != null) Surface(Modifier.fillMaxSize(), color = bg) {
                         pages.SaveableStateProvider("menu") {
                             CompanionMenu(snapshot.menu, enabled, fg, accent, onInvokeAction, favorites, onToggleFavorite, onDismiss = { toolPage = null })
+                        }
+                    }
+                    if (toolPage == "overview" && snapshot != null) Surface(Modifier.fillMaxSize(), color = bg) {
+                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Windows", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { toolPage = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") }
+                            }
+                            CompanionWindowOverview(snapshot, enabled, onInvokeAction)
                         }
                     }
                     if (toolPage == "deck" && snapshot != null) {

@@ -34,7 +34,10 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,13 +59,26 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
     val latestInvoke by rememberUpdatedState(invoke)
     val latestEnabled by rememberUpdatedState(enabled)
     val canMove = enabled && "move_window_to_workspace" in snapshot.capabilities
+    val canReorder = enabled && COMPANION_REORDER_WINDOW_CAPABILITY in snapshot.capabilities
+    val canResize = enabled && COMPANION_RESIZE_WINDOW_CAPABILITY in snapshot.capabilities
     val destinations = snapshot.workspaces.filter { it.id > 0 && it.id != focused.workspaceId }.distinctBy { it.id }
     var moveMenu by remember { mutableStateOf(false) }
     var arranging by rememberSaveable(active.id) { mutableStateOf(false) }
+    var arrangementMode by rememberSaveable(active.id) {
+        mutableStateOf(
+            when {
+                canMove -> "workspace_move"
+                canReorder -> "reorder"
+                else -> "resize"
+            },
+        )
+    }
     var draggingAddress by remember { mutableStateOf<String?>(null) }
+    var draggingMode by remember { mutableStateOf<String?>(null) }
     var dragPoint by remember { mutableStateOf(Offset.Zero) }
     var dragStart by remember { mutableStateOf(Offset.Zero) }
     var moveCancelled by remember { mutableStateOf(false) }
+    var gestureStatus by remember { mutableStateOf<String?>(null) }
     var mapBounds by remember { mutableStateOf(Rect.Zero) }
     var handleBounds by remember { mutableStateOf(Rect.Zero) }
     var dropBounds by remember { mutableStateOf(Rect.Zero) }
@@ -90,6 +106,19 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
         companionMoveAction(latestSnapshot, latestEnabled, address, workspace)?.let(latestInvoke)
     }
 
+    fun applyGestureResult(result: CompanionWindowGestureResult) {
+        when (result) {
+            is CompanionWindowGestureResult.Commit -> {
+                gestureStatus = result.message
+                latestInvoke(result.action)
+            }
+            is CompanionWindowGestureResult.Cancel -> gestureStatus = result.message
+            is CompanionWindowGestureResult.Unavailable -> gestureStatus = result.message
+        }
+    }
+
+    val hasArrangementUi = destinations.isNotEmpty() || windows.size > 1 || geometry.isNotEmpty()
+
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (geometry.isNotEmpty()) {
@@ -102,14 +131,28 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                             }
                         }
                     }
-                    .pointerInput(geometry, canMove, destinationIds) {
-                        if (!canMove || destinations.isEmpty()) return@pointerInput
+                    .pointerInput(geometry, arrangementMode, canMove, canReorder, canResize, destinationIds) {
+                        if (!canMove && !canReorder && !canResize) return@pointerInput
                         try {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { position ->
-                                    draggingAddress = companionWindowAt(geometry, size.width.toFloat(), size.height.toFloat(), position, 8.dp.toPx())
+                                    val handle = 18.dp.toPx()
+                                    val address = when (arrangementMode) {
+                                        "resize" -> companionWindowResizeHandleAt(
+                                            geometry,
+                                            size.width.toFloat(),
+                                            size.height.toFloat(),
+                                            position,
+                                            8.dp.toPx(),
+                                            handle,
+                                        )
+                                        else -> companionWindowAt(geometry, size.width.toFloat(), size.height.toFloat(), position, 8.dp.toPx())
+                                    }
+                                    draggingAddress = address
                                     if (draggingAddress != null) {
                                         moveCancelled = false
+                                        draggingMode = arrangementMode
+                                        gestureStatus = null
                                         arranging = true
                                         dragStart = mapBounds.topLeft + position
                                         dragPoint = dragStart
@@ -118,18 +161,81 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                 onDragCancel = {
                                     if (draggingAddress != null) moveCancelled = true
                                     draggingAddress = null
+                                    draggingMode = null
+                                    gestureStatus = "Gesture cancelled; no desktop change was sent."
                                 },
                                 onDragEnd = {
                                     val address = draggingAddress
+                                    val mode = draggingMode
                                     val target = companionWindowDropTarget(dragPoint, dropBounds, destinationIds, destinationBounds)
                                     draggingAddress = null
-                                    if (address != null && target != null) move(address, target) else if (address != null) moveCancelled = true
+                                    draggingMode = null
+                                    if (address != null) {
+                                        when (mode) {
+                                            "reorder" -> {
+                                                val local = dragPoint - mapBounds.topLeft
+                                                val targetAddress = companionWindowAt(
+                                                    geometry,
+                                                    mapBounds.width,
+                                                    mapBounds.height,
+                                                    local,
+                                                    8.dp.toPx(),
+                                                )
+                                                val placement = companionWindowReorderPlacement(
+                                                    geometry,
+                                                    mapBounds.width,
+                                                    mapBounds.height,
+                                                    local,
+                                                    targetAddress,
+                                                    8.dp.toPx(),
+                                                ) ?: CompanionWindowReorderPlacement.AFTER
+                                                applyGestureResult(
+                                                    companionWindowReorderGesture(
+                                                        latestSnapshot,
+                                                        latestEnabled,
+                                                        address,
+                                                        targetAddress,
+                                                        placement,
+                                                    ),
+                                                )
+                                            }
+                                            "resize" -> {
+                                                val window = latestSnapshot.windows.firstOrNull { it.address == address }
+                                                val dimensions = companionWindowResizeDimensions(
+                                                    latestSnapshot.windows,
+                                                    address,
+                                                    dragPoint - dragStart,
+                                                    mapBounds.width,
+                                                    mapBounds.height,
+                                                    8.dp.toPx(),
+                                                )
+                                                applyGestureResult(
+                                                    companionWindowResizeGesture(
+                                                        latestSnapshot,
+                                                        latestEnabled,
+                                                        address,
+                                                        CompanionWindowResizeEdge.BOTTOM_RIGHT,
+                                                        dimensions?.first ?: window?.width ?: 0,
+                                                        dimensions?.second ?: window?.height ?: 0,
+                                                        mapBounds.contains(dragPoint),
+                                                    ),
+                                                )
+                                            }
+                                            else -> if (target != null) move(address, target) else {
+                                                moveCancelled = true
+                                                gestureStatus = "Move cancelled; release over a workspace to commit."
+                                            }
+                                        }
+                                    }
                                 },
                                 onDrag = { change, amount -> if (draggingAddress != null) { change.consume(); dragPoint += amount } },
                             )
-                        } finally { draggingAddress = null }
+                        } finally {
+                            draggingAddress = null
+                            draggingMode = null
+                        }
                     }.semantics {
-                        contentDescription = "Workspace layout. Tap a window to focus; hold to move. No live video. Equivalent controls below."
+                        contentDescription = "Workspace layout. Tap a window to focus. In arrange mode, hold a tile and release on a measured target to commit; release outside to cancel."
                     },
             ) {
                 val inset = 8.dp.toPx()
@@ -185,12 +291,173 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                             )
                         }
                     }
+                    if (arranging && arrangementMode == "resize" && canResize && tile.address == focused.address) {
+                        val handleSize = 14.dp.toPx()
+                        drawRoundRect(
+                            color = scheme.primary,
+                            topLeft = Offset(x + tileSize.width - handleSize, y + tileSize.height - handleSize),
+                            size = Size(handleSize, handleSize),
+                            cornerRadius = CornerRadius(2.dp.toPx()),
+                        )
+                    }
                 }
             }
-            Text(when { draggingAddress != null -> "Release over a workspace to move"; !enabled -> "View only"; canMove -> "Tap to focus · hold to move"; else -> "Tap a window to focus" }, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            Text(
+                when {
+                    draggingAddress != null && draggingMode == "reorder" -> "Release over another tile to reorder; outside cancels"
+                    draggingAddress != null && draggingMode == "resize" -> "Release inside the layout to resize; outside cancels"
+                    draggingAddress != null -> "Release over a workspace to move"
+                    !enabled -> "View only"
+                    arrangementMode == "reorder" && canReorder -> "Tap to focus · hold a tile to reorder"
+                    arrangementMode == "resize" && canResize -> "Tap to focus · hold the corner handle to resize"
+                    canMove -> "Tap to focus · hold to move"
+                    else -> "Tap a window to focus"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
             Text("Window layout", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
         }
-        if (arranging && "move_window_to_workspace" in snapshot.capabilities && destinations.isNotEmpty()) {
+        if (arranging) {
+            HorizontalDivider(color = scheme.outlineVariant)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Arrange focused window", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "Drag is optional; buttons below perform the same committed operation.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = { arranging = false; draggingAddress = null; draggingMode = null }) {
+                        Icon(Icons.Rounded.Close, "Done arranging")
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = { arrangementMode = "workspace_move"; gestureStatus = null },
+                        enabled = destinations.isNotEmpty(),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text("Workspace") }
+                    TextButton(
+                        onClick = { arrangementMode = "reorder"; gestureStatus = null },
+                        enabled = windows.size > 1,
+                        modifier = Modifier.heightIn(min = 48.dp).semantics {
+                            if (!canReorder) stateDescription = "Unavailable: host tile reorder dispatch is not advertised."
+                        },
+                    ) { Text("Reorder tiles") }
+                    TextButton(
+                        onClick = { arrangementMode = "resize"; gestureStatus = null },
+                        enabled = geometry.isNotEmpty(),
+                        modifier = Modifier.heightIn(min = 48.dp).semantics {
+                            if (!canResize) stateDescription = "Unavailable: host tile resize dispatch is not advertised."
+                        },
+                    ) { Text("Resize tile") }
+                }
+                when (arrangementMode) {
+                    "reorder" -> {
+                        Text(
+                            if (canReorder) "Hold the focused tile and release over another tile, or choose a destination."
+                            else "Tile reorder unavailable: this host has no validated Hyprland dispatcher; no keyboard chord was guessed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (canReorder) scheme.onSurfaceVariant else scheme.error,
+                            modifier = Modifier.semantics {
+                                if (!canReorder) stateDescription = "Unavailable: host tile reorder dispatch is not advertised."
+                            },
+                        )
+                        windows.filter { it.address != focused.address }.forEach { targetWindow ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    targetWindow.app.ifBlank { targetWindow.title.ifBlank { "Window" } },
+                                    Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                TextButton(
+                                    onClick = {
+                                        applyGestureResult(
+                                            companionWindowReorderGesture(
+                                                latestSnapshot,
+                                                latestEnabled,
+                                                focused.address,
+                                                targetWindow.address,
+                                                CompanionWindowReorderPlacement.BEFORE,
+                                            ),
+                                        )
+                                    },
+                                    enabled = canReorder,
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) { Text("Before") }
+                                TextButton(
+                                    onClick = {
+                                        applyGestureResult(
+                                            companionWindowReorderGesture(
+                                                latestSnapshot,
+                                                latestEnabled,
+                                                focused.address,
+                                                targetWindow.address,
+                                                CompanionWindowReorderPlacement.AFTER,
+                                            ),
+                                        )
+                                    },
+                                    enabled = canReorder,
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) { Text("After") }
+                            }
+                        }
+                    }
+                    "resize" -> {
+                        Text(
+                            if (canResize) "Hold the focused tile’s corner handle and release inside the layout, or use a size button."
+                            else "Tile resize unavailable: this host has no validated Hyprland dispatcher; no keyboard chord was guessed.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (canResize) scheme.onSurfaceVariant else scheme.error,
+                            modifier = Modifier.semantics {
+                                if (!canResize) stateDescription = "Unavailable: host tile resize dispatch is not advertised."
+                            },
+                        )
+                        val currentWidth = focused.width ?: 0
+                        val currentHeight = focused.height ?: 0
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(
+                                "Wider" to (currentWidth + 80 to currentHeight),
+                                "Narrower" to ((currentWidth - 80).coerceAtLeast(1) to currentHeight),
+                                "Taller" to (currentWidth to currentHeight + 80),
+                                "Shorter" to (currentWidth to (currentHeight - 80).coerceAtLeast(1)),
+                            ).forEach { (label, dimensions) ->
+                                TextButton(
+                                    onClick = {
+                                        applyGestureResult(
+                                            companionWindowResizeGesture(
+                                                latestSnapshot,
+                                                latestEnabled,
+                                                focused.address,
+                                                CompanionWindowResizeEdge.BOTTOM_RIGHT,
+                                                dimensions.first,
+                                                dimensions.second,
+                                            ),
+                                        )
+                                    },
+                                    enabled = canResize,
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                ) { Text(label, maxLines = 1) }
+                            }
+                        }
+                    }
+                }
+                gestureStatus?.let { status ->
+                    Text(
+                        status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (status.contains("unavailable", ignoreCase = true) || status.contains("no validated", ignoreCase = true)) scheme.error else scheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+            }
+        }
+        if (arranging && arrangementMode == "workspace_move" && "move_window_to_workspace" in snapshot.capabilities && destinations.isNotEmpty()) {
             LazyRow(
                 modifier = Modifier.onGloballyPositioned {
                     dropBounds = it.boundsInRoot()
@@ -292,7 +559,6 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                 if (arranging && "move_window_to_workspace" in snapshot.capabilities) {
                     HorizontalDivider(color = scheme.outlineVariant)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { arranging = false }) { Icon(Icons.Rounded.Close, "Done arranging") }
                         Row(
                             Modifier.weight(1f).heightIn(min = 48.dp).drawWithContent {
                                 // Move the drawing, not the gesture's coordinate system.
@@ -362,8 +628,8 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                 }
             }
         }
-        if (!arranging && "move_window_to_workspace" in snapshot.capabilities && destinations.isNotEmpty()) {
-            TextButton(onClick = { arranging = !arranging }, enabled = enabled, shape = RoundedCornerShape(8.dp)) {
+        if (!arranging && hasArrangementUi) {
+            TextButton(onClick = { arranging = true; gestureStatus = null }, enabled = true, shape = RoundedCornerShape(8.dp)) {
                 Text("Arrange windows")
             }
         }
