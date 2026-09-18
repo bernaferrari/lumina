@@ -1,7 +1,7 @@
 //! Sunshine sessions are independent of the companion transport and its decoder.
 use crate::audio::{SunshineOpusDecoder, SUNSHINE_AUDIO_CHANNELS, SUNSHINE_AUDIO_SAMPLE_RATE};
 use crate::LuminaEncodedPacket;
-use lumina_sunshine::{Identity, InputEvent, Session, SessionConfig};
+use lumina_sunshine::{Identity, InputEvent, Session, SessionConfig, SunshineEndpoint};
 use parking_lot::Mutex;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
@@ -29,6 +29,8 @@ pub enum SunshineError {
     /// audio-encode is disabled and callers request playback.
     #[error("Sunshine audio playback is unavailable in this build")]
     AudioUnavailable,
+    #[error("Sunshine endpoint is unavailable; check its address family and local receive ports")]
+    EndpointUnavailable,
 }
 
 const MAX_AUDIO_PACKETS_PER_POLL: usize = 32;
@@ -47,27 +49,9 @@ pub struct SunshineAudioFrame {
 }
 
 fn validate_host(host: &str) -> Result<(), SunshineError> {
-    if host.is_empty()
-        || host.len() > 253
-        || !host.split('.').all(|label| {
-            !label.is_empty()
-                && label.len() <= 63
-                && label
-                    .as_bytes()
-                    .first()
-                    .is_some_and(u8::is_ascii_alphanumeric)
-                && label
-                    .as_bytes()
-                    .last()
-                    .is_some_and(u8::is_ascii_alphanumeric)
-                && label
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
-        })
-    {
-        return Err(SunshineError::InvalidInput);
-    }
-    Ok(())
+    SunshineEndpoint::parse(host)
+        .map(|_| ())
+        .map_err(|_| SunshineError::InvalidInput)
 }
 
 fn read_identity(json: &str) -> Result<Identity, SunshineError> {
@@ -95,8 +79,14 @@ pub fn sunshine_pair(
 ) -> Result<String, SunshineError> {
     validate_host(&host)?;
     let identity = read_identity(&identity_json)?;
-    let paired =
-        lumina_sunshine::pair(&host, &pin, identity).map_err(|_| SunshineError::Pairing)?;
+    let paired = lumina_sunshine::pair(&host, &pin, identity).map_err(|error| match error {
+        lumina_sunshine::Error::InvalidEndpoint(_) => SunshineError::InvalidInput,
+        lumina_sunshine::Error::EndpointResolution(_)
+        | lumina_sunshine::Error::ReceiveSocketUnavailable { .. } => {
+            SunshineError::EndpointUnavailable
+        }
+        _ => SunshineError::Pairing,
+    })?;
     serde_json::to_string(&paired).map_err(|_| SunshineError::Identity)
 }
 
@@ -147,6 +137,11 @@ impl SunshineConnection {
         let session = Session::start(&host, &identity, config).map_err(|error| match error {
             lumina_sunshine::Error::CodecUnavailable { .. } => SunshineError::UnsupportedCodec,
             lumina_sunshine::Error::HostBusy => SunshineError::HostBusy,
+            lumina_sunshine::Error::InvalidEndpoint(_) => SunshineError::InvalidInput,
+            lumina_sunshine::Error::EndpointResolution(_)
+            | lumina_sunshine::Error::ReceiveSocketUnavailable { .. } => {
+                SunshineError::EndpointUnavailable
+            }
             _ => SunshineError::Session,
         })?;
         let session = Arc::new(Mutex::new(Some(session)));
@@ -342,19 +337,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validates_only_plain_hostnames() {
-        for host in ["192.168.0.169", "omarchy", "desktop.tailnet.ts.net"] {
+    fn validates_dns_ip_ipv6_and_custom_sunshine_base_ports() {
+        for host in [
+            "192.168.0.169",
+            "omarchy",
+            "desktop.tailnet.ts.net",
+            "desktop:48089",
+            "[::1]",
+            "[2001:db8::10]:48089",
+        ] {
             assert!(validate_host(host).is_ok());
         }
         for host in [
             "",
             "https://desktop",
-            "desktop:47989",
+            "desktop:1028",
+            "desktop:65515",
             "desktop/path",
             "host?key=x",
             "-host",
             "a..b",
             "host\n",
+            "2001:db8::10",
+            "[::1",
+            "[::1]:nope",
         ] {
             assert!(validate_host(host).is_err());
         }

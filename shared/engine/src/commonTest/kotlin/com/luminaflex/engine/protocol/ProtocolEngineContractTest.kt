@@ -5,7 +5,11 @@ import com.luminaflex.domain.model.StreamMetrics
 import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.model.StreamingSettings
 import com.luminaflex.domain.model.TransportType
+import com.luminaflex.engine.rdp.RdpUploadBackend
+import com.luminaflex.engine.rdp.RdpUploadTarget
 import com.luminaflex.engine.rdp.RdpProtocolEngine
+import com.luminaflex.engine.rdp.resolveRdpUploadTarget
+import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.engine.vnc.VncProtocolEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -14,8 +18,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Common truthfulness contract for every active [ProtocolEngine] adapter. */
@@ -60,6 +66,59 @@ class ProtocolEngineContractTest {
     }
 
     @Test
+    fun active_vnc_and_rdp_adapters_fail_closed_before_connect() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob())
+        val vnc = VncProtocolEngine(scope = scope)
+        val rdp = RdpProtocolEngine(scope)
+        try {
+            // Display selection is implemented by both adapters, so a disconnected
+            // engine must report unavailable state rather than claim success.
+            assertFailure(vnc.selectDisplay(0))
+            assertFailure(rdp.selectDisplay(0))
+
+            assertUnsupported(vnc.sendCurtain(true))
+            assertUnsupported(rdp.sendCurtain(true))
+            assertUnsupported(vnc.sendStreamConfig(1920, 1080, 4_000, 60, "srgb"))
+            assertUnsupported(rdp.sendStreamConfig(1920, 1080, 4_000, 60, "srgb"))
+            assertUnsupported(vnc.sendPermissionRequest("input", "testing"))
+            assertUnsupported(rdp.sendPermissionRequest("input", "testing"))
+            assertUnsupported(vnc.sendPermissionResponse("input", false, PermissionScope.ONCE))
+            assertUnsupported(rdp.sendPermissionResponse("input", false, PermissionScope.ONCE))
+
+            // VNC's QUIC file channel has no target-directory parameter; it must
+            // reject the request before opening a transport and dropping the path.
+            assertUnsupported(vnc.uploadFileToRemote("local.txt", "share:/target"))
+            // RDP accepts only directory identities it advertises in listings.
+            assertUnsupported(rdp.uploadFileToRemote("local.txt", "unqualified-target"))
+            assertUnsupported(rdp.requestFileTransfer(FileTransferRequest("remote.txt", TransferDirection.DOWNLOAD)))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun native_adapters_keep_permission_operations_explicitly_unsupported() = runBlocking {
+        val engines: List<ProtocolEngine> = listOf(
+            LuminaProtocolEngine(RustEngineBridge(), TransportType.QUIC),
+            LuminaProtocolEngine(RustEngineBridge(), TransportType.MOQ),
+            WebRtcProtocolEngine(RustEngineBridge()),
+        )
+
+        engines.forEach { engine ->
+            assertUnsupported(engine.sendPermissionRequest("input", "testing"))
+            assertUnsupported(engine.sendPermissionResponse("input", false, PermissionScope.ONCE))
+        }
+    }
+
+    @Test
+    fun rdp_upload_targets_preserve_advertised_directory_identity() {
+        assertEquals(RdpUploadTarget(RdpUploadBackend.SHARE, ""), resolveRdpUploadTarget(""))
+        assertEquals(RdpUploadTarget(RdpUploadBackend.SHARE, "nested/folder"), resolveRdpUploadTarget("share:/nested/folder"))
+        assertEquals(RdpUploadTarget(RdpUploadBackend.WINDOWS_SFTP, "Users/remote"), resolveRdpUploadTarget("windows:/Users/remote"))
+        assertNull(resolveRdpUploadTarget("nested/folder"))
+    }
+
+    @Test
     fun legacy_capability_profiles_do_not_advertise_audio_or_collaboration() {
         val vnc = StreamQualityProfiles.vncClientCapability()
         val rdp = StreamQualityProfiles.rdpClientCapability()
@@ -84,9 +143,12 @@ class ProtocolEngineContractTest {
         }
     }
 
-    private fun assertUnsupported(result: Result<*>) {
+    private fun assertFailure(result: Result<*>) {
         assertTrue(result.isFailure)
-        assertIs<UnsupportedOperationException>(result.exceptionOrNull())
+    }
+
+    private fun assertUnsupported(result: Result<*>) {
+        assertIs<UnsupportedProtocolOperation>(result.exceptionOrNull())
     }
 
     private class MinimalEngine : ProtocolEngine {

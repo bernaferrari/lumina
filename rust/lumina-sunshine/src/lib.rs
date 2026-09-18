@@ -11,7 +11,7 @@ use starfire_core::rtsp::AnnounceConfig;
 use starfire_core::video::AccessUnit;
 pub use starfire_core::video::Codec;
 use std::collections::VecDeque;
-use std::net::{Ipv6Addr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 mod input_crypto;
 mod media_crypto;
@@ -37,6 +37,9 @@ pub(crate) const ENC_AUDIO: u32 = 0x04;
 const CODEC_AV1_MAIN8: u32 = 0x10000;
 const CODEC_HEVC_MAIN8: u32 = 0x100;
 const CODEC_H264: u32 = 0x1;
+const DEFAULT_SUNSHINE_PORT: u16 = 47_989;
+const MIN_SUNSHINE_PORT: u16 = 1_029;
+const MAX_SUNSHINE_PORT: u16 = 65_514;
 
 fn codec_advertised(mask: u32, codec: Codec) -> bool {
     match codec {
@@ -50,8 +53,176 @@ fn can_resume_desktop(current_game: u32, desktop_app_id: &str) -> bool {
     current_game != 0 && current_game.to_string() == desktop_app_id
 }
 
+/// A Sunshine endpoint is expressed using the configurable base port. Sunshine
+/// derives HTTPS, RTSP, video, control, and audio ports from this value; the
+/// RTSP SETUP response remains authoritative for the server-side media ports.
+/// Keeping this separate from [`Identity`] is deliberate: a pinned certificate
+/// is not tied to one DNS result or address family.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SunshineEndpoint {
+    host: String,
+    base_port: u16,
+}
+
+impl SunshineEndpoint {
+    pub const DEFAULT_PORT: u16 = DEFAULT_SUNSHINE_PORT;
+
+    pub fn parse(value: &str) -> Result<Self, Error> {
+        if value.is_empty() || value.len() > 320 || value.chars().any(char::is_whitespace) {
+            return Err(Error::InvalidEndpoint(
+                "endpoint must be non-empty and bounded".into(),
+            ));
+        }
+
+        let (host, base_port) = if let Some(rest) = value.strip_prefix('[') {
+            let (host, suffix) = rest
+                .split_once(']')
+                .ok_or_else(|| Error::InvalidEndpoint("IPv6 endpoint is not closed".into()))?;
+            let port = match suffix {
+                "" => DEFAULT_SUNSHINE_PORT,
+                value => value
+                    .strip_prefix(':')
+                    .ok_or_else(|| {
+                        Error::InvalidEndpoint("IPv6 endpoint has a malformed port".into())
+                    })
+                    .and_then(parse_base_port)?,
+            };
+            (host, port)
+        } else if value.matches(':').count() == 1 {
+            let (host, port) = value
+                .rsplit_once(':')
+                .ok_or_else(|| Error::InvalidEndpoint("endpoint has a malformed port".into()))?;
+            (host, parse_base_port(port)?)
+        } else if value.contains(':') {
+            return Err(Error::InvalidEndpoint(
+                "IPv6 endpoint must use [address]:port notation".into(),
+            ));
+        } else {
+            (value, DEFAULT_SUNSHINE_PORT)
+        };
+
+        Self::new(host, base_port)
+    }
+
+    pub fn new(host: impl AsRef<str>, base_port: u16) -> Result<Self, Error> {
+        if !(MIN_SUNSHINE_PORT..=MAX_SUNSHINE_PORT).contains(&base_port) {
+            return Err(Error::InvalidEndpoint(format!(
+                "base port must be between {MIN_SUNSHINE_PORT} and {MAX_SUNSHINE_PORT}"
+            )));
+        }
+        Ok(Self {
+            host: normalize_host(host.as_ref())?,
+            base_port,
+        })
+    }
+
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    pub fn base_port(&self) -> u16 {
+        self.base_port
+    }
+
+    pub fn https_port(&self) -> u16 {
+        self.base_port - 5
+    }
+
+    pub fn pairing_port(&self) -> u16 {
+        self.base_port
+    }
+
+    pub fn rtsp_port(&self) -> u16 {
+        self.base_port + 21
+    }
+
+    pub fn video_port(&self) -> u16 {
+        self.base_port + 9
+    }
+
+    pub fn control_port(&self) -> u16 {
+        self.base_port + 10
+    }
+
+    pub fn audio_port(&self) -> u16 {
+        self.base_port + 11
+    }
+
+    fn address(&self, port: u16) -> String {
+        if self.host.parse::<IpAddr>().is_ok_and(|ip| ip.is_ipv6()) {
+            format!("[{}]:{port}", self.host)
+        } else {
+            format!("{}:{port}", self.host)
+        }
+    }
+
+    fn rtsp_url(&self, port: u16) -> String {
+        format!("rtsp://{}", self.address(port))
+    }
+}
+
+fn parse_base_port(value: &str) -> Result<u16, Error> {
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(Error::InvalidEndpoint("base port is not numeric".into()));
+    }
+    let port = value
+        .parse::<u16>()
+        .map_err(|_| Error::InvalidEndpoint("base port is out of range".into()))?;
+    if !(MIN_SUNSHINE_PORT..=MAX_SUNSHINE_PORT).contains(&port) {
+        return Err(Error::InvalidEndpoint(format!(
+            "base port must be between {MIN_SUNSHINE_PORT} and {MAX_SUNSHINE_PORT}"
+        )));
+    }
+    Ok(port)
+}
+
+fn normalize_host(host: &str) -> Result<String, Error> {
+    if host.is_empty() || host.len() > 253 || host.chars().any(char::is_control) {
+        return Err(Error::InvalidEndpoint(
+            "host is empty or exceeds the 253-byte limit".into(),
+        ));
+    }
+    if let Ok(address) = host.parse::<IpAddr>() {
+        return Ok(address.to_string());
+    }
+    if host.contains(':') || host.contains('/') || host.contains('\\') || host.contains('?') {
+        return Err(Error::InvalidEndpoint(
+            "host is not a DNS name or IP literal".into(),
+        ));
+    }
+    if !host.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && label
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+            && label
+                .as_bytes()
+                .last()
+                .is_some_and(u8::is_ascii_alphanumeric)
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    }) {
+        return Err(Error::InvalidEndpoint(
+            "host is not a valid DNS name".into(),
+        ));
+    }
+    Ok(host.to_owned())
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("invalid Sunshine endpoint: {0}")]
+    InvalidEndpoint(String),
+    #[error("Sunshine endpoint could not be resolved: {0}")]
+    EndpointResolution(String),
+    #[error("Sunshine {stream} receive socket unavailable: {reason}")]
+    ReceiveSocketUnavailable {
+        stream: &'static str,
+        reason: String,
+    },
     #[error("protocol: {0}")]
     Protocol(String),
     #[error("invalid identity: {0}")]
@@ -113,7 +284,16 @@ impl Identity {
 
 /// Run the PIN ladder and return a persistable identity. Pairing cannot bypass
 /// host certificate validation: the returned certificate is mandatory for mTLS.
-pub fn pair(host: &str, pin: &str, mut identity: Identity) -> Result<Identity, Error> {
+pub fn pair(host: &str, pin: &str, identity: Identity) -> Result<Identity, Error> {
+    let endpoint = SunshineEndpoint::parse(host)?;
+    pair_endpoint(&endpoint, pin, identity)
+}
+
+pub fn pair_endpoint(
+    endpoint: &SunshineEndpoint,
+    pin: &str,
+    mut identity: Identity,
+) -> Result<Identity, Error> {
     if pin.len() != 4 || !pin.bytes().all(|b| b.is_ascii_digit()) {
         return Err(Error::Identity(
             "PIN must contain four decimal digits".into(),
@@ -129,7 +309,8 @@ pub fn pair(host: &str, pin: &str, mut identity: Identity) -> Result<Identity, E
         return Err(Error::Identity("invalid client identifier".into()));
     }
     inner.device_name = pairing::query_component(&inner.device_name);
-    let mut pairing_client = PairingClient::new(host, 47989, inner.clone());
+    let mut pairing_client =
+        PairingClient::new(endpoint.host(), endpoint.pairing_port(), inner.clone());
     pairing_client.timeout = Duration::from_secs(120);
     let salt = starfire_core::pairing::crypto::random_bytes::<16>()?;
     let server_der = pairing::pair_verified(&pairing_client, &salt, pin)?;
@@ -138,9 +319,49 @@ pub fn pair(host: &str, pin: &str, mut identity: Identity) -> Result<Identity, E
         &inner.key_pem,
         Some(server_der.clone()),
     )?;
-    pairing_client.pair_challenge(&https, 47984)?;
+    pairing_client.pair_challenge(&https, endpoint.https_port())?;
     identity.server_cert_der = Some(server_der);
     Ok(identity)
+}
+
+/// Owns a newly launched host session until the local transport has completed
+/// setup. Any error after `/launch` therefore cancels only the launch owned by
+/// this attempt; a resumed or independently owned host session is untouched.
+struct SessionSetup {
+    client: Option<PairedClient>,
+    launched: bool,
+}
+
+impl SessionSetup {
+    fn new(client: PairedClient) -> Self {
+        Self {
+            client: Some(client),
+            launched: false,
+        }
+    }
+
+    fn client(&self) -> &PairedClient {
+        self.client.as_ref().expect("setup client is present")
+    }
+
+    fn mark_launched(&mut self) {
+        self.launched = true;
+    }
+
+    fn disarm(mut self) -> PairedClient {
+        self.launched = false;
+        self.client.take().expect("setup client is present")
+    }
+}
+
+impl Drop for SessionSetup {
+    fn drop(&mut self) {
+        if self.launched {
+            if let Some(client) = self.client.as_ref() {
+                let _ = client.cancel();
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -391,6 +612,15 @@ impl Session {
     /// Start only after codec policy has selected an advertised codec. This
     /// method never cancels an existing host session before launching.
     pub fn start(host: &str, identity: &Identity, config: SessionConfig) -> Result<Self, Error> {
+        let endpoint = SunshineEndpoint::parse(host)?;
+        Self::start_endpoint(&endpoint, identity, config)
+    }
+
+    pub fn start_endpoint(
+        endpoint: &SunshineEndpoint,
+        identity: &Identity,
+        config: SessionConfig,
+    ) -> Result<Self, Error> {
         if config.width == 0
             || config.height == 0
             || config.width > 7680
@@ -417,21 +647,27 @@ impl Session {
             &identity.key_pem,
             Some(cert),
         )?;
-        let client = PairedClient::new(https, host, 47984, &identity.unique_id);
+        let mut setup = SessionSetup::new(PairedClient::new(
+            https,
+            endpoint.host(),
+            endpoint.https_port(),
+            &identity.unique_id,
+        ));
         let launch = LaunchConfig {
             width: config.width,
             height: config.height,
             fps: config.fps,
             ..Default::default()
         };
-        let info = client.server_info()?;
+        let info = setup.client().server_info()?;
         let codec_ok = codec_advertised(info.server_codec_mode_support.unwrap_or(0), config.codec);
         if !codec_ok {
             return Err(Error::CodecUnavailable {
                 requested: config.codec,
             });
         }
-        let app_id = client
+        let app_id = setup
+            .client()
             .applist()?
             .into_iter()
             .find(|app| app.title.eq_ignore_ascii_case("Desktop"))
@@ -446,7 +682,12 @@ impl Session {
             if !can_resume_desktop(current_game, &app_id) {
                 return Err(Error::HostBusy);
             }
-            Some(client.resume(&launch).map_err(|_| Error::HostBusy)?)
+            Some(
+                setup
+                    .client()
+                    .resume(&launch)
+                    .map_err(|_| Error::HostBusy)?,
+            )
         } else {
             None
         };
@@ -460,125 +701,51 @@ impl Session {
         let owns_launched_app = resumed.is_none();
         let launched = match resumed {
             Some(session) => session,
-            None => client.launch(&app_id, &launch)?,
+            None => setup.client().launch(&app_id, &launch)?,
         };
-        let rtsp_port = match rtsp::port_from_url(&launched.rtsp_url) {
-            Ok(port) => port,
-            Err(error) => {
-                if owns_launched_app {
-                    let _ = client.cancel();
-                }
-                return Err(error);
-            }
-        };
+        if owns_launched_app {
+            setup.mark_launched();
+        }
+        let rtsp_port =
+            match rtsp::port_from_url_with_default(&launched.rtsp_url, endpoint.rtsp_port()) {
+                Ok(port) => port,
+                Err(error) => return Err(error),
+            };
         // Bind before RTSP SETUP so the advertised client ports belong to
         // this session. Fixed 50000/50001 ports made two viewers contend for
         // the same receive sockets and could fail an unrelated session.
-        let video = match bind_receive_socket(host) {
-            Ok(v) => v,
-            Err(e) => {
-                if owns_launched_app {
-                    let _ = client.cancel();
-                }
-                return Err(e.into());
-            }
-        };
-        let audio = match bind_receive_socket(host) {
-            Ok(v) => v,
-            Err(e) => {
-                if owns_launched_app {
-                    let _ = client.cancel();
-                }
-                return Err(e.into());
-            }
-        };
+        let ReceiveSockets { video, audio } = allocate_receive_sockets(endpoint)?;
         let client_ports = rtsp::ClientPorts {
             video: video.local_addr()?.port(),
             audio: audio.local_addr()?.port(),
         };
-        let setup = match rtsp::handshake(
-            &format!("rtsp://{}:{rtsp_port}", format_host(host)),
+        let setup_result = rtsp::handshake(
+            &endpoint.rtsp_url(rtsp_port),
             &announced,
             config.codec,
             client_ports,
-        ) {
-            Ok(v) => v,
-            Err(e) => {
-                if owns_launched_app {
-                    let _ = client.cancel();
-                }
-                return Err(e.into());
-            }
-        };
-        let encryption_enabled = match rtsp::selected_encryption(&setup.sdp) {
-            Ok(value) => value,
-            Err(error) => {
-                if owns_launched_app {
-                    let _ = client.cancel();
-                }
-                return Err(error);
-            }
-        };
-        let addr = match format!("{}:{}", format_host(host), setup.ports.control_port)
-            .to_socket_addrs()
-            .and_then(|mut a| {
-                a.next().ok_or_else(|| {
-                    std::io::Error::new(std::io::ErrorKind::AddrNotAvailable, "no control address")
-                })
-            }) {
-            Ok(v) => v,
-            Err(e) => {
-                if owns_launched_app {
-                    let _ = client.cancel();
-                }
-                return Err(e.into());
-            }
-        };
+        )?;
+        let encryption_enabled = rtsp::selected_encryption(&setup_result.sdp)?;
+        let addr = resolve_host(endpoint, setup_result.ports.control_port)?;
         let control = match starfire_core::control::ControlChannel::connect(
             addr,
-            setup.control_connect_data,
+            setup_result.control_connect_data,
             1,
             0,
             Duration::from_secs(6),
         ) {
             Ok(v) => v,
-            Err(e) => {
-                if owns_launched_app {
-                    let _ = client.cancel();
-                }
-                return Err(e.into());
-            }
+            Err(e) => return Err(e.into()),
         };
-        if let Err(e) = video.connect(format!("{}:{}", format_host(host), setup.ports.video_port)) {
-            if owns_launched_app {
-                let _ = client.cancel();
-            }
-            return Err(e.into());
-        }
-        if let Err(e) = video.set_nonblocking(true) {
-            if owns_launched_app {
-                let _ = client.cancel();
-            }
-            return Err(e.into());
-        }
-        if let Err(e) = audio.connect(format!("{}:{}", format_host(host), setup.ports.audio_port)) {
-            if owns_launched_app {
-                let _ = client.cancel();
-            }
-            return Err(e.into());
-        }
-        if let Err(e) = audio.set_nonblocking(true) {
-            if owns_launched_app {
-                let _ = client.cancel();
-            }
-            return Err(e.into());
-        }
+        connect_socket(&video, endpoint, setup_result.ports.video_port, "video")?;
+        connect_socket(&audio, endpoint, setup_result.ports.audio_port, "audio")?;
+        let client = setup.disarm();
         let mut out = Self {
             client,
             control,
             video,
             audio,
-            ping_payload: setup.ping_payload,
+            ping_payload: setup_result.ping_payload,
             ping_seq: 0,
             last_ping: Instant::now() - Duration::from_secs(1),
             depacketizer: reassembly::Reassembler::new(config.codec),
@@ -883,31 +1050,64 @@ impl Session {
     }
 }
 
-fn format_host(host: &str) -> String {
-    let trimmed = host.trim_start_matches('[').trim_end_matches(']');
-    if trimmed.parse::<Ipv6Addr>().is_ok() {
-        format!("[{trimmed}]")
-    } else {
-        trimmed.to_owned()
-    }
+fn resolve_host(endpoint: &SunshineEndpoint, port: u16) -> Result<SocketAddr, Error> {
+    endpoint
+        .address(port)
+        .to_socket_addrs()
+        .map_err(|error| Error::EndpointResolution(error.to_string()))?
+        .next()
+        .ok_or_else(|| Error::EndpointResolution("no address was returned by DNS".into()))
 }
 
-fn bind_receive_socket(host: &str) -> Result<UdpSocket, Error> {
-    let endpoint = format!("{}:0", format_host(host));
-    let addresses: Vec<_> = endpoint.to_socket_addrs()?.collect();
-    for address in addresses {
-        let bind_address = if address.is_ipv4() {
-            "0.0.0.0:0"
-        } else {
-            "[::]:0"
-        };
-        if let Ok(socket) = UdpSocket::bind(bind_address) {
-            return Ok(socket);
-        }
-    }
-    Err(Error::Protocol(format!(
-        "no local receive socket available for endpoint {host}"
-    )))
+fn bind_receive_socket(
+    endpoint: &SunshineEndpoint,
+    stream: &'static str,
+) -> Result<UdpSocket, Error> {
+    let remote = resolve_host(endpoint, endpoint.rtsp_port())?;
+    let bind_address = if remote.is_ipv4() {
+        SocketAddr::from(([0, 0, 0, 0], 0))
+    } else {
+        SocketAddr::from(([0u16; 8], 0))
+    };
+    UdpSocket::bind(bind_address).map_err(|error| Error::ReceiveSocketUnavailable {
+        stream,
+        reason: error.to_string(),
+    })
+}
+
+struct ReceiveSockets {
+    video: UdpSocket,
+    audio: UdpSocket,
+}
+
+fn allocate_receive_sockets(endpoint: &SunshineEndpoint) -> Result<ReceiveSockets, Error> {
+    // If audio allocation fails, the already-created video socket is dropped
+    // before the error leaves this function. No partially allocated receive
+    // endpoint can escape into a later session.
+    let video = bind_receive_socket(endpoint, "video")?;
+    let audio = bind_receive_socket(endpoint, "audio")?;
+    Ok(ReceiveSockets { video, audio })
+}
+
+fn connect_socket(
+    socket: &UdpSocket,
+    endpoint: &SunshineEndpoint,
+    port: u16,
+    stream: &'static str,
+) -> Result<(), Error> {
+    let address = resolve_host(endpoint, port)?;
+    socket
+        .connect(address)
+        .map_err(|error| Error::ReceiveSocketUnavailable {
+            stream,
+            reason: error.to_string(),
+        })?;
+    socket
+        .set_nonblocking(true)
+        .map_err(|error| Error::ReceiveSocketUnavailable {
+            stream,
+            reason: error.to_string(),
+        })
 }
 
 pub fn encode_text_input(text: &str) -> Result<Vec<u8>, Error> {
@@ -946,6 +1146,78 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn endpoint_supports_dns_ipv4_ipv6_and_sunshine_port_families() {
+        let default = SunshineEndpoint::parse("omarchy").unwrap();
+        assert_eq!(default.host(), "omarchy");
+        assert_eq!(default.base_port(), 47_989);
+        assert_eq!(default.https_port(), 47_984);
+        assert_eq!(default.rtsp_port(), 48_010);
+        assert_eq!(default.video_port(), 47_998);
+        assert_eq!(default.control_port(), 47_999);
+        assert_eq!(default.audio_port(), 48_000);
+
+        let custom = SunshineEndpoint::parse("desktop.tailnet.ts.net:48089").unwrap();
+        assert_eq!(custom.base_port(), 48_089);
+        assert_eq!(custom.https_port(), 48_084);
+        assert_eq!(
+            custom.rtsp_url(custom.rtsp_port()),
+            "rtsp://desktop.tailnet.ts.net:48110"
+        );
+
+        let ipv6 = SunshineEndpoint::parse("[2001:db8::10]:48089").unwrap();
+        assert_eq!(ipv6.host(), "2001:db8::10");
+        assert_eq!(
+            ipv6.rtsp_url(ipv6.rtsp_port()),
+            "rtsp://[2001:db8::10]:48110"
+        );
+        assert!(SunshineEndpoint::parse("2001:db8::10").is_err());
+        assert!(SunshineEndpoint::parse("desktop:1028").is_err());
+        assert!(SunshineEndpoint::parse("desktop:65515").is_err());
+    }
+
+    #[test]
+    fn receive_sockets_are_unique_and_ignore_occupied_legacy_defaults() {
+        let _legacy_video = UdpSocket::bind("0.0.0.0:50000").unwrap();
+        let _legacy_audio = UdpSocket::bind("0.0.0.0:50001").unwrap();
+        let endpoint = SunshineEndpoint::new("127.0.0.1", DEFAULT_SUNSHINE_PORT).unwrap();
+        let first = allocate_receive_sockets(&endpoint).unwrap();
+        let second = allocate_receive_sockets(&endpoint).unwrap();
+        let first_ports = [
+            first.video.local_addr().unwrap().port(),
+            first.audio.local_addr().unwrap().port(),
+        ];
+        let second_ports = [
+            second.video.local_addr().unwrap().port(),
+            second.audio.local_addr().unwrap().port(),
+        ];
+        assert_ne!(first_ports[0], first_ports[1]);
+        assert_ne!(second_ports[0], second_ports[1]);
+        assert!(first_ports
+            .iter()
+            .all(|port| ![50000, 50001].contains(port)));
+        assert!(second_ports
+            .iter()
+            .all(|port| ![50000, 50001].contains(port)));
+        assert!(first_ports.iter().all(|port| !second_ports.contains(port)));
+    }
+
+    #[test]
+    fn setup_ownership_disarms_without_cancelling_a_resumed_session() {
+        let identity = Identity::generate("test").unwrap();
+        let https =
+            starfire_core::https::HttpsClient::new(&identity.cert_pem, &identity.key_pem, None)
+                .unwrap();
+        let setup = SessionSetup::new(PairedClient::new(
+            https,
+            "127.0.0.1",
+            DEFAULT_SUNSHINE_PORT - 5,
+            &identity.unique_id,
+        ));
+        let _client = setup.disarm();
+    }
+
     #[test]
     fn codec_mode_bits_are_independent() {
         assert!(codec_advertised(0x10101, Codec::Av1));

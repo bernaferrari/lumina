@@ -22,7 +22,10 @@ import com.luminaflex.engine.protocol.ProtocolEngine
 import com.luminaflex.engine.protocol.RemoteDirShortcut
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
 import com.luminaflex.engine.protocol.RemoteFileEntry
+import com.luminaflex.engine.protocol.TransferDirection
+import com.luminaflex.engine.protocol.UnsupportedProtocolOperation
 import com.luminaflex.engine.protocol.VideoFrame
+import com.luminaflex.engine.protocol.unsupportedProtocolOperation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -216,7 +219,7 @@ class RdpProtocolEngine(
     }
 
     override suspend fun sendCurtain(enabled: Boolean): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Curtain mode is not available over RDP"))
+        unsupportedProtocolOperation("Curtain mode is not available over RDP")
 
     override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = runCatching {
         when {
@@ -262,6 +265,11 @@ class RdpProtocolEngine(
     }
 
     override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = runCatching {
+        if (request.direction != TransferDirection.UPLOAD) {
+            throw UnsupportedProtocolOperation(
+                "RDP generic transfer does not support downloads; use downloadRemoteFile",
+            )
+        }
         val fileName = request.path.substringAfterLast('/').substringAfterLast('\\')
         val bytes =
             if (sshTunnel != null) {
@@ -291,43 +299,48 @@ class RdpProtocolEngine(
         FileTransferHandle(id = "rdp-download-$remotePath", totalBytes = bytes)
     }
 
-    override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> = runCatching {
-        val fileName = localPath.substringAfterLast('/').substringAfterLast('\\')
-        val bytes =
-            when {
-                remoteDirectory.startsWith(WINDOWS_ROOT) -> {
-                    ensureSftpOpen()
-                    val remoteDir = remoteDirectory.removePrefix(WINDOWS_ROOT).trimStart('/')
-                    val remotePath =
-                        if (remoteDir.isBlank()) {
-                            fileName
-                        } else {
-                            "${remoteDir.trimEnd('/')}/$fileName"
-                        }
-                    PlatformRust.rdpSftpUpload(localPath, remotePath)
+    override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> {
+        val target =
+            resolveRdpUploadTarget(remoteDirectory)
+                ?: return unsupportedProtocolOperation(
+                    "RDP upload target must be a listed share: or windows: directory",
+                )
+        return runCatching {
+            val fileName = localPath.substringAfterLast('/').substringAfterLast('\\')
+            val bytes =
+                when (target.backend) {
+                    RdpUploadBackend.WINDOWS_SFTP -> {
+                        ensureSftpOpen()
+                        val remotePath =
+                            if (target.directory.isBlank()) {
+                                fileName
+                            } else {
+                                "${target.directory.trimEnd('/')}/$fileName"
+                            }
+                        PlatformRust.rdpSftpUpload(localPath, remotePath)
+                    }
+                    RdpUploadBackend.SHARE -> {
+                        val remotePath =
+                            if (target.directory.isBlank()) {
+                                fileName
+                            } else {
+                                "${target.directory.trimEnd('/')}/$fileName"
+                            }
+                        PlatformRust.rdpShareUploadLocal(localPath, remotePath)
+                    }
                 }
-                else -> {
-                    val remoteDir = remoteDirectory.removePrefix(SHARE_ROOT).trimStart('/')
-                    val remotePath =
-                        if (remoteDir.isBlank()) {
-                            fileName
-                        } else {
-                            "${remoteDir.trimEnd('/')}/$fileName"
-                        }
-                    PlatformRust.rdpShareUploadLocal(localPath, remotePath)
-                }
-            }
-        FileTransferHandle(id = "rdp-upload-$fileName", totalBytes = bytes)
+            FileTransferHandle(id = "rdp-upload-$fileName", totalBytes = bytes)
+        }
     }
 
     override suspend fun startAudio(): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Audio is not available over RDP"))
+        unsupportedProtocolOperation("Audio is not available over RDP")
 
     override suspend fun stopAudio(): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Audio is not available over RDP"))
+        unsupportedProtocolOperation("Audio is not available over RDP")
 
     override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Audio is not available over RDP"))
+        unsupportedProtocolOperation("Audio is not available over RDP")
 
     private fun refreshDisplays() {
         val displays = PlatformRust.rdpListDisplays()
@@ -535,6 +548,39 @@ private fun SshTunnelConfig.toRust() = com.luminaflex.engine.platform.VncSshConf
 
 private const val SHARE_ROOT = "share:"
 private const val WINDOWS_ROOT = "windows:"
+
+internal enum class RdpUploadBackend { SHARE, WINDOWS_SFTP }
+
+internal data class RdpUploadTarget(
+    val backend: RdpUploadBackend,
+    val directory: String,
+)
+
+/**
+ * Upload destinations must come from the directory model returned by this adapter.
+ * An unqualified path used to be silently treated as a share-relative directory,
+ * which made a caller believe it had selected a target that RDP never advertised.
+ */
+internal fun resolveRdpUploadTarget(remoteDirectory: String): RdpUploadTarget? {
+    val normalized = remoteDirectory.trim()
+    return when {
+        normalized.isBlank() || normalized == SHARE_ROOT ->
+            RdpUploadTarget(RdpUploadBackend.SHARE, "")
+        normalized.startsWith("$SHARE_ROOT/") ->
+            RdpUploadTarget(
+                backend = RdpUploadBackend.SHARE,
+                directory = normalized.removePrefix(SHARE_ROOT).trimStart('/'),
+            )
+        normalized == WINDOWS_ROOT ->
+            RdpUploadTarget(RdpUploadBackend.WINDOWS_SFTP, "")
+        normalized.startsWith("$WINDOWS_ROOT/") ->
+            RdpUploadTarget(
+                backend = RdpUploadBackend.WINDOWS_SFTP,
+                directory = normalized.removePrefix(WINDOWS_ROOT).trimStart('/'),
+            )
+        else -> null
+    }
+}
 
 internal fun parseRdpEndpoint(raw: String?): RdpEndpoint? {
     if (raw.isNullOrBlank()) return null

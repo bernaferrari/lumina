@@ -23,7 +23,9 @@ import com.luminaflex.engine.protocol.ProtocolEngine
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
 import com.luminaflex.engine.protocol.RemoteFileEntry
 import com.luminaflex.engine.protocol.TransferDirection
+import com.luminaflex.engine.protocol.UnsupportedProtocolOperation
 import com.luminaflex.engine.protocol.VideoFrame
+import com.luminaflex.engine.protocol.unsupportedProtocolOperation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -269,7 +271,7 @@ class VncProtocolEngine(
 
     override suspend fun sendCurtain(enabled: Boolean): Result<Unit> = runCatching {
         if (sshTunnel == null) {
-            error("VNC privacy curtain requires an SSH tunnel")
+            throw UnsupportedProtocolOperation("VNC privacy curtain requires an SSH tunnel")
         }
         val tunnel = sshTunnel!!
         if (!PlatformRust.vncSftpIsOpen()) {
@@ -310,6 +312,11 @@ class VncProtocolEngine(
 
     override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = runCatching {
         if (sshTunnel != null) {
+            if (request.direction != TransferDirection.UPLOAD) {
+                throw UnsupportedProtocolOperation(
+                    "VNC SSH transfer does not support generic downloads; use downloadRemoteFile",
+                )
+            }
             val fileName = request.path.substringAfterLast('/').substringAfterLast('\\')
             val remotePath = fileName
             val bytes = PlatformRust.vncSftpUpload(request.path, remotePath)
@@ -352,19 +359,25 @@ class VncProtocolEngine(
             val bytes = PlatformRust.vncSftpUpload(localPath, remotePath)
             FileTransferHandle(id = "sftp-upload-$remotePath", totalBytes = bytes)
         } else {
+            if (remoteDirectory.isNotBlank()) {
+                throw UnsupportedProtocolOperation(
+                    "VNC file-channel uploads cannot select a remote directory",
+                )
+            }
             requestFileTransfer(
                 FileTransferRequest(localPath, TransferDirection.UPLOAD),
             ).getOrThrow()
         }
     }
 
-    override suspend fun startAudio(): Result<Unit> = Result.failure(UnsupportedOperationException("Audio is not available over VNC"))
+    override suspend fun startAudio(): Result<Unit> =
+        unsupportedProtocolOperation("Audio is not available over VNC")
 
     override suspend fun stopAudio(): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Audio is not available over VNC"))
+        unsupportedProtocolOperation("Audio is not available over VNC")
 
     override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Audio is not available over VNC"))
+        unsupportedProtocolOperation("Audio is not available over VNC")
 
     private fun openSftp(tunnel: SshTunnelConfig) {
         PlatformRust.vncSftpOpen(tunnel.toRust())

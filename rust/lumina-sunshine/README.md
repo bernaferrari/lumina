@@ -43,7 +43,15 @@ a capture-locked group geometry. The audio clock is therefore aligned to local
 monotonic time, not claimed as a shared Sunshine video clock.
 Physical-device, sustained/reconnect, public/off-site, and packaged iOS
 acceptance remain unknown unless the manifest records new evidence.
-Custom Sunshine ports and IPv6 are not yet supported by the FFI.
+
+Sunshine endpoints accept DNS names, IPv4 literals, and bracketed IPv6
+literals (`[address]` or `[address]:port`). An optional port is Sunshine's
+configured base port (HTTP/pairing); HTTPS is base-5 and RTSP is base+21.
+The conventional server video/control/audio family is base+9/+10/+11, but
+SETUP remains authoritative for the ports returned by a particular host.
+Each session allocates independent ephemeral video/audio receive sockets before
+RTSP SETUP and advertises those actual ports. The RTSP response remains the
+authority for the host's media ports.
 
 Tests cover codec bits, codec-specific SDP, server PIN proof rejection,
 multiblock assembly, stale packets, keyframe recovery, captured video

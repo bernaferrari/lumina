@@ -15,6 +15,7 @@ use lumina_core::file_transfer::{
 use lumina_encode::EncodedAudioFrame;
 use lumina_transport::webrtc::WebRtcConnection;
 use tokio::sync::broadcast;
+use tokio::time::{self, MissedTickBehavior};
 use tracing::{info, warn};
 
 use crate::clipboard_sync::set_host_clipboard;
@@ -38,6 +39,8 @@ pub async fn run_webrtc_control_loop(
     }
 
     let mut input = input_injection::InputInjector::new();
+    let mut input_status_poll = time::interval(std::time::Duration::from_millis(250));
+    input_status_poll.set_missed_tick_behavior(MissedTickBehavior::Delay);
     stream_config.request_keyframe();
 
     loop {
@@ -60,6 +63,14 @@ pub async fn run_webrtc_control_loop(
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {}
                     Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            _ = input_status_poll.tick() => {
+                if let Some(event) = input.take_failure() {
+                    connection
+                        .send_control(&ControlMessage::chat(event.wire_message(), true).encode())
+                        .await
+                        .unwrap_or_else(|error| warn!("failed to report input failure: {error}"));
                 }
             }
             payload_result = connection.recv_control() => {
@@ -164,13 +175,11 @@ async fn handle_message(
                     .get(index)
                     .map(|d| (d.width, d.height))
                     .unwrap_or((max_w, max_h));
-                input.inject_input(&json, max_w, max_h, dw, dh);
-                if let Some(status) = input.take_status() {
-                    if let Some(message) = status.user_message() {
-                        connection
-                            .send_control(&ControlMessage::chat(message, true).encode())
-                            .await?;
-                    }
+                let _ = input.inject_input(&json, max_w, max_h, dw, dh);
+                if let Some(event) = input.take_failure() {
+                    connection
+                        .send_control(&ControlMessage::chat(event.wire_message(), true).encode())
+                        .await?;
                 }
             }
         }
