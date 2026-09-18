@@ -59,12 +59,14 @@ data class DesktopCompanionRevision(
 }
 
 enum class DesktopCompanionActionKind(val wireName: String, val permission: DesktopCompanionPermission) {
-    SNAPSHOT("snapshot", DesktopCompanionPermission.NONE),
-    FOCUSED_PREVIEW("focused_preview", DesktopCompanionPermission.NONE),
-    VIDEO("video", DesktopCompanionPermission.NONE),
+    SNAPSHOT("snapshot", DesktopCompanionPermission.VIEW),
+    FOCUSED_PREVIEW("focused_preview", DesktopCompanionPermission.VIEW),
+    VIDEO("video", DesktopCompanionPermission.VIEW),
     WORKSPACE("workspace", DesktopCompanionPermission.INPUT),
     FOCUS_WINDOW("focus_window", DesktopCompanionPermission.INPUT),
     MOVE_WINDOW_TO_WORKSPACE("move_window_to_workspace", DesktopCompanionPermission.INPUT),
+    REORDER_WINDOW("reorder_window", DesktopCompanionPermission.INPUT),
+    RESIZE_WINDOW("resize_window", DesktopCompanionPermission.INPUT),
     PASTE_TEXT("paste_text", DesktopCompanionPermission.INPUT_AND_CLIPBOARD),
     REMOTE_KEY("remote_key", DesktopCompanionPermission.INPUT),
     SHORTCUT("shortcut", DesktopCompanionPermission.INPUT),
@@ -76,11 +78,11 @@ enum class DesktopCompanionActionKind(val wireName: String, val permission: Desk
     WORKSPACE_PREVIOUS("workspace_previous", DesktopCompanionPermission.INPUT),
     FULLSCREEN("fullscreen", DesktopCompanionPermission.INPUT),
     FLOATING("floating", DesktopCompanionPermission.INPUT),
-    MENU("menu", DesktopCompanionPermission.INPUT),
-    THEME_MENU("theme_menu", DesktopCompanionPermission.INPUT),
-    SYSTEM_MENU("system_menu", DesktopCompanionPermission.INPUT),
-    THEME("theme", DesktopCompanionPermission.INPUT),
-    MENU_ACTION("menu_action", DesktopCompanionPermission.INPUT),
+    MENU("menu", DesktopCompanionPermission.SYSTEM),
+    THEME_MENU("theme_menu", DesktopCompanionPermission.THEME),
+    SYSTEM_MENU("system_menu", DesktopCompanionPermission.SYSTEM),
+    THEME("theme", DesktopCompanionPermission.THEME),
+    MENU_ACTION("menu_action", DesktopCompanionPermission.APP_LAUNCH),
     UNKNOWN("", DesktopCompanionPermission.NONE),
     ;
 
@@ -92,9 +94,15 @@ enum class DesktopCompanionActionKind(val wireName: String, val permission: Desk
 
 enum class DesktopCompanionPermission {
     NONE,
+    VIEW,
     INPUT,
     CLIPBOARD,
     INPUT_AND_CLIPBOARD,
+    FILES,
+    APP_LAUNCH,
+    THEME,
+    SYSTEM,
+    ADMIN,
 }
 
 @Serializable

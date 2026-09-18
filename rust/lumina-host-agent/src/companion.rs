@@ -351,6 +351,12 @@ fn handle_sync(
         CompanionActionKind::MoveWindowToWorkspace => {
             dispatch_move_window(request.action.target.as_deref())
         }
+        CompanionActionKind::ReorderWindow => {
+            dispatch_reorder_window(request.action.target.as_deref())
+        }
+        CompanionActionKind::ResizeWindow => {
+            dispatch_resize_window(request.action.target.as_deref())
+        }
         CompanionActionKind::PasteText => dispatch_paste_text(request.action.target.as_deref()),
         CompanionActionKind::RemoteKey => {
             dispatch_remote_key(request.action.target.as_deref(), input)
@@ -551,6 +557,17 @@ fn check_live_capability(
             #[cfg(not(target_os = "linux"))]
             return Err("Hyprland companion capability is unavailable".to_owned());
         }
+        CompanionCapability::WindowArrangement => {
+            #[cfg(target_os = "linux")]
+            {
+                let version = ipc_json("version")?;
+                if companion_remote::uses_lua(&version).is_none() {
+                    return Err("window arrangement dispatchers are unavailable".to_owned());
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            return Err("Hyprland companion capability is unavailable".to_owned());
+        }
         _ => {}
     }
     Ok(())
@@ -685,6 +702,10 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
             if Path::new("/usr/bin/wl-copy").is_file() {
                 capabilities.push("paste_text".to_owned());
             }
+        }
+        if ipc_json("version").is_ok_and(|version| companion_remote::uses_lua(&version).is_some()) {
+            capabilities.push("reorder_window".to_owned());
+            capabilities.push("resize_window".to_owned());
         }
         let mut asset_budget = MAX_ASSET_RESPONSE_BYTES;
         let windows = clients
@@ -876,6 +897,41 @@ fn dispatch_move_window(target: Option<&str>) -> Result<DesktopCompanionSnapshot
 
 #[cfg(not(target_os = "linux"))]
 fn dispatch_move_window(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    Err("Hyprland companion is only supported on Linux".to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_reorder_window(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    let target = companion_overview::ReorderWindowTarget::parse(target)?;
+    let clients = ipc_json("clients")?;
+    let active_workspace = ipc_json("activeworkspace")?;
+    // Re-read both addresses and the active workspace immediately before the
+    // compositor operation; the phone's overview is only a rendering hint.
+    target.validate_current(&clients, &active_workspace)?;
+    dispatch_focus_window_command(target.source())?;
+    let (legacy, lua) = target.commands();
+    dispatch_legacy_or_lua(&legacy, &lua)?;
+    snapshot()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dispatch_reorder_window(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    Err("Hyprland companion is only supported on Linux".to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_resize_window(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    let target = companion_overview::ResizeWindowTarget::parse(target)?;
+    let clients = ipc_json("clients")?;
+    let active_workspace = ipc_json("activeworkspace")?;
+    target.validate_current(&clients, &active_workspace)?;
+    let (legacy, lua) = target.commands();
+    dispatch_legacy_or_lua(&legacy, &lua)?;
+    snapshot()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dispatch_resize_window(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
     Err("Hyprland companion is only supported on Linux".to_owned())
 }
 

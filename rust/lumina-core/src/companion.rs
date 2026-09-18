@@ -17,6 +17,8 @@ pub enum CompanionActionKind {
     Workspace,
     FocusWindow,
     MoveWindowToWorkspace,
+    ReorderWindow,
+    ResizeWindow,
     PasteText,
     RemoteKey,
     Shortcut,
@@ -47,6 +49,7 @@ pub enum CompanionCapability {
     WorkspaceControl,
     WindowFocus,
     WindowMove,
+    WindowArrangement,
     PasteText,
     RemoteNavigation,
     Shortcut,
@@ -176,6 +179,8 @@ impl CompanionActionKind {
             "workspace" => Self::Workspace,
             "focus_window" => Self::FocusWindow,
             "move_window_to_workspace" => Self::MoveWindowToWorkspace,
+            "reorder_window" => Self::ReorderWindow,
+            "resize_window" => Self::ResizeWindow,
             "paste_text" => Self::PasteText,
             "remote_key" => Self::RemoteKey,
             "shortcut" => Self::Shortcut,
@@ -221,6 +226,10 @@ impl CompanionActionKind {
             },
             MoveWindowToWorkspace => CompanionActionPolicy {
                 capability: CompanionCapability::WindowMove,
+                permission: CompanionPermission::Input,
+            },
+            ReorderWindow | ResizeWindow => CompanionActionPolicy {
+                capability: CompanionCapability::WindowArrangement,
                 permission: CompanionPermission::Input,
             },
             PasteText => CompanionActionPolicy {
@@ -943,6 +952,14 @@ mod tests {
         assert_eq!(
             CompanionActionKind::MenuAction.policy().permission,
             CompanionPermission::AppLaunch
+        );
+        assert_eq!(
+            CompanionActionKind::ReorderWindow.policy().capability,
+            CompanionCapability::WindowArrangement
+        );
+        assert_eq!(
+            CompanionActionKind::ResizeWindow.policy().permission,
+            CompanionPermission::Input
         );
         assert!(!CompanionPermission::View.requires_input_lease());
         assert!(CompanionPermission::Input.requires_input_lease());

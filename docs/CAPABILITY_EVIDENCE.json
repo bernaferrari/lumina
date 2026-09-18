@@ -167,7 +167,7 @@
       "scenario": "Bounded event-assisted reconciliation, stale desktop revisions, asset limits, and scale/rotation/negative-origin coordinate mapping",
       "date": "2026-09-18",
       "result": "partial",
-      "evidence": "The host-agent all-target test suite passed 123 tests, including bounded asset cache, stale snapshot rejection, mixed-scale/rotation/negative-origin transform cases, shared control-lease authorization, native input-failure propagation, and per-device trust-store migration/recovery/revocation/rotation.",
+      "evidence": "The host-agent all-target test suite passed 125 tests, including bounded asset cache, stale snapshot rejection, mixed-scale/rotation/negative-origin transform cases, shared control-lease authorization, native input-failure propagation, window-arrangement target revalidation, and per-device trust-store migration/recovery/revocation/rotation.",
       "limitations": [
         "Linux Hyprland event-socket behavior and compositor restart/hotplug recovery were not exercised on this macOS host."
       ]
@@ -193,7 +193,7 @@
       "scenario": "Input queue overflow or backend death becomes a typed viewer-visible failure and releases held keys/buttons",
       "date": "2026-09-18",
       "result": "verified",
-      "evidence": "The host-agent binary test suite passed 123 tests, including queue overflow, backend panic, worker-thread ownership, held-key/button cleanup, typed input-failure events, and per-device trust-store cases.",
+      "evidence": "The host-agent binary test suite passed 125 tests, including queue overflow, backend panic, worker-thread ownership, held-key/button cleanup, typed input-failure events, window-arrangement target parsing, and per-device trust-store cases.",
       "limitations": [
         "The tests use a fake native backend and do not establish physical-device input latency or compositor behavior."
       ]
@@ -232,7 +232,7 @@
       "scenario": "One authenticated viewer owns bounded semantic/input mutations while observers remain read-only; expiry, stale ownership, and disconnect release are fail-closed",
       "date": "2026-09-18",
       "result": "verified",
-      "evidence": "The lumina-core and host-agent suites passed 59 and 123 tests, including bounded acquire/renew/release parsing, concurrent acquisition, stale-handle rejection, expiry handoff, raw-input authorization, held-input cleanup after lease loss, typed input-failure events, and trust-store authorization boundaries.",
+      "evidence": "The lumina-core and host-agent suites passed 59 and 125 tests, including bounded acquire/renew/release parsing, concurrent acquisition, stale-handle rejection, expiry handoff, raw-input authorization, held-input cleanup after lease loss, typed input-failure events, and trust-store authorization boundaries.",
       "limitations": [
         "This verifies the local host-side contract with synthetic sessions; physical multi-viewer behavior, packaged clients, and cross-network acceptance remain unexercised."
       ]
@@ -245,7 +245,7 @@
       "scenario": "Viewing, input, clipboard, file, app-launch, theme, system, and administration permissions are independently enforceable with legacy scope compatibility",
       "date": "2026-09-18",
       "result": "verified",
-      "evidence": "The lumina-core suite passed 59 tests and the host-agent suite passed 123 tests, including legacy-scope mapping, independently closed privileged scopes, view/media denial, theme denial before target parsing, and administrative power/VPN gates.",
+      "evidence": "The lumina-core suite passed 59 tests and the host-agent suite passed 125 tests, including legacy-scope mapping, independently closed privileged scopes, view/media denial, theme denial before target parsing, window-arrangement input gating, and administrative power/VPN gates.",
       "limitations": [
         "The tests use synthetic credentials and host adapters; packaged-client scope negotiation and physical-device acceptance remain unexercised."
       ]
@@ -336,7 +336,7 @@
       "scenario": "Report capture and input backend selection independently for Hyprland/wlroots, generic Wayland portal, and X11 sessions",
       "date": "2026-09-18",
       "result": "verified",
-      "evidence": "The host-agent suite passed 123 tests, including doctor cases that keep missing Wayland sockets, portal prerequisites, and uinput access explicit instead of masking them with XWayland or a generic session check.",
+      "evidence": "The host-agent suite passed 125 tests, including doctor cases that keep missing Wayland sockets, portal prerequisites, and uinput access explicit instead of masking them with XWayland or a generic session check.",
       "limitations": [
         "The report is prerequisite evidence; it does not validate portal consent, compositor restart/hotplug recovery, or a live input/capture session."
       ]
