@@ -1,4 +1,8 @@
+use serde::de::{
+    DeserializeOwned, Deserializer, Error as DeError, IgnoredAny, MapAccess, SeqAccess, Visitor,
+};
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 use crate::error::{LuminaError, Result};
 
@@ -206,12 +210,20 @@ impl SessionOpenAckPayload {
 pub const MSG_POWER_ACTION: u8 = 100;
 pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
 pub const MAX_TRANSFER_ID_BYTES: usize = 256;
+pub const MAX_FILE_NAME_BYTES: usize = 4096;
+pub const MAX_FILE_PATH_BYTES: usize = 4096;
 
 /// Upper bound for a single control payload before allocation (OOM hardening).
 /// Generous enough for a directory listing or a clipboard image; rejects
 /// hostile length headers. File *chunks* use a dedicated stream/ack path and
 /// are individually capped by [`FILE_CHUNK_SIZE`].
 pub const MAX_CONTROL_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
+/// JSON is byte-bounded by the enclosing control frame, but a large number of
+/// tiny array/object values can otherwise amplify into much larger typed
+/// allocations. These limits are applied before deserializing wire payloads.
+const MAX_JSON_DEPTH: usize = 64;
+const MAX_JSON_NODES: usize = 65_536;
+const MAX_JSON_COLLECTION_ITEMS: usize = 4_096;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DisplayInfo {
@@ -263,7 +275,9 @@ impl ClipboardPayload {
 
     pub fn image_bytes(&self) -> Option<Vec<u8>> {
         let encoded = self.image_base64.as_ref()?;
-        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).ok()
+        let bytes =
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).ok()?;
+        (!bytes.is_empty() && bytes.len() <= Self::MAX_IMAGE_BYTES).then_some(bytes)
     }
 
     pub fn has_image(&self) -> bool {
@@ -281,6 +295,17 @@ pub struct FileStartPayload {
     pub direction: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_path: Option<String>,
+}
+
+impl FileStartPayload {
+    pub fn validate(&self) -> Result<()> {
+        validate_transfer_id(&self.transfer_id)?;
+        validate_text_field("file name", &self.file_name, MAX_FILE_NAME_BYTES, false)?;
+        if let Some(path) = self.remote_path.as_deref() {
+            validate_text_field("remote path", path, MAX_FILE_PATH_BYTES, true)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -724,13 +749,15 @@ impl ControlMessage {
     }
 
     pub fn parse_clipboard(&self) -> Result<ClipboardPayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
 
     pub fn parse_companion_response(&self) -> Result<crate::companion::CompanionResponse> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        let response: crate::companion::CompanionResponse = parse_json(&self.payload)?;
+        response
+            .validate()
+            .map_err(LuminaError::Transport)
+            .map(|()| response)
     }
 
     pub fn clipboard_text(&self) -> Result<String> {
@@ -738,96 +765,87 @@ impl ControlMessage {
     }
 
     pub fn parse_display_list(&self) -> Result<Vec<DisplayInfo>> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
 
     pub fn parse_select_display_index(&self) -> Result<usize> {
-        let payload: SelectDisplayPayload = serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        let payload: SelectDisplayPayload = parse_json(&self.payload)?;
         Ok(payload.index)
     }
 
     pub fn parse_file_start(&self) -> Result<FileStartPayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        let payload: FileStartPayload = parse_json(&self.payload)?;
+        payload.validate()?;
+        Ok(payload)
     }
 
     pub fn parse_file_ack(&self) -> Result<FileAckPayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
 
     pub fn parse_collab_cursor(&self) -> Result<CollabCursorPayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
 
     pub fn parse_collab_participant(&self) -> Result<CollabParticipantPayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
 
     pub fn parse_audio_frame(&self) -> Result<AudioFramePayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
 
     pub fn parse_viewer_video(&self) -> Result<ViewerVideoPayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
 
     pub fn parse_stream_config(&self) -> Result<StreamConfigPayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
 
     pub fn parse_input_json(&self) -> Result<String> {
+        validate_json_shape(&self.payload)?;
         String::from_utf8(self.payload.clone())
             .map_err(|error| LuminaError::Transport(error.to_string()))
     }
 
     pub fn parse_curtain(&self) -> Result<bool> {
-        let payload: CurtainPayload = serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        let payload: CurtainPayload = parse_json(&self.payload)?;
         Ok(payload.enabled)
     }
 
     pub fn parse_scroll_dir(&self) -> Result<bool> {
-        let payload: ScrollDirectionPayload = serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        let payload: ScrollDirectionPayload = parse_json(&self.payload)?;
         Ok(payload.reversed)
     }
     pub fn parse_power_action(&self) -> Result<PowerActionPayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
 
     pub fn parse_chat(&self) -> Result<ChatMessagePayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
     pub fn parse_whiteboard(&self) -> Result<Vec<WhiteboardPath>> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
 
     pub fn parse_list_dir(&self) -> Result<crate::file_browser::ListDirPayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        let payload: crate::file_browser::ListDirPayload = parse_json(&self.payload)?;
+        validate_text_field("directory path", &payload.path, MAX_FILE_PATH_BYTES, true)?;
+        Ok(payload)
     }
 
     pub fn parse_dir_list(&self) -> Result<crate::file_browser::DirListPayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
 
     pub fn parse_file_download_request(
         &self,
     ) -> Result<crate::file_browser::FileDownloadRequestPayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        let payload: crate::file_browser::FileDownloadRequestPayload = parse_json(&self.payload)?;
+        validate_text_field("download path", &payload.path, MAX_FILE_PATH_BYTES, false)?;
+        validate_transfer_id(&payload.transfer_id)?;
+        Ok(payload)
     }
 
     pub fn parse_file_chunk(&self) -> Result<(String, u64, bool, Vec<u8>)> {
@@ -850,13 +868,26 @@ impl ControlMessage {
         }
         let transfer_id = String::from_utf8(self.payload[4..4 + id_len].to_vec())
             .map_err(|error| LuminaError::Transport(error.to_string()))?;
+        if transfer_id.chars().any(char::is_control) {
+            return Err(LuminaError::Transport(
+                "file chunk transfer id contains control characters".into(),
+            ));
+        }
         let offset_start = 4 + id_len;
         let offset = u64::from_le_bytes(
             self.payload[offset_start..offset_start + 8]
                 .try_into()
                 .map_err(|_| LuminaError::Transport("chunk offset".into()))?,
         );
-        let eof = self.payload[offset_start + 8] != 0;
+        let eof = match self.payload[offset_start + 8] {
+            0 => false,
+            1 => true,
+            _ => {
+                return Err(LuminaError::Transport(
+                    "file chunk eof flag is not a boolean".into(),
+                ))
+            }
+        };
         let data = self.payload[offset_start + 9..].to_vec();
         if data.len() > FILE_CHUNK_SIZE {
             return Err(LuminaError::Transport(
@@ -887,18 +918,15 @@ impl ControlMessage {
     }
 
     pub fn parse_viewer_waiting(&self) -> Result<ViewerWaitingPayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
 
     pub fn parse_permission_request(&self) -> Result<PermissionRequestPayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
 
     pub fn parse_permission_response(&self) -> Result<PermissionResponsePayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
 
     pub fn session_transfer(payload: &SessionTransferPayload) -> Self {
@@ -923,8 +951,7 @@ impl ControlMessage {
     }
 
     pub fn parse_session_transfer(&self) -> Result<SessionTransferPayload> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
 
     /// Build a [`MSG_VPN_START`] request carrying the tunnel configuration.
@@ -945,9 +972,250 @@ impl ControlMessage {
 
     /// Parse the [`VpnConfig`] carried by a [`MSG_VPN_START`] message.
     pub fn parse_vpn_config(&self) -> Result<VpnConfig> {
-        serde_json::from_slice(&self.payload)
-            .map_err(|error| LuminaError::Transport(error.to_string()))
+        parse_json(&self.payload)
     }
+}
+
+fn validate_transfer_id(value: &str) -> Result<()> {
+    if value.is_empty()
+        || value.len() > MAX_TRANSFER_ID_BYTES
+        || value.chars().any(char::is_control)
+    {
+        return Err(LuminaError::Transport(
+            "transfer id exceeds the configured limit or contains control characters".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_text_field(
+    label: &str,
+    value: &str,
+    max_bytes: usize,
+    allow_empty: bool,
+) -> Result<()> {
+    if (!allow_empty && value.is_empty())
+        || value.len() > max_bytes
+        || value.chars().any(char::is_control)
+    {
+        return Err(LuminaError::Transport(format!(
+            "{label} exceeds the configured limit or contains control characters"
+        )));
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct JsonBudget {
+    depth: usize,
+    nodes: usize,
+}
+
+impl JsonBudget {
+    fn visit<E: DeError>(&mut self) -> std::result::Result<(), E> {
+        self.nodes = self
+            .nodes
+            .checked_add(1)
+            .ok_or_else(|| E::custom("JSON node budget overflow"))?;
+        if self.nodes > MAX_JSON_NODES {
+            return Err(E::custom("JSON node budget exceeded"));
+        }
+        Ok(())
+    }
+
+    fn enter<E: DeError>(&mut self) -> std::result::Result<(), E> {
+        self.depth = self
+            .depth
+            .checked_add(1)
+            .ok_or_else(|| E::custom("JSON nesting depth overflow"))?;
+        if self.depth > MAX_JSON_DEPTH {
+            return Err(E::custom("JSON nesting depth exceeded"));
+        }
+        Ok(())
+    }
+
+    fn leave(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+}
+
+struct JsonShapeSeed<'a> {
+    budget: &'a mut JsonBudget,
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for JsonShapeSeed<'_> {
+    type Value = ();
+
+    fn deserialize<D>(self, deserializer: D) -> std::result::Result<Self::Value, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(JsonShapeVisitor {
+            budget: self.budget,
+        })
+    }
+}
+
+struct JsonShapeVisitor<'a> {
+    budget: &'a mut JsonBudget,
+}
+
+impl<'de> Visitor<'de> for JsonShapeVisitor<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a bounded JSON value")
+    }
+
+    fn visit_bool<E>(self, _: bool) -> std::result::Result<Self::Value, E>
+    where
+        E: DeError,
+    {
+        self.budget.visit()
+    }
+
+    fn visit_i64<E>(self, _: i64) -> std::result::Result<Self::Value, E>
+    where
+        E: DeError,
+    {
+        self.budget.visit()
+    }
+
+    fn visit_u64<E>(self, _: u64) -> std::result::Result<Self::Value, E>
+    where
+        E: DeError,
+    {
+        self.budget.visit()
+    }
+
+    fn visit_f64<E>(self, _: f64) -> std::result::Result<Self::Value, E>
+    where
+        E: DeError,
+    {
+        self.budget.visit()
+    }
+
+    fn visit_str<E>(self, value: &str) -> std::result::Result<Self::Value, E>
+    where
+        E: DeError,
+    {
+        self.budget.visit()?;
+        if value.len() > MAX_CONTROL_PAYLOAD_BYTES {
+            return Err(E::custom("JSON string exceeds control payload limit"));
+        }
+        Ok(())
+    }
+
+    fn visit_borrowed_str<E>(self, value: &'de str) -> std::result::Result<Self::Value, E>
+    where
+        E: DeError,
+    {
+        self.visit_str(value)
+    }
+
+    fn visit_string<E>(self, value: String) -> std::result::Result<Self::Value, E>
+    where
+        E: DeError,
+    {
+        self.visit_str(&value)
+    }
+
+    fn visit_none<E>(self) -> std::result::Result<Self::Value, E>
+    where
+        E: DeError,
+    {
+        self.budget.visit()
+    }
+
+    fn visit_unit<E>(self) -> std::result::Result<Self::Value, E>
+    where
+        E: DeError,
+    {
+        self.budget.visit()
+    }
+
+    fn visit_some<D>(self, deserializer: D) -> std::result::Result<Self::Value, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(self)
+    }
+
+    fn visit_newtype_struct<D>(self, deserializer: D) -> std::result::Result<Self::Value, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        deserializer.deserialize_any(self)
+    }
+
+    fn visit_seq<A>(self, mut sequence: A) -> std::result::Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        self.budget.visit()?;
+        self.budget.enter()?;
+        let mut items = 0usize;
+        while sequence
+            .next_element_seed(JsonShapeSeed {
+                budget: self.budget,
+            })?
+            .is_some()
+        {
+            items = items
+                .checked_add(1)
+                .ok_or_else(|| A::Error::custom("JSON collection item budget overflow"))?;
+            if items > MAX_JSON_COLLECTION_ITEMS {
+                return Err(A::Error::custom("JSON collection item budget exceeded"));
+            }
+        }
+        self.budget.leave();
+        Ok(())
+    }
+
+    fn visit_map<A>(self, mut map: A) -> std::result::Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        self.budget.visit()?;
+        self.budget.enter()?;
+        let mut entries = 0usize;
+        while map.next_key::<IgnoredAny>()?.is_some() {
+            entries = entries
+                .checked_add(1)
+                .ok_or_else(|| A::Error::custom("JSON object item budget overflow"))?;
+            if entries > MAX_JSON_COLLECTION_ITEMS {
+                return Err(A::Error::custom("JSON object item budget exceeded"));
+            }
+            map.next_value_seed(JsonShapeSeed {
+                budget: self.budget,
+            })?;
+        }
+        self.budget.leave();
+        Ok(())
+    }
+}
+
+fn validate_json_shape(payload: &[u8]) -> Result<()> {
+    if payload.len() > MAX_CONTROL_PAYLOAD_BYTES {
+        return Err(LuminaError::Transport(
+            "JSON payload exceeds configured limit".into(),
+        ));
+    }
+    let mut budget = JsonBudget::default();
+    let mut deserializer = serde_json::Deserializer::from_slice(payload);
+    deserializer
+        .deserialize_any(JsonShapeVisitor {
+            budget: &mut budget,
+        })
+        .map_err(|error| LuminaError::Transport(error.to_string()))?;
+    deserializer
+        .end()
+        .map_err(|error| LuminaError::Transport(error.to_string()))
+}
+
+fn parse_json<T: DeserializeOwned>(payload: &[u8]) -> Result<T> {
+    validate_json_shape(payload)?;
+    serde_json::from_slice(payload).map_err(|error| LuminaError::Transport(error.to_string()))
 }
 
 #[cfg(test)]
@@ -1012,6 +1280,18 @@ mod tests {
     }
 
     #[test]
+    fn clipboard_image_decode_rejects_payloads_over_the_raw_image_limit() {
+        let oversized = vec![0u8; ClipboardPayload::MAX_IMAGE_BYTES + 1];
+        let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, oversized);
+        let payload = ClipboardPayload {
+            text: String::new(),
+            mime_type: Some("image/png".into()),
+            image_base64: Some(encoded),
+        };
+        assert!(payload.image_bytes().is_none());
+    }
+
+    #[test]
     fn round_trips_display_list() {
         let displays = vec![
             DisplayInfo {
@@ -1070,6 +1350,51 @@ mod tests {
         let oversized_data = vec![0u8; FILE_CHUNK_SIZE + 1];
         let data_message = ControlMessage::file_chunk("xfer_42", 0, &oversized_data, false);
         assert!(data_message.parse_file_chunk().is_err());
+    }
+
+    #[test]
+    fn rejects_non_boolean_file_chunk_flags_and_control_ids() {
+        let message = ControlMessage::file_chunk("xfer_42", 0, b"chunk", false);
+        let flag_offset = 4 + "xfer_42".len() + 8;
+        for flag in 0u8..=u8::MAX {
+            let mut malformed = message.clone();
+            malformed.payload[flag_offset] = flag;
+            let parsed = malformed.parse_file_chunk();
+            assert_eq!(parsed.is_ok(), flag <= 1, "unexpected EOF flag {flag}");
+        }
+
+        for control in [b'\0', b'\n', b'\r', 0x7f] {
+            let mut payload = ControlMessage::file_chunk("xfer_42", 0, b"x", false);
+            payload.payload[4] = control;
+            assert!(payload.parse_file_chunk().is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_json_shapes_that_exceed_the_collection_budget() {
+        let mut payload = Vec::with_capacity(MAX_JSON_COLLECTION_ITEMS * 2 + 2);
+        payload.push(b'[');
+        for index in 0..=MAX_JSON_COLLECTION_ITEMS {
+            if index != 0 {
+                payload.push(b',');
+            }
+            payload.extend_from_slice(b"null");
+        }
+        payload.push(b']');
+        let message = ControlMessage {
+            kind: MSG_WHITEBOARD,
+            payload,
+        };
+        assert!(message.parse_whiteboard().is_err());
+    }
+
+    #[test]
+    fn input_parser_requires_one_bounded_json_value() {
+        let valid = ControlMessage::input(r#"{"kind":"key"}"#);
+        assert_eq!(valid.parse_input_json().unwrap(), r#"{"kind":"key"}"#);
+        assert!(ControlMessage::input("not-json")
+            .parse_input_json()
+            .is_err());
     }
 
     #[test]

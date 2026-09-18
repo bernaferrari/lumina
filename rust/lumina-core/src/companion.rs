@@ -266,6 +266,16 @@ impl CompanionRequest {
         CompanionCorrelationId::parse(&self.request_id)
     }
 
+    /// Validate the parts of a request that are later used by a host adapter.
+    /// The transport frame is bounded separately; these limits prevent a
+    /// valid-but-hostile JSON value from becoming an oversized compositor,
+    /// clipboard, or audit operation.
+    pub fn validate(&self) -> Result<(), String> {
+        self.correlation_id()?;
+        self.action.validate_wire()?;
+        Ok(())
+    }
+
     pub fn control_lease_command(&self) -> Result<Option<CompanionLeaseCommand>, String> {
         self.action.control_lease_command()
     }
@@ -316,6 +326,17 @@ impl CompanionAction {
             .map(CompanionCorrelationId::parse)
             .transpose()
             .map(|value| value.map(|id| id.0))
+    }
+
+    pub fn validate_wire(&self) -> Result<(), String> {
+        validate_text("companion action type", &self.action_type, 64)?;
+        self.validated_action_id()?;
+        if let Some(target) = self.target.as_deref() {
+            if target.len() > MAX_COMPANION_TARGET_BYTES || target.contains('\0') {
+                return Err("companion action target exceeds the bounded limit".to_owned());
+            }
+        }
+        Ok(())
     }
 
     /// Return the complete action identity used for bounded replay
@@ -528,6 +549,157 @@ impl CompanionResponse {
             error: Some(error.into()),
         }
     }
+
+    /// Validate host metadata after JSON deserialization. A control frame has
+    /// a byte limit, but arrays and base64 fields still need protocol-level
+    /// bounds before a client renders or decodes them.
+    pub fn validate(&self) -> Result<(), String> {
+        self.correlation_id()?;
+        if let Some(error) = self.error.as_deref() {
+            validate_text("companion error", error, MAX_COMPANION_TEXT_CHARS)?;
+        }
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return Ok(());
+        };
+        if snapshot.workspaces.len() > MAX_COMPANION_ITEMS
+            || snapshot.windows.len() > MAX_COMPANION_ITEMS
+            || snapshot.shortcuts.len() > MAX_COMPANION_ITEMS
+            || snapshot.menu.len() > MAX_COMPANION_MENU_ITEMS
+            || snapshot.capabilities.len() > MAX_COMPANION_ITEMS
+        {
+            return Err("companion snapshot contains too many metadata items".to_owned());
+        }
+        if let Some(message) = snapshot.message.as_deref() {
+            validate_text(
+                "companion snapshot message",
+                message,
+                MAX_COMPANION_TEXT_CHARS,
+            )?;
+        }
+        if let Some(theme) = snapshot.theme.as_ref() {
+            validate_text(
+                "companion theme name",
+                &theme.name,
+                MAX_COMPANION_TEXT_CHARS,
+            )?;
+            validate_text("companion theme background", &theme.background, 128)?;
+            validate_text("companion theme foreground", &theme.foreground, 128)?;
+            validate_text("companion theme accent", &theme.accent, 128)?;
+        }
+        for workspace in &snapshot.workspaces {
+            validate_text(
+                "companion workspace name",
+                &workspace.name,
+                MAX_COMPANION_TEXT_CHARS,
+            )?;
+        }
+        for window in &snapshot.windows {
+            validate_text(
+                "companion window address",
+                &window.address,
+                MAX_COMPANION_TEXT_CHARS,
+            )?;
+            validate_text(
+                "companion window title",
+                &window.title,
+                MAX_COMPANION_TEXT_CHARS,
+            )?;
+            validate_text(
+                "companion window app",
+                &window.app,
+                MAX_COMPANION_TEXT_CHARS,
+            )?;
+            validate_optional_asset(window.icon.as_ref())?;
+        }
+        for shortcut in &snapshot.shortcuts {
+            validate_text(
+                "companion shortcut id",
+                &shortcut.id,
+                MAX_COMPANION_TEXT_CHARS,
+            )?;
+            validate_text(
+                "companion shortcut label",
+                &shortcut.label,
+                MAX_COMPANION_TEXT_CHARS,
+            )?;
+            validate_text(
+                "companion shortcut",
+                &shortcut.shortcut,
+                MAX_COMPANION_TEXT_CHARS,
+            )?;
+        }
+        for item in &snapshot.menu {
+            validate_text("companion menu id", &item.id, MAX_COMPANION_TEXT_CHARS)?;
+            validate_optional_text("companion menu parent", item.parent_id.as_deref())?;
+            validate_text(
+                "companion menu label",
+                &item.label,
+                MAX_COMPANION_TEXT_CHARS,
+            )?;
+            validate_optional_text("companion menu description", item.description.as_deref())?;
+            validate_optional_asset(item.icon.as_ref())?;
+            if let Some(action) = item.action.as_ref() {
+                action.validate_wire()?;
+            }
+        }
+        if let Some(operation) = snapshot.operation.as_ref() {
+            validate_text(
+                "companion operation label",
+                &operation.label,
+                MAX_COMPANION_TEXT_CHARS,
+            )?;
+            validate_text("companion operation status", &operation.status, 64)?;
+            validate_optional_text("companion operation message", operation.message.as_deref())?;
+        }
+        for capability in &snapshot.capabilities {
+            validate_text("companion capability", capability, 64)?;
+        }
+        if let Some(preview) = snapshot.focused_preview.as_ref() {
+            validate_text("companion preview status", &preview.status, 64)?;
+            validate_optional_text(
+                "companion preview window",
+                preview.window_address.as_deref(),
+            )?;
+            validate_optional_asset(preview.asset.as_ref())?;
+        }
+        Ok(())
+    }
+}
+
+pub const MAX_COMPANION_ITEMS: usize = 256;
+pub const MAX_COMPANION_MENU_ITEMS: usize = 1024;
+pub const MAX_COMPANION_TEXT_CHARS: usize = 512;
+pub const MAX_COMPANION_TARGET_BYTES: usize = 16 * 1024;
+pub const MAX_COMPANION_ASSET_BASE64_BYTES: usize = 512 * 1024;
+pub const MAX_COMPANION_ASSET_DIMENSION: u32 = 2048;
+
+fn validate_text(label: &str, value: &str, max_chars: usize) -> Result<(), String> {
+    if value.chars().count() > max_chars || value.contains('\0') {
+        return Err(format!("{label} exceeds the bounded limit"));
+    }
+    Ok(())
+}
+
+fn validate_optional_text(label: &str, value: Option<&str>) -> Result<(), String> {
+    if let Some(value) = value {
+        validate_text(label, value, MAX_COMPANION_TEXT_CHARS)?;
+    }
+    Ok(())
+}
+
+fn validate_optional_asset(asset: Option<&CompanionAsset>) -> Result<(), String> {
+    let Some(asset) = asset else {
+        return Ok(());
+    };
+    validate_text("companion asset kind", &asset.kind, 64)?;
+    validate_text("companion asset mime type", &asset.mime_type, 128)?;
+    if asset.data_base64.len() > MAX_COMPANION_ASSET_BASE64_BYTES
+        || asset.width > MAX_COMPANION_ASSET_DIMENSION
+        || asset.height > MAX_COMPANION_ASSET_DIMENSION
+    {
+        return Err("companion asset exceeds the bounded limit".to_owned());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -649,6 +821,56 @@ mod tests {
         let encoded = serde_json::to_value(response).unwrap();
         assert!(encoded["snapshot"].get("generation").is_none());
         assert!(encoded["snapshot"].get("revision").is_none());
+    }
+
+    #[test]
+    fn companion_metadata_validation_rejects_unbounded_arrays_and_assets() {
+        let too_many_windows = serde_json::json!({
+            "request_id": "r3",
+            "snapshot": {
+                "schema": 1, "supported": true, "workspaces": [],
+                "windows": (0..=MAX_COMPANION_ITEMS).map(|_| serde_json::json!({
+                    "address": "0x1", "title": "title", "app": "app",
+                    "workspace_id": 1, "focused": false
+                })).collect::<Vec<_>>(),
+                "shortcuts": [], "video_enabled": false
+            }
+        });
+        let response: CompanionResponse = serde_json::from_value(too_many_windows).unwrap();
+        assert!(response.validate().is_err());
+
+        let oversized_asset = CompanionResponse {
+            request_id: "r4".into(),
+            snapshot: Some(DesktopCompanionSnapshot {
+                schema: 1,
+                supported: true,
+                message: None,
+                theme: None,
+                workspaces: vec![],
+                windows: vec![],
+                shortcuts: vec![],
+                menu: vec![],
+                operation: None,
+                capabilities: vec![],
+                video_enabled: false,
+                focused_preview: Some(CompanionPreview {
+                    status: "ready".into(),
+                    window_address: None,
+                    asset: Some(CompanionAsset {
+                        kind: "preview".into(),
+                        mime_type: "image/png".into(),
+                        data_base64: "A".repeat(MAX_COMPANION_ASSET_BASE64_BYTES + 1),
+                        width: 1,
+                        height: 1,
+                    }),
+                }),
+                workspace_viewport: None,
+                generation: 0,
+                revision: 0,
+            }),
+            error: None,
+        };
+        assert!(oversized_asset.validate().is_err());
     }
 
     #[test]

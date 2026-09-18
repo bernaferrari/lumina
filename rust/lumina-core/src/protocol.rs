@@ -59,8 +59,16 @@ impl VideoPacket {
                 "payload exceeds {MAX_VIDEO_PAYLOAD_BYTES} byte limit"
             )));
         }
-        if bytes.len() < HEADER_LEN.saturating_add(payload_len) {
+        let frame_len = HEADER_LEN
+            .checked_add(payload_len)
+            .ok_or_else(|| LuminaError::Transport("packet length overflow".into()))?;
+        if bytes.len() < frame_len {
             return Err(LuminaError::Transport("truncated payload".into()));
+        }
+        if bytes.len() != frame_len {
+            return Err(LuminaError::Transport(
+                "trailing bytes after payload".into(),
+            ));
         }
         Ok(Self {
             timestamp_us,
@@ -68,7 +76,7 @@ impl VideoPacket {
             height,
             keyframe: flags & FLAG_KEYFRAME != 0,
             encrypted: flags & FLAG_ENCRYPTED != 0,
-            payload: bytes[HEADER_LEN..HEADER_LEN.saturating_add(payload_len)].to_vec(),
+            payload: bytes[HEADER_LEN..frame_len].to_vec(),
         })
     }
 }
@@ -134,6 +142,21 @@ mod tests {
         };
         let mut bytes = packet.encode();
         bytes.truncate(HEADER_LEN + 8);
+        assert!(VideoPacket::decode(&bytes).is_err());
+    }
+
+    #[test]
+    fn rejects_trailing_bytes_after_declared_payload() {
+        let packet = VideoPacket {
+            timestamp_us: 1,
+            width: 640,
+            height: 480,
+            keyframe: false,
+            encrypted: false,
+            payload: vec![0u8; 4],
+        };
+        let mut bytes = packet.encode();
+        bytes.extend_from_slice(&[0xaa, 0xbb]);
         assert!(VideoPacket::decode(&bytes).is_err());
     }
 }

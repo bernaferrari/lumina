@@ -16,6 +16,7 @@ const MAX_RTSP_SESSION_ID_BYTES: usize = 128;
 const MAX_RTSP_PING_PAYLOAD_BYTES: usize = 16;
 const MAX_SDP_SURROUND_PARAMS: usize = 32;
 const MAX_SDP_SURROUND_PARAM_BYTES: usize = 1024;
+const MAX_SDP_LINES: usize = 1024;
 
 #[derive(Debug, Clone)]
 struct RtspResponse {
@@ -343,7 +344,53 @@ fn parse_sdp(body: &[u8]) -> Result<SdpInfo, Error> {
             "DESCRIBE SDP exceeds the 256 KiB limit".into(),
         ));
     }
-    let sdp = SdpInfo::parse(body);
+    let text = std::str::from_utf8(body)
+        .map_err(|_| Error::Protocol("DESCRIBE SDP is not valid UTF-8".into()))?;
+    if text.lines().count() > MAX_SDP_LINES {
+        return Err(Error::Protocol("DESCRIBE SDP has too many lines".into()));
+    }
+    let mut feature_flags = None;
+    let mut encryption_supported = None;
+    let mut encryption_requested = None;
+    for line in text.lines().map(str::trim) {
+        for (prefix, slot, label) in [
+            (
+                "a=x-ss-general.featureFlags:",
+                &mut feature_flags,
+                "featureFlags",
+            ),
+            (
+                "a=x-ss-general.encryptionSupported:",
+                &mut encryption_supported,
+                "encryptionSupported",
+            ),
+            (
+                "a=x-ss-general.encryptionRequested:",
+                &mut encryption_requested,
+                "encryptionRequested",
+            ),
+        ] {
+            let Some(value) = line.strip_prefix(prefix) else {
+                continue;
+            };
+            let value = value.trim().parse::<u32>().map_err(|_| {
+                Error::Protocol(format!("DESCRIBE SDP has an invalid {label} value"))
+            })?;
+            if slot.is_some_and(|previous| previous != value) {
+                return Err(Error::Protocol(format!(
+                    "DESCRIBE SDP has conflicting {label} values"
+                )));
+            }
+            *slot = Some(value);
+        }
+    }
+    let parsed = SdpInfo::parse(body);
+    let sdp = SdpInfo {
+        feature_flags: feature_flags.unwrap_or(0),
+        encryption_supported: encryption_supported.unwrap_or(0),
+        encryption_requested: encryption_requested.unwrap_or(0),
+        surround_params: parsed.surround_params,
+    };
     if sdp.surround_params.len() > MAX_SDP_SURROUND_PARAMS
         || sdp
             .surround_params
@@ -448,7 +495,8 @@ fn read_response(stream: &mut impl Read) -> Result<RtspResponse, Error> {
         buf.extend_from_slice(&tmp[..n]);
     };
 
-    let header_text = String::from_utf8_lossy(&buf[..header_end]);
+    let header_text = std::str::from_utf8(&buf[..header_end])
+        .map_err(|_| Error::Protocol("RTSP response headers are not valid UTF-8".into()))?;
     let mut lines = header_text.split("\r\n");
     let status_line = lines.next().unwrap_or("");
     let status = status_line
@@ -662,5 +710,38 @@ mod tests {
             .map(|_| "a=fmtp:97 surround-params=x\r\n")
             .collect::<String>();
         assert!(parse_sdp(sdp.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn sdp_security_attributes_fail_closed_on_malformed_or_conflicting_values() {
+        assert!(parse_sdp(b"a=x-ss-general.encryptionRequested:not-a-number\r\n").is_err());
+        assert!(parse_sdp(
+            b"a=x-ss-general.encryptionRequested:1\r\na=x-ss-general.encryptionRequested:2\r\n"
+        )
+        .is_err());
+        assert!(parse_sdp(&[b'a', b'=', 0xff]).is_err());
+    }
+
+    #[test]
+    fn rtsp_header_parser_rejects_non_utf8_and_random_malformed_responses() {
+        let mut invalid = b"RTSP/1.0 200 OK\r\nX-Test: ".to_vec();
+        invalid.push(0xff);
+        invalid.extend_from_slice(b"\r\n\r\n");
+        assert!(read_response(&mut Cursor::new(invalid)).is_err());
+
+        let mut state = 0x9e37_79b9u32;
+        for length in 0..=512 {
+            let mut bytes = Vec::with_capacity(length);
+            for _ in 0..length {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                bytes.push(state as u8);
+            }
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = read_response(&mut Cursor::new(bytes));
+            }));
+            assert!(result.is_ok(), "random RTSP response panicked at {length}");
+        }
     }
 }

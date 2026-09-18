@@ -49,6 +49,7 @@ pub fn register_incoming_transfer_to(
     start: &FileStartPayload,
     destination_dir: Option<&Path>,
 ) -> Result<PathBuf> {
+    start.validate()?;
     let custom_dir = destination_dir.is_some();
     let dir = match destination_dir {
         Some(path) => {

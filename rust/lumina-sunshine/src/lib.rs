@@ -1671,6 +1671,24 @@ mod tests {
     }
 
     #[test]
+    fn deterministic_malformed_audio_sweep_never_panics() {
+        let mut state = 0x517c_c1b7u32;
+        for length in 0..=MAX_DATAGRAM + 32 {
+            let mut datagram = Vec::with_capacity(length);
+            for _ in 0..length {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                datagram.push(state as u8);
+            }
+            let result = std::panic::catch_unwind(|| {
+                let _ = AudioPacket::parse(&datagram);
+            });
+            assert!(result.is_ok(), "random audio datagram panicked at {length}");
+        }
+    }
+
+    #[test]
     fn audio_queue_is_bounded_and_biases_toward_current_packets() {
         let mut queue = AudioQueue::default();
         for sequence in 0..=MAX_AUDIO_QUEUE as u16 {
