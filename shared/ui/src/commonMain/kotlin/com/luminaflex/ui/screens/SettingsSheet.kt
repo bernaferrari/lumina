@@ -1,14 +1,8 @@
 package com.luminaflex.ui.screens
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +22,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDropDown
-import androidx.compose.material.icons.rounded.ArrowDropUp
 import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -57,23 +50,18 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.ripple
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -91,7 +79,6 @@ import com.luminaflex.domain.model.StreamQualityPreset
 import com.luminaflex.domain.model.TransportPreference
 import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.eventlog.RuntimeHealthRecorder
-import com.luminaflex.ui.components.LuminaAmbientBackground
 import com.luminaflex.ui.components.LuminaExpressiveDialog
 import com.luminaflex.ui.components.settings.ConnectedChoiceRow
 import com.luminaflex.ui.components.settings.SettingsActionRow
@@ -159,8 +146,8 @@ private enum class SettingsPage(val route: String, val title: String, val summar
     ),
     App(
         route = "app",
-        title = "Appearance & app",
-        summary = "Omarchy colors, light, dark, and your accent.",
+        title = "Appearance",
+        summary = "Themes, colors, and display mode.",
         icon = Icons.Rounded.Palette,
     ),
     Advanced(
@@ -215,7 +202,7 @@ fun SettingsScreen(
         Text("Remote secure-code connections will stop until you configure another relay. Nearby connections still work.")
     }
 
-    LuminaAmbientBackground {
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
@@ -375,15 +362,6 @@ private fun SettingsBody(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (page == SettingsPage.Overview) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("SETTINGS", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                Text("Make it yours", style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    "Appearance, connections, and controls.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
             SettingsDirectory(onOpenPage = onPageChanged)
             SettingsSectionHeader(
                 title = "Connections",
@@ -614,10 +592,6 @@ private fun SettingsBody(
         }
 
         if (page == SettingsPage.App) {
-            SettingsSectionHeader(
-                title = stringResource(Res.string.settings_appearance),
-                subtitle = null,
-            )
             OmarchyThemePicker(
                 selectedAccent = settings.accent,
                 onAccentSelected = onAccentChanged,
@@ -1059,19 +1033,6 @@ private fun TrustedDevicesSettings(
 private fun SettingsDirectory(onOpenPage: (SettingsPage) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = "Make it yours",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = "The details that make this your remote.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val destinations =
                 listOf(
                     SettingsPage.App,
@@ -1340,25 +1301,21 @@ private fun <T> SettingsDropdown(
     var expanded by remember { mutableStateOf(false) }
     val selectedLabel = options.firstOrNull { it.first == selected }?.second.orEmpty()
     Box {
-        TextField(
-            value = selectedLabel,
-            onValueChange = {},
-            readOnly = true,
-            singleLine = true,
-            label = { Text(label) },
-            trailingIcon = {
-                Icon(
-                    imageVector = if (expanded) Icons.Rounded.ArrowDropUp else Icons.Rounded.ArrowDropDown,
-                    contentDescription = null,
-                )
-            },
-            modifier =
-            Modifier
-                .fillMaxWidth()
-                .height(64.dp),
+        Surface(
+            onClick = { expanded = true },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
             shape = shape,
-            colors = settingsTextFieldColors(),
-        )
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(selectedLabel, style = MaterialTheme.typography.titleSmall)
+                }
+                Icon(Icons.Rounded.ArrowDropDown, contentDescription = null)
+            }
+        }
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
@@ -1373,17 +1330,7 @@ private fun <T> SettingsDropdown(
                 )
             }
         }
-        // Tap target over the read-only field; idempotent open avoids reopening on outside-dismiss.
-        Box(
-            modifier =
-            Modifier
-                .matchParentSize()
-                .clip(RoundedCornerShape(12.dp))
-                .semantics {
-                    contentDescription = label
-                    stateDescription = selectedLabel
-                }.clickable(role = Role.Button) { expanded = true },
-        )
+
     }
 }
 
@@ -1417,10 +1364,11 @@ private fun ThemePicker(
         }
     val effectiveSelectedAccent = if (!dynamicAccentAvailable && selectedAccent == "dynamic") "cobalt" else selectedAccent
 
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SettingsSectionHeader("Custom appearance", "Choose a display mode and accent instead of a theme.")
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = settingsGroupShape(index = 0, count = if (customAccentExpanded) 2 else 1),
+            shape = settingsGroupShape(index = 0, count = 1),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             FlowRow(
@@ -1429,7 +1377,7 @@ private fun ThemePicker(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 modes.forEachIndexed { index, (value, label, icon) ->
-                    val isSelected = selected == value
+                    val isSelected = selected == value && !selectedAccent.startsWith("omarchy:")
                     ToggleButton(
                         checked = isSelected,
                         onCheckedChange = { checked -> if (checked) selectMode(value) },
@@ -1441,8 +1389,8 @@ private fun ThemePicker(
                         },
                         colors =
                         ToggleButtonDefaults.toggleButtonColors(
-                            checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            checkedContainerColor = MaterialTheme.colorScheme.primary,
+                            checkedContentColor = MaterialTheme.colorScheme.onPrimary,
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         ),
@@ -1499,104 +1447,23 @@ private fun ThemePicker(
 
 @Composable
 private fun ThemeSwatch(theme: String, seedColor: Color?, isSelected: Boolean, dynamicColor: Color, onClick: () -> Unit) {
-    val isDynamic = theme == "dynamic"
     val displayColor = seedColor ?: dynamicColor
-    val orbCornerFraction by animateFloatAsState(
-        targetValue = if (isSelected) 0.5f else 0.26f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 520f),
-        label = "accentCorner_$theme",
-    )
-    val orbScale by animateFloatAsState(
-        targetValue = if (isSelected) 1.02f else 0.86f,
-        animationSpec = spring(dampingRatio = 0.56f, stiffness = 600f),
-        label = "accentScale_$theme",
-    )
-    val orbRotation by animateFloatAsState(
-        targetValue = if (isSelected) 8f else 0f,
-        animationSpec = spring(dampingRatio = 0.66f, stiffness = 420f),
-        label = "accentRotation_$theme",
-    )
-    val glowAlpha by animateFloatAsState(
-        targetValue = if (isSelected) 1f else 0f,
-        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-        label = "accentGlow_$theme",
-    )
-    val iconAlpha by animateFloatAsState(
-        targetValue = if (isSelected || isDynamic) 1f else 0f,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "accentIcon_$theme",
-    )
-    val interactionSource = remember { MutableInteractionSource() }
-
-    Box(
-        modifier =
-        Modifier
-            .size(50.dp)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                onClick = onClick,
-            ).semantics {
-                role = Role.RadioButton
-                contentDescription = "$theme accent: ${if (isSelected) "selected" else "not selected"}"
-            },
-        contentAlignment = Alignment.Center,
+    Column(
+        modifier = Modifier.widthIn(min = 64.dp).clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { stateDescription = if (isSelected) "Selected" else "Not selected" }
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(
-            modifier =
-            Modifier
-                .size(56.dp)
-                .graphicsLayer { alpha = glowAlpha }
-                .drawBehind {
-                    drawCircle(
-                        color = displayColor.copy(alpha = 0.44f),
-                        radius = size.minDimension * 0.5f,
-                    )
-                },
-        )
-        Box(
-            modifier =
-            Modifier
-                .size(40.dp)
-                .graphicsLayer {
-                    scaleX = orbScale
-                    scaleY = orbScale
-                    rotationZ = orbRotation
-                }.clip(RoundedCornerShape(percent = (orbCornerFraction * 100).toInt()))
-                .indication(
-                    interactionSource = interactionSource,
-                    indication = ripple(bounded = true, radius = 18.dp, color = Color.White.copy(alpha = 0.32f)),
-                ).background(displayColor),
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier =
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        brush =
-                        Brush.linearGradient(
-                            colors = listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
-                            start = Offset.Zero,
-                            end = Offset(60f, 60f),
-                        ),
-                    ),
-            )
-            if (isSelected || isDynamic) {
-                Icon(
-                    imageVector = if (isSelected) Icons.Rounded.Check else Icons.Rounded.Palette,
-                    contentDescription = null,
-                    modifier =
-                    Modifier
-                        .size(if (isSelected) 18.dp else 16.dp)
-                        .graphicsLayer {
-                            alpha = iconAlpha
-                            rotationZ = -orbRotation
-                        },
-                    tint = Color.White.copy(alpha = if (isSelected) 1f else 0.9f),
-                )
+        Surface(shape = RoundedCornerShape(8.dp), color = displayColor, modifier = Modifier.size(28.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                if (isSelected) Icon(Icons.Rounded.Check, contentDescription = null,
+                    tint = if (displayColor.luminance() > 0.45f) Color.Black else Color.White,
+                    modifier = Modifier.size(18.dp))
             }
         }
+        Text(theme.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall)
     }
 }
 
