@@ -2,9 +2,11 @@ use serde_json::Value;
 use std::collections::VecDeque;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
+    mpsc::{sync_channel, SyncSender},
     Arc, Condvar, Mutex,
 };
 use std::thread::JoinHandle;
+use std::time::Duration;
 use tracing::warn;
 
 #[cfg(target_os = "linux")]
@@ -34,6 +36,7 @@ pub enum InputStatus {
     QueueOverflow,
     BackendStopped,
     BackendUnavailable,
+    TextBackendUnavailable,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,6 +44,7 @@ pub enum InputFailureReason {
     QueueOverflow,
     BackendStopped,
     BackendUnavailable,
+    TextBackendUnavailable,
 }
 
 impl InputFailureReason {
@@ -49,6 +53,7 @@ impl InputFailureReason {
             Self::QueueOverflow => "queue_overflow",
             Self::BackendStopped => "backend_stopped",
             Self::BackendUnavailable => "backend_unavailable",
+            Self::TextBackendUnavailable => "text_backend_unavailable",
         }
     }
 
@@ -63,6 +68,9 @@ impl InputFailureReason {
             Self::BackendUnavailable => {
                 "Remote input unavailable: the host could not start its native input owner."
             }
+            Self::TextBackendUnavailable => {
+                "Remote text unavailable: the host has no safe Unicode input backend."
+            }
         }
     }
 
@@ -71,6 +79,7 @@ impl InputFailureReason {
             Self::QueueOverflow => InputStatus::QueueOverflow,
             Self::BackendStopped => InputStatus::BackendStopped,
             Self::BackendUnavailable => InputStatus::BackendUnavailable,
+            Self::TextBackendUnavailable => InputStatus::TextBackendUnavailable,
         }
     }
 }
@@ -111,7 +120,10 @@ impl InputStatus {
     pub const fn is_failure(self) -> bool {
         matches!(
             self,
-            Self::QueueOverflow | Self::BackendStopped | Self::BackendUnavailable
+            Self::QueueOverflow
+                | Self::BackendStopped
+                | Self::BackendUnavailable
+                | Self::TextBackendUnavailable
         )
     }
 
@@ -121,6 +133,9 @@ impl InputStatus {
             Self::QueueOverflow => Some(InputFailureReason::QueueOverflow.user_message()),
             Self::BackendStopped => Some(InputFailureReason::BackendStopped.user_message()),
             Self::BackendUnavailable => Some(InputFailureReason::BackendUnavailable.user_message()),
+            Self::TextBackendUnavailable => {
+                Some(InputFailureReason::TextBackendUnavailable.user_message())
+            }
             Self::Accepted | Self::Ignored => None,
         }
     }
@@ -130,6 +145,7 @@ impl InputStatus {
             Self::QueueOverflow => Some(InputFailureReason::QueueOverflow),
             Self::BackendStopped => Some(InputFailureReason::BackendStopped),
             Self::BackendUnavailable => Some(InputFailureReason::BackendUnavailable),
+            Self::TextBackendUnavailable => Some(InputFailureReason::TextBackendUnavailable),
             Self::Accepted | Self::Ignored => None,
         }
     }
@@ -146,6 +162,7 @@ pub struct InputInjector {
     pending_status: Option<InputStatus>,
     failure: Option<InputFailedEvent>,
     failure_reported: bool,
+    operation_failure: Option<InputFailedEvent>,
 }
 
 enum InputCommand {
@@ -153,8 +170,22 @@ enum InputCommand {
     Button(u32, bool),
     Scroll(i32, i32),
     Key(u32, bool),
-    Text(String),
-    Paste(String),
+    Text {
+        text: String,
+        reply: Option<SyncSender<Result<(), InputStatus>>>,
+    },
+    Paste {
+        text: String,
+        reply: Option<SyncSender<Result<(), InputStatus>>>,
+    },
+}
+
+const MAX_TEXT_BYTES: usize = 16 * 1024;
+const TEXT_OPERATION_TIMEOUT: Duration = Duration::from_secs(3);
+const OWNER_STARTUP_TIMEOUT: Duration = Duration::from_secs(3);
+
+fn validate_text(text: &str) -> bool {
+    !text.is_empty() && text.len() <= MAX_TEXT_BYTES && !text.contains('\0')
 }
 
 struct NativeOwner {
@@ -174,6 +205,11 @@ struct InputQueue {
 struct QueueState {
     commands: VecDeque<InputCommand>,
     closed: bool,
+}
+
+struct Startup {
+    result: Mutex<Option<Result<(), InputStatus>>>,
+    wake: Condvar,
 }
 
 impl InputQueue {
@@ -263,16 +299,45 @@ impl InputQueue {
 
 impl NativeOwner {
     fn start() -> Result<Self, InputStatus> {
-        Self::start_with(
+        Self::start_with_result(
             256,
-            platform::InputInjector::new,
+            || {
+                platform::InputInjector::new().map_err(|error| {
+                    warn!("native input initialization failed: {error}");
+                    InputStatus::BackendUnavailable
+                })
+            },
             |backend, command| match command {
-                InputCommand::Move(x, y, w, h) => backend.move_mouse(x, y, w, h),
-                InputCommand::Button(button, pressed) => backend.button(button, pressed),
-                InputCommand::Scroll(dx, dy) => backend.scroll(dx, dy),
-                InputCommand::Key(code, pressed) => backend.key(code, pressed),
-                InputCommand::Text(text) => backend.text(&text),
-                InputCommand::Paste(text) => backend.paste_text(&text),
+                InputCommand::Move(x, y, w, h) => {
+                    backend.move_mouse(x, y, w, h);
+                    Ok(())
+                }
+                InputCommand::Button(button, pressed) => {
+                    backend.button(button, pressed);
+                    Ok(())
+                }
+                InputCommand::Scroll(dx, dy) => {
+                    backend.scroll(dx, dy);
+                    Ok(())
+                }
+                InputCommand::Key(code, pressed) => {
+                    backend.key(code, pressed);
+                    Ok(())
+                }
+                InputCommand::Text { text, reply } => {
+                    let result = backend.text(&text).map_err(map_text_error);
+                    if let Some(reply) = reply {
+                        let _ = reply.send(result);
+                    }
+                    result
+                }
+                InputCommand::Paste { text, reply } => {
+                    let result = backend.paste_text(&text).map_err(map_text_error);
+                    if let Some(reply) = reply {
+                        let _ = reply.send(result);
+                    }
+                    result
+                }
             },
         )
     }
@@ -282,9 +347,38 @@ impl NativeOwner {
         create: impl FnOnce() -> B + Send + 'static,
         dispatch: fn(&mut B, InputCommand),
     ) -> Result<Self, InputStatus> {
+        Self::start_with_result(
+            capacity,
+            move || Ok(create()),
+            move |backend, command| {
+                let reply = match &command {
+                    InputCommand::Text { reply, .. } | InputCommand::Paste { reply, .. } => {
+                        reply.clone()
+                    }
+                    _ => None,
+                };
+                dispatch(backend, command);
+                if let Some(reply) = reply {
+                    let _ = reply.send(Ok(()));
+                }
+                Ok(())
+            },
+        )
+    }
+
+    fn start_with_result<B: 'static>(
+        capacity: usize,
+        create: impl FnOnce() -> Result<B, InputStatus> + Send + 'static,
+        dispatch: impl Fn(&mut B, InputCommand) -> Result<(), InputStatus> + Send + 'static,
+    ) -> Result<Self, InputStatus> {
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let failure = Arc::new(Mutex::new(None));
+        let startup = Arc::new(Startup {
+            result: Mutex::new(None),
+            wake: Condvar::new(),
+        });
+        let worker_startup = Arc::clone(&startup);
         let queue = Arc::new(InputQueue::new(
             capacity,
             Arc::clone(&cancelled),
@@ -296,8 +390,27 @@ impl NativeOwner {
             .spawn(move || {
                 let mut backend =
                     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(create)) {
-                        Ok(backend) => backend,
+                        Ok(Ok(backend)) => {
+                            if let Ok(mut result) = worker_startup.result.lock() {
+                                *result = Some(Ok(()));
+                                worker_startup.wake.notify_all();
+                            }
+                            backend
+                        }
+                        Ok(Err(status)) => {
+                            if let Ok(mut result) = worker_startup.result.lock() {
+                                *result = Some(Err(status));
+                                worker_startup.wake.notify_all();
+                            }
+                            worker_queue.fail(status);
+                            warn!("native input backend failed during initialization");
+                            return;
+                        }
                         Err(_) => {
+                            if let Ok(mut result) = worker_startup.result.lock() {
+                                *result = Some(Err(InputStatus::BackendUnavailable));
+                                worker_startup.wake.notify_all();
+                            }
                             worker_queue.fail(InputStatus::BackendUnavailable);
                             warn!("native input backend failed during initialization");
                             return;
@@ -307,14 +420,23 @@ impl NativeOwner {
                     if worker_cancelled.load(Ordering::Acquire) {
                         break;
                     }
-                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        dispatch(&mut backend, command);
-                    }))
-                    .is_err()
-                    {
-                        worker_queue.fail(InputStatus::BackendStopped);
-                        warn!("native input backend stopped while dispatching an event");
-                        break;
+                    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        dispatch(&mut backend, command)
+                    })) {
+                        Ok(Ok(())) => {}
+                        Ok(Err(InputStatus::TextBackendUnavailable)) => {
+                            warn!("native Unicode text backend is unavailable for this input");
+                        }
+                        Ok(Err(status)) => {
+                            worker_queue.fail(status);
+                            warn!("native input backend rejected an input event: {status:?}");
+                            break;
+                        }
+                        Err(_) => {
+                            worker_queue.fail(InputStatus::BackendStopped);
+                            warn!("native input backend stopped while dispatching an event");
+                            break;
+                        }
                     }
                 }
             })
@@ -323,6 +445,30 @@ impl NativeOwner {
                 error
             })
             .map_err(|_| InputStatus::BackendUnavailable)?;
+        let startup_result = startup.result.lock().map_err(|_| {
+            queue.fail(InputStatus::BackendUnavailable);
+            InputStatus::BackendUnavailable
+        })?;
+        let (startup_result, _) = startup
+            .wake
+            .wait_timeout_while(startup_result, OWNER_STARTUP_TIMEOUT, |result| {
+                result.is_none()
+            })
+            .map_err(|_| {
+                queue.fail(InputStatus::BackendUnavailable);
+                InputStatus::BackendUnavailable
+            })?;
+        match *startup_result {
+            Some(Ok(())) => {}
+            Some(Err(status)) => {
+                queue.fail(status);
+                return Err(status);
+            }
+            None => {
+                queue.fail(InputStatus::BackendUnavailable);
+                return Err(InputStatus::BackendUnavailable);
+            }
+        }
         Ok(Self {
             queue,
             cancelled,
@@ -340,6 +486,9 @@ impl NativeOwner {
                 InputStatus::BackendStopped | InputStatus::BackendUnavailable => {
                     warn!("input owner stopped; disabling input for this session")
                 }
+                InputStatus::TextBackendUnavailable => {
+                    warn!("native Unicode text backend is unavailable")
+                }
                 InputStatus::Accepted | InputStatus::Ignored => {}
             }
             return Err(status);
@@ -347,8 +496,42 @@ impl NativeOwner {
         Ok(())
     }
 
+    fn send_text(&self, text: String, paste: bool) -> Result<(), InputStatus> {
+        let (reply, result) = sync_channel(1);
+        let command = if paste {
+            InputCommand::Paste {
+                text,
+                reply: Some(reply),
+            }
+        } else {
+            InputCommand::Text {
+                text,
+                reply: Some(reply),
+            }
+        };
+        self.send(command)?;
+        match result.recv_timeout(TEXT_OPERATION_TIMEOUT) {
+            Ok(result) => result,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                self.queue.fail(InputStatus::BackendStopped);
+                Err(InputStatus::BackendStopped)
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                Err(self.status().unwrap_or(InputStatus::BackendStopped))
+            }
+        }
+    }
+
     fn status(&self) -> Option<InputStatus> {
         self.queue.status()
+    }
+}
+
+fn map_text_error(error: std::io::Error) -> InputStatus {
+    if error.kind() == std::io::ErrorKind::Unsupported {
+        InputStatus::TextBackendUnavailable
+    } else {
+        InputStatus::BackendStopped
     }
 }
 
@@ -378,6 +561,7 @@ impl InputInjector {
             pending_status: None,
             failure: None,
             failure_reported: false,
+            operation_failure: None,
         }
     }
 
@@ -389,13 +573,16 @@ impl InputInjector {
     /// when host authorization is revoked or a control lease expires; the
     /// owner's destructor remains responsible for releasing held state.
     pub fn release_owner(&mut self) -> bool {
-        let had_state =
-            self.owner.is_some() || self.failure.is_some() || self.pending_status.is_some();
+        let had_state = self.owner.is_some()
+            || self.failure.is_some()
+            || self.pending_status.is_some()
+            || self.operation_failure.is_some();
         self.owner.take();
         if had_state {
             self.pending_status = None;
             self.failure = None;
             self.failure_reported = false;
+            self.operation_failure = None;
         }
         had_state
     }
@@ -453,7 +640,12 @@ impl InputInjector {
             display_width,
             display_height,
         );
-        if status.is_failure() {
+        if status == InputStatus::TextBackendUnavailable {
+            self.operation_failure = status.failure_reason().map(|reason| InputFailedEvent {
+                reason,
+                recoverable: true,
+            });
+        } else if status.is_failure() {
             self.pending_status = Some(status);
             self.refresh_failure();
         }
@@ -475,10 +667,10 @@ impl InputInjector {
     pub fn take_failure(&mut self) -> Option<InputFailedEvent> {
         self.refresh_failure();
         if self.failure_reported {
-            return None;
+            return self.operation_failure.take();
         }
         self.failure_reported = self.failure.is_some();
-        self.failure
+        self.failure.or_else(|| self.operation_failure.take())
     }
 
     /// Compatibility accessor for callers that only need the status enum.
@@ -580,14 +772,30 @@ fn inject_input_with(
         }
         "text" => {
             if let Some(text) = value.get("text").and_then(|v| v.as_str()) {
-                enqueue(InputCommand::Text(text.to_owned()))
+                if validate_text(text) {
+                    match owner.send_text(text.to_owned(), false) {
+                        Ok(()) => InputStatus::Accepted,
+                        Err(status) => status,
+                    }
+                } else {
+                    warn!("rejected invalid or oversized text input");
+                    InputStatus::Ignored
+                }
             } else {
                 InputStatus::Ignored
             }
         }
         "paste_text" => {
             if let Some(text) = value.get("text").and_then(|v| v.as_str()) {
-                enqueue(InputCommand::Paste(text.to_owned()))
+                if validate_text(text) {
+                    match owner.send_text(text.to_owned(), true) {
+                        Ok(()) => InputStatus::Accepted,
+                        Err(status) => status,
+                    }
+                } else {
+                    warn!("rejected invalid or oversized paste input");
+                    InputStatus::Ignored
+                }
             } else {
                 InputStatus::Ignored
             }
@@ -613,15 +821,19 @@ mod platform;
 mod platform {
     pub(super) struct InputInjector;
     impl InputInjector {
-        pub(super) fn new() -> Self {
-            Self
+        pub(super) fn new() -> std::io::Result<Self> {
+            Ok(Self)
         }
         pub(super) fn move_mouse(&mut self, _x: i32, _y: i32, _w: u32, _h: u32) {}
         pub(super) fn button(&mut self, _button: u32, _pressed: bool) {}
         pub(super) fn scroll(&mut self, _dx: i32, _dy: i32) {}
         pub(super) fn key(&mut self, _code: u32, _pressed: bool) {}
-        pub(super) fn text(&mut self, _text: &str) {}
-        pub(super) fn paste_text(&mut self, _text: &str) {}
+        pub(super) fn text(&mut self, _text: &str) -> std::io::Result<()> {
+            Ok(())
+        }
+        pub(super) fn paste_text(&mut self, _text: &str) -> std::io::Result<()> {
+            Ok(())
+        }
     }
 }
 
@@ -722,6 +934,10 @@ mod tests {
             )
         );
         assert!(InputStatus::QueueOverflow.is_failure());
+        assert_eq!(
+            InputStatus::TextBackendUnavailable.user_message(),
+            Some("Remote text unavailable: the host has no safe Unicode input backend.")
+        );
         assert!(!InputStatus::Ignored.is_failure());
 
         let event = InputFailedEvent {
@@ -732,6 +948,86 @@ mod tests {
         assert_eq!(
             event.wire_message(),
             "input_failed code=queue_overflow recoverable=true message=Remote input stopped: the host input queue overflowed. Reconnect to resume control."
+        );
+    }
+
+    #[test]
+    fn text_validation_accepts_unicode_accents_emoji_and_multiline() {
+        for text in ["café", "Olá 👋🏽", "line one\nline two\r\n世界"] {
+            assert!(validate_text(text));
+        }
+    }
+
+    #[test]
+    fn text_validation_rejects_unbounded_or_unsafe_input() {
+        assert!(!validate_text(""));
+        assert!(!validate_text("nul\0byte"));
+        assert!(!validate_text(&"x".repeat(MAX_TEXT_BYTES + 1)));
+    }
+
+    fn reject_text_backend(_backend: &mut (), command: InputCommand) -> Result<(), InputStatus> {
+        match command {
+            InputCommand::Text { reply, .. } | InputCommand::Paste { reply, .. } => {
+                let result = Err(InputStatus::TextBackendUnavailable);
+                if let Some(reply) = reply {
+                    let _ = reply.send(result);
+                }
+                result
+            }
+            _ => Ok(()),
+        }
+    }
+
+    #[test]
+    fn unsupported_text_backend_is_returned_explicitly() {
+        let owner = NativeOwner::start_with_result(4, || Ok(()), reject_text_backend).unwrap();
+        assert_eq!(
+            owner.send_text("café\n👋".into(), false),
+            Err(InputStatus::TextBackendUnavailable)
+        );
+        assert_eq!(owner.status(), None);
+        assert_eq!(owner.send(InputCommand::Key(17, true)), Ok(()));
+    }
+
+    #[test]
+    fn unsupported_text_does_not_disarm_key_input() {
+        let owner = NativeOwner::start_with_result(4, || Ok(()), reject_text_backend).unwrap();
+        let mut injector = InputInjector {
+            owner: Some(owner),
+            reverse_scroll: false,
+            pending_status: None,
+            failure: None,
+            failure_reported: false,
+            operation_failure: None,
+        };
+        assert_eq!(
+            injector.inject_input(
+                r#"{"type":"text","text":"café 👋\n世界"}"#,
+                100,
+                100,
+                100,
+                100,
+            ),
+            InputStatus::TextBackendUnavailable
+        );
+        assert_eq!(injector.state(), InputState::Active);
+        assert_eq!(
+            injector.take_failure(),
+            Some(InputFailedEvent {
+                reason: InputFailureReason::TextBackendUnavailable,
+                recoverable: true,
+            })
+        );
+        assert_eq!(injector.state(), InputState::Active);
+        assert_eq!(
+            injector.inject_input(
+                r#"{"type":"key","code":65,"pressed":true}"#,
+                100,
+                100,
+                100,
+                100,
+            ),
+            InputStatus::Accepted
         );
     }
 
@@ -955,6 +1251,7 @@ mod tests {
             pending_status: None,
             failure: None,
             failure_reported: false,
+            operation_failure: None,
         };
         injector
             .owner

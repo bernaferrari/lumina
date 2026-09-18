@@ -14,6 +14,7 @@ use std::{
     io::{self, ErrorKind, Read, Write},
     os::unix::net::UnixStream,
     path::PathBuf,
+    process::{Child, Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
@@ -21,12 +22,20 @@ use std::{
 const ABS_MAX: i32 = 65_535;
 const HYPRLAND_READY_TIMEOUT: Duration = Duration::from_secs(2);
 static DEVICE_COUNTER: AtomicU64 = AtomicU64::new(1);
+const TEXT_PROCESS_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TextBackend {
+    Wtype,
+    WlCopy,
+}
 
 /// A virtual keyboard and pointer backed by one uinput device.
 pub struct UInputBackend {
     device: VirtualDevice,
     held_keys: Vec<KeyCode>,
     held_buttons: Vec<KeyCode>,
+    text_backend: Option<TextBackend>,
 }
 
 impl UInputBackend {
@@ -66,6 +75,7 @@ impl UInputBackend {
             device,
             held_keys: Vec::new(),
             held_buttons: Vec::new(),
+            text_backend: select_text_backend(),
         })
     }
 
@@ -134,16 +144,44 @@ impl UInputBackend {
         Ok(())
     }
 
-    pub fn text(&mut self, _text: &str) -> io::Result<()> {
-        Err(unsupported(
-            "Unicode text injection requires a layout-aware backend",
-        ))
+    pub fn text(&mut self, text: &str) -> io::Result<()> {
+        self.inject_text(text)
     }
 
-    pub fn paste_text(&mut self, _text: &str) -> io::Result<()> {
-        Err(unsupported(
-            "clipboard paste is unavailable in the uinput backend",
-        ))
+    pub fn paste_text(&mut self, text: &str) -> io::Result<()> {
+        self.inject_text(text)
+    }
+
+    fn inject_text(&mut self, text: &str) -> io::Result<()> {
+        let _payload = validate_text_payload(text)?;
+        match self.text_backend {
+            Some(TextBackend::Wtype) => run_wtype(text),
+            Some(TextBackend::WlCopy) => self.paste_from_wayland_clipboard(text),
+            None => Err(unsupported(
+                "Unicode text requires wtype or wl-copy in the Wayland session",
+            )),
+        }
+    }
+
+    fn paste_from_wayland_clipboard(&mut self, text: &str) -> io::Result<()> {
+        let mut clipboard = WaylandClipboard::new(text)?;
+        let mut result = self.key(16, true);
+        if result.is_ok() {
+            result = self.key(45, true);
+        }
+        if result.is_ok() {
+            result = self.key(45, false);
+        } else {
+            let _ = self.key(45, false);
+        }
+        let release_shift = self.key(16, false);
+        if result.is_ok() {
+            result = release_shift;
+        }
+        if result.is_ok() {
+            result = clipboard.finish_paste();
+        }
+        result
     }
 
     fn emit(&mut self, events: &[InputEvent]) -> io::Result<()> {
@@ -280,8 +318,151 @@ impl Drop for UInputBackend {
     }
 }
 
+fn validate_text_payload(text: &str) -> io::Result<&[u8]> {
+    if super::validate_text(text) {
+        Ok(text.as_bytes())
+    } else {
+        Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            "text must be 1-16384 bytes without NUL characters",
+        ))
+    }
+}
+
 fn unsupported(message: impl Into<String>) -> io::Error {
     io::Error::new(ErrorKind::Unsupported, message.into())
+}
+
+fn select_text_backend() -> Option<TextBackend> {
+    select_text_backend_from_commands(command_available("wtype"), command_available("wl-copy"))
+}
+
+fn select_text_backend_from_commands(
+    wtype_available: bool,
+    wl_copy_available: bool,
+) -> Option<TextBackend> {
+    if wtype_available {
+        Some(TextBackend::Wtype)
+    } else if wl_copy_available {
+        Some(TextBackend::WlCopy)
+    } else {
+        None
+    }
+}
+
+fn command_available(command: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).any(|directory| directory.join(command).is_file()))
+        .unwrap_or(false)
+}
+
+fn run_wtype(text: &str) -> io::Result<()> {
+    let mut child = Command::new("wtype")
+        .arg("--")
+        .arg(text)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    wait_for_child(&mut child)
+}
+
+struct WaylandClipboard {
+    children: Vec<Child>,
+}
+
+impl WaylandClipboard {
+    fn new(text: &str) -> io::Result<Self> {
+        let mut clipboard = Self {
+            children: Vec::with_capacity(2),
+        };
+        for primary in [false, true] {
+            let mut command = Command::new("wl-copy");
+            command
+                .args(["--paste-once", "--type", "text/plain;charset=utf-8"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            if primary {
+                command.arg("--primary");
+            }
+            let mut child = command.spawn()?;
+            child
+                .stdin
+                .take()
+                .ok_or_else(|| io::Error::new(ErrorKind::BrokenPipe, "wl-copy stdin unavailable"))?
+                .write_all(text.as_bytes())?;
+            if let Some(status) = child.try_wait()? {
+                return Err(io::Error::new(
+                    ErrorKind::BrokenPipe,
+                    format!("wl-copy exited before paste with {status}"),
+                ));
+            }
+            clipboard.children.push(child);
+        }
+        Ok(clipboard)
+    }
+
+    fn finish_paste(&mut self) -> io::Result<()> {
+        let primary = self
+            .children
+            .get_mut(1)
+            .ok_or_else(|| io::Error::new(ErrorKind::NotFound, "primary clipboard unavailable"))?;
+        let deadline = Instant::now() + TEXT_PROCESS_TIMEOUT;
+        loop {
+            if let Some(status) = primary.try_wait()? {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(io::Error::new(
+                        ErrorKind::Other,
+                        format!("primary wl-copy exited with {status}"),
+                    ))
+                };
+            }
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    ErrorKind::TimedOut,
+                    "Wayland clipboard paste was not consumed within 2 seconds",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+impl Drop for WaylandClipboard {
+    fn drop(&mut self) {
+        for child in &mut self.children {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn wait_for_child(child: &mut Child) -> io::Result<()> {
+    let deadline = Instant::now() + TEXT_PROCESS_TIMEOUT;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(io::Error::new(
+                    ErrorKind::Other,
+                    format!("text input helper exited with {status}"),
+                ))
+            };
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(
+                ErrorKind::TimedOut,
+                "text input helper exceeded its 2 second limit",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn track(held: &mut Vec<KeyCode>, code: KeyCode, pressed: bool) {
@@ -389,6 +570,51 @@ mod tests {
         assert_eq!(wheel_delta(3), -3);
         assert_eq!(wheel_delta(-3), 3);
         assert_eq!(wheel_delta(i32::MIN), i32::MAX);
+    }
+
+    #[test]
+    fn selects_layout_aware_backend_before_clipboard_fallback() {
+        assert_eq!(
+            select_text_backend_from_commands(true, true),
+            Some(TextBackend::Wtype)
+        );
+        assert_eq!(
+            select_text_backend_from_commands(false, true),
+            Some(TextBackend::WlCopy)
+        );
+    }
+
+    #[test]
+    fn unicode_payload_preserves_accents() {
+        let text = "café déjà";
+        assert_eq!(validate_text_payload(text).unwrap(), text.as_bytes());
+    }
+
+    #[test]
+    fn unicode_payload_preserves_emoji() {
+        let text = "Olá 👋🏽🌍";
+        assert_eq!(validate_text_payload(text).unwrap(), text.as_bytes());
+    }
+
+    #[test]
+    fn unicode_payload_preserves_multiline_text() {
+        let text = "linha 1\nlinha 2\r\n世界";
+        assert_eq!(validate_text_payload(text).unwrap(), text.as_bytes());
+    }
+
+    #[test]
+    fn unsupported_text_backend_is_explicit_and_bounded() {
+        assert_eq!(select_text_backend_from_commands(false, false), None);
+        assert_eq!(
+            validate_text_payload(&"x".repeat(16 * 1024 + 1))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            unsupported("no text backend").kind(),
+            io::ErrorKind::Unsupported
+        );
     }
 
     #[test]

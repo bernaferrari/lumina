@@ -1,4 +1,5 @@
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
+use std::io::{self, ErrorKind};
 use tracing::warn;
 
 pub(super) struct InputInjector {
@@ -8,18 +9,16 @@ pub(super) struct InputInjector {
 }
 
 impl InputInjector {
-    pub(super) fn new() -> Self {
-        Self {
-            enigo: match Enigo::new(&Settings::default()) {
-                Ok(enigo) => Some(enigo),
-                Err(error) => {
-                    warn!("native input initialization failed: {error}");
-                    None
-                }
-            },
+    pub(super) fn new() -> io::Result<Self> {
+        let enigo = Enigo::new(&Settings::default()).map_err(|error| {
+            warn!("native input initialization failed: {error}");
+            io::Error::new(ErrorKind::NotFound, error.to_string())
+        })?;
+        Ok(Self {
+            enigo: Some(enigo),
             held_keys: Vec::new(),
             held_buttons: Vec::new(),
-        }
+        })
     }
 
     pub(super) fn move_mouse(&mut self, x: i32, y: i32, _w: u32, _h: u32) {
@@ -71,13 +70,28 @@ impl InputInjector {
         }
     }
 
-    pub(super) fn text(&mut self, text: &str) {
+    pub(super) fn text(&mut self, text: &str) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        if set_host_clipboard(text).is_ok() {
+            if self.paste_shortcut().is_ok() {
+                return Ok(());
+            }
+            warn!("native clipboard shortcut failed; trying layout text fallback");
+        }
+        self.type_text(text)
+    }
+
+    fn type_text(&mut self, text: &str) -> io::Result<()> {
         let Some(enigo) = self.enigo.as_mut() else {
-            return;
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                "native keyboard backend unavailable",
+            ));
         };
         if enigo.text(text).is_ok() {
-            return;
+            return Ok(());
         }
+        let mut last_error = None;
         for ch in text.chars() {
             let key = match ch {
                 '\n' | '\r' => Key::Return,
@@ -86,35 +100,44 @@ impl InputInjector {
             };
             if let Err(error) = enigo.key(key, Direction::Click) {
                 warn!("native text key failed: {error}");
+                last_error = Some(error.to_string());
+            }
+        }
+        last_error.map_or(Ok(()), |error| Err(io::Error::new(ErrorKind::Other, error)))
+    }
+
+    pub(super) fn paste_text(&mut self, text: &str) -> io::Result<()> {
+        match set_host_clipboard(text).and_then(|_| self.paste_shortcut()) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                warn!("native clipboard paste failed: {error}");
+                self.type_text(text)
             }
         }
     }
 
-    pub(super) fn paste_text(&mut self, text: &str) {
-        if set_host_clipboard(text) {
-            self.paste_shortcut();
-        } else {
-            self.text(text);
-        }
-    }
-
-    fn paste_shortcut(&mut self) {
+    fn paste_shortcut(&mut self) -> io::Result<()> {
         let Some(enigo) = self.enigo.as_mut() else {
-            return;
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                "native keyboard backend unavailable",
+            ));
         };
         #[cfg(target_os = "macos")]
         let modifier = Key::Meta;
         #[cfg(not(target_os = "macos"))]
         let modifier = Key::Control;
-        if let Err(error) = enigo.key(modifier, Direction::Press) {
-            warn!("native paste modifier failed: {error}");
+        let mut error = None;
+        if let Err(value) = enigo.key(modifier, Direction::Press) {
+            error = Some(value.to_string());
         }
-        if let Err(error) = enigo.key(Key::Unicode('v'), Direction::Click) {
-            warn!("native paste key failed: {error}");
+        if let Err(value) = enigo.key(Key::Unicode('v'), Direction::Click) {
+            error.get_or_insert_with(|| value.to_string());
         }
-        if let Err(error) = enigo.key(modifier, Direction::Release) {
-            warn!("native paste release failed: {error}");
+        if let Err(value) = enigo.key(modifier, Direction::Release) {
+            error.get_or_insert_with(|| value.to_string());
         }
+        error.map_or(Ok(()), |value| Err(io::Error::new(ErrorKind::Other, value)))
     }
 
     pub(super) fn key(&mut self, code: u32, pressed: bool) {
@@ -155,12 +178,14 @@ impl Drop for InputInjector {
     }
 }
 
-fn set_host_clipboard(text: &str) -> bool {
+fn set_host_clipboard(text: &str) -> io::Result<()> {
     match arboard::Clipboard::new() {
-        Ok(mut clipboard) => clipboard.set_text(text.to_owned()).is_ok(),
+        Ok(mut clipboard) => clipboard
+            .set_text(text.to_owned())
+            .map_err(|error| io::Error::new(ErrorKind::Other, error.to_string())),
         Err(error) => {
             warn!("clipboard unavailable for paste: {error}");
-            false
+            Err(io::Error::new(ErrorKind::NotFound, error.to_string()))
         }
     }
 }
