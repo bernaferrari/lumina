@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) fn entries(omarchy: &Path) -> Vec<(String, String)> {
+pub(super) fn entries(omarchy: &Path) -> Vec<(String, String, String)> {
     let mut roots = Vec::new();
     if let Some(home) = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -44,7 +44,7 @@ pub(super) fn entries(omarchy: &Path) -> Vec<(String, String)> {
             if raw.len() > 256 * 1024 {
                 continue;
             }
-            let Some(label) = entry_label(&raw, &desktop) else {
+            let Some((label, icon)) = entry_fields(&raw, &desktop) else {
                 continue;
             };
             rows.push((
@@ -53,6 +53,7 @@ pub(super) fn entries(omarchy: &Path) -> Vec<(String, String)> {
                     "uwsm-app -- gtk-launch {}",
                     super::shell_quote(&(id + ".desktop"))
                 ),
+                icon,
             ));
         }
     }
@@ -87,7 +88,7 @@ fn collect(base: &Path, dir: &Path, depth: usize, out: &mut Vec<(String, PathBuf
         }
     }
 }
-fn entry_label(raw: &str, desktop: &str) -> Option<String> {
+fn entry_fields(raw: &str, desktop: &str) -> Option<(String, String)> {
     let mut active = false;
     let mut fields = HashMap::new();
     for line in raw.lines().map(str::trim) {
@@ -137,7 +138,7 @@ fn entry_label(raw: &str, desktop: &str) -> Option<String> {
     let locale = locale.split('.').next().unwrap_or("");
     let key = format!("Name[{locale}]");
     let language = format!("Name[{}]", locale.split('_').next().unwrap_or(""));
-    fields
+    let label = fields
         .get(key.as_str())
         .or_else(|| fields.get(language.as_str()))
         .or_else(|| fields.get("Name"))
@@ -146,7 +147,9 @@ fn entry_label(raw: &str, desktop: &str) -> Option<String> {
             s.replace("\\s", " ")
                 .replace("\\n", " ")
                 .replace("\\\\", "\\")
-        })
+        })?;
+    let icon = fields.get("Icon").copied().unwrap_or_default().to_owned();
+    Some((label, icon))
 }
 #[cfg(test)]
 mod tests {
@@ -154,14 +157,14 @@ mod tests {
     #[test]
     fn hides_overrides_and_other_desktops() {
         let base = "[Desktop Entry]\nType=Application\nName=Terminal\n";
-        assert_eq!(entry_label(base, "Hyprland"), Some("Terminal".into()));
+        assert_eq!(entry_fields(base, "Hyprland"), Some(("Terminal".into(), "".into())));
         for tail in [
             "Hidden=true",
             "NoDisplay=true",
             "OnlyShowIn=GNOME;",
             "NotShowIn=Hyprland;",
         ] {
-            assert!(entry_label(&format!("{base}{tail}"), "Hyprland").is_none());
+            assert!(entry_fields(&format!("{base}{tail}"), "Hyprland").is_none());
         }
     }
 }

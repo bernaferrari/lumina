@@ -7,6 +7,11 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import com.luminaflex.ui.platform.LuminaBackHandler
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -64,6 +69,7 @@ internal fun CompanionMenu(
     onInvokeAction: (DesktopCompanionAction) -> Unit,
     favorites: List<CompanionFavorite> = emptyList(),
     onToggleFavorite: (CompanionFavorite) -> Unit = {},
+    onDismiss: () -> Unit,
 ) {
     var folderId by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -74,24 +80,25 @@ internal fun CompanionMenu(
     val currentId = folder?.id
     val visible = menu.visibleItems(currentId, query)
 
-    if (folder != null) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = {
-                folderId = folder.parentId
-                query = ""
-            }) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to ${menu.folder(folder.parentId)?.label ?: "menu"}")
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(folder.label, style = MaterialTheme.typography.titleMedium)
-            }
-        }
+    val navigateBack: () -> Unit = {
+        if (query.isNotEmpty()) query = ""
+        else if (folder != null) folderId = folder.parentId
+        else onDismiss()
     }
-    Column(Modifier.fillMaxWidth().border(BorderStroke(1.dp, foreground.copy(alpha = 0.6f)), RectangleShape)) {
+    LuminaBackHandler(onBack = navigateBack)
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = navigateBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = if (folder == null) "Back to remote" else "Back to ${menu.folder(folder.parentId)?.label ?: "menu"}")
+            }
+            Text(folder?.label ?: "Menu", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            TextButton(onClick = onDismiss) { Text("Done") }
+        }
+    Column(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp).border(BorderStroke(1.dp, foreground.copy(alpha = 0.35f)), RectangleShape)) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Go…") },
+            placeholder = { Text(if (folder == null) "Go…" else "Search ${folder.label.lowercase()}…") },
             shape = RectangleShape,
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
@@ -117,11 +124,11 @@ internal fun CompanionMenu(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(0.dp),
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            state = remember(currentId, query) { LazyListState() },
         ) {
-            visible.forEach { item ->
+            items(visible, key = { it.id }) { item ->
                 val isFolder = menu.isFolder(item)
                 val canInvoke = isFolder || (actionsEnabled && item.action != null)
                 Row(
@@ -167,6 +174,7 @@ internal fun CompanionMenu(
                 }
             }
         }
+    }
     }
     confirmation?.let { item ->
         AlertDialog(

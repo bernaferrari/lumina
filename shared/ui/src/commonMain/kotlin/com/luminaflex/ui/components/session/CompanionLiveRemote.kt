@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.*
 import com.luminaflex.engine.sunshine.*
@@ -72,21 +73,21 @@ internal fun CompanionLiveRemote(
                     SunshineVideoSurface(controller, Modifier.size(width, width / ratio), transform.zoom, transform.pan.x, transform.pan.y, videoSize.width.toInt(), videoSize.height.toInt())
                 }
                 if (!live) Surface(color = colors.background.copy(alpha = .94f), modifier = Modifier.fillMaxSize()) {
-                    Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
+                    Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
                         val failure = error ?: stream.error
                         when {
                             pairing -> { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp); Text("Waiting for pairing…") }
                             failure != null || stream.phase == SunshineStreamPhase.FAILED -> {
                                 Icon(Icons.Rounded.WifiOff, null, Modifier.size(28.dp))
-                                Text("Video unavailable", style = MaterialTheme.typography.titleMedium)
-                                Text(failure ?: "The stream stopped.", style = MaterialTheme.typography.bodySmall)
+                                Text("Video interrupted", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                                Text(failure ?: "The stream stopped.", modifier = Modifier.widthIn(max = 300.dp), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, color = colors.onSurfaceVariant)
                                 if (paired) TextButton(onClick = onRetry) { Text("Retry") }
                                 else Button(onClick = { pairingDialog = true }) { Text("Pair Sunshine") }
                             }
                             !paired -> {
                                 Icon(Icons.Rounded.ScreenShare, null, Modifier.size(28.dp))
                                 Text("Connect live video", style = MaterialTheme.typography.titleMedium)
-                                Text("Pair with Sunshine once on this computer.", style = MaterialTheme.typography.bodySmall)
+                                Text("Pair with Sunshine once on this computer.", style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                                 Button(onClick = { pairingDialog = true }) { Text("Pair Sunshine") }
                             }
                             else -> { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp); Text("Connecting video…", style = MaterialTheme.typography.bodyMedium) }

@@ -187,30 +187,32 @@ fn add_providers(data: &mut Map<String, Value>) {
                 .unwrap_or_default()
                 .lines()
                 .filter(|s| !s.trim().is_empty())
-                .map(|value| {
-                    (
-                        value.to_owned(),
-                        format!("omarchy-font-set {}", shell_quote(value)),
-                    )
+                    .map(|value| {
+                        (
+                            value.to_owned(),
+                            format!("omarchy-font-set {}", shell_quote(value)),
+                            String::new(),
+                        )
                 })
                 .collect(),
             "power-profiles" => local_output("omarchy-powerprofiles-list", &[])
                 .unwrap_or_default()
                 .lines()
                 .filter(|s| !s.trim().is_empty())
-                .map(|value| {
-                    (
-                        value.to_owned(),
-                        format!(
-                            "omarchy-powerprofiles-set autodetect {}",
-                            shell_quote(value)
-                        ),
-                    )
+                    .map(|value| {
+                        (
+                            value.to_owned(),
+                            format!(
+                                "omarchy-powerprofiles-set autodetect {}",
+                                shell_quote(value)
+                            ),
+                            String::new(),
+                        )
                 })
                 .collect(),
             _ => Vec::new(),
         };
-        for (label, command) in rows.into_iter().take(512) {
+        for (label, command, icon) in rows.into_iter().take(512) {
             // Stable content-based id, independent of the provider's current order.
             let row_id = format!(
                 "{id}.entry:{}",
@@ -225,7 +227,7 @@ fn add_providers(data: &mut Map<String, Value>) {
             }
             data.insert(
                 row_id,
-                serde_json::json!({"parent":id,"label":label,"action":command}),
+                serde_json::json!({"parent":id,"label":label,"action":command,"icon":icon}),
             );
         }
     }
@@ -249,6 +251,10 @@ fn item(id: &str, node: &Value, action: Option<CompanionAction>) -> CompanionMen
             .to_owned(),
         description: Some(text(node, "description").chars().take(256).collect())
             .filter(|s: &String| !s.is_empty()),
+        icon: text(node, "icon")
+            .is_empty()
+            .then(|| None)
+            .unwrap_or_else(|| super::companion_assets::app_icon(text(node, "icon"))),
         action,
     }
 }
