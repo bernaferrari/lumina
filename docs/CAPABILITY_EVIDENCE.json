@@ -18,7 +18,7 @@
       "scenario": "Codec capability bits, codec-specific SDP, pairing proof rejection, bounded reassembly, packet loss/keyframe recovery, and legacy input encryption tests",
       "date": "2026-09-18",
       "result": "verified",
-      "evidence": "The 57-test lumina-sunshine suite covers protocol fixtures, bounded reassembly/audio parsing, captured Reed-Solomon video recovery and unrecoverable-loss handling, RI-key media/control tamper and replay cases, bounded local A/V timing and queue pressure, and the chained AES-GCM legacy input envelope.",
+      "evidence": "The 58-test lumina-sunshine suite covers protocol fixtures, bounded reassembly/audio parsing including legal RTP padding, captured Reed-Solomon video recovery and unrecoverable-loss handling, encoded dependency-chain invalidation with bounded keyframe recovery, RI-key media/control tamper and replay cases, bounded local A/V timing and queue pressure, and the chained AES-GCM legacy input envelope.",
       "limitations": [
         "Unit and fixture tests do not establish interoperability, sustained playback, audio playback, or reconnect behavior on a device."
       ]
