@@ -4,8 +4,17 @@ import Foundation
 @objc public final class LuminaPcmAudioPlayer: NSObject {
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
+    private let stateLock = NSLock()
+    private let maxPendingBuffers = 8
     private var format: AVAudioFormat?
     private var started = false
+    private var pendingBuffers = 0
+    private var playbackGeneration: UInt64 = 0
+
+    override init() {
+        super.init()
+        engine.attach(player)
+    }
 
     @objc public func start(sampleRate: UInt32, channels: UInt8) {
         stop()
@@ -21,7 +30,6 @@ import Foundation
             return
         }
         format = audioFormat
-        engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: audioFormat)
         engine.prepare()
         try? engine.start()
@@ -46,7 +54,18 @@ import Foundation
             guard let src = raw.baseAddress else { return }
             memcpy(buffer.int16ChannelData?.pointee, src, samples.count)
         }
-        player.scheduleBuffer(buffer, completionHandler: nil)
+        stateLock.lock()
+        guard pendingBuffers < maxPendingBuffers else {
+            stateLock.unlock()
+            return
+        }
+        pendingBuffers += 1
+        let generation = playbackGeneration
+        stateLock.unlock()
+
+        player.scheduleBuffer(buffer, completionHandler: { [weak self] in
+            self?.completeBuffer(generation: generation)
+        })
     }
 
     @objc public func stop() {
@@ -54,7 +73,20 @@ import Foundation
         if started {
             engine.stop()
         }
+        engine.disconnectNodeOutput(player)
+        stateLock.lock()
+        playbackGeneration &+= 1
+        pendingBuffers = 0
+        stateLock.unlock()
         started = false
         format = nil
+    }
+
+    private func completeBuffer(generation: UInt64) {
+        stateLock.lock()
+        if generation == playbackGeneration {
+            pendingBuffers = max(0, pendingBuffers - 1)
+        }
+        stateLock.unlock()
     }
 }

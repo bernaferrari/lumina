@@ -67,15 +67,15 @@
     },
     {
       "id": "sunshine-audio-playback",
-      "platform": "Android and desktop Sunshine viewer",
+      "platform": "Android, iOS, and desktop Sunshine viewer",
       "backend": "Sunshine RTSP audio plane",
       "build": "Current native Sunshine session backend",
       "scenario": "Receive Sunshine audio and play it through the viewer",
       "date": "2026-09-18",
       "result": "partial",
-      "evidence": "The native session validates and bounds encoded audio packets, retains Sunshine's explicit FEC packet class without sending parity bytes to Opus, decodes bounded Sunshine Opus frames with instance-owned decoder state, exposes PCM through UniFFI, and the Android connection feeds decoded PCM through a bounded RTP-timestamp-paced jitter buffer with an explicit 20 ms startup audio clock and RTP wrap handling before RemoteAudioPlayer.",
+      "evidence": "The native session validates and bounds encoded audio packets, retains Sunshine's explicit FEC packet class without sending parity bytes to Opus, decodes bounded Sunshine Opus frames with instance-owned decoder state, exposes PCM through UniFFI, and the Android and desktop connections feed decoded PCM through bounded RTP-timestamp-paced jitter buffers with an explicit 20 ms startup audio clock and RTP wrap handling before their platform players. The iOS native Sunshine stream drains the generated pollAudio frames into a bounded AVAudioPlayerNode queue.",
       "limitations": [
-        "The iOS Sunshine audio consumer is not wired; the captured audio FEC class does not expose a capture-locked parity group geometry in the local protocol structures, so audio parity recovery remains intentionally unsupported; the audio clock is not a shared video/audio host clock; and no physical-device or sustained-playback run is recorded.",
+        "The captured audio FEC class does not expose a capture-locked parity group geometry in the local protocol structures, so audio parity recovery remains intentionally unsupported; the audio clock is not a shared video/audio host clock; and no physical-device or sustained-playback run is recorded for the iOS path.",
         "This is separate from LuminaFlex's non-Sunshine audio paths."
       ]
     },
