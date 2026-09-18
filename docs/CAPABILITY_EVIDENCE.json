@@ -247,6 +247,19 @@
       "limitations": [
         "Platform build metadata production, cross-language handshake wiring, packaged artifacts, and physical-device acceptance remain unexercised."
       ]
+    },
+    {
+      "id": "per-device-enrollment-lifecycle",
+      "platform": "Kotlin desktop test target",
+      "backend": "shared connectivity enrollment lifecycle contract",
+      "build": "Current shared connectivity source",
+      "scenario": "Bounded single-use invitations enroll device identities into scoped permissions and support expiry, replay rejection, and per-scope revocation",
+      "date": "2026-09-18",
+      "result": "partial",
+      "evidence": "Connectivity desktop tests cover nine enrollment cases, including deterministic expiry, single-use consumption, verifier rejection/unavailability, scope isolation, malformed input bounds, and device revocation.",
+      "limitations": [
+        "The contract delegates proof verification and has no transport, persistence, reviewed cryptographic handshake, physical-device enrollment, or host-runtime integration yet."
+      ]
     }
   ]
 }
