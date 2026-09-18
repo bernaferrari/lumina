@@ -33,6 +33,9 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -125,6 +128,15 @@ internal fun RemoteDesktopCanvas(
         modifier =
         modifier
             .then(hardwareInput)
+            .semantics {
+                contentDescription = "Remote desktop video"
+                stateDescription = sessionVideoStateDescription(
+                    connectionStatus = connectionStatus,
+                    remoteInputEnabled = remoteInputEnabled,
+                    pointerMode = pointerMode,
+                    hasFrame = frame != null,
+                )
+            }
             // Letterboxing belongs to the active host/app theme, rather than a
             // fixed black canvas that fights Omarchy's background color.
             .background(MaterialTheme.colorScheme.background),
@@ -237,6 +249,24 @@ internal fun RemoteDesktopCanvas(
                 )
             }
         }
+    }
+}
+
+internal fun sessionVideoStateDescription(
+    connectionStatus: ConnectionStatus,
+    remoteInputEnabled: Boolean,
+    pointerMode: RemotePointerMode,
+    hasFrame: Boolean,
+): String = when (connectionStatus) {
+    ConnectionStatus.DISCONNECTED -> "Unavailable: Session is disconnected."
+    ConnectionStatus.CONNECTING, ConnectionStatus.NEGOTIATING -> "Connecting to the remote desktop."
+    ConnectionStatus.RECONNECTING -> "Reconnecting to the remote desktop."
+    ConnectionStatus.ERROR -> "Unavailable: The remote desktop connection has an error."
+    ConnectionStatus.CONNECTED -> when {
+        !hasFrame -> "Connected; waiting for the first video frame."
+        !remoteInputEnabled -> "View-only remote desktop. Remote input is disabled."
+        pointerMode == RemotePointerMode.ABSOLUTE -> "Interactive remote desktop. Direct touch input is enabled."
+        else -> "Interactive remote desktop. Trackpad input is enabled."
     }
 }
 

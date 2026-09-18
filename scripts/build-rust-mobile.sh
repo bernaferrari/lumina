@@ -14,6 +14,15 @@ case "$TARGET" in
     ;;
 esac
 
+MOBILE_SCOPE="${MOBILE_SCOPE:-all}"
+case "$MOBILE_SCOPE" in
+  all|android|ios) ;;
+  *)
+    echo "error: MOBILE_SCOPE must be 'all', 'android', or 'ios'" >&2
+    exit 2
+    ;;
+esac
+
 "$ROOT/scripts/release-metadata.sh" --root "$ROOT" --check >/dev/null
 
 ANDROID_BASE=(-p lumina-ffi --no-default-features --features webrtc,mobile-vpx-decode,mobile-openssl,vnc-sftp,audio-encode)
@@ -48,18 +57,21 @@ fi
 
 export CMAKE_ARGS="${CMAKE_ARGS:--DCMAKE_POLICY_VERSION_MINIMUM=3.5}"
 
-echo "==> Android JNI (arm64 + x86_64)..."
-if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
-  echo "error: ANDROID_NDK_HOME not found (set ANDROID_HOME or ANDROID_NDK_HOME)" >&2
-  exit 1
+if [[ "$MOBILE_SCOPE" != "ios" ]]; then
+  echo "==> Android JNI (arm64 + x86_64)..."
+  if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
+    echo "error: ANDROID_NDK_HOME not found (set ANDROID_HOME or ANDROID_NDK_HOME)" >&2
+    exit 1
+  fi
+  export ANDROID_NDK_HOME
+  export NDK_HOME="$ANDROID_NDK_HOME"
 fi
-export ANDROID_NDK_HOME
-export NDK_HOME="$ANDROID_NDK_HOME"
 chmod +x "$ROOT/scripts/build-opus-mobile.sh"
 "$ROOT/scripts/build-opus-mobile.sh"
 chmod +x "$ROOT/scripts/build-libvpx-mobile.sh"
 "$ROOT/scripts/build-libvpx-mobile.sh"
 
+if [[ "$MOBILE_SCOPE" != "ios" ]]; then
 for abi in arm64-v8a x86_64; do
   case "$abi" in
     arm64-v8a) rust_triple="aarch64-linux-android" ;;
@@ -98,8 +110,13 @@ for abi in arm64-v8a x86_64; do
     exit 1
   fi
 done
+fi
 unset OPUS_LIB_DIR OPUS_STATIC OPUS_NO_PKG VPX_LIB_DIR VPX_INCLUDE_DIR VPX_STATIC PKG_CONFIG_ALLOW_CROSS
 
+if [[ "$MOBILE_SCOPE" == "android" ]]; then
+  echo "==> iOS targets skipped (MOBILE_SCOPE=android)"
+  exit 0
+fi
 echo "==> iOS static libraries (arm64 device + arm64 simulator)..."
 export IPHONEOS_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET"
 for arch in aarch64-apple-ios-sim aarch64-apple-ios; do
@@ -142,6 +159,16 @@ cargo run --features bindgen-cli --bin uniffi-bindgen -- generate --language kot
 cargo run --features bindgen-cli --bin uniffi-bindgen -- generate --language swift --library \
   --out-dir "$BINDINGS_DIR" \
   "target/aarch64-apple-ios-sim/${TARGET}/liblumina_ffi.a"
+
+# UniFFI's generated Swift/C output can contain whitespace-only lines and
+# trailing spaces. Normalize those generated inputs before copying them into
+# both XCFramework slices so local diff checks and artifact identity checks are
+# deterministic across bindgen versions.
+for generated in "$BINDINGS_DIR/lumina_ffi.swift" "$BINDINGS_DIR/lumina_ffiFFI.h" "$BINDINGS_DIR/lumina_ffiFFI.modulemap"; do
+  if [[ -f "$generated" ]]; then
+    perl -pi -e 's/[ \t]+$//' "$generated"
+  fi
+done
 
 echo "==> iOS XCFramework (arm64 only)..."
 rm -rf "$IOS_DIR/LuminaRustFFI.xcframework"

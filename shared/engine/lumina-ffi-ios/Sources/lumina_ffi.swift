@@ -352,7 +352,7 @@ private func uniffiTraitInterfaceCallWithError<T, E>(
         callStatus.pointee.errorBuf = FfiConverterString.lower(String(describing: error))
     }
 }
-// Initial value and increment amount for handles. 
+// Initial value and increment amount for handles.
 // These ensure that SWIFT handles always have the lowest bit set
 fileprivate let UNIFFI_HANDLEMAP_INITIAL: UInt64 = 1
 fileprivate let UNIFFI_HANDLEMAP_DELTA: UInt64 = 2
@@ -626,25 +626,32 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 
 public protocol SunshineConnectionProtocol: AnyObject, Sendable {
-    
+
+    /**
+     * Poll one decoded Sunshine Opus frame without blocking. FEC and invalid
+     * Opus packets are discarded within a bounded per-call budget; the
+     * connection remains usable when a platform consumer falls behind.
+     */
+    func pollAudio() throws  -> SunshineAudioFrame?
+
     func pollFrame() throws  -> LuminaEncodedPacket?
-    
-    func requestIdr() throws 
-    
-    func sendKey(keyCode: UInt32, pressed: Bool) throws 
-    
-    func sendMouseButton(button: UInt8, pressed: Bool) throws 
-    
-    func sendMouseMoveAbsolute(x: Float, y: Float) throws 
-    
-    func sendMouseMoveRelative(dx: Float, dy: Float) throws 
-    
-    func sendScroll(dx: Float, dy: Float) throws 
-    
-    func sendText(text: String) throws 
-    
-    func stop() 
-    
+
+    func requestIdr() throws
+
+    func sendKey(keyCode: UInt32, pressed: Bool) throws
+
+    func sendMouseButton(button: UInt8, pressed: Bool) throws
+
+    func sendMouseMoveAbsolute(x: Float, y: Float) throws
+
+    func sendMouseMoveRelative(dx: Float, dy: Float) throws
+
+    func sendScroll(dx: Float, dy: Float) throws
+
+    func sendText(text: String) throws
+
+    func stop()
+
 }
 open class SunshineConnection: SunshineConnectionProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -696,7 +703,7 @@ open class SunshineConnection: SunshineConnectionProtocol, @unchecked Sendable {
         try! rustCall { uniffi_lumina_ffi_fn_free_sunshineconnection(handle, $0) }
     }
 
-    
+
     /**
      * Blocking setup. Call off the UI thread; always stop the returned object,
      * including if the caller was cancelled while setup was in progress.
@@ -714,9 +721,22 @@ public static func `open`(host: String, identityJson: String, codec: String, wid
     )
 })
 }
-    
 
-    
+
+
+    /**
+     * Poll one decoded Sunshine Opus frame without blocking. FEC and invalid
+     * Opus packets are discarded within a bounded per-call budget; the
+     * connection remains usable when a platform consumer falls behind.
+     */
+open func pollAudio()throws  -> SunshineAudioFrame?  {
+    return try  FfiConverterOptionTypeSunshineAudioFrame.lift(try rustCallWithError(FfiConverterTypeSunshineError_lift) {
+    uniffi_lumina_ffi_fn_method_sunshineconnection_poll_audio(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+
 open func pollFrame()throws  -> LuminaEncodedPacket?  {
     return try  FfiConverterOptionTypeLuminaEncodedPacket.lift(try rustCallWithError(FfiConverterTypeSunshineError_lift) {
     uniffi_lumina_ffi_fn_method_sunshineconnection_poll_frame(
@@ -724,14 +744,14 @@ open func pollFrame()throws  -> LuminaEncodedPacket?  {
     )
 })
 }
-    
+
 open func requestIdr()throws   {try rustCallWithError(FfiConverterTypeSunshineError_lift) {
     uniffi_lumina_ffi_fn_method_sunshineconnection_request_idr(
             self.uniffiCloneHandle(),$0
     )
 }
 }
-    
+
 open func sendKey(keyCode: UInt32, pressed: Bool)throws   {try rustCallWithError(FfiConverterTypeSunshineError_lift) {
     uniffi_lumina_ffi_fn_method_sunshineconnection_send_key(
             self.uniffiCloneHandle(),
@@ -740,7 +760,7 @@ open func sendKey(keyCode: UInt32, pressed: Bool)throws   {try rustCallWithError
     )
 }
 }
-    
+
 open func sendMouseButton(button: UInt8, pressed: Bool)throws   {try rustCallWithError(FfiConverterTypeSunshineError_lift) {
     uniffi_lumina_ffi_fn_method_sunshineconnection_send_mouse_button(
             self.uniffiCloneHandle(),
@@ -749,7 +769,7 @@ open func sendMouseButton(button: UInt8, pressed: Bool)throws   {try rustCallWit
     )
 }
 }
-    
+
 open func sendMouseMoveAbsolute(x: Float, y: Float)throws   {try rustCallWithError(FfiConverterTypeSunshineError_lift) {
     uniffi_lumina_ffi_fn_method_sunshineconnection_send_mouse_move_absolute(
             self.uniffiCloneHandle(),
@@ -758,7 +778,7 @@ open func sendMouseMoveAbsolute(x: Float, y: Float)throws   {try rustCallWithErr
     )
 }
 }
-    
+
 open func sendMouseMoveRelative(dx: Float, dy: Float)throws   {try rustCallWithError(FfiConverterTypeSunshineError_lift) {
     uniffi_lumina_ffi_fn_method_sunshineconnection_send_mouse_move_relative(
             self.uniffiCloneHandle(),
@@ -767,7 +787,7 @@ open func sendMouseMoveRelative(dx: Float, dy: Float)throws   {try rustCallWithE
     )
 }
 }
-    
+
 open func sendScroll(dx: Float, dy: Float)throws   {try rustCallWithError(FfiConverterTypeSunshineError_lift) {
     uniffi_lumina_ffi_fn_method_sunshineconnection_send_scroll(
             self.uniffiCloneHandle(),
@@ -776,7 +796,7 @@ open func sendScroll(dx: Float, dy: Float)throws   {try rustCallWithError(FfiCon
     )
 }
 }
-    
+
 open func sendText(text: String)throws   {try rustCallWithError(FfiConverterTypeSunshineError_lift) {
     uniffi_lumina_ffi_fn_method_sunshineconnection_send_text(
             self.uniffiCloneHandle(),
@@ -784,16 +804,16 @@ open func sendText(text: String)throws   {try rustCallWithError(FfiConverterType
     )
 }
 }
-    
+
 open func stop()  {try! rustCall() {
     uniffi_lumina_ffi_fn_method_sunshineconnection_stop(
             self.uniffiCloneHandle(),$0
     )
 }
 }
-    
 
-    
+
+
 }
 
 
@@ -855,9 +875,9 @@ public struct HostStreamConfig: Equatable, Hashable {
         self.maxFps = maxFps
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -871,9 +891,9 @@ public struct FfiConverterTypeHostStreamConfig: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HostStreamConfig {
         return
             try HostStreamConfig(
-                maxWidth: FfiConverterUInt32.read(from: &buf), 
-                maxHeight: FfiConverterUInt32.read(from: &buf), 
-                bitrateKbps: FfiConverterUInt32.read(from: &buf), 
+                maxWidth: FfiConverterUInt32.read(from: &buf),
+                maxHeight: FfiConverterUInt32.read(from: &buf),
+                bitrateKbps: FfiConverterUInt32.read(from: &buf),
                 maxFps: FfiConverterUInt32.read(from: &buf)
         )
     }
@@ -919,9 +939,9 @@ public struct LuminaDiscoveredHost: Equatable, Hashable {
         self.platform = platform
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -935,10 +955,10 @@ public struct FfiConverterTypeLuminaDiscoveredHost: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaDiscoveredHost {
         return
             try LuminaDiscoveredHost(
-                id: FfiConverterString.read(from: &buf), 
-                name: FfiConverterString.read(from: &buf), 
-                address: FfiConverterString.read(from: &buf), 
-                port: FfiConverterUInt16.read(from: &buf), 
+                id: FfiConverterString.read(from: &buf),
+                name: FfiConverterString.read(from: &buf),
+                address: FfiConverterString.read(from: &buf),
+                port: FfiConverterUInt16.read(from: &buf),
                 platform: FfiConverterString.read(from: &buf)
         )
     }
@@ -985,9 +1005,9 @@ public struct LuminaDisplay: Equatable, Hashable {
         self.primary = primary
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -1001,10 +1021,10 @@ public struct FfiConverterTypeLuminaDisplay: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaDisplay {
         return
             try LuminaDisplay(
-                index: FfiConverterUInt32.read(from: &buf), 
-                width: FfiConverterUInt32.read(from: &buf), 
-                height: FfiConverterUInt32.read(from: &buf), 
-                name: FfiConverterString.read(from: &buf), 
+                index: FfiConverterUInt32.read(from: &buf),
+                width: FfiConverterUInt32.read(from: &buf),
+                height: FfiConverterUInt32.read(from: &buf),
+                name: FfiConverterString.read(from: &buf),
                 primary: FfiConverterBool.read(from: &buf)
         )
     }
@@ -1051,9 +1071,9 @@ public struct LuminaEncodedPacket: Equatable, Hashable {
         self.payload = payload
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -1067,10 +1087,10 @@ public struct FfiConverterTypeLuminaEncodedPacket: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaEncodedPacket {
         return
             try LuminaEncodedPacket(
-                width: FfiConverterUInt32.read(from: &buf), 
-                height: FfiConverterUInt32.read(from: &buf), 
-                timestampUs: FfiConverterUInt64.read(from: &buf), 
-                keyframe: FfiConverterBool.read(from: &buf), 
+                width: FfiConverterUInt32.read(from: &buf),
+                height: FfiConverterUInt32.read(from: &buf),
+                timestampUs: FfiConverterUInt64.read(from: &buf),
+                keyframe: FfiConverterBool.read(from: &buf),
                 payload: FfiConverterData.read(from: &buf)
         )
     }
@@ -1116,7 +1136,7 @@ public struct LuminaRdpConnectConfig: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(host: String, port: UInt16, username: String, password: String, domain: String?, width: UInt16, height: UInt16, 
+    public init(host: String, port: UInt16, username: String, password: String, domain: String?, width: UInt16, height: UInt16,
         /**
          * Trust-on-first-use SHA-256 fingerprint pinned for this server; a
          * mismatched certificate is refused during the TLS upgrade.
@@ -1131,9 +1151,9 @@ public struct LuminaRdpConnectConfig: Equatable, Hashable {
         self.pinnedFingerprint = pinnedFingerprint
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -1147,13 +1167,13 @@ public struct FfiConverterTypeLuminaRdpConnectConfig: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaRdpConnectConfig {
         return
             try LuminaRdpConnectConfig(
-                host: FfiConverterString.read(from: &buf), 
-                port: FfiConverterUInt16.read(from: &buf), 
-                username: FfiConverterString.read(from: &buf), 
-                password: FfiConverterString.read(from: &buf), 
-                domain: FfiConverterOptionString.read(from: &buf), 
-                width: FfiConverterUInt16.read(from: &buf), 
-                height: FfiConverterUInt16.read(from: &buf), 
+                host: FfiConverterString.read(from: &buf),
+                port: FfiConverterUInt16.read(from: &buf),
+                username: FfiConverterString.read(from: &buf),
+                password: FfiConverterString.read(from: &buf),
+                domain: FfiConverterOptionString.read(from: &buf),
+                width: FfiConverterUInt16.read(from: &buf),
+                height: FfiConverterUInt16.read(from: &buf),
                 pinnedFingerprint: FfiConverterOptionString.read(from: &buf)
         )
     }
@@ -1203,9 +1223,9 @@ public struct LuminaRdpDisplay: Equatable, Hashable {
         self.primary = primary
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -1219,10 +1239,10 @@ public struct FfiConverterTypeLuminaRdpDisplay: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaRdpDisplay {
         return
             try LuminaRdpDisplay(
-                index: FfiConverterUInt32.read(from: &buf), 
-                width: FfiConverterUInt32.read(from: &buf), 
-                height: FfiConverterUInt32.read(from: &buf), 
-                name: FfiConverterString.read(from: &buf), 
+                index: FfiConverterUInt32.read(from: &buf),
+                width: FfiConverterUInt32.read(from: &buf),
+                height: FfiConverterUInt32.read(from: &buf),
+                name: FfiConverterString.read(from: &buf),
                 primary: FfiConverterBool.read(from: &buf)
         )
     }
@@ -1267,9 +1287,9 @@ public struct LuminaRdpShareEntry: Equatable, Hashable {
         self.sizeBytes = sizeBytes
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -1283,9 +1303,9 @@ public struct FfiConverterTypeLuminaRdpShareEntry: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaRdpShareEntry {
         return
             try LuminaRdpShareEntry(
-                name: FfiConverterString.read(from: &buf), 
-                path: FfiConverterString.read(from: &buf), 
-                isDir: FfiConverterBool.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf),
+                path: FfiConverterString.read(from: &buf),
+                isDir: FfiConverterBool.read(from: &buf),
                 sizeBytes: FfiConverterUInt64.read(from: &buf)
         )
     }
@@ -1327,9 +1347,9 @@ public struct LuminaRdpShareListing: Equatable, Hashable {
         self.entries = entries
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -1343,8 +1363,8 @@ public struct FfiConverterTypeLuminaRdpShareListing: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaRdpShareListing {
         return
             try LuminaRdpShareListing(
-                currentPath: FfiConverterString.read(from: &buf), 
-                parentPath: FfiConverterOptionString.read(from: &buf), 
+                currentPath: FfiConverterString.read(from: &buf),
+                parentPath: FfiConverterOptionString.read(from: &buf),
                 entries: FfiConverterSequenceTypeLuminaRdpShareEntry.read(from: &buf)
         )
     }
@@ -1387,9 +1407,9 @@ public struct LuminaRemoteDirEntry: Equatable, Hashable {
         self.sizeBytes = sizeBytes
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -1403,9 +1423,9 @@ public struct FfiConverterTypeLuminaRemoteDirEntry: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaRemoteDirEntry {
         return
             try LuminaRemoteDirEntry(
-                name: FfiConverterString.read(from: &buf), 
-                path: FfiConverterString.read(from: &buf), 
-                isDir: FfiConverterBool.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf),
+                path: FfiConverterString.read(from: &buf),
+                isDir: FfiConverterBool.read(from: &buf),
                 sizeBytes: FfiConverterUInt64.read(from: &buf)
         )
     }
@@ -1451,9 +1471,9 @@ public struct LuminaRemoteDirListing: Equatable, Hashable {
         self.error = error
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -1467,10 +1487,10 @@ public struct FfiConverterTypeLuminaRemoteDirListing: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaRemoteDirListing {
         return
             try LuminaRemoteDirListing(
-                currentPath: FfiConverterString.read(from: &buf), 
-                parentPath: FfiConverterOptionString.read(from: &buf), 
-                entries: FfiConverterSequenceTypeLuminaRemoteDirEntry.read(from: &buf), 
-                shortcuts: FfiConverterSequenceTypeLuminaRemoteDirShortcut.read(from: &buf), 
+                currentPath: FfiConverterString.read(from: &buf),
+                parentPath: FfiConverterOptionString.read(from: &buf),
+                entries: FfiConverterSequenceTypeLuminaRemoteDirEntry.read(from: &buf),
+                shortcuts: FfiConverterSequenceTypeLuminaRemoteDirShortcut.read(from: &buf),
                 error: FfiConverterOptionString.read(from: &buf)
         )
     }
@@ -1513,9 +1533,9 @@ public struct LuminaRemoteDirShortcut: Equatable, Hashable {
         self.path = path
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -1529,8 +1549,8 @@ public struct FfiConverterTypeLuminaRemoteDirShortcut: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaRemoteDirShortcut {
         return
             try LuminaRemoteDirShortcut(
-                id: FfiConverterString.read(from: &buf), 
-                label: FfiConverterString.read(from: &buf), 
+                id: FfiConverterString.read(from: &buf),
+                label: FfiConverterString.read(from: &buf),
                 path: FfiConverterString.read(from: &buf)
         )
     }
@@ -1573,9 +1593,9 @@ public struct LuminaSftpEntry: Equatable, Hashable {
         self.sizeBytes = sizeBytes
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -1589,9 +1609,9 @@ public struct FfiConverterTypeLuminaSftpEntry: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaSftpEntry {
         return
             try LuminaSftpEntry(
-                name: FfiConverterString.read(from: &buf), 
-                path: FfiConverterString.read(from: &buf), 
-                isDir: FfiConverterBool.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf),
+                path: FfiConverterString.read(from: &buf),
+                isDir: FfiConverterBool.read(from: &buf),
                 sizeBytes: FfiConverterUInt64.read(from: &buf)
         )
     }
@@ -1633,9 +1653,9 @@ public struct LuminaSftpListing: Equatable, Hashable {
         self.entries = entries
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -1649,8 +1669,8 @@ public struct FfiConverterTypeLuminaSftpListing: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaSftpListing {
         return
             try LuminaSftpListing(
-                currentPath: FfiConverterString.read(from: &buf), 
-                parentPath: FfiConverterOptionString.read(from: &buf), 
+                currentPath: FfiConverterString.read(from: &buf),
+                parentPath: FfiConverterOptionString.read(from: &buf),
                 entries: FfiConverterSequenceTypeLuminaSftpEntry.read(from: &buf)
         )
     }
@@ -1689,9 +1709,9 @@ public struct LuminaSshExecResult: Equatable, Hashable {
         self.output = output
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -1705,7 +1725,7 @@ public struct FfiConverterTypeLuminaSshExecResult: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaSshExecResult {
         return
             try LuminaSshExecResult(
-                exitCode: FfiConverterInt32.read(from: &buf), 
+                exitCode: FfiConverterInt32.read(from: &buf),
                 output: FfiConverterString.read(from: &buf)
         )
     }
@@ -1738,20 +1758,42 @@ public struct LuminaStreamMetrics: Equatable, Hashable {
     public var bitrateKbps: Double
     public var packetLoss: Double
     public var jitterMs: Double
+    public var deliveredFrames: UInt64
+    public var deliveredFps: Double
+    public var decodedFrames: UInt64
+    public var decodedFps: Double
+    public var presentedFrames: UInt64
+    public var presentedFps: Double
+    public var frameAgeMs: Double
+    public var queueDepth: UInt32
+    public var queueCapacity: UInt32
+    public var backpressureMs: Double
+    public var backpressureEvents: UInt64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(latencyMs: Double, fps: Double, bitrateKbps: Double, packetLoss: Double, jitterMs: Double) {
+    public init(latencyMs: Double, fps: Double, bitrateKbps: Double, packetLoss: Double, jitterMs: Double, deliveredFrames: UInt64, deliveredFps: Double, decodedFrames: UInt64, decodedFps: Double, presentedFrames: UInt64, presentedFps: Double, frameAgeMs: Double, queueDepth: UInt32, queueCapacity: UInt32, backpressureMs: Double, backpressureEvents: UInt64) {
         self.latencyMs = latencyMs
         self.fps = fps
         self.bitrateKbps = bitrateKbps
         self.packetLoss = packetLoss
         self.jitterMs = jitterMs
+        self.deliveredFrames = deliveredFrames
+        self.deliveredFps = deliveredFps
+        self.decodedFrames = decodedFrames
+        self.decodedFps = decodedFps
+        self.presentedFrames = presentedFrames
+        self.presentedFps = presentedFps
+        self.frameAgeMs = frameAgeMs
+        self.queueDepth = queueDepth
+        self.queueCapacity = queueCapacity
+        self.backpressureMs = backpressureMs
+        self.backpressureEvents = backpressureEvents
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -1765,11 +1807,22 @@ public struct FfiConverterTypeLuminaStreamMetrics: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaStreamMetrics {
         return
             try LuminaStreamMetrics(
-                latencyMs: FfiConverterDouble.read(from: &buf), 
-                fps: FfiConverterDouble.read(from: &buf), 
-                bitrateKbps: FfiConverterDouble.read(from: &buf), 
-                packetLoss: FfiConverterDouble.read(from: &buf), 
-                jitterMs: FfiConverterDouble.read(from: &buf)
+                latencyMs: FfiConverterDouble.read(from: &buf),
+                fps: FfiConverterDouble.read(from: &buf),
+                bitrateKbps: FfiConverterDouble.read(from: &buf),
+                packetLoss: FfiConverterDouble.read(from: &buf),
+                jitterMs: FfiConverterDouble.read(from: &buf),
+                deliveredFrames: FfiConverterUInt64.read(from: &buf),
+                deliveredFps: FfiConverterDouble.read(from: &buf),
+                decodedFrames: FfiConverterUInt64.read(from: &buf),
+                decodedFps: FfiConverterDouble.read(from: &buf),
+                presentedFrames: FfiConverterUInt64.read(from: &buf),
+                presentedFps: FfiConverterDouble.read(from: &buf),
+                frameAgeMs: FfiConverterDouble.read(from: &buf),
+                queueDepth: FfiConverterUInt32.read(from: &buf),
+                queueCapacity: FfiConverterUInt32.read(from: &buf),
+                backpressureMs: FfiConverterDouble.read(from: &buf),
+                backpressureEvents: FfiConverterUInt64.read(from: &buf)
         )
     }
 
@@ -1779,6 +1832,17 @@ public struct FfiConverterTypeLuminaStreamMetrics: FfiConverterRustBuffer {
         FfiConverterDouble.write(value.bitrateKbps, into: &buf)
         FfiConverterDouble.write(value.packetLoss, into: &buf)
         FfiConverterDouble.write(value.jitterMs, into: &buf)
+        FfiConverterUInt64.write(value.deliveredFrames, into: &buf)
+        FfiConverterDouble.write(value.deliveredFps, into: &buf)
+        FfiConverterUInt64.write(value.decodedFrames, into: &buf)
+        FfiConverterDouble.write(value.decodedFps, into: &buf)
+        FfiConverterUInt64.write(value.presentedFrames, into: &buf)
+        FfiConverterDouble.write(value.presentedFps, into: &buf)
+        FfiConverterDouble.write(value.frameAgeMs, into: &buf)
+        FfiConverterUInt32.write(value.queueDepth, into: &buf)
+        FfiConverterUInt32.write(value.queueCapacity, into: &buf)
+        FfiConverterDouble.write(value.backpressureMs, into: &buf)
+        FfiConverterUInt64.write(value.backpressureEvents, into: &buf)
     }
 }
 
@@ -1815,9 +1879,9 @@ public struct LuminaVideoFrame: Equatable, Hashable {
         self.stride = stride
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -1831,10 +1895,10 @@ public struct FfiConverterTypeLuminaVideoFrame: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaVideoFrame {
         return
             try LuminaVideoFrame(
-                width: FfiConverterUInt32.read(from: &buf), 
-                height: FfiConverterUInt32.read(from: &buf), 
-                timestampUs: FfiConverterUInt64.read(from: &buf), 
-                data: FfiConverterData.read(from: &buf), 
+                width: FfiConverterUInt32.read(from: &buf),
+                height: FfiConverterUInt32.read(from: &buf),
+                timestampUs: FfiConverterUInt64.read(from: &buf),
+                data: FfiConverterData.read(from: &buf),
                 stride: FfiConverterUInt32.read(from: &buf)
         )
     }
@@ -1882,10 +1946,10 @@ public struct LuminaVncConnectConfig: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(endpoint: String, password: String?, username: String?, 
+    public init(endpoint: String, password: String?, username: String?,
         /**
          * AUTO | VNC_PASSWORD | MACOS_LOGIN | NONE
-         */authMode: String, ssh: LuminaVncSshConfig?, useTls: Bool, 
+         */authMode: String, ssh: LuminaVncSshConfig?, useTls: Bool,
         /**
          * Trust-on-first-use SHA-256 fingerprint pinned for this server; a
          * mismatched certificate is refused during the TLS upgrade.
@@ -1899,9 +1963,9 @@ public struct LuminaVncConnectConfig: Equatable, Hashable {
         self.pinnedFingerprint = pinnedFingerprint
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -1915,12 +1979,12 @@ public struct FfiConverterTypeLuminaVncConnectConfig: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaVncConnectConfig {
         return
             try LuminaVncConnectConfig(
-                endpoint: FfiConverterString.read(from: &buf), 
-                password: FfiConverterOptionString.read(from: &buf), 
-                username: FfiConverterOptionString.read(from: &buf), 
-                authMode: FfiConverterString.read(from: &buf), 
-                ssh: FfiConverterOptionTypeLuminaVncSshConfig.read(from: &buf), 
-                useTls: FfiConverterBool.read(from: &buf), 
+                endpoint: FfiConverterString.read(from: &buf),
+                password: FfiConverterOptionString.read(from: &buf),
+                username: FfiConverterOptionString.read(from: &buf),
+                authMode: FfiConverterString.read(from: &buf),
+                ssh: FfiConverterOptionTypeLuminaVncSshConfig.read(from: &buf),
+                useTls: FfiConverterBool.read(from: &buf),
                 pinnedFingerprint: FfiConverterOptionString.read(from: &buf)
         )
     }
@@ -1969,9 +2033,9 @@ public struct LuminaVncCursor: Equatable, Hashable {
         self.rgba = rgba
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -1985,10 +2049,10 @@ public struct FfiConverterTypeLuminaVncCursor: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaVncCursor {
         return
             try LuminaVncCursor(
-                width: FfiConverterUInt32.read(from: &buf), 
-                height: FfiConverterUInt32.read(from: &buf), 
-                hotspotX: FfiConverterUInt16.read(from: &buf), 
-                hotspotY: FfiConverterUInt16.read(from: &buf), 
+                width: FfiConverterUInt32.read(from: &buf),
+                height: FfiConverterUInt32.read(from: &buf),
+                hotspotX: FfiConverterUInt16.read(from: &buf),
+                hotspotY: FfiConverterUInt16.read(from: &buf),
                 rgba: FfiConverterData.read(from: &buf)
         )
     }
@@ -2039,9 +2103,9 @@ public struct LuminaVncSshConfig: Equatable, Hashable {
         self.remotePort = remotePort
     }
 
-    
 
-    
+
+
 }
 
 #if compiler(>=6)
@@ -2055,12 +2119,12 @@ public struct FfiConverterTypeLuminaVncSshConfig: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaVncSshConfig {
         return
             try LuminaVncSshConfig(
-                host: FfiConverterString.read(from: &buf), 
-                port: FfiConverterUInt16.read(from: &buf), 
-                username: FfiConverterString.read(from: &buf), 
-                password: FfiConverterOptionString.read(from: &buf), 
-                privateKeyPath: FfiConverterOptionString.read(from: &buf), 
-                remoteHost: FfiConverterOptionString.read(from: &buf), 
+                host: FfiConverterString.read(from: &buf),
+                port: FfiConverterUInt16.read(from: &buf),
+                username: FfiConverterString.read(from: &buf),
+                password: FfiConverterOptionString.read(from: &buf),
+                privateKeyPath: FfiConverterOptionString.read(from: &buf),
+                remoteHost: FfiConverterOptionString.read(from: &buf),
                 remotePort: FfiConverterOptionUInt16.read(from: &buf)
         )
     }
@@ -2092,10 +2156,85 @@ public func FfiConverterTypeLuminaVncSshConfig_lower(_ value: LuminaVncSshConfig
 }
 
 
+/**
+ * One decoded Sunshine audio packet. `pcm_s16le` is interleaved signed
+ * 16-bit little-endian PCM. `rtp_timestamp` and `sequence` are transport
+ * metadata for a platform audio queue; this API does not claim A/V sync.
+ */
+public struct SunshineAudioFrame: Equatable, Hashable {
+    public var sequence: UInt16
+    public var rtpTimestamp: UInt32
+    public var marker: Bool
+    public var sampleRate: UInt32
+    public var channels: UInt8
+    public var pcmS16le: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(sequence: UInt16, rtpTimestamp: UInt32, marker: Bool, sampleRate: UInt32, channels: UInt8, pcmS16le: Data) {
+        self.sequence = sequence
+        self.rtpTimestamp = rtpTimestamp
+        self.marker = marker
+        self.sampleRate = sampleRate
+        self.channels = channels
+        self.pcmS16le = pcmS16le
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SunshineAudioFrame: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSunshineAudioFrame: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SunshineAudioFrame {
+        return
+            try SunshineAudioFrame(
+                sequence: FfiConverterUInt16.read(from: &buf),
+                rtpTimestamp: FfiConverterUInt32.read(from: &buf),
+                marker: FfiConverterBool.read(from: &buf),
+                sampleRate: FfiConverterUInt32.read(from: &buf),
+                channels: FfiConverterUInt8.read(from: &buf),
+                pcmS16le: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SunshineAudioFrame, into buf: inout [UInt8]) {
+        FfiConverterUInt16.write(value.sequence, into: &buf)
+        FfiConverterUInt32.write(value.rtpTimestamp, into: &buf)
+        FfiConverterBool.write(value.marker, into: &buf)
+        FfiConverterUInt32.write(value.sampleRate, into: &buf)
+        FfiConverterUInt8.write(value.channels, into: &buf)
+        FfiConverterData.write(value.pcmS16le, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSunshineAudioFrame_lift(_ buf: RustBuffer) throws -> SunshineAudioFrame {
+    return try FfiConverterTypeSunshineAudioFrame.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSunshineAudioFrame_lower(_ value: SunshineAudioFrame) -> RustBuffer {
+    return FfiConverterTypeSunshineAudioFrame.lower(value)
+}
+
+
 public enum LuminaFfiError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
-    
-    
+
+
     case NotInitialized
     case AlreadyConnected
     case ConnectionFailed
@@ -2118,15 +2257,15 @@ public enum LuminaFfiError: Swift.Error, Equatable, Hashable, Foundation.Localiz
     case InvalidInput(String
     )
 
-    
 
-    
 
-    
+
+
+
     public var errorDescription: String? {
         String(reflecting: self)
     }
-    
+
 }
 
 #if compiler(>=6)
@@ -2143,9 +2282,9 @@ public struct FfiConverterTypeLuminaFfiError: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        
 
-        
+
+
         case 1: return .NotInitialized
         case 2: return .AlreadyConnected
         case 3: return .ConnectionFailed
@@ -2164,42 +2303,42 @@ public struct FfiConverterTypeLuminaFfiError: FfiConverterRustBuffer {
     public static func write(_ value: LuminaFfiError, into buf: inout [UInt8]) {
         switch value {
 
-        
 
-        
-        
+
+
+
         case .NotInitialized:
             writeInt(&buf, Int32(1))
-        
-        
+
+
         case .AlreadyConnected:
             writeInt(&buf, Int32(2))
-        
-        
+
+
         case .ConnectionFailed:
             writeInt(&buf, Int32(3))
-        
-        
+
+
         case .Transport:
             writeInt(&buf, Int32(4))
-        
-        
+
+
         case .FileTransfer:
             writeInt(&buf, Int32(5))
-        
-        
+
+
         case .AuthFailed:
             writeInt(&buf, Int32(6))
-        
-        
+
+
         case .Crypto:
             writeInt(&buf, Int32(7))
-        
-        
+
+
         case let .InvalidInput(v1):
             writeInt(&buf, Int32(8))
             FfiConverterString.write(v1, into: &buf)
-            
+
         }
     }
 }
@@ -2222,25 +2361,34 @@ public func FfiConverterTypeLuminaFfiError_lower(_ value: LuminaFfiError) -> Rus
 
 public enum SunshineError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
-    
-    
+
+
     case InvalidInput
     case Identity
     case Pairing
     case UnsupportedCodec
     case Session
     case Stopped
+    /**
+     * Appended to preserve the wire discriminants of the existing variants.
+     */
     case HostBusy
+    /**
+     * Appended so existing Sunshine error discriminants remain stable when
+     * audio-encode is disabled and callers request playback.
+     */
+    case AudioUnavailable
+    case EndpointUnavailable
 
-    
 
-    
 
-    
+
+
+
     public var errorDescription: String? {
         String(reflecting: self)
     }
-    
+
 }
 
 #if compiler(>=6)
@@ -2257,9 +2405,9 @@ public struct FfiConverterTypeSunshineError: FfiConverterRustBuffer {
         let variant: Int32 = try readInt(&buf)
         switch variant {
 
-        
 
-        
+
+
         case 1: return .InvalidInput
         case 2: return .Identity
         case 3: return .Pairing
@@ -2267,6 +2415,8 @@ public struct FfiConverterTypeSunshineError: FfiConverterRustBuffer {
         case 5: return .Session
         case 6: return .Stopped
         case 7: return .HostBusy
+        case 8: return .AudioUnavailable
+        case 9: return .EndpointUnavailable
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -2275,36 +2425,45 @@ public struct FfiConverterTypeSunshineError: FfiConverterRustBuffer {
     public static func write(_ value: SunshineError, into buf: inout [UInt8]) {
         switch value {
 
-        
 
-        
-        
+
+
+
         case .InvalidInput:
             writeInt(&buf, Int32(1))
-        
-        
+
+
         case .Identity:
             writeInt(&buf, Int32(2))
-        
-        
+
+
         case .Pairing:
             writeInt(&buf, Int32(3))
-        
-        
+
+
         case .UnsupportedCodec:
             writeInt(&buf, Int32(4))
-        
-        
+
+
         case .Session:
             writeInt(&buf, Int32(5))
-        
-        
+
+
         case .Stopped:
             writeInt(&buf, Int32(6))
 
+
         case .HostBusy:
             writeInt(&buf, Int32(7))
-        
+
+
+        case .AudioUnavailable:
+            writeInt(&buf, Int32(8))
+
+
+        case .EndpointUnavailable:
+            writeInt(&buf, Int32(9))
+
         }
     }
 }
@@ -2328,9 +2487,9 @@ public func FfiConverterTypeSunshineError_lower(_ value: SunshineError) -> RustB
 
 
 public protocol AudioCallback: AnyObject, Sendable {
-    
-    func onAudioFrame(timestampUs: UInt64, sampleRate: UInt32, channels: UInt8, samples: Data) 
-    
+
+    func onAudioFrame(timestampUs: UInt64, sampleRate: UInt32, channels: UInt8, samples: Data)
+
 }
 
 
@@ -2378,7 +2537,7 @@ fileprivate struct UniffiCallbackInterfaceAudioCallback {
                 )
             }
 
-            
+
             let writeReturn = { () }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
@@ -2469,9 +2628,9 @@ public func FfiConverterCallbackInterfaceAudioCallback_lower(_ v: AudioCallback)
 
 
 public protocol ChatCallback: AnyObject, Sendable {
-    
-    func onChat(text: String, fromHost: Bool, timestampUs: UInt64) 
-    
+
+    func onChat(text: String, fromHost: Bool, timestampUs: UInt64)
+
 }
 
 
@@ -2517,7 +2676,7 @@ fileprivate struct UniffiCallbackInterfaceChatCallback {
                 )
             }
 
-            
+
             let writeReturn = { () }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
@@ -2608,11 +2767,11 @@ public func FfiConverterCallbackInterfaceChatCallback_lower(_ v: ChatCallback) -
 
 
 public protocol ClipboardCallback: AnyObject, Sendable {
-    
-    func onClipboard(text: String) 
-    
-    func onClipboardImage(mimeType: String, data: Data) 
-    
+
+    func onClipboard(text: String)
+
+    func onClipboardImage(mimeType: String, data: Data)
+
 }
 
 
@@ -2654,7 +2813,7 @@ fileprivate struct UniffiCallbackInterfaceClipboardCallback {
                 )
             }
 
-            
+
             let writeReturn = { () }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
@@ -2680,7 +2839,7 @@ fileprivate struct UniffiCallbackInterfaceClipboardCallback {
                 )
             }
 
-            
+
             let writeReturn = { () }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
@@ -2771,11 +2930,11 @@ public func FfiConverterCallbackInterfaceClipboardCallback_lower(_ v: ClipboardC
 
 
 public protocol CollabCallback: AnyObject, Sendable {
-    
-    func onCursor(participantId: String, name: String, x: Float, y: Float, active: Bool) 
-    
-    func onParticipant(participantId: String, name: String, joined: Bool) 
-    
+
+    func onCursor(participantId: String, name: String, x: Float, y: Float, active: Bool)
+
+    func onParticipant(participantId: String, name: String, joined: Bool)
+
 }
 
 
@@ -2825,7 +2984,7 @@ fileprivate struct UniffiCallbackInterfaceCollabCallback {
                 )
             }
 
-            
+
             let writeReturn = { () }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
@@ -2853,7 +3012,7 @@ fileprivate struct UniffiCallbackInterfaceCollabCallback {
                 )
             }
 
-            
+
             let writeReturn = { () }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
@@ -2944,9 +3103,9 @@ public func FfiConverterCallbackInterfaceCollabCallback_lower(_ v: CollabCallbac
 
 
 public protocol EncodedPacketCallback: AnyObject, Sendable {
-    
-    func onPacket(packet: LuminaEncodedPacket) 
-    
+
+    func onPacket(packet: LuminaEncodedPacket)
+
 }
 
 
@@ -2988,7 +3147,7 @@ fileprivate struct UniffiCallbackInterfaceEncodedPacketCallback {
                 )
             }
 
-            
+
             let writeReturn = { () }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
@@ -3079,9 +3238,9 @@ public func FfiConverterCallbackInterfaceEncodedPacketCallback_lower(_ v: Encode
 
 
 public protocol FileTransferCallback: AnyObject, Sendable {
-    
-    func onProgress(transferId: String, bytesTransferred: UInt64, totalBytes: UInt64) 
-    
+
+    func onProgress(transferId: String, bytesTransferred: UInt64, totalBytes: UInt64)
+
 }
 
 
@@ -3127,7 +3286,7 @@ fileprivate struct UniffiCallbackInterfaceFileTransferCallback {
                 )
             }
 
-            
+
             let writeReturn = { () }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
@@ -3218,9 +3377,9 @@ public func FfiConverterCallbackInterfaceFileTransferCallback_lower(_ v: FileTra
 
 
 public protocol FrameCallback: AnyObject, Sendable {
-    
-    func onFrame(frame: LuminaVideoFrame) 
-    
+
+    func onFrame(frame: LuminaVideoFrame)
+
 }
 
 
@@ -3262,7 +3421,7 @@ fileprivate struct UniffiCallbackInterfaceFrameCallback {
                 )
             }
 
-            
+
             let writeReturn = { () }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
@@ -3353,9 +3512,9 @@ public func FfiConverterCallbackInterfaceFrameCallback_lower(_ v: FrameCallback)
 
 
 public protocol HostInputCallback: AnyObject, Sendable {
-    
-    func onInputJson(json: String) 
-    
+
+    func onInputJson(json: String)
+
 }
 
 
@@ -3397,7 +3556,7 @@ fileprivate struct UniffiCallbackInterfaceHostInputCallback {
                 )
             }
 
-            
+
             let writeReturn = { () }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
@@ -3488,11 +3647,11 @@ public func FfiConverterCallbackInterfaceHostInputCallback_lower(_ v: HostInputC
 
 
 public protocol LuminaVncClipboardCallback: AnyObject, Sendable {
-    
-    func onClipboard(text: String) 
-    
-    func onClipboardImage(mimeType: String, data: Data) 
-    
+
+    func onClipboard(text: String)
+
+    func onClipboardImage(mimeType: String, data: Data)
+
 }
 
 
@@ -3534,7 +3693,7 @@ fileprivate struct UniffiCallbackInterfaceLuminaVncClipboardCallback {
                 )
             }
 
-            
+
             let writeReturn = { () }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
@@ -3560,7 +3719,7 @@ fileprivate struct UniffiCallbackInterfaceLuminaVncClipboardCallback {
                 )
             }
 
-            
+
             let writeReturn = { () }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
@@ -3651,9 +3810,9 @@ public func FfiConverterCallbackInterfaceLuminaVncClipboardCallback_lower(_ v: L
 
 
 public protocol MetricsCallback: AnyObject, Sendable {
-    
-    func onMetrics(metrics: LuminaStreamMetrics) 
-    
+
+    func onMetrics(metrics: LuminaStreamMetrics)
+
 }
 
 
@@ -3695,7 +3854,7 @@ fileprivate struct UniffiCallbackInterfaceMetricsCallback {
                 )
             }
 
-            
+
             let writeReturn = { () }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
@@ -3945,6 +4104,30 @@ fileprivate struct FfiConverterOptionTypeLuminaVncSshConfig: FfiConverterRustBuf
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeLuminaVncSshConfig.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeSunshineAudioFrame: FfiConverterRustBuffer {
+    typealias SwiftType = SunshineAudioFrame?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeSunshineAudioFrame.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeSunshineAudioFrame.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -5731,6 +5914,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_webrtc_start_frame_pump() != 141) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_poll_audio() != 64773) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_sunshineconnection_poll_frame() != 10521) {
