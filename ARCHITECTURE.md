@@ -158,7 +158,7 @@ Capture ──► Encode ──► Transport ──► Decode ──► Render
 | **Windows** | ✓ | ✓ | DXGI | MF H264 | dav1d | Compose Desktop |
 | **Linux** | ✓ | ✓ | scrap/X11 | rav1e / SVT-AV1 | dav1d | Compose Desktop |
 | **Android** | ✓ | ✓ | MediaProjection | MediaCodec AV1 | MediaCodec | Native (minSdk 26) |
-| **iOS** | — | ✓ | — | — | VideoToolbox / dav1d | Native (iOS 14+) |
+| **iOS** | — | ✓ | — | — | VideoToolbox / dav1d | Native (iOS 15+, `gradle.properties`) |
 | **Web** | — | ✓ | — | — | WebCodecs AV1 | Browser / PWA / Chrome ext |
 
 VNC and RDP backends run wherever a Compose/JVM viewer exists, bridged through

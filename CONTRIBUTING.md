@@ -6,6 +6,9 @@ packaged-iOS, or signed-release claims. See the
 [contributor/operator guide](docs/CONTRIBUTOR_OPERATOR_GUIDE.md) for the
 evidence boundaries and operator workflow.
 
+Use the [repository map](docs/REPOSITORY_MAP.md) when deciding which module,
+script, relay path, or browser extension contract a change belongs to.
+
 ## Development environment
 
 | Tool | Version | Notes |
@@ -129,6 +132,7 @@ cd rust && cargo test --workspace
 for f in app/web/test/*.test.mjs; do node "$f"; done
 
 make test     # full local gate (Rust workspace + Kotlin desktopTest modules above)
+make docs-check # local Markdown/link/module/extension contract check
 make rust-prune       # reclaim Rust debug/mobile build artifacts; keeps release output
 make rust-prune-light # remove only incremental and dSYM caches
 

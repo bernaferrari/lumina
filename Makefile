@@ -1,4 +1,4 @@
-.PHONY: rust rust-release rust-prune rust-prune-light desktop android relay moq-relay moq-smoke test demo-m2 demo-m3 demo-m4 init-repo ship demo-relay smoke latency-bakeoff reconnect-soak codec-readiness support-bundle quality-9 wan-soak package-desktop
+.PHONY: rust rust-release rust-prune rust-prune-light desktop android relay moq-relay moq-smoke docs-check test demo-m2 demo-m3 demo-m4 init-repo ship demo-relay smoke latency-bakeoff reconnect-soak codec-readiness support-bundle quality-9 wan-soak package-desktop
 
 rust:
 	./scripts/build-rust.sh
@@ -29,11 +29,15 @@ moq-relay:
 moq-smoke:
 	chmod +x scripts/moq-smoke.sh && ./scripts/moq-smoke.sh
 
+docs-check:
+	./scripts/check-docs.sh
+
 
 
 smoke:
 	chmod +x scripts/crd-smoke-automated.sh && ./scripts/crd-smoke-automated.sh
 test:
+	./scripts/check-docs.sh
 	for test_file in app/web/test/*.test.mjs; do node "$$test_file"; done
 	./scripts/check-android-jni.sh
 	cargo fmt --all --manifest-path rust/Cargo.toml -- --check
