@@ -11,6 +11,7 @@ use evdev::{
 };
 use serde_json::Value;
 use std::{
+    fs::OpenOptions,
     io::{self, ErrorKind, Read, Write},
     os::unix::net::UnixStream,
     path::PathBuf,
@@ -39,6 +40,13 @@ pub struct UInputBackend {
 }
 
 impl UInputBackend {
+    pub fn access_available() -> bool {
+        OpenOptions::new()
+            .write(true)
+            .open("/dev/uinput")
+            .is_ok()
+    }
+
     /// Create the virtual input device. Failure is returned, rather than
     /// silently falling back to an unreliable desktop clipboard or layout.
     pub fn new() -> io::Result<Self> {
@@ -142,6 +150,11 @@ impl UInputBackend {
         self.emit(&[InputEvent::new(evdev::EventType::KEY.0, code.0, value)])?;
         track(&mut self.held_keys, code, pressed);
         Ok(())
+    }
+
+    pub fn key_click(&mut self, windows_vk: u32) -> io::Result<()> {
+        self.key(windows_vk, true)?;
+        self.key(windows_vk, false)
     }
 
     pub fn text(&mut self, text: &str) -> io::Result<()> {

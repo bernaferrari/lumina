@@ -160,6 +160,7 @@ pub async fn run_control_loop(
                         &session_id,
                         lease_registry,
                         &mut companion_replay,
+                        &mut input,
                     )
                     .await;
                     if let Some(response) = response {

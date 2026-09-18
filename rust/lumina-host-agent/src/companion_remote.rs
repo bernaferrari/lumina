@@ -54,6 +54,15 @@ pub(super) fn available(version: &Value, active: Option<&Value>, clients: &Value
     })
 }
 
+pub(super) fn advertised(
+    version: &Value,
+    active: Option<&Value>,
+    clients: &Value,
+    uinput_ready: bool,
+) -> bool {
+    available(version, active, clients) || uinput_ready
+}
+
 pub(super) fn command(target: Option<&str>, lua: bool) -> Result<String, String> {
     let key = key_name(target)?;
     // Explicit activewindow avoids legacy versions treating an omitted target
@@ -142,5 +151,23 @@ mod tests {
             &json!([{"address":"0xabc","mapped":false,"xwayland":false}])
         ));
         assert!(!available(&Value::Null, Some(&active), &native));
+    }
+
+    #[test]
+    fn uinput_advertisement_is_an_explicit_alternative_not_a_fake_compositor_match() {
+        let version = json!({"version":"0.56.2"});
+        let xwayland = json!([{"address":"0xabc","mapped":true,"xwayland":true}]);
+        assert!(!advertised(
+            &version,
+            Some(&json!({"address":"0xabc"})),
+            &xwayland,
+            false
+        ));
+        assert!(advertised(
+            &version,
+            Some(&json!({"address":"0xabc"})),
+            &xwayland,
+            true
+        ));
     }
 }

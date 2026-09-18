@@ -163,6 +163,31 @@ impl InputInjector {
             }
         }
     }
+
+    pub(super) fn key_click(&mut self, code: u32) -> io::Result<()> {
+        let Some(key) = map_key_code(code) else {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                "unsupported navigation key",
+            ));
+        };
+        let Some(enigo) = self.enigo.as_mut() else {
+            return Err(io::Error::new(
+                ErrorKind::Unsupported,
+                "native keyboard backend unavailable",
+            ));
+        };
+        enigo
+            .key(key, Direction::Press)
+            .map_err(|error| io::Error::new(ErrorKind::Other, error.to_string()))?;
+        enigo
+            .key(key, Direction::Release)
+            .map_err(|error| io::Error::new(ErrorKind::Other, error.to_string()))
+    }
+
+    pub(super) fn remote_navigation_available() -> bool {
+        false
+    }
 }
 
 impl Drop for InputInjector {

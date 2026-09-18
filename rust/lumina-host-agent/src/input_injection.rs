@@ -32,6 +32,7 @@ pub(crate) fn resolve_scroll_dy(raw_dy: i32, reversed: bool) -> i32 {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InputStatus {
     Accepted,
+    Ready,
     Ignored,
     QueueOverflow,
     BackendStopped,
@@ -136,7 +137,7 @@ impl InputStatus {
             Self::TextBackendUnavailable => {
                 Some(InputFailureReason::TextBackendUnavailable.user_message())
             }
-            Self::Accepted | Self::Ignored => None,
+            Self::Accepted | Self::Ready | Self::Ignored => None,
         }
     }
 
@@ -146,7 +147,7 @@ impl InputStatus {
             Self::BackendStopped => Some(InputFailureReason::BackendStopped),
             Self::BackendUnavailable => Some(InputFailureReason::BackendUnavailable),
             Self::TextBackendUnavailable => Some(InputFailureReason::TextBackendUnavailable),
-            Self::Accepted | Self::Ignored => None,
+            Self::Accepted | Self::Ready | Self::Ignored => None,
         }
     }
 }
@@ -170,6 +171,10 @@ enum InputCommand {
     Button(u32, bool),
     Scroll(i32, i32),
     Key(u32, bool),
+    KeyClick {
+        code: u32,
+        reply: SyncSender<Result<(), InputStatus>>,
+    },
     Text {
         text: String,
         reply: Option<SyncSender<Result<(), InputStatus>>>,
@@ -182,6 +187,7 @@ enum InputCommand {
 
 const MAX_TEXT_BYTES: usize = 16 * 1024;
 const TEXT_OPERATION_TIMEOUT: Duration = Duration::from_secs(3);
+const NAVIGATION_OPERATION_TIMEOUT: Duration = Duration::from_secs(1);
 const OWNER_STARTUP_TIMEOUT: Duration = Duration::from_secs(3);
 
 fn validate_text(text: &str) -> bool {
@@ -323,6 +329,13 @@ impl NativeOwner {
                 InputCommand::Key(code, pressed) => {
                     backend.key(code, pressed);
                     Ok(())
+                }
+                InputCommand::KeyClick { code, reply } => {
+                    let result = backend
+                        .key_click(code)
+                        .map_err(|_| InputStatus::BackendStopped);
+                    let _ = reply.send(result);
+                    result
                 }
                 InputCommand::Text { text, reply } => {
                     let result = backend.text(&text).map_err(map_text_error);
@@ -489,7 +502,7 @@ impl NativeOwner {
                 InputStatus::TextBackendUnavailable => {
                     warn!("native Unicode text backend is unavailable")
                 }
-                InputStatus::Accepted | InputStatus::Ignored => {}
+                    InputStatus::Accepted | InputStatus::Ready | InputStatus::Ignored => {}
             }
             return Err(status);
         }
@@ -511,6 +524,21 @@ impl NativeOwner {
         };
         self.send(command)?;
         match result.recv_timeout(TEXT_OPERATION_TIMEOUT) {
+            Ok(result) => result,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                self.queue.fail(InputStatus::BackendStopped);
+                Err(InputStatus::BackendStopped)
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                Err(self.status().unwrap_or(InputStatus::BackendStopped))
+            }
+        }
+    }
+
+    fn send_key_click(&self, code: u32) -> Result<(), InputStatus> {
+        let (reply, result) = sync_channel(1);
+        self.send(InputCommand::KeyClick { code, reply })?;
+        match result.recv_timeout(NAVIGATION_OPERATION_TIMEOUT) {
             Ok(result) => result,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
                 self.queue.fail(InputStatus::BackendStopped);
@@ -569,6 +597,14 @@ impl InputInjector {
         self.reverse_scroll = enabled;
     }
 
+    /// Return whether this host can expose the Linux uinput navigation path.
+    /// This is intentionally a conservative access check; the session-owned
+    /// worker still performs the authoritative device-registration handshake
+    /// before acknowledging a key click.
+    pub(crate) fn remote_navigation_available() -> bool {
+        platform::InputInjector::remote_navigation_available()
+    }
+
     /// Drop the native owner without creating a replacement. This is used
     /// when host authorization is revoked or a control lease expires; the
     /// owner's destructor remains responsible for releasing held state.
@@ -608,6 +644,28 @@ impl InputInjector {
         }
     }
 
+    fn ensure_ready(&mut self) -> InputStatus {
+        self.refresh_failure();
+        if let Some(failure) = self.failure {
+            return failure.reason.status();
+        }
+        if self.owner.is_some() {
+            return InputStatus::Ready;
+        }
+        match NativeOwner::start() {
+            Ok(owner) => {
+                self.owner = Some(owner);
+                InputStatus::Ready
+            }
+            Err(status) => {
+                warn!("input event dropped because native owner is unavailable");
+                self.pending_status = Some(status);
+                self.refresh_failure();
+                status
+            }
+        }
+    }
+
     /// Inject one remote input event using this session's native handle.
     pub fn inject_input(
         &mut self,
@@ -617,20 +675,9 @@ impl InputInjector {
         display_width: u32,
         display_height: u32,
     ) -> InputStatus {
-        self.refresh_failure();
-        if let Some(failure) = self.failure {
-            return failure.reason.status();
-        }
-        if self.owner.is_none() {
-            match NativeOwner::start() {
-                Ok(owner) => self.owner = Some(owner),
-                Err(status) => {
-                    warn!("input event dropped because native owner is unavailable");
-                    self.pending_status = Some(status);
-                    self.refresh_failure();
-                    return status;
-                }
-            }
+        let readiness = self.ensure_ready();
+        if readiness.is_failure() {
+            return readiness;
         }
         let status = inject_input_with(
             self,
@@ -650,6 +697,31 @@ impl InputInjector {
             self.refresh_failure();
         }
         status
+    }
+
+    /// Inject one of the fixed companion navigation keys as a bounded,
+    /// acknowledged press/release pair. The pair is dispatched by the
+    /// session-owned worker so a disconnect still releases any held state.
+    pub(crate) fn inject_remote_navigation_key(&mut self, key: &str) -> InputStatus {
+        let Some(code) = navigation_key_code(key) else {
+            return InputStatus::Ignored;
+        };
+        let readiness = self.ensure_ready();
+        if readiness.is_failure() {
+            return readiness;
+        }
+        let owner = self
+            .owner
+            .as_ref()
+            .expect("owner initialized before navigation dispatch");
+        match owner.send_key_click(code) {
+            Ok(()) => InputStatus::Accepted,
+            Err(status) => {
+                self.pending_status = Some(status);
+                self.refresh_failure();
+                status
+            }
+        }
     }
 
     /// Return the current typed owner state. A failed state remains visible
@@ -807,6 +879,20 @@ fn inject_input_with(
     }
 }
 
+fn navigation_key_code(key: &str) -> Option<u32> {
+    match key {
+        "up" => Some(38),
+        "down" => Some(40),
+        "left" => Some(37),
+        "right" => Some(39),
+        "enter" => Some(13),
+        "escape" => Some(27),
+        "tab" => Some(9),
+        "backspace" => Some(8),
+        _ => None,
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 use enigo_platform as platform;
 
@@ -828,6 +914,15 @@ mod platform {
         pub(super) fn button(&mut self, _button: u32, _pressed: bool) {}
         pub(super) fn scroll(&mut self, _dx: i32, _dy: i32) {}
         pub(super) fn key(&mut self, _code: u32, _pressed: bool) {}
+        pub(super) fn key_click(&mut self, _code: u32) -> std::io::Result<()> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "remote navigation is unavailable",
+            ))
+        }
+        pub(super) fn remote_navigation_available() -> bool {
+            false
+        }
         pub(super) fn text(&mut self, _text: &str) -> std::io::Result<()> {
             Ok(())
         }
@@ -921,6 +1016,7 @@ mod tests {
     #[test]
     fn failure_statuses_have_stable_user_visible_messages() {
         assert!(InputStatus::Accepted.user_message().is_none());
+        assert!(InputStatus::Ready.user_message().is_none());
         assert_eq!(
             InputStatus::QueueOverflow.user_message(),
             Some(
@@ -963,6 +1059,50 @@ mod tests {
         assert!(!validate_text(""));
         assert!(!validate_text("nul\0byte"));
         assert!(!validate_text(&"x".repeat(MAX_TEXT_BYTES + 1)));
+    }
+
+    #[test]
+    fn companion_navigation_is_an_exact_allowlist_of_single_keys() {
+        for (key, code) in [
+            ("up", 38),
+            ("down", 40),
+            ("left", 37),
+            ("right", 39),
+            ("enter", 13),
+            ("escape", 27),
+            ("tab", 9),
+            ("backspace", 8),
+        ] {
+            assert_eq!(navigation_key_code(key), Some(code));
+        }
+        for key in ["", "ctrl+a", "super+left", "menu", "enter;shutdown"] {
+            assert_eq!(navigation_key_code(key), None);
+        }
+    }
+
+    #[test]
+    fn acknowledged_navigation_click_has_one_press_and_one_release() {
+        let (events, observed) = std::sync::mpsc::channel();
+        let events = Arc::new(events);
+        let backend_events = Arc::clone(&events);
+        let dispatch_events = Arc::clone(&events);
+        let owner = NativeOwner::start_with_result(
+            4,
+            move || Ok(backend_events),
+            move |_events, command| match command {
+                InputCommand::KeyClick { code, reply } => {
+                    dispatch_events.send((code, true)).unwrap();
+                    dispatch_events.send((code, false)).unwrap();
+                    let _ = reply.send(Ok(()));
+                    Ok(())
+                }
+                _ => Ok(()),
+            },
+        )
+        .unwrap();
+        assert_eq!(owner.send_key_click(38), Ok(()));
+        assert_eq!(observed.recv().unwrap(), (38, true));
+        assert_eq!(observed.recv().unwrap(), (38, false));
     }
 
     fn reject_text_backend(_backend: &mut (), command: InputCommand) -> Result<(), InputStatus> {

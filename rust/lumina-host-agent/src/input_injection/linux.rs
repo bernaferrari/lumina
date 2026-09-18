@@ -58,6 +58,32 @@ impl InputInjector {
             }
         }
     }
+    pub(super) fn key_click(&mut self, code: u32) -> io::Result<()> {
+        match self {
+            Self::X11(_) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "uinput navigation requires a Wayland session",
+            )),
+            Self::Wayland(backend) => backend.key_click(code),
+        }
+    }
+    pub(super) fn remote_navigation_available() -> bool {
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty())
+            || std::env::var("XDG_SESSION_TYPE")
+                .is_ok_and(|value| value.eq_ignore_ascii_case("wayland"));
+        let hyprland = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")
+            .is_some_and(|value| !value.is_empty())
+            || std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| {
+                desktop
+                    .split(':')
+                    .any(|name| name.eq_ignore_ascii_case("hyprland"))
+            });
+        let hyprland_environment_ready = !hyprland
+            || (std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")
+                .is_some_and(|value| !value.is_empty())
+                && std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|value| !value.is_empty()));
+        wayland && hyprland_environment_ready && UInputBackend::access_available()
+    }
     pub(super) fn text(&mut self, text: &str) -> io::Result<()> {
         match self {
             Self::X11(backend) => backend.text(text),
