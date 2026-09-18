@@ -54,16 +54,6 @@ const HW_STALL_NO_OUTPUT_LIMIT: u32 = 60;
 
 #[cfg(feature = "software-decode")]
 impl DecodePumpState {
-    pub fn new() -> Self {
-        let session = {
-            let state = crate::ENGINE.lock();
-            state
-                .current_session()
-                .unwrap_or_else(|| SessionLease::detached(state.current_generation()))
-        };
-        Self::for_session(session)
-    }
-
     pub(crate) fn for_session(session: SessionLease) -> Self {
         Self {
             session,

@@ -23,6 +23,7 @@ mod rdp_sftp;
 mod secret;
 mod session_api;
 mod sunshine_api;
+mod transport_registry;
 mod tunnel;
 mod types;
 mod viewer_pump;

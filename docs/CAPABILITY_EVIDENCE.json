@@ -18,7 +18,7 @@
       "scenario": "Codec capability bits, codec-specific SDP, pairing proof rejection, bounded reassembly, packet loss/keyframe recovery, and legacy input encryption tests",
       "date": "2026-09-18",
       "result": "verified",
-      "evidence": "The lumina-sunshine suite passed 34 focused tests covering protocol fixtures, bounded reassembly/audio parsing, RI-key media/control tamper and replay cases, and the chained AES-GCM legacy input envelope.",
+      "evidence": "The lumina-sunshine suite covers protocol fixtures, bounded reassembly/audio parsing, captured Reed-Solomon video recovery and unrecoverable-loss handling, RI-key media/control tamper and replay cases, and the chained AES-GCM legacy input envelope.",
       "limitations": [
         "Unit and fixture tests do not establish interoperability, sustained playback, audio playback, or reconnect behavior on a device."
       ]
@@ -73,9 +73,9 @@
       "scenario": "Receive Sunshine audio and play it through the mobile viewer",
       "date": "2026-09-18",
       "result": "partial",
-      "evidence": "The native session validates and bounds encoded audio packets, decodes bounded Sunshine Opus frames with instance-owned decoder state, exposes PCM through UniFFI, and the Android connection feeds decoded PCM through a bounded RTP-timestamp-paced jitter buffer before RemoteAudioPlayer.",
+      "evidence": "The native session validates and bounds encoded audio packets, retains Sunshine's explicit FEC packet class without sending parity bytes to Opus, decodes bounded Sunshine Opus frames with instance-owned decoder state, exposes PCM through UniFFI, and the Android connection feeds decoded PCM through a bounded RTP-timestamp-paced jitter buffer with an explicit 20 ms startup audio clock and RTP wrap handling before RemoteAudioPlayer.",
       "limitations": [
-        "iOS and desktop Sunshine audio consumers are not wired, cross-stream A/V synchronization and FEC recovery are not implemented, and no physical-device or sustained-playback run is recorded.",
+        "iOS and desktop Sunshine audio consumers are not wired; the captured audio FEC class does not expose a capture-locked parity group geometry in the local protocol structures, so audio parity recovery remains intentionally unsupported; the audio clock is not a shared video/audio host clock; and no physical-device or sustained-playback run is recorded.",
         "This is separate from LuminaFlex's non-Sunshine audio paths."
       ]
     },

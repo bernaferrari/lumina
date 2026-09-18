@@ -34,17 +34,25 @@ input remains nested inside the authenticated control-v2 envelope when that
 mode is negotiated. Unknown or unsupported host encryption flags fail before
 ANNOUNCE; audio CBC is intentionally documented as non-AEAD and is never
 treated as an authentication proof. The native session validates and bounds
-encoded audio packets in a per-session queue for continuity, but no platform
-playback path is wired, so Sunshine audio is not played.
+encoded audio packets in a per-session queue for continuity. The Android path
+decodes those packets and uses a bounded RTP-timestamp-paced PCM queue with an
+explicit startup latency and 32-bit RTP timestamp wrap handling before platform
+playback. The audio FEC packet class is retained as an observable event, but
+parity recovery is not enabled: the local audio wire structures do not contain
+a capture-locked group geometry. The audio clock is therefore aligned to local
+monotonic time, not claimed as a shared Sunshine video clock.
 Physical-device, sustained/reconnect, public/off-site, and packaged iOS
 acceptance remain unknown unless the manifest records new evidence.
 Custom Sunshine ports and IPv6 are not yet supported by the FFI.
 
 Tests cover codec bits, codec-specific SDP, server PIN proof rejection,
-multiblock assembly, stale packets, keyframe recovery, legacy input encryption,
-and reconstruction of a captured HEVC frame with packet loss. They do not
-replace a real device session, sustained playback, audio playback, mandatory
-media-encryption support, or reconnect acceptance test.
+multiblock assembly, stale packets, keyframe recovery, captured video
+Reed-Solomon recovery and loss beyond the parity budget, RTP audio parsing,
+bounded audio clock pacing and timestamp wrap, legacy input encryption, and
+reconstruction of a captured HEVC frame with packet loss. They do not replace a
+real device session, sustained playback, cross-stream A/V clock validation,
+audio parity recovery, mandatory media-encryption support, or reconnect
+acceptance test.
 
 The opt-in `probe` example uses `SUNSHINE_HOST`, `SUNSHINE_PIN`, and
 `SUNSHINE_CODEC` (`av1`, `hevc`, or `h264`). Start it while entering the same

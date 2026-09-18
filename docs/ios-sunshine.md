@@ -14,10 +14,14 @@ pixel buffers never cross Kotlin. AV1 is not advertised on this path. iOS device
 codec availability is hardware-checked; the simulator permits software H.264.
 Backgrounding detaches the surface; returning to the foreground reattaches it.
 The desktop target is intentionally separate and currently reports Sunshine
-streaming as unavailable. Sunshine audio is validated and bounded in the native
-session, but is not played because no platform playback path is wired; hosts
-requiring mandatory media encryption are rejected. Legacy
-Sunshine input remains encrypted on its ordered control channel.
+playback as an explicit unsupported capability, while pairing remains available.
+Sunshine audio is validated and bounded in the native session; Android drains
+decoded Opus through a bounded timestamp-paced playback buffer, while iOS and
+desktop audio remain explicit unsupported capabilities. The native session
+negotiates Sunshine's RI-key control/video/audio encryption modes, rejects
+unknown or unsupported flags before launch, and keeps the legacy input envelope
+only for sessions that do not negotiate control-v2. Control-v2 authenticates
+raw input frames inside its ordered control envelope.
 
 ## Building
 
