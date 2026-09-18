@@ -71,9 +71,10 @@
       "build": "Current native Sunshine session backend",
       "scenario": "Receive Sunshine audio and play it through the mobile viewer",
       "date": "2026-09-18",
-      "result": "unsupported",
-      "evidence": "The native session validates and bounds encoded audio packets in a per-session queue, but no platform Sunshine audio playback path is implemented.",
+      "result": "partial",
+      "evidence": "The native session validates and bounds encoded audio packets, decodes bounded Sunshine Opus frames with instance-owned decoder state, exposes PCM through UniFFI, and the Android connection drains a bounded number of frames into RemoteAudioPlayer.",
       "limitations": [
+        "iOS and desktop Sunshine audio consumers are not wired, A/V clock synchronization and FEC recovery are not implemented, and no physical-device or sustained-playback run is recorded.",
         "This is separate from LuminaFlex's non-Sunshine audio paths."
       ]
     },
@@ -138,9 +139,9 @@
       "scenario": "Retired native session generations cannot publish callbacks, frames, credentials, or cleanup into a replacement session",
       "date": "2026-09-18",
       "result": "partial",
-      "evidence": "The lumina-ffi library suite passed 32 focused tests, including stale callback, disconnect epoch, replacement cleanup, and credential ownership cases; the run was repeated five times.",
+      "evidence": "The lumina-ffi library suite passed 41 focused tests, including stale callback, disconnect epoch, replacement cleanup, credential ownership, and five session-owned presentation lease cases.",
       "limitations": [
-        "The current registry still serializes the process-global active viewer rather than proving two simultaneous native sessions.",
+        "The viewer connection registry still exposes one process-global active native session; the new presentation registry proves independent logical surfaces but not two simultaneous transport sessions.",
         "No physical surface or packaged mobile artifact was exercised."
       ]
     },

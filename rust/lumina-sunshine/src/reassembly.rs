@@ -77,10 +77,16 @@ impl Reassembler {
     }
 
     pub fn push(&mut self, packet: &[u8]) -> Option<AccessUnit> {
-        if packet.len() > MAX_PACKET || packet.first().copied()? >> 6 != 2 {
+        if packet.len() <= rtp::PAYLOAD_OFFSET
+            || packet.len() > MAX_PACKET
+            || packet.first().copied()? >> 6 != 2
+        {
             return None;
         }
         let header = rtp::parse_header(packet)?;
+        if header.flags & rtp::FLAG_PIC_DATA == 0 {
+            return None;
+        }
         let multi = packet[27];
         let block_index = ((multi >> 4) & 3) as usize;
         let block_count = ((multi >> 6) & 3) as usize + 1;
@@ -90,6 +96,12 @@ impl Reassembler {
             || block_index >= block_count
             || (parity_count != 0 && data_count + parity_count > 255)
         {
+            return None;
+        }
+        let max_frame_bytes = block_count
+            .checked_mul(data_count)
+            .and_then(|blocks| blocks.checked_mul(MAX_PACKET - rtp::PAYLOAD_OFFSET))?;
+        if max_frame_bytes > MAX_FRAME {
             return None;
         }
         if let Some(previous) = self.frame_index {
@@ -136,11 +148,6 @@ impl Reassembler {
         let is_keyframe = first[3] == 2;
         let host_latency_tenths_ms = u16::from_le_bytes([first[1], first[2]]);
         let last_payload_len = u16::from_le_bytes([first[4], first[5]]) as usize;
-        self.emitted = true;
-        if self.need_keyframe && !is_keyframe {
-            self.loss = true;
-            return None;
-        }
         let mut data = Vec::new();
         for (index, block) in self.blocks[..self.block_count].iter().enumerate() {
             let block = block.as_ref()?;
@@ -148,11 +155,22 @@ impl Reassembler {
                 let shard = shard.as_ref()?;
                 let is_last = index + 1 == self.block_count && shard_index + 1 == block.data_count;
                 let bytes = if is_last {
-                    shard.get(..last_payload_len)?
+                    let Some(bytes) = shard.get(..last_payload_len) else {
+                        self.loss = true;
+                        self.need_keyframe = true;
+                        self.emitted = true;
+                        return None;
+                    };
+                    bytes
                 } else {
                     shard.as_slice()
                 };
-                if data.len() + bytes.len() > MAX_FRAME {
+                let Some(new_len) = data.len().checked_add(bytes.len()) else {
+                    self.loss = true;
+                    self.need_keyframe = true;
+                    return None;
+                };
+                if new_len > MAX_FRAME {
                     self.loss = true;
                     self.need_keyframe = true;
                     return None;
@@ -160,11 +178,23 @@ impl Reassembler {
                 data.extend_from_slice(bytes);
             }
         }
-        if data.len() < rtp::SHORT_FRAME_HEADER_LEN {
+        if data.len() <= rtp::SHORT_FRAME_HEADER_LEN {
+            self.loss = true;
+            self.need_keyframe = true;
+            return None;
+        }
+        if !matches!(first[3], 1 | 2 | 4 | 5) {
+            self.loss = true;
+            self.need_keyframe = true;
+            return None;
+        }
+        if self.need_keyframe && !is_keyframe {
+            self.loss = true;
             return None;
         }
         data.drain(..rtp::SHORT_FRAME_HEADER_LEN);
         self.need_keyframe = false;
+        self.emitted = true;
         Some(AccessUnit {
             codec: self.codec,
             frame_index: header.frame_index,
@@ -231,6 +261,28 @@ mod tests {
         let mut hostile = packet(1, 0, 1, &[0; 8]);
         hostile[28..32].copy_from_slice(&((1023u32 << 22) | (255 << 4)).to_le_bytes());
         assert!(r.push(&hostile).is_none());
+    }
+
+    #[test]
+    fn malformed_frame_metadata_is_rejected_and_cannot_poison_the_next_frame() {
+        let mut r = Reassembler::new(Codec::Hevc);
+        let mut malformed = packet(1, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]);
+        malformed[32 + 4..32 + 6].copy_from_slice(&u16::MAX.to_le_bytes());
+        assert!(r.push(&malformed).is_none());
+        assert!(r.take_loss());
+
+        assert!(r
+            .push(&packet(2, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]))
+            .is_some());
+    }
+
+    #[test]
+    fn non_picture_rtp_packets_are_ignored_before_state_allocation() {
+        let mut r = Reassembler::new(Codec::Av1);
+        let mut packet = packet(1, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]);
+        packet[24] &= !rtp::FLAG_PIC_DATA;
+        assert!(r.push(&packet).is_none());
+        assert!(r.take_loss() == false);
     }
 
     #[test]
