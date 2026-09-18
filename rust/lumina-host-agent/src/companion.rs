@@ -889,6 +889,18 @@ fn dispatch_theme(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, Str
 #[cfg(target_os = "linux")]
 fn dispatch_menu_action(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
     let target = target.ok_or_else(|| "menu action target is required".to_owned())?;
+    if let Some(desktop_id) = companion_menu::menu_app_launch_target(target) {
+        // The desktop ID was freshly resolved from the host catalog. Keep the
+        // launch path argument-based so neither the desktop file's Exec value
+        // nor a client-supplied shell string reaches a shell.
+        let desktop_file = format!("{desktop_id}.desktop");
+        companion_operation::start_fixed(
+            "uwsm-app",
+            &["--", "gtk-launch", desktop_file.as_str()],
+            "Launch app",
+        )?;
+        return snapshot();
+    }
     let command = companion_menu::menu_action_command(target)
         .ok_or_else(|| "menu action is unsupported or stale".to_owned())?;
     companion_operation::start_fixed("/usr/bin/bash", &["-c", &command], "Omarchy menu")?;
