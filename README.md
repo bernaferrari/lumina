@@ -196,7 +196,9 @@ statement. The [quality scorecard](docs/QUALITY_SCORECARD.md) defines the bar.
 ## Contributing
 
 Start with [Contributing](CONTRIBUTING.md) for exact setup commands, the test
-matrix, UniFFI regeneration, style rules, and the pull-request checklist.
+matrix, UniFFI regeneration, style rules, and the pull-request checklist. The
+[contributor/operator guide](docs/CONTRIBUTOR_OPERATOR_GUIDE.md) documents
+module boundaries, safe host operation, diagnostics privacy, and evidence rules.
 Protocol, crypto, credential, and relay changes should also begin with
 [Architecture](ARCHITECTURE.md) and [Security](docs/SECURITY.md).
 
