@@ -1,7 +1,10 @@
 //! Sunshine sessions are independent of the companion transport and its decoder.
 use crate::audio::{SunshineOpusDecoder, SUNSHINE_AUDIO_CHANNELS, SUNSHINE_AUDIO_SAMPLE_RATE};
 use crate::LuminaEncodedPacket;
-use lumina_sunshine::{Identity, InputEvent, Session, SessionConfig, SunshineEndpoint};
+use lumina_sunshine::{
+    AvSyncDecision, Identity, InputEvent, Session, SessionConfig, SunshineEndpoint, SyncAction,
+    SyncConfidence,
+};
 use parking_lot::Mutex;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
@@ -35,9 +38,70 @@ pub enum SunshineError {
 
 const MAX_AUDIO_PACKETS_PER_POLL: usize = 32;
 
+#[derive(uniffi::Enum, Clone, Copy)]
+pub enum SunshineSyncAction {
+    AwaitOtherStream,
+    HoldVideo,
+    DropVideo,
+    Present,
+}
+
+#[derive(uniffi::Enum, Clone, Copy)]
+pub enum SunshineSyncConfidence {
+    /// The wire format has no common absolute host capture timestamp. The
+    /// session uses local monotonic arrival anchors and video host latency.
+    LocalArrivalOnly,
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct SunshineSyncContract {
+    pub audio_clock_rate_hz: u32,
+    pub audio_startup_latency_us: u64,
+    pub max_audio_queue_packets: u32,
+    pub max_video_queue_frames: u32,
+    pub max_audio_queue_age_us: u64,
+    pub max_video_queue_age_us: u64,
+    pub max_av_skew_us: i64,
+    pub remote_absolute_host_clock: bool,
+}
+
+#[derive(uniffi::Record, Clone)]
+pub struct SunshineMediaQueueStats {
+    pub audio_depth: u32,
+    pub audio_dropped_packets: u64,
+    pub audio_expired_packets: u64,
+    pub audio_reordered_packets: u64,
+    pub audio_startup_holds: u64,
+    pub video_depth: u32,
+    pub video_dropped_frames: u64,
+    pub video_expired_frames: u64,
+    pub video_stale_frames: u64,
+    pub video_keyframe_requests: u64,
+}
+
+/// One timing-annotated encoded Sunshine video access unit. The existing
+/// `poll_frame` API remains available for callers that only need payloads;
+/// this record is the narrow boundary for callers that participate in the
+/// bounded local synchronization contract.
+#[derive(uniffi::Record, Clone)]
+pub struct SunshineVideoFrame {
+    pub frame_index: u32,
+    pub width: u32,
+    pub height: u32,
+    pub keyframe: bool,
+    pub payload: Vec<u8>,
+    pub frame_timestamp_us: i64,
+    pub capture_timestamp_us: i64,
+    pub local_timestamp_us: u64,
+    pub host_latency_us: u64,
+    pub sync_skew_us: i64,
+    pub sync_action: SunshineSyncAction,
+    pub sync_confidence: SunshineSyncConfidence,
+}
+
 /// One decoded Sunshine audio packet. `pcm_s16le` is interleaved signed
-/// 16-bit little-endian PCM. `rtp_timestamp` and `sequence` are transport
-/// metadata for a platform audio queue; this API does not claim A/V sync.
+/// 16-bit little-endian PCM. Timestamps are RTP-derived and session-local;
+/// they do not claim an absolute host clock or physical playback.
 #[derive(uniffi::Record, Clone)]
 pub struct SunshineAudioFrame {
     pub sequence: u16,
@@ -46,6 +110,40 @@ pub struct SunshineAudioFrame {
     pub sample_rate: u32,
     pub channels: u8,
     pub pcm_s16le: Vec<u8>,
+    pub local_timestamp_us: u64,
+    pub media_timestamp_us: i64,
+    pub presentation_timestamp_us: i64,
+    pub sync_skew_us: i64,
+    pub sync_action: SunshineSyncAction,
+    pub sync_confidence: SunshineSyncConfidence,
+}
+
+fn sync_action(decision: AvSyncDecision) -> SunshineSyncAction {
+    match decision.action {
+        SyncAction::AwaitOtherStream => SunshineSyncAction::AwaitOtherStream,
+        SyncAction::HoldVideo => SunshineSyncAction::HoldVideo,
+        SyncAction::DropVideo => SunshineSyncAction::DropVideo,
+        SyncAction::Present => SunshineSyncAction::Present,
+    }
+}
+
+fn sync_confidence(confidence: SyncConfidence) -> SunshineSyncConfidence {
+    match confidence {
+        SyncConfidence::LocalArrivalOnly => SunshineSyncConfidence::LocalArrivalOnly,
+    }
+}
+
+fn sync_contract() -> SunshineSyncContract {
+    SunshineSyncContract {
+        audio_clock_rate_hz: lumina_sunshine::AUDIO_CLOCK_RATE_HZ,
+        audio_startup_latency_us: lumina_sunshine::AUDIO_STARTUP_LATENCY_US,
+        max_audio_queue_packets: lumina_sunshine::MAX_AUDIO_QUEUE_PACKETS as u32,
+        max_video_queue_frames: lumina_sunshine::MAX_VIDEO_QUEUE_FRAMES as u32,
+        max_audio_queue_age_us: lumina_sunshine::MAX_AUDIO_QUEUE_AGE_US,
+        max_video_queue_age_us: lumina_sunshine::MAX_VIDEO_QUEUE_AGE_US,
+        max_av_skew_us: lumina_sunshine::MAX_AV_SKEW_US,
+        remote_absolute_host_clock: false,
+    }
 }
 
 fn validate_host(host: &str) -> Result<(), SunshineError> {
@@ -107,6 +205,32 @@ enum InputCommand {
 
 #[uniffi::export]
 impl SunshineConnection {
+    /// Describe the bounded timing/backpressure contract before polling. The
+    /// `remote_absolute_host_clock` field is intentionally false: Sunshine's
+    /// current media metadata cannot prove a common absolute capture clock.
+    pub fn sync_contract(&self) -> SunshineSyncContract {
+        sync_contract()
+    }
+
+    pub fn media_queue_stats(&self) -> Result<SunshineMediaQueueStats, SunshineError> {
+        let guard = self.session.lock();
+        let session = guard.as_ref().ok_or(SunshineError::Stopped)?;
+        let audio = session.audio_stats();
+        let video = session.video_stats();
+        Ok(SunshineMediaQueueStats {
+            audio_depth: audio.queue_depth,
+            audio_dropped_packets: audio.dropped_packets,
+            audio_expired_packets: audio.expired_packets,
+            audio_reordered_packets: audio.reordered_packets,
+            audio_startup_holds: audio.startup_holds,
+            video_depth: video.queue_depth,
+            video_dropped_frames: video.dropped_frames,
+            video_expired_frames: video.expired_frames,
+            video_stale_frames: video.stale_frames,
+            video_keyframe_requests: video.keyframe_requests,
+        })
+    }
+
     /// Blocking setup. Call off the UI thread; always stop the returned object,
     /// including if the caller was cancelled while setup was in progress.
     #[uniffi::constructor]
@@ -171,7 +295,7 @@ impl SunshineConnection {
         let mut guard = self.session.lock();
         let session = guard.as_mut().ok_or(SunshineError::Stopped)?;
         session
-            .poll_frame()
+            .poll_frame_timed()
             .map(|frame| {
                 frame.map(|frame| LuminaEncodedPacket {
                     width: frame.width,
@@ -180,6 +304,34 @@ impl SunshineConnection {
                         / u64::from(self.fps.max(1)),
                     keyframe: frame.keyframe,
                     payload: frame.payload,
+                })
+            })
+            .map_err(|_| SunshineError::Session)
+    }
+
+    /// Poll one encoded frame with the local timing and alignment metadata.
+    pub fn poll_frame_timed(&self) -> Result<Option<SunshineVideoFrame>, SunshineError> {
+        if self.input_error.lock().is_some() {
+            return Err(SunshineError::Session);
+        }
+        let mut guard = self.session.lock();
+        let session = guard.as_mut().ok_or(SunshineError::Stopped)?;
+        session
+            .poll_frame_timed()
+            .map(|frame| {
+                frame.map(|frame| SunshineVideoFrame {
+                    frame_index: frame.frame_index,
+                    width: frame.width,
+                    height: frame.height,
+                    keyframe: frame.keyframe,
+                    payload: frame.payload,
+                    frame_timestamp_us: frame.frame_timestamp_us,
+                    capture_timestamp_us: frame.capture_timestamp_us,
+                    local_timestamp_us: frame.local_timestamp_us,
+                    host_latency_us: u64::from(frame.host_latency_tenths_ms) * 100,
+                    sync_skew_us: frame.sync_decision.skew_us,
+                    sync_action: sync_action(frame.sync_decision),
+                    sync_confidence: sync_confidence(frame.sync_decision.confidence),
                 })
             })
             .map_err(|_| SunshineError::Session)
@@ -197,22 +349,31 @@ impl SunshineConnection {
         let mut session = self.session.lock();
         let session = session.as_mut().ok_or(SunshineError::Stopped)?;
         for _ in 0..MAX_AUDIO_PACKETS_PER_POLL {
-            let Some(packet) = session.poll_audio().map_err(|_| SunshineError::Session)? else {
+            let Some(packet) = session
+                .poll_audio_timed()
+                .map_err(|_| SunshineError::Session)?
+            else {
                 return Ok(None);
             };
-            if packet.kind != lumina_sunshine::AudioPacketKind::Opus {
+            if packet.packet.kind != lumina_sunshine::AudioPacketKind::Opus {
                 continue;
             }
-            let Some(pcm_s16le) = decoder.decode(&packet.payload) else {
+            let Some(pcm_s16le) = decoder.decode(&packet.packet.payload) else {
                 continue;
             };
             return Ok(Some(SunshineAudioFrame {
-                sequence: packet.sequence,
-                rtp_timestamp: packet.timestamp,
-                marker: packet.marker,
+                sequence: packet.packet.sequence,
+                rtp_timestamp: packet.packet.timestamp,
+                marker: packet.packet.marker,
                 sample_rate: SUNSHINE_AUDIO_SAMPLE_RATE,
                 channels: SUNSHINE_AUDIO_CHANNELS,
                 pcm_s16le,
+                local_timestamp_us: packet.local_timestamp_us,
+                media_timestamp_us: packet.media_timestamp_us,
+                presentation_timestamp_us: packet.presentation_timestamp_us,
+                sync_skew_us: packet.sync_decision.skew_us,
+                sync_action: sync_action(packet.sync_decision),
+                sync_confidence: sync_confidence(packet.sync_decision.confidence),
             }));
         }
         Ok(None)
@@ -374,5 +535,31 @@ mod tests {
             "Sunshine identity could not be loaded"
         );
         assert!(read_identity(&"x".repeat(65_537)).is_err());
+    }
+
+    #[test]
+    fn sync_contract_is_explicitly_bounded_and_does_not_claim_host_clock_sync() {
+        let contract = sync_contract();
+        assert_eq!(contract.audio_clock_rate_hz, 48_000);
+        assert_eq!(contract.audio_startup_latency_us, 20_000);
+        assert_eq!(contract.max_audio_queue_packets, 32);
+        assert_eq!(contract.max_video_queue_frames, 3);
+        assert!(!contract.remote_absolute_host_clock);
+    }
+
+    #[test]
+    fn sync_mapping_preserves_typed_alignment_actions() {
+        assert!(matches!(
+            sync_action(AvSyncDecision {
+                action: SyncAction::HoldVideo,
+                skew_us: 50_001,
+                confidence: SyncConfidence::LocalArrivalOnly,
+            }),
+            SunshineSyncAction::HoldVideo
+        ));
+        assert!(matches!(
+            sync_confidence(SyncConfidence::LocalArrivalOnly),
+            SunshineSyncConfidence::LocalArrivalOnly
+        ));
     }
 }

@@ -102,6 +102,7 @@ fn catalog(metadata: &Map<String, Value>) -> Vec<CompanionMenuItem> {
             }
             let action = (!text(node, "action").is_empty()).then(|| CompanionAction {
                 action_type: "menu_action".into(),
+                action_id: None,
                 target: Some(id.clone()),
                 generation: None,
                 revision: None,

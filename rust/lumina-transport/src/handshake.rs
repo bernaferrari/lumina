@@ -46,6 +46,13 @@ pub trait HandshakeIo: Send {
     fn enable_control_crypto(&mut self, _send_key: &[u8; 32], _recv_key: &[u8; 32]) {}
 }
 
+/// Authentication result when a host accepts one of several independent
+/// device credentials. The credential itself never leaves the handshake.
+pub struct AuthenticatedSession {
+    pub secret: SessionSecret,
+    pub credential_id: String,
+}
+
 impl HandshakeIo for ControlStream {
     fn send_msg<'a>(
         &'a mut self,
@@ -140,6 +147,24 @@ pub async fn server_handshake_io(
     io: &mut dyn HandshakeIo,
     expected_credential: &[u8],
 ) -> Result<SessionSecret> {
+    let authenticated = server_handshake_io_with_credentials(
+        io,
+        &[("legacy".to_owned(), expected_credential.to_vec())],
+    )
+    .await?;
+    Ok(authenticated.secret)
+}
+
+/// Host side handshake against a bounded set of independently revocable
+/// credentials. The viewer proof is checked against each candidate without
+/// exposing which candidate failed on the wire.
+pub async fn server_handshake_io_with_credentials(
+    io: &mut dyn HandshakeIo,
+    credentials: &[(String, Vec<u8>)],
+) -> Result<AuthenticatedSession> {
+    if credentials.is_empty() || credentials.len() > 256 {
+        return Err(LuminaError::Auth("no trusted device credentials".into()));
+    }
     let client_hello = tokio::time::timeout(
         std::time::Duration::from_secs(3),
         recv_handshake::<ClientHello>(io),
@@ -149,16 +174,21 @@ pub async fn server_handshake_io(
     let keypair = KeyPair::generate()?;
     let hello = ServerHello::new(&keypair)?;
     send_handshake(io, &hello).await?;
-    let secret = server_session_secret(&keypair, &client_hello, &hello, expected_credential)?;
     let proof: AuthProof = recv_handshake(io).await?;
-    if !verify_client(&secret, &proof) {
+    let Some((credential_id, secret)) = credentials.iter().find_map(|(id, credential)| {
+        let secret = server_session_secret(&keypair, &client_hello, &hello, credential).ok()?;
+        verify_client(&secret, &proof).then(|| (id.clone(), secret))
+    }) else {
         tracing::warn!("viewer E2EE authentication failed; refusing control");
         return Err(LuminaError::Auth("viewer credential rejected".into()));
-    }
+    };
     send_handshake(io, &server_proof(&secret)).await?;
     // Host sends on s2c, receives on c2s.
     io.enable_control_crypto(&secret.key(LABEL_CTRL_S2C), &secret.key(LABEL_CTRL_C2S));
-    Ok(secret)
+    Ok(AuthenticatedSession {
+        secret,
+        credential_id,
+    })
 }
 
 /// Viewer side. `credential` is the device password / access code (empty for
@@ -185,6 +215,15 @@ pub async fn server_handshake_webrtc(
 ) -> Result<SessionSecret> {
     let mut io = WebRtcHandshakeIo { connection };
     server_handshake_io(&mut io, expected_credential).await
+}
+
+/// Host side over a WebRTC control data channel with per-device credentials.
+pub async fn server_handshake_webrtc_with_credentials(
+    connection: &WebRtcConnection,
+    credentials: &[(String, Vec<u8>)],
+) -> Result<AuthenticatedSession> {
+    let mut io = WebRtcHandshakeIo { connection };
+    server_handshake_io_with_credentials(&mut io, credentials).await
 }
 
 #[cfg(test)]

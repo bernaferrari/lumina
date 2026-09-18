@@ -276,6 +276,7 @@ impl CompanionRequest {
 /// `request_id` and action fields while hosts can reject ambiguous retries.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CompanionActionFingerprint {
+    pub action_id: Option<String>,
     pub action_type: String,
     pub target: Option<String>,
     pub generation: Option<u64>,
@@ -286,6 +287,10 @@ pub struct CompanionActionFingerprint {
 pub struct CompanionAction {
     #[serde(rename = "type")]
     pub action_type: String,
+    /// Stable client-generated identity for retrying one semantic mutation.
+    /// Legacy clients omit it and continue using the host-generated request id.
+    #[serde(rename = "action_id", default, skip_serializing_if = "Option::is_none")]
+    pub action_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
     /// Optional snapshot token. Omitted by older clients, in which case the
@@ -305,11 +310,20 @@ impl CompanionAction {
         self.kind().policy()
     }
 
+    pub fn validated_action_id(&self) -> Result<Option<String>, String> {
+        self.action_id
+            .as_deref()
+            .map(CompanionCorrelationId::parse)
+            .transpose()
+            .map(|value| value.map(|id| id.0))
+    }
+
     /// Return the complete action identity used for bounded replay
     /// protection. Snapshot tokens are included so the same request id cannot
     /// silently move from one desktop revision to another.
     pub fn fingerprint(&self) -> CompanionActionFingerprint {
         CompanionActionFingerprint {
+            action_id: self.action_id.clone(),
             action_type: self.action_type.clone(),
             target: self.target.clone(),
             generation: self.generation,
@@ -574,6 +588,7 @@ mod tests {
             request_id: "r1".into(),
             action: CompanionAction {
                 action_type: "snapshot".into(),
+                action_id: None,
                 target: None,
                 generation: None,
                 revision: None,
@@ -654,6 +669,7 @@ mod tests {
             request_id: "request-1".into(),
             action: CompanionAction {
                 action_type: "snapshot".into(),
+                action_id: None,
                 target: None,
                 generation: None,
                 revision: None,
@@ -667,6 +683,7 @@ mod tests {
     fn action_fingerprint_includes_payload_and_snapshot_tokens() {
         let action = CompanionAction {
             action_type: "move_window_to_workspace".into(),
+            action_id: Some("action-7".into()),
             target: Some("0xabc@3".into()),
             generation: Some(7),
             revision: Some(11),
@@ -674,6 +691,7 @@ mod tests {
         assert_eq!(
             action.fingerprint(),
             CompanionActionFingerprint {
+                action_id: Some("action-7".into()),
                 action_type: "move_window_to_workspace".into(),
                 target: Some("0xabc@3".into()),
                 generation: Some(7),
@@ -686,6 +704,7 @@ mod tests {
     fn control_lease_commands_have_bounded_wire_parsing() {
         let acquire = CompanionAction {
             action_type: COMPANION_LEASE_ACQUIRE_ACTION.into(),
+            action_id: None,
             target: Some(r#"{"ttl_millis":5000}"#.into()),
             generation: None,
             revision: None,
@@ -698,6 +717,7 @@ mod tests {
 
         let renew = CompanionAction {
             action_type: COMPANION_LEASE_RENEW_ACTION.into(),
+            action_id: None,
             target: None,
             generation: None,
             revision: None,
@@ -711,6 +731,7 @@ mod tests {
 
         let release = CompanionAction {
             action_type: COMPANION_LEASE_RELEASE_ACTION.into(),
+            action_id: None,
             target: None,
             generation: None,
             revision: None,
@@ -721,6 +742,7 @@ mod tests {
         );
         assert!(CompanionAction {
             action_type: COMPANION_LEASE_ACQUIRE_ACTION.into(),
+            action_id: None,
             target: Some(r#"{"ttl_millis":1}"#.into()),
             generation: None,
             revision: None,

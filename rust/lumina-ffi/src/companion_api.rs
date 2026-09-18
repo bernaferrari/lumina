@@ -24,10 +24,14 @@ pub fn companion_request(action_json: String) -> String {
         Ok(action) => action,
         Err(error) => return error_response("", format!("invalid companion action: {error}")),
     };
-    let request_id = format!(
-        "companion-{}",
-        NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed)
-    );
+    let request_id = match action.validated_action_id() {
+        Ok(Some(action_id)) => format!("companion-action-{action_id}"),
+        Ok(None) => format!(
+            "companion-{}",
+            NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed)
+        ),
+        Err(error) => return error_response("", error),
+    };
     let is_video_action = action.kind() == CompanionActionKind::Video;
     let request = CompanionRequest {
         request_id: request_id.clone(),

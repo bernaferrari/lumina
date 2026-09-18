@@ -111,11 +111,7 @@ impl Drop for ConnectGuard {
         let mut state = ENGINE.lock();
         // A disconnect may already have allowed a newer attempt to start.
         // Finishing the old attempt must not clear the newer attempt's gate.
-        if state.disconnect_epoch == self.disconnect_epoch
-            && (!self.session.is_active() || state.owns_session(&self.session))
-        {
-            state.connecting = false;
-        }
+        state.clear_connecting_for(&self.session, self.disconnect_epoch);
     }
 }
 
@@ -125,15 +121,32 @@ impl Drop for ConnectGuard {
 /// [`disconnect`].
 pub(crate) fn begin_connect() -> Result<ConnectGuard, LuminaFfiError> {
     let mut state = ENGINE.lock();
-    if state.connected || state.connecting {
+    let Some(session) = state.current_session() else {
+        if state.connected || state.connecting {
+            return Err(LuminaFfiError::AlreadyConnected);
+        }
+        let generation = state.current_generation();
+        let disconnect_epoch = state.arm_empty_connect();
+        return Ok(ConnectGuard {
+            disconnect_epoch,
+            session: crate::engine::SessionLease::detached(generation),
+        });
+    };
+    let busy = state
+        .with_session(&session, |session| session.connected || session.connecting)
+        .unwrap_or(false);
+    if busy {
         return Err(LuminaFfiError::AlreadyConnected);
     }
-    state.connecting = true;
+    let disconnect_epoch = state
+        .with_session_mut(&session, |session| {
+            session.connecting = true;
+            session.disconnect_epoch
+        })
+        .expect("current session must remain registry-owned");
     Ok(ConnectGuard {
-        disconnect_epoch: state.disconnect_epoch,
-        session: state
-            .current_session()
-            .unwrap_or_else(|| crate::engine::SessionLease::detached(state.current_generation())),
+        disconnect_epoch,
+        session,
     })
 }
 
@@ -361,18 +374,18 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     let guard = begin_connect()?;
     let (session_id, host_endpoint, cert_path, negotiated_caps) = {
         let state = ENGINE.lock();
-        let session_id = state
-            .session_id
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let host_endpoint = state.host_endpoint.clone();
-        (
-            session_id,
-            host_endpoint,
-            state.cert_path.clone(),
-            state.negotiated_caps.clone(),
-        )
+        state
+            .with_session(&guard.session, |session| {
+                (
+                    session.session_id.clone(),
+                    session.host_endpoint.clone(),
+                    session.cert_path.clone(),
+                    session.negotiated_caps.clone(),
+                )
+            })
+            .ok_or(LuminaFfiError::NotInitialized)?
     };
+    let session_id = session_id.ok_or(LuminaFfiError::NotInitialized)?;
 
     let runtime = ConnectRuntime(Some(Arc::new(
         tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?,
@@ -381,7 +394,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     let session = guard.session.clone();
     let mut cancelled = || {
         let state = ENGINE.lock();
-        state.disconnect_epoch != guard.disconnect_epoch || !state.owns_session(&session)
+        !state.session_is_current(&session, guard.disconnect_epoch)
     };
     let host_candidates = runtime.block_on(connection_step(
         deadline,
@@ -390,10 +403,14 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     ))?;
     {
         let mut state = ENGINE.lock();
-        if state.disconnect_epoch != guard.disconnect_epoch || !state.owns_session(&session) {
+        if !state.session_is_current(&session, guard.disconnect_epoch) {
             return Err(LuminaFfiError::ConnectionFailed);
         }
-        state.host_addr = host_candidates.first().copied();
+        state
+            .with_session_mut(&session, |session| {
+                session.host_addr = host_candidates.first().copied();
+            })
+            .ok_or(LuminaFfiError::ConnectionFailed)?;
     }
 
     if negotiated_caps.transport == TransportKind::Moq {
@@ -409,7 +426,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     // torn-down (or restarted) session.
     if {
         let state = ENGINE.lock();
-        state.disconnect_epoch != guard.disconnect_epoch || !state.owns_session(&session)
+        !state.session_is_current(&session, guard.disconnect_epoch)
     } {
         return Err(LuminaFfiError::ConnectionFailed);
     }
@@ -424,7 +441,10 @@ pub fn connect() -> Result<(), LuminaFfiError> {
         deadline,
         &mut cancelled,
     ))?;
-    ENGINE.lock().host_addr = Some(host_addr);
+    ENGINE
+        .lock()
+        .with_session_mut(&session, |session| session.host_addr = Some(host_addr))
+        .ok_or(LuminaFfiError::ConnectionFailed)?;
     let latency_ms = connection.rtt_ms();
     let quic_connection = connection.clone();
 
@@ -447,7 +467,10 @@ pub fn connect() -> Result<(), LuminaFfiError> {
             client_handshake(&mut control_stream, &credential),
         ))?
         .key(LABEL_VIDEO_S2C);
-    let companion_mode = ENGINE.lock().companion_mode;
+    let companion_mode = ENGINE
+        .lock()
+        .with_session(&session, |session| session.companion_mode)
+        .ok_or(LuminaFfiError::ConnectionFailed)?;
     runtime
         .block_on(connection_step(
             deadline,
@@ -502,38 +525,44 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     let (control_sender, control_receiver) = control_stream.into_split();
     let control = Arc::new(Mutex::new(control_sender));
 
-    // Publish the complete connected state atomically, then release the global
-    // engine lock before starting any worker that may read it. `ENGINE` uses a
-    // non-reentrant mutex: starting the RTT poller while this guard was alive
-    // used to re-lock it synchronously and hang every direct QUIC connection.
+    // Publish the complete connected state atomically into the captured
+    // registry-owned session, then release the registry lock before starting
+    // any worker that may read it. `ENGINE` remains only the compatibility
+    // entry point for the legacy exported API.
     let rtt_poller_alive = {
         let mut state = ENGINE.lock();
         // Final re-validation under the same hold that publishes: a disconnect
         // that raced the handshake must win, so drop the fresh runtime/streams
         // (locals) instead of resurrecting a torn-down session.
-        if state.disconnect_epoch != guard.disconnect_epoch || !state.owns_session(&session) {
-            return Err(LuminaFfiError::ConnectionFailed);
-        }
-        state
-            .session_manager
-            .set_state(&session_id, SessionState::Connected)
-            .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-        state.runtime = Some(runtime.clone());
-        state.video_stream = video_stream;
-        state.control_stream = Some(control);
-        state.control_receiver = Some(control_receiver);
-        state.control_generation = session.generation();
-        state.quic_connection = Some(quic_connection);
-        state
-            .install_transport(&session, NativeTransportKind::Quic)
-            .ok_or(LuminaFfiError::ConnectionFailed)?;
-        state.displays = displays;
-        state.latency_ms = latency_ms;
-        state.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&video_key))));
-        state.connected = true;
-        state.connecting = false; // published: hand off to disconnect-time teardown
+        let rtt_poller_alive = state
+            .with_session_mut(&session, |session| {
+                if session.disconnect_epoch != guard.disconnect_epoch {
+                    return Err(LuminaFfiError::ConnectionFailed);
+                }
+                session
+                    .session_manager
+                    .set_state(&session_id, SessionState::Connected)
+                    .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+                session.runtime = Some(runtime.clone());
+                session.video_stream = video_stream;
+                session.control_stream = Some(control);
+                session.control_receiver = Some(control_receiver);
+                let session_lease = session.lease();
+                session.control_generation = session_lease.generation();
+                session.quic_connection = Some(quic_connection);
+                session
+                    .install_transport(&session_lease, NativeTransportKind::Quic)
+                    .ok_or(LuminaFfiError::ConnectionFailed)?;
+                session.displays = displays;
+                session.latency_ms = latency_ms;
+                session.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&video_key))));
+                session.connected = true;
+                session.connecting = false; // published: hand off to disconnect-time teardown
+                Ok(session.rtt_poller_alive.clone())
+            })
+            .ok_or(LuminaFfiError::ConnectionFailed)??;
         std::mem::forget(guard);
-        state.rtt_poller_alive.clone()
+        rtt_poller_alive
     };
     crate::pumps::spawn_quic_rtt_poller(rtt_poller_alive);
     Ok(())
@@ -784,6 +813,43 @@ mod tests {
         let mut state = ENGINE.lock();
         assert!(!state.connecting);
         state.disconnect_epoch = epoch;
+    }
+
+    #[test]
+    fn connect_guard_drop_targets_its_captured_session_after_active_switch() {
+        let _serial = lock_engine_tests();
+        let first = {
+            let mut registry = ENGINE.lock();
+            registry.invalidate_session();
+            registry.replace_session()
+        };
+        let guard = begin_connect().expect("first session should arm");
+        let second = {
+            let mut registry = ENGINE.lock();
+            let second = registry.create_session();
+            assert!(registry.activate_session(&second));
+            assert_eq!(
+                registry.with_session(&first, |session| session.connecting),
+                Some(true)
+            );
+            assert_eq!(
+                registry.with_session(&second, |session| session.connecting),
+                Some(false)
+            );
+
+            second
+        };
+        drop(guard);
+        {
+            let mut registry = ENGINE.lock();
+            assert_eq!(
+                registry.with_session(&first, |session| session.connecting),
+                Some(false)
+            );
+            assert!(registry.close_session(&first));
+            assert!(registry.close_session(&second));
+        }
+        assert!(ENGINE.lock().current_session().is_none());
     }
 
     #[test]

@@ -4,10 +4,14 @@ import com.luminaflex.connectivity.util.formatHostPort
 import com.luminaflex.connectivity.util.parseHostPort
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.ConnectivityPath
+import com.luminaflex.domain.model.DeviceTrustPermission
+import com.luminaflex.domain.model.DeviceTrustRecord
+import com.luminaflex.domain.model.DeviceTrustStatus
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.repository.ConfigRepository
+import com.luminaflex.domain.repository.DeviceTrustRepository
 import com.luminaflex.domain.repository.HostRepository
 import com.luminaflex.domain.repository.SessionRepository
 import com.luminaflex.domain.security.CredentialVault
@@ -27,6 +31,7 @@ data class PairingPreview(
     val address: String,
     val certificateFingerprint: String,
     val hasCredential: Boolean,
+    val deviceId: String = "legacy",
 )
 
 @Serializable
@@ -36,6 +41,8 @@ private data class PairingPayload(
     val address: String,
     val certificate: String,
     val credential: String,
+    val deviceId: String? = null,
+    val permissions: Set<DeviceTrustPermission> = setOf(DeviceTrustPermission.VIEW),
 )
 
 data class ParsedPairing(
@@ -44,6 +51,8 @@ data class ParsedPairing(
     val port: Int,
     val certificateDer: ByteArray,
     val credential: String?,
+    val deviceId: String = "legacy",
+    val permissions: Set<DeviceTrustPermission> = setOf(DeviceTrustPermission.VIEW),
 ) {
     val hostId: String get() = "cert_${CertificateFingerprint.sha256Hex(certificateDer)}"
     val address: String get() = formatHostPort(host, port)
@@ -99,12 +108,19 @@ class PairingImportCoordinator(
     private val hostRepository: HostRepository,
     private val sessionRepository: SessionRepository,
     private val credentialRepository: PairingCredentialRepository,
+    private val deviceTrustRepository: DeviceTrustRepository,
 ) {
     private val importMutex = Mutex()
 
     fun previewPairing(raw: String): Result<PairingPreview> =
         PairingImportParser.parse(raw).map { parsed ->
-            PairingPreview(parsed.name, parsed.address, parsed.fingerprint, parsed.credential != null)
+            PairingPreview(
+                parsed.name,
+                parsed.address,
+                parsed.fingerprint,
+                parsed.credential != null,
+                parsed.deviceId,
+            )
         }
 
     /**
@@ -123,6 +139,11 @@ class PairingImportCoordinator(
                     host = hostRepository.getHost(parsed.hostId),
                     config = configRepository.getConfig(),
                     credential = credentialRepository.read(parsed.hostId),
+                    trust = deviceTrustRepository.get(parsed.hostId, parsed.deviceId),
+                    trustCredential = deviceTrustRepository.credentialForDevice(
+                        parsed.hostId,
+                        parsed.deviceId,
+                    ),
                     profile = sessionRepository.getProfiles().firstOrNull { it.id == profileId(parsed.hostId) },
                 )
             } catch (cancelled: CancellationException) {
@@ -145,6 +166,17 @@ class PairingImportCoordinator(
                 parsed.credential?.let { credential ->
                     if (snapshot.credential != credential) {
                         credentialRepository.write(parsed.hostId, parsed.name, credential)
+                    }
+                }
+                parsed.credential?.let { credential ->
+                    val previousTrust = snapshot.trust
+                    val unchanged = previousTrust != null &&
+                        previousTrust.status == DeviceTrustStatus.ACTIVE &&
+                        previousTrust.displayName == parsed.name &&
+                        previousTrust.permissions == parsed.permissions &&
+                        snapshot.trustCredential == credential
+                    if (!unchanged) {
+                        deviceTrustRepository.enroll(trustFor(parsed, previousTrust), credential)
                     }
                 }
                 if (snapshot.profile != profile) {
@@ -221,6 +253,14 @@ class PairingImportCoordinator(
         // Reverse the write order. Each restore uses the snapshot, not the desired
         // value, so a repeated import is both idempotent and recoverable.
         attempt {
+            deviceTrustRepository.restore(
+                snapshot.trust,
+                snapshot.trustCredential,
+                parsed.hostId,
+                parsed.deviceId,
+            )
+        }
+        attempt {
             if (snapshot.profile == null) {
                 sessionRepository.deleteProfile(profileId(parsed.hostId))
             } else {
@@ -249,10 +289,25 @@ class PairingImportCoordinator(
         failures
     }
 
+    private fun trustFor(parsed: ParsedPairing, previous: DeviceTrustRecord?): DeviceTrustRecord {
+        val timestamp = previous?.createdAtEpochMs ?: 0L
+        return DeviceTrustRecord(
+            hostId = parsed.hostId,
+            deviceId = parsed.deviceId,
+            displayName = parsed.name,
+            permissions = parsed.permissions,
+            credentialVersion = previous?.credentialVersion ?: 1,
+            createdAtEpochMs = timestamp,
+            updatedAtEpochMs = timestamp,
+        )
+    }
+
     private data class ImportSnapshot(
         val host: RemoteHost?,
         val config: LuminaConfig,
         val credential: String?,
+        val trust: DeviceTrustRecord?,
+        val trustCredential: String?,
         val profile: ConnectionProfile?,
     )
 }
@@ -281,7 +336,10 @@ internal object PairingImportParser {
         require(cert.size in 64..16_384 && cert.first() == 0x30.toByte() && CertificateFingerprint.isX509Der(cert)) { "Invalid certificate" }
         require(!looksLikePrivateKey(cert) && cert.decodeToString().contains("PRIVATE KEY", ignoreCase = true).not()) { "Private keys are not accepted" }
         val credential = payload.credential.trim().also { require(it.length in 1..512) }
-        ParsedPairing(name, parsed.host, parsed.port, cert, credential)
+        val deviceId = payload.deviceId?.trim()?.takeIf { it.isNotEmpty() } ?: "legacy"
+        require(deviceId.length in 1..128 && deviceId.none { it.isISOControl() })
+        require(payload.permissions.isNotEmpty() && payload.permissions.size <= 8)
+        ParsedPairing(name, parsed.host, parsed.port, cert, credential, deviceId, payload.permissions)
         }.fold(
         onSuccess = { Result.success(it) },
         onFailure = { Result.failure(IllegalArgumentException("Invalid pairing link")) },

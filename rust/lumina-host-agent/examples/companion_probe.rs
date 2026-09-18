@@ -36,6 +36,7 @@ async fn request(
             request_id: id.into(),
             action: CompanionAction {
                 action_type: kind.into(),
+                action_id: None,
                 target,
                 generation: None,
                 revision: None,

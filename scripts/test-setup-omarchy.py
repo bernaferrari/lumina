@@ -31,6 +31,9 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     service = (home / ".config/systemd/user/lumina-host-agent.service").read_text()
     assert "$$literal %%value" in service
     assert '--bind "100.64.0.1:4455"' in service
+    trust_store = home / ".config/lumina/host-identity/device-trust.json"
+    escaped_trust_store = str(trust_store).replace("$", "$$").replace("%", "%%")
+    assert f'--trust-store "{escaped_trust_store}"' in service
     assert "--device-password-file" in service and before.decode() not in service
     calls = log.read_text()
     assert calls.index("host-export") < calls.index("systemctl --user restart")

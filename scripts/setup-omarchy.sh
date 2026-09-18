@@ -29,6 +29,7 @@ BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 DATA_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/lumina"
 IDENTITY_DIR="$DATA_DIR/host-identity"
 PASSWORD_FILE="$DATA_DIR/host-password"
+TRUST_STORE="$IDENTITY_DIR/device-trust.json"
 INSTALL_METADATA="$DATA_DIR/install-metadata.json"
 SERVICE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 run() { if ((DRY_RUN)); then printf '+ %q' "$@"; printf '\n'; else "$@"; fi; }
@@ -69,6 +70,8 @@ metadata = {
     "trust": {
         "identity_dir": str(Path(data_dir) / "host-identity"),
         "credential_path": str(Path(data_dir) / "host-password"),
+        "trust_store": str(Path(data_dir) / "host-identity/device-trust.json"),
+        "legacy_migration": "host-password -> device-trust.json:legacy",
         "retained_on_update": True,
     },
     "previous_release_version": previous_version or None,
@@ -100,6 +103,7 @@ if [[ "$ACTION" == "uninstall" ]]; then
   run_optional rm -f "$SERVICE" "$BIN_DIR/lumina-host-agent" "$INSTALL_METADATA"
   if ((DELETE_TRUST)); then
     run rm -f "$PASSWORD_FILE"
+    run rm -f "$TRUST_STORE" "$TRUST_STORE.tmp"
     run rm -rf "$IDENTITY_DIR"
     echo "Omarchy host service and trust data removed."
   else
@@ -162,6 +166,7 @@ unit_quote() {
 EXECUTABLE=$(unit_quote "$BIN_DIR/lumina-host-agent")
 IDENTITY_ARG=$(unit_quote "$IDENTITY_DIR")
 PASSWORD_ARG=$(unit_quote "$PASSWORD_FILE")
+TRUST_STORE_ARG=$(unit_quote "$TRUST_STORE")
 BIND_ARG=$(unit_quote "$BIND")
 NAME_ARG=$(unit_quote "$HOST_LABEL")
 if ((DRY_RUN)); then
@@ -174,7 +179,7 @@ After=graphical-session.target
 PartOf=graphical-session.target
 
 [Service]
-ExecStart=$EXECUTABLE --companion-only --bind $BIND_ARG --host-name $NAME_ARG --identity-dir $IDENTITY_ARG --device-password-file $PASSWORD_ARG
+ExecStart=$EXECUTABLE --companion-only --bind $BIND_ARG --host-name $NAME_ARG --identity-dir $IDENTITY_ARG --trust-store $TRUST_STORE_ARG --device-password-file $PASSWORD_ARG
 Restart=on-failure
 
 [Install]
@@ -182,7 +187,7 @@ WantedBy=graphical-session.target
 UNIT
 fi
 if [[ -n "$PAIRING" && -n "$ADDRESS" ]]; then
-  run "$BIN_DIR/lumina-host-agent" --identity-dir "$IDENTITY_DIR" --device-password-file "$PASSWORD_FILE" --advertise-address "$ADDRESS" --host-name "$HOST_LABEL" --export-pairing "$PAIRING"
+  run "$BIN_DIR/lumina-host-agent" --identity-dir "$IDENTITY_DIR" --trust-store "$TRUST_STORE" --device-password-file "$PASSWORD_FILE" --advertise-address "$ADDRESS" --host-name "$HOST_LABEL" --export-pairing "$PAIRING"
 fi
 run systemctl --user daemon-reload
 session_vars=()

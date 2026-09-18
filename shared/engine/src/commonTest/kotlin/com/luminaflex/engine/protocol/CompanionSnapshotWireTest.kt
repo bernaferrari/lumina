@@ -39,4 +39,25 @@ class CompanionSnapshotWireTest {
         assert(encoded.contains("\"generation\":7"))
         assert(encoded.contains("\"revision\":12"))
     }
+
+    @Test fun scopedActionDoesNotInventTokensForLegacySnapshots() {
+        val action = DesktopCompanionAction("focus_window", "0xabc")
+        val scoped = action.scopedTo(
+            DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false),
+        )
+
+        assertNull(scoped.generation)
+        assertNull(scoped.revision)
+        assertEquals("0xabc", scoped.target)
+    }
+
+    @Test fun actionIdIsOptionalAndSurvivesScoping() {
+        val action = DesktopCompanionAction("focus_window", "0xabc", actionId = "ui-action-9")
+        val scoped = action.scopedTo(
+            DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false, generation = 2, revision = 3),
+        )
+        assertEquals("ui-action-9", scoped.actionId)
+        val encoded = Json.encodeToString(DesktopCompanionAction.serializer(), scoped)
+        assert(encoded.contains("\"action_id\":\"ui-action-9\""))
+    }
 }

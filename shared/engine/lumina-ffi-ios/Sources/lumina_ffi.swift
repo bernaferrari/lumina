@@ -505,6 +505,22 @@ fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterInt64: FfiConverterPrimitive {
+    typealias FfiType = Int64
+    typealias SwiftType = Int64
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Int64 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Int64, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterFloat: FfiConverterPrimitive {
     typealias FfiType = Float
     typealias SwiftType = Float
@@ -627,6 +643,8 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 public protocol SunshineConnectionProtocol: AnyObject, Sendable {
 
+    func mediaQueueStats() throws  -> SunshineMediaQueueStats
+
     /**
      * Poll one decoded Sunshine Opus frame without blocking. FEC and invalid
      * Opus packets are discarded within a bounded per-call budget; the
@@ -635,6 +653,11 @@ public protocol SunshineConnectionProtocol: AnyObject, Sendable {
     func pollAudio() throws  -> SunshineAudioFrame?
 
     func pollFrame() throws  -> LuminaEncodedPacket?
+
+    /**
+     * Poll one encoded frame with the local timing and alignment metadata.
+     */
+    func pollFrameTimed() throws  -> SunshineVideoFrame?
 
     func requestIdr() throws
 
@@ -651,6 +674,13 @@ public protocol SunshineConnectionProtocol: AnyObject, Sendable {
     func sendText(text: String) throws
 
     func stop()
+
+    /**
+     * Describe the bounded timing/backpressure contract before polling. The
+     * `remote_absolute_host_clock` field is intentionally false: Sunshine's
+     * current media metadata cannot prove a common absolute capture clock.
+     */
+    func syncContract()  -> SunshineSyncContract
 
 }
 open class SunshineConnection: SunshineConnectionProtocol, @unchecked Sendable {
@@ -724,6 +754,14 @@ public static func `open`(host: String, identityJson: String, codec: String, wid
 
 
 
+open func mediaQueueStats()throws  -> SunshineMediaQueueStats  {
+    return try  FfiConverterTypeSunshineMediaQueueStats_lift(try rustCallWithError(FfiConverterTypeSunshineError_lift) {
+    uniffi_lumina_ffi_fn_method_sunshineconnection_media_queue_stats(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+
     /**
      * Poll one decoded Sunshine Opus frame without blocking. FEC and invalid
      * Opus packets are discarded within a bounded per-call budget; the
@@ -740,6 +778,17 @@ open func pollAudio()throws  -> SunshineAudioFrame?  {
 open func pollFrame()throws  -> LuminaEncodedPacket?  {
     return try  FfiConverterOptionTypeLuminaEncodedPacket.lift(try rustCallWithError(FfiConverterTypeSunshineError_lift) {
     uniffi_lumina_ffi_fn_method_sunshineconnection_poll_frame(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+
+    /**
+     * Poll one encoded frame with the local timing and alignment metadata.
+     */
+open func pollFrameTimed()throws  -> SunshineVideoFrame?  {
+    return try  FfiConverterOptionTypeSunshineVideoFrame.lift(try rustCallWithError(FfiConverterTypeSunshineError_lift) {
+    uniffi_lumina_ffi_fn_method_sunshineconnection_poll_frame_timed(
             self.uniffiCloneHandle(),$0
     )
 })
@@ -810,6 +859,19 @@ open func stop()  {try! rustCall() {
             self.uniffiCloneHandle(),$0
     )
 }
+}
+
+    /**
+     * Describe the bounded timing/backpressure contract before polling. The
+     * `remote_absolute_host_clock` field is intentionally false: Sunshine's
+     * current media metadata cannot prove a common absolute capture clock.
+     */
+open func syncContract() -> SunshineSyncContract  {
+    return try!  FfiConverterTypeSunshineSyncContract_lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_method_sunshineconnection_sync_contract(
+            self.uniffiCloneHandle(),$0
+    )
+})
 }
 
 
@@ -2158,8 +2220,8 @@ public func FfiConverterTypeLuminaVncSshConfig_lower(_ value: LuminaVncSshConfig
 
 /**
  * One decoded Sunshine audio packet. `pcm_s16le` is interleaved signed
- * 16-bit little-endian PCM. `rtp_timestamp` and `sequence` are transport
- * metadata for a platform audio queue; this API does not claim A/V sync.
+ * 16-bit little-endian PCM. Timestamps are RTP-derived and session-local;
+ * they do not claim an absolute host clock or physical playback.
  */
 public struct SunshineAudioFrame: Equatable, Hashable {
     public var sequence: UInt16
@@ -2168,16 +2230,28 @@ public struct SunshineAudioFrame: Equatable, Hashable {
     public var sampleRate: UInt32
     public var channels: UInt8
     public var pcmS16le: Data
+    public var localTimestampUs: UInt64
+    public var mediaTimestampUs: Int64
+    public var presentationTimestampUs: Int64
+    public var syncSkewUs: Int64
+    public var syncAction: SunshineSyncAction
+    public var syncConfidence: SunshineSyncConfidence
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(sequence: UInt16, rtpTimestamp: UInt32, marker: Bool, sampleRate: UInt32, channels: UInt8, pcmS16le: Data) {
+    public init(sequence: UInt16, rtpTimestamp: UInt32, marker: Bool, sampleRate: UInt32, channels: UInt8, pcmS16le: Data, localTimestampUs: UInt64, mediaTimestampUs: Int64, presentationTimestampUs: Int64, syncSkewUs: Int64, syncAction: SunshineSyncAction, syncConfidence: SunshineSyncConfidence) {
         self.sequence = sequence
         self.rtpTimestamp = rtpTimestamp
         self.marker = marker
         self.sampleRate = sampleRate
         self.channels = channels
         self.pcmS16le = pcmS16le
+        self.localTimestampUs = localTimestampUs
+        self.mediaTimestampUs = mediaTimestampUs
+        self.presentationTimestampUs = presentationTimestampUs
+        self.syncSkewUs = syncSkewUs
+        self.syncAction = syncAction
+        self.syncConfidence = syncConfidence
     }
 
 
@@ -2201,7 +2275,13 @@ public struct FfiConverterTypeSunshineAudioFrame: FfiConverterRustBuffer {
                 marker: FfiConverterBool.read(from: &buf),
                 sampleRate: FfiConverterUInt32.read(from: &buf),
                 channels: FfiConverterUInt8.read(from: &buf),
-                pcmS16le: FfiConverterData.read(from: &buf)
+                pcmS16le: FfiConverterData.read(from: &buf),
+                localTimestampUs: FfiConverterUInt64.read(from: &buf),
+                mediaTimestampUs: FfiConverterInt64.read(from: &buf),
+                presentationTimestampUs: FfiConverterInt64.read(from: &buf),
+                syncSkewUs: FfiConverterInt64.read(from: &buf),
+                syncAction: FfiConverterTypeSunshineSyncAction.read(from: &buf),
+                syncConfidence: FfiConverterTypeSunshineSyncConfidence.read(from: &buf)
         )
     }
 
@@ -2212,6 +2292,12 @@ public struct FfiConverterTypeSunshineAudioFrame: FfiConverterRustBuffer {
         FfiConverterUInt32.write(value.sampleRate, into: &buf)
         FfiConverterUInt8.write(value.channels, into: &buf)
         FfiConverterData.write(value.pcmS16le, into: &buf)
+        FfiConverterUInt64.write(value.localTimestampUs, into: &buf)
+        FfiConverterInt64.write(value.mediaTimestampUs, into: &buf)
+        FfiConverterInt64.write(value.presentationTimestampUs, into: &buf)
+        FfiConverterInt64.write(value.syncSkewUs, into: &buf)
+        FfiConverterTypeSunshineSyncAction.write(value.syncAction, into: &buf)
+        FfiConverterTypeSunshineSyncConfidence.write(value.syncConfidence, into: &buf)
     }
 }
 
@@ -2228,6 +2314,270 @@ public func FfiConverterTypeSunshineAudioFrame_lift(_ buf: RustBuffer) throws ->
 #endif
 public func FfiConverterTypeSunshineAudioFrame_lower(_ value: SunshineAudioFrame) -> RustBuffer {
     return FfiConverterTypeSunshineAudioFrame.lower(value)
+}
+
+
+public struct SunshineMediaQueueStats: Equatable, Hashable {
+    public var audioDepth: UInt32
+    public var audioDroppedPackets: UInt64
+    public var audioExpiredPackets: UInt64
+    public var audioReorderedPackets: UInt64
+    public var audioStartupHolds: UInt64
+    public var videoDepth: UInt32
+    public var videoDroppedFrames: UInt64
+    public var videoExpiredFrames: UInt64
+    public var videoStaleFrames: UInt64
+    public var videoKeyframeRequests: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(audioDepth: UInt32, audioDroppedPackets: UInt64, audioExpiredPackets: UInt64, audioReorderedPackets: UInt64, audioStartupHolds: UInt64, videoDepth: UInt32, videoDroppedFrames: UInt64, videoExpiredFrames: UInt64, videoStaleFrames: UInt64, videoKeyframeRequests: UInt64) {
+        self.audioDepth = audioDepth
+        self.audioDroppedPackets = audioDroppedPackets
+        self.audioExpiredPackets = audioExpiredPackets
+        self.audioReorderedPackets = audioReorderedPackets
+        self.audioStartupHolds = audioStartupHolds
+        self.videoDepth = videoDepth
+        self.videoDroppedFrames = videoDroppedFrames
+        self.videoExpiredFrames = videoExpiredFrames
+        self.videoStaleFrames = videoStaleFrames
+        self.videoKeyframeRequests = videoKeyframeRequests
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SunshineMediaQueueStats: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSunshineMediaQueueStats: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SunshineMediaQueueStats {
+        return
+            try SunshineMediaQueueStats(
+                audioDepth: FfiConverterUInt32.read(from: &buf),
+                audioDroppedPackets: FfiConverterUInt64.read(from: &buf),
+                audioExpiredPackets: FfiConverterUInt64.read(from: &buf),
+                audioReorderedPackets: FfiConverterUInt64.read(from: &buf),
+                audioStartupHolds: FfiConverterUInt64.read(from: &buf),
+                videoDepth: FfiConverterUInt32.read(from: &buf),
+                videoDroppedFrames: FfiConverterUInt64.read(from: &buf),
+                videoExpiredFrames: FfiConverterUInt64.read(from: &buf),
+                videoStaleFrames: FfiConverterUInt64.read(from: &buf),
+                videoKeyframeRequests: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SunshineMediaQueueStats, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.audioDepth, into: &buf)
+        FfiConverterUInt64.write(value.audioDroppedPackets, into: &buf)
+        FfiConverterUInt64.write(value.audioExpiredPackets, into: &buf)
+        FfiConverterUInt64.write(value.audioReorderedPackets, into: &buf)
+        FfiConverterUInt64.write(value.audioStartupHolds, into: &buf)
+        FfiConverterUInt32.write(value.videoDepth, into: &buf)
+        FfiConverterUInt64.write(value.videoDroppedFrames, into: &buf)
+        FfiConverterUInt64.write(value.videoExpiredFrames, into: &buf)
+        FfiConverterUInt64.write(value.videoStaleFrames, into: &buf)
+        FfiConverterUInt64.write(value.videoKeyframeRequests, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSunshineMediaQueueStats_lift(_ buf: RustBuffer) throws -> SunshineMediaQueueStats {
+    return try FfiConverterTypeSunshineMediaQueueStats.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSunshineMediaQueueStats_lower(_ value: SunshineMediaQueueStats) -> RustBuffer {
+    return FfiConverterTypeSunshineMediaQueueStats.lower(value)
+}
+
+
+public struct SunshineSyncContract: Equatable, Hashable {
+    public var audioClockRateHz: UInt32
+    public var audioStartupLatencyUs: UInt64
+    public var maxAudioQueuePackets: UInt32
+    public var maxVideoQueueFrames: UInt32
+    public var maxAudioQueueAgeUs: UInt64
+    public var maxVideoQueueAgeUs: UInt64
+    public var maxAvSkewUs: Int64
+    public var remoteAbsoluteHostClock: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(audioClockRateHz: UInt32, audioStartupLatencyUs: UInt64, maxAudioQueuePackets: UInt32, maxVideoQueueFrames: UInt32, maxAudioQueueAgeUs: UInt64, maxVideoQueueAgeUs: UInt64, maxAvSkewUs: Int64, remoteAbsoluteHostClock: Bool) {
+        self.audioClockRateHz = audioClockRateHz
+        self.audioStartupLatencyUs = audioStartupLatencyUs
+        self.maxAudioQueuePackets = maxAudioQueuePackets
+        self.maxVideoQueueFrames = maxVideoQueueFrames
+        self.maxAudioQueueAgeUs = maxAudioQueueAgeUs
+        self.maxVideoQueueAgeUs = maxVideoQueueAgeUs
+        self.maxAvSkewUs = maxAvSkewUs
+        self.remoteAbsoluteHostClock = remoteAbsoluteHostClock
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SunshineSyncContract: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSunshineSyncContract: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SunshineSyncContract {
+        return
+            try SunshineSyncContract(
+                audioClockRateHz: FfiConverterUInt32.read(from: &buf),
+                audioStartupLatencyUs: FfiConverterUInt64.read(from: &buf),
+                maxAudioQueuePackets: FfiConverterUInt32.read(from: &buf),
+                maxVideoQueueFrames: FfiConverterUInt32.read(from: &buf),
+                maxAudioQueueAgeUs: FfiConverterUInt64.read(from: &buf),
+                maxVideoQueueAgeUs: FfiConverterUInt64.read(from: &buf),
+                maxAvSkewUs: FfiConverterInt64.read(from: &buf),
+                remoteAbsoluteHostClock: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SunshineSyncContract, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.audioClockRateHz, into: &buf)
+        FfiConverterUInt64.write(value.audioStartupLatencyUs, into: &buf)
+        FfiConverterUInt32.write(value.maxAudioQueuePackets, into: &buf)
+        FfiConverterUInt32.write(value.maxVideoQueueFrames, into: &buf)
+        FfiConverterUInt64.write(value.maxAudioQueueAgeUs, into: &buf)
+        FfiConverterUInt64.write(value.maxVideoQueueAgeUs, into: &buf)
+        FfiConverterInt64.write(value.maxAvSkewUs, into: &buf)
+        FfiConverterBool.write(value.remoteAbsoluteHostClock, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSunshineSyncContract_lift(_ buf: RustBuffer) throws -> SunshineSyncContract {
+    return try FfiConverterTypeSunshineSyncContract.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSunshineSyncContract_lower(_ value: SunshineSyncContract) -> RustBuffer {
+    return FfiConverterTypeSunshineSyncContract.lower(value)
+}
+
+
+/**
+ * One timing-annotated encoded Sunshine video access unit. The existing
+ * `poll_frame` API remains available for callers that only need payloads;
+ * this record is the narrow boundary for callers that participate in the
+ * bounded local synchronization contract.
+ */
+public struct SunshineVideoFrame: Equatable, Hashable {
+    public var frameIndex: UInt32
+    public var width: UInt32
+    public var height: UInt32
+    public var keyframe: Bool
+    public var payload: Data
+    public var frameTimestampUs: Int64
+    public var captureTimestampUs: Int64
+    public var localTimestampUs: UInt64
+    public var hostLatencyUs: UInt64
+    public var syncSkewUs: Int64
+    public var syncAction: SunshineSyncAction
+    public var syncConfidence: SunshineSyncConfidence
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(frameIndex: UInt32, width: UInt32, height: UInt32, keyframe: Bool, payload: Data, frameTimestampUs: Int64, captureTimestampUs: Int64, localTimestampUs: UInt64, hostLatencyUs: UInt64, syncSkewUs: Int64, syncAction: SunshineSyncAction, syncConfidence: SunshineSyncConfidence) {
+        self.frameIndex = frameIndex
+        self.width = width
+        self.height = height
+        self.keyframe = keyframe
+        self.payload = payload
+        self.frameTimestampUs = frameTimestampUs
+        self.captureTimestampUs = captureTimestampUs
+        self.localTimestampUs = localTimestampUs
+        self.hostLatencyUs = hostLatencyUs
+        self.syncSkewUs = syncSkewUs
+        self.syncAction = syncAction
+        self.syncConfidence = syncConfidence
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SunshineVideoFrame: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSunshineVideoFrame: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SunshineVideoFrame {
+        return
+            try SunshineVideoFrame(
+                frameIndex: FfiConverterUInt32.read(from: &buf),
+                width: FfiConverterUInt32.read(from: &buf),
+                height: FfiConverterUInt32.read(from: &buf),
+                keyframe: FfiConverterBool.read(from: &buf),
+                payload: FfiConverterData.read(from: &buf),
+                frameTimestampUs: FfiConverterInt64.read(from: &buf),
+                captureTimestampUs: FfiConverterInt64.read(from: &buf),
+                localTimestampUs: FfiConverterUInt64.read(from: &buf),
+                hostLatencyUs: FfiConverterUInt64.read(from: &buf),
+                syncSkewUs: FfiConverterInt64.read(from: &buf),
+                syncAction: FfiConverterTypeSunshineSyncAction.read(from: &buf),
+                syncConfidence: FfiConverterTypeSunshineSyncConfidence.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SunshineVideoFrame, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.frameIndex, into: &buf)
+        FfiConverterUInt32.write(value.width, into: &buf)
+        FfiConverterUInt32.write(value.height, into: &buf)
+        FfiConverterBool.write(value.keyframe, into: &buf)
+        FfiConverterData.write(value.payload, into: &buf)
+        FfiConverterInt64.write(value.frameTimestampUs, into: &buf)
+        FfiConverterInt64.write(value.captureTimestampUs, into: &buf)
+        FfiConverterUInt64.write(value.localTimestampUs, into: &buf)
+        FfiConverterUInt64.write(value.hostLatencyUs, into: &buf)
+        FfiConverterInt64.write(value.syncSkewUs, into: &buf)
+        FfiConverterTypeSunshineSyncAction.write(value.syncAction, into: &buf)
+        FfiConverterTypeSunshineSyncConfidence.write(value.syncConfidence, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSunshineVideoFrame_lift(_ buf: RustBuffer) throws -> SunshineVideoFrame {
+    return try FfiConverterTypeSunshineVideoFrame.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSunshineVideoFrame_lower(_ value: SunshineVideoFrame) -> RustBuffer {
+    return FfiConverterTypeSunshineVideoFrame.lower(value)
 }
 
 
@@ -2482,6 +2832,151 @@ public func FfiConverterTypeSunshineError_lift(_ buf: RustBuffer) throws -> Suns
 public func FfiConverterTypeSunshineError_lower(_ value: SunshineError) -> RustBuffer {
     return FfiConverterTypeSunshineError.lower(value)
 }
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum SunshineSyncAction: Equatable, Hashable {
+
+    case awaitOtherStream
+    case holdVideo
+    case dropVideo
+    case present
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SunshineSyncAction: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSunshineSyncAction: FfiConverterRustBuffer {
+    typealias SwiftType = SunshineSyncAction
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SunshineSyncAction {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .awaitOtherStream
+
+        case 2: return .holdVideo
+
+        case 3: return .dropVideo
+
+        case 4: return .present
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SunshineSyncAction, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .awaitOtherStream:
+            writeInt(&buf, Int32(1))
+
+
+        case .holdVideo:
+            writeInt(&buf, Int32(2))
+
+
+        case .dropVideo:
+            writeInt(&buf, Int32(3))
+
+
+        case .present:
+            writeInt(&buf, Int32(4))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSunshineSyncAction_lift(_ buf: RustBuffer) throws -> SunshineSyncAction {
+    return try FfiConverterTypeSunshineSyncAction.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSunshineSyncAction_lower(_ value: SunshineSyncAction) -> RustBuffer {
+    return FfiConverterTypeSunshineSyncAction.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+
+public enum SunshineSyncConfidence: Equatable, Hashable {
+
+    /**
+     * The wire format has no common absolute host capture timestamp. The
+     * session uses local monotonic arrival anchors and video host latency.
+     */
+    case localArrivalOnly
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension SunshineSyncConfidence: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSunshineSyncConfidence: FfiConverterRustBuffer {
+    typealias SwiftType = SunshineSyncConfidence
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SunshineSyncConfidence {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+
+        case 1: return .localArrivalOnly
+
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SunshineSyncConfidence, into buf: inout [UInt8]) {
+        switch value {
+
+
+        case .localArrivalOnly:
+            writeInt(&buf, Int32(1))
+
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSunshineSyncConfidence_lift(_ buf: RustBuffer) throws -> SunshineSyncConfidence {
+    return try FfiConverterTypeSunshineSyncConfidence.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSunshineSyncConfidence_lower(_ value: SunshineSyncConfidence) -> RustBuffer {
+    return FfiConverterTypeSunshineSyncConfidence.lower(value)
+}
+
 
 
 
@@ -4128,6 +4623,30 @@ fileprivate struct FfiConverterOptionTypeSunshineAudioFrame: FfiConverterRustBuf
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeSunshineAudioFrame.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeSunshineVideoFrame: FfiConverterRustBuffer {
+    typealias SwiftType = SunshineVideoFrame?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeSunshineVideoFrame.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeSunshineVideoFrame.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -5916,10 +6435,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_webrtc_start_frame_pump() != 141) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_media_queue_stats() != 51723) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_method_sunshineconnection_poll_audio() != 64773) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_sunshineconnection_poll_frame() != 10521) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_poll_frame_timed() != 26785) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_sunshineconnection_request_idr() != 12277) {
@@ -5944,6 +6469,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_sunshineconnection_stop() != 17302) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_sync_contract() != 49077) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_constructor_sunshineconnection_open() != 55353) {

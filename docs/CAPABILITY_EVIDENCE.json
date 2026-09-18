@@ -18,7 +18,7 @@
       "scenario": "Codec capability bits, codec-specific SDP, pairing proof rejection, bounded reassembly, packet loss/keyframe recovery, and legacy input encryption tests",
       "date": "2026-09-18",
       "result": "verified",
-      "evidence": "The lumina-sunshine suite covers protocol fixtures, bounded reassembly/audio parsing, captured Reed-Solomon video recovery and unrecoverable-loss handling, RI-key media/control tamper and replay cases, and the chained AES-GCM legacy input envelope.",
+      "evidence": "The 53-test lumina-sunshine suite covers protocol fixtures, bounded reassembly/audio parsing, captured Reed-Solomon video recovery and unrecoverable-loss handling, RI-key media/control tamper and replay cases, bounded local A/V timing and queue pressure, and the chained AES-GCM legacy input envelope.",
       "limitations": [
         "Unit and fixture tests do not establish interoperability, sustained playback, audio playback, or reconnect behavior on a device."
       ]
@@ -48,8 +48,8 @@
       "evidence": "The isolated simulator probe presented 1,051 H.264 samples in 35 seconds and the display layer reported rendering.",
       "limitations": [
         "This does not establish physical-iPhone latency, energy, HEVC, background/foreground, or full-app touch behavior.",
-        "The iOS XCFramework needs a native rebuild with the current cross-OpenSSL toolchain before current native changes can be claimed in a packaged iOS artifact.",
-        "The checked-in Swift binding still has the legacy five-field LuminaStreamMetrics record and no Sunshine pollAudio selector; it was intentionally not regenerated without the matching rebuilt iOS dylib."
+        "A local iOS-scope debug XCFramework and Swift binding were regenerated and passed source/header/static-library consistency checks; this does not establish a signed packaged app or physical-device acceptance.",
+        "The regenerated bridge exposes Sunshine timed video/audio and queue-contract APIs, but no packaged iOS app or physical-device playback run is recorded."
       ]
     },
     {
@@ -153,7 +153,7 @@
       "scenario": "Retired native session generations cannot publish callbacks, frames, credentials, or cleanup into a replacement session",
       "date": "2026-09-18",
       "result": "partial",
-      "evidence": "The lumina-ffi library suite passed 48 default-feature tests, including stale callback, disconnect epoch, replacement cleanup, credential ownership, per-transport lease replacement, and session-owned presentation lease cases; the no-default-feature suite passed 39 tests.",
+      "evidence": "The lumina-ffi library suite passed 54 default-feature tests, including stale callback, disconnect epoch, replacement cleanup, credential ownership, per-transport lease replacement, per-session engine state, timed Sunshine metadata, and session-owned presentation lease cases; the no-default-feature suite passed 45 tests.",
       "limitations": [
         "The viewer connection registry still exposes one process-global active native session; the new presentation registry proves independent logical surfaces but not two simultaneous transport sessions.",
         "No physical surface or packaged mobile artifact was exercised."
@@ -167,7 +167,7 @@
       "scenario": "Bounded event-assisted reconciliation, stale desktop revisions, asset limits, and scale/rotation/negative-origin coordinate mapping",
       "date": "2026-09-18",
       "result": "partial",
-      "evidence": "The host-agent all-target test suite passed 88 tests, including bounded asset cache, stale snapshot rejection, mixed-scale/rotation/negative-origin transform cases, and shared control-lease authorization.",
+      "evidence": "The host-agent all-target test suite passed 97 tests, including bounded asset cache, stale snapshot rejection, mixed-scale/rotation/negative-origin transform cases, shared control-lease authorization, and per-device trust-store migration/recovery/revocation/rotation.",
       "limitations": [
         "Linux Hyprland event-socket behavior and compositor restart/hotplug recovery were not exercised on this macOS host."
       ]
@@ -193,7 +193,7 @@
       "scenario": "Input queue overflow or backend death becomes a typed viewer-visible failure and releases held keys/buttons",
       "date": "2026-09-18",
       "result": "verified",
-      "evidence": "The host-agent binary test suite passed 88 tests, including queue overflow, backend panic, worker-thread ownership, and held-key/button cleanup cases.",
+      "evidence": "The host-agent binary test suite passed 97 tests, including queue overflow, backend panic, worker-thread ownership, held-key/button cleanup, and per-device trust-store cases.",
       "limitations": [
         "The tests use a fake native backend and do not establish physical-device input latency or compositor behavior."
       ]
@@ -206,7 +206,7 @@
       "scenario": "Legacy and versioned control/video intent negotiation handles unknown optional features and rejects unsupported versions with bounded errors",
       "date": "2026-09-18",
       "result": "partial",
-      "evidence": "Focused Kotlin engine tests plus 51 lumina-core and 18 lumina-transport tests cover legacy compatibility, versioned wire parsing, common-mode validation, unknown-feature ignoring, payload bounds, and stable unsupported-version acknowledgements.",
+      "evidence": "Focused Kotlin engine tests plus 52 lumina-core and 18 lumina-transport tests cover legacy compatibility, versioned wire parsing, common-mode validation, unknown-feature ignoring, payload bounds, and stable unsupported-version acknowledgements.",
       "limitations": [
         "The wire parser and session-intent implementation are locally tested, but old/new peer interoperability and network transport behavior remain unexercised."
       ]
@@ -219,7 +219,7 @@
       "scenario": "Bounded DNS candidates and address families fall back within one connection budget while retaining the pinned certificate",
       "date": "2026-09-18",
       "result": "partial",
-      "evidence": "The lumina-ffi default-feature suite passed 48 tests, including candidate deduplication, unreachable-first fallback, cancellation, and shared-deadline behavior.",
+      "evidence": "The lumina-ffi default-feature suite passed 54 tests, including candidate deduplication, unreachable-first fallback, cancellation, and shared-deadline behavior.",
       "limitations": [
         "No cross-network, Tailscale relay, NAT, or physical route acceptance was run."
       ]
@@ -232,7 +232,7 @@
       "scenario": "One authenticated viewer owns bounded semantic/input mutations while observers remain read-only; expiry, stale ownership, and disconnect release are fail-closed",
       "date": "2026-09-18",
       "result": "verified",
-      "evidence": "The lumina-core and host-agent suites passed 51 and 88 tests, including bounded acquire/renew/release parsing, concurrent acquisition, stale-handle rejection, expiry handoff, raw-input authorization, and held-input cleanup after lease loss.",
+      "evidence": "The lumina-core and host-agent suites passed 52 and 97 tests, including bounded acquire/renew/release parsing, concurrent acquisition, stale-handle rejection, expiry handoff, raw-input authorization, held-input cleanup after lease loss, and trust-store authorization boundaries.",
       "limitations": [
         "This verifies the local host-side contract with synthetic sessions; physical multi-viewer behavior, packaged clients, and cross-network acceptance remain unexercised."
       ]

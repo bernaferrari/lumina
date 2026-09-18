@@ -182,6 +182,7 @@ mod tests {
             request_id: "request-1".into(),
             action: CompanionAction {
                 action_type: action_type.into(),
+                action_id: None,
                 target: None,
                 generation: None,
                 revision: None,
@@ -230,6 +231,7 @@ mod tests {
             request_id: "stale-request".into(),
             action: CompanionAction {
                 action_type: "workspace".into(),
+                action_id: None,
                 target: Some("1".into()),
                 generation: Some(0),
                 revision: Some(1),

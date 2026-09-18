@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use lumina_core::capabilities::CapabilitySet;
@@ -24,11 +24,9 @@ pub(crate) const DEFAULT_HOST: SocketAddr =
 
 /// A capability that identifies one native viewer session instance.
 ///
-/// The exported API historically exposed one process-global `ENGINE`, so a
-/// reconnect can leave workers from the previous connection alive for a short
-/// time.  Workers retain this lease and must prove that it is still the
-/// current lease before publishing frames or calling back into the host.
-/// Replacing a session flips the lease's cancellation bit; this is
+/// Workers retain this lease and must prove that it is still owned by the
+/// session registry before publishing frames or calling back into the host.
+/// Replacing or closing a session flips the lease's cancellation bit; this is
 /// intentionally independent of the lifetime of the Tokio streams it owns.
 #[derive(Clone, Debug)]
 pub(crate) struct SessionLease {
@@ -67,68 +65,12 @@ impl SessionLease {
     }
 }
 
-#[derive(Debug)]
-struct SessionRegistry {
-    next_generation: AtomicU64,
-    active: Option<SessionLease>,
-}
-
-impl Default for SessionRegistry {
-    fn default() -> Self {
-        Self {
-            next_generation: AtomicU64::new(0),
-            active: None,
-        }
-    }
-}
-
-impl SessionRegistry {
-    fn replace(&mut self) -> SessionLease {
-        if let Some(previous) = self.active.take() {
-            previous.invalidate();
-        }
-        let generation = self
-            .next_generation
-            .fetch_add(1, Ordering::Relaxed)
-            .wrapping_add(1);
-        let lease = SessionLease::new(generation);
-        self.active = Some(lease.clone());
-        lease
-    }
-
-    fn invalidate(&mut self) -> u64 {
-        if let Some(previous) = self.active.take() {
-            previous.invalidate();
-        }
-        self.next_generation
-            .fetch_add(1, Ordering::Relaxed)
-            .wrapping_add(1)
-    }
-
-    fn current(&self) -> Option<SessionLease> {
-        self.active.clone()
-    }
-
-    fn current_generation(&self) -> u64 {
-        self.active
-            .as_ref()
-            .map(SessionLease::generation)
-            .unwrap_or_else(|| self.next_generation.load(Ordering::Relaxed))
-    }
-
-    fn owns(&self, lease: &SessionLease) -> bool {
-        self.active.as_ref().is_some_and(|current| {
-            current.generation == lease.generation
-                && Arc::ptr_eq(&current.active, &lease.active)
-                && current.is_active()
-        })
-    }
-}
-
 pub(crate) struct EngineState {
-    /// The only live viewer lease.  All asynchronous native work must retain
-    /// a clone and validate it before publishing into this state.
-    session_registry: SessionRegistry,
+    /// The lease for this state.  `EngineState` is now a session-owned value;
+    /// the compatibility `ENGINE` facade selects one of these values for
+    /// legacy exported functions, while asynchronous work validates against
+    /// the registry by this lease.
+    session: SessionLease,
     pub(crate) transport_registry: TransportRegistry,
     pub(crate) transport_leases: HashMap<NativeTransportKind, TransportLease>,
     pub(crate) session_manager: SessionManager,
@@ -193,7 +135,10 @@ pub(crate) struct EngineState {
 impl Default for EngineState {
     fn default() -> Self {
         Self {
-            session_registry: SessionRegistry::default(),
+            // A detached state is used only as the legacy facade's empty
+            // fallback and by unit tests that exercise one state directly.
+            // Live states are created by EngineRegistry::create_session.
+            session: SessionLease::detached(0),
             transport_registry: TransportRegistry::default(),
             transport_leases: HashMap::new(),
             session_manager: SessionManager::new(),
@@ -240,22 +185,34 @@ impl Default for EngineState {
 }
 
 impl EngineState {
+    fn for_session(session: SessionLease) -> Self {
+        let mut state = Self::default();
+        state.session = session;
+        state
+    }
+
+    pub(crate) fn lease(&self) -> SessionLease {
+        self.session.clone()
+    }
+
     /// Replace the current viewer session and tear down all state that must
     /// never be observed by its successor.  The old lease is invalidated
     /// before any fields are cleared, so a late worker cannot republish stale
     /// data while teardown is in progress.
     pub(crate) fn replace_session(&mut self) -> SessionLease {
-        if let Some(previous) = self.session_registry.current() {
-            self.transport_registry.invalidate_session(&previous);
-        }
+        let previous = self.session.clone();
+        previous.invalidate();
+        self.transport_registry.invalidate_session(&previous);
         if let Some(id) = self.session_id.clone() {
             let _ = self
                 .session_manager
                 .set_state(&id, SessionState::Disconnected);
         }
-        let lease = self.session_registry.replace();
+        let generation = self.session.generation().wrapping_add(1).max(1);
+        let lease = SessionLease::new(generation);
         self.disconnect_epoch = self.disconnect_epoch.wrapping_add(1);
         self.clear_session_resources();
+        self.session = lease.clone();
         self.control_generation = lease.generation();
         lease
     }
@@ -264,10 +221,10 @@ impl EngineState {
     /// initialized yet.  Advancing the generation is important: an old
     /// control pump must not match the generation of a later pending request.
     pub(crate) fn invalidate_session(&mut self) {
-        if let Some(previous) = self.session_registry.current() {
-            self.transport_registry.invalidate_session(&previous);
-        }
-        let generation = self.session_registry.invalidate();
+        let previous = self.session.clone();
+        previous.invalidate();
+        self.transport_registry.invalidate_session(&previous);
+        let generation = previous.generation().wrapping_add(1).max(1);
         self.disconnect_epoch = self.disconnect_epoch.wrapping_add(1);
         if let Some(id) = self.session_id.clone() {
             let _ = self
@@ -275,19 +232,20 @@ impl EngineState {
                 .set_state(&id, SessionState::Disconnected);
         }
         self.clear_session_resources();
+        self.session = SessionLease::detached(generation);
         self.control_generation = generation;
     }
 
     pub(crate) fn current_session(&self) -> Option<SessionLease> {
-        self.session_registry.current()
+        self.session.is_active().then(|| self.session.clone())
     }
 
     pub(crate) fn current_generation(&self) -> u64 {
-        self.session_registry.current_generation()
+        self.session.generation()
     }
 
     pub(crate) fn owns_session(&self, lease: &SessionLease) -> bool {
-        self.session_registry.owns(lease)
+        self.session.same_identity(lease) && self.session.is_active() && lease.is_active()
     }
 
     pub(crate) fn install_transport(
@@ -376,16 +334,273 @@ impl EngineState {
     }
 }
 
+/// Owns all native viewer session instances.
+///
+/// The exported UniFFI API predates session handles and therefore still
+/// addresses the active session through the `ENGINE` compatibility facade.
+/// The mutable resources themselves now live in this registry's per-session
+/// `EngineState` values.  New internal callers can retain a `SessionLease` and
+/// target that state directly without depending on whichever session happens
+/// to be active for the legacy API.
+pub(crate) struct EngineRegistry {
+    next_generation: u64,
+    active_generation: Option<u64>,
+    sessions: HashMap<u64, EngineState>,
+    empty_state: EngineState,
+}
+
+impl Default for EngineRegistry {
+    fn default() -> Self {
+        Self {
+            next_generation: 0,
+            active_generation: None,
+            sessions: HashMap::new(),
+            empty_state: EngineState::default(),
+        }
+    }
+}
+
+impl EngineRegistry {
+    fn allocate_generation(&mut self) -> u64 {
+        loop {
+            self.next_generation = self.next_generation.wrapping_add(1);
+            if self.next_generation != 0 && !self.sessions.contains_key(&self.next_generation) {
+                return self.next_generation;
+            }
+        }
+    }
+
+    /// Create an independent session without changing the legacy active
+    /// session. This is the internal ownership seam used by future handle
+    /// based APIs and by coexistence tests.
+    pub(crate) fn create_session(&mut self) -> SessionLease {
+        let lease = SessionLease::new(self.allocate_generation());
+        self.sessions
+            .insert(lease.generation(), EngineState::for_session(lease.clone()));
+        lease
+    }
+
+    pub(crate) fn activate_session(&mut self, session: &SessionLease) -> bool {
+        let Some(state) = self.sessions.get(&session.generation()) else {
+            return false;
+        };
+        if !state.owns_session(session) {
+            return false;
+        }
+        self.active_generation = Some(session.generation());
+        true
+    }
+
+    /// Close exactly the supplied session. A stale or foreign lease cannot
+    /// remove a replacement that reused the same numeric generation.
+    pub(crate) fn close_session(&mut self, session: &SessionLease) -> bool {
+        let Some(state) = self.sessions.get(&session.generation()) else {
+            return false;
+        };
+        if !state.owns_session(session) {
+            return false;
+        }
+        let mut state = self
+            .sessions
+            .remove(&session.generation())
+            .expect("session checked above");
+        state.invalidate_session();
+        if self.active_generation == Some(session.generation()) {
+            self.active_generation = None;
+        }
+        true
+    }
+
+    /// Replace only the legacy active session. Other registry-owned sessions
+    /// remain alive and retain their callbacks, credentials and requests.
+    pub(crate) fn replace_session(&mut self) -> SessionLease {
+        if let Some(generation) = self.active_generation {
+            if let Some(session) = self
+                .sessions
+                .get(&generation)
+                .and_then(|state| state.current_session())
+            {
+                let _ = self.close_session(&session);
+            } else {
+                self.sessions.remove(&generation);
+                self.active_generation = None;
+            }
+        }
+        let lease = self.create_session();
+        self.active_generation = Some(lease.generation());
+        lease
+    }
+
+    /// Invalidate and remove the active session without disturbing any other
+    /// registry-owned session.
+    pub(crate) fn invalidate_session(&mut self) {
+        if let Some(generation) = self.active_generation {
+            if let Some(session) = self
+                .sessions
+                .get(&generation)
+                .and_then(|state| state.current_session())
+            {
+                let _ = self.close_session(&session);
+            } else {
+                self.sessions.remove(&generation);
+                self.active_generation = None;
+            }
+        }
+    }
+
+    pub(crate) fn current_session(&self) -> Option<SessionLease> {
+        self.active_state().current_session()
+    }
+
+    pub(crate) fn current_generation(&self) -> u64 {
+        self.active_state()
+            .current_session()
+            .map(|session| session.generation())
+            .unwrap_or(self.next_generation)
+    }
+
+    pub(crate) fn owns_session(&self, lease: &SessionLease) -> bool {
+        self.sessions
+            .get(&lease.generation())
+            .is_some_and(|state| state.owns_session(lease))
+    }
+
+    pub(crate) fn with_session_mut<R>(
+        &mut self,
+        lease: &SessionLease,
+        operation: impl FnOnce(&mut EngineState) -> R,
+    ) -> Option<R> {
+        let state = self.sessions.get_mut(&lease.generation())?;
+        state.owns_session(lease).then(|| operation(state))
+    }
+
+    pub(crate) fn with_session<R>(
+        &self,
+        lease: &SessionLease,
+        operation: impl FnOnce(&EngineState) -> R,
+    ) -> Option<R> {
+        let state = self.sessions.get(&lease.generation())?;
+        state.owns_session(lease).then(|| operation(state))
+    }
+
+    pub(crate) fn session_is_current(&self, lease: &SessionLease, epoch: u64) -> bool {
+        self.with_session(lease, |state| state.disconnect_epoch == epoch)
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn arm_empty_connect(&mut self) -> u64 {
+        self.empty_state.connecting = true;
+        self.empty_state.disconnect_epoch
+    }
+
+    pub(crate) fn clear_connecting_for(&mut self, lease: &SessionLease, epoch: u64) {
+        if self
+            .with_session_mut(lease, |state| {
+                if state.disconnect_epoch == epoch {
+                    state.connecting = false;
+                }
+            })
+            .is_some()
+        {
+            return;
+        }
+        // Preserve the old pre-initialize behavior: a failed exported
+        // connect still arms a compatibility gate on the empty facade, but it
+        // must not clear a newly activated session's gate when it drops.
+        if !lease.is_active() && self.empty_state.disconnect_epoch == epoch {
+            self.empty_state.connecting = false;
+        }
+    }
+
+    pub(crate) fn install_transport(
+        &mut self,
+        session: &SessionLease,
+        kind: NativeTransportKind,
+    ) -> Option<TransportLease> {
+        self.sessions
+            .get_mut(&session.generation())
+            .and_then(|state| state.install_transport(session, kind))
+    }
+
+    pub(crate) fn transport_lease(&self, kind: NativeTransportKind) -> Option<TransportLease> {
+        self.active_state().transport_lease(kind)
+    }
+
+    pub(crate) fn owns_transport(&self, lease: &TransportLease) -> bool {
+        self.sessions
+            .get(&lease.session().generation())
+            .is_some_and(|state| state.owns_transport(lease))
+    }
+
+    #[cfg(feature = "webrtc")]
+    pub(crate) fn close_transport(&mut self, lease: &TransportLease) {
+        if let Some(state) = self.sessions.get_mut(&lease.session().generation()) {
+            state.close_transport(lease);
+        }
+    }
+
+    pub(crate) fn credential_for(&self, lease: &SessionLease) -> Option<Vec<u8>> {
+        self.sessions
+            .get(&lease.generation())
+            .and_then(|state| state.credential_for(lease))
+    }
+
+    pub(crate) fn set_credential(&mut self, credential: Option<Vec<u8>>) {
+        self.active_state_mut().set_credential(credential);
+    }
+
+    #[cfg(feature = "software-decode")]
+    pub(crate) fn publish_frame(&mut self, lease: &SessionLease, frame: LuminaVideoFrame) -> bool {
+        self.sessions
+            .get_mut(&lease.generation())
+            .is_some_and(|state| state.publish_frame(lease, frame))
+    }
+
+    fn active_state(&self) -> &EngineState {
+        self.active_generation
+            .and_then(|generation| self.sessions.get(&generation))
+            .unwrap_or(&self.empty_state)
+    }
+
+    fn active_state_mut(&mut self) -> &mut EngineState {
+        if let Some(generation) = self.active_generation {
+            if self.sessions.contains_key(&generation) {
+                return self
+                    .sessions
+                    .get_mut(&generation)
+                    .expect("session presence checked above");
+            }
+        }
+        &mut self.empty_state
+    }
+}
+
+impl std::ops::Deref for EngineRegistry {
+    type Target = EngineState;
+
+    fn deref(&self) -> &Self::Target {
+        self.active_state()
+    }
+}
+
+impl std::ops::DerefMut for EngineRegistry {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.active_state_mut()
+    }
+}
+
 pub(crate) fn transport_is_current(lease: &TransportLease) -> bool {
     ENGINE.lock().owns_transport(lease)
 }
 
-pub(crate) static ENGINE: std::sync::LazyLock<Mutex<EngineState>> =
-    std::sync::LazyLock::new(|| Mutex::new(EngineState::default()));
+pub(crate) static ENGINE: std::sync::LazyLock<Mutex<EngineRegistry>> =
+    std::sync::LazyLock::new(|| Mutex::new(EngineRegistry::default()));
 
-/// The FFI keeps one process-global engine for API compatibility.  Tests that
-/// exercise exported lifecycle or companion functions therefore need one
-/// shared, crate-wide critical section; a per-module lock is insufficient.
+/// The FFI keeps one process-global registry for API compatibility. Legacy
+/// exported functions dereference its active session, while internal workers
+/// use their captured lease to resolve the owning state. Tests that exercise
+/// exported lifecycle or companion functions therefore need one shared,
+/// crate-wide critical section; a per-module lock is insufficient.
 #[cfg(test)]
 pub(crate) static ENGINE_TEST_GUARD: std::sync::LazyLock<Mutex<()>> =
     std::sync::LazyLock::new(|| Mutex::new(()));
@@ -483,5 +698,110 @@ mod tests {
         assert!(!state.owns_session(&old));
         assert!(state.current_session().is_none());
         assert!(state.control_generation > old_generation);
+    }
+
+    #[test]
+    fn registry_keeps_two_session_handles_and_their_mutable_state_separate() {
+        let mut registry = EngineRegistry::default();
+        let first = registry.create_session();
+        let second = registry.create_session();
+
+        registry
+            .with_session_mut(&first, |state| {
+                state.viewer_credential = Some(b"first-secret".to_vec());
+                state
+                    .pending_companion
+                    .insert("first-request".into(), std::sync::mpsc::channel().0);
+            })
+            .expect("first session must be registry-owned");
+        registry
+            .with_session_mut(&second, |state| {
+                state.viewer_credential = Some(b"second-secret".to_vec());
+                state
+                    .pending_companion
+                    .insert("second-request".into(), std::sync::mpsc::channel().0);
+            })
+            .expect("second session must be registry-owned");
+
+        assert_ne!(first.generation(), second.generation());
+        assert!(registry.owns_session(&first));
+        assert!(registry.owns_session(&second));
+        assert_eq!(
+            registry
+                .with_session_mut(&first, |state| state.viewer_credential.clone())
+                .flatten(),
+            Some(b"first-secret".to_vec())
+        );
+        assert_eq!(
+            registry
+                .with_session_mut(&second, |state| state.viewer_credential.clone())
+                .flatten(),
+            Some(b"second-secret".to_vec())
+        );
+
+        assert!(registry.activate_session(&first));
+        assert_eq!(
+            registry.viewer_credential.as_deref(),
+            Some(b"first-secret".as_slice())
+        );
+        assert!(registry.activate_session(&second));
+        assert_eq!(
+            registry.viewer_credential.as_deref(),
+            Some(b"second-secret".as_slice())
+        );
+    }
+
+    #[test]
+    fn reconnect_and_close_only_invalidate_the_target_session() {
+        let mut registry = EngineRegistry::default();
+        let first = registry.replace_session();
+        let survivor = registry.create_session();
+        registry
+            .with_session_mut(&survivor, |state| {
+                state.viewer_credential = Some(b"survivor".to_vec());
+                state.connected = true;
+            })
+            .unwrap();
+
+        let replacement = registry.replace_session();
+        assert!(!registry.owns_session(&first));
+        assert!(registry.owns_session(&replacement));
+        assert!(registry.owns_session(&survivor));
+        assert_eq!(
+            registry.with_session_mut(&survivor, |state| {
+                (state.viewer_credential.clone(), state.connected)
+            }),
+            Some((Some(b"survivor".to_vec()), true))
+        );
+
+        assert!(registry.close_session(&replacement));
+        assert!(!registry.owns_session(&replacement));
+        assert!(registry.owns_session(&survivor));
+        assert!(registry.close_session(&survivor));
+        assert!(!registry.owns_session(&survivor));
+        assert!(!registry.close_session(&survivor));
+    }
+
+    #[test]
+    fn stale_session_callback_is_rejected_after_replacement() {
+        let mut registry = EngineRegistry::default();
+        let retired = registry.replace_session();
+        let current = registry.replace_session();
+
+        assert!(!registry.owns_session(&retired));
+        assert!(registry.owns_session(&current));
+
+        #[cfg(feature = "software-decode")]
+        assert!(!registry.publish_frame(
+            &retired,
+            LuminaVideoFrame {
+                width: 1,
+                height: 1,
+                timestamp_us: 1,
+                data: vec![0, 0, 0, 255],
+                stride: 4,
+            }
+        ));
+        assert!(registry.with_session_mut(&retired, |_state| ()).is_none());
     }
 }

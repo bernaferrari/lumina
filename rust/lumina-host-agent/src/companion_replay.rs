@@ -185,6 +185,7 @@ mod tests {
             request_id: request_id.into(),
             action: CompanionAction {
                 action_type: action_type.into(),
+                action_id: None,
                 target: target.map(str::to_owned),
                 generation: Some(7),
                 revision: Some(11),
