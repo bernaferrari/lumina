@@ -38,8 +38,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 
-internal val SettingsGroupOuterCorner = 24.dp
-internal val SettingsGroupInnerCorner = 6.dp
+internal val SettingsGroupOuterCorner = 12.dp
+internal val SettingsGroupInnerCorner = 2.dp
 
 internal fun settingsGroupShape(index: Int, count: Int): RoundedCornerShape = RoundedCornerShape(
     topStart = if (index == 0) SettingsGroupOuterCorner else SettingsGroupInnerCorner,
@@ -73,7 +73,7 @@ internal fun SettingsSectionHeader(title: String, subtitle: String?) {
 internal fun SettingsGroupItem(
     shape: Shape,
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     content: @Composable () -> Unit,
 ) {
     Surface(
@@ -89,7 +89,7 @@ internal fun SettingsActionRow(
     title: String,
     description: String,
     onClick: () -> Unit,
-    shape: Shape = RoundedCornerShape(18.dp),
+    shape: Shape = RoundedCornerShape(12.dp),
     actionLabel: String? = null,
     enabled: Boolean = true,
 ) {
@@ -98,7 +98,7 @@ internal fun SettingsActionRow(
         enabled = enabled,
         modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
             modifier = Modifier.padding(start = 14.dp, top = 10.dp, end = 14.dp, bottom = 10.dp),
@@ -142,10 +142,10 @@ internal fun SettingsToggle(
     checked: Boolean,
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
-    shape: Shape = RoundedCornerShape(18.dp),
+    shape: Shape = RoundedCornerShape(12.dp),
     containerColor: Color? = null,
 ) {
-    val baseColor = containerColor ?: MaterialTheme.colorScheme.surfaceContainerHigh
+    val baseColor = containerColor ?: MaterialTheme.colorScheme.surfaceContainerLow
     val targetColor =
         if (checked && enabled) {
             lerp(baseColor, MaterialTheme.colorScheme.primaryContainer, 0.12f)
@@ -207,7 +207,7 @@ internal fun <T> ConnectedChoiceRow(
     unselectedContainerColor: Color? = null,
     onSelected: (T) -> Unit,
 ) {
-    val resolvedUnselectedColor = unselectedContainerColor ?: MaterialTheme.colorScheme.surfaceContainerHigh
+    val resolvedUnselectedColor = unselectedContainerColor ?: MaterialTheme.colorScheme.surfaceContainerLow
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
@@ -226,8 +226,8 @@ internal fun <T> ConnectedChoiceRow(
                 },
                 colors =
                 ToggleButtonDefaults.toggleButtonColors(
-                    checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    checkedContainerColor = MaterialTheme.colorScheme.primary,
+                    checkedContentColor = MaterialTheme.colorScheme.onPrimary,
                     containerColor = resolvedUnselectedColor,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
