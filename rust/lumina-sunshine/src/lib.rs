@@ -18,11 +18,18 @@ mod media_crypto;
 mod pairing;
 mod reassembly;
 mod rtsp;
+mod timing;
+
+pub use timing::{
+    AvSyncDecision, SyncAction, SyncConfidence, AUDIO_CLOCK_RATE_HZ, AUDIO_STARTUP_LATENCY_US,
+    MAX_AUDIO_QUEUE_AGE_US, MAX_AV_SKEW_US, MAX_VIDEO_QUEUE_AGE_US, MAX_VIDEO_QUEUE_FRAMES,
+};
 
 const MAX_DATAGRAM: usize = 2048;
 const MAX_PACKETS_PER_POLL: usize = 32;
 const MAX_AUDIO_PACKETS_PER_POLL: usize = 8;
 const MAX_AUDIO_QUEUE: usize = 32;
+pub const MAX_AUDIO_QUEUE_PACKETS: usize = MAX_AUDIO_QUEUE;
 const MAX_DEVICE_NAME_BYTES: usize = 128;
 const MAX_SERVER_CERT_DER: usize = 64 * 1024;
 const STALL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -380,6 +387,19 @@ pub struct EncodedFrame {
     pub height: u32,
     pub keyframe: bool,
     pub timestamp: u64,
+    /// The wrapping Sunshine frame counter, retained separately from the
+    /// legacy `timestamp` field which older callers treat as a frame number.
+    pub frame_index: u32,
+    /// Host-side processing latency from the Sunshine short-frame header.
+    pub host_latency_tenths_ms: u16,
+    /// Session-local monotonic arrival time when the complete access unit was
+    /// assembled. This is not a wall clock or a remote host timestamp.
+    pub local_timestamp_us: u64,
+    /// Arrival-anchored frame timeline and capture estimate. The latter
+    /// subtracts `host_latency_tenths_ms` and may be negative near startup.
+    pub frame_timestamp_us: i64,
+    pub capture_timestamp_us: i64,
+    pub sync_decision: AvSyncDecision,
     pub codec: Codec,
 }
 
@@ -408,6 +428,19 @@ pub struct AudioPacket {
     pub ssrc: u32,
     pub marker: bool,
     pub payload: Vec<u8>,
+}
+
+/// An audio packet annotated with the session-local timing contract. The RTP
+/// timestamp is still the source of the media timeline; the local timestamp is
+/// only the monotonic arrival anchor used because Sunshine does not transmit a
+/// common absolute capture clock for audio and video.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimedAudioPacket {
+    pub packet: AudioPacket,
+    pub local_timestamp_us: u64,
+    pub media_timestamp_us: i64,
+    pub presentation_timestamp_us: i64,
+    pub sync_decision: AvSyncDecision,
 }
 
 /// Why an inbound audio datagram was rejected before it entered the bounded
@@ -526,12 +559,26 @@ pub struct AudioStats {
     pub malformed_packets: u64,
     pub opus_packets: u64,
     pub fec_packets: u64,
+    pub reordered_packets: u64,
+    pub duplicate_packets: u64,
+    pub out_of_order_packets: u64,
+    pub expired_packets: u64,
+    pub startup_holds: u64,
+    pub queue_depth: u32,
+    pub max_queue_depth: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct QueuedAudioPacket {
+    timed: TimedAudioPacket,
 }
 
 #[derive(Debug, Default)]
 struct AudioQueue {
-    packets: VecDeque<AudioPacket>,
+    packets: VecDeque<QueuedAudioPacket>,
     stats: AudioStats,
+    last_delivered_sequence: Option<u16>,
+    startup_started_us: Option<u64>,
 }
 
 impl AudioQueue {
@@ -543,31 +590,201 @@ impl AudioQueue {
         self.stats.malformed_packets += 1;
     }
 
-    fn push(&mut self, packet: AudioPacket) {
+    fn push(&mut self, timed: TimedAudioPacket) {
         self.stats.valid_packets += 1;
-        match packet.kind {
+        match timed.packet.kind {
             AudioPacketKind::Opus => self.stats.opus_packets += 1,
             AudioPacketKind::Fec => self.stats.fec_packets += 1,
         }
-        if self.packets.len() == MAX_AUDIO_QUEUE {
-            // Keep the queue bounded and biased toward current audio. A stale
-            // packet is less useful to a future jitter/decode stage than the
-            // newest packet, and the loss is made explicit in stats.
+
+        self.evict_expired(timed.local_timestamp_us);
+        self.startup_started_us
+            .get_or_insert(timed.local_timestamp_us);
+
+        if self
+            .last_delivered_sequence
+            .is_some_and(|last| timing::serial_delta_u16(timed.packet.sequence, last) <= 0)
+        {
+            self.stats.out_of_order_packets += 1;
+            self.stats.dropped_packets += 1;
+            return;
+        }
+        if self.packets.iter().any(|queued| {
+            queued.timed.packet.sequence == timed.packet.sequence
+                && queued.timed.packet.ssrc == timed.packet.ssrc
+        }) {
+            self.stats.duplicate_packets += 1;
+            self.stats.dropped_packets += 1;
+            return;
+        }
+
+        let insert_at = self.packets.iter().position(|queued| {
+            timing::serial_delta_u16(timed.packet.sequence, queued.timed.packet.sequence) < 0
+        });
+        if insert_at.is_some() {
+            self.stats.reordered_packets += 1;
+        }
+        // If the queue is full and this packet belongs before its oldest
+        // member, dropping the packet is preferable to evicting a newer one.
+        if self.packets.len() == MAX_AUDIO_QUEUE && insert_at == Some(0) {
+            self.stats.dropped_packets += 1;
+            return;
+        }
+        match insert_at {
+            Some(index) => self.packets.insert(index, QueuedAudioPacket { timed }),
+            None => self.packets.push_back(QueuedAudioPacket { timed }),
+        }
+        if self.packets.len() > MAX_AUDIO_QUEUE {
             self.packets.pop_front();
             self.stats.dropped_packets += 1;
         }
-        self.packets.push_back(packet);
+        self.stats.max_queue_depth = self.stats.max_queue_depth.max(self.packets.len() as u32);
+        self.stats.queue_depth = self.packets.len() as u32;
     }
 
-    fn pop(&mut self) -> Option<AudioPacket> {
-        let packet = self.packets.pop_front();
-        if packet.is_some() {
+    fn pop_ready(&mut self, now_us: u64) -> Option<TimedAudioPacket> {
+        if !self.startup_started_us.is_some_and(|started| {
+            now_us >= started.saturating_add(timing::AUDIO_STARTUP_LATENCY_US)
+        }) {
+            if !self.packets.is_empty() {
+                self.stats.startup_holds += 1;
+            }
+            return None;
+        }
+        let packet = self.packets.pop_front().map(|queued| queued.timed);
+        if let Some(packet) = packet.as_ref() {
+            self.last_delivered_sequence = Some(packet.packet.sequence);
             self.stats.delivered_packets += 1;
         }
+        self.stats.queue_depth = self.packets.len() as u32;
         packet
     }
 
+    fn evict_expired(&mut self, now_us: u64) {
+        loop {
+            let Some(index) = self.packets.iter().position(|queued| {
+                now_us.saturating_sub(queued.timed.local_timestamp_us)
+                    > timing::MAX_AUDIO_QUEUE_AGE_US
+            }) else {
+                break;
+            };
+            self.packets.remove(index);
+            self.stats.expired_packets += 1;
+            self.stats.dropped_packets += 1;
+        }
+        self.stats.queue_depth = self.packets.len() as u32;
+    }
+
     fn stats(&self) -> AudioStats {
+        self.stats
+    }
+}
+
+/// Bounded encoded-video delivery. A keyframe is retained across pressure when
+/// possible; if it is evicted, interframes are withheld until a fresh keyframe
+/// arrives and the session asks the host for one at its normal rate limit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VideoStats {
+    pub queue_depth: u32,
+    pub delivered_frames: u64,
+    pub dropped_frames: u64,
+    pub stale_frames: u64,
+    pub expired_frames: u64,
+    pub max_queue_depth: u32,
+    pub keyframe_requests: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct QueuedVideoFrame {
+    frame: EncodedFrame,
+}
+
+#[derive(Debug, Default)]
+struct VideoQueue {
+    frames: VecDeque<QueuedVideoFrame>,
+    stats: VideoStats,
+    last_delivered_frame: Option<u32>,
+    awaiting_keyframe: bool,
+    pending_keyframe_request: bool,
+}
+
+impl VideoQueue {
+    fn push(&mut self, frame: EncodedFrame) {
+        self.evict_expired(frame.local_timestamp_us);
+        if self
+            .last_delivered_frame
+            .is_some_and(|last| timing::serial_delta_u32(frame.frame_index, last) <= 0)
+        {
+            self.stats.stale_frames += 1;
+            self.stats.dropped_frames += 1;
+            return;
+        }
+        if self.awaiting_keyframe && !frame.keyframe {
+            self.stats.dropped_frames += 1;
+            return;
+        }
+        if frame.keyframe {
+            self.awaiting_keyframe = false;
+        }
+
+        if self.frames.len() >= timing::MAX_VIDEO_QUEUE_FRAMES {
+            if frame.keyframe {
+                self.frames.clear();
+            } else if let Some(index) = self.frames.iter().position(|queued| !queued.frame.keyframe)
+            {
+                self.frames.remove(index);
+                self.stats.dropped_frames += 1;
+            } else {
+                self.stats.dropped_frames += 1;
+                return;
+            }
+        }
+
+        self.frames.push_back(QueuedVideoFrame { frame });
+        self.stats.max_queue_depth = self.stats.max_queue_depth.max(self.frames.len() as u32);
+        self.stats.queue_depth = self.frames.len() as u32;
+    }
+
+    fn pop(&mut self, now_us: u64) -> Option<EncodedFrame> {
+        self.evict_expired(now_us);
+        let frame = self.frames.pop_front().map(|queued| queued.frame);
+        if let Some(frame) = frame.as_ref() {
+            self.last_delivered_frame = Some(frame.frame_index);
+            self.stats.delivered_frames += 1;
+        }
+        self.stats.queue_depth = self.frames.len() as u32;
+        frame
+    }
+
+    fn evict_expired(&mut self, now_us: u64) {
+        loop {
+            let Some(index) = self.frames.iter().position(|queued| {
+                now_us.saturating_sub(queued.frame.local_timestamp_us)
+                    > timing::MAX_VIDEO_QUEUE_AGE_US
+            }) else {
+                break;
+            };
+            let dropped = self.frames.remove(index).expect("position found");
+            self.stats.expired_frames += 1;
+            self.stats.dropped_frames += 1;
+            if dropped.frame.keyframe {
+                self.awaiting_keyframe = true;
+                self.stats.keyframe_requests += 1;
+                self.pending_keyframe_request = true;
+            }
+        }
+        self.stats.queue_depth = self.frames.len() as u32;
+    }
+
+    fn take_keyframe_request(&mut self) -> bool {
+        if !self.pending_keyframe_request {
+            return false;
+        }
+        self.pending_keyframe_request = false;
+        true
+    }
+
+    fn stats(&self) -> VideoStats {
         self.stats
     }
 }
@@ -582,6 +799,8 @@ pub struct Session {
     last_ping: Instant,
     depacketizer: reassembly::Reassembler,
     audio_queue: AudioQueue,
+    video_queue: VideoQueue,
+    media_clock: timing::SessionMediaClock,
     config: SessionConfig,
     last_frame: Instant,
     owned_launch: bool,
@@ -750,6 +969,8 @@ impl Session {
             last_ping: Instant::now() - Duration::from_secs(1),
             depacketizer: reassembly::Reassembler::new(config.codec),
             audio_queue: AudioQueue::default(),
+            video_queue: VideoQueue::default(),
+            media_clock: timing::SessionMediaClock::new(config.fps),
             config,
             last_frame: Instant::now(),
             owned_launch: owns_launched_app,
@@ -790,6 +1011,13 @@ impl Session {
     }
 
     pub fn poll_frame(&mut self) -> Result<Option<EncodedFrame>, Error> {
+        self.poll_frame_timed()
+    }
+
+    /// Poll one bounded, timing-annotated encoded access unit. The queue is
+    /// count- and age-bounded; under pressure it retains a keyframe when
+    /// possible and requests a fresh one after evicting the last usable keyframe.
+    pub fn poll_frame_timed(&mut self) -> Result<Option<EncodedFrame>, Error> {
         self.poll_control()?;
         if self.last_ping.elapsed() >= Duration::from_millis(200) {
             self.ping();
@@ -800,6 +1028,31 @@ impl Session {
             self.loss_count = 0;
             self.last_loss_report = Instant::now();
         }
+        self.ingest_video()?;
+        if self.video_queue.take_keyframe_request()
+            && self.last_idr.elapsed() >= Duration::from_millis(250)
+        {
+            let _ = self.request_idr();
+            self.last_idr = Instant::now();
+        }
+        if let Some(frame) = self.video_queue.pop(self.media_clock.now_us()) {
+            return Ok(Some(frame));
+        }
+        if self.depacketizer.take_loss() {
+            self.loss_count += 1;
+            if self.last_idr.elapsed() >= Duration::from_millis(250) {
+                let _ = self.request_idr();
+                self.last_idr = Instant::now();
+            }
+        }
+        if self.last_frame.elapsed() > STALL_TIMEOUT {
+            return Err(Error::Stalled(STALL_TIMEOUT));
+        }
+        std::thread::sleep(Duration::from_millis(2));
+        Ok(None)
+    }
+
+    fn ingest_video(&mut self) -> Result<(), Error> {
         let mut buf = [0u8; MAX_DATAGRAM + 1];
         for _ in 0..MAX_PACKETS_PER_POLL {
             let n = match self.video.recv(&mut buf) {
@@ -821,47 +1074,69 @@ impl Session {
                 codec,
                 frame_index,
                 is_keyframe,
+                host_latency_tenths_ms,
                 data,
-                ..
             }) = self.depacketizer.push(&decrypted)
             {
+                let local_timestamp_us = self.media_clock.now_us();
+                let Some(timing) = self.media_clock.observe_video(
+                    frame_index,
+                    host_latency_tenths_ms,
+                    local_timestamp_us,
+                ) else {
+                    continue;
+                };
                 self.last_frame = Instant::now();
-                return Ok(Some(EncodedFrame {
+                self.video_queue.push(EncodedFrame {
                     payload: data,
                     width: self.config.width,
                     height: self.config.height,
                     keyframe: is_keyframe,
                     timestamp: frame_index as u64,
+                    frame_index,
+                    host_latency_tenths_ms,
+                    local_timestamp_us: timing.local_timestamp_us,
+                    frame_timestamp_us: timing.frame_timestamp_us,
+                    capture_timestamp_us: timing.capture_timestamp_us,
+                    sync_decision: timing.decision,
                     codec,
-                }));
+                });
             }
         }
-        if self.depacketizer.take_loss() {
-            self.loss_count += 1;
-            if self.last_idr.elapsed() >= Duration::from_millis(250) {
-                let _ = self.request_idr();
-                self.last_idr = Instant::now();
-            }
-        }
-        if self.last_frame.elapsed() > STALL_TIMEOUT {
-            return Err(Error::Stalled(STALL_TIMEOUT));
-        }
-        std::thread::sleep(Duration::from_millis(2));
-        Ok(None)
+        Ok(())
     }
 
     /// Return one validated, encoded audio event without blocking. Audio is
     /// drained independently from video and retained in a 32-packet queue;
     /// callers that do not consume audio still cannot make memory grow.
     pub fn poll_audio(&mut self) -> Result<Option<AudioPacket>, Error> {
+        Ok(self.poll_audio_timed()?.map(|timed| timed.packet))
+    }
+
+    /// Poll one audio packet after the bounded startup/jitter gate. The timing
+    /// annotation is the only safe cross-stream seam available from the
+    /// Sunshine wire metadata; it explicitly remains arrival-anchored.
+    pub fn poll_audio_timed(&mut self) -> Result<Option<TimedAudioPacket>, Error> {
         self.drain_audio()?;
-        Ok(self.audio_queue.pop())
+        let now_us = self.media_clock.now_us();
+        Ok(self.audio_queue.pop_ready(now_us).map(|mut timed| {
+            timed.sync_decision = self.media_clock.decision_for_audio(
+                timed
+                    .presentation_timestamp_us
+                    .saturating_sub(timing::AUDIO_STARTUP_LATENCY_US as i64),
+            );
+            timed
+        }))
     }
 
     /// Return counters for the bounded audio ingest path. These counters do
     /// not imply that Opus was decoded or that audio reached a speaker.
     pub fn audio_stats(&self) -> AudioStats {
         self.audio_queue.stats()
+    }
+
+    pub fn video_stats(&self) -> VideoStats {
+        self.video_queue.stats()
     }
 
     fn drain_audio(&mut self) -> Result<(), Error> {
@@ -890,7 +1165,17 @@ impl Session {
                             }
                         }
                     }
-                    self.audio_queue.push(packet)
+                    let local_timestamp_us = self.media_clock.now_us();
+                    let timing = self
+                        .media_clock
+                        .observe_audio(packet.timestamp, local_timestamp_us);
+                    self.audio_queue.push(TimedAudioPacket {
+                        packet,
+                        local_timestamp_us: timing.local_timestamp_us,
+                        media_timestamp_us: timing.media_timestamp_us,
+                        presentation_timestamp_us: timing.presentation_timestamp_us,
+                        sync_decision: timing.decision,
+                    });
                 }
                 Err(_) => self.audio_queue.record_malformed(),
             }
@@ -1390,13 +1675,23 @@ mod tests {
         let mut queue = AudioQueue::default();
         for sequence in 0..=MAX_AUDIO_QUEUE as u16 {
             queue.record_datagram();
-            queue.push(AudioPacket {
-                kind: AudioPacketKind::Opus,
-                sequence,
-                timestamp: u32::from(sequence),
-                ssrc: 7,
-                marker: false,
-                payload: vec![0xf8],
+            queue.push(TimedAudioPacket {
+                packet: AudioPacket {
+                    kind: AudioPacketKind::Opus,
+                    sequence,
+                    timestamp: u32::from(sequence),
+                    ssrc: 7,
+                    marker: false,
+                    payload: vec![0xf8],
+                },
+                local_timestamp_us: 0,
+                media_timestamp_us: i64::from(sequence),
+                presentation_timestamp_us: timing::AUDIO_STARTUP_LATENCY_US as i64,
+                sync_decision: AvSyncDecision {
+                    action: SyncAction::AwaitOtherStream,
+                    skew_us: 0,
+                    confidence: SyncConfidence::LocalArrivalOnly,
+                },
             });
         }
 
@@ -1404,7 +1699,201 @@ mod tests {
         assert_eq!(queue.stats.valid_packets, (MAX_AUDIO_QUEUE + 1) as u64);
         assert_eq!(queue.stats.opus_packets, (MAX_AUDIO_QUEUE + 1) as u64);
         assert_eq!(queue.stats.dropped_packets, 1);
-        assert_eq!(queue.pop().unwrap().sequence, 1);
+        assert_eq!(
+            queue
+                .pop_ready(timing::AUDIO_STARTUP_LATENCY_US)
+                .unwrap()
+                .packet
+                .sequence,
+            1
+        );
         assert_eq!(queue.stats.delivered_packets, 1);
+    }
+
+    #[test]
+    fn audio_queue_reorders_wraps_and_rejects_duplicates() {
+        let mut queue = AudioQueue::default();
+        for sequence in [u16::MAX - 1, u16::MAX, 0] {
+            queue.push(TimedAudioPacket {
+                packet: AudioPacket {
+                    kind: AudioPacketKind::Opus,
+                    sequence,
+                    timestamp: u32::from(sequence),
+                    ssrc: 7,
+                    marker: false,
+                    payload: vec![0xf8],
+                },
+                local_timestamp_us: 0,
+                media_timestamp_us: 0,
+                presentation_timestamp_us: timing::AUDIO_STARTUP_LATENCY_US as i64,
+                sync_decision: AvSyncDecision::await_other_stream(),
+            });
+        }
+        queue.push(TimedAudioPacket {
+            packet: AudioPacket {
+                kind: AudioPacketKind::Opus,
+                sequence: u16::MAX,
+                timestamp: 0,
+                ssrc: 7,
+                marker: false,
+                payload: vec![0xf8],
+            },
+            local_timestamp_us: 0,
+            media_timestamp_us: 0,
+            presentation_timestamp_us: timing::AUDIO_STARTUP_LATENCY_US as i64,
+            sync_decision: AvSyncDecision::await_other_stream(),
+        });
+        assert_eq!(queue.stats.duplicate_packets, 1);
+        assert_eq!(
+            queue
+                .pop_ready(timing::AUDIO_STARTUP_LATENCY_US)
+                .unwrap()
+                .packet
+                .sequence,
+            u16::MAX - 1
+        );
+        assert_eq!(
+            queue
+                .pop_ready(timing::AUDIO_STARTUP_LATENCY_US)
+                .unwrap()
+                .packet
+                .sequence,
+            u16::MAX
+        );
+        assert_eq!(
+            queue
+                .pop_ready(timing::AUDIO_STARTUP_LATENCY_US)
+                .unwrap()
+                .packet
+                .sequence,
+            0
+        );
+    }
+
+    #[test]
+    fn audio_queue_holds_until_the_declared_startup_latency() {
+        let mut queue = AudioQueue::default();
+        queue.push(TimedAudioPacket {
+            packet: AudioPacket {
+                kind: AudioPacketKind::Opus,
+                sequence: 1,
+                timestamp: 1,
+                ssrc: 7,
+                marker: false,
+                payload: vec![0xf8],
+            },
+            local_timestamp_us: 0,
+            media_timestamp_us: 0,
+            presentation_timestamp_us: timing::AUDIO_STARTUP_LATENCY_US as i64,
+            sync_decision: AvSyncDecision::await_other_stream(),
+        });
+        assert!(queue
+            .pop_ready(timing::AUDIO_STARTUP_LATENCY_US - 1)
+            .is_none());
+        assert_eq!(
+            queue
+                .pop_ready(timing::AUDIO_STARTUP_LATENCY_US)
+                .unwrap()
+                .packet
+                .sequence,
+            1
+        );
+        assert_eq!(queue.stats.startup_holds, 1);
+    }
+
+    #[test]
+    fn audio_queue_evicts_packets_older_than_the_latency_bound() {
+        let mut queue = AudioQueue::default();
+        for (sequence, local_timestamp_us) in [(1, 0), (2, timing::MAX_AUDIO_QUEUE_AGE_US + 1)] {
+            queue.push(TimedAudioPacket {
+                packet: AudioPacket {
+                    kind: AudioPacketKind::Opus,
+                    sequence,
+                    timestamp: u32::from(sequence),
+                    ssrc: 7,
+                    marker: false,
+                    payload: vec![0xf8],
+                },
+                local_timestamp_us,
+                media_timestamp_us: 0,
+                presentation_timestamp_us: timing::AUDIO_STARTUP_LATENCY_US as i64,
+                sync_decision: AvSyncDecision::await_other_stream(),
+            });
+        }
+        assert_eq!(queue.stats.expired_packets, 1);
+        assert_eq!(queue.stats.queue_depth, 1);
+        assert_eq!(
+            queue
+                .pop_ready(timing::MAX_AUDIO_QUEUE_AGE_US + 1 + timing::AUDIO_STARTUP_LATENCY_US)
+                .unwrap()
+                .packet
+                .sequence,
+            2
+        );
+    }
+
+    #[test]
+    fn video_queue_is_count_and_age_bounded() {
+        let mut queue = VideoQueue::default();
+        for frame_index in 0..timing::MAX_VIDEO_QUEUE_FRAMES as u32 {
+            queue.push(EncodedFrame {
+                payload: vec![frame_index as u8],
+                width: 1,
+                height: 1,
+                keyframe: frame_index == 0,
+                timestamp: frame_index as u64,
+                frame_index,
+                host_latency_tenths_ms: 0,
+                local_timestamp_us: 0,
+                frame_timestamp_us: i64::from(frame_index),
+                capture_timestamp_us: i64::from(frame_index),
+                sync_decision: AvSyncDecision::await_other_stream(),
+                codec: Codec::H264,
+            });
+        }
+        assert_eq!(
+            queue.stats.max_queue_depth as usize,
+            timing::MAX_VIDEO_QUEUE_FRAMES
+        );
+        queue.push(EncodedFrame {
+            payload: vec![9],
+            width: 1,
+            height: 1,
+            keyframe: false,
+            timestamp: 3,
+            frame_index: 3,
+            host_latency_tenths_ms: 0,
+            local_timestamp_us: timing::MAX_VIDEO_QUEUE_AGE_US + 1,
+            frame_timestamp_us: 3,
+            capture_timestamp_us: 3,
+            sync_decision: AvSyncDecision::await_other_stream(),
+            codec: Codec::H264,
+        });
+        assert!(queue.stats.expired_frames > 0);
+        assert!(queue.frames.len() <= timing::MAX_VIDEO_QUEUE_FRAMES);
+    }
+
+    #[test]
+    fn video_queue_orders_wrapped_frame_indices_without_rewinding() {
+        let mut queue = VideoQueue::default();
+        for (frame_index, keyframe) in [(u32::MAX, true), (0, false)] {
+            queue.push(EncodedFrame {
+                payload: vec![0],
+                width: 1,
+                height: 1,
+                keyframe,
+                timestamp: frame_index as u64,
+                frame_index,
+                host_latency_tenths_ms: 0,
+                local_timestamp_us: 0,
+                frame_timestamp_us: 0,
+                capture_timestamp_us: 0,
+                sync_decision: AvSyncDecision::await_other_stream(),
+                codec: Codec::H264,
+            });
+        }
+        assert_eq!(queue.pop(0).unwrap().frame_index, u32::MAX);
+        assert_eq!(queue.pop(0).unwrap().frame_index, 0);
+        assert!(queue.pop(0).is_none());
     }
 }

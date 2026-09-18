@@ -1,9 +1,11 @@
 package com.luminaflex.connectivity.pairing
 
 import com.luminaflex.domain.model.ConnectionProfile
+import com.luminaflex.domain.model.DeviceTrustRecord
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.repository.ConfigRepository
+import com.luminaflex.domain.repository.DeviceTrustRepository
 import com.luminaflex.domain.repository.HostRepository
 import com.luminaflex.domain.repository.SessionRepository
 import com.luminaflex.domain.model.NegotiatedSession
@@ -30,6 +32,7 @@ class PairingImportCoordinatorTest {
         assertEquals(1, fixture.hosts.upsertCalls)
         assertEquals(1, fixture.config.updates)
         assertEquals(1, fixture.credentials.writes)
+        assertEquals(1, fixture.trust.enrolls)
         assertEquals(1, fixture.sessions.saves)
         assertEquals(1, fixture.hosts.values.size)
         assertEquals(1, fixture.sessions.values.size)
@@ -65,6 +68,7 @@ class PairingImportCoordinatorTest {
         assertEquals("previous-secret", fixture.credentials.values[parsed.hostId])
         assertEquals(previousProfile, fixture.sessions.values[previousProfile.id])
         assertEquals(0, fixture.hosts.removes)
+        assertTrue(fixture.trust.values.isEmpty())
     }
 
     @Test
@@ -79,6 +83,7 @@ class PairingImportCoordinatorTest {
         assertTrue(fixture.hosts.values.isEmpty())
         assertEquals(LuminaConfig(), fixture.config.value)
         assertTrue(fixture.credentials.values.isEmpty())
+        assertTrue(fixture.trust.values.isEmpty())
         assertTrue(fixture.sessions.values.isEmpty())
     }
 
@@ -102,8 +107,64 @@ class PairingImportCoordinatorTest {
         val sessions: FakeSessionRepository = FakeSessionRepository(),
         val credentials: FakeCredentialRepository = FakeCredentialRepository(),
     ) {
-        fun coordinator() = PairingImportCoordinator(config, hosts, sessions, credentials)
+        val trust: FakeDeviceTrustRepository = FakeDeviceTrustRepository()
+
+        fun coordinator() = PairingImportCoordinator(config, hosts, sessions, credentials, trust)
     }
+}
+
+private class FakeDeviceTrustRepository : DeviceTrustRepository {
+    val values = linkedMapOf<Pair<String, String>, Pair<DeviceTrustRecord, String>>()
+    var enrolls = 0
+
+    override suspend fun list(hostId: String): List<DeviceTrustRecord> = values.values
+        .map { it.first }
+        .filter { it.hostId == hostId }
+
+    override suspend fun get(hostId: String, deviceId: String): DeviceTrustRecord? =
+        values[hostId to deviceId]?.first
+
+    override suspend fun enroll(record: DeviceTrustRecord, credential: String): DeviceTrustRecord {
+        enrolls += 1
+        values[record.hostId to record.deviceId] = record.copy(
+            createdAtEpochMs = if (record.createdAtEpochMs == 0L) 1L else record.createdAtEpochMs,
+            updatedAtEpochMs = if (record.updatedAtEpochMs == 0L) 1L else record.updatedAtEpochMs,
+        ) to credential
+        return values.getValue(record.hostId to record.deviceId).first
+    }
+
+    override suspend fun restore(
+        record: DeviceTrustRecord?,
+        credential: String?,
+        hostId: String,
+        deviceId: String,
+    ) {
+        values.remove(hostId to deviceId)
+        if (record != null) values[hostId to deviceId] = record to requireNotNull(credential)
+    }
+
+    override suspend fun revoke(hostId: String, deviceId: String): DeviceTrustRecord =
+        requireNotNull(values[hostId to deviceId]).first.copy(status = com.luminaflex.domain.model.DeviceTrustStatus.REVOKED)
+
+    override suspend fun delete(hostId: String, deviceId: String) {
+        values.remove(hostId to deviceId)
+    }
+
+    override suspend fun rotate(hostId: String, deviceId: String, credential: String): DeviceTrustRecord {
+        val existing = requireNotNull(values[hostId to deviceId])
+        val rotated = existing.first.copy(credentialVersion = existing.first.credentialVersion + 1)
+        values[hostId to deviceId] = rotated to credential
+        return rotated
+    }
+
+    override suspend fun credentialForHost(hostId: String): String? = values.values
+        .filter { it.first.hostId == hostId && it.first.status == com.luminaflex.domain.model.DeviceTrustStatus.ACTIVE }
+        .singleOrNull()?.second
+
+    override suspend fun credentialForDevice(hostId: String, deviceId: String): String? =
+        values[hostId to deviceId]?.takeIf {
+            it.first.status == com.luminaflex.domain.model.DeviceTrustStatus.ACTIVE
+        }?.second
 }
 
 private class FakeConfigRepository(initial: LuminaConfig) : ConfigRepository {

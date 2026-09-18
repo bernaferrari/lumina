@@ -1522,12 +1522,18 @@ class SessionViewModel(
                 return@action
             }
             val before = state.companionSnapshot
+            // Every mutating action is scoped to the exact desktop snapshot the
+            // user acted on. The host can then reject a stale target instead of
+            // applying a gesture to a replacement window/workspace.
+            val request = action.scopedTo(before ?: return@action).copy(
+                actionId = action.actionId ?: "ui-action-$sequence",
+            )
             reduce { if (isCurrent()) state.copy(companionLoading = true, companionFeedback = if (sequence == companionActionSequence) CompanionActionFeedback("Sending…") else state.companionFeedback) else state }
             try {
-                val result = activeEngine.invokeDesktopAction(action)
+                val result = activeEngine.invokeDesktopAction(request)
                 if (!isCurrent()) return@action
                 result.onSuccess { snapshot ->
-                    reduce { if (isCurrent()) state.copy(companionSnapshot = snapshot, companionErrorMessage = null, companionFeedback = if (sequence == companionActionSequence) companionActionFeedback(action, before, snapshot) else state.companionFeedback) else state }
+                    reduce { if (isCurrent()) state.copy(companionSnapshot = snapshot, companionErrorMessage = null, companionFeedback = if (sequence == companionActionSequence) companionActionFeedback(request, before, snapshot) else state.companionFeedback) else state }
                 }.onFailure { error ->
                     if (error is kotlinx.coroutines.CancellationException) throw error
                     reduce { if (isCurrent()) state.copy(companionErrorMessage = error.message ?: "Desktop action could not be applied.", companionFeedback = if (sequence == companionActionSequence) CompanionActionFeedback("Action failed") else state.companionFeedback) else state }
@@ -1556,7 +1562,9 @@ class SessionViewModel(
                     reduce { state.copy(companionPreviewError = "Preview is no longer available on this host.") }
                     return@action
                 }
-                val result = activeEngine.invokeDesktopAction(DesktopCompanionAction("focused_preview", address))
+                val currentSnapshot = state.companionSnapshot ?: return@action
+                val request = DesktopCompanionAction("focused_preview", address).scopedTo(currentSnapshot)
+                val result = activeEngine.invokeDesktopAction(request)
                 if (!isCurrent()) return@action
                 result.onSuccess { snapshot ->
                     val preview = snapshot.focusedPreview

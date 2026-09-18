@@ -29,7 +29,6 @@ pub(crate) struct TransportLease {
 }
 
 impl TransportLease {
-    #[cfg(feature = "software-decode")]
     pub(crate) fn session(&self) -> SessionLease {
         self.session.clone()
     }

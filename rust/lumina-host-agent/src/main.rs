@@ -16,6 +16,7 @@ mod power_action;
 mod relay_host;
 mod session_media;
 mod stream_runtime;
+mod trust_store;
 mod vpn_tunnel;
 
 mod webrtc_control;
@@ -50,6 +51,7 @@ use parking_lot::Mutex;
 use stream_runtime::StreamRuntimeConfig;
 use tracing::{debug, info, warn};
 use tracing_subscriber::EnvFilter;
+use trust_store::{DeviceTrustStore, TrustedCredential};
 
 /// Skip encode when fewer than this percent of pixels changed (static IDE/desktop UIs).
 const CHANGE_SKIP_THRESHOLD: f64 = 0.3;
@@ -61,6 +63,39 @@ static SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
 fn next_session_id() -> String {
     format!("sess-{}", SESSION_ID.fetch_add(1, Ordering::Relaxed))
+}
+
+fn read_private_credential(path: &std::path::Path) -> anyhow::Result<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path)?.permissions().mode() & 0o077;
+        if mode != 0 {
+            return Err(anyhow::anyhow!(
+                "credential file must be private (mode 0600)"
+            ));
+        }
+    }
+    let credential = std::fs::read_to_string(path)?.trim().to_owned();
+    if credential.is_empty() || credential.len() > 4_096 {
+        return Err(anyhow::anyhow!("credential file is empty or too large"));
+    }
+    Ok(credential)
+}
+
+fn generate_device_credential() -> anyhow::Result<String> {
+    // KeyPair generation supplies fresh cryptographic randomness without
+    // exposing a private key. The public encoding is used only as a high
+    // entropy opaque access credential and is stored in the private trust file.
+    Ok(KeyPair::generate()?.public_key_base64())
+}
+
+fn permissions_for_scopes(scopes: &[String]) -> control::HostPermissions {
+    control::HostPermissions {
+        input: scopes.iter().any(|scope| scope == "input"),
+        clipboard: scopes.iter().any(|scope| scope == "clipboard"),
+        files: scopes.iter().any(|scope| scope == "file_transfer"),
+    }
 }
 
 /// Monotonic-ish wall-clock milliseconds since UNIX epoch. Used for session
@@ -205,9 +240,38 @@ struct Args {
     #[arg(long, default_value = "config/host-identity")]
     identity_dir: PathBuf,
 
+    /// Atomic per-device trust record store. Missing stores migrate the legacy
+    /// device-password-file into the reserved `legacy` record.
+    #[arg(long, default_value = "config/host-identity/device-trust.json")]
+    trust_store: PathBuf,
+
     /// Write a local 0600 pairing profile and exit before starting the host.
     #[arg(long)]
     export_pairing: Option<PathBuf>,
+
+    /// Add a new independently revocable device record while exporting a
+    /// pairing profile. Without this flag, export keeps legacy compatibility.
+    #[arg(long)]
+    pairing_device_id: Option<String>,
+
+    #[arg(long)]
+    pairing_device_name: Option<String>,
+
+    /// Revoke one device record and exit without starting the host.
+    #[arg(long)]
+    revoke_device: Option<String>,
+
+    /// Delete one device record and exit without starting the host.
+    #[arg(long)]
+    delete_device: Option<String>,
+
+    /// Rotate one device credential and exit. The new credential is printed
+    /// once; pass --rotation-credential-file to avoid putting it in argv.
+    #[arg(long)]
+    rotate_device: Option<String>,
+
+    #[arg(long)]
+    rotation_credential_file: Option<PathBuf>,
 
     /// Explicit address placed in exported pairing profiles.
     #[arg(long)]
@@ -348,14 +412,95 @@ async fn main() -> anyhow::Result<()> {
         }
         args.device_password = Some(credential);
     }
+    if (args.pairing_device_id.is_some() || args.pairing_device_name.is_some())
+        && args.export_pairing.is_none()
+    {
+        return Err(anyhow::anyhow!(
+            "--pairing-device-id/--pairing-device-name require --export-pairing"
+        ));
+    }
+    let mut device_trust = DeviceTrustStore::load_or_migrate(
+        &args.trust_store,
+        identity.cert().as_ref(),
+        args.device_password.as_deref(),
+    )?;
+    let management_count = [
+        args.revoke_device.is_some(),
+        args.delete_device.is_some(),
+        args.rotate_device.is_some(),
+    ]
+    .into_iter()
+    .filter(|selected| *selected)
+    .count();
+    if management_count > 1 {
+        return Err(anyhow::anyhow!(
+            "revoke, delete, and rotate device operations are mutually exclusive"
+        ));
+    }
+    if let Some(device_id) = args.revoke_device.as_deref() {
+        device_trust.revoke(device_id)?;
+        println!("Revoked device trust for {device_id}.");
+        return Ok(());
+    }
+    if let Some(device_id) = args.delete_device.as_deref() {
+        if !device_trust.delete(device_id)? {
+            return Err(anyhow::anyhow!("device trust not found: {device_id}"));
+        }
+        println!("Deleted device trust for {device_id}.");
+        return Ok(());
+    }
+    if let Some(device_id) = args.rotate_device.as_deref() {
+        let credential = if let Some(path) = args.rotation_credential_file.as_ref() {
+            read_private_credential(path)?
+        } else {
+            generate_device_credential()?
+        };
+        device_trust.rotate(device_id, &credential)?;
+        println!("Rotated device trust for {device_id}. New credential: {credential}");
+        return Ok(());
+    }
+    if args.rotation_credential_file.is_some() {
+        return Err(anyhow::anyhow!(
+            "--rotation-credential-file requires --rotate-device"
+        ));
+    }
     if let Some(path) = args.export_pairing.as_ref() {
         let address = args.advertise_address.as_deref().ok_or_else(|| {
             anyhow::anyhow!("--advertise-address is required with --export-pairing")
         })?;
-        let credential = args.device_password.as_deref().ok_or_else(|| {
-            anyhow::anyhow!("--device-password is required with --export-pairing")
-        })?;
-        let payload = serde_json::json!({"version":1,"name":args.host_name,"address":address,"certificate":base64::engine::general_purpose::STANDARD.encode(identity.cert().as_ref()),"credential":credential});
+        let (credential, device_id, device_name, scopes) =
+            if let Some(device_id) = args.pairing_device_id.as_deref() {
+                let credential = generate_device_credential()?;
+                let name = args
+                    .pairing_device_name
+                    .as_deref()
+                    .unwrap_or("Paired device");
+                let scopes = vec![
+                    "view".to_owned(),
+                    "input".to_owned(),
+                    "clipboard".to_owned(),
+                    "file_transfer".to_owned(),
+                ];
+                device_trust.enroll(device_id, name, &credential, &scopes)?;
+                (credential, Some(device_id), Some(name), scopes)
+            } else {
+                let credential = args.device_password.as_deref().ok_or_else(|| {
+                    anyhow::anyhow!("--device-password is required with --export-pairing")
+                })?;
+                (
+                    credential.to_owned(),
+                    None,
+                    None,
+                    vec!["view".to_owned(), "input".to_owned()],
+                )
+            };
+        let mut payload = serde_json::json!({"version":1,"name":args.host_name,"address":address,"certificate":base64::engine::general_purpose::STANDARD.encode(identity.cert().as_ref()),"credential":credential});
+        if let Some(device_id) = device_id {
+            payload["deviceId"] = serde_json::Value::String(device_id.to_owned());
+            payload["deviceName"] =
+                serde_json::Value::String(device_name.unwrap_or_default().to_owned());
+            payload["permissions"] = serde_json::to_value(scopes)?;
+        }
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -479,6 +624,27 @@ async fn main() -> anyhow::Result<()> {
         .clone()
         .map(String::into_bytes)
         .unwrap_or_default();
+    let trusted_credentials = {
+        let active = device_trust.active_credentials();
+        let trust_store_is_unconfigured = device_trust.list().next().is_none();
+        if active.is_empty() && trust_store_is_unconfigured {
+            // Preserve explicit development/ECDHE-only mode when no password
+            // was configured. A configured trust store never falls back to it.
+            vec![TrustedCredential {
+                device_id: "anonymous".to_owned(),
+                credential: Vec::new(),
+                scopes: vec![
+                    "view".into(),
+                    "input".into(),
+                    "clipboard".into(),
+                    "file_transfer".into(),
+                ],
+                credential_version: 0,
+            }]
+        } else {
+            active
+        }
+    };
 
     let quic_server = QuicServer::new_with_identity(
         QuicConfig {
@@ -607,7 +773,7 @@ async fn main() -> anyhow::Result<()> {
         };
         let display_index = display_index.clone();
         let stream_config = stream_config.clone();
-        let e2ee_credential = e2ee_credential.clone();
+        let trusted_credentials = trusted_credentials.clone();
         let packet_tx = packet_tx.clone();
         let audio_tx = audio_tx.clone();
         let on_disconnect = power_action::DisconnectPowerAction::from_cli(&args.on_disconnect);
@@ -644,7 +810,7 @@ async fn main() -> anyhow::Result<()> {
                 connection,
                 display_index.clone(),
                 stream_config.clone(),
-                e2ee_credential.clone(),
+                trusted_credentials.clone(),
                 session_id.clone(),
                 power_action::DisconnectPowerAction::None,
                 packet_tx.clone(),
@@ -684,7 +850,7 @@ async fn stream_to_client(
     connection: lumina_transport::quic::QuicConnection,
     display_index: Arc<AtomicUsize>,
     stream_config: Arc<StreamRuntimeConfig>,
-    e2ee_credential: Vec<u8>,
+    trusted_credentials: Vec<TrustedCredential>,
     session_id: String,
     on_disconnect: power_action::DisconnectPowerAction,
     packet_tx: tokio::sync::broadcast::Sender<EncodedVideoFrame>,
@@ -694,7 +860,7 @@ async fn stream_to_client(
     allow_power_actions: bool,
     enable_vpn: bool,
     allow_tunnels: bool,
-    permissions: control::HostPermissions,
+    fallback_permissions: control::HostPermissions,
     video_available: bool,
 ) -> lumina_core::error::Result<()> {
     let session_start_millis = now_millis();
@@ -715,18 +881,31 @@ async fn stream_to_client(
             })??;
     // E2EE handshake (host side). Control and tunnel traffic remain unavailable
     // until the viewer proves the session credential and control crypto is on.
-    let video_key =
-        match lumina_transport::server_handshake(&mut control_stream, &e2ee_credential).await {
-            Ok(secret) => {
-                audit::record_auth_attempt(&session_id, true);
-                secret.key(LABEL_VIDEO_S2C)
-            }
-            Err(error) => {
-                warn!("viewer E2EE handshake failed: {error}");
-                audit::record_auth_attempt(&session_id, false);
-                return Err(error);
-            }
-        };
+    let credential_candidates: Vec<(String, Vec<u8>)> = trusted_credentials
+        .iter()
+        .map(|credential| (credential.device_id.clone(), credential.credential.clone()))
+        .collect();
+    let (video_key, permissions) = match lumina_transport::server_handshake_io_with_credentials(
+        &mut control_stream,
+        &credential_candidates,
+    )
+    .await
+    {
+        Ok(authenticated) => {
+            audit::record_auth_attempt(&session_id, true);
+            let permissions = trusted_credentials
+                .iter()
+                .find(|credential| credential.device_id == authenticated.credential_id)
+                .map(|credential| permissions_for_scopes(&credential.scopes))
+                .unwrap_or(fallback_permissions);
+            (authenticated.secret.key(LABEL_VIDEO_S2C), permissions)
+        }
+        Err(error) => {
+            warn!("viewer E2EE handshake failed: {error}");
+            audit::record_auth_attempt(&session_id, false);
+            return Err(error);
+        }
+    };
     let video_enabled = lumina_transport::session_intent::server_with_media_policy(
         &mut control_stream,
         video_available,

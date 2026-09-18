@@ -7,6 +7,8 @@ import kotlinx.serialization.Serializable
 data class DesktopCompanionAction(
     @SerialName("type") val type: String,
     val target: String? = null,
+    /** Stable client identity used to make a mutation retry-safe across a request timeout. */
+    @SerialName("action_id") val actionId: String? = null,
     /** Optional host snapshot token; omitted for backward-compatible actions. */
     val generation: Long? = null,
     val revision: Long? = null,

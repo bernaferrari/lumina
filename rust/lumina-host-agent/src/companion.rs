@@ -1479,6 +1479,7 @@ mod tests {
                 request_id: "deny-move".into(),
                 action: CompanionAction {
                     action_type: "move_window_to_workspace".into(),
+                    action_id: None,
                     target: Some("malformed".into()),
                     generation: None,
                     revision: None,
@@ -1500,6 +1501,7 @@ mod tests {
                 request_id: "remote-deny".into(),
                 action: CompanionAction {
                     action_type: "remote_key".into(),
+                    action_id: None,
                     target: Some("invalid".into()),
                     generation: None,
                     revision: None,
@@ -1520,6 +1522,7 @@ mod tests {
                 request_id: "deny".into(),
                 action: CompanionAction {
                     action_type: "workspace".into(),
+                    action_id: None,
                     target: Some("1".into()),
                     generation: None,
                     revision: None,
@@ -1554,6 +1557,7 @@ mod tests {
             request_id: "stale".into(),
             action: CompanionAction {
                 action_type: "workspace".into(),
+                action_id: None,
                 target: Some("1".into()),
                 generation: Some(desktop_generation().wrapping_add(1)),
                 revision: Some(1),
@@ -1572,6 +1576,7 @@ mod tests {
             request_id: "paste".into(),
             action: CompanionAction {
                 action_type: "paste_text".into(),
+                action_id: None,
                 target: Some("hello".into()),
                 generation: None,
                 revision: None,

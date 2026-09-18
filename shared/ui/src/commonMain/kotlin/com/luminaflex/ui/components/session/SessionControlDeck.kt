@@ -138,7 +138,10 @@ internal fun SessionControlDeck(
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             BoxWithConstraints(Modifier.weight(1f)) {
                                 val workspaces = snapshot?.workspaces?.distinctBy { it.id }.orEmpty()
-                                val tabWidth = (maxWidth / workspaces.size.coerceAtLeast(1)).coerceIn(32.dp, 44.dp)
+                                // Keep workspace tabs comfortably tappable. The row is
+                                // horizontally scrollable, so a crowded desktop must
+                                // scroll rather than shrinking targets below 48.dp.
+                                val tabWidth = (maxWidth / workspaces.size.coerceAtLeast(1)).coerceIn(48.dp, 72.dp)
                                 Row(Modifier.horizontalScroll(rememberScrollState())) {
                                     workspaces.forEach { workspace ->
                                         TextButton(

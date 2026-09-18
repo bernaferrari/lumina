@@ -16,6 +16,7 @@ import com.luminaflex.domain.model.SessionRole
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.domain.model.iceServersFromConfig
 import com.luminaflex.domain.repository.ConfigRepository
+import com.luminaflex.domain.repository.DeviceTrustRepository
 import com.luminaflex.domain.security.TrustedHostPolicy
 import com.luminaflex.domain.security.CredentialVault
 import com.luminaflex.domain.usecase.NegotiateCapabilitiesUseCase
@@ -27,6 +28,7 @@ class ConnectToHostUseCase(
     private val negotiateCapabilities: NegotiateCapabilitiesUseCase,
     private val endpointResolver: HostEndpointResolver,
     private val credentialVault: CredentialVault? = null,
+    private val deviceTrustRepository: DeviceTrustRepository? = null,
 ) {
     suspend operator fun invoke(
         profile: ConnectionProfile,
@@ -36,7 +38,9 @@ class ConnectToHostUseCase(
         rdpPassword: String? = null,
     ): NegotiatedSession {
         val config = configRepository.getConfig()
-        val pairingCredential = credentialVault?.password(profile.hostId)
+        val pairingCredential =
+            deviceTrustRepository?.credentialForHost(profile.hostId)
+                ?: credentialVault?.password(profile.hostId)
         TrustedHostPolicy.verifyOrThrow(profile.hostId, config.security.trustedHosts)
         val resolved = endpointResolver.resolve(profile.hostId, profile).getOrThrow()
 
