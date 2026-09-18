@@ -12,10 +12,16 @@ fun LuminaSimpleStatusCard(tailscaleActive: Boolean, onConnectFromAnywhere: () -
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Tailscale", style = MaterialTheme.typography.titleSmall)
-            Text(if (tailscaleActive) "Private network connected" else "Connect outside your home network.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (tailscaleActive) "Private network connected" else "Connect outside your home network.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        if (!tailscaleActive) TextButton(onClick = onConnectFromAnywhere, modifier = Modifier.heightIn(min = 48.dp)) { Text("Set up") }
-        else LuminaStatusDot(active = true)
+        if (!tailscaleActive) {
+            TextButton(onClick = onConnectFromAnywhere, modifier = Modifier.heightIn(min = 48.dp)) { Text("Set up") }
+        } else {
+            LuminaStatusDot(active = true)
+        }
     }
 }

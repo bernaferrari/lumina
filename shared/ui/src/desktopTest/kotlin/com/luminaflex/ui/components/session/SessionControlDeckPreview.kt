@@ -36,7 +36,14 @@ fun SessionControlDeckPreview() {
                 "Nightlight",
             ),
         ),
-        snapshot = if (java.lang.Boolean.getBoolean("companion.preview.windows")) sampleDesktopCompanionSnapshot.copy(capabilities = listOf("move_window_to_workspace")) else sampleDesktopCompanionSnapshot,
+        snapshot = if (java.lang.Boolean.getBoolean(
+                "companion.preview.windows",
+            )
+        ) {
+            sampleDesktopCompanionSnapshot.copy(capabilities = listOf("move_window_to_workspace"))
+        } else {
+            sampleDesktopCompanionSnapshot
+        },
         loading = false,
         errorMessage = null,
         watchOnly = false,

@@ -8,27 +8,36 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import kotlinx.coroutines.runBlocking
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.CompanionFavorite
 import com.luminaflex.engine.protocol.*
 import com.luminaflex.ui.theme.LuminaTheme
 import com.luminaflex.ui.theme.omarchyWebsiteThemes
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.test.*
 
 /** Real Compose measurement and semantics at phone sizes, without a network host. */
 @OptIn(ExperimentalComposeUiApi::class)
 class CompanionDeckLayoutTest {
-    private val snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false,
-        shortcuts = listOf("workspace_previous" to "Previous workspace", "workspace_next" to "Next workspace",
-            "fullscreen" to "Toggle fullscreen", "floating" to "Toggle floating", "menu" to "Open Omarchy menu", "theme_menu" to "Open theme menu")
-            .map { (id, label) -> DesktopCompanionShortcut("semantic:$id", label, "") })
+    private val snapshot = DesktopCompanionSnapshot(
+        schema = 1,
+        supported = true,
+        videoEnabled = false,
+        shortcuts = listOf(
+            "workspace_previous" to "Previous workspace",
+            "workspace_next" to "Next workspace",
+            "fullscreen" to "Toggle fullscreen",
+            "floating" to "Toggle floating",
+            "menu" to "Open Omarchy menu",
+            "theme_menu" to "Open theme menu",
+        )
+            .map { (id, label) -> DesktopCompanionShortcut("semantic:$id", label, "") },
+    )
 
     private fun nodes(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::nodes)
     private fun ImageComposeScene.nodes() = semanticsOwners.flatMap { nodes(it.rootSemanticsNode) }
@@ -46,13 +55,19 @@ class CompanionDeckLayoutTest {
             var invoked: DesktopCompanionAction? = null
             val scene = ImageComposeScene(width, height, Density(1f)) {
                 LuminaTheme(darkTheme = true, colorSchemeOverride = omarchyWebsiteThemes.first().colorScheme()) {
-                    SessionControlDeck(visible = true, snapshot = snapshot, loading = false, errorMessage = null,
-                        watchOnly = false, onRefresh = {}, onDismiss = {}, onInvokeAction = { invoked = it }, fullScreen = true, hostName = "Sample Omarchy")
+                    SessionControlDeck(
+                        visible = true, snapshot = snapshot, loading = false, errorMessage = null,
+                        watchOnly = false, onRefresh = {
+                        }, onDismiss = {}, onInvokeAction = { invoked = it }, fullScreen = true, hostName = "Sample Omarchy",
+                    )
                 }
             }
             try {
                 scene.draw("initial-$width")
-                val tab = scene.nodes().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Deck") == true && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                val tab = scene.nodes().single {
+                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Deck") == true &&
+                        it.config.getOrNull(SemanticsActions.OnClick) != null
+                }
                 assertTrue(tab.config[SemanticsActions.OnClick].action!!.invoke())
                 // Let the modal sheet finish its entrance before measuring hit areas.
                 repeat(40) { frame ->
@@ -70,7 +85,9 @@ class CompanionDeckLayoutTest {
                 }
                 assertTrue(pads.first().config[SemanticsActions.OnClick].action!!.invoke())
                 assertEquals(DesktopCompanionAction("shortcut", "semantic:workspace_previous"), invoked)
-            } finally { scene.close() }
+            } finally {
+                scene.close()
+            }
         }
     }
 
@@ -93,10 +110,20 @@ class CompanionDeckLayoutTest {
             assertTrue(search.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("workspace")))
             scene.draw("editor-portrait-selected")
             assertEquals("semantic:workspace_previous", favorites.single().id)
-            assertEquals(ToggleableState.On, scene.nodes().single { it.hasText("Previous workspace") }.config[SemanticsProperties.ToggleableState])
+            assertEquals(
+                ToggleableState.On,
+                scene.nodes().single {
+                    it.hasText("Previous workspace")
+                }.config[SemanticsProperties.ToggleableState],
+            )
             scene.constraints = Constraints.fixed(640, 180)
             scene.draw("editor-landscape-keyboard")
-            assertEquals("workspace", scene.nodes().single { it.config.getOrNull(SemanticsProperties.EditableText) != null }.config[SemanticsProperties.EditableText].text)
+            assertEquals(
+                "workspace",
+                scene.nodes().single {
+                    it.config.getOrNull(SemanticsProperties.EditableText) != null
+                }.config[SemanticsProperties.EditableText].text,
+            )
             val scroller = scene.nodes().first { it.config.getOrNull(SemanticsActions.ScrollByOffset) != null }
             val scrollClock = object : MonotonicFrameClock {
                 private var nanos = 0L
@@ -108,9 +135,14 @@ class CompanionDeckLayoutTest {
             val consumed = runBlocking(scrollClock) { scroller.config[SemanticsActions.ScrollByOffset](Offset(0f, 260f)) }
             assertTrue(consumed.y > 0f, "The editor must consume vertical scroll with the keyboard open")
             scene.draw("editor-landscape-scrolled")
-            val visibleRows = scene.nodes().filter { it.config.getOrNull(SemanticsProperties.ToggleableState) != null && it.boundsInRoot.height >= 48f }
+            val visibleRows = scene.nodes().filter {
+                it.config.getOrNull(SemanticsProperties.ToggleableState) != null &&
+                    it.boundsInRoot.height >= 48f
+            }
             assertTrue(visibleRows.isNotEmpty(), "Keyboard-sized viewport must still let users reach an action")
             assertEquals("semantic:workspace_previous", favorites.single().id)
-        } finally { scene.close() }
+        } finally {
+            scene.close()
+        }
     }
 }

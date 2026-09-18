@@ -1,15 +1,14 @@
 package com.luminaflex.ui.components
 
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +23,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -180,107 +180,106 @@ fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (V
                     Text(if (advanced) "Hide connection options" else "Connection options")
                 }
                 if (advanced) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Use TLS (VeNCrypt)", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            text = "Encrypt the VNC connection when supported.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = useTls, onCheckedChange = { useTls = it })
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "SSH tunnel", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            text = "Reach VNC through SSH and enable SFTP file transfer.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = sshEnabled, onCheckedChange = { sshEnabled = it })
-                }
-
-                if (sshEnabled) {
-                    OutlinedTextField(
-                        value = sshHost,
-                        onValueChange = { sshHost = it },
-                        label = { Text("SSH host") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = sshPortText,
-                        onValueChange = { sshPortText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("SSH port") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        isError = sshPortText.isNotEmpty() && sshPort == null,
-                        supportingText = {
-                            if (sshPortText.isNotEmpty() && sshPort == null) Text("Use a port from 1 to 65535")
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = sshUsername,
-                        onValueChange = { sshUsername = it },
-                        label = { Text("SSH username") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = sshPassword,
-                        onValueChange = { sshPassword = it },
-                        label = { Text("SSH password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = sshKeyPath,
-                        onValueChange = { sshKeyPath = it },
-                        label = { Text("Private key path (optional)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(text = "SSH for files only", style = MaterialTheme.typography.bodyLarge)
+                            Text(text = "Use TLS (VeNCrypt)", style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                text = "Connect VNC direct; use SSH only for SFTP and image clipboard.",
+                                text = "Encrypt the VNC connection when supported.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Switch(checked = sshSidecarOnly, onCheckedChange = { sshSidecarOnly = it })
+                        Switch(checked = useTls, onCheckedChange = { useTls = it })
                     }
-                }
 
-                OutlinedTextField(
-                    value = wakeMacAddress,
-                    onValueChange = { wakeMacAddress = it },
-                    label = { Text("Wake MAC (optional)") },
-                    placeholder = { Text("aa:bb:cc:dd:ee:ff") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(text = "SSH tunnel", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                text = "Reach VNC through SSH and enable SFTP file transfer.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = sshEnabled, onCheckedChange = { sshEnabled = it })
+                    }
 
+                    if (sshEnabled) {
+                        OutlinedTextField(
+                            value = sshHost,
+                            onValueChange = { sshHost = it },
+                            label = { Text("SSH host") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = sshPortText,
+                            onValueChange = { sshPortText = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("SSH port") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            isError = sshPortText.isNotEmpty() && sshPort == null,
+                            supportingText = {
+                                if (sshPortText.isNotEmpty() && sshPort == null) Text("Use a port from 1 to 65535")
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = sshUsername,
+                            onValueChange = { sshUsername = it },
+                            label = { Text("SSH username") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = sshPassword,
+                            onValueChange = { sshPassword = it },
+                            label = { Text("SSH password") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = sshKeyPath,
+                            onValueChange = { sshKeyPath = it },
+                            label = { Text("Private key path (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(text = "SSH for files only", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    text = "Connect VNC direct; use SSH only for SFTP and image clipboard.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(checked = sshSidecarOnly, onCheckedChange = { sshSidecarOnly = it })
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = wakeMacAddress,
+                        onValueChange = { wakeMacAddress = it },
+                        label = { Text("Wake MAC (optional)") },
+                        placeholder = { Text("aa:bb:cc:dd:ee:ff") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
 
                 Button(

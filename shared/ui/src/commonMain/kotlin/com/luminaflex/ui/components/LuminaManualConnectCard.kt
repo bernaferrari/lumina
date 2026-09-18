@@ -16,7 +16,9 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun LuminaManualConnectCard(onConnect: (String) -> Unit, modifier: Modifier = Modifier) {
     var address by rememberSaveable { mutableStateOf("") }
-    fun connect() { address.trim().takeIf { it.isNotEmpty() }?.let(onConnect) }
+    fun connect() {
+        address.trim().takeIf { it.isNotEmpty() }?.let(onConnect)
+    }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
             value = address, onValueChange = { address = it },
@@ -27,7 +29,11 @@ fun LuminaManualConnectCard(onConnect: (String) -> Unit, modifier: Modifier = Mo
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { connect() }),
         )
-        Button(onClick = ::connect, enabled = address.isNotBlank(), shape = RectangleShape,
-            modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)) { Text("Connect") }
+        Button(
+            onClick = ::connect,
+            enabled = address.isNotBlank(),
+            shape = RectangleShape,
+            modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp),
+        ) { Text("Connect") }
     }
 }

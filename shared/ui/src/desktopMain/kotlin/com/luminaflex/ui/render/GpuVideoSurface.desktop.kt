@@ -1,22 +1,22 @@
 package com.luminaflex.ui.render
 
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.awt.SwingPanel
+import androidx.compose.ui.graphics.toArgb
 import com.luminaflex.engine.decode.DesktopNativePresent
 import com.luminaflex.engine.decode.VideoDecoderSurface
 import java.awt.Canvas
-import java.awt.Color as AwtColor
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import java.awt.event.HierarchyEvent
+import java.awt.Color as AwtColor
 
 @Suppress("UNUSED_PARAMETER")
 @Composable
@@ -72,6 +72,9 @@ actual fun GpuVideoSurface(width: Int, height: Int, modifier: Modifier, viewport
                 )
             }
         },
-        update = { canvas -> canvas.background = background; bindCanvas(canvas) },
+        update = { canvas ->
+            canvas.background = background
+            bindCanvas(canvas)
+        },
     )
 }

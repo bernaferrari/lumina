@@ -10,16 +10,33 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 class CompanionWindowArrangementTest {
-    private fun snapshot(
-        capabilities: List<String> = emptyList(),
-        withGeometry: Boolean = true,
-    ) = DesktopCompanionSnapshot(
+    private fun snapshot(capabilities: List<String> = emptyList(), withGeometry: Boolean = true) = DesktopCompanionSnapshot(
         schema = 1,
         supported = true,
         workspaces = listOf(DesktopCompanionWorkspace(1, "code", true, 2)),
         windows = listOf(
-            DesktopCompanionWindow("0x10", "Editor", "Code", 1, focused = true, x = 0, y = 0, width = if (withGeometry) 800 else null, height = if (withGeometry) 600 else null),
-            DesktopCompanionWindow("0x20", "Terminal", "Foot", 1, focused = false, x = 800, y = 0, width = if (withGeometry) 800 else null, height = if (withGeometry) 600 else null),
+            DesktopCompanionWindow(
+                "0x10",
+                "Editor",
+                "Code",
+                1,
+                focused = true,
+                x = 0,
+                y = 0,
+                width = if (withGeometry) 800 else null,
+                height = if (withGeometry) 600 else null,
+            ),
+            DesktopCompanionWindow(
+                "0x20",
+                "Terminal",
+                "Foot",
+                1,
+                focused = false,
+                x = 800,
+                y = 0,
+                width = if (withGeometry) 800 else null,
+                height = if (withGeometry) 600 else null,
+            ),
         ),
         capabilities = capabilities,
         videoEnabled = false,
@@ -65,7 +82,10 @@ class CompanionWindowArrangementTest {
             windows = snapshot().windows.map { window -> if (window.address == "0x20") window.copy(workspaceId = 2) else window },
         )
         val invalid = companionWindowReorderGesture(crossWorkspace, true, "0x10", "0x20", CompanionWindowReorderPlacement.AFTER)
-        assertEquals(CompanionWindowUnavailableReason.INVALID_WINDOW_TARGET, assertIs<CompanionWindowGestureResult.Unavailable>(invalid).reason)
+        assertEquals(
+            CompanionWindowUnavailableReason.INVALID_WINDOW_TARGET,
+            assertIs<CompanionWindowGestureResult.Unavailable>(invalid).reason,
+        )
     }
 
     @Test
@@ -85,7 +105,10 @@ class CompanionWindowArrangementTest {
         )
 
         val unchanged = companionWindowResizeGesture(snapshot, true, "0x10", CompanionWindowResizeEdge.BOTTOM_RIGHT, 800, 600)
-        assertEquals(CompanionWindowGestureCancelReason.RELEASE_WITHOUT_CHANGE, assertIs<CompanionWindowGestureResult.Cancel>(unchanged).reason)
+        assertEquals(
+            CompanionWindowGestureCancelReason.RELEASE_WITHOUT_CHANGE,
+            assertIs<CompanionWindowGestureResult.Cancel>(unchanged).reason,
+        )
 
         val noGeometry = companionWindowResizeGesture(
             snapshot(capabilities = listOf(COMPANION_RESIZE_WINDOW_CAPABILITY), withGeometry = false),
@@ -95,14 +118,23 @@ class CompanionWindowArrangementTest {
             880,
             680,
         )
-        assertEquals(CompanionWindowUnavailableReason.GEOMETRY_UNAVAILABLE, assertIs<CompanionWindowGestureResult.Unavailable>(noGeometry).reason)
+        assertEquals(
+            CompanionWindowUnavailableReason.GEOMETRY_UNAVAILABLE,
+            assertIs<CompanionWindowGestureResult.Unavailable>(noGeometry).reason,
+        )
     }
 
     @Test
     fun measuredTargetsUseTileIdentityAndConvertCornerDragToDesktopPixels() {
         val tiles = companionWindowLayout(snapshot().windows)
-        assertEquals(CompanionWindowReorderPlacement.BEFORE, companionWindowReorderPlacement(tiles, 400f, 200f, Offset(215f, 80f), "0x20", 8f))
-        assertEquals(CompanionWindowReorderPlacement.AFTER, companionWindowReorderPlacement(tiles, 400f, 200f, Offset(370f, 80f), "0x20", 8f))
+        assertEquals(
+            CompanionWindowReorderPlacement.BEFORE,
+            companionWindowReorderPlacement(tiles, 400f, 200f, Offset(215f, 80f), "0x20", 8f),
+        )
+        assertEquals(
+            CompanionWindowReorderPlacement.AFTER,
+            companionWindowReorderPlacement(tiles, 400f, 200f, Offset(370f, 80f), "0x20", 8f),
+        )
         assertEquals("0x10", companionWindowResizeHandleAt(tiles, 400f, 200f, Offset(191f, 163f), 8f, 18f))
         assertEquals(960 to 720, companionWindowResizeDimensions(snapshot().windows, "0x10", Offset(38.4f, 28.8f), 400f, 200f, 8f))
     }

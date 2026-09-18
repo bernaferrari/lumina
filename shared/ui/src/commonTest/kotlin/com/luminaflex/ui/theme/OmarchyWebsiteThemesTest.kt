@@ -15,6 +15,7 @@ class OmarchyWebsiteThemesTest {
             assertTrue(contrastRatio(scheme.onSurfaceVariant, scheme.surfaceContainerHigh) >= 4.5f, "${theme.id}: secondary text")
         }
     }
+
     @Test fun persistedPaletteIdsAreUniqueAndUnknownValuesFallBack() {
         assertEquals(22, omarchyWebsiteThemes.size)
         assertEquals(22, omarchyWebsiteThemes.map { it.id }.toSet().size)

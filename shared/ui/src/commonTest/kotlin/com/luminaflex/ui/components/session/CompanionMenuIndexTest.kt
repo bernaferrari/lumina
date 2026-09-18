@@ -22,9 +22,15 @@ class CompanionMenuIndexTest {
     }
 
     @Test fun malformedHostTreeCannotLoopOrDuplicateKeys() {
-        val menu = CompanionMenuIndex(listOf(style, style.copy(label = "Duplicate"),
-            DesktopCompanionMenuItem("a", "b", "A"), DesktopCompanionMenuItem("b", "a", "B"),
-            DesktopCompanionMenuItem("orphan", "missing", "Orphan")))
+        val menu = CompanionMenuIndex(
+            listOf(
+                style,
+                style.copy(label = "Duplicate"),
+                DesktopCompanionMenuItem("a", "b", "A"),
+                DesktopCompanionMenuItem("b", "a", "B"),
+                DesktopCompanionMenuItem("orphan", "missing", "Orphan"),
+            ),
+        )
         assertEquals(listOf(style), menu.visibleItems(null, ""))
         assertTrue(menu.visibleItems(null, "Orphan").isEmpty())
         assertNull(menu.folder("a"))
@@ -40,7 +46,8 @@ class CompanionMenuIndexTest {
         val apps = DesktopCompanionMenuItem("apps", label = "Apps")
         val terminal = DesktopCompanionMenuItem("terminal", "apps", "Terminal", action = DesktopCompanionAction("menu_action", "terminal"))
         val settings = DesktopCompanionMenuItem("settings", label = "Settings")
-        val appearance = DesktopCompanionMenuItem("appearance", "settings", "Appearance", action = DesktopCompanionAction("menu_action", "appearance"))
+        val appearance =
+            DesktopCompanionMenuItem("appearance", "settings", "Appearance", action = DesktopCompanionAction("menu_action", "appearance"))
         val menu = CompanionMenuIndex(listOf(apps, terminal, settings, appearance))
 
         assertEquals(listOf(apps, settings), menu.visibleItems(null, ""))
@@ -52,20 +59,32 @@ class CompanionMenuIndexTest {
     }
 
     @Test fun destructiveLeavesRequireConfirmationClassification() {
-        assertTrue(isDestructiveMenuItem(DesktopCompanionMenuItem(
-            "power-off",
-            label = "Power off",
-            action = DesktopCompanionAction("menu_action", "system.shutdown"),
-        )))
-        assertTrue(isDestructiveMenuItem(DesktopCompanionMenuItem(
-            "update.config.apply",
-            label = "Apply update",
-            action = DesktopCompanionAction("menu_action", "update.config.apply"),
-        )))
-        assertTrue(!isDestructiveMenuItem(DesktopCompanionMenuItem(
-            "apps.terminal",
-            label = "Terminal",
-            action = DesktopCompanionAction("menu_action", "apps.terminal"),
-        )))
+        assertTrue(
+            isDestructiveMenuItem(
+                DesktopCompanionMenuItem(
+                    "power-off",
+                    label = "Power off",
+                    action = DesktopCompanionAction("menu_action", "system.shutdown"),
+                ),
+            ),
+        )
+        assertTrue(
+            isDestructiveMenuItem(
+                DesktopCompanionMenuItem(
+                    "update.config.apply",
+                    label = "Apply update",
+                    action = DesktopCompanionAction("menu_action", "update.config.apply"),
+                ),
+            ),
+        )
+        assertTrue(
+            !isDestructiveMenuItem(
+                DesktopCompanionMenuItem(
+                    "apps.terminal",
+                    label = "Terminal",
+                    action = DesktopCompanionAction("menu_action", "apps.terminal"),
+                ),
+            ),
+        )
     }
 }

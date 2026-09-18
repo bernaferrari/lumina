@@ -72,7 +72,10 @@ internal fun CompanionStreamControls(
                         SunshinePointerMode.entries.forEach { item ->
                             DropdownMenuItem(
                                 text = { Text(pointerModeLabel(item)) },
-                                onClick = { onMode(item); modes = false },
+                                onClick = {
+                                    onMode(item)
+                                    modes = false
+                                },
                                 trailingIcon = { if (mode == item) Icon(Icons.Rounded.Check, null) },
                                 modifier = Modifier.semantics { selected = mode == item },
                             )
@@ -90,27 +93,54 @@ internal fun CompanionStreamControls(
                         Icon(Icons.Rounded.MoreHoriz, stringResource(Res.string.companion_more_controls_cd))
                     }
                     DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
-                        DropdownMenuItem(text = { Text(stringResource(Res.string.companion_fit_desktop)) }, enabled = transform.zoom > 1f,
-                            onClick = { onTransform(SunshineViewportTransform()); options = false })
-                        DropdownMenuItem(text = { Text(stringResource(Res.string.companion_click)) }, enabled = enabled, onClick = { click(0); options = false })
-                        DropdownMenuItem(text = { Text(stringResource(Res.string.companion_right_click)) }, enabled = enabled, onClick = { click(1); options = false })
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.companion_fit_desktop)) },
+                            enabled = transform.zoom > 1f,
+                            onClick = {
+                                onTransform(SunshineViewportTransform())
+                                options = false
+                            },
+                        )
+                        DropdownMenuItem(text = { Text(stringResource(Res.string.companion_click)) }, enabled = enabled, onClick = {
+                            click(0)
+                            options =
+                                false
+                        })
+                        DropdownMenuItem(text = { Text(stringResource(Res.string.companion_right_click)) }, enabled = enabled, onClick = {
+                            click(1)
+                            options =
+                                false
+                        })
                         HorizontalDivider()
-                        DropdownMenuItem(text = { Text(stringResource(Res.string.companion_window_overview)) }, onClick = { options = false; onOverview() })
-                        DropdownMenuItem(text = { Text(stringResource(Res.string.companion_gesture_guide)) }, onClick = { options = false; help = true })
+                        DropdownMenuItem(text = { Text(stringResource(Res.string.companion_window_overview)) }, onClick = {
+                            options = false
+                            onOverview()
+                        })
+                        DropdownMenuItem(text = { Text(stringResource(Res.string.companion_gesture_guide)) }, onClick = {
+                            options = false
+                            help =
+                                true
+                        })
                     }
                 }
             }
         }
     }
     CompanionStreamKeyboard(visible = keyboard && enabled, onDismiss = { keyboard = false }, onInput = onInput)
-    if (help) AlertDialog(
-        onDismissRequest = { help = false }, title = { Text(stringResource(Res.string.companion_gesture_title)) },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(Res.string.companion_gesture_trackpad))
-            Text(stringResource(Res.string.companion_gesture_two_fingers))
-            Text(stringResource(Res.string.companion_gesture_drag))
-            Text(stringResource(Res.string.companion_gesture_touch))
-            Text(stringResource(Res.string.companion_gesture_fit_keyboard))
-        } }, confirmButton = { TextButton(onClick = { help = false }) { Text(stringResource(Res.string.companion_got_it)) } },
-    )
+    if (help) {
+        AlertDialog(
+            onDismissRequest = { help = false },
+            title = { Text(stringResource(Res.string.companion_gesture_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(stringResource(Res.string.companion_gesture_trackpad))
+                    Text(stringResource(Res.string.companion_gesture_two_fingers))
+                    Text(stringResource(Res.string.companion_gesture_drag))
+                    Text(stringResource(Res.string.companion_gesture_touch))
+                    Text(stringResource(Res.string.companion_gesture_fit_keyboard))
+                }
+            },
+            confirmButton = { TextButton(onClick = { help = false }) { Text(stringResource(Res.string.companion_got_it)) } },
+        )
+    }
 }

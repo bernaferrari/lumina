@@ -26,7 +26,9 @@ fun main() {
                     MobileWelcome({}, {}, {})
                 }
             }
-            java.io.File("/tmp/lumina-welcome-$width-${if (dark) "dark" else "light"}.png").writeBytes(checkNotNull(welcome.encodeToData(EncodedImageFormat.PNG)).bytes)
+            java.io.File(
+                "/tmp/lumina-welcome-$width-${if (dark) "dark" else "light"}.png",
+            ).writeBytes(checkNotNull(welcome.encodeToData(EncodedImageFormat.PNG)).bytes)
             welcome.close()
         }
     }

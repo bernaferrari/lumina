@@ -38,16 +38,20 @@ internal fun CompanionDesktopPage(
     modifier: Modifier = Modifier,
 ) {
     val active = snapshot.workspaces.firstOrNull { it.active }
-    val windows = snapshot.windows.filter { active == null || it.workspaceId == active.id }.distinctBy { it.address }.sortedBy { it.address }
+    val windows = snapshot.windows.filter {
+        active == null || it.workspaceId == active.id
+    }.distinctBy { it.address }.sortedBy { it.address }
     // Only actual host images are cached, never synthetic thumbnails or another window's image.
     val previews = remember { mutableStateMapOf<String, ImageBitmap>() }
     LaunchedEffect(preview) {
         val address = preview?.windowAddress
         val asset = preview?.asset
-        if (address != null && asset != null) decodeCompanionPreview(asset)?.let { bitmap ->
-            previews.remove(address)
-            if (previews.size >= 8) previews.remove(previews.keys.first())
-            previews[address] = bitmap
+        if (address != null && asset != null) {
+            decodeCompanionPreview(asset)?.let { bitmap ->
+                previews.remove(address)
+                if (previews.size >= 8) previews.remove(previews.keys.first())
+                previews[address] = bitmap
+            }
         }
     }
     LaunchedEffect(snapshot.windows.map { it.address }) {
@@ -58,7 +62,9 @@ internal fun CompanionDesktopPage(
         if (focusedAddress != null && "focused_preview" in snapshot.capabilities) onPreview()
     }
     if (windows.isEmpty()) {
-        Box(modifier.fillMaxWidth().heightIn(min = 200.dp), contentAlignment = Alignment.Center) { Text("No open windows in this workspace.") }
+        Box(modifier.fillMaxWidth().heightIn(min = 200.dp), contentAlignment = Alignment.Center) {
+            Text("No open windows in this workspace.")
+        }
         WorkspacePicker(snapshot, enabled, invoke)
         return
     }
@@ -81,8 +87,13 @@ internal fun CompanionDesktopPage(
             val bounded = constraints.hasBoundedHeight
             val landscape = bounded && maxWidth > maxHeight
             val stage: @Composable (Modifier) -> Unit = { stageModifier ->
-                WindowStoryStage(selected, previews[selected.address], previewLoading && selected.focused,
-                    "focused_preview" in snapshot.capabilities, stageModifier)
+                WindowStoryStage(
+                    selected,
+                    previews[selected.address],
+                    previewLoading && selected.focused,
+                    "focused_preview" in snapshot.capabilities,
+                    stageModifier,
+                )
             }
             val dock: @Composable (Modifier) -> Unit = { dockModifier ->
                 Column(dockModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -93,76 +104,159 @@ internal fun CompanionDesktopPage(
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
                         val pageWidth = 80.dp
                         HorizontalPager(
-                            state = pager, pageSize = PageSize.Fixed(pageWidth),
+                            state = pager,
+                            pageSize = PageSize.Fixed(pageWidth),
                             contentPadding = PaddingValues(horizontal = ((maxWidth - pageWidth) / 2).coerceAtLeast(0.dp)),
                             pageSpacing = 8.dp,
                             flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(5)),
                             key = { windows[it].address },
-                            modifier = Modifier.fillMaxWidth().height(100.dp).semantics { contentDescription = "Window carousel. Swipe to switch windows." },
+                            modifier = Modifier.fillMaxWidth().height(100.dp).semantics {
+                                contentDescription =
+                                    "Window carousel. Swipe to switch windows."
+                            },
                         ) { page ->
                             val window = windows[page]
                             val distance = abs((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
-                            Column(Modifier.fillMaxWidth().graphicsLayer { scaleX = 1f - distance * .12f; scaleY = scaleX },
-                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(
+                                Modifier.fillMaxWidth().graphicsLayer {
+                                    scaleX = 1f - distance * .12f
+                                    scaleY = scaleX
+                                },
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 Surface(
                                     onClick = {
                                         if (pager.settledPage == page && !pager.isScrollInProgress) {
                                             if (enabled && !window.focused) invoke(DesktopCompanionAction("focus_window", window.address))
-                                        } else scope.launch { pager.animateScrollToPage(page) }
+                                        } else {
+                                            scope.launch { pager.animateScrollToPage(page) }
+                                        }
                                     },
-                                    shape = CircleShape, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .06f),
-                                    border = BorderStroke(1.5.dp, if (pager.currentPage == page) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = .3f)),
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = .06f),
+                                    border = BorderStroke(
+                                        1.5.dp,
+                                        if (pager.currentPage ==
+                                            page
+                                        ) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = .3f)
+                                        },
+                                    ),
                                     modifier = Modifier.size(60.dp).semantics {
                                         contentDescription = "Show ${window.app}: ${window.title}"
                                         this.selected = pager.currentPage == page
                                     },
                                 ) {
-                                    Box(Modifier.padding(10.dp), contentAlignment = Alignment.Center) { WindowStoryIcon(window, Modifier.size(32.dp)) }
+                                    Box(Modifier.padding(10.dp), contentAlignment = Alignment.Center) {
+                                        WindowStoryIcon(window, Modifier.size(32.dp))
+                                    }
                                 }
-                                Text(window.app.ifBlank { "App" }, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    window.app.ifBlank {
+                                        "App"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
                 }
             }
-            if (landscape) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                stage(Modifier.weight(1f).fillMaxHeight())
-                dock(Modifier.width(240.dp))
-            } else Column(Modifier.fillMaxWidth().then(if (bounded) Modifier.fillMaxHeight() else Modifier), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                stage(if (bounded) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth().height(320.dp))
-                dock(Modifier.fillMaxWidth())
+            if (landscape) {
+                Row(
+                    Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    stage(Modifier.weight(1f).fillMaxHeight())
+                    dock(Modifier.width(240.dp))
+                }
+            } else {
+                Column(
+                    Modifier.fillMaxWidth().then(if (bounded) Modifier.fillMaxHeight() else Modifier),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    stage(if (bounded) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth().height(320.dp))
+                    dock(Modifier.fillMaxWidth())
+                }
             }
         }
     }
 }
 
 @Composable
-private fun WindowStoryStage(window: DesktopCompanionWindow, image: ImageBitmap?, loading: Boolean, canPreview: Boolean, modifier: Modifier) {
+private fun WindowStoryStage(
+    window: DesktopCompanionWindow,
+    image: ImageBitmap?,
+    loading: Boolean,
+    canPreview: Boolean,
+    modifier: Modifier,
+) {
     val colors = MaterialTheme.colorScheme
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.onSurface.copy(alpha = .035f)), contentAlignment = Alignment.Center) {
-            if (image != null) Image(image, "Preview of ${window.app}", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            else Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(24.dp)) {
-                WindowStoryIcon(window, Modifier.size(40.dp))
-                Text(if (loading) "Loading preview…" else if (canPreview) "Waiting for window preview" else "Preview unavailable", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        Box(
+            Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.onSurface.copy(alpha = .035f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (image != null) {
+                Image(image, "Preview of ${window.app}", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(24.dp),
+                ) {
+                    WindowStoryIcon(window, Modifier.size(40.dp))
+                    Text(
+                        if (loading) {
+                            "Loading preview…"
+                        } else if (canPreview) {
+                            "Waiting for window preview"
+                        } else {
+                            "Preview unavailable"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
             }
             if (loading) LinearProgressIndicator(Modifier.align(Alignment.BottomCenter).fillMaxWidth())
         }
-        Text(window.title.ifBlank { window.app }, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
+        Text(
+            window.title.ifBlank {
+                window.app
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        )
     }
 }
 
 @Composable
 internal fun WindowStoryIcon(window: DesktopCompanionWindow, modifier: Modifier) {
     val icon = remember(window.icon) { window.icon?.let { decodeCompanionIcon(it.dataBase64, it.mimeType, it.width, it.height) } }
-    if (icon != null) Image(icon, null, modifier, contentScale = ContentScale.Fit)
-    else Icon(when {
-        window.app.contains("foot", true) || window.app.contains("terminal", true) -> Icons.Rounded.Terminal
-        window.app.contains("chrom", true) || window.app.contains("firefox", true) -> Icons.Rounded.Language
-        window.app.contains("code", true) -> Icons.Rounded.Code
-        else -> Icons.Rounded.Apps
-    }, null, modifier, tint = MaterialTheme.colorScheme.primary)
+    if (icon != null) {
+        Image(icon, null, modifier, contentScale = ContentScale.Fit)
+    } else {
+        Icon(
+            when {
+                window.app.contains("foot", true) || window.app.contains("terminal", true) -> Icons.Rounded.Terminal
+                window.app.contains("chrom", true) || window.app.contains("firefox", true) -> Icons.Rounded.Language
+                window.app.contains("code", true) -> Icons.Rounded.Code
+                else -> Icons.Rounded.Apps
+            },
+            null,
+            modifier,
+            tint = MaterialTheme.colorScheme.primary,
+        )
+    }
 }
 
 @Composable
@@ -176,30 +270,80 @@ private fun WorkspacePicker(snapshot: DesktopCompanionSnapshot, enabled: Boolean
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             snapshot.workspaces.distinctBy { it.id }.forEach { workspace ->
-                DropdownMenuItem(text = { Text(workspaceLabel(workspace)) }, enabled = enabled || workspace.active,
-                    onClick = { expanded = false; if (enabled && !workspace.active) invoke(DesktopCompanionAction("workspace", workspace.id.toString())) })
+                DropdownMenuItem(
+                    text = { Text(workspaceLabel(workspace)) },
+                    enabled = enabled || workspace.active,
+                    onClick = {
+                        expanded = false
+                        if (enabled &&
+                            !workspace.active
+                        ) {
+                            invoke(DesktopCompanionAction("workspace", workspace.id.toString()))
+                        }
+                    },
+                )
             }
         }
     }
 }
 
-private fun workspaceLabel(workspace: DesktopCompanionWorkspace) =
-    if (workspace.name.isBlank() || workspace.name == workspace.id.toString()) "Workspace ${workspace.id}" else "${workspace.id} · ${workspace.name}"
+private fun workspaceLabel(workspace: DesktopCompanionWorkspace) = if (workspace.name.isBlank() ||
+    workspace.name == workspace.id.toString()
+) {
+    "Workspace ${workspace.id}"
+} else {
+    "${workspace.id} · ${workspace.name}"
+}
 
 @Composable
-private fun WindowStoryActions(window: DesktopCompanionWindow, snapshot: DesktopCompanionSnapshot, enabled: Boolean, invoke: (DesktopCompanionAction) -> Unit, onPreview: () -> Unit) {
+private fun WindowStoryActions(
+    window: DesktopCompanionWindow,
+    snapshot: DesktopCompanionSnapshot,
+    enabled: Boolean,
+    invoke: (DesktopCompanionAction) -> Unit,
+    onPreview: () -> Unit,
+) {
     var expanded by remember(window.address) { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }) { Icon(Icons.Rounded.MoreHoriz, "Window actions") }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(text = { Text("Refresh preview") }, enabled = window.focused && "focused_preview" in snapshot.capabilities, onClick = { expanded = false; onPreview() })
-            if (window.focused) listOf("semantic:fullscreen" to "Fullscreen", "semantic:floating" to if (window.floating) "Tile window" else "Float window").forEach { (id, label) ->
-                DropdownMenuItem(text = { Text(label) }, enabled = companionQuickAction(snapshot, enabled, id) != null,
-                    onClick = { expanded = false; companionQuickAction(snapshot, enabled, id)?.let(invoke) })
+            DropdownMenuItem(text = {
+                Text("Refresh preview")
+            }, enabled = window.focused && "focused_preview" in snapshot.capabilities, onClick = {
+                expanded =
+                    false
+                onPreview()
+            })
+            if (window.focused) {
+                listOf(
+                    "semantic:fullscreen" to "Fullscreen",
+                    "semantic:floating" to if (window.floating) "Tile window" else "Float window",
+                ).forEach { (id, label) ->
+                    DropdownMenuItem(
+                        text = { Text(label) },
+                        enabled = companionQuickAction(snapshot, enabled, id) != null,
+                        onClick = {
+                            expanded = false
+                            companionQuickAction(snapshot, enabled, id)?.let(invoke)
+                        },
+                    )
+                }
             }
-            if ("move_window_to_workspace" in snapshot.capabilities) snapshot.workspaces.filter { it.id > 0 && it.id != window.workspaceId }.distinctBy { it.id }.forEach { destination ->
-                DropdownMenuItem(text = { Text("Move to ${workspaceLabel(destination).replaceFirstChar { it.lowercase() }}") }, enabled = enabled,
-                    onClick = { expanded = false; companionMoveAction(snapshot, enabled, window.address, destination.id)?.let(invoke) })
+            if ("move_window_to_workspace" in
+                snapshot.capabilities
+            ) {
+                snapshot.workspaces.filter { it.id > 0 && it.id != window.workspaceId }.distinctBy { it.id }.forEach { destination ->
+                    DropdownMenuItem(
+                        text = {
+                            Text("Move to ${workspaceLabel(destination).replaceFirstChar { it.lowercase() }}")
+                        },
+                        enabled = enabled,
+                        onClick = {
+                            expanded = false
+                            companionMoveAction(snapshot, enabled, window.address, destination.id)?.let(invoke)
+                        },
+                    )
+                }
             }
         }
     }

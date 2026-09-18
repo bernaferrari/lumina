@@ -5,7 +5,9 @@ import kotlin.test.*
 
 class CompanionActionFeedbackTest {
     private fun snapshot(workspace: Int, conditional: Boolean = true) = DesktopCompanionSnapshot(
-        schema = 1, supported = true, videoEnabled = false,
+        schema = 1,
+        supported = true,
+        videoEnabled = false,
         capabilities = if (conditional) listOf("conditional_window_move") else emptyList(),
         workspaces = listOf(DesktopCompanionWorkspace(1, "1", true, 1), DesktopCompanionWorkspace(2, "2", false, 1)),
         windows = listOf(DesktopCompanionWindow("0xabc", "Terminal", "foot", workspace, true)),
@@ -26,7 +28,10 @@ class CompanionActionFeedbackTest {
     }
 
     @Test fun keyAcceptanceDoesNotClaimAppChanged() {
-        assertEquals("Key sent to app", companionActionFeedback(DesktopCompanionAction("remote_key", "enter"), snapshot(1), snapshot(1)).message)
+        assertEquals(
+            "Key sent to app",
+            companionActionFeedback(DesktopCompanionAction("remote_key", "enter"), snapshot(1), snapshot(1)).message,
+        )
     }
 
     @Test fun undoDoesNotGenerateAnotherUndo() {

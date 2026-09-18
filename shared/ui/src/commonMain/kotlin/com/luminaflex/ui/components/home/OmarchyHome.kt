@@ -2,10 +2,6 @@ package com.luminaflex.ui.components.home
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -17,7 +13,11 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.luminaflex.connectivity.pairing.PairingPreview
 import com.luminaflex.domain.model.RemoteHost
@@ -73,8 +73,12 @@ internal fun OmarchyHome(
                     Modifier.fillMaxWidth().padding(top = 12.dp).computerPanelEdge(top = true).padding(start = 14.dp, end = 4.dp),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 ) {
-                    Text("Computers", style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                    Text(
+                        "Computers",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
                     TextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -118,10 +122,13 @@ internal fun OmarchyHome(
                         }
                     }
                 }
-                if (index < hosts.lastIndex) HorizontalDivider(
-                    modifier = Modifier.padding(start = 48.dp, end = 14.dp),
-                    thickness = 0.5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
-                )
+                if (index < hosts.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 48.dp, end = 14.dp),
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                    )
+                }
             }
         }
         item {
@@ -274,8 +281,8 @@ internal fun OmarchySetupSheet(
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
-                        "Transfer the pairing file privately to your phone, then copy its link here. Keep both devices on the same network, " +
-                            "or sign into Tailscale on both for access away from home.",
+                        "Transfer the pairing file privately to your phone, then copy its link here. Keep both devices on the same " +
+                            "network, or sign into Tailscale on both for access away from home.",
                     )
                 }
                 HorizontalDivider()

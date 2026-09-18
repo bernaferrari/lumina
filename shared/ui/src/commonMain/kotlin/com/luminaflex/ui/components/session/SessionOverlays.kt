@@ -248,12 +248,12 @@ internal fun SessionTopOverlay(
             pathLabel = pathLabel,
             connectionStatus = state.connectionStatus,
             onBack = { viewModel.disconnect() },
-        onToggleToolbar = { viewModel.toggleToolbar() },
-        toolbarVisible = state.toolbarVisible,
-        companionMode = state.companionMode,
-        companionDeckVisible = state.companionDeckVisible,
-        onToggleCompanionDeck = { viewModel.toggleCompanionDeck() },
-    )
+            onToggleToolbar = { viewModel.toggleToolbar() },
+            toolbarVisible = state.toolbarVisible,
+            companionMode = state.companionMode,
+            companionDeckVisible = state.companionDeckVisible,
+            onToggleCompanionDeck = { viewModel.toggleCompanionDeck() },
+        )
 
         if (showControlsHint && state.connectionStatus == ConnectionStatus.CONNECTED) {
             SessionControlsHint(

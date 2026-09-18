@@ -1,7 +1,5 @@
 package com.luminaflex.ui.relay
 
-import kotlin.concurrent.Volatile
-
 import com.luminaflex.connectivity.relay.RelayDeviceRegistry
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.repository.ConfigRepository
@@ -21,6 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.koin.core.annotation.Named
 import org.koin.core.annotation.Singleton
+import kotlin.concurrent.Volatile
 
 /**
  * Process-wide owner of this device's relay presence: registration of the

@@ -2,6 +2,7 @@ package com.luminaflex.ui.viewmodel
 
 import com.luminaflex.connectivity.ConnectionMode
 import com.luminaflex.connectivity.ConnectivityManager
+import com.luminaflex.connectivity.pairing.PairingImportCoordinator
 import com.luminaflex.connectivity.rdp.RdpMachineStore
 import com.luminaflex.connectivity.relay.RelayBootstrapClient
 import com.luminaflex.connectivity.relay.RelayDeviceRegistry
@@ -9,7 +10,6 @@ import com.luminaflex.connectivity.relay.isRelayDeviceId
 import com.luminaflex.connectivity.relay.syncRelayBootstrap
 import com.luminaflex.connectivity.vnc.VncMachineStore
 import com.luminaflex.connectivity.vnc.toVncMachine
-import com.luminaflex.connectivity.pairing.PairingImportCoordinator
 import com.luminaflex.domain.model.CodecPreference
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.FrameRateCap

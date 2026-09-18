@@ -1,10 +1,10 @@
 package com.luminaflex.ui.components.session
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -14,13 +14,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.DesktopCompanionPreview
@@ -65,31 +64,51 @@ internal fun CompanionPreviewViewport(
     var zoom by remember(focused?.address, expanded) { mutableStateOf(1f) }
     var pan by remember(focused?.address, expanded) { mutableStateOf(Offset.Zero) }
     var displaySize by remember { mutableStateOf(Size.Zero) }
-    val videoSize = Size(sunshineState.width.takeIf { it > 0 }?.toFloat() ?: 1280f, sunshineState.height.takeIf { it > 0 }?.toFloat() ?: 720f)
+    val videoSize = Size(
+        sunshineState.width.takeIf { it > 0 }?.toFloat() ?: 1280f,
+        sunshineState.height.takeIf { it > 0 }?.toFloat() ?: 720f,
+    )
     var previewOptions by remember { mutableStateOf(false) }
     var pairingDialog by rememberSaveable { mutableStateOf(false) }
     val pairingHost = sunshineHost?.let(::displaySunshineHost) ?: "your computer"
     LaunchedEffect(sunshineIdentityAvailable) {
         if (sunshineIdentityAvailable) pairingDialog = false
     }
-    val live = sunshineController != null && sunshineState.phase != SunshineStreamPhase.IDLE && sunshineState.phase != SunshineStreamPhase.FAILED
+    val live =
+        sunshineController != null && sunshineState.phase != SunshineStreamPhase.IDLE && sunshineState.phase != SunshineStreamPhase.FAILED
     val streaming = sunshineState.phase == SunshineStreamPhase.STREAMING
     LaunchedEffect(displaySize, videoSize) {
-        onLiveTransform(liveTransform.copy(pan = SunshineViewportMath.clampPan(displaySize, videoSize, liveTransform.zoom, liveTransform.pan)))
+        onLiveTransform(
+            liveTransform.copy(pan = SunshineViewportMath.clampPan(displaySize, videoSize, liveTransform.zoom, liveTransform.pan)),
+        )
     }
     Column(modifier.fillMaxWidth().border(1.dp, colors.onSurface.copy(alpha = .14f)).background(colors.background)) {
-        Box(Modifier.weight(1f).fillMaxWidth()
-            .onSizeChanged { displaySize = Size(it.width.toFloat(), it.height.toFloat()) }
-            .then(if (streaming && inputEnabled) Modifier.sunshineGestures(
-                mode = pointerMode, displaySize = displaySize, videoSize = videoSize,
-                transform = liveTransform, onTransform = onLiveTransform,
-                onInput = { sunshineController?.sendInput(it.toSunshineInput()) },
-            ) else Modifier), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.weight(1f).fillMaxWidth()
+                .onSizeChanged { displaySize = Size(it.width.toFloat(), it.height.toFloat()) }
+                .then(
+                    if (streaming && inputEnabled) {
+                        Modifier.sunshineGestures(
+                            mode = pointerMode,
+                            displaySize = displaySize,
+                            videoSize = videoSize,
+                            transform = liveTransform,
+                            onTransform = onLiveTransform,
+                            onInput = { sunshineController?.sendInput(it.toSunshineInput()) },
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
             if (live) {
                 BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     val ratio = if (sunshineState.width > 0 && sunshineState.height > 0) {
                         sunshineState.width.toFloat() / sunshineState.height
-                    } else 16f / 9f
+                    } else {
+                        16f / 9f
+                    }
                     val videoWidth = minOf(maxWidth, maxHeight * ratio)
                     SunshineVideoSurface(
                         controller = sunshineController,
@@ -103,44 +122,84 @@ internal fun CompanionPreviewViewport(
                 }
                 if (sunshineState.phase != SunshineStreamPhase.STREAMING) {
                     Text(
-                        if (sunshineState.phase == SunshineStreamPhase.WAITING_FOR_SURFACE) "Preparing live screen…" else "Connecting to Sunshine…",
+                        if (sunshineState.phase ==
+                            SunshineStreamPhase.WAITING_FOR_SURFACE
+                        ) {
+                            "Preparing live screen…"
+                        } else {
+                            "Connecting to Sunshine…"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurface,
                         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
                     )
                 }
             } else if (current && image != null) {
-                Image(image, "Still preview of ${focused.app}", contentScale = ContentScale.Fit,
+                Image(
+                    image,
+                    "Still preview of ${focused.app}",
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize().pointerInput(expanded, focused.address) {
-                        if (expanded) detectTransformGestures { _, delta, scale, _ ->
-                            zoom = (zoom * scale).coerceIn(1f, 4f)
-                            val limitX = size.width * (zoom - 1f) / 2f
-                            val limitY = size.height * (zoom - 1f) / 2f
-                            pan = Offset((pan.x + delta.x).coerceIn(-limitX, limitX), (pan.y + delta.y).coerceIn(-limitY, limitY))
-                        } else detectTapGestures(onTap = { onExpand() })
-                    }.graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y })
+                        if (expanded) {
+                            detectTransformGestures { _, delta, scale, _ ->
+                                zoom = (zoom * scale).coerceIn(1f, 4f)
+                                val limitX = size.width * (zoom - 1f) / 2f
+                                val limitY = size.height * (zoom - 1f) / 2f
+                                pan = Offset((pan.x + delta.x).coerceIn(-limitX, limitX), (pan.y + delta.y).coerceIn(-limitY, limitY))
+                            }
+                        } else {
+                            detectTapGestures(onTap = { onExpand() })
+                        }
+                    }.graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                        translationX = pan.x
+                        translationY = pan.y
+                    },
+                )
             } else {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Rounded.DesktopWindows, null, Modifier.size(24.dp), tint = colors.primary)
-                    Text(when {
-                        loading -> "Loading preview…"
-                        !available -> "Controls without video"
-                        error != null -> "Preview unavailable · More → Refresh preview"
-                        else -> "No window preview"
-                    }, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        when {
+                            loading -> "Loading preview…"
+                            !available -> "Controls without video"
+                            error != null -> "Preview unavailable · More → Refresh preview"
+                            else -> "No window preview"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp).align(Alignment.BottomCenter))
-
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (live) {
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Surface(Modifier.size(6.dp), shape = RoundedCornerShape(3.dp), color = if (streaming) colors.primary else colors.onSurfaceVariant) {}
-                    Text(if (streaming) "Live" else "Connecting…", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                Row(
+                    Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Surface(
+                        Modifier.size(6.dp),
+                        shape = RoundedCornerShape(3.dp),
+                        color = if (streaming) colors.primary else colors.onSurfaceVariant,
+                    ) {
+                    }
+                    Text(
+                        if (streaming) "Live" else "Connecting…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                    )
                 }
             } else {
-                Text("Preview", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "Preview",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
 
             if (sunshineIdentityAvailable) {
@@ -154,23 +213,62 @@ internal fun CompanionPreviewViewport(
                     Text(if (live) "Stop" else "Go live", style = MaterialTheme.typography.labelMedium)
                 }
             } else {
-                TextButton(onClick = { pairingDialog = true; onProbeSunshine() }, enabled = !sunshinePairing, modifier = Modifier.heightIn(min = 48.dp)) {
+                TextButton(onClick = {
+                    pairingDialog = true
+                    onProbeSunshine()
+                }, enabled = !sunshinePairing, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("Set up video", style = MaterialTheme.typography.labelMedium)
                 }
             }
-            if (!inputEnabled) Box {
-                IconButton(onClick = { previewOptions = true }) { Icon(Icons.Rounded.MoreHoriz, "Preview options", Modifier.size(20.dp)) }
-                DropdownMenu(expanded = previewOptions, onDismissRequest = { previewOptions = false }) {
-                    if (!live) DropdownMenuItem(text = { Text("Refresh preview") }, enabled = available && focused != null && !loading,
-                        onClick = { previewOptions = false; onRefresh() })
-                    if (!inputEnabled) DropdownMenuItem(text = { Text(if (expanded) "Smaller preview" else "Larger preview") },
-                        onClick = { previewOptions = false; onExpand() })
-                    if (!live && expanded && image != null) {
-                        DropdownMenuItem(text = { Text("Zoom in") }, enabled = zoom < 4f, onClick = { zoom = (zoom + .5f).coerceAtMost(4f); previewOptions = false })
-                        DropdownMenuItem(text = { Text("Fit preview") }, enabled = zoom > 1f, onClick = { zoom = 1f; pan = Offset.Zero; previewOptions = false })
+            if (!inputEnabled) {
+                Box {
+                    IconButton(onClick = {
+                        previewOptions = true
+                    }) { Icon(Icons.Rounded.MoreHoriz, "Preview options", Modifier.size(20.dp)) }
+                    DropdownMenu(expanded = previewOptions, onDismissRequest = { previewOptions = false }) {
+                        if (!live) {
+                            DropdownMenuItem(
+                                text = { Text("Refresh preview") },
+                                enabled = available && focused != null && !loading,
+                                onClick = {
+                                    previewOptions = false
+                                    onRefresh()
+                                },
+                            )
+                        }
+                        if (!inputEnabled) {
+                            DropdownMenuItem(
+                                text = { Text(if (expanded) "Smaller preview" else "Larger preview") },
+                                onClick = {
+                                    previewOptions = false
+                                    onExpand()
+                                },
+                            )
+                        }
+                        if (!live && expanded && image != null) {
+                            DropdownMenuItem(text = { Text("Zoom in") }, enabled = zoom < 4f, onClick = {
+                                zoom = (zoom + .5f).coerceAtMost(4f)
+                                previewOptions =
+                                    false
+                            })
+                            DropdownMenuItem(text = { Text("Fit preview") }, enabled = zoom > 1f, onClick = {
+                                zoom = 1f
+                                pan = Offset.Zero
+                                previewOptions =
+                                    false
+                            })
+                        }
+                        if (live && inputEnabled) {
+                            DropdownMenuItem(
+                                text = { Text("Fit desktop") },
+                                enabled = liveTransform.zoom > 1f,
+                                onClick = {
+                                    onLiveTransform(SunshineViewportTransform())
+                                    previewOptions = false
+                                },
+                            )
+                        }
                     }
-                    if (live && inputEnabled) DropdownMenuItem(text = { Text("Fit desktop") }, enabled = liveTransform.zoom > 1f,
-                        onClick = { onLiveTransform(SunshineViewportTransform()); previewOptions = false })
                 }
             }
         }
@@ -183,12 +281,14 @@ internal fun CompanionPreviewViewport(
                 Text("Screen sharing unavailable", style = MaterialTheme.typography.labelMedium)
             }
         }
-        if (showStreamError && streamErrors.isNotEmpty()) AlertDialog(
-            onDismissRequest = { showStreamError = false },
-            title = { Text("Screen sharing") },
-            text = { Text(streamErrors.joinToString("\n\n")) },
-            confirmButton = { TextButton(onClick = { showStreamError = false }) { Text("Done") } },
-        )
+        if (showStreamError && streamErrors.isNotEmpty()) {
+            AlertDialog(
+                onDismissRequest = { showStreamError = false },
+                title = { Text("Screen sharing") },
+                text = { Text(streamErrors.joinToString("\n\n")) },
+                confirmButton = { TextButton(onClick = { showStreamError = false }) { Text("Done") } },
+            )
+        }
     }
     if (pairingDialog) {
         AlertDialog(
@@ -196,15 +296,30 @@ internal fun CompanionPreviewViewport(
             title = { Text("Pair Sunshine") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(if (sunshinePairingPin == null) "Lumina will create a PIN and begin pairing. Enter it in Sunshine at https://$pairingHost:47990." else "Enter this PIN in Sunshine at https://$pairingHost:47990.")
+                    Text(
+                        if (sunshinePairingPin ==
+                            null
+                        ) {
+                            "Lumina will create a PIN and begin pairing. Enter it in Sunshine at https://$pairingHost:47990."
+                        } else {
+                            "Enter this PIN in Sunshine at https://$pairingHost:47990."
+                        },
+                    )
                     sunshinePairingPin?.let { Text(it, style = MaterialTheme.typography.displaySmall, color = colors.primary) }
                     sunshineError?.let { Text(it, color = colors.error) }
                 }
             },
             confirmButton = {
-                TextButton(onClick = onBeginSunshinePairing, enabled = !sunshinePairing && sunshinePairingPin == null) { Text(if (sunshinePairing) "Pairing…" else "Begin pairing") }
+                TextButton(onClick = onBeginSunshinePairing, enabled = !sunshinePairing && sunshinePairingPin == null) {
+                    Text(if (sunshinePairing) "Pairing…" else "Begin pairing")
+                }
             },
-            dismissButton = { TextButton(onClick = { onCancelSunshinePairing(); pairingDialog = false }) { Text("Cancel") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    onCancelSunshinePairing()
+                    pairingDialog = false
+                }) { Text("Cancel") }
+            },
         )
     }
 }

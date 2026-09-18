@@ -136,16 +136,15 @@ class SessionVideoCanvasGestureTest {
     }
 
     @Test
-    fun absoluteDragReleasedOutsideCanvasStillReleasesRemoteButton() =
-        withScene(RemotePointerMode.ABSOLUTE) { scene, events ->
-            scene.send(PointerEventType.Press, Offset(100f, 200f), 100)
-            scene.send(PointerEventType.Move, Offset(130f, 200f), 120)
-            scene.send(PointerEventType.Move, Offset(450f, 450f), 140)
-            scene.send(PointerEventType.Release, Offset(450f, 450f), 160)
+    fun absoluteDragReleasedOutsideCanvasStillReleasesRemoteButton() = withScene(RemotePointerMode.ABSOLUTE) { scene, events ->
+        scene.send(PointerEventType.Press, Offset(100f, 200f), 100)
+        scene.send(PointerEventType.Move, Offset(130f, 200f), 120)
+        scene.send(PointerEventType.Move, Offset(450f, 450f), 140)
+        scene.send(PointerEventType.Release, Offset(450f, 450f), 160)
 
-            assertEquals(1, events.count { it == Event.AbsoluteDragEnd })
-            assertFalse(events.any { it is Event.AbsoluteTap })
-        }
+        assertEquals(1, events.count { it == Event.AbsoluteDragEnd })
+        assertFalse(events.any { it is Event.AbsoluteTap })
+    }
 
     @Test
     fun modalCancellationReleasesAbsoluteDragAndCollaborationPointer() = withScene(

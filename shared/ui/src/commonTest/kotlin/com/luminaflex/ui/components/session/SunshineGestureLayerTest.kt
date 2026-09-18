@@ -13,7 +13,10 @@ class SunshineGestureLayerTest {
 
     @Test fun letterboxIsRejected() {
         assertNull(SunshineViewportMath.mapToNormalized(Offset(500f, 2f), display, video, SunshineViewportTransform()))
-        assertEquals(Offset(.5f, .5f), SunshineViewportMath.mapToNormalized(Offset(500f, 300f), display, video, SunshineViewportTransform()))
+        assertEquals(
+            Offset(.5f, .5f),
+            SunshineViewportMath.mapToNormalized(Offset(500f, 300f), display, video, SunshineViewportTransform()),
+        )
     }
 
     @Test fun zoomPanMappingIsInverseOfTransform() {
@@ -42,7 +45,13 @@ class SunshineGestureLayerTest {
         val next = SunshineViewportMath.followPointer(display, video, zoomed, Offset(2f, 300f))
         assertTrue(next.pan.x > 0f)
 
-        val bounded = SunshineViewportMath.followPointer(display, video, SunshineViewportTransform(2f, Offset(499f, 0f)), Offset(0f, 300f), maxStepFraction = 1f)
+        val bounded = SunshineViewportMath.followPointer(
+            display,
+            video,
+            SunshineViewportTransform(2f, Offset(499f, 0f)),
+            Offset(0f, 300f),
+            maxStepFraction = 1f,
+        )
         assertEquals(500f, bounded.pan.x, 0.001f)
     }
 
@@ -51,7 +60,16 @@ class SunshineGestureLayerTest {
         val next = SunshineViewportMath.followVideoPointer(display, video, zoomed, Offset(video.width, video.height / 2f))
         assertTrue(next.pan.x < 0f)
 
-        val bounded = SunshineViewportMath.followVideoPointer(display, video, SunshineViewportTransform(2f, Offset(-499f, 0f)), Offset(video.width, video.height / 2f), maxStepFraction = 1f)
+        val bounded = SunshineViewportMath.followVideoPointer(
+            display,
+            video,
+            SunshineViewportTransform(2f, Offset(-499f, 0f)),
+            Offset(
+                video.width,
+                video.height / 2f,
+            ),
+            maxStepFraction = 1f,
+        )
         assertEquals(-500f, bounded.pan.x, 0.001f)
     }
 

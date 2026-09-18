@@ -15,15 +15,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.CompanionFavorite
 import com.luminaflex.domain.model.CompanionFavoriteSource
 import com.luminaflex.engine.protocol.DesktopCompanionAction
@@ -35,11 +35,13 @@ import com.luminaflex.ui.platform.rememberLuminaHaptics
 internal fun deckCatalog(snapshot: DesktopCompanionSnapshot): List<CompanionFavorite> {
     if (!snapshot.supported) return emptyList()
     val menu = CompanionMenuIndex(snapshot.menu)
-    return (snapshot.shortcuts.filter { it.id.isNotBlank() && it.label.isNotBlank() }.map {
-        CompanionFavorite(CompanionFavoriteSource.SHORTCUT, it.id, it.label)
-    } + snapshot.menu.filter { menu.action(it.id) != null }.map {
-        CompanionFavorite(CompanionFavoriteSource.MENU, it.id, it.label)
-    }).distinctBy { it.key }
+    return (
+        snapshot.shortcuts.filter { it.id.isNotBlank() && it.label.isNotBlank() }.map {
+            CompanionFavorite(CompanionFavoriteSource.SHORTCUT, it.id, it.label)
+        } + snapshot.menu.filter { menu.action(it.id) != null }.map {
+            CompanionFavorite(CompanionFavoriteSource.MENU, it.id, it.label)
+        }
+        ).distinctBy { it.key }
 }
 
 internal fun starterDeck(snapshot: DesktopCompanionSnapshot): List<CompanionFavorite> {
@@ -78,12 +80,17 @@ internal fun CompanionActionDeck(
                 Spacer(Modifier.width(6.dp))
                 Text("Edit")
             }
-            if (onDismiss != null) IconButton(onClick = onDismiss) {
-                Icon(Icons.Rounded.Close, "Close deck")
+            if (onDismiss != null) {
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, "Close deck")
+                }
             }
         }
         if (pads.isEmpty()) {
-            Text(if (compact) "No actions pinned" else "Choose shortcuts and menu actions from this computer to build your deck.", style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge)
+            Text(
+                if (compact) "No actions pinned" else "Choose shortcuts and menu actions from this computer to build your deck.",
+                style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+            )
             OutlinedButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Choose buttons") }
         } else {
             BoxWithConstraints {
@@ -100,10 +107,17 @@ internal fun CompanionActionDeck(
                                         !enabled -> unavailableReason ?: "Desktop actions are disabled."
                                         else -> null
                                     }
-                                    DeckPad(favorite, action != null && enabled,
+                                    DeckPad(
+                                        favorite,
+                                        action != null && enabled,
                                         disabledReason,
-                                        snapshot.menu.firstOrNull { it.id == favorite.id && favorite.source == CompanionFavoriteSource.MENU }?.icon,
-                                        Modifier.weight(1f).fillMaxHeight(), compact, padHeight) { action?.let(onInvoke) }
+                                        snapshot.menu.firstOrNull {
+                                            it.id == favorite.id && favorite.source == CompanionFavoriteSource.MENU
+                                        }?.icon,
+                                        Modifier.weight(1f).fillMaxHeight(),
+                                        compact,
+                                        padHeight,
+                                    ) { action?.let(onInvoke) }
                                 }
                             }
                             repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -124,7 +138,7 @@ internal fun CompanionActionDeck(
 private fun DeckPad(
     favorite: CompanionFavorite,
     enabled: Boolean,
-        status: String?,
+    status: String?,
     hostIcon: com.luminaflex.engine.protocol.DesktopCompanionAsset?,
     modifier: Modifier,
     compact: Boolean,
@@ -137,7 +151,10 @@ private fun DeckPad(
     val colors = MaterialTheme.colorScheme
     // Direct press feedback stays instantaneous for frequently repeated controls.
     Surface(
-        onClick = { haptics.perform(LuminaHapticType.Tap); onClick() },
+        onClick = {
+            haptics.perform(LuminaHapticType.Tap)
+            onClick()
+        },
         enabled = enabled,
         interactionSource = interaction,
         modifier = modifier.heightIn(min = padHeight).graphicsLayer {
@@ -147,18 +164,62 @@ private fun DeckPad(
             status?.let { stateDescription = "Unavailable: $it" }
         },
         shape = RoundedCornerShape(if (compact) 4.dp else 8.dp),
-        color = colors.primary.copy(alpha = if (pressed) 0.22f else if (compact) 0.045f else 0.07f),
+        color = colors.primary.copy(
+            alpha = if (pressed) {
+                0.22f
+            } else if (compact) {
+                0.045f
+            } else {
+                0.07f
+            },
+        ),
         contentColor = if (enabled) colors.onSurface else colors.onSurfaceVariant,
-        border = BorderStroke(if (pressed) 2.dp else 1.dp, colors.primary.copy(alpha = if (pressed) 0.9f else if (compact) 0.22f else 0.3f)),
+        border = BorderStroke(
+            if (pressed) 2.dp else 1.dp,
+            colors.primary.copy(
+                alpha = if (pressed) {
+                    0.9f
+                } else if (compact) {
+                    0.22f
+                } else {
+                    0.3f
+                },
+            ),
+        ),
     ) {
         val bitmap = remember(hostIcon) { hostIcon?.let { decodeCompanionIcon(it.dataBase64, it.mimeType, it.width, it.height) } }
         val iconTint = if (hostIcon?.kind == "menu_glyph") {
             if (enabled) colors.onSurface else colors.onSurfaceVariant
-        } else if (enabled) colors.primary else colors.onSurfaceVariant
+        } else if (enabled) {
+            colors.primary
+        } else {
+            colors.onSurfaceVariant
+        }
         if (compact) {
-            Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (bitmap != null) Image(bitmap, null, Modifier.size(22.dp), contentScale = ContentScale.Fit, colorFilter = if (hostIcon?.kind == "menu_glyph") androidx.compose.ui.graphics.ColorFilter.tint(iconTint) else null)
-                else Icon(deckIcon(favorite), null, Modifier.size(22.dp), tint = iconTint)
+            Row(
+                Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (bitmap !=
+                    null
+                ) {
+                    Image(
+                        bitmap,
+                        null,
+                        Modifier.size(22.dp),
+                        contentScale = ContentScale.Fit,
+                        colorFilter = if (hostIcon?.kind ==
+                            "menu_glyph"
+                        ) {
+                            androidx.compose.ui.graphics.ColorFilter.tint(iconTint)
+                        } else {
+                            null
+                        },
+                    )
+                } else {
+                    Icon(deckIcon(favorite), null, Modifier.size(22.dp), tint = iconTint)
+                }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(favorite.label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     if (status != null) Text(status, style = MaterialTheme.typography.labelSmall)
@@ -166,8 +227,25 @@ private fun DeckPad(
             }
         } else {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (bitmap != null) Image(bitmap, null, Modifier.size(32.dp), contentScale = ContentScale.Fit, colorFilter = if (hostIcon?.kind == "menu_glyph") androidx.compose.ui.graphics.ColorFilter.tint(iconTint) else null)
-                else Icon(deckIcon(favorite), null, Modifier.size(32.dp), tint = iconTint)
+                if (bitmap !=
+                    null
+                ) {
+                    Image(
+                        bitmap,
+                        null,
+                        Modifier.size(32.dp),
+                        contentScale = ContentScale.Fit,
+                        colorFilter = if (hostIcon?.kind ==
+                            "menu_glyph"
+                        ) {
+                            androidx.compose.ui.graphics.ColorFilter.tint(iconTint)
+                        } else {
+                            null
+                        },
+                    )
+                } else {
+                    Icon(deckIcon(favorite), null, Modifier.size(32.dp), tint = iconTint)
+                }
                 Spacer(Modifier.weight(1f))
                 Text(favorite.label, style = MaterialTheme.typography.titleMedium)
                 if (status != null) Text(status, style = MaterialTheme.typography.bodySmall)
@@ -192,8 +270,17 @@ private fun deckIcon(favorite: CompanionFavorite): ImageVector = when (favorite.
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DeckEditor(catalog: List<CompanionFavorite>, favorites: List<CompanionFavorite>, onToggle: (CompanionFavorite) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), dragHandle = null) {
+private fun DeckEditor(
+    catalog: List<CompanionFavorite>,
+    favorites: List<CompanionFavorite>,
+    onToggle: (CompanionFavorite) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        dragHandle = null,
+    ) {
         DeckEditorContent(catalog, favorites, onToggle, onDismiss, Modifier.imePadding())
     }
 }
@@ -218,20 +305,45 @@ internal fun DeckEditorContent(
                 TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") }
             }
         }
-        item(key = "intro") { Text("Choose buttons for this computer. Changes save as you go.", style = MaterialTheme.typography.bodyMedium) }
+        item(key = "intro") {
+            Text("Choose buttons for this computer. Changes save as you go.", style = MaterialTheme.typography.bodyMedium)
+        }
         item(key = "search") {
-            OutlinedTextField(query, { query = it }, label = { Text("Find an action") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(query, {
+                query = it
+            }, label = { Text("Find an action") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         }
         if (choices.isEmpty()) item(key = "empty") { Text("No actions found.", modifier = Modifier.padding(vertical = 20.dp)) }
         items(choices, key = { it.key }) { favorite ->
-            Surface(checked = favorite.key in selected, onCheckedChange = { onToggle(favorite) }, color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp)) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(
+                checked = favorite.key in selected,
+                onCheckedChange = { onToggle(favorite) },
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Icon(deckIcon(favorite), null, Modifier.padding(end = 14.dp).size(24.dp), tint = MaterialTheme.colorScheme.primary)
                     Column(Modifier.weight(1f)) {
                         Text(favorite.label, style = MaterialTheme.typography.bodyLarge)
-                        Text(if (favorite.key !in available) "Unavailable · tap to remove" else if (favorite.source == CompanionFavoriteSource.MENU) "Menu action" else "Shortcut",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            if (favorite.key !in
+                                available
+                            ) {
+                                "Unavailable · tap to remove"
+                            } else if (favorite.source ==
+                                CompanionFavoriteSource.MENU
+                            ) {
+                                "Menu action"
+                            } else {
+                                "Shortcut"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                     Checkbox(checked = favorite.key in selected, onCheckedChange = null, modifier = Modifier.clearAndSetSemantics {})
                 }

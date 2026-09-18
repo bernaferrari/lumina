@@ -4,18 +4,17 @@ import com.luminaflex.engine.platform.resolveUploadStagingDirectory
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.copyTo
 import io.github.vinceglb.filekit.name
+import okio.Path.Companion.toPath
 import kotlin.random.Random
 import kotlin.time.Clock
-import okio.Path.Companion.toPath
 
 /** Local identity for one staged file-transfer task. It never crosses the protocol boundary. */
 @JvmInline
 internal value class FileTransferTaskId(val value: String)
 
-internal fun newFileTransferTaskId(): FileTransferTaskId =
-    FileTransferTaskId(
-        "${Clock.System.now().toEpochMilliseconds().toString(36)}_${Random.nextLong().toString(16)}",
-    )
+internal fun newFileTransferTaskId(): FileTransferTaskId = FileTransferTaskId(
+    "${Clock.System.now().toEpochMilliseconds().toString(36)}_${Random.nextLong().toString(16)}",
+)
 
 internal fun stagedTransferFileName(kind: String, taskId: FileTransferTaskId, sourceName: String): String {
     val safeKind = LuminaOkio.sanitizeFileName(kind)

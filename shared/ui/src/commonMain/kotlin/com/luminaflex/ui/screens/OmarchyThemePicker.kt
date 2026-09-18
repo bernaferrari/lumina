@@ -19,11 +19,7 @@ import com.luminaflex.ui.theme.OmarchyWebsiteTheme
 import com.luminaflex.ui.theme.omarchyWebsiteThemes
 
 @Composable
-internal fun OmarchyThemePicker(
-    selectedAccent: String,
-    onAccentSelected: (String) -> Unit,
-    onModeSelected: (String) -> Unit,
-) {
+internal fun OmarchyThemePicker(selectedAccent: String, onAccentSelected: (String) -> Unit, onModeSelected: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Omarchy themes", style = MaterialTheme.typography.titleMedium)
         BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
@@ -33,7 +29,9 @@ internal fun OmarchyThemePicker(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         row.forEach { theme ->
                             ThemePreview(
-                                theme, selectedAccent == "omarchy:${theme.id}", Modifier.weight(1f),
+                                theme,
+                                selectedAccent == "omarchy:${theme.id}",
+                                Modifier.weight(1f),
                             ) {
                                 onAccentSelected("omarchy:${theme.id}")
                                 onModeSelected(if (theme.dark) "dark" else "light")
@@ -65,7 +63,14 @@ private fun ThemePreview(theme: OmarchyWebsiteTheme, selected: Boolean, modifier
                     Box(Modifier.fillMaxWidth(0.8f).height(4.dp).background(theme.foreground.copy(alpha = 0.2f), RoundedCornerShape(2.dp)))
                 }
                 Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                    if (selected) Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = theme.accent, modifier = Modifier.size(18.dp))
+                    if (selected) {
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = "Selected",
+                            tint = theme.accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
             }
             Text(theme.name, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)

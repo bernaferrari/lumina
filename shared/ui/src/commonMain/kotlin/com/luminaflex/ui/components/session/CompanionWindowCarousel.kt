@@ -12,19 +12,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.CornerRadius
-import kotlin.math.abs
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.DesktopCompanionAction
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.engine.protocol.DesktopCompanionWindow
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
-import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 internal fun carouselWindows(snapshot: DesktopCompanionSnapshot): List<DesktopCompanionWindow> {
     val active = snapshot.workspaces.firstOrNull { it.active }
@@ -67,13 +67,15 @@ internal fun CompanionWindowCarousel(
     val focusedPage = windows.indexOfFirst { it.focused }.coerceAtLeast(0)
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().height(76.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { carouselDirection(snapshot, enabled, false)?.let(invoke) },
+        IconButton(
+            onClick = { carouselDirection(snapshot, enabled, false)?.let(invoke) },
             enabled = carouselDirection(snapshot, enabled, false) != null,
             modifier = Modifier.semantics {
                 if (carouselDirection(snapshot, enabled, false) == null && unavailableReason != null) {
                     stateDescription = "Unavailable: $unavailableReason"
                 }
-            }) {
+            },
+        ) {
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Focus window left")
         }
         key(snapshot.workspaces.firstOrNull { it.active }?.id) {
@@ -139,21 +141,29 @@ internal fun CompanionWindowCarousel(
                 }
             }
             BoxWithConstraints(Modifier.weight(1f)) {
-                HorizontalPager(state = pager, pageSize = PageSize.Fixed(56.dp),
-                    contentPadding = PaddingValues(horizontal = ((maxWidth - 56.dp) / 2).coerceAtLeast(0.dp)), pageSpacing = 10.dp,
+                HorizontalPager(
+                    state = pager,
+                    pageSize = PageSize.Fixed(56.dp),
+                    contentPadding = PaddingValues(horizontal = ((maxWidth - 56.dp) / 2).coerceAtLeast(0.dp)),
+                    pageSpacing = 10.dp,
                     userScrollEnabled = enabled,
                     flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(5)),
-                    key = { windows[it].address }, modifier = Modifier.fillMaxWidth().height(64.dp)) { page ->
+                    key = { windows[it].address },
+                    modifier = Modifier.fillMaxWidth().height(64.dp),
+                ) { page ->
                     val window = windows[page]
                     val centered = window.address == (requestedAddress ?: focusedAddress)
-                    Surface(onClick = {
-                        if (!window.focused) {
-                            requestedAddress = window.address
-                            requestedRevision = snapshot.revision.takeIf { it > 0L }
-                            invoke(DesktopCompanionAction("focus_window", window.address))
-                        }
-                        scope.launch { pager.animateScrollToPage(page) }
-                    }, enabled = enabled, shape = RoundedCornerShape(10.dp),
+                    Surface(
+                        onClick = {
+                            if (!window.focused) {
+                                requestedAddress = window.address
+                                requestedRevision = snapshot.revision.takeIf { it > 0L }
+                                invoke(DesktopCompanionAction("focus_window", window.address))
+                            }
+                            scope.launch { pager.animateScrollToPage(page) }
+                        },
+                        enabled = enabled,
+                        shape = RoundedCornerShape(10.dp),
                         color = if (centered) colors.primary.copy(alpha = .12f) else androidx.compose.ui.graphics.Color.Transparent,
                         modifier = Modifier.size(56.dp).graphicsLayer {
                             val proximity = (1f - abs(pager.currentPage - page + pager.currentPageOffsetFraction)).coerceIn(0f, 1f)
@@ -162,9 +172,14 @@ internal fun CompanionWindowCarousel(
                             alpha = .65f + .35f * proximity
                         }.drawWithContent {
                             drawContent()
-                            if (centered) drawRoundRect(colors.primary,
-                                Offset((size.width - 18.dp.toPx()) / 2f, size.height - 3.dp.toPx()),
-                                Size(18.dp.toPx(), 2.dp.toPx()), CornerRadius(1.dp.toPx()))
+                            if (centered) {
+                                drawRoundRect(
+                                    colors.primary,
+                                    Offset((size.width - 18.dp.toPx()) / 2f, size.height - 3.dp.toPx()),
+                                    Size(18.dp.toPx(), 2.dp.toPx()),
+                                    CornerRadius(1.dp.toPx()),
+                                )
+                            }
                         }.semantics {
                             contentDescription = "${companionWindowLabel(window)}: ${window.title}"
                             selected = window.focused
@@ -173,22 +188,32 @@ internal fun CompanionWindowCarousel(
                                 !enabled && unavailableReason != null -> "Unavailable: $unavailableReason"
                                 else -> "Tap to focus"
                             }
-                        }) {
+                        },
+                    ) {
                         Box(Modifier.padding(12.dp), contentAlignment = Alignment.Center) {
-                            if (window.icon != null) WindowStoryIcon(window, Modifier.size(28.dp))
-                            else Text(companionWindowLabel(window).take(1), style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
+                            if (window.icon != null) {
+                                WindowStoryIcon(window, Modifier.size(28.dp))
+                            } else {
+                                Text(
+                                    companionWindowLabel(window).take(1),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = colors.onSurface,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-        IconButton(onClick = { carouselDirection(snapshot, enabled, true)?.let(invoke) },
+        IconButton(
+            onClick = { carouselDirection(snapshot, enabled, true)?.let(invoke) },
             enabled = carouselDirection(snapshot, enabled, true) != null,
             modifier = Modifier.semantics {
                 if (carouselDirection(snapshot, enabled, true) == null && unavailableReason != null) {
                     stateDescription = "Unavailable: $unavailableReason"
                 }
-            }) {
+            },
+        ) {
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Focus window right")
         }
     }
@@ -212,7 +237,9 @@ internal fun companionWindowLabel(window: com.luminaflex.engine.protocol.Desktop
                 .joinToString(" ") { it.replaceFirstChar { char -> char.uppercase() } }
             if (app.endsWith("-Default", ignoreCase = true)) {
                 window.title.substringAfterLast(" - ").trim().ifBlank { label }
-            } else label.ifBlank { "Application" }
+            } else {
+                label.ifBlank { "Application" }
+            }
         }
     }
 }

@@ -1,7 +1,7 @@
 package com.luminaflex.ui.platform
 
-import android.graphics.Bitmap
 import android.content.ContentValues
+import android.graphics.Bitmap
 import android.os.Build
 import android.provider.MediaStore
 import com.luminaflex.ui.preview.HostPreviewAndroid
@@ -39,18 +39,22 @@ actual fun saveScreenshotPng(width: Int, height: Int, rgba: ByteArray, stride: I
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
         val uri = ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-        if (uri == null) null else runCatching {
-            ctx.contentResolver.openOutputStream(uri).use { output ->
-                checkNotNull(output)
-                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
-            }
-            values.clear()
-            values.put(MediaStore.Images.Media.IS_PENDING, 0)
-            ctx.contentResolver.update(uri, values, null, null)
-            uri.toString()
-        }.getOrElse {
-            ctx.contentResolver.delete(uri, null, null)
+        if (uri == null) {
             null
+        } else {
+            runCatching {
+                ctx.contentResolver.openOutputStream(uri).use { output ->
+                    checkNotNull(output)
+                    check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+                }
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                ctx.contentResolver.update(uri, values, null, null)
+                uri.toString()
+            }.getOrElse {
+                ctx.contentResolver.delete(uri, null, null)
+                null
+            }
         }
     } else {
         val dir = File(ctx.filesDir, "screenshots").apply { mkdirs() }

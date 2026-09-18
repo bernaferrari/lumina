@@ -41,6 +41,8 @@ class CompanionLiveRemoteTest {
                 .config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals(1, pairingRequests)
             assertFalse(scene.nodes().any { it.hasText("Go live") || it.hasText("Preview") })
-        } finally { scene.close() }
+        } finally {
+            scene.close()
+        }
     }
 }

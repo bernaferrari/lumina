@@ -1,7 +1,5 @@
 package com.luminaflex.ui.components.session
 
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -11,15 +9,18 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -27,22 +28,20 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.luminaflex.engine.protocol.DesktopCompanionAction
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
@@ -119,15 +118,24 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
 
     val hasArrangementUi = destinations.isNotEmpty() || windows.size > 1 || geometry.isNotEmpty()
 
-
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (geometry.isNotEmpty()) {
             Canvas(
-                Modifier.fillMaxWidth().height(192.dp).zIndex(if (draggingAddress != null) 2f else 0f).onGloballyPositioned { mapBounds = it.boundsInRoot() }
+                Modifier.fillMaxWidth().height(192.dp).zIndex(
+                    if (draggingAddress !=
+                        null
+                    ) {
+                        2f
+                    } else {
+                        0f
+                    },
+                ).onGloballyPositioned { mapBounds = it.boundsInRoot() }
                     .pointerInput(geometry, enabled) {
                         detectTapGestures { position ->
-                            if (latestEnabled) companionWindowAt(geometry, size.width.toFloat(), size.height.toFloat(), position, 8.dp.toPx())?.let {
-                                latestInvoke(DesktopCompanionAction("focus_window", it))
+                            if (latestEnabled) {
+                                companionWindowAt(geometry, size.width.toFloat(), size.height.toFloat(), position, 8.dp.toPx())?.let {
+                                    latestInvoke(DesktopCompanionAction("focus_window", it))
+                                }
                             }
                         }
                     }
@@ -146,7 +154,13 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                             8.dp.toPx(),
                                             handle,
                                         )
-                                        else -> companionWindowAt(geometry, size.width.toFloat(), size.height.toFloat(), position, 8.dp.toPx())
+                                        else -> companionWindowAt(
+                                            geometry,
+                                            size.width.toFloat(),
+                                            size.height.toFloat(),
+                                            position,
+                                            8.dp.toPx(),
+                                        )
                                     }
                                     draggingAddress = address
                                     if (draggingAddress != null) {
@@ -221,21 +235,29 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                                     ),
                                                 )
                                             }
-                                            else -> if (target != null) move(address, target) else {
+                                            else -> if (target != null) {
+                                                move(address, target)
+                                            } else {
                                                 moveCancelled = true
                                                 gestureStatus = "Move cancelled; release over a workspace to commit."
                                             }
                                         }
                                     }
                                 },
-                                onDrag = { change, amount -> if (draggingAddress != null) { change.consume(); dragPoint += amount } },
+                                onDrag = { change, amount ->
+                                    if (draggingAddress != null) {
+                                        change.consume()
+                                        dragPoint += amount
+                                    }
+                                },
                             )
                         } finally {
                             draggingAddress = null
                             draggingMode = null
                         }
                     }.semantics {
-                        contentDescription = "Workspace layout. Tap a window to focus. In arrange mode, hold a tile and release on a measured target to commit; release outside to cancel."
+                        contentDescription =
+                            "Workspace layout. Tap a window to focus. In arrange mode, hold a tile and release on a measured target to commit; release outside to cancel."
                     },
             ) {
                 val inset = 8.dp.toPx()
@@ -271,7 +293,15 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         Offset(x, y),
                         tileSize,
                         cornerRadius = CornerRadius(8.dp.toPx()),
-                        style = Stroke(if (tile.address == draggingAddress || tile.address == focused.address) 2.dp.toPx() else 1.dp.toPx()),
+                        style = Stroke(
+                            if (tile.address == draggingAddress ||
+                                tile.address == focused.address
+                            ) {
+                                2.dp.toPx()
+                            } else {
+                                1.dp.toPx()
+                            },
+                        ),
                     )
                     if (tileSize.width > 40.dp.toPx() && tileSize.height > 24.dp.toPx()) {
                         val window = windows.firstOrNull { it.address == tile.address }
@@ -330,25 +360,38 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                             color = scheme.onSurfaceVariant,
                         )
                     }
-                    IconButton(onClick = { arranging = false; draggingAddress = null; draggingMode = null }) {
+                    IconButton(onClick = {
+                        arranging = false
+                        draggingAddress = null
+                        draggingMode = null
+                    }) {
                         Icon(Icons.Rounded.Close, "Done arranging")
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(
-                        onClick = { arrangementMode = "workspace_move"; gestureStatus = null },
+                        onClick = {
+                            arrangementMode = "workspace_move"
+                            gestureStatus = null
+                        },
                         enabled = destinations.isNotEmpty(),
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) { Text("Workspace") }
                     TextButton(
-                        onClick = { arrangementMode = "reorder"; gestureStatus = null },
+                        onClick = {
+                            arrangementMode = "reorder"
+                            gestureStatus = null
+                        },
                         enabled = windows.size > 1,
                         modifier = Modifier.heightIn(min = 48.dp).semantics {
                             if (!canReorder) stateDescription = "Unavailable: host tile reorder dispatch is not advertised."
                         },
                     ) { Text("Reorder tiles") }
                     TextButton(
-                        onClick = { arrangementMode = "resize"; gestureStatus = null },
+                        onClick = {
+                            arrangementMode = "resize"
+                            gestureStatus = null
+                        },
                         enabled = geometry.isNotEmpty(),
                         modifier = Modifier.heightIn(min = 48.dp).semantics {
                             if (!canResize) stateDescription = "Unavailable: host tile resize dispatch is not advertised."
@@ -358,8 +401,11 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                 when (arrangementMode) {
                     "reorder" -> {
                         Text(
-                            if (canReorder) "Hold the focused tile and release over another tile, or choose a destination."
-                            else "Tile reorder unavailable: this host has no validated Hyprland dispatcher; no keyboard chord was guessed.",
+                            if (canReorder) {
+                                "Hold the focused tile and release over another tile, or choose a destination."
+                            } else {
+                                "Tile reorder unavailable: this host has no validated Hyprland dispatcher; no keyboard chord was guessed."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (canReorder) scheme.onSurfaceVariant else scheme.error,
                             modifier = Modifier.semantics {
@@ -410,8 +456,11 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                     }
                     "resize" -> {
                         Text(
-                            if (canResize) "Hold the focused tile’s corner handle and release inside the layout, or use a size button."
-                            else "Tile resize unavailable: this host has no validated Hyprland dispatcher; no keyboard chord was guessed.",
+                            if (canResize) {
+                                "Hold the focused tile’s corner handle and release inside the layout, or use a size button."
+                            } else {
+                                "Tile resize unavailable: this host has no validated Hyprland dispatcher; no keyboard chord was guessed."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (canResize) scheme.onSurfaceVariant else scheme.error,
                             modifier = Modifier.semantics {
@@ -451,13 +500,23 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                     Text(
                         status,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (status.contains("unavailable", ignoreCase = true) || status.contains("no validated", ignoreCase = true)) scheme.error else scheme.onSurfaceVariant,
+                        color = if (status.contains("unavailable", ignoreCase = true) ||
+                            status.contains("no validated", ignoreCase = true)
+                        ) {
+                            scheme.error
+                        } else {
+                            scheme.onSurfaceVariant
+                        },
                         modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
             }
         }
-        if (arranging && arrangementMode == "workspace_move" && "move_window_to_workspace" in snapshot.capabilities && destinations.isNotEmpty()) {
+        if (arranging &&
+            arrangementMode == "workspace_move" &&
+            "move_window_to_workspace" in snapshot.capabilities &&
+            destinations.isNotEmpty()
+        ) {
             LazyRow(
                 modifier = Modifier.onGloballyPositioned {
                     dropBounds = it.boundsInRoot()
@@ -581,9 +640,16 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                             },
                                             onDragEnd = {
                                                 val address = draggingAddress
-                                                val target = companionWindowDropTarget(dragPoint, dropBounds, destinationIds, destinationBounds)
+                                                val target =
+                                                    companionWindowDropTarget(dragPoint, dropBounds, destinationIds, destinationBounds)
                                                 draggingAddress = null
-                                                if (address != null && target != null) move(address, target) else if (address != null) moveCancelled = true
+                                                if (address != null &&
+                                                    target != null
+                                                ) {
+                                                    move(address, target)
+                                                } else if (address != null) {
+                                                    moveCancelled = true
+                                                }
                                             },
                                             onDrag = { change, delta ->
                                                 change.consume()
@@ -629,11 +695,13 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
             }
         }
         if (!arranging && hasArrangementUi) {
-            TextButton(onClick = { arranging = true; gestureStatus = null }, enabled = true, shape = RoundedCornerShape(8.dp)) {
+            TextButton(onClick = {
+                arranging = true
+                gestureStatus = null
+            }, enabled = true, shape = RoundedCornerShape(8.dp)) {
                 Text("Arrange windows")
             }
         }
-
     }
 }
 
@@ -702,7 +770,11 @@ internal fun companionWindowAt(tiles: List<CompanionWindowTile>, width: Float, h
     val scale = minOf((width - inset * 2) / extentX, (height - inset * 2) / extentY)
     val origin = Offset((width - extentX * scale) / 2, (height - extentY * scale) / 2)
     return tiles.asReversed().firstOrNull { tile ->
-        Rect(origin.x + tile.left * scale, origin.y + tile.top * scale,
-            origin.x + (tile.left + tile.width) * scale, origin.y + (tile.top + tile.height) * scale).contains(position)
+        Rect(
+            origin.x + tile.left * scale,
+            origin.y + tile.top * scale,
+            origin.x + (tile.left + tile.width) * scale,
+            origin.y + (tile.top + tile.height) * scale,
+        ).contains(position)
     }?.address
 }

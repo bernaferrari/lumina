@@ -1,19 +1,13 @@
 package com.luminaflex.ui.components.session
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,9 +19,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.*
@@ -78,7 +73,10 @@ internal fun CompanionLiveRemote(
     val focused = snapshot.windows.firstOrNull { it.focused }
     val workspace = snapshot.workspaces.firstOrNull { it.active }
     LaunchedEffect(fitRequest) { transform = SunshineViewportTransform() }
-    LaunchedEffect(viewport, videoSize) { transform = transform.copy(pan = SunshineViewportMath.clampPan(viewport, videoSize, transform.zoom, transform.pan)) }
+    LaunchedEffect(viewport, videoSize) {
+        transform =
+            transform.copy(pan = SunshineViewportMath.clampPan(viewport, videoSize, transform.zoom, transform.pan))
+    }
     LaunchedEffect(paired) { if (paired) pairingDialog = false }
     LaunchedEffect(keyboardGate.enabled, videoWanted) {
         if (!keyboardGate.enabled) {
@@ -89,52 +87,99 @@ internal fun CompanionLiveRemote(
 
     BoxWithConstraints(modifier.fillMaxSize().then(if (keyboard) Modifier.imePadding() else Modifier)) {
         val video: @Composable (Modifier) -> Unit = { videoModifier ->
-            Box(videoModifier.clip(RoundedCornerShape(12.dp)).background(colors.background)
-                .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
-                .semantics {
-                    contentDescription = "Remote desktop video"
-                    if (!inputEnabled) {
-                        stateDescription = unavailableReason ?: when {
-                            !videoWanted -> "Video is turned off."
-                            !live -> "Live video is not streaming."
-                            else -> "Desktop input is disabled."
+            Box(
+                videoModifier.clip(RoundedCornerShape(12.dp)).background(colors.background)
+                    .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
+                    .semantics {
+                        contentDescription = "Remote desktop video"
+                        if (!inputEnabled) {
+                            stateDescription = unavailableReason ?: when {
+                                !videoWanted -> "Video is turned off."
+                                !live -> "Live video is not streaming."
+                                else -> "Desktop input is disabled."
+                            }
                         }
                     }
-                }
-                .then(if (inputEnabled) Modifier.sunshineGestures(mode, viewport, videoSize, transform, { transform = it }, { controller?.sendInput(it.toSunshineInput()) }) else Modifier),
-                contentAlignment = Alignment.Center) {
+                    .then(
+                        if (inputEnabled) {
+                            Modifier.sunshineGestures(mode, viewport, videoSize, transform, {
+                                transform = it
+                            }, { controller?.sendInput(it.toSunshineInput()) })
+                        } else {
+                            Modifier
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
                 // Keep the native view attached through connecting/failure; no still-image fallback.
-                if (controller != null) BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    val ratio = videoSize.width / videoSize.height
-                    val width = minOf(maxWidth, maxHeight * ratio)
-                    SunshineVideoSurface(controller, Modifier.size(width, width / ratio), transform.zoom, transform.pan.x, transform.pan.y, videoSize.width.toInt(), videoSize.height.toInt())
+                if (controller != null) {
+                    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        val ratio = videoSize.width / videoSize.height
+                        val width = minOf(maxWidth, maxHeight * ratio)
+                        SunshineVideoSurface(
+                            controller,
+                            Modifier.size(width, width / ratio),
+                            transform.zoom,
+                            transform.pan.x,
+                            transform.pan.y,
+                            videoSize.width.toInt(),
+                            videoSize.height.toInt(),
+                        )
+                    }
                 }
-                if (!live) Surface(color = colors.background.copy(alpha = .94f), modifier = Modifier.fillMaxSize()) {
-                    Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
-                        val failure = error ?: stream.error
-                        when {
-                            pairing -> { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp); Text("Waiting for pairing…") }
-                            failure != null || stream.phase == SunshineStreamPhase.FAILED -> {
-                                Icon(Icons.Rounded.WifiOff, null, Modifier.size(28.dp))
-                                Text("Video interrupted", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-                                Text(failure ?: "The stream stopped.", modifier = Modifier.widthIn(max = 300.dp), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, color = colors.onSurfaceVariant)
-                                if (paired) TextButton(onClick = onRetry) { Text("Retry") }
-                                else Button(onClick = { pairingDialog = true }) { Text("Pair Sunshine") }
+                if (!live) {
+                    Surface(color = colors.background.copy(alpha = .94f), modifier = Modifier.fillMaxSize()) {
+                        Column(
+                            Modifier.fillMaxSize().padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                        ) {
+                            val failure = error ?: stream.error
+                            when {
+                                pairing -> {
+                                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                                    Text("Waiting for pairing…")
+                                }
+                                failure != null || stream.phase == SunshineStreamPhase.FAILED -> {
+                                    Icon(Icons.Rounded.WifiOff, null, Modifier.size(28.dp))
+                                    Text("Video interrupted", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                                    Text(
+                                        failure ?: "The stream stopped.",
+                                        modifier = Modifier.widthIn(max = 300.dp),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        textAlign = TextAlign.Center,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                    if (paired) {
+                                        TextButton(onClick = onRetry) { Text("Retry") }
+                                    } else {
+                                        Button(onClick = { pairingDialog = true }) { Text("Pair Sunshine") }
+                                    }
+                                }
+                                !paired -> {
+                                    Icon(Icons.Rounded.ScreenShare, null, Modifier.size(28.dp))
+                                    Text("Connect live video", style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        "Pair with Sunshine once on this computer.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Button(onClick = { pairingDialog = true }) { Text("Pair Sunshine") }
+                                }
+                                else -> {
+                                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                                    Text("Connecting video…", style = MaterialTheme.typography.bodyMedium)
+                                }
                             }
-                            !paired -> {
-                                Icon(Icons.Rounded.ScreenShare, null, Modifier.size(28.dp))
-                                Text("Connect live video", style = MaterialTheme.typography.titleMedium)
-                                Text("Pair with Sunshine once on this computer.", style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-                                Button(onClick = { pairingDialog = true }) { Text("Pair Sunshine") }
-                            }
-                            else -> { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp); Text("Connecting video…", style = MaterialTheme.typography.bodyMedium) }
                         }
                     }
                 }
                 if (!controlsExpanded && !keyboard) {
                     Surface(
-                        onClick = { keyboard = true }, enabled = keyboardGate.enabled,
-                        shape = RoundedCornerShape(8.dp), color = colors.surface.copy(alpha = .94f),
+                        onClick = { keyboard = true },
+                        enabled = keyboardGate.enabled,
+                        shape = RoundedCornerShape(8.dp),
+                        color = colors.surface.copy(alpha = .94f),
                         border = BorderStroke(1.dp, colors.outlineVariant),
                         modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).size(48.dp).semantics {
                             if (!keyboardGate.enabled) stateDescription = keyboardStateDescription
@@ -142,10 +187,15 @@ internal fun CompanionLiveRemote(
                     ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Keyboard, "Keyboard", Modifier.size(22.dp)) } }
                     Surface(
                         onClick = { controlsExpanded = true },
-                        shape = RoundedCornerShape(8.dp), color = colors.surface.copy(alpha = .94f),
+                        shape = RoundedCornerShape(8.dp),
+                        color = colors.surface.copy(alpha = .94f),
                         border = BorderStroke(1.dp, colors.outlineVariant),
                         modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(48.dp),
-                    ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.KeyboardArrowUp, "Show window controls", Modifier.size(22.dp)) } }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.KeyboardArrowUp, "Show window controls", Modifier.size(22.dp))
+                        }
+                    }
                 }
             }
         }
@@ -156,20 +206,27 @@ internal fun CompanionLiveRemote(
                     enter = expandVertically(tween(220), expandFrom = Alignment.Bottom) + fadeIn(tween(160)),
                     exit = shrinkVertically(tween(180), shrinkTowards = Alignment.Bottom) + fadeOut(tween(120)),
                 ) {
-                Column {
-                CompanionWindowCarousel(snapshot, enabled, invoke, unavailableReason)
-                }
+                    Column {
+                        CompanionWindowCarousel(snapshot, enabled, invoke, unavailableReason)
+                    }
                 }
                 HorizontalDivider(color = colors.onSurface.copy(alpha = 0.10f))
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     TextButton(onClick = onOverview, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Rounded.Dashboard, "Windows", Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Windows")
                     }
                     IconButton(onClick = { controlsExpanded = !controlsExpanded }) {
-                        Icon(if (controlsExpanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
-                            if (controlsExpanded) "Hide window controls" else "Show window controls", tint = colors.onSurface)
+                        Icon(
+                            if (controlsExpanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
+                            if (controlsExpanded) "Hide window controls" else "Show window controls",
+                            tint = colors.onSurface,
+                        )
                     }
                     IconButton(
                         onClick = { keyboard = true },
@@ -184,21 +241,44 @@ internal fun CompanionLiveRemote(
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (videoWanted) video(Modifier.weight(1f).fillMaxWidth()) else Spacer(Modifier.weight(1f))
             CompanionStreamKeyboard(
-                visible = streamKeyboardVisibility(keyboard, keyboardGate), draft = keyboardDraft, onDraftChange = { keyboardDraft = it },
-                onPaste = if (keyboardGate.enabled && "paste_text" in snapshot.capabilities) { text -> invoke(DesktopCompanionAction("paste_text", text)) } else null,
-                onDismiss = { keyboard = false }, onInput = { controller?.sendInput(it) },
+                visible = streamKeyboardVisibility(keyboard, keyboardGate),
+                draft = keyboardDraft,
+                onDraftChange = { keyboardDraft = it },
+                onPaste = if (keyboardGate.enabled &&
+                    "paste_text" in snapshot.capabilities
+                ) {
+                    { text -> invoke(DesktopCompanionAction("paste_text", text)) }
+                } else {
+                    null
+                },
+                onDismiss = { keyboard = false },
+                onInput = { controller?.sendInput(it) },
             )
             if ((!keyboard || !keyboardGate.enabled) && (controlsExpanded || !videoWanted)) dock(Modifier.fillMaxWidth())
         }
     }
-    if (pairingDialog) AlertDialog(
-        onDismissRequest = { if (!pairing) pairingDialog = false }, title = { Text("Pair Sunshine") },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Enter Lumina’s PIN in Sunshine on ${host ?: "your computer"}.")
-            pairingPin?.let { Text(it, style = MaterialTheme.typography.displaySmall) }
-            error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-        } },
-        confirmButton = { TextButton(onClick = onPair, enabled = !pairing && pairingPin == null) { Text(if (pairing) "Pairing…" else "Begin pairing") } },
-        dismissButton = { TextButton(onClick = { onCancelPair(); pairingDialog = false }) { Text("Cancel") } },
-    )
+    if (pairingDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!pairing) pairingDialog = false },
+            title = { Text("Pair Sunshine") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Enter Lumina’s PIN in Sunshine on ${host ?: "your computer"}.")
+                    pairingPin?.let { Text(it, style = MaterialTheme.typography.displaySmall) }
+                    error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onPair, enabled = !pairing && pairingPin == null) {
+                    Text(if (pairing) "Pairing…" else "Begin pairing")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    onCancelPair()
+                    pairingDialog = false
+                }) { Text("Cancel") }
+            },
+        )
+    }
 }

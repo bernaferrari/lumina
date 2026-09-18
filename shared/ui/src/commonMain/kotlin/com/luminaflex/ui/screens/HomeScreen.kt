@@ -6,9 +6,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,13 +53,13 @@ import com.luminaflex.ui.components.LuminaLoadingIndicator
 import com.luminaflex.ui.components.LuminaQuickStartGuide
 import com.luminaflex.ui.components.LuminaRenameHostDialog
 import com.luminaflex.ui.components.NoDevicesFoundIllustration
-import com.luminaflex.ui.components.home.OmarchyHome
-import com.luminaflex.ui.components.home.OmarchySetupSheet
 import com.luminaflex.ui.components.home.DesktopEmptyHome
 import com.luminaflex.ui.components.home.HomeFloatingActions
 import com.luminaflex.ui.components.home.HomeSavedHostPreviewItem
 import com.luminaflex.ui.components.home.HomeTopAppBar
 import com.luminaflex.ui.components.home.HostPreviewItem
+import com.luminaflex.ui.components.home.OmarchyHome
+import com.luminaflex.ui.components.home.OmarchySetupSheet
 import com.luminaflex.ui.components.home.homeHeaderItems
 import com.luminaflex.ui.components.home.rdpMachineGridItems
 import com.luminaflex.ui.components.home.rdpMachineListItems
@@ -75,7 +75,6 @@ import com.luminaflex.ui.platform.SessionRecording
 import com.luminaflex.ui.platform.TrackInteractionSurface
 import com.luminaflex.ui.platform.listSessionRecordings
 import com.luminaflex.ui.platform.prefersSettingsDialog
-import com.luminaflex.ui.platform.rememberLuminaSafePadding
 import com.luminaflex.ui.platform.requestHostOnboarding
 import com.luminaflex.ui.platform.writeClipboardText
 import com.luminaflex.ui.res.*
@@ -260,10 +259,27 @@ fun HomeScreen(
             error = state.pairingError,
             busy = state.pairingBusy,
             onPreview = { viewModel.previewPairing(it) },
-            onConfirm = { showOmarchySetup = false; viewModel.confirmPairing() },
-            onDismiss = { viewModel.completeOnboarding(); showOmarchySetup = false; viewModel.dismissPairing() },
-            onVnc = { viewModel.completeOnboarding(); showOmarchySetup = false; viewModel.dismissPairing(); viewModel.openAddVncMachineSheet() },
-            onRdp = { viewModel.completeOnboarding(); showOmarchySetup = false; viewModel.dismissPairing(); viewModel.openAddRdpMachineSheet() },
+            onConfirm = {
+                showOmarchySetup = false
+                viewModel.confirmPairing()
+            },
+            onDismiss = {
+                viewModel.completeOnboarding()
+                showOmarchySetup = false
+                viewModel.dismissPairing()
+            },
+            onVnc = {
+                viewModel.completeOnboarding()
+                showOmarchySetup = false
+                viewModel.dismissPairing()
+                viewModel.openAddVncMachineSheet()
+            },
+            onRdp = {
+                viewModel.completeOnboarding()
+                showOmarchySetup = false
+                viewModel.dismissPairing()
+                viewModel.openAddRdpMachineSheet()
+            },
         )
     }
 
@@ -318,7 +334,10 @@ fun HomeScreen(
                             onDiscover = { viewModel.discoverHosts() },
                             onConnect = { host -> viewModel.connectToHost(host.id) },
                             onDismissError = { viewModel.clearError() },
-                            onRename = { host -> renameHostId = host.id; renameHostName = host.displayName },
+                            onRename = { host ->
+                                renameHostId = host.id
+                                renameHostName = host.displayName
+                            },
                             onRemove = { pendingDeleteHost = it },
                             otherComputers = {
                                 if (recordings.isNotEmpty()) {
@@ -326,7 +345,10 @@ fun HomeScreen(
                                 }
                                 if (state.isAutoConnecting) {
                                     item {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
                                             LuminaLoadingIndicator(size = 24.dp)
                                             Text(state.statusMessage, style = MaterialTheme.typography.bodyMedium)
                                         }
@@ -604,7 +626,7 @@ fun HomeScreen(
                                         host = host,
                                         previewStore = previewStore,
                                         onConnect = { viewModel.connectToHost(host.id) },
-                                    onOpenCompanion = { viewModel.connectToHost(host.id, companionMode = true) },
+                                        onOpenCompanion = { viewModel.connectToHost(host.id, companionMode = true) },
                                         onRename = {
                                             renameHostId = host.id
                                             renameHostName = host.displayName
@@ -649,7 +671,7 @@ fun HomeScreen(
                                         host = host,
                                         previewStore = previewStore,
                                         onConnect = { viewModel.connectToHost(host.id) },
-                                    onOpenCompanion = { viewModel.connectToHost(host.id, companionMode = true) },
+                                        onOpenCompanion = { viewModel.connectToHost(host.id, companionMode = true) },
                                         online = hostStatuses[host.id],
                                     )
                                 }
