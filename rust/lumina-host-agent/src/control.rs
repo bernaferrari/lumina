@@ -287,7 +287,7 @@ pub(crate) fn raw_input_authorized(permissions: HostPermissions, owns_lease: boo
     permissions.input && owns_lease
 }
 
-fn release_input_if_control_lease_lost(
+pub(crate) fn release_input_if_control_lease_lost(
     input: &mut input_injection::InputInjector,
     leases: &companion_lease::CompanionLeaseRegistry,
     session_id: &str,

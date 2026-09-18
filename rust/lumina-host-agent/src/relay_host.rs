@@ -223,6 +223,7 @@ async fn run_viewer_session(
 
     // Control/data-channel loop starts AFTER handshake so MSG_HANDSHAKE frames
     // are not consumed by the input/display handler.
+    let control_session_id = session_id.clone();
     let control_task = tokio::spawn({
         let connection = connection.clone();
         let display_index = display_index.clone();
@@ -234,6 +235,7 @@ async fn run_viewer_session(
                 display_index,
                 stream_config,
                 audio_rx,
+                control_session_id,
                 permissions,
             )
             .await;
