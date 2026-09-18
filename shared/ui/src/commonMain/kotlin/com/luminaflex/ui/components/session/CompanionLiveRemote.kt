@@ -54,6 +54,7 @@ internal fun CompanionLiveRemote(
     mode: SunshinePointerMode,
     fitRequest: Int,
     unavailableReason: String? = null,
+    onOverview: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var controlsExpanded by rememberSaveable { mutableStateOf(true) }
@@ -161,6 +162,11 @@ internal fun CompanionLiveRemote(
                 }
                 HorizontalDivider(color = colors.onSurface.copy(alpha = 0.10f))
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onOverview, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Icon(Icons.Rounded.Dashboard, "Windows", Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Windows")
+                    }
                     IconButton(onClick = { controlsExpanded = !controlsExpanded }) {
                         Icon(if (controlsExpanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
                             if (controlsExpanded) "Hide window controls" else "Show window controls", tint = colors.onSurface)
