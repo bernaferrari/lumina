@@ -86,6 +86,92 @@ pub(super) fn desktop_entry_icon(icon: &str) -> Option<CompanionAsset> {
     app_icon(value)
 }
 
+/// Quickshell menu rows use literal glyphs plus an optional iconFont. Render
+/// with the host fontconfig stack so user fonts and Nerd Font fallback survive
+/// without bundling a font or a menu-ID mapping into each mobile client.
+pub(super) fn menu_icon(value: &str, icon_font: &str) -> Option<CompanionAsset> {
+    if let Some(asset) = desktop_entry_icon(value) {
+        return Some(asset);
+    }
+    if value.is_empty() || value.chars().count() > 8 || value.chars().any(char::is_control) {
+        return None;
+    }
+    let family = if !icon_font.trim().is_empty() {
+        icon_font.trim().to_owned()
+    } else {
+        std::env::var("OMARCHY_MENU_FONT")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| "monospace".into())
+    };
+    if family.len() > 256 {
+        return None;
+    }
+    let key = format!("glyph:{family}:{value}");
+    if let Some(cached) = cache().lock().get(&key) {
+        if cached.created.elapsed() < CACHE_TTL {
+            return cached.asset.clone();
+        }
+    }
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><text x="32" y="47" text-anchor="middle" font-family="{}" font-size="48" fill="white">{}</text></svg>"#,
+        xml_escape(&family),
+        xml_escape(value),
+    );
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("timeout")
+        .args([
+            "--kill-after=1",
+            "2",
+            "rsvg-convert",
+            "-w",
+            "64",
+            "-h",
+            "64",
+            "-f",
+            "png",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    child.stdin.take()?.write_all(svg.as_bytes()).ok()?;
+    let output = child.wait_with_output().ok()?;
+    let asset = (output.status.success() && output.stdout.len() <= 32 * 1024)
+        .then(|| icon_from_bytes(&output.stdout))
+        .flatten()
+        .map(|mut asset| {
+            asset.kind = "menu_glyph".into();
+            asset
+        });
+    let mut entries = cache().lock();
+    if entries.len() >= MAX_CACHE_ENTRIES {
+        entries.retain(|_, value| value.created.elapsed() < CACHE_TTL);
+        if entries.len() >= MAX_CACHE_ENTRIES {
+            entries.clear();
+        }
+    }
+    entries.insert(
+        key,
+        CachedIcon {
+            created: Instant::now(),
+            asset: asset.clone(),
+        },
+    );
+    asset
+}
+
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
 fn trusted_icon_path(path: &Path) -> Option<PathBuf> {
     let canonical = path.canonicalize().ok()?;
     if !canonical.is_file() {
@@ -117,10 +203,14 @@ fn load_icon(path: &Path) -> Option<CompanionAsset> {
     } else {
         std::fs::read(path).ok()?
     };
+    icon_from_bytes(&bytes)
+}
+
+fn icon_from_bytes(bytes: &[u8]) -> Option<CompanionAsset> {
     // Inspect the PNG header before decoding so a tiny compressed payload
     // cannot allocate an unbounded image during decompression.
-    safe_source_dimensions(&bytes)?;
-    let decoded = image::load_from_memory(&bytes).ok()?;
+    safe_source_dimensions(bytes)?;
+    let decoded = image::load_from_memory(bytes).ok()?;
     let thumbnail = decoded.thumbnail(MAX_ICON_PX, MAX_ICON_PX).to_rgba8();
     let width = thumbnail.width();
     let height = thumbnail.height();
@@ -246,6 +336,25 @@ fn find_icon(
 mod icon_resolution_tests {
     use super::desktop_entry_icon;
     use std::path::Path;
+
+    #[test]
+    fn menu_glyphs_escape_xml_and_bound_inputs() {
+        assert_eq!(super::xml_escape("<&\""), "&lt;&amp;&quot;");
+        assert!(super::menu_icon("too-many-glyphs", "").is_none());
+        assert!(super::menu_icon("\n", "").is_none());
+    }
+
+    #[test]
+    fn installed_menu_font_renders_distinct_glyphs() {
+        if !Path::new("/usr/bin/rsvg-convert").exists() {
+            return;
+        }
+        let learn = super::menu_icon("󰧑", "monospace").expect("Learn glyph");
+        let power = super::menu_icon("", "monospace").expect("Power glyph");
+        assert_eq!(learn.kind, "menu_glyph");
+        assert_ne!(learn.data_base64, power.data_base64);
+        assert_eq!(learn.width, 64);
+    }
 
     #[test]
     fn installed_xterm_svg_resolves_in_large_themes() {

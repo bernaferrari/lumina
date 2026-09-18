@@ -268,7 +268,7 @@ fn item(id: &str, node: &Value, action: Option<CompanionAction>) -> CompanionMen
         description: Some(text(node, "description").chars().take(256).collect())
             .filter(|s: &String| !s.is_empty()),
         icon: (!text(node, "icon").is_empty())
-            .then(|| super::companion_assets::desktop_entry_icon(text(node, "icon")))
+            .then(|| super::companion_assets::menu_icon(text(node, "icon"), text(node, "iconFont")))
             .flatten(),
         action,
     }

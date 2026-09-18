@@ -162,8 +162,12 @@ internal fun CompanionMenu(
                     ) {
                         val bitmap = remember(item.icon) { item.icon?.let { decodeCompanionIcon(it.dataBase64, it.mimeType, it.width, it.height) } }
                         Box(Modifier.padding(end = 14.dp).size(22.dp), contentAlignment = Alignment.Center) {
-                            if (bitmap != null) Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize())
-                            else Icon(companionMenuIcon(item, isFolder), contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                            if (bitmap != null) Image(
+                                bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(),
+                                colorFilter = if (item.icon?.kind == "menu_glyph")
+                                    androidx.compose.ui.graphics.ColorFilter.tint(MaterialTheme.colorScheme.onSurface) else null,
+                            )
+                            else Icon(if (isFolder) Icons.Rounded.FolderOpen else Icons.Rounded.Apps, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(item.label, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -207,20 +211,6 @@ internal fun isDestructiveMenuItem(item: DesktopCompanionMenuItem): Boolean {
             value == "system.suspend" || value == "system.hibernate" ||
             value.startsWith("remove.") || value.startsWith("update.config.")
     }
-}
-
-private fun companionMenuIcon(item: DesktopCompanionMenuItem, isFolder: Boolean) = when (item.id.removePrefix("omarchy:").substringBefore('.')) {
-    "apps" -> Icons.Rounded.Apps
-    "learn" -> Icons.Rounded.School
-    "trigger" -> Icons.Rounded.Bolt
-    "style" -> Icons.Rounded.Palette
-    "setup" -> Icons.Rounded.Settings
-    "install" -> Icons.Rounded.Download
-    "remove" -> Icons.Rounded.DeleteOutline
-    "update" -> Icons.Rounded.Refresh
-    "about" -> Icons.Rounded.Info
-    "system" -> Icons.Rounded.PowerSettingsNew
-    else -> if (isFolder) Icons.Rounded.FolderOpen else Icons.Rounded.Bolt
 }
 
 /** Bound and validate the hierarchy before using host IDs as Compose list keys. */
