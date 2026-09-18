@@ -20,6 +20,7 @@ pub extern "C" fn lumina_present_create() -> *mut c_void {
 pub extern "C" fn lumina_present_destroy(view: *mut c_void) {
     #[cfg(feature = "software-decode")]
     {
+        crate::presentation::close_view(view as usize);
         lumina_decode::present::destroy(view);
     }
     #[cfg(not(feature = "software-decode"))]
@@ -79,9 +80,9 @@ pub extern "C" fn lumina_present_set_active(view: *mut c_void) {
     #[cfg(feature = "software-decode")]
     {
         if view.is_null() {
-            lumina_decode::present::clear_active();
+            crate::presentation::detach_current();
         } else {
-            lumina_decode::present::set_active(view);
+            crate::presentation::attach_current(view as usize);
         }
     }
     #[cfg(not(feature = "software-decode"))]
@@ -94,7 +95,11 @@ pub extern "C" fn lumina_present_set_active(view: *mut c_void) {
 pub extern "C" fn lumina_present_is_active() -> i32 {
     #[cfg(feature = "software-decode")]
     {
-        i32::from(lumina_decode::present::is_active())
+        let active = crate::ENGINE
+            .lock()
+            .current_session()
+            .is_some_and(|session| crate::presentation::has_surface(&session));
+        i32::from(active)
     }
     #[cfg(not(feature = "software-decode"))]
     {
@@ -106,7 +111,7 @@ pub extern "C" fn lumina_present_is_active() -> i32 {
 pub extern "C" fn lumina_present_enqueue(pixel_buffer: *mut c_void, pts_us: i64) -> i32 {
     #[cfg(feature = "software-decode")]
     {
-        i32::from(lumina_decode::present::enqueue(pixel_buffer, pts_us))
+        i32::from(crate::presentation::enqueue_current(pixel_buffer, pts_us))
     }
     #[cfg(not(feature = "software-decode"))]
     {

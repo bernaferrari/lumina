@@ -60,6 +60,10 @@ impl SessionLease {
     pub(crate) fn invalidate(&self) {
         self.active.store(false, Ordering::Release);
     }
+
+    pub(crate) fn same_identity(&self, other: &Self) -> bool {
+        self.generation == other.generation && Arc::ptr_eq(&self.active, &other.active)
+    }
 }
 
 #[derive(Debug)]

@@ -15,6 +15,8 @@ mod file_channel;
 mod host;
 mod moq_transport;
 mod present_c;
+#[cfg(feature = "software-decode")]
+mod presentation;
 mod pumps;
 mod rdp;
 #[cfg(feature = "vnc-sftp")]

@@ -140,7 +140,7 @@ pub(crate) fn begin_connect() -> Result<ConnectGuard, LuminaFfiError> {
 pub fn attach_present_surface(handle: u64) {
     #[cfg(feature = "software-decode")]
     {
-        lumina_decode::present::set_active(handle as *mut std::ffi::c_void);
+        crate::presentation::attach_current(handle as usize);
     }
     #[cfg(not(feature = "software-decode"))]
     {
@@ -152,7 +152,7 @@ pub fn attach_present_surface(handle: u64) {
 pub fn detach_present_surface() {
     #[cfg(feature = "software-decode")]
     {
-        lumina_decode::present::clear_active();
+        crate::presentation::detach_current();
     }
 }
 
@@ -172,6 +172,7 @@ pub fn create_present_view() -> u64 {
 pub fn destroy_present_view(handle: u64) {
     #[cfg(feature = "software-decode")]
     {
+        crate::presentation::close_view(handle as usize);
         lumina_decode::present::destroy(handle as *mut std::ffi::c_void);
     }
     #[cfg(not(feature = "software-decode"))]
