@@ -65,8 +65,7 @@ internal suspend fun stageAndroidContentUri(context: android.content.Context, ur
             if (nameIndex >= 0 && cursor.moveToFirst()) cursor.getString(nameIndex) else null
         } ?: uri.lastPathSegment ?: "upload.bin"
 
-    val safeName = LuminaOkio.sanitizeFileName(displayName)
-    val target = stagingDir / "lumina_drop_$safeName"
+    val target = stagingDir / stagedTransferFileName("drop", newFileTransferTaskId(), displayName)
 
     return runCatching {
         LuminaOkio.ensureDirectory(stagingDir).getOrThrow()
