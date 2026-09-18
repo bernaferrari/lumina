@@ -38,6 +38,7 @@ import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.HotCornerAction
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.repository.ConfigRepository
+import com.luminaflex.domain.security.SessionPermissionPolicy
 import com.luminaflex.engine.sunshine.SunshineStreamState
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -57,6 +58,7 @@ import com.luminaflex.ui.components.session.SessionQueueIndicator
 import com.luminaflex.ui.components.session.SessionTopOverlay
 import com.luminaflex.ui.components.session.SessionTunnelSheet
 import com.luminaflex.ui.components.session.SessionVideoRegion
+import com.luminaflex.ui.components.session.sessionControlUnavailableReason
 import com.luminaflex.ui.platform.FILE_PICKER_UNAVAILABLE
 import com.luminaflex.ui.platform.FILE_STAGING_FAILED
 import com.luminaflex.ui.platform.CompanionSystemBars
@@ -335,6 +337,12 @@ fun SessionScreen(
                         onScreenshot = { copy -> viewModel.takeSunshineScreenshot(copy) },
                         screenshotBusy = state.screenshotBusy,
                         onSendImage = pickImage,
+                        fileTransferEnabled = state.connectionStatus == ConnectionStatus.CONNECTED &&
+                            SessionPermissionPolicy.checkFileTransfer(state.permissions) is com.luminaflex.domain.security.PermissionDecision.Allow,
+                        fileTransferUnavailableReason = sessionControlUnavailableReason(
+                            state.connectionStatus == ConnectionStatus.CONNECTED,
+                            SessionPermissionPolicy.checkFileTransfer(state.permissions),
+                        ),
                         actionStatus = state.companionFeedback?.message,
                         canUndo = !state.companionLoading && state.companionFeedback?.validUndo(state.companionSnapshot) != null,
                         onUndo = { viewModel.undoDesktopMove() },

@@ -51,7 +51,12 @@ internal fun confirmedCarouselRequest(
 
 /** Square window tiles; a user fling focuses once, host updates never echo input. */
 @Composable
-internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled: Boolean, invoke: (DesktopCompanionAction) -> Unit) {
+internal fun CompanionWindowCarousel(
+    snapshot: DesktopCompanionSnapshot,
+    enabled: Boolean,
+    invoke: (DesktopCompanionAction) -> Unit,
+    unavailableReason: String? = null,
+) {
     val windows = carouselWindows(snapshot)
     if (windows.isEmpty()) {
         Box(Modifier.fillMaxWidth().height(72.dp), contentAlignment = Alignment.Center) {
@@ -63,7 +68,12 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().height(76.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { carouselDirection(snapshot, enabled, false)?.let(invoke) },
-            enabled = carouselDirection(snapshot, enabled, false) != null) {
+            enabled = carouselDirection(snapshot, enabled, false) != null,
+            modifier = Modifier.semantics {
+                if (carouselDirection(snapshot, enabled, false) == null && unavailableReason != null) {
+                    stateDescription = "Unavailable: $unavailableReason"
+                }
+            }) {
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Focus window left")
         }
         key(snapshot.workspaces.firstOrNull { it.active }?.id) {
@@ -158,7 +168,11 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
                         }.semantics {
                             contentDescription = "${companionWindowLabel(window)}: ${window.title}"
                             selected = window.focused
-                            stateDescription = if (window.focused) "Focused window" else "Tap to focus"
+                            stateDescription = when {
+                                window.focused -> "Focused window"
+                                !enabled && unavailableReason != null -> "Unavailable: $unavailableReason"
+                                else -> "Tap to focus"
+                            }
                         }) {
                         Box(Modifier.padding(12.dp), contentAlignment = Alignment.Center) {
                             if (window.icon != null) WindowStoryIcon(window, Modifier.size(28.dp))
@@ -169,7 +183,12 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
             }
         }
         IconButton(onClick = { carouselDirection(snapshot, enabled, true)?.let(invoke) },
-            enabled = carouselDirection(snapshot, enabled, true) != null) {
+            enabled = carouselDirection(snapshot, enabled, true) != null,
+            modifier = Modifier.semantics {
+                if (carouselDirection(snapshot, enabled, true) == null && unavailableReason != null) {
+                    stateDescription = "Unavailable: $unavailableReason"
+                }
+            }) {
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, "Focus window right")
         }
     }

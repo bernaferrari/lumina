@@ -72,6 +72,8 @@ internal fun SessionControlDeck(
     onScreenshot: (Boolean) -> Unit = {},
     screenshotBusy: Boolean = false,
     onSendImage: () -> Unit = {},
+    fileTransferEnabled: Boolean = true,
+    fileTransferUnavailableReason: String? = null,
     actionStatus: String? = null,
     canUndo: Boolean = false,
     onUndo: () -> Unit = {},
@@ -119,6 +121,14 @@ internal fun SessionControlDeck(
         error = fg, onError = bg, errorContainer = bg, onErrorContainer = fg,
     )
     val enabled = snapshot?.supported == true && !watchOnly && errorMessage == null && snapshot.operation?.status != "running"
+    val controlsUnavailableReason = companionControlsUnavailableReason(snapshot, watchOnly, errorMessage)
+    val screenshotUnavailableReason = when {
+        screenshotBusy -> "A screenshot is already being captured."
+        sunshineController == null -> "Live video is unavailable."
+        !sunshineVideoEnabled -> "Video is turned off."
+        sunshineState.phase != com.luminaflex.engine.sunshine.SunshineStreamPhase.STREAMING -> "Live video is not streaming."
+        else -> null
+    }
     MaterialTheme(colorScheme = scheme) {
         Surface(modifier.fillMaxWidth().then(if (fullScreen) Modifier.fillMaxHeight() else Modifier.heightIn(min = 420.dp)), color = bg, contentColor = fg) {
             BoxWithConstraints {
@@ -142,6 +152,9 @@ internal fun SessionControlDeck(
                                             modifier = Modifier.width(tabWidth).height(48.dp).semantics {
                                                 contentDescription = "Workspace ${workspace.id}"
                                                 selected = workspace.active
+                                                if (!enabled && controlsUnavailableReason != null) {
+                                                    stateDescription = "Unavailable: $controlsUnavailableReason"
+                                                }
                                             },
                                         ) { Text(workspace.id.toString(), style = MaterialTheme.typography.labelLarge) }
                                     }
@@ -174,6 +187,11 @@ internal fun SessionControlDeck(
                                             val focused = snapshot.windows.firstOrNull { it.focused }
                                             listOf("semantic:fullscreen" to "Fullscreen window", "semantic:floating" to if (focused?.floating == true) "Tile window" else "Float window").forEach { (id, label) ->
                                                 DropdownMenuItem(text = { Text(label) }, enabled = companionQuickAction(snapshot, enabled, id) != null,
+                                                    modifier = Modifier.semantics {
+                                                        if (companionQuickAction(snapshot, enabled, id) == null && controlsUnavailableReason != null) {
+                                                            stateDescription = "Unavailable: $controlsUnavailableReason"
+                                                        }
+                                                    },
                                                     onClick = { connectionMenu = false; companionQuickAction(snapshot, enabled, id)?.let(onInvokeAction) })
                                             }
                                             if (focused != null && "move_window_to_workspace" in snapshot.capabilities) snapshot.workspaces.filter { it.id > 0 && it.id != focused.workspaceId }.forEach { destination ->
@@ -182,12 +200,26 @@ internal fun SessionControlDeck(
                                             }
                                         }
                                         HorizontalDivider()
-                                        val captureEnabled = !screenshotBusy && sunshineVideoEnabled && sunshineState.phase == com.luminaflex.engine.sunshine.SunshineStreamPhase.STREAMING
+                                        val captureEnabled = screenshotUnavailableReason == null
                                         DropdownMenuItem(text = { Text("Save screenshot") }, enabled = captureEnabled,
+                                            modifier = Modifier.semantics {
+                                                screenshotUnavailableReason?.let { stateDescription = "Unavailable: $it" }
+                                            },
                                             onClick = { connectionMenu = false; onScreenshot(false) })
                                         DropdownMenuItem(text = { Text("Copy screenshot") }, enabled = captureEnabled,
+                                            modifier = Modifier.semantics {
+                                                screenshotUnavailableReason?.let { stateDescription = "Unavailable: $it" }
+                                            },
                                             onClick = { connectionMenu = false; onScreenshot(true) })
-                                        DropdownMenuItem(text = { Text("Send image…") }, enabled = enabled,
+                                        val sendImageReason = when {
+                                            !fileTransferEnabled -> fileTransferUnavailableReason ?: "File transfer is disabled."
+                                            !enabled -> controlsUnavailableReason
+                                            else -> null
+                                        }
+                                        DropdownMenuItem(text = { Text("Send image…") }, enabled = sendImageReason == null,
+                                            modifier = Modifier.semantics {
+                                                sendImageReason?.let { stateDescription = "Unavailable: $it" }
+                                            },
                                             onClick = { connectionMenu = false; onSendImage() })
                                         DropdownMenuItem(text = { Text(if (sunshineVideoEnabled) "Turn video off" else "Turn video on") },
                                             onClick = { connectionMenu = false; onSunshineVideoEnabledChange(!sunshineVideoEnabled) })
@@ -198,7 +230,7 @@ internal fun SessionControlDeck(
                             }
                         }
                         if (watchOnly || errorMessage != null) Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (watchOnly) "View only" else "Desktop controls disconnected", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            Text(if (watchOnly) "View only" else errorMessage ?: "Desktop controls disconnected", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                             if (errorMessage != null) TextButton(onClick = onReconnect) { Text("Reconnect") }
                         }
                         actionStatus?.takeIf { it.isNotBlank() }?.let { status ->
@@ -222,6 +254,7 @@ internal fun SessionControlDeck(
                                 onRetry = { if (sunshineIdentityAvailable) onStartSunshine() else onProbeSunshine() },
                                 onPair = onBeginSunshinePairing, onCancelPair = onCancelSunshinePairing,
                                 mode = pointerMode, fitRequest = fitRequest,
+                                unavailableReason = controlsUnavailableReason,
                                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 4.dp))
                         } else Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
