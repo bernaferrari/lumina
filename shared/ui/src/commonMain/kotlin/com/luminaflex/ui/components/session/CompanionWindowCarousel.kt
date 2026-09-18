@@ -56,25 +56,25 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            HorizontalPager(state = pager, pageSize = PageSize.Fixed(88.dp),
-                contentPadding = PaddingValues(horizontal = ((maxWidth - 88.dp) / 2).coerceAtLeast(0.dp)), pageSpacing = 8.dp,
+            HorizontalPager(state = pager, pageSize = PageSize.Fixed(76.dp),
+                contentPadding = PaddingValues(horizontal = ((maxWidth - 76.dp) / 2).coerceAtLeast(0.dp)), pageSpacing = 4.dp,
                 flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(5)),
-                key = { windows[it].address }, modifier = Modifier.fillMaxWidth().height(86.dp)) { page ->
+                key = { windows[it].address }, modifier = Modifier.fillMaxWidth().height(66.dp)) { page ->
                 val window = windows[page]
                 Column(Modifier.fillMaxWidth().graphicsLayer {
                     val distance = abs((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
                     scaleX = 1f - distance * .08f
                     scaleY = scaleX
                     alpha = 1f - distance * .3f
-                }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Surface(onClick = {
                         if (pager.settledPage == page) { if (enabled) invoke(DesktopCompanionAction("focus_window", window.address)) }
                         else scope.launch { pager.animateScrollToPage(page) }
-                    }, enabled = enabled, shape = RoundedCornerShape(16.dp),
+                    }, enabled = enabled, shape = RoundedCornerShape(10.dp),
                         color = if (pager.currentPage == page) MaterialTheme.colorScheme.primary.copy(alpha = .14f) else MaterialTheme.colorScheme.onSurface.copy(alpha = .045f),
                         border = if (pager.currentPage == page) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .5f)) else null,
-                        modifier = Modifier.size(width = 64.dp, height = 52.dp).semantics { stateDescription = if (window.focused) "Focused window" else "Tap to focus window" }) {
-                        Box(Modifier.padding(10.dp), contentAlignment = Alignment.Center) { WindowStoryIcon(window, Modifier.size(30.dp)) }
+                        modifier = Modifier.size(44.dp).semantics { stateDescription = if (window.focused) "Focused window" else "Tap to focus window" }) {
+                        Box(Modifier.padding(8.dp), contentAlignment = Alignment.Center) { WindowStoryIcon(window, Modifier.size(26.dp)) }
                     }
                     Text(companionWindowLabel(window), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -96,7 +96,12 @@ internal fun companionWindowLabel(window: com.luminaflex.engine.protocol.Desktop
         "foot", "footclient", "alacritty", "kitty" -> "Terminal"
         "org.omarchy.agent" -> "Omarchy"
         "grok-next-alpha" -> "Grok"
-        else -> app.substringAfterLast('.').split('-', '_').filter { it.isNotBlank() }
-            .joinToString(" ") { it.replaceFirstChar { char -> char.uppercase() } }.ifBlank { "Application" }
+        else -> {
+            val label = app.substringAfterLast('.').split('-', '_').filter { it.isNotBlank() }
+                .joinToString(" ") { it.replaceFirstChar { char -> char.uppercase() } }
+            if (app.endsWith("-Default", ignoreCase = true)) {
+                window.title.substringAfterLast(" - ").trim().ifBlank { label }
+            } else label.ifBlank { "Application" }
+        }
     }
 }

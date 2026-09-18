@@ -1,5 +1,11 @@
 package com.luminaflex.ui.components.session
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +48,7 @@ internal fun CompanionLiveRemote(
     onMenu: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var controlsExpanded by rememberSaveable { mutableStateOf(true) }
     var mode by rememberSaveable { mutableStateOf(SunshinePointerMode.Trackpad) }
     var transform by remember(controller) { mutableStateOf(SunshineViewportTransform()) }
     var viewport by remember { mutableStateOf(Size.Zero) }
@@ -60,7 +67,6 @@ internal fun CompanionLiveRemote(
     LaunchedEffect(paired) { if (paired) pairingDialog = false }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val landscape = maxWidth > maxHeight
         val video: @Composable (Modifier) -> Unit = { videoModifier ->
             Box(videoModifier.clip(RoundedCornerShape(12.dp)).background(Color.Black)
                 .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
@@ -97,7 +103,13 @@ internal fun CompanionLiveRemote(
             }
         }
         val dock: @Composable (Modifier) -> Unit = { dockModifier ->
-            Column(dockModifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(dockModifier) {
+                AnimatedVisibility(
+                    visible = controlsExpanded,
+                    enter = expandVertically(tween(220), expandFrom = Alignment.Bottom) + fadeIn(tween(160)),
+                    exit = shrinkVertically(tween(180), shrinkTowards = Alignment.Bottom) + fadeOut(tween(120)),
+                ) {
+                Column {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box {
                         TextButton(onClick = { workspaceMenu = true }) {
@@ -112,6 +124,10 @@ internal fun CompanionLiveRemote(
                         }
                     }
                     Spacer(Modifier.weight(1f))
+                    IconButton(
+                        onClick = { companionQuickAction(snapshot, enabled, "semantic:fullscreen")?.let(invoke) },
+                        enabled = companionQuickAction(snapshot, enabled, "semantic:fullscreen") != null,
+                    ) { Icon(Icons.Rounded.Fullscreen, "Toggle window fullscreen", Modifier.size(20.dp)) }
                     Box {
                         IconButton(onClick = { windowMenu = true }) { Icon(Icons.Rounded.MoreHoriz, "Window actions") }
                         DropdownMenu(windowMenu, { windowMenu = false }) {
@@ -127,23 +143,31 @@ internal fun CompanionLiveRemote(
                     }
                 }
                 CompanionWindowCarousel(snapshot, enabled, invoke)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                }
+                }
+                HorizontalDivider(color = colors.onSurface.copy(alpha = 0.10f))
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { controlsExpanded = !controlsExpanded }) {
+                        Icon(if (controlsExpanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
+                            if (controlsExpanded) "Hide window controls" else "Show window controls", tint = colors.onSurface)
+                    }
                     Box {
-                        TextButton(onClick = { modeMenu = true }) { Text(mode.name, style = MaterialTheme.typography.labelMedium); Icon(Icons.Rounded.ExpandMore, null, Modifier.size(16.dp)) }
+                        TextButton(onClick = { modeMenu = true }) {
+                            Text(mode.name, style = MaterialTheme.typography.labelSmall, color = colors.onSurface)
+                            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(14.dp), tint = colors.onSurfaceVariant)
+                        }
                         DropdownMenu(modeMenu, { modeMenu = false }) {
                             SunshinePointerMode.entries.forEach { item -> DropdownMenuItem(text = { Text(item.name) }, onClick = { mode = item; modeMenu = false }) }
                             DropdownMenuItem(text = { Text("Fit desktop") }, onClick = { transform = SunshineViewportTransform(); modeMenu = false })
                         }
                     }
                     IconButton(onClick = { keyboard = true }, enabled = inputEnabled) { Icon(Icons.Rounded.Keyboard, "Keyboard") }
-                    TextButton(onClick = onDeck) { Icon(Icons.Rounded.GridView, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Deck") }
-                    TextButton(onClick = onMenu) { Icon(Icons.Rounded.Apps, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Menu") }
+                    TextButton(onClick = onDeck) { Text("Deck", style = MaterialTheme.typography.labelMedium, color = colors.onSurface) }
+                    TextButton(onClick = onMenu) { Text("Menu", style = MaterialTheme.typography.labelMedium, color = colors.onSurface) }
                 }
             }
         }
-        if (landscape && videoWanted) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            video(Modifier.weight(1f).fillMaxHeight()); dock(Modifier.width(300.dp))
-        } else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (videoWanted) video(Modifier.weight(1f).fillMaxWidth()) else Spacer(Modifier.weight(1f))
             dock(Modifier.fillMaxWidth())
         }
