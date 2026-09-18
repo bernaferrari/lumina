@@ -76,10 +76,129 @@ pub const MSG_SESSION_OPEN_ACK: u8 = 49;
 pub const MSG_COMPANION_REQUEST: u8 = 50;
 pub const MSG_COMPANION_RESPONSE: u8 = 51;
 
+/// The only session-intent protocol version currently understood on the wire.
+pub const SESSION_PROTOCOL_VERSION: i32 = 1;
+/// Maximum serialized session-intent or acknowledgement payload.
+pub const SESSION_INTENT_MAX_BYTES: usize = 8 * 1024;
+/// Maximum number of optional feature names carried by a session intent.
+pub const SESSION_INTENT_MAX_FEATURES: usize = 8;
+/// Maximum feature-name length measured in Unicode scalar values.
+pub const SESSION_INTENT_MAX_FEATURE_NAME_LENGTH: usize = 32;
+pub const SESSION_FEATURE_CONTROL_ONLY: &str = "control_only";
+pub const SESSION_FEATURE_VIDEO: &str = "video";
+pub const SESSION_UNSUPPORTED_VERSION_CODE: &str = "unsupported_version";
+pub const SESSION_UNSUPPORTED_VERSION_MESSAGE: &str =
+    "Update the host and viewer to a compatible protocol version.";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct SessionOpenPayload {
-    pub video: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol_version: Option<i32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
+    /// Version-1 compatibility field used by old viewers and hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<bool>,
+}
+
+impl SessionOpenPayload {
+    /// Preserve the original compact wire shape for existing peers.
+    pub fn legacy(video: bool) -> Self {
+        Self {
+            protocol_version: None,
+            features: Vec::new(),
+            video: Some(video),
+        }
+    }
+
+    /// Build the versioned shape used by the shared engine contract.
+    pub fn versioned(video: bool) -> Self {
+        Self {
+            protocol_version: Some(SESSION_PROTOCOL_VERSION),
+            features: vec![if video {
+                SESSION_FEATURE_VIDEO.to_owned()
+            } else {
+                SESSION_FEATURE_CONTROL_ONLY.to_owned()
+            }],
+            video: Some(video),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SessionOpenErrorPayload {
+    pub code: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supported_versions: Vec<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received_version: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SessionOpenAckPayload {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol_version: Option<i32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<SessionOpenErrorPayload>,
+}
+
+impl SessionOpenAckPayload {
+    /// Return a legacy-shaped acknowledgement when the request was legacy;
+    /// versioned peers receive the normalized version-1 response envelope.
+    pub fn accepted_for(request: &SessionOpenPayload, video: bool) -> Self {
+        let legacy = request.protocol_version.is_none()
+            && request.features.is_empty()
+            && request.video.is_some();
+        if legacy {
+            return Self {
+                protocol_version: None,
+                features: Vec::new(),
+                video: Some(video),
+                error: None,
+            };
+        }
+        Self {
+            protocol_version: Some(SESSION_PROTOCOL_VERSION),
+            features: vec![if video {
+                SESSION_FEATURE_VIDEO.to_owned()
+            } else {
+                SESSION_FEATURE_CONTROL_ONLY.to_owned()
+            }],
+            video: Some(video),
+            error: None,
+        }
+    }
+
+    /// Build the stable, bounded rejection envelope for an unsupported version.
+    pub fn unsupported_version(received_version: i32) -> Self {
+        Self {
+            protocol_version: None,
+            features: Vec::new(),
+            video: None,
+            error: Some(SessionOpenErrorPayload {
+                code: SESSION_UNSUPPORTED_VERSION_CODE.to_owned(),
+                message: SESSION_UNSUPPORTED_VERSION_MESSAGE.to_owned(),
+                supported_versions: vec![SESSION_PROTOCOL_VERSION],
+                received_version: Some(received_version),
+            }),
+        }
+    }
+
+    pub fn as_intent(&self) -> SessionOpenPayload {
+        SessionOpenPayload {
+            protocol_version: self.protocol_version,
+            features: self.features.clone(),
+            video: self.video,
+        }
+    }
 }
 /// Remote power action requested by the viewer (reboot / shutdown / lock /
 /// logoff). The payload is the JSON [`PowerActionPayload`]; the host executes
@@ -818,6 +937,44 @@ mod tests {
         let decoded = ControlMessage::decode(&encoded).expect("decode");
         assert_eq!(decoded.kind, MSG_CLIPBOARD);
         assert_eq!(decoded.clipboard_text().expect("text"), "hello lumina");
+    }
+
+    #[test]
+    fn session_intent_preserves_legacy_wire_shape() {
+        let payload = SessionOpenPayload::legacy(true);
+        assert_eq!(serde_json::to_vec(&payload).unwrap(), br#"{"video":true}"#);
+
+        let decoded: SessionOpenPayload = serde_json::from_slice(br#"{"video":false}"#).unwrap();
+        assert_eq!(decoded, SessionOpenPayload::legacy(false));
+    }
+
+    #[test]
+    fn session_intent_versioned_shape_round_trips() {
+        let payload = SessionOpenPayload::versioned(true);
+        let encoded = serde_json::to_vec(&payload).unwrap();
+        assert_eq!(
+            encoded,
+            br#"{"protocol_version":1,"features":["video"],"video":true}"#
+        );
+        assert_eq!(
+            serde_json::from_slice::<SessionOpenPayload>(&encoded).unwrap(),
+            payload
+        );
+    }
+
+    #[test]
+    fn unsupported_session_version_ack_is_stable_and_bounded() {
+        let ack = SessionOpenAckPayload::unsupported_version(99);
+        let encoded = serde_json::to_vec(&ack).unwrap();
+        assert!(encoded.len() <= SESSION_INTENT_MAX_BYTES);
+        assert_eq!(
+            encoded,
+            br#"{"error":{"code":"unsupported_version","message":"Update the host and viewer to a compatible protocol version.","supported_versions":[1],"received_version":99}}"#
+        );
+        assert_eq!(
+            ack.error.as_ref().unwrap().code,
+            SESSION_UNSUPPORTED_VERSION_CODE
+        );
     }
 
     #[test]

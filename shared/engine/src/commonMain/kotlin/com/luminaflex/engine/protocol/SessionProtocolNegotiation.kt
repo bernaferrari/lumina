@@ -10,10 +10,10 @@ import kotlinx.serialization.json.Json
  * Versioned boundary for the control/media intent exchanged before a session
  * subscribes to video.
  *
- * The current Rust transport still understands the original `{ "video": ... }`
- * shape. A missing [SessionIntentWire.protocolVersion] therefore means version
- * 1, and [SessionProtocolNegotiation.parseIntent] maps that legacy shape into
- * the same typed model used by newer peers.
+ * A missing [SessionIntentWire.protocolVersion] means version 1 for the
+ * migration-compatible legacy `{ "video": ... }` shape, and
+ * [SessionProtocolNegotiation.parseIntent] maps it into the same typed model
+ * used by newer peers.
  */
 object SessionProtocol {
     const val CURRENT_VERSION: Int = 1

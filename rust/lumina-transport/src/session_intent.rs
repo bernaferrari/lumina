@@ -1,30 +1,140 @@
 //! Explicit media intent after authentication; no timeout-based protocol fallback.
 use crate::quic::ControlStream;
 use lumina_core::control::{
-    ControlMessage, SessionOpenPayload, MSG_SESSION_OPEN, MSG_SESSION_OPEN_ACK,
+    ControlMessage, SessionOpenAckPayload, SessionOpenPayload, MSG_SESSION_OPEN,
+    MSG_SESSION_OPEN_ACK, SESSION_FEATURE_CONTROL_ONLY, SESSION_FEATURE_VIDEO,
+    SESSION_INTENT_MAX_BYTES, SESSION_INTENT_MAX_FEATURES, SESSION_INTENT_MAX_FEATURE_NAME_LENGTH,
+    SESSION_PROTOCOL_VERSION, SESSION_UNSUPPORTED_VERSION_CODE,
+    SESSION_UNSUPPORTED_VERSION_MESSAGE,
 };
 use lumina_core::error::{LuminaError, Result};
 
-fn intent(message: &ControlMessage, expected: u8) -> Result<SessionOpenPayload> {
-    if message.kind != expected {
-        return Err(LuminaError::Transport(
-            "peer does not support session media negotiation; update host and viewer together"
-                .into(),
-        ));
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IntentError {
+    WrongMessage,
+    PayloadTooLarge,
+    Malformed,
+    UnsupportedVersion(i32),
+    FeatureLimit,
+    InvalidFeature,
+    InvalidMode,
+    ConflictingMode,
+}
+
+impl IntentError {
+    fn message(self) -> &'static str {
+        match self {
+            Self::WrongMessage => "session intent message kind is invalid",
+            Self::PayloadTooLarge => "session intent payload exceeds the protocol size limit",
+            Self::Malformed => "session intent is not a valid supported payload",
+            Self::UnsupportedVersion(_) => SESSION_UNSUPPORTED_VERSION_MESSAGE,
+            Self::FeatureLimit => "session intent contains too many features",
+            Self::InvalidFeature => "session intent contains an invalid feature name",
+            Self::InvalidMode => "session intent must select exactly one control or video mode",
+            Self::ConflictingMode => "session intent contains conflicting video and feature values",
+        }
     }
-    serde_json::from_slice(&message.payload).map_err(|e| LuminaError::Transport(e.to_string()))
+
+    fn into_lumina(self) -> LuminaError {
+        LuminaError::Transport(self.message().into())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedIntent {
+    payload: SessionOpenPayload,
+    video: bool,
+    legacy: bool,
+}
+
+fn validate_payload(payload: SessionOpenPayload) -> std::result::Result<ParsedIntent, IntentError> {
+    let version = payload.protocol_version.unwrap_or(SESSION_PROTOCOL_VERSION);
+    if version != SESSION_PROTOCOL_VERSION {
+        return Err(IntentError::UnsupportedVersion(version));
+    }
+    if payload.features.len() > SESSION_INTENT_MAX_FEATURES {
+        return Err(IntentError::FeatureLimit);
+    }
+
+    let mut has_control_only = false;
+    let mut has_video = false;
+    for feature in &payload.features {
+        if feature.is_empty() || feature.chars().count() > SESSION_INTENT_MAX_FEATURE_NAME_LENGTH {
+            return Err(IntentError::InvalidFeature);
+        }
+        match feature.as_str() {
+            SESSION_FEATURE_CONTROL_ONLY => has_control_only = true,
+            SESSION_FEATURE_VIDEO => has_video = true,
+            // Unknown optional features are intentionally ignored.
+            _ => {}
+        }
+    }
+    if has_control_only && has_video {
+        return Err(IntentError::InvalidMode);
+    }
+
+    let video = match payload.video {
+        Some(video) => {
+            if (has_video && !video) || (has_control_only && video) {
+                return Err(IntentError::ConflictingMode);
+            }
+            video
+        }
+        None if has_video => true,
+        None if has_control_only => false,
+        None => return Err(IntentError::InvalidMode),
+    };
+
+    Ok(ParsedIntent {
+        legacy: payload.protocol_version.is_none()
+            && payload.features.is_empty()
+            && payload.video.is_some(),
+        payload,
+        video,
+    })
+}
+
+fn intent(
+    message: &ControlMessage,
+    expected: u8,
+) -> std::result::Result<ParsedIntent, IntentError> {
+    if message.kind != expected {
+        return Err(IntentError::WrongMessage);
+    }
+    if message.payload.len() > SESSION_INTENT_MAX_BYTES {
+        return Err(IntentError::PayloadTooLarge);
+    }
+    let payload: SessionOpenPayload =
+        serde_json::from_slice(&message.payload).map_err(|_| IntentError::Malformed)?;
+    validate_payload(payload)
 }
 
 pub async fn client(stream: &mut ControlStream, video: bool) -> Result<()> {
+    // The default path remains the compact legacy payload so an updated viewer
+    // can still connect to a host that only understands `{"video": ...}`.
+    client_with_payload(stream, SessionOpenPayload::legacy(video)).await
+}
+
+/// Send the versioned session-intent shape when both peers support LF-10.
+pub async fn client_versioned(stream: &mut ControlStream, video: bool) -> Result<()> {
+    client_with_payload(stream, SessionOpenPayload::versioned(video)).await
+}
+
+pub async fn client_with_payload(
+    stream: &mut ControlStream,
+    payload: SessionOpenPayload,
+) -> Result<()> {
     if !stream.crypto_enabled() {
         return Err(LuminaError::Auth(
             "session intent requires authentication".into(),
         ));
     }
+    let requested = validate_payload(payload.clone()).map_err(IntentError::into_lumina)?;
+    let encoded = encode_payload(&payload)?;
     stream
         .send_message(&ControlMessage {
             kind: MSG_SESSION_OPEN,
-            payload: serde_json::to_vec(&SessionOpenPayload { video }).unwrap(),
+            payload: encoded,
         })
         .await?;
     let ack = tokio::time::timeout(std::time::Duration::from_secs(3), stream.recv_message())
@@ -34,7 +144,19 @@ pub async fn client(stream: &mut ControlStream, video: bool) -> Result<()> {
                 "session negotiation timed out; update host and viewer together".into(),
             )
         })??;
-    if intent(&ack, MSG_SESSION_OPEN_ACK)?.video != video {
+    let ack = parse_ack(&ack)?;
+    if let Some(error) = ack.error.as_ref() {
+        if error.code == SESSION_UNSUPPORTED_VERSION_CODE {
+            return Err(LuminaError::Transport(
+                SESSION_UNSUPPORTED_VERSION_MESSAGE.into(),
+            ));
+        }
+        return Err(LuminaError::Transport(
+            "host rejected the session intent".into(),
+        ));
+    }
+    let acknowledged = validate_payload(ack.as_intent()).map_err(IntentError::into_lumina)?;
+    if acknowledged.video != requested.video {
         return Err(LuminaError::Transport(
             "host acknowledged a different media mode".into(),
         ));
@@ -63,30 +185,83 @@ pub async fn server_with_media_policy(
                 "session negotiation timed out; update host and viewer together".into(),
             )
         })??;
-    let requested = intent(&request, MSG_SESSION_OPEN)?;
+    let requested = match intent(&request, MSG_SESSION_OPEN) {
+        Ok(requested) => requested,
+        Err(IntentError::UnsupportedVersion(version)) => {
+            let ack = SessionOpenAckPayload::unsupported_version(version);
+            stream
+                .send_message(&ControlMessage {
+                    kind: MSG_SESSION_OPEN_ACK,
+                    payload: encode_ack(&ack)?,
+                })
+                .await?;
+            return Err(IntentError::UnsupportedVersion(version).into_lumina());
+        }
+        Err(error) => return Err(error.into_lumina()),
+    };
     if requested.video && !video_available {
         return Err(LuminaError::Transport(
             "this companion host delegates screen sharing to Sunshine".into(),
         ));
     }
+    let ack = SessionOpenAckPayload::accepted_for(&requested.payload, requested.video);
     stream
         .send_message(&ControlMessage {
             kind: MSG_SESSION_OPEN_ACK,
-            payload: request.payload,
+            payload: encode_ack(&ack)?,
         })
         .await?;
     Ok(requested.video)
 }
 
+fn encode_payload(payload: &SessionOpenPayload) -> Result<Vec<u8>> {
+    let encoded = serde_json::to_vec(payload)
+        .map_err(|_| LuminaError::Transport("session intent could not be encoded".into()))?;
+    if encoded.len() > SESSION_INTENT_MAX_BYTES {
+        return Err(LuminaError::Transport(
+            "session intent payload exceeds the protocol size limit".into(),
+        ));
+    }
+    Ok(encoded)
+}
+
+fn encode_ack(ack: &SessionOpenAckPayload) -> Result<Vec<u8>> {
+    let encoded = serde_json::to_vec(ack).map_err(|_| {
+        LuminaError::Transport("session acknowledgement could not be encoded".into())
+    })?;
+    if encoded.len() > SESSION_INTENT_MAX_BYTES {
+        return Err(LuminaError::Transport(
+            "session acknowledgement exceeds the protocol size limit".into(),
+        ));
+    }
+    Ok(encoded)
+}
+
+fn parse_ack(message: &ControlMessage) -> Result<SessionOpenAckPayload> {
+    if message.kind != MSG_SESSION_OPEN_ACK {
+        return Err(LuminaError::Transport(
+            "session acknowledgement message kind is invalid".into(),
+        ));
+    }
+    if message.payload.len() > SESSION_INTENT_MAX_BYTES {
+        return Err(LuminaError::Transport(
+            "session acknowledgement exceeds the protocol size limit".into(),
+        ));
+    }
+    serde_json::from_slice(&message.payload)
+        .map_err(|_| LuminaError::Transport("session acknowledgement is malformed".into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn explicit_media_intent_rejects_ambiguous_or_other_messages() {
         for payload in [
             b"{}".as_slice(),
             b"{\"video\":null}",
-            b"{\"video\":false,\"shell\":true}",
+            b"{\"video\":false,\"features\":[\"control_only\",\"video\"]}",
         ] {
             assert!(intent(
                 &ControlMessage {
@@ -105,5 +280,128 @@ mod tests {
             MSG_SESSION_OPEN
         )
         .is_err());
+    }
+
+    #[test]
+    fn accepts_legacy_and_versioned_intents_while_ignoring_unknown_features() {
+        let legacy = intent(
+            &ControlMessage {
+                kind: MSG_SESSION_OPEN,
+                payload: br#"{"video":false}"#.to_vec(),
+            },
+            MSG_SESSION_OPEN,
+        )
+        .unwrap();
+        assert!(legacy.legacy);
+        assert!(!legacy.video);
+
+        let versioned = intent(
+            &ControlMessage {
+                kind: MSG_SESSION_OPEN,
+                payload:
+                    br#"{"protocol_version":1,"features":["video","future_codec"],"video":true}"#
+                        .to_vec(),
+            },
+            MSG_SESSION_OPEN,
+        )
+        .unwrap();
+        assert!(!versioned.legacy);
+        assert!(versioned.video);
+        let ack = SessionOpenAckPayload::accepted_for(&versioned.payload, versioned.video);
+        assert_eq!(ack.features, vec![SESSION_FEATURE_VIDEO]);
+        assert!(ack.error.is_none());
+    }
+
+    #[test]
+    fn defaults_missing_protocol_version_to_one() {
+        let parsed = intent(
+            &ControlMessage {
+                kind: MSG_SESSION_OPEN,
+                payload: br#"{"features":["control_only"]}"#.to_vec(),
+            },
+            MSG_SESSION_OPEN,
+        )
+        .unwrap();
+        assert!(!parsed.video);
+    }
+
+    #[test]
+    fn enforces_feature_count_and_name_bounds() {
+        let too_many = serde_json::json!({
+            "protocol_version": 1,
+            "features": ["control_only", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8"],
+        });
+        assert_eq!(
+            intent(
+                &ControlMessage {
+                    kind: MSG_SESSION_OPEN,
+                    payload: serde_json::to_vec(&too_many).unwrap(),
+                },
+                MSG_SESSION_OPEN,
+            ),
+            Err(IntentError::FeatureLimit)
+        );
+
+        let too_long = serde_json::json!({
+            "protocol_version": 1,
+            "features": ["control_only", "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],
+        });
+        assert_eq!(
+            intent(
+                &ControlMessage {
+                    kind: MSG_SESSION_OPEN,
+                    payload: serde_json::to_vec(&too_long).unwrap(),
+                },
+                MSG_SESSION_OPEN,
+            ),
+            Err(IntentError::InvalidFeature)
+        );
+    }
+
+    #[test]
+    fn unsupported_version_has_stable_bounded_error_and_ack() {
+        let result = intent(
+            &ControlMessage {
+                kind: MSG_SESSION_OPEN,
+                payload: br#"{"protocol_version":99,"features":["video"],"video":true}"#.to_vec(),
+            },
+            MSG_SESSION_OPEN,
+        );
+        assert_eq!(result, Err(IntentError::UnsupportedVersion(99)));
+        assert_eq!(
+            IntentError::UnsupportedVersion(99).message(),
+            SESSION_UNSUPPORTED_VERSION_MESSAGE
+        );
+
+        let ack = SessionOpenAckPayload::unsupported_version(99);
+        let encoded = encode_ack(&ack).unwrap();
+        assert!(encoded.len() <= SESSION_INTENT_MAX_BYTES);
+        let parsed = parse_ack(&ControlMessage {
+            kind: MSG_SESSION_OPEN_ACK,
+            payload: encoded,
+        })
+        .unwrap();
+        let error = parsed.error.unwrap();
+        assert_eq!(error.code, SESSION_UNSUPPORTED_VERSION_CODE);
+        assert_eq!(error.message, SESSION_UNSUPPORTED_VERSION_MESSAGE);
+        assert_eq!(error.supported_versions, vec![SESSION_PROTOCOL_VERSION]);
+        assert_eq!(error.received_version, Some(99));
+    }
+
+    #[test]
+    fn malformed_errors_are_safe_and_bounded() {
+        let error = intent(
+            &ControlMessage {
+                kind: MSG_SESSION_OPEN,
+                payload: b"not-json".to_vec(),
+            },
+            MSG_SESSION_OPEN,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.message(),
+            "session intent is not a valid supported payload"
+        );
+        assert!(error.message().len() < 128);
     }
 }
