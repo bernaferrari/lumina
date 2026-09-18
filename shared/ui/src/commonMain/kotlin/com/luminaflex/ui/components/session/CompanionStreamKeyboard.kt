@@ -38,12 +38,12 @@ internal fun streamKeyChord(keyCode: Int, modifiers: Set<Int> = emptySet()): Lis
     modifiers.reversed().forEach { add(SunshineInputEvent.Key(it, false)) }
 }
 
-/**
- * The native Sunshine text path is intentionally not exposed by this surface.
- * Text is only delivered through the separately advertised semantic paste action;
- * an empty draft remains the explicit Enter action.
- */
-internal fun streamTextSubmission(text: String): List<SunshineInputEvent> = if (text.isEmpty()) streamKeyChord(0x0D) else emptyList()
+/** Encode one bounded Unicode submission for the native Sunshine input path. */
+internal fun streamTextSubmission(text: String): List<SunshineInputEvent> = when {
+    text.isEmpty() -> streamKeyChord(0x0D)
+    text.encodeToByteArray().size > 16 * 1024 -> emptyList()
+    else -> listOf(SunshineInputEvent.Text(text))
+}
 
 internal data class StreamKeyboardGate(
     val enabled: Boolean,
@@ -128,20 +128,38 @@ internal fun CompanionStreamKeyboard(
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val textEntryAvailable = onPaste != null
+    // Every Sunshine controller has a bounded native Unicode path. Host
+    // semantic paste remains preferred when advertised because it preserves
+    // multiline clipboard behavior for native Wayland apps.
+    val textEntryAvailable = true
     var focused by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<StreamKeyboardFeedback?>(null) }
     val enterSent = stringResource(Res.string.companion_enter_sent)
-    val textPasteRequested = stringResource(Res.string.companion_text_paste_requested)
-    val textPasteUnavailable = stringResource(Res.string.companion_text_paste_unavailable_feedback)
+    val textInputRequested = stringResource(
+        if (onPaste != null) Res.string.companion_text_paste_requested else Res.string.companion_text_input_requested,
+    )
+    val textInputFocused = stringResource(
+        if (onPaste != null) Res.string.companion_text_paste_focused else Res.string.companion_text_input_focused,
+    )
+    val textInputNotFocused = stringResource(
+        if (onPaste != null) Res.string.companion_keyboard_text_paste_not_focused
+        else Res.string.companion_keyboard_text_input_not_focused,
+    )
+    val textInputLabel = stringResource(
+        if (onPaste != null) Res.string.companion_text_paste_label else Res.string.companion_text_input_label,
+    )
+    val textInputPlaceholder = stringResource(
+        if (onPaste != null) Res.string.companion_text_paste_placeholder else Res.string.companion_text_input_placeholder,
+    )
+    val textInputSendDescription = stringResource(
+        if (onPaste != null) Res.string.companion_paste_text_cd else Res.string.companion_send_text_cd,
+    )
     val backspaceSent = stringResource(Res.string.companion_backspace_sent)
     val remoteKeyboardDescription = stringResource(Res.string.companion_remote_keyboard)
     val keyboardStateDescription = when {
-        !textEntryAvailable -> stringResource(Res.string.companion_keyboard_controls_text_unavailable)
-        focused -> stringResource(Res.string.companion_text_paste_focused)
-        else -> stringResource(Res.string.companion_keyboard_text_paste_not_focused)
+        focused -> textInputFocused
+        else -> textInputNotFocused
     }
-    val textPasteUnavailableState = stringResource(Res.string.companion_text_paste_unavailable_state)
 
     fun clearInputFocus() {
         focused = false
@@ -161,11 +179,13 @@ internal fun CompanionStreamKeyboard(
         } else if (onPaste != null) {
             onPaste(draft)
             onDraftChange("")
-            feedback = StreamKeyboardFeedback(textPasteRequested)
+            feedback = StreamKeyboardFeedback(textInputRequested)
         } else {
-            // Never fall back to SunshineInputEvent.Text: the native Unicode path
-            // is withheld until composition and layout behavior are reliable.
-            feedback = StreamKeyboardFeedback(textPasteUnavailable, isError = true)
+            val submitted = streamTextSubmission(draft)
+            if (submitted.isEmpty()) return
+            submitted.forEach(onInput)
+            onDraftChange("")
+            feedback = StreamKeyboardFeedback(textInputRequested)
         }
     }
 
@@ -193,11 +213,6 @@ internal fun CompanionStreamKeyboard(
                 IconButton(
                     onClick = { if (focus.requestFocus()) keyboard?.show() },
                     enabled = textEntryAvailable,
-                    modifier = Modifier.semantics {
-                        if (!textEntryAvailable) {
-                            stateDescription = textPasteUnavailableState
-                        }
-                    },
                 ) {
                     Icon(Icons.Rounded.Keyboard, stringResource(Res.string.companion_show_phone_keyboard))
                 }
@@ -212,16 +227,10 @@ internal fun CompanionStreamKeyboard(
                         }
                     },
                     enabled = textEntryAvailable,
-                    label = { Text(stringResource(Res.string.companion_text_paste_label)) },
+                    label = { Text(textInputLabel) },
                     placeholder = {
                         Text(
-                            stringResource(
-                                if (textEntryAvailable) {
-                                    Res.string.companion_text_paste_placeholder
-                                } else {
-                                    Res.string.companion_text_paste_unavailable_label
-                                },
-                            ),
+                            textInputPlaceholder,
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     },
@@ -251,14 +260,12 @@ internal fun CompanionStreamKeyboard(
                 }
                 IconButton(onClick = { submit() }) {
                     Icon(
-                        if (draft.isEmpty()) Icons.AutoMirrored.Rounded.KeyboardReturn else Icons.Rounded.ContentPaste,
-                        stringResource(
-                            if (draft.isEmpty()) {
-                                Res.string.companion_enter_cd
-                            } else {
-                                Res.string.companion_paste_text_cd
-                            },
-                        ),
+                        when {
+                            draft.isEmpty() -> Icons.AutoMirrored.Rounded.KeyboardReturn
+                            onPaste != null -> Icons.Rounded.ContentPaste
+                            else -> Icons.AutoMirrored.Rounded.Send
+                        },
+                        if (draft.isEmpty()) stringResource(Res.string.companion_enter_cd) else textInputSendDescription,
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }

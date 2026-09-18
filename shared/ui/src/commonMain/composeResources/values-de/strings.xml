@@ -189,20 +189,26 @@
     <string name="companion_keyboard_unavailable_state">Nicht verfügbar: %1$s</string>
     <string name="companion_enter_sent">Eingabetaste an den Computer gesendet.</string>
     <string name="companion_text_paste_requested">Einfügen von Text angefordert.</string>
+    <string name="companion_text_input_requested">Texteingabe gesendet.</string>
     <string name="companion_text_paste_unavailable_feedback">Texteinfügen ist für diese Verbindung nicht verfügbar.</string>
     <string name="companion_backspace_sent">Rücktaste an den Computer gesendet.</string>
     <string name="companion_remote_keyboard">Remote-Tastatur</string>
     <string name="companion_keyboard_controls_text_unavailable">Tastatursteuerung verfügbar. Texteinfügen ist nicht verfügbar.</string>
     <string name="companion_text_paste_focused">Eingabe zum Einfügen von Text ist fokussiert.</string>
+    <string name="companion_text_input_focused">Texteingabe ist fokussiert.</string>
     <string name="companion_keyboard_text_paste_not_focused">Tastatursteuerung verfügbar. Texteingabe ist nicht fokussiert.</string>
+    <string name="companion_keyboard_text_input_not_focused">Tastatursteuerung verfügbar. Texteingabe ist nicht fokussiert.</string>
     <string name="companion_text_paste_unavailable_state">Nicht verfügbar: Texteinfügen ist für diese Verbindung nicht verfügbar.</string>
     <string name="companion_show_phone_keyboard">Telefontastatur anzeigen</string>
     <string name="companion_text_paste_label">Text einfügen</string>
+    <string name="companion_text_input_label">Texteingabe</string>
     <string name="companion_text_paste_placeholder">Text an den Computer einfügen…</string>
+    <string name="companion_text_input_placeholder">Text an den Computer senden…</string>
     <string name="companion_text_paste_unavailable_label">Texteinfügen nicht verfügbar</string>
     <string name="companion_backspace_cd">Rücktaste am Computer</string>
     <string name="companion_enter_cd">Eingabetaste am Computer</string>
     <string name="companion_paste_text_cd">Text einfügen</string>
+    <string name="companion_send_text_cd">Text senden</string>
     <string name="companion_close_keyboard">Tastatur schließen</string>
 
     <!-- Connection status -->

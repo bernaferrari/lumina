@@ -189,20 +189,26 @@
     <string name="companion_keyboard_unavailable_state">Indisponible : %1$s</string>
     <string name="companion_enter_sent">Entrée envoyée à l’ordinateur.</string>
     <string name="companion_text_paste_requested">Demande de collage de texte envoyée.</string>
+    <string name="companion_text_input_requested">Texte envoyé.</string>
     <string name="companion_text_paste_unavailable_feedback">Le collage de texte est indisponible sur cette connexion.</string>
     <string name="companion_backspace_sent">Retour arrière envoyé à l’ordinateur.</string>
     <string name="companion_remote_keyboard">Clavier distant</string>
     <string name="companion_keyboard_controls_text_unavailable">Commandes clavier disponibles. Le collage de texte est indisponible.</string>
     <string name="companion_text_paste_focused">Le champ de collage de texte a le focus.</string>
+    <string name="companion_text_input_focused">Le champ de saisie de texte a le focus.</string>
     <string name="companion_keyboard_text_paste_not_focused">Commandes clavier disponibles. Le champ de collage de texte n’a pas le focus.</string>
+    <string name="companion_keyboard_text_input_not_focused">Commandes clavier disponibles. Le champ de saisie de texte n’a pas le focus.</string>
     <string name="companion_text_paste_unavailable_state">Indisponible : le collage de texte est indisponible sur cette connexion.</string>
     <string name="companion_show_phone_keyboard">Afficher le clavier du téléphone</string>
     <string name="companion_text_paste_label">Coller du texte</string>
+    <string name="companion_text_input_label">Saisie de texte</string>
     <string name="companion_text_paste_placeholder">Coller du texte sur l’ordinateur…</string>
+    <string name="companion_text_input_placeholder">Saisir du texte sur l’ordinateur…</string>
     <string name="companion_text_paste_unavailable_label">Collage de texte indisponible</string>
     <string name="companion_backspace_cd">Retour arrière sur l’ordinateur</string>
     <string name="companion_enter_cd">Entrée sur l’ordinateur</string>
     <string name="companion_paste_text_cd">Coller le texte</string>
+    <string name="companion_send_text_cd">Envoyer le texte</string>
     <string name="companion_close_keyboard">Fermer le clavier</string>
 
     <!-- Connection status -->

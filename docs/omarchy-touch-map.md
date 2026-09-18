@@ -33,7 +33,7 @@ This map describes the phone controls that LuminaFlex can safely offer for an Om
 | Resize a tile or window | Hold the focused tile corner handle, or choose Wider/Narrower/Taller/Shorter | Implemented when `resize_window` is advertised | `resize_window` carries a bounded window address, edge, and exact dimensions; the host rechecks current geometry/workspace before dispatch |
 | Reorder tiles within a workspace | Hold a tile and release over another tile, or choose Before/After | Implemented when `reorder_window` is advertised | `reorder_window` names both live window addresses and an explicit drop side; the host rechecks both mapped windows on the active workspace before pairwise swap |
 | Close a window | — | Planned | No close action is exposed yet; do not map a swipe to destructive close |
-| Type arbitrary text | — | Planned for companion remote | The companion pad sends navigation keys only; other session keyboard paths are separate |
+| Type arbitrary text | Open **Keyboard**, type, then Send | Implemented for Sunshine companion sessions | Uses host `paste_text` when advertised; otherwise emits bounded native Sunshine UTF-8 input. Input is capped at 16 KiB; physical layout/composition acceptance remains open |
 | Live screen preview through Sunshine | — | Separate partial path | Android emulator HEVC and iOS simulator H.264 evidence exist; companion-only sessions still deliberately run without capture or encoding |
 
 ## Interaction rules

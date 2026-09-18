@@ -4,9 +4,13 @@ import com.luminaflex.engine.sunshine.SunshineInputEvent
 import kotlin.test.*
 
 class CompanionStreamKeyboardTest {
-    @Test fun nativeTextSubmissionRemainsUnavailableUntilUnicodePathIsReliable() {
-        assertTrue(streamTextSubmission("Olá 世界 🙂").isEmpty())
-        assertTrue(streamTextSubmission(" ").isEmpty())
+    @Test fun nativeTextSubmissionPreservesUnicodeWithinTheBoundedPayload() {
+        assertEquals(
+            listOf(SunshineInputEvent.Text("Olá 世界 🙂")),
+            streamTextSubmission("Olá 世界 🙂"),
+        )
+        assertEquals(listOf(SunshineInputEvent.Text(" ")), streamTextSubmission(" "))
+        assertTrue(streamTextSubmission("x".repeat(16 * 1024 + 1)).isEmpty())
     }
 
     @Test fun emptySubmissionPressesAndReleasesEnter() {
