@@ -205,6 +205,7 @@ impl SessionOpenAckPayload {
 /// the matching system command when power actions are enabled.
 pub const MSG_POWER_ACTION: u8 = 100;
 pub const FILE_CHUNK_SIZE: usize = 64 * 1024;
+pub const MAX_TRANSFER_ID_BYTES: usize = 256;
 
 /// Upper bound for a single control payload before allocation (OOM hardening).
 /// Generous enough for a directory listing or a clipboard image; rejects
@@ -700,8 +701,21 @@ impl ControlMessage {
                 .map_err(|_| LuminaError::Transport("control length".into()))?,
         ))
         .map_err(|_| LuminaError::Transport("control payload overflow".into()))?;
-        if bytes.len() < 9 + payload_len {
+        if payload_len > MAX_CONTROL_PAYLOAD_BYTES {
+            return Err(LuminaError::Transport(
+                "control payload exceeds configured limit".into(),
+            ));
+        }
+        let frame_len = 9usize
+            .checked_add(payload_len)
+            .ok_or_else(|| LuminaError::Transport("control frame length overflow".into()))?;
+        if bytes.len() < frame_len {
             return Err(LuminaError::Transport("truncated control payload".into()));
+        }
+        if bytes.len() != frame_len {
+            return Err(LuminaError::Transport(
+                "trailing bytes after control payload".into(),
+            ));
         }
         Ok(Self {
             kind,
@@ -826,6 +840,11 @@ impl ControlMessage {
                 .map_err(|_| LuminaError::Transport("chunk id length".into()))?,
         ))
         .map_err(|_| LuminaError::Transport("chunk id overflow".into()))?;
+        if id_len == 0 || id_len > MAX_TRANSFER_ID_BYTES {
+            return Err(LuminaError::Transport(
+                "file chunk transfer id exceeds configured limit".into(),
+            ));
+        }
         if self.payload.len() < 4 + id_len + 9 {
             return Err(LuminaError::Transport("truncated file chunk".into()));
         }
@@ -839,6 +858,11 @@ impl ControlMessage {
         );
         let eof = self.payload[offset_start + 8] != 0;
         let data = self.payload[offset_start + 9..].to_vec();
+        if data.len() > FILE_CHUNK_SIZE {
+            return Err(LuminaError::Transport(
+                "file chunk exceeds configured limit".into(),
+            ));
+        }
         Ok((transfer_id, offset, eof, data))
     }
     pub fn viewer_waiting(payload: &ViewerWaitingPayload) -> Self {
@@ -1019,6 +1043,33 @@ mod tests {
         assert_eq!(offset, 128);
         assert!(!eof);
         assert_eq!(data, b"chunk-bytes");
+    }
+
+    #[test]
+    fn rejects_oversized_or_trailing_control_frames() {
+        let mut oversized = Vec::from(CONTROL_MAGIC);
+        oversized.push(MSG_CHAT);
+        oversized.extend_from_slice(
+            &u32::try_from(MAX_CONTROL_PAYLOAD_BYTES + 1)
+                .expect("test limit fits")
+                .to_le_bytes(),
+        );
+        assert!(ControlMessage::decode(&oversized).is_err());
+
+        let mut trailing = ControlMessage::chat("bounded", false).encode();
+        trailing.push(0xff);
+        assert!(ControlMessage::decode(&trailing).is_err());
+    }
+
+    #[test]
+    fn rejects_oversized_file_chunk_id_and_data() {
+        let oversized_id = "x".repeat(MAX_TRANSFER_ID_BYTES + 1);
+        let id_message = ControlMessage::file_chunk(&oversized_id, 0, b"x", false);
+        assert!(id_message.parse_file_chunk().is_err());
+
+        let oversized_data = vec![0u8; FILE_CHUNK_SIZE + 1];
+        let data_message = ControlMessage::file_chunk("xfer_42", 0, &oversized_data, false);
+        assert!(data_message.parse_file_chunk().is_err());
     }
 
     #[test]
