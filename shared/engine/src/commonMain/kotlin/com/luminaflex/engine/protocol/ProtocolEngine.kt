@@ -129,6 +129,18 @@ class UnsupportedProtocolOperation(message: String) : UnsupportedOperationExcept
 internal fun <T> unsupportedProtocolOperation(message: String): Result<T> =
     Result.failure(UnsupportedProtocolOperation(message))
 
+/**
+ * Reject commands before they reach a bridge that may not have an active
+ * transport. Native bridge methods are intentionally side-effecting and some
+ * platform implementations cannot distinguish a disconnected no-op from a
+ * sent command, so the adapter owns this truthfulness check.
+ */
+internal fun ProtocolEngine.requireConnected(operation: String) {
+    check(isConnected) {
+        "$operation requires an active ${transport.name} connection"
+    }
+}
+
 interface ProtocolEngineFactory {
     fun create(transport: TransportType, capabilities: Capability): ProtocolEngine
 
