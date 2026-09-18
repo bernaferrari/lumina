@@ -47,6 +47,7 @@ without requiring private files or a remote service:
 
 ```bash
 git status --short
+./scripts/check-docs.sh
 ./scripts/release-metadata.sh --check
 ./scripts/test-release-metadata.sh
 ./scripts/test-artifact-identity.sh
@@ -64,6 +65,7 @@ Use the following meanings when reporting results:
 
 | Local action | It establishes | It does not establish |
 |---|---|---|
+| `check-docs.sh` | required local docs, Markdown links/fences, the module map, and the checked-in extension contract agree | that a browser, Chrome Web Store package, CI job, or deployed operator path ran |
 | `release-metadata.sh --check` | Gradle, Rust, Android, iOS podspec, and web-extension version sources agree | that anything built, tested, signed, or shipped |
 | `test-release-metadata.sh` | the version-drift fixture and deterministic JSON contract pass | that the current platform can package or run |
 | `test-artifact-identity.sh` | the hash/identity collector handles its fixture safely | that an artifact was built, tested, trusted, or signed |
@@ -78,6 +80,11 @@ the sensitive fields have been removed.
 
 ## Module and extension boundaries
 
+The short source/build/deployment map is in
+[`docs/REPOSITORY_MAP.md`](REPOSITORY_MAP.md). Keep it aligned with
+`settings.gradle.kts`, `rust/Cargo.toml`, the compose ports, and the scripts it
+names; `./scripts/check-docs.sh` verifies those local contracts.
+
 - `shared/domain` owns persisted models, configuration, and credential storage.
 - `shared/connectivity` owns endpoint selection, discovery, pairing, and relay
   workflows; identity pins must remain separate from route selection.
@@ -91,6 +98,14 @@ the sensitive fields have been removed.
 - `rust/lumina-sunshine` is the bounded Sunshine protocol backend. It returns
   encoded media to platform adapters; it does not silently claim playback or
   mandatory media encryption when those paths are unavailable.
+
+The browser extension is a separate source surface: `app/web/extension` is
+Manifest V3, stores only `host` and `viewerUrl` through `chrome.storage.sync`,
+and opens the web viewer with `?host=...&connect=1`. The popup currently calls
+`chrome.tabs.create` directly; `background.js` exposes the matching message
+handler for future callers, not a currently required runtime path. See the
+[extension contract](REPOSITORY_MAP.md#chrome-extension-contract) before
+changing either side of that URL/storage boundary.
 
 New remote actions should be typed, correlated, bounded, and retry-safe. Do not
 expose raw compositor IPC, replay toggles blindly after reconnect, or treat a

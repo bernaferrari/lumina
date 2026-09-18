@@ -2,6 +2,11 @@
 
 One-click remote desktop from the Chrome toolbar — similar to Chrome Remote Desktop.
 
+The checked-in contract is documented in
+[`docs/REPOSITORY_MAP.md`](../../../docs/REPOSITORY_MAP.md#chrome-extension-contract).
+This directory is an unpacked Manifest V3 development source tree, not a
+published or signed Chrome Web Store extension.
+
 ## Install (unpacked, ~30 seconds)
 
 1. Generate icons once (from repo root):
@@ -29,6 +34,11 @@ One-click remote desktop from the Chrome toolbar — similar to Chrome Remote De
    The extension opens the web viewer and connects automatically.
 
 3. Optional: expand **Settings** to change the viewer URL (default `http://127.0.0.1:8080`).
+
+The popup stores only `host` and `viewerUrl` in `chrome.storage.sync` and opens
+the configured viewer with `?host=<host>&connect=1`. The viewer must therefore
+serve `app/web` at the configured base URL. `background.js` declares the same
+connect message contract, but the popup currently opens its tab directly.
 
 ## PWA (no extension)
 

@@ -117,6 +117,7 @@ For access beyond the local network, follow the
 | Run the browser viewer | `./scripts/demo-web.sh` |
 | Build a desktop installer | `make package-desktop` |
 | Build Android and iOS native libraries | `./scripts/build-rust-mobile.sh` |
+| Check documentation contracts | `make docs-check` |
 | Run the complete local test gate | `make test` |
 | Reclaim Rust build disk while keeping release artifacts | `make rust-prune` |
 
@@ -145,8 +146,9 @@ flowchart LR
 - [`rust/`](rust) contains native capture, codecs, crypto, transports, relay,
   and FFI crates.
 
-Read [Architecture](ARCHITECTURE.md) for the module map, session lifecycle,
-protocol flow, and platform implementations.
+Read the concise [repository map](docs/REPOSITORY_MAP.md) for module/build/
+deployment boundaries, then [Architecture](ARCHITECTURE.md) for the session
+lifecycle, protocol flow, and platform implementations.
 
 ## Security model
 
