@@ -78,6 +78,7 @@ fn spawn_packet_pump<F>(
     // backpressure the network reader when the callback is slower than decode.
     let (packet_tx, mut packet_rx) =
         tokio::sync::mpsc::channel(lumina_transport::latest::ENCODED_QUEUE_CAPACITY);
+    let receive_transport = transport.clone();
 
     thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Runtime::new() else {
@@ -93,6 +94,9 @@ fn spawn_packet_pump<F>(
                     Ok(packet) => packet,
                     Err(_) => break,
                 };
+                if !crate::engine::transport_is_current(&receive_transport) {
+                    break;
+                }
                 if let Some(decryptor) = decryptor.as_ref() {
                     if !crate::viewer_pump::maybe_decrypt_packet(&mut packet, decryptor) {
                         needs_keyframe = true;
@@ -324,6 +328,9 @@ pub fn start_frame_pump(callback: Box<dyn FrameCallback>) {
                     Ok(packet) => packet,
                     Err(_) => break,
                 };
+                if !crate::engine::transport_is_current(&transport) {
+                    break;
+                }
                 crate::viewer_pump::process_video_packet(
                     &mut packet,
                     decryptor.as_deref(),
@@ -383,6 +390,9 @@ pub fn start_control_pump(
             return;
         };
         runtime.block_on(async move {
+            #[cfg(feature = "audio-encode")]
+            let mut audio_decoder = crate::audio::SessionAudioDecoder::default();
+
             loop {
                 if !crate::engine::transport_is_current(&transport) {
                     break;
@@ -402,6 +412,12 @@ pub fn start_control_pump(
                         break;
                     }
                 };
+                // The receive future may complete at the same instant a
+                // reconnect invalidates this worker. Never route that delayed
+                // message into replacement-session callbacks or reply slots.
+                if !crate::engine::transport_is_current(&transport) {
+                    break;
+                }
 
                 match message.kind {
                     MSG_COMPANION_RESPONSE => {
@@ -515,7 +531,7 @@ pub fn start_control_pump(
                                 (audio.clone(), message.parse_audio_frame())
                             {
                                 #[cfg(feature = "audio-encode")]
-                                let samples = crate::audio::decode_audio_payload(
+                                let samples = audio_decoder.decode(
                                     payload.sample_rate,
                                     payload.channels,
                                     &payload.samples,
