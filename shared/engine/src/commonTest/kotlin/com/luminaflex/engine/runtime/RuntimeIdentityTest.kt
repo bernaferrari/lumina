@@ -89,6 +89,20 @@ class RuntimeIdentityTest {
         assertEquals(RuntimeIdentityMismatchReason.MALFORMED_IDENTITY, result.reason)
     }
 
+    @Test
+    fun bridgeValidationKeepsNativePayloadOutOfRemedies() {
+        val expected = identity(abiId = "abi-v2")
+        val result = RuntimeIdentityContract.evaluate(
+            expected,
+            RuntimeIdentityContract.encode(identity(abiId = "abi-v1")),
+        )
+
+        val incompatible = assertIs<RuntimeCompatibilityResult.Incompatible>(result)
+        assertEquals(RuntimeIdentityMismatchReason.ABI_MISMATCH, incompatible.reason)
+        assertFalse(incompatible.message.contains("abi-v2"))
+        assertFalse(incompatible.message.contains("abi-v1"))
+    }
+
     private fun identity(
         sourceRevision: String = "source-abc123",
         buildId: String = "build-20260918",

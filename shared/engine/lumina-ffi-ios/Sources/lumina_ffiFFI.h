@@ -1009,6 +1009,11 @@ uint64_t uniffi_lumina_ffi_fn_func_rdp_sftp_upload_bytes(RustBuffer data, RustBu
 RustBuffer uniffi_lumina_ffi_fn_func_rdp_ssh_exec(RustBuffer command, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RUNTIME_IDENTITY
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_RUNTIME_IDENTITY
+RustBuffer uniffi_lumina_ffi_fn_func_runtime_identity(RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SECRET_OPEN
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_FN_FUNC_SECRET_OPEN
 RustBuffer uniffi_lumina_ffi_fn_func_secret_open(RustBuffer key, RustBuffer ciphertext, RustCallStatus *_Nonnull out_status
@@ -2106,6 +2111,12 @@ uint16_t uniffi_lumina_ffi_checksum_func_rdp_ssh_exec(void
 
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RUNTIME_IDENTITY
+#define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_RUNTIME_IDENTITY
+uint16_t uniffi_lumina_ffi_checksum_func_runtime_identity(void
+
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SECRET_OPEN
 #define UNIFFI_FFIDEF_UNIFFI_LUMINA_FFI_CHECKSUM_FUNC_SECRET_OPEN
 uint16_t uniffi_lumina_ffi_checksum_func_secret_open(void
@@ -2652,4 +2663,3 @@ uint32_t ffi_lumina_ffi_uniffi_contract_version(void
 
 );
 #endif
-

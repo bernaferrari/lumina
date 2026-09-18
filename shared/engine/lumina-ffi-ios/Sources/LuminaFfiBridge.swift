@@ -119,6 +119,10 @@ import Security
         decoder.configure(capabilitiesJson: capabilitiesJson)
     }
 
+    @objc public func runtimeIdentity() -> String {
+        LuminaFfi.runtimeIdentity()
+    }
+
     @objc public func connectViewer() throws {
         try LuminaFfi.connect()
     }

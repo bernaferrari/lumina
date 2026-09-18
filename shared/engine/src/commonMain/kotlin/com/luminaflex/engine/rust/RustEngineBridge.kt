@@ -17,6 +17,9 @@ import org.koin.core.annotation.Singleton
  */
 @Singleton
 expect class RustEngineBridge() {
+    /** Serialized native identity; validate it before any ABI-dependent call. */
+    fun runtimeIdentity(): String
+
     fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String)
 
     fun connect()

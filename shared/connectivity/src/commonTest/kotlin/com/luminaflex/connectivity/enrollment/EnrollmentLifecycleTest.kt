@@ -1,8 +1,10 @@
 package com.luminaflex.connectivity.enrollment
 
+import kotlinx.coroutines.CancellationException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -148,6 +150,21 @@ class EnrollmentLifecycleTest {
         val unavailable = assertIs<EnrollmentResult.Rejected>(lifecycle.consume(request(proof = "unavailable")))
         assertEquals(EnrollmentErrorCode.PROOF_UNAVAILABLE, unavailable.error.code)
         assertEquals(EnrollmentInvitationStatus.ISSUED, lifecycle.invitationStatus("invite-1"))
+    }
+
+    @Test
+    fun verifierCancellationIsPropagatedAndDoesNotConsumeInvitation() {
+        val lifecycle = EnrollmentLifecycle({ now }) { _, _ ->
+            throw CancellationException("verification cancelled")
+        }.withDefaultScope()
+        lifecycle.issueInvitation(invitation())
+
+        assertFailsWith<CancellationException> {
+            lifecycle.consume(request())
+        }
+
+        assertEquals(EnrollmentInvitationStatus.ISSUED, lifecycle.invitationStatus("invite-1"))
+        assertEquals(null, lifecycle.enrollmentStatus("device-1", "scope-view"))
     }
 
     @Test

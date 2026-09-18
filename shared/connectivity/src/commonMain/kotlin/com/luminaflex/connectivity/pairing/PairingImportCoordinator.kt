@@ -169,16 +169,20 @@ class PairingImportCoordinator(
             val host = hostFor(parsed)
             val profile = profileFor(parsed)
             val nextConfig = configFor(snapshot.config, parsed)
+            val mutations = ImportMutations()
 
             try {
                 if (snapshot.host != host) {
+                    mutations.host = true
                     hostRepository.upsertHost(host)
                 }
                 if (snapshot.config != nextConfig) {
+                    mutations.config = true
                     configRepository.updateConfig { nextConfig }
                 }
                 parsed.credential?.let { credential ->
                     if (snapshot.credential != credential) {
+                        mutations.credential = true
                         credentialRepository.write(parsed.hostId, parsed.name, credential)
                     }
                 }
@@ -190,15 +194,17 @@ class PairingImportCoordinator(
                         previousTrust.permissions == parsed.permissions &&
                         snapshot.trustCredential == credential
                     if (!unchanged) {
+                        mutations.trust = true
                         deviceTrustRepository.enroll(trustFor(parsed, previousTrust), credential)
                     }
                 }
                 if (snapshot.profile != profile) {
+                    mutations.profile = true
                     sessionRepository.saveProfile(profile)
                 }
                 Result.success(host)
             } catch (cancelled: CancellationException) {
-                val rollbackFailures = compensate(parsed, snapshot)
+                val rollbackFailures = compensate(parsed, snapshot, mutations)
                 if (rollbackFailures.isNotEmpty()) {
                     cancelled.addSuppressed(
                         PairingImportRecoveryException(parsed.hostId, cancelled, rollbackFailures),
@@ -206,7 +212,7 @@ class PairingImportCoordinator(
                 }
                 throw cancelled
             } catch (error: Throwable) {
-                val rollbackFailures = compensate(parsed, snapshot)
+                val rollbackFailures = compensate(parsed, snapshot, mutations)
                 if (rollbackFailures.isEmpty()) {
                     Result.failure(error)
                 } else {
@@ -253,6 +259,7 @@ class PairingImportCoordinator(
     private suspend fun compensate(
         parsed: ParsedPairing,
         snapshot: ImportSnapshot,
+        mutations: ImportMutations,
     ): List<Throwable> = withContext(NonCancellable) {
         val failures = mutableListOf<Throwable>()
 
@@ -265,39 +272,51 @@ class PairingImportCoordinator(
         }
 
         // Reverse the write order. Each restore uses the snapshot, not the desired
-        // value, so a repeated import is both idempotent and recoverable.
-        attempt {
-            deviceTrustRepository.restore(
-                snapshot.trust,
-                snapshot.trustCredential,
-                parsed.hostId,
-                parsed.deviceId,
-            )
-        }
-        attempt {
-            if (snapshot.profile == null) {
-                sessionRepository.deleteProfile(profileId(parsed.hostId))
-            } else {
-                sessionRepository.saveProfile(snapshot.profile)
-            }
-        }
-        attempt {
-            if (snapshot.credential == null) {
-                credentialRepository.delete(parsed.hostId)
-            } else {
-                credentialRepository.write(
+        // value, so a repeated import is both idempotent and recoverable. A mutation
+        // is marked before calling its repository because a failed call may have
+        // persisted only part of its change.
+        if (mutations.trust) {
+            attempt {
+                deviceTrustRepository.restore(
+                    snapshot.trust,
+                    snapshot.trustCredential,
                     parsed.hostId,
-                    snapshot.host?.displayName ?: parsed.name,
-                    snapshot.credential,
+                    parsed.deviceId,
                 )
             }
         }
-        attempt { configRepository.updateConfig { snapshot.config } }
-        attempt {
-            if (snapshot.host == null) {
-                hostRepository.removeHost(parsed.hostId)
-            } else {
-                hostRepository.upsertHost(snapshot.host)
+        if (mutations.profile) {
+            attempt {
+                if (snapshot.profile == null) {
+                    sessionRepository.deleteProfile(profileId(parsed.hostId))
+                } else {
+                    sessionRepository.saveProfile(snapshot.profile)
+                }
+            }
+        }
+        if (mutations.credential) {
+            attempt {
+                if (snapshot.credential == null) {
+                    credentialRepository.delete(parsed.hostId)
+                } else {
+                    credentialRepository.write(
+                        parsed.hostId,
+                        snapshot.host?.displayName ?: parsed.name,
+                        snapshot.credential,
+                    )
+                }
+            }
+        }
+        if (mutations.config) {
+            attempt { configRepository.updateConfig { snapshot.config } }
+        }
+        if (mutations.host) {
+            attempt {
+                if (snapshot.host == null) {
+                    hostRepository.removeHost(parsed.hostId)
+                } else {
+                    hostRepository.upsertHost(snapshot.host)
+                }
             }
         }
         failures
@@ -323,6 +342,14 @@ class PairingImportCoordinator(
         val trust: DeviceTrustRecord?,
         val trustCredential: String?,
         val profile: ConnectionProfile?,
+    )
+
+    private data class ImportMutations(
+        var host: Boolean = false,
+        var config: Boolean = false,
+        var credential: Boolean = false,
+        var trust: Boolean = false,
+        var profile: Boolean = false,
     )
 }
 

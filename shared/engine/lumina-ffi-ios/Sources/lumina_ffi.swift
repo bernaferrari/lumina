@@ -5536,6 +5536,19 @@ public func rdpSshExec(command: String)throws  -> LuminaSshExecResult  {
 })
 }
 /**
+ * Return the bounded identity of the native library currently loaded by the app.
+ *
+ * Release builds may inject `LUMINA_SOURCE_REVISION`, `LUMINA_BUILD_ID`, and
+ * `LUMINA_ABI_ID` at compile time. The package version and stable UniFFI token
+ * keep local/source builds usable when release metadata is not injected.
+ */
+public func runtimeIdentity() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_func_runtime_identity($0
+    )
+})
+}
+/**
  * Open a blob produced by [`secret_seal`]: `nonce(12) || ciphertext + tag(16)`.
  *
  * Returns [`LuminaFfiError::Crypto`] on a bad key, a truncated blob, or any
@@ -6272,6 +6285,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_rdp_ssh_exec() != 49677) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_runtime_identity() != 59694) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_secret_open() != 13056) {

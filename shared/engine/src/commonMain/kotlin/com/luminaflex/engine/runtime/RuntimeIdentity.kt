@@ -19,7 +19,7 @@ data class RuntimeIdentity(
     val abiId: String,
 )
 
-/** Stable identity envelope reserved for a future runtime handshake. */
+/** Stable identity envelope shared by the Kotlin and native runtime probes. */
 @Serializable
 data class RuntimeIdentityWire(
     @SerialName("schema_version") val schemaVersion: Int,
@@ -59,8 +59,8 @@ sealed interface RuntimeCompatibilityResult {
  * any ABI-dependent calls are made.
  *
  * This object does not discover build metadata and does not perform a
- * cross-language handshake. Platform build logic can provide [RuntimeIdentity]
- * values later and use [evaluate] at that boundary.
+ * cross-language handshake. Platform build logic provides the expected
+ * [RuntimeIdentity] and uses the bridge probe at that boundary.
  */
 object RuntimeIdentityContract {
     const val CURRENT_SCHEMA_VERSION: Int = 1

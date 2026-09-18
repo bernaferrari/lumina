@@ -101,6 +101,48 @@ class PairingImportCoordinatorTest {
         assertEquals("host removal failed", recovery.rollbackFailures.single().message)
     }
 
+    @Test
+    fun rollbackOnlyTouchesStoresWhoseWritesWereAttempted() = runBlocking {
+        val fixture = Fixture()
+        fixture.hosts.failureOnUpsert = IllegalStateException("host persistence failed")
+
+        val result = fixture.coordinator().importPairing(pairingTestLink())
+
+        assertFalse(result.isSuccess)
+        assertEquals("host persistence failed", result.exceptionOrNull()?.message)
+        assertEquals(1, fixture.hosts.removes)
+        assertEquals(0, fixture.config.updates)
+        assertEquals(0, fixture.credentials.deletes)
+        assertEquals(0, fixture.trust.restores)
+        assertEquals(0, fixture.sessions.deletes)
+    }
+
+    @Test
+    fun skippedStoresAreNotRewrittenWhenLaterProfilePersistenceFails() = runBlocking {
+        val fixture = Fixture()
+        assertTrue(fixture.coordinator().importPairing(pairingTestLink()).isSuccess)
+        val parsed = PairingImportParser.parse(pairingTestLink()).getOrThrow()
+        val profileId = "pairing_${parsed.hostId}"
+        val previousProfile = fixture.sessions.values.getValue(profileId)
+        val externallyRenamedProfile = previousProfile.copy(name = "Externally renamed")
+        fixture.sessions.values[profileId] = externallyRenamedProfile
+        fixture.sessions.failure = IllegalStateException("profile persistence failed")
+
+        val result = fixture.coordinator().importPairing(pairingTestLink())
+
+        assertFalse(result.isSuccess)
+        assertEquals("profile persistence failed", result.exceptionOrNull()?.message)
+        assertEquals(1, fixture.hosts.upsertCalls)
+        assertEquals(1, fixture.config.updates)
+        assertEquals(1, fixture.credentials.writes)
+        assertEquals(1, fixture.trust.enrolls)
+        assertEquals(0, fixture.trust.restores)
+        assertEquals(0, fixture.credentials.deletes)
+        assertEquals(3, fixture.sessions.saves)
+        assertEquals(0, fixture.sessions.deletes)
+        assertEquals(externallyRenamedProfile, fixture.sessions.values[profileId])
+    }
+
     private class Fixture(
         val config: FakeConfigRepository = FakeConfigRepository(LuminaConfig()),
         val hosts: FakeHostRepository = FakeHostRepository(),
@@ -116,6 +158,7 @@ class PairingImportCoordinatorTest {
 private class FakeDeviceTrustRepository : DeviceTrustRepository {
     val values = linkedMapOf<Pair<String, String>, Pair<DeviceTrustRecord, String>>()
     var enrolls = 0
+    var restores = 0
 
     override suspend fun list(hostId: String): List<DeviceTrustRecord> = values.values
         .map { it.first }
@@ -139,6 +182,7 @@ private class FakeDeviceTrustRepository : DeviceTrustRepository {
         hostId: String,
         deviceId: String,
     ) {
+        restores += 1
         values.remove(hostId to deviceId)
         if (record != null) values[hostId to deviceId] = record to requireNotNull(credential)
     }
@@ -194,6 +238,7 @@ private class FakeHostRepository : HostRepository {
     var removes = 0
         private set
     var failureOnRemove: Throwable? = null
+    var failureOnUpsert: Throwable? = null
 
     override fun observeHosts(): Flow<List<RemoteHost>> = MutableStateFlow(values.values.toList())
 
@@ -201,6 +246,7 @@ private class FakeHostRepository : HostRepository {
 
     override suspend fun upsertHost(host: RemoteHost) {
         upsertCalls += 1
+        failureOnUpsert?.let { throw it }
         values[host.id] = host
     }
 
@@ -220,6 +266,7 @@ private class FakeSessionRepository : SessionRepository {
     var saves = 0
         private set
     var failure: Throwable? = null
+    var deletes = 0
 
     override fun observeActiveSession(): Flow<NegotiatedSession?> = MutableStateFlow(null)
 
@@ -236,6 +283,7 @@ private class FakeSessionRepository : SessionRepository {
     }
 
     override suspend fun deleteProfile(id: String) {
+        deletes += 1
         values.remove(id)
     }
 }
@@ -244,6 +292,7 @@ private class FakeCredentialRepository : PairingCredentialRepository {
     val values = linkedMapOf<String, String>()
     var writes = 0
         private set
+    var deletes = 0
 
     override suspend fun read(hostId: String): String? = values[hostId]
 
@@ -253,6 +302,7 @@ private class FakeCredentialRepository : PairingCredentialRepository {
     }
 
     override suspend fun delete(hostId: String) {
+        deletes += 1
         values.remove(hostId)
     }
 }

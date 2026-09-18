@@ -41,6 +41,8 @@ actual class RustEngineBridge actual constructor() {
         bindSecretCipherBackend(this::secretSeal, this::secretOpen)
     }
 
+    actual fun runtimeIdentity(): String = bridge.runtimeIdentity()
+
     actual fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) {
         bridge.initializeWithSessionId(sessionId, relayEndpoint, capabilitiesJson)
     }
