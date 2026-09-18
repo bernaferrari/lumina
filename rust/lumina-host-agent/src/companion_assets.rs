@@ -18,6 +18,8 @@ const MAX_ICON_PX: u32 = 64;
 const MAX_SOURCE_PX: u32 = 512;
 const MAX_WALK_ENTRIES: usize = 4_000;
 const MAX_CACHE_ENTRIES: usize = 256;
+const MAX_DESKTOP_ENTRIES: usize = 512;
+const MAX_DESKTOP_BYTES: u64 = 64 * 1024;
 const CACHE_TTL: Duration = Duration::from_secs(60);
 const PREVIEW_TIMEOUT: Duration = Duration::from_millis(900);
 const PREVIEW_MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -63,6 +65,210 @@ pub(super) fn app_icon(app: &str) -> Option<CompanionAsset> {
         },
     );
     asset
+}
+
+/// Resolve a live compositor class through the host's installed desktop
+/// catalog before falling back to the class name itself. Window classes often
+/// differ from `Icon=` values (web apps and StartupWMClass are the common
+/// cases), so this lookup is intentionally catalog-based and cached.
+pub(super) fn window_icon(app: &str) -> Option<CompanionAsset> {
+    app_icon(app).or_else(|| {
+        let entries = desktop_entries();
+        let mut best: Option<(u32, &DesktopEntry)> = None;
+        let mut ambiguous = false;
+        for entry in entries.iter() {
+            let Some(score) = desktop_entry_score(app, entry) else {
+                continue;
+            };
+            match best {
+                None => {
+                    best = Some((score, entry));
+                    ambiguous = false;
+                }
+                Some((best_score, _)) if score > best_score => {
+                    best = Some((score, entry));
+                    ambiguous = false;
+                }
+                Some((best_score, _)) if score == best_score => ambiguous = true,
+                _ => {}
+            }
+        }
+        if ambiguous {
+            return None;
+        }
+        desktop_entry_icon(&best?.1.icon)
+    })
+}
+
+#[derive(Clone)]
+struct DesktopEntry {
+    path: PathBuf,
+    startup_wm_class: Option<String>,
+    icon: String,
+    exec: String,
+    name: String,
+}
+
+fn desktop_entries() -> Vec<DesktopEntry> {
+    static ENTRIES: OnceLock<Mutex<Option<(Instant, Vec<DesktopEntry>)>>> = OnceLock::new();
+    let cache = ENTRIES.get_or_init(|| Mutex::new(None));
+    let mut cached = cache.lock();
+    if let Some((created, entries)) = cached.as_ref() {
+        if created.elapsed() < CACHE_TTL {
+            return entries.clone();
+        }
+    }
+    let entries = {
+        let mut roots = Vec::new();
+        if let Some(data) = dirs::data_dir() {
+            roots.push(data.join("applications"));
+        }
+        let data_dirs = std::env::var_os("XDG_DATA_DIRS")
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+        roots.extend(std::env::split_paths(&data_dirs).map(|root| root.join("applications")));
+        let mut entries = Vec::new();
+        let mut seen_ids = std::collections::HashSet::new();
+        for root in roots {
+            let Ok(files) = std::fs::read_dir(root) else {
+                continue;
+            };
+            for file in files.flatten() {
+                if entries.len() >= MAX_DESKTOP_ENTRIES {
+                    break;
+                }
+                let path = file.path();
+                if path.extension().and_then(|ext| ext.to_str()) != Some("desktop") {
+                    continue;
+                }
+                let Some(desktop_id) = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_ascii_lowercase())
+                else {
+                    continue;
+                };
+                if !seen_ids.insert(desktop_id) {
+                    continue;
+                }
+                let Ok(metadata) = std::fs::metadata(&path) else {
+                    continue;
+                };
+                if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_DESKTOP_BYTES
+                {
+                    continue;
+                }
+                let Ok(contents) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let fields = desktop_entry_fields(&contents);
+                if fields.hidden || fields.icon.is_empty() {
+                    continue;
+                }
+                entries.push(DesktopEntry {
+                    path,
+                    startup_wm_class: fields.startup_wm_class,
+                    icon: fields.icon,
+                    exec: fields.exec,
+                    name: fields.name,
+                });
+            }
+        }
+        entries
+    };
+    *cached = Some((Instant::now(), entries.clone()));
+    entries
+}
+
+struct DesktopEntryFields {
+    startup_wm_class: Option<String>,
+    icon: String,
+    exec: String,
+    name: String,
+    hidden: bool,
+}
+
+fn desktop_entry_fields(contents: &str) -> DesktopEntryFields {
+    let mut fields = DesktopEntryFields {
+        startup_wm_class: None,
+        icon: String::new(),
+        exec: String::new(),
+        name: String::new(),
+        hidden: false,
+    };
+    let mut in_desktop_entry = false;
+    for line in contents.lines().take(256) {
+        let section = line.trim();
+        if section.starts_with('[') && section.ends_with(']') {
+            in_desktop_entry = section.eq_ignore_ascii_case("[Desktop Entry]");
+            continue;
+        }
+        if !in_desktop_entry {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim() {
+            "StartupWMClass" => fields.startup_wm_class = Some(value.to_owned()),
+            "Icon" => fields.icon = value.to_owned(),
+            "Exec" => fields.exec = value.to_owned(),
+            "Name" => fields.name = value.to_owned(),
+            "Hidden" => fields.hidden = value.eq_ignore_ascii_case("true"),
+            _ => {}
+        }
+    }
+    fields
+}
+
+fn desktop_entry_score(app: &str, entry: &DesktopEntry) -> Option<u32> {
+    let app = app.trim();
+    if app.is_empty() {
+        return None;
+    }
+    let normalized = app.to_ascii_lowercase();
+    let stem = entry
+        .path
+        .file_stem()?
+        .to_string_lossy()
+        .to_ascii_lowercase();
+    if entry
+        .startup_wm_class
+        .as_deref()
+        .is_some_and(|value| value.eq_ignore_ascii_case(app))
+    {
+        return Some(1_000);
+    }
+    if stem == normalized {
+        return Some(900);
+    }
+    let command = entry
+        .exec
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .rsplit('/')
+        .next()
+        .unwrap_or_default();
+    if command.eq_ignore_ascii_case(app) {
+        return Some(800);
+    }
+    let app_tokens = catalog_tokens(&normalized);
+    let entry_tokens = catalog_tokens(&format!("{} {} {}", entry.exec, entry.name, entry.icon));
+    let shared = app_tokens
+        .iter()
+        .filter(|token| entry_tokens.contains(*token))
+        .count();
+    (shared >= 2).then_some((shared as u32) * 10)
+}
+
+fn catalog_tokens(value: &str) -> std::collections::HashSet<String> {
+    value
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .filter(|token| token.len() >= 3)
+        .filter(|token| !matches!(*token, "org" | "com" | "default" | "chrome"))
+        .map(str::to_ascii_lowercase)
+        .collect()
 }
 
 /// Resolve an XDG desktop-entry `Icon=` value. Absolute paths are accepted
@@ -403,6 +609,64 @@ mod icon_resolution_tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn desktop_catalog_matches_startup_class_before_generic_tokens() {
+        let fields = super::desktop_entry_fields(
+            "[Desktop Entry]\nName=Foot\nIcon=foot\nExec=foot\nStartupWMClass=foot\n",
+        );
+        let entry = super::DesktopEntry {
+            path: Path::new("/usr/share/applications/foot.desktop").to_owned(),
+            startup_wm_class: fields.startup_wm_class,
+            icon: fields.icon,
+            exec: fields.exec,
+            name: fields.name,
+        };
+        assert_eq!(super::desktop_entry_score("foot", &entry), Some(1_000));
+    }
+
+    #[test]
+    fn desktop_catalog_matches_web_app_class_by_shared_exec_tokens() {
+        let fields = super::desktop_entry_fields(
+            "[Desktop Entry]\nName=Basecamp\nIcon=basecamp\nExec=omarchy-launch-webapp https://launchpad.37signals.com\n",
+        );
+        let entry = super::DesktopEntry {
+            path: Path::new("/home/ber/.local/share/applications/Basecamp.desktop").to_owned(),
+            startup_wm_class: fields.startup_wm_class,
+            icon: fields.icon,
+            exec: fields.exec,
+            name: fields.name,
+        };
+        assert!(
+            super::desktop_entry_score("chrome-launchpad.37signals.com__-Default", &entry)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn desktop_entry_ignores_action_group_values() {
+        let fields = super::desktop_entry_fields(
+            "[Desktop Entry]\nName=Main\nIcon=right\nExec=main\n[Desktop Action New]\nName=New\nIcon=wrong\nExec=wrong\n",
+        );
+        assert_eq!(fields.name, "Main");
+        assert_eq!(fields.icon, "right");
+        assert_eq!(fields.exec, "main");
+    }
+
+    #[test]
+    fn desktop_catalog_rejects_weak_or_unrelated_token_matches() {
+        let fields = super::desktop_entry_fields(
+            "[Desktop Entry]\nName=Chrome Default\nIcon=chrome\nExec=chrome\n",
+        );
+        let entry = super::DesktopEntry {
+            path: Path::new("/usr/share/applications/chrome.desktop").to_owned(),
+            startup_wm_class: fields.startup_wm_class,
+            icon: fields.icon,
+            exec: fields.exec,
+            name: fields.name,
+        };
+        assert_eq!(super::desktop_entry_score("org.foo.Default", &entry), None);
     }
 }
 

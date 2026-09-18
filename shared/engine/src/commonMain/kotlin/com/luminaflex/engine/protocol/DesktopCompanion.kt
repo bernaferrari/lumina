@@ -27,6 +27,15 @@ data class DesktopCompanionSnapshot(
     val capabilities: List<String> = emptyList(),
     @SerialName("video_enabled") val videoEnabled: Boolean,
     @SerialName("focused_preview") val focusedPreview: DesktopCompanionPreview? = null,
+    @SerialName("workspace_viewport") val workspaceViewport: DesktopCompanionViewport? = null,
+)
+
+@Serializable
+data class DesktopCompanionViewport(
+    val x: Int,
+    val y: Int,
+    val width: Int,
+    val height: Int,
 )
 
 @Serializable

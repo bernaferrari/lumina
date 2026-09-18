@@ -31,6 +31,8 @@ mod companion_remote;
 mod companion_text;
 #[path = "companion_workspaces.rs"]
 mod companion_workspaces;
+#[path = "companion_viewport.rs"]
+mod companion_viewport;
 
 const IPC_TIMEOUT: Duration = Duration::from_millis(600);
 const MAX_IPC_BYTES: usize = 1024 * 1024;
@@ -152,7 +154,7 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
                     .and_then(as_string)
                     .map(|value| bounded_string(&value))
                     .unwrap_or_else(|| bounded_value_string(window, "initialClass"));
-                let icon = companion_assets::app_icon(&app_name).and_then(|asset| {
+                let icon = companion_assets::window_icon(&app_name).and_then(|asset| {
                     let bytes = asset.data_base64.len();
                     (bytes <= asset_budget).then(|| {
                         asset_budget = asset_budget.saturating_sub(bytes);
@@ -213,6 +215,7 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
             message: None,
             theme: read_theme(),
             workspaces,
+            workspace_viewport: ipc_json("monitors").ok().and_then(|monitors| companion_viewport::from_monitors(&monitors, active_id)),
             windows,
             shortcuts: semantic_shortcuts()
                 .into_iter()
