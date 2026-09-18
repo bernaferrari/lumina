@@ -10,6 +10,7 @@ use lumina_core::control::ControlMessage;
 use tokio::sync::watch;
 
 use crate::companion_replay::{CompanionReplayCache, ReplayDecision};
+use crate::input_injection::InputInjector;
 
 pub(crate) async fn handle_companion(
     message: &ControlMessage,
@@ -20,6 +21,7 @@ pub(crate) async fn handle_companion(
     session_id: &str,
     leases: &companion_lease::CompanionLeaseRegistry,
     replay_cache: &mut CompanionReplayCache,
+    input: &mut InputInjector,
 ) -> Option<CompanionResponse> {
     if message.payload.len() > 4096 {
         return None;
@@ -98,11 +100,13 @@ pub(crate) async fn handle_companion(
         request.action.target = None;
     }
     let replay_request = request.clone();
-    let mut response = crate::companion::handle(
+    let (mut response, restored_input) = crate::companion::handle(
         request,
         crate::companion::CompanionPermissions::new(allow_input, allow_clipboard),
+        std::mem::replace(input, InputInjector::new()),
     )
     .await;
+    *input = restored_input;
     if let Some(snapshot) = response.snapshot.as_mut() {
         snapshot.video_enabled = *media.borrow();
     }
@@ -239,6 +243,7 @@ mod tests {
         };
         let message = ControlMessage::companion_request(&request);
         let mut replay_cache = CompanionReplayCache::new(session_id);
+        let mut input = InputInjector::new();
 
         let first = handle_companion(
             &message,
@@ -249,6 +254,7 @@ mod tests {
             session_id,
             &leases,
             &mut replay_cache,
+            &mut input,
         )
         .await
         .unwrap();
@@ -266,6 +272,7 @@ mod tests {
             session_id,
             &leases,
             &mut replay_cache,
+            &mut input,
         )
         .await
         .unwrap();

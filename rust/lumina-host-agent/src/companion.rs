@@ -27,6 +27,10 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 use std::time::Instant;
 
+use crate::input_injection::InputInjector;
+#[cfg(target_os = "linux")]
+use crate::input_injection::{self, InputStatus};
+
 #[path = "companion_assets.rs"]
 mod companion_assets;
 #[path = "companion_menu.rs"]
@@ -265,17 +269,29 @@ impl CompanionPermissions {
 pub(crate) async fn handle(
     request: CompanionRequest,
     permissions: CompanionPermissions,
-) -> CompanionResponse {
+    input: InputInjector,
+) -> (CompanionResponse, InputInjector) {
     let request_id = request.request_id.clone();
-    match tokio::task::spawn_blocking(move || handle_sync(&request, permissions)).await {
-        Ok(response) => response,
-        Err(error) => {
-            CompanionResponse::error(request_id, format!("companion worker failed: {error}"))
-        }
+    match tokio::task::spawn_blocking(move || {
+        let mut input = input;
+        let response = handle_sync(&request, permissions, &mut input);
+        (response, input)
+    })
+    .await
+    {
+        Ok(result) => result,
+        Err(error) => (
+            CompanionResponse::error(request_id, format!("companion worker failed: {error}")),
+            InputInjector::new(),
+        ),
     }
 }
 
-fn handle_sync(request: &CompanionRequest, permissions: CompanionPermissions) -> CompanionResponse {
+fn handle_sync(
+    request: &CompanionRequest,
+    permissions: CompanionPermissions,
+    input: &mut InputInjector,
+) -> CompanionResponse {
     let result = authorize(request, permissions).and_then(|kind| match kind {
         CompanionActionKind::Snapshot => snapshot(),
         // The current capture pipeline is intentionally isolated from the
@@ -289,7 +305,9 @@ fn handle_sync(request: &CompanionRequest, permissions: CompanionPermissions) ->
             dispatch_move_window(request.action.target.as_deref())
         }
         CompanionActionKind::PasteText => dispatch_paste_text(request.action.target.as_deref()),
-        CompanionActionKind::RemoteKey => dispatch_remote_key(request.action.target.as_deref()),
+        CompanionActionKind::RemoteKey => {
+            dispatch_remote_key(request.action.target.as_deref(), input)
+        }
         CompanionActionKind::Shortcut => dispatch_shortcut(request.action.target.as_deref()),
         CompanionActionKind::FocusLeft
         | CompanionActionKind::FocusRight
@@ -392,7 +410,7 @@ fn check_live_capability(
             #[cfg(not(target_os = "linux"))]
             return Err("focused preview capability is unavailable".to_owned());
         }
-        CompanionCapability::PasteText | CompanionCapability::RemoteNavigation => {
+        CompanionCapability::PasteText => {
             #[cfg(target_os = "linux")]
             {
                 let version = ipc_json("version")?;
@@ -403,10 +421,25 @@ fn check_live_capability(
                         "companion capability requires a focused native Wayland app".to_owned()
                     );
                 }
-                if _kind == CompanionActionKind::PasteText
-                    && !Path::new("/usr/bin/wl-copy").is_file()
-                {
+                if !Path::new("/usr/bin/wl-copy").is_file() {
                     return Err("paste text capability is unavailable".to_owned());
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            return Err("Hyprland companion capability is unavailable".to_owned());
+        }
+        CompanionCapability::RemoteNavigation => {
+            #[cfg(target_os = "linux")]
+            {
+                let version = ipc_json("version")?;
+                let active = ipc_json("activewindow").ok();
+                let clients = ipc_json("clients")?;
+                if !companion_remote::available(&version, active.as_ref(), &clients)
+                    && !input_injection::InputInjector::remote_navigation_available()
+                {
+                    return Err(
+                        "remote navigation requires a supported native Wayland app or acknowledged Linux uinput readiness".to_owned(),
+                    );
                 }
             }
             #[cfg(not(target_os = "linux"))]
@@ -535,7 +568,12 @@ fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
             capabilities.push("focused_preview".to_owned());
         }
         if ipc_json("version").is_ok_and(|version| {
-            companion_remote::available(&version, active_window.as_ref(), &clients)
+            companion_remote::advertised(
+                &version,
+                active_window.as_ref(),
+                &clients,
+                input_injection::InputInjector::remote_navigation_available(),
+            )
         }) {
             capabilities.push("remote_navigation".to_owned());
             if Path::new("/usr/bin/wl-copy").is_file() {
@@ -758,22 +796,43 @@ fn dispatch_paste_text(_target: Option<&str>) -> Result<DesktopCompanionSnapshot
 }
 
 #[cfg(target_os = "linux")]
-fn dispatch_remote_key(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+fn dispatch_remote_key(
+    target: Option<&str>,
+    input: &mut InputInjector,
+) -> Result<DesktopCompanionSnapshot, String> {
     // Validate the complete input vocabulary before any compositor access.
     companion_remote::key_name(target)?;
     let version = ipc_json("version")?;
     let active = ipc_json("activewindow")?;
     let clients = ipc_json("clients")?;
-    if !companion_remote::available(&version, Some(&active), &clients) {
-        return Err("remote navigation requires a focused native Wayland app and a supported Hyprland version".to_owned());
+    if companion_remote::available(&version, Some(&active), &clients) {
+        let lua = companion_remote::uses_lua(&version).ok_or("remote navigation is unavailable")?;
+        ipc_command(&companion_remote::command(target, lua)?)?;
+    } else {
+        if !input_injection::InputInjector::remote_navigation_available() {
+            return Err(
+                "remote navigation requires a focused native Wayland app or acknowledged Linux uinput readiness".to_owned(),
+            );
+        }
+        let key = target.ok_or_else(|| "unsupported remote navigation key".to_owned())?;
+        match input.inject_remote_navigation_key(key) {
+            InputStatus::Accepted => {}
+            status => {
+                return Err(status
+                    .user_message()
+                    .unwrap_or("remote navigation input was not acknowledged")
+                    .to_owned());
+            }
+        }
     }
-    let lua = companion_remote::uses_lua(&version).ok_or("remote navigation is unavailable")?;
-    ipc_command(&companion_remote::command(target, lua)?)?;
     snapshot()
 }
 
 #[cfg(not(target_os = "linux"))]
-fn dispatch_remote_key(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+fn dispatch_remote_key(
+    target: Option<&str>,
+    _input: &mut InputInjector,
+) -> Result<DesktopCompanionSnapshot, String> {
     companion_remote::key_name(target)?;
     Err("Hyprland remote navigation is only supported on Linux".to_owned())
 }
@@ -1486,6 +1545,7 @@ mod tests {
 
     #[test]
     fn denies_workspace_move_before_parsing_or_accessing_compositor() {
+        let mut input = InputInjector::new();
         let response = handle_sync(
             &CompanionRequest {
                 request_id: "deny-move".into(),
@@ -1498,6 +1558,7 @@ mod tests {
                 },
             },
             CompanionPermissions::new(false, false),
+            &mut input,
         );
         assert_eq!(
             response.error.as_deref(),
@@ -1508,6 +1569,7 @@ mod tests {
 
     #[test]
     fn remote_navigation_requires_input_permission_before_parsing() {
+        let mut input = InputInjector::new();
         let response = handle_sync(
             &CompanionRequest {
                 request_id: "remote-deny".into(),
@@ -1520,6 +1582,7 @@ mod tests {
                 },
             },
             CompanionPermissions::new(false, false),
+            &mut input,
         );
         assert_eq!(
             response.error.as_deref(),
@@ -1529,6 +1592,7 @@ mod tests {
 
     #[test]
     fn denies_mutation_without_input_permission() {
+        let mut input = InputInjector::new();
         let response = handle_sync(
             &CompanionRequest {
                 request_id: "deny".into(),
@@ -1541,6 +1605,7 @@ mod tests {
                 },
             },
             CompanionPermissions::new(false, false),
+            &mut input,
         );
         assert_eq!(
             response.error.as_deref(),
@@ -1575,7 +1640,8 @@ mod tests {
                 revision: Some(1),
             },
         };
-        let response = handle_sync(&request, CompanionPermissions::new(true, true));
+        let mut input = InputInjector::new();
+        let response = handle_sync(&request, CompanionPermissions::new(true, true), &mut input);
         assert_eq!(
             response.error.as_deref(),
             Some("desktop state is stale; host generation changed")
@@ -1594,7 +1660,8 @@ mod tests {
                 revision: None,
             },
         };
-        let response = handle_sync(&request, CompanionPermissions::new(true, false));
+        let mut input = InputInjector::new();
+        let response = handle_sync(&request, CompanionPermissions::new(true, false), &mut input);
         assert_eq!(
             response.error.as_deref(),
             Some("companion clipboard permission is disabled")
