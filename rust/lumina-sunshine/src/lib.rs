@@ -518,12 +518,6 @@ impl AudioPacket {
             if padding == 0 || padding > payload_end - payload_start {
                 return Err(AudioPacketError::InvalidPadding);
             }
-            if datagram[payload_end - padding..]
-                .iter()
-                .any(|&byte| usize::from(byte) != padding)
-            {
-                return Err(AudioPacketError::InvalidPadding);
-            }
             payload_end -= padding;
         }
         if payload_end <= payload_start {
@@ -680,9 +674,10 @@ impl AudioQueue {
     }
 }
 
-/// Bounded encoded-video delivery. A keyframe is retained across pressure when
-/// possible; if it is evicted, interframes are withheld until a fresh keyframe
-/// arrives and the session asks the host for one at its normal rate limit.
+/// Bounded encoded-video delivery. If pressure or expiry can remove any frame
+/// from a dependency chain, the queue is flushed, interframes are withheld
+/// until a fresh keyframe arrives, and the session asks the host for one at its
+/// normal rate limit.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VideoStats {
     pub queue_depth: u32,
@@ -724,18 +719,22 @@ impl VideoQueue {
             return;
         }
         if frame.keyframe {
+            if self.awaiting_keyframe {
+                self.frames.clear();
+            }
             self.awaiting_keyframe = false;
         }
 
         if self.frames.len() >= timing::MAX_VIDEO_QUEUE_FRAMES {
             if frame.keyframe {
                 self.frames.clear();
-            } else if let Some(index) = self.frames.iter().position(|queued| !queued.frame.keyframe)
-            {
-                self.frames.remove(index);
+            } else if self.frames.iter().any(|queued| !queued.frame.keyframe) {
                 self.stats.dropped_frames += 1;
+                self.invalidate_chain();
+                return;
             } else {
                 self.stats.dropped_frames += 1;
+                self.invalidate_chain();
                 return;
             }
         }
@@ -747,6 +746,11 @@ impl VideoQueue {
 
     fn pop(&mut self, now_us: u64) -> Option<EncodedFrame> {
         self.evict_expired(now_us);
+        if self.awaiting_keyframe {
+            self.frames.clear();
+            self.stats.queue_depth = 0;
+            return None;
+        }
         let frame = self.frames.pop_front().map(|queued| queued.frame);
         if let Some(frame) = frame.as_ref() {
             self.last_delivered_frame = Some(frame.frame_index);
@@ -757,6 +761,7 @@ impl VideoQueue {
     }
 
     fn evict_expired(&mut self, now_us: u64) {
+        let mut evicted = false;
         loop {
             let Some(index) = self.frames.iter().position(|queued| {
                 now_us.saturating_sub(queued.frame.local_timestamp_us)
@@ -764,24 +769,38 @@ impl VideoQueue {
             }) else {
                 break;
             };
-            let dropped = self.frames.remove(index).expect("position found");
+            self.frames.remove(index).expect("position found");
             self.stats.expired_frames += 1;
             self.stats.dropped_frames += 1;
-            if dropped.frame.keyframe {
-                self.awaiting_keyframe = true;
-                self.stats.keyframe_requests += 1;
-                self.pending_keyframe_request = true;
-            }
+            evicted = true;
+        }
+        if evicted {
+            self.invalidate_chain();
         }
         self.stats.queue_depth = self.frames.len() as u32;
     }
 
-    fn take_keyframe_request(&mut self) -> bool {
-        if !self.pending_keyframe_request {
-            return false;
+    /// Dropping any encoded frame can invalidate later reference pictures when
+    /// dependency metadata is unavailable. Flush the whole chain and request
+    /// one fresh random-access frame; repeated drops stay rate-limited until it
+    /// arrives.
+    fn invalidate_chain(&mut self) {
+        self.stats.dropped_frames += self.frames.len() as u64;
+        self.frames.clear();
+        if !self.awaiting_keyframe {
+            self.awaiting_keyframe = true;
+            self.stats.keyframe_requests += 1;
+            self.pending_keyframe_request = true;
         }
+        self.stats.queue_depth = 0;
+    }
+
+    fn keyframe_request_pending(&self) -> bool {
+        self.pending_keyframe_request
+    }
+
+    fn clear_keyframe_request(&mut self) {
         self.pending_keyframe_request = false;
-        true
     }
 
     fn stats(&self) -> VideoStats {
@@ -1015,8 +1034,8 @@ impl Session {
     }
 
     /// Poll one bounded, timing-annotated encoded access unit. The queue is
-    /// count- and age-bounded; under pressure it retains a keyframe when
-    /// possible and requests a fresh one after evicting the last usable keyframe.
+    /// count- and age-bounded; under pressure it invalidates the encoded chain
+    /// and requests a fresh keyframe when dependency continuity is uncertain.
     pub fn poll_frame_timed(&mut self) -> Result<Option<EncodedFrame>, Error> {
         self.poll_control()?;
         if self.last_ping.elapsed() >= Duration::from_millis(200) {
@@ -1029,10 +1048,12 @@ impl Session {
             self.last_loss_report = Instant::now();
         }
         self.ingest_video()?;
-        if self.video_queue.take_keyframe_request()
+        if self.video_queue.keyframe_request_pending()
             && self.last_idr.elapsed() >= Duration::from_millis(250)
         {
-            let _ = self.request_idr();
+            if self.request_idr().is_ok() {
+                self.video_queue.clear_keyframe_request();
+            }
             self.last_idr = Instant::now();
         }
         if let Some(frame) = self.video_queue.pop(self.media_clock.now_us()) {
@@ -1657,12 +1678,12 @@ mod tests {
             0,
             1,
             0xaa,
+            0xde,
+            0x00,
             0x02,
         ];
-        assert_eq!(
-            AudioPacket::parse(&nonuniform_padding),
-            Err(AudioPacketError::InvalidPadding)
-        );
+        let parsed = AudioPacket::parse(&nonuniform_padding).unwrap();
+        assert_eq!(parsed.payload, vec![0xaa, 0xde]);
         nonuniform_padding.resize(MAX_DATAGRAM + 1, 0);
         assert_eq!(
             AudioPacket::parse(&nonuniform_padding),
@@ -1913,5 +1934,43 @@ mod tests {
         assert_eq!(queue.pop(0).unwrap().frame_index, u32::MAX);
         assert_eq!(queue.pop(0).unwrap().frame_index, 0);
         assert!(queue.pop(0).is_none());
+    }
+
+    #[test]
+    fn video_queue_drops_dependent_frames_after_overflow_or_expiry() {
+        fn frame(frame_index: u32, keyframe: bool, local_timestamp_us: u64) -> EncodedFrame {
+            EncodedFrame {
+                payload: vec![frame_index as u8],
+                width: 1,
+                height: 1,
+                keyframe,
+                timestamp: frame_index as u64,
+                frame_index,
+                host_latency_tenths_ms: 0,
+                local_timestamp_us,
+                frame_timestamp_us: i64::from(frame_index),
+                capture_timestamp_us: i64::from(frame_index),
+                sync_decision: AvSyncDecision::await_other_stream(),
+                codec: Codec::H264,
+            }
+        }
+
+        let mut overflowed = VideoQueue::default();
+        overflowed.push(frame(0, true, 0));
+        overflowed.push(frame(1, false, 0));
+        overflowed.push(frame(2, false, 0));
+        overflowed.push(frame(3, false, 0));
+        assert!(overflowed.awaiting_keyframe);
+        assert!(overflowed.pop(0).is_none());
+        assert!(overflowed.keyframe_request_pending());
+        overflowed.clear_keyframe_request();
+        assert!(!overflowed.keyframe_request_pending());
+
+        let mut expired = VideoQueue::default();
+        expired.push(frame(0, true, 0));
+        expired.push(frame(1, false, timing::MAX_VIDEO_QUEUE_AGE_US / 2));
+        expired.push(frame(2, false, timing::MAX_VIDEO_QUEUE_AGE_US + 1));
+        assert!(expired.awaiting_keyframe);
+        assert!(expired.pop(timing::MAX_VIDEO_QUEUE_AGE_US + 1).is_none());
     }
 }

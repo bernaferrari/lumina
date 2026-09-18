@@ -197,10 +197,12 @@ IPv4 video probe also decoded three authenticated 640×360 AV1 frames, disconnec
 and repeated successfully.
 
 Encoded access units now use small FIFO queues rather than latest-frame slots in
-FFI and gateway paths. Decoded presentation frames can still be coalesced. Relays
-request a keyframe after encoder broadcast lag and skip dependent frames until
-resynchronization. These are correctness changes, not a measured latency claim;
-real congestion and decoder-continuity acceptance remains outstanding.
+FFI and gateway paths. If queue pressure or expiry can break an encoded
+dependency chain, the viewer flushes the chain, requests a fresh keyframe at a
+bounded rate, and withholds dependent frames until resynchronization. Decoded
+presentation frames can still be coalesced. These are correctness changes, not a
+measured latency claim; real congestion and decoder-continuity acceptance
+remains outstanding.
 
 ## Virtual input access
 
