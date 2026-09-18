@@ -22,6 +22,8 @@ const MAX_DATAGRAM: usize = 2048;
 const MAX_PACKETS_PER_POLL: usize = 32;
 const MAX_AUDIO_PACKETS_PER_POLL: usize = 8;
 const MAX_AUDIO_QUEUE: usize = 32;
+const MAX_DEVICE_NAME_BYTES: usize = 128;
+const MAX_SERVER_CERT_DER: usize = 64 * 1024;
 const STALL_TIMEOUT: Duration = Duration::from_secs(10);
 const AUDIO_RTP_HEADER_LEN: usize = 12;
 const AUDIO_OPUS_PAYLOAD_TYPE: u8 = 97;
@@ -113,6 +115,11 @@ pub fn pair(host: &str, pin: &str, mut identity: Identity) -> Result<Identity, E
             "PIN must contain four decimal digits".into(),
         ));
     }
+    if identity.device_name.is_empty() || identity.device_name.len() > MAX_DEVICE_NAME_BYTES {
+        return Err(Error::Identity(
+            "device name exceeds the 128-byte pairing limit".into(),
+        ));
+    }
     let mut inner = identity.inner();
     if inner.unique_id.len() != 16 || !inner.unique_id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::Identity("invalid client identifier".into()));
@@ -192,6 +199,8 @@ pub enum AudioPacketError {
     InvalidExtensionLength,
     #[error("RTP padding is invalid")]
     InvalidPadding,
+    #[error("audio RTP datagram exceeds {MAX_DATAGRAM} bytes")]
+    DatagramTooLarge,
     #[error("audio RTP payload type {0} is unsupported")]
     UnsupportedPayloadType(u8),
     #[error("audio RTP payload is empty")]
@@ -206,6 +215,9 @@ impl AudioPacket {
     /// CSRC, extension, and padding fields are honored so the returned payload
     /// cannot accidentally include transport metadata.
     pub fn parse(datagram: &[u8]) -> Result<Self, AudioPacketError> {
+        if datagram.len() > MAX_DATAGRAM {
+            return Err(AudioPacketError::DatagramTooLarge);
+        }
         if datagram.len() < AUDIO_RTP_HEADER_LEN {
             return Err(AudioPacketError::TruncatedHeader);
         }
@@ -246,6 +258,12 @@ impl AudioPacket {
         if datagram[0] & 0x20 != 0 {
             let padding = usize::from(*datagram.last().unwrap_or(&0));
             if padding == 0 || padding > payload_end - payload_start {
+                return Err(AudioPacketError::InvalidPadding);
+            }
+            if datagram[payload_end - padding..]
+                .iter()
+                .any(|&byte| usize::from(byte) != padding)
+            {
                 return Err(AudioPacketError::InvalidPadding);
             }
             payload_end -= padding;
@@ -382,6 +400,11 @@ impl Session {
         let cert = identity.server_cert_der.clone().ok_or_else(|| {
             Error::Identity("identity has no PIN-validated server certificate".into())
         })?;
+        if cert.len() > MAX_SERVER_CERT_DER {
+            return Err(Error::Identity(
+                "identity server certificate exceeds the 64 KiB limit".into(),
+            ));
+        }
         let https = starfire_core::https::HttpsClient::new(
             &identity.cert_pem,
             &identity.key_pem,
@@ -432,12 +455,15 @@ impl Session {
             Some(session) => session,
             None => client.launch(&app_id, &launch)?,
         };
-        let rtsp_port = launched
-            .rtsp_url
-            .rsplit(':')
-            .next()
-            .and_then(|v| v.trim_end_matches('/').parse().ok())
-            .unwrap_or(48010);
+        let rtsp_port = match rtsp::port_from_url(&launched.rtsp_url) {
+            Ok(port) => port,
+            Err(error) => {
+                if owns_launched_app {
+                    let _ = client.cancel();
+                }
+                return Err(error);
+            }
+        };
         // Bind before RTSP SETUP so the advertised client ports belong to
         // this session. Fixed 50000/50001 ports made two viewers contend for
         // the same receive sockets and could fail an unrelated session.
@@ -893,6 +919,13 @@ mod tests {
     }
 
     #[test]
+    fn rejects_oversized_pairing_device_names_before_network_io() {
+        let id = Identity::generate("x".repeat(MAX_DEVICE_NAME_BYTES + 1)).unwrap();
+        let error = pair("127.0.0.1", "1234", id).unwrap_err();
+        assert!(error.to_string().contains("128-byte pairing limit"));
+    }
+
+    #[test]
     fn utf8_text_packet_uses_sunshine_magic_and_bounded_length() {
         let packet = encode_text_input("Olá").unwrap();
         assert_eq!(&packet[0..2], &[0x06, 0x02]);
@@ -920,7 +953,7 @@ mod tests {
             0x10, 0x00, 0x00, 0x01, // extension profile + one 32-bit word
             0xaa, 0xbb, 0xcc, 0xdd, // extension data
             0xde, 0xad, // Opus payload
-            0x00, 0x02, // two bytes of RTP padding
+            0x02, 0x02, // two bytes of RTP padding
         ];
         let parsed = AudioPacket::parse(&packet).unwrap();
         assert_eq!(parsed.kind, AudioPacketKind::Opus);
@@ -978,6 +1011,32 @@ mod tests {
         assert_eq!(
             AudioPacket::parse(&bad_padding),
             Err(AudioPacketError::InvalidPadding)
+        );
+
+        let mut nonuniform_padding = vec![
+            0xa0,
+            AUDIO_OPUS_PAYLOAD_TYPE,
+            0,
+            1,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            1,
+            0xaa,
+            0x02,
+        ];
+        assert_eq!(
+            AudioPacket::parse(&nonuniform_padding),
+            Err(AudioPacketError::InvalidPadding)
+        );
+        nonuniform_padding.resize(MAX_DATAGRAM + 1, 0);
+        assert_eq!(
+            AudioPacket::parse(&nonuniform_padding),
+            Err(AudioPacketError::DatagramTooLarge)
         );
     }
 

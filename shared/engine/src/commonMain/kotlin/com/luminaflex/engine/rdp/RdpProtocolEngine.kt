@@ -320,13 +320,11 @@ class RdpProtocolEngine(
         FileTransferHandle(id = "rdp-upload-$fileName", totalBytes = bytes)
     }
 
-    override suspend fun startAudio(): Result<Unit> = runCatching {
-        audioEnabled = true
-    }
+    override suspend fun startAudio(): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Audio is not available over RDP"))
 
-    override suspend fun stopAudio(): Result<Unit> = runCatching {
-        audioEnabled = false
-    }
+    override suspend fun stopAudio(): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Audio is not available over RDP"))
 
     override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> =
         Result.failure(UnsupportedOperationException("Audio is not available over RDP"))

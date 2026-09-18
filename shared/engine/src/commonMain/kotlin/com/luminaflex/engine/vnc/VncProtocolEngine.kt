@@ -360,7 +360,8 @@ class VncProtocolEngine(
 
     override suspend fun startAudio(): Result<Unit> = Result.failure(UnsupportedOperationException("Audio is not available over VNC"))
 
-    override suspend fun stopAudio(): Result<Unit> = Result.success(Unit)
+    override suspend fun stopAudio(): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Audio is not available over VNC"))
 
     override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> =
         Result.failure(UnsupportedOperationException("Audio is not available over VNC"))

@@ -5,12 +5,17 @@ use crate::Error;
 use ring::signature;
 use starfire_core::pairing::{crypto, PairingClient};
 
+const MAX_SERVER_CERT_PEM: usize = 64 * 1024;
+
 fn auth_error() -> Error {
     Error::Identity("Sunshine PIN proof did not authenticate the host".into())
 }
 
 pub fn pair_verified(client: &PairingClient, salt: &[u8; 16], pin: &str) -> Result<Vec<u8>, Error> {
     let server_pem = client.get_server_cert(salt)?;
+    if server_pem.len() > MAX_SERVER_CERT_PEM {
+        return Err(auth_error());
+    }
     let server_der = starfire_core::https::cert_pem_to_der(&server_pem)?;
     let key = crypto::pin_key(salt, pin);
     let challenge = crypto::random_bytes::<16>()?;
@@ -36,8 +41,15 @@ fn verify_proof(
     commitment: &[u8],
     proof: &[u8],
 ) -> Result<(), Error> {
+    if der.is_empty()
+        || der.len() > crate::MAX_SERVER_CERT_DER
+        || proof.len() <= 16
+        || proof.len() > 1040
+    {
+        return Err(auth_error());
+    }
     let (rest, cert) = x509_parser::parse_x509_certificate(der).map_err(|_| auth_error())?;
-    if !rest.is_empty() || proof.len() <= 16 || proof.len() > 1040 {
+    if !rest.is_empty() {
         return Err(auth_error());
     }
     let (secret, signed) = proof.split_at(16);
@@ -106,5 +118,20 @@ mod tests {
             query_component("Lumina phone&pin=1234"),
             "Lumina%20phone%26pin%3D1234"
         );
+    }
+
+    #[test]
+    fn malformed_proof_is_rejected_before_certificate_parsing() {
+        let challenge = [0; 16];
+        let commitment = [0; 32];
+        assert!(verify_proof(&[0xff], &challenge, &commitment, &[0; 16]).is_err());
+        assert!(verify_proof(
+            &vec![0; crate::MAX_SERVER_CERT_DER + 1],
+            &challenge,
+            &commitment,
+            &[0; 17]
+        )
+        .is_err());
+        assert!(verify_proof(&[0xff], &challenge, &commitment, &vec![0; 1041]).is_err());
     }
 }

@@ -3,8 +3,172 @@
 // The codec-specific ANNOUNCE field is kept here so the backend never silently
 // labels an AV1 session as HEVC.
 use crate::{Codec, Error};
-use starfire_core::rtsp::{AnnounceConfig, RtspClient, RtspSession, SdpInfo, StreamSetup};
+use starfire_core::rtsp::{AnnounceConfig, RtspSession, SdpInfo, StreamSetup};
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::time::Duration;
+
+const MAX_RTSP_URL_BYTES: usize = 512;
+const MAX_RTSP_HEADER_BYTES: usize = 16 * 1024;
+const MAX_RTSP_HEADER_COUNT: usize = 64;
+const MAX_RTSP_BODY_BYTES: usize = 256 * 1024;
+const MAX_RTSP_SESSION_ID_BYTES: usize = 128;
+const MAX_RTSP_PING_PAYLOAD_BYTES: usize = 16;
+const MAX_SDP_SURROUND_PARAMS: usize = 32;
+const MAX_SDP_SURROUND_PARAM_BYTES: usize = 1024;
+
+#[derive(Debug, Clone)]
+struct RtspResponse {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl RtspResponse {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+struct BoundedRtspClient {
+    host: String,
+    port: u16,
+    target: String,
+    cseq: u32,
+    timeout: Duration,
+}
+
+impl BoundedRtspClient {
+    fn new(rtsp_url: &str, timeout: Duration) -> Result<Self, Error> {
+        let (host, port) = parse_rtsp_url(rtsp_url)?;
+        let target_host = if host.contains(':') {
+            format!("[{host}]")
+        } else {
+            host.clone()
+        };
+        Ok(Self {
+            target: format!("rtsp://{target_host}:{port}"),
+            host,
+            port,
+            cseq: 0,
+            timeout,
+        })
+    }
+
+    fn target(&self) -> &str {
+        &self.target
+    }
+
+    fn request(
+        &mut self,
+        method: &str,
+        uri: Option<&str>,
+        extra_headers: &[(&str, &str)],
+        body: &[u8],
+    ) -> Result<RtspResponse, Error> {
+        if body.len() > MAX_RTSP_BODY_BYTES {
+            return Err(Error::Protocol("RTSP request body is too large".into()));
+        }
+        let uri = uri.unwrap_or(&self.target);
+        if uri.len() > MAX_RTSP_URL_BYTES || contains_control(uri) {
+            return Err(Error::Protocol("RTSP request URI is invalid".into()));
+        }
+        self.cseq = self
+            .cseq
+            .checked_add(1)
+            .ok_or_else(|| Error::Protocol("RTSP CSeq exhausted".into()))?;
+        // Each bounded request owns one short-lived TCP connection. Explicit
+        // close keeps responses without Content-Length (OPTIONS/SETUP/PLAY)
+        // from waiting forever for a server-side idle timeout.
+        let mut request = format!(
+            "{method} {uri} RTSP/1.0\r\nCSeq: {}\r\nConnection: close\r\n",
+            self.cseq
+        );
+        for (key, value) in extra_headers {
+            if key.is_empty() || contains_control(key) || contains_control(value) {
+                return Err(Error::Protocol("RTSP header is invalid".into()));
+            }
+            request.push_str(&format!("{key}: {value}\r\n"));
+        }
+        if !body.is_empty() {
+            request.push_str(&format!("Content-Length: {}\r\n", body.len()));
+        }
+        request.push_str("\r\n");
+        if request
+            .len()
+            .checked_add(body.len())
+            .is_none_or(|len| len > MAX_RTSP_BODY_BYTES + MAX_RTSP_HEADER_BYTES)
+        {
+            return Err(Error::Protocol("RTSP request is too large".into()));
+        }
+
+        let mut packet = request.into_bytes();
+        packet.extend_from_slice(body);
+        let mut stream = TcpStream::connect((self.host.as_str(), self.port))?;
+        stream.set_read_timeout(Some(self.timeout))?;
+        stream.set_write_timeout(Some(self.timeout))?;
+        stream.write_all(&packet)?;
+        read_response(&mut stream)
+    }
+}
+
+fn contains_control(value: &str) -> bool {
+    value
+        .bytes()
+        .any(|byte| byte == b'\r' || byte == b'\n' || byte == 0)
+}
+
+fn parse_rtsp_url(rtsp_url: &str) -> Result<(String, u16), Error> {
+    if rtsp_url.len() > MAX_RTSP_URL_BYTES {
+        return Err(Error::Protocol(
+            "RTSP URL exceeds the 512-byte limit".into(),
+        ));
+    }
+    let rest = rtsp_url
+        .strip_prefix("rtsp://")
+        .ok_or_else(|| Error::Protocol("launch returned a non-RTSP URL".into()))?;
+    let authority = rest.split('/').next().unwrap_or(rest);
+    if authority.is_empty() || contains_control(authority) {
+        return Err(Error::Protocol("RTSP URL has an invalid authority".into()));
+    }
+
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let (host, suffix) = rest
+            .split_once(']')
+            .ok_or_else(|| Error::Protocol("RTSP URL has an unterminated IPv6 host".into()))?;
+        let port = match suffix.strip_prefix(':') {
+            Some(value) => value
+                .parse()
+                .map_err(|_| Error::Protocol("RTSP URL has an invalid port".into()))?,
+            None if suffix.is_empty() => 48010,
+            None => return Err(Error::Protocol("RTSP URL has junk after IPv6 host".into())),
+        };
+        (host.to_owned(), port)
+    } else {
+        match authority.rsplit_once(':') {
+            Some((host, port)) if !host.is_empty() && !host.contains(':') => (
+                host.to_owned(),
+                port.parse()
+                    .map_err(|_| Error::Protocol("RTSP URL has an invalid port".into()))?,
+            ),
+            None => (authority.to_owned(), 48010),
+            Some(_) => return Err(Error::Protocol("RTSP IPv6 host must be bracketed".into())),
+        }
+    };
+    if host.is_empty() || host.bytes().any(|byte| byte.is_ascii_whitespace()) || port == 0 {
+        return Err(Error::Protocol(
+            "RTSP URL has an invalid host or port".into(),
+        ));
+    }
+    Ok((host, port))
+}
+
+pub(crate) fn port_from_url(rtsp_url: &str) -> Result<u16, Error> {
+    parse_rtsp_url(rtsp_url).map(|(_, port)| port)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClientPorts {
@@ -24,7 +188,7 @@ pub fn handshake(
     codec: Codec,
     client_ports: ClientPorts,
 ) -> Result<RtspSession, Error> {
-    let mut c = RtspClient::new(url, Duration::from_secs(10))?;
+    let mut c = BoundedRtspClient::new(url, Duration::from_secs(10))?;
     let gs = ("X-GS-ClientVersion", "14");
     c.request("OPTIONS", None, &[gs], b"")?;
     let describe = c.request("DESCRIBE", None, &[gs], b"")?;
@@ -34,7 +198,7 @@ pub fn handshake(
             describe.status
         )));
     }
-    let sdp = SdpInfo::parse(&describe.body);
+    let sdp = parse_sdp(&describe.body)?;
     // Sunshine always requests CONTROL_V2 (bit 0) as a preference, including
     // on LANs where media encryption is optional. Other requested bits signal
     // mandatory media encryption, which this backend cannot yet fulfill.
@@ -69,21 +233,42 @@ pub fn handshake(
                 v.split(';')
                     .find_map(|p| p.trim().strip_prefix("server_port=")?.parse().ok())
             })
-            .ok_or_else(|| Error::Protocol("SETUP missing server_port".into()))?;
+            .filter(|&port: &u16| port != 0)
+            .ok_or_else(|| Error::Protocol("SETUP missing or invalid server_port".into()))?;
         if let Some(s) = r.header("Session") {
-            session_id = s.split(';').next().unwrap_or(s).trim().into();
+            let value = s.split(';').next().unwrap_or(s).trim();
+            if value.is_empty()
+                || value.len() > MAX_RTSP_SESSION_ID_BYTES
+                || contains_control(value)
+            {
+                return Err(Error::Protocol(
+                    "SETUP returned an invalid Session header".into(),
+                ));
+            }
+            session_id = value.to_owned();
         }
         if let Some(p) = r.header("X-SS-Ping-Payload") {
-            ping_payload = p.trim().as_bytes().to_vec();
+            let value = p.trim();
+            if value.len() > MAX_RTSP_PING_PAYLOAD_BYTES || contains_control(value) {
+                return Err(Error::Protocol(
+                    "SETUP returned an oversized X-SS-Ping-Payload".into(),
+                ));
+            }
+            ping_payload = value.as_bytes().to_vec();
         }
         if let Some(v) = r.header("X-SS-Connect-Data") {
-            connect_data = v.trim().parse().unwrap_or(0);
+            connect_data = v.trim().parse().map_err(|_| {
+                Error::Protocol("SETUP returned an invalid X-SS-Connect-Data".into())
+            })?;
         }
         match stream {
             "video" => ports.video_port = port,
             "audio" => ports.audio_port = port,
             _ => ports.control_port = port,
         }
+    }
+    if session_id.is_empty() {
+        return Err(Error::Protocol("SETUP returned no Session header".into()));
     }
     let body = announce(cfg, codec, &target);
     let r = c.request(
@@ -123,6 +308,26 @@ pub fn handshake(
 
 fn requires_encrypted_media(requested: u32) -> bool {
     requested & !1 != 0
+}
+
+fn parse_sdp(body: &[u8]) -> Result<SdpInfo, Error> {
+    if body.len() > MAX_RTSP_BODY_BYTES {
+        return Err(Error::Protocol(
+            "DESCRIBE SDP exceeds the 256 KiB limit".into(),
+        ));
+    }
+    let sdp = SdpInfo::parse(body);
+    if sdp.surround_params.len() > MAX_SDP_SURROUND_PARAMS
+        || sdp
+            .surround_params
+            .iter()
+            .any(|value| value.len() > MAX_SDP_SURROUND_PARAM_BYTES)
+    {
+        return Err(Error::Protocol(
+            "DESCRIBE SDP has too many audio parameters".into(),
+        ));
+    }
+    Ok(sdp)
 }
 
 fn announce(c: &AnnounceConfig, codec: Codec, host: &str) -> String {
@@ -187,9 +392,121 @@ fn announce(c: &AnnounceConfig, codec: Codec, host: &str) -> String {
     .join("\r\n")
 }
 
+fn read_response(stream: &mut impl Read) -> Result<RtspResponse, Error> {
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 4096];
+    let header_end = loop {
+        if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
+            break pos + 4;
+        }
+        if buf.len() == MAX_RTSP_HEADER_BYTES {
+            return Err(Error::Protocol(
+                "RTSP response headers exceed 16 KiB".into(),
+            ));
+        }
+        let read_len = tmp.len().min(MAX_RTSP_HEADER_BYTES - buf.len());
+        let n = stream.read(&mut tmp[..read_len])?;
+        if n == 0 {
+            return Err(Error::Protocol(
+                "RTSP connection closed before headers".into(),
+            ));
+        }
+        buf.extend_from_slice(&tmp[..n]);
+    };
+
+    let header_text = String::from_utf8_lossy(&buf[..header_end]);
+    let mut lines = header_text.split("\r\n");
+    let status_line = lines.next().unwrap_or("");
+    let status = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|value| value.parse().ok())
+        .ok_or_else(|| Error::Protocol("RTSP response has a malformed status line".into()))?;
+
+    let mut headers = Vec::new();
+    let mut content_length = None;
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let (key, value) = line
+            .split_once(':')
+            .ok_or_else(|| Error::Protocol("RTSP response has a malformed header".into()))?;
+        if headers.len() == MAX_RTSP_HEADER_COUNT {
+            return Err(Error::Protocol("RTSP response has too many headers".into()));
+        }
+        let key = key.trim();
+        let value = value.trim();
+        if key.is_empty() || contains_control(key) || contains_control(value) {
+            return Err(Error::Protocol(
+                "RTSP response has an invalid header".into(),
+            ));
+        }
+        if key.eq_ignore_ascii_case("Content-Length") {
+            let length = value.parse::<usize>().map_err(|_| {
+                Error::Protocol("RTSP response has an invalid Content-Length".into())
+            })?;
+            if length > MAX_RTSP_BODY_BYTES
+                || content_length.is_some_and(|existing| existing != length)
+            {
+                return Err(Error::Protocol(
+                    "RTSP response Content-Length is invalid".into(),
+                ));
+            }
+            content_length = Some(length);
+        }
+        headers.push((key.to_owned(), value.to_owned()));
+    }
+
+    let mut body = buf[header_end..].to_vec();
+    if body.len() > MAX_RTSP_BODY_BYTES {
+        return Err(Error::Protocol("RTSP response body exceeds 256 KiB".into()));
+    }
+    if let Some(length) = content_length {
+        if body.len() > length {
+            return Err(Error::Protocol(
+                "RTSP response body exceeds Content-Length".into(),
+            ));
+        }
+        while body.len() < length {
+            let read_len = tmp.len().min(length - body.len());
+            let n = stream.read(&mut tmp[..read_len])?;
+            if n == 0 {
+                return Err(Error::Protocol(
+                    "RTSP connection closed before Content-Length bytes".into(),
+                ));
+            }
+            body.extend_from_slice(&tmp[..n]);
+        }
+    } else {
+        loop {
+            let n = stream.read(&mut tmp)?;
+            if n == 0 {
+                break;
+            }
+            if body.len() + n > MAX_RTSP_BODY_BYTES {
+                return Err(Error::Protocol("RTSP response body exceeds 256 KiB".into()));
+            }
+            body.extend_from_slice(&tmp[..n]);
+        }
+    }
+    Ok(RtspResponse {
+        status,
+        headers,
+        body,
+    })
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Cursor;
     #[test]
     fn codec_format_is_distinct() {
         let c = AnnounceConfig::default();
@@ -215,5 +532,56 @@ mod tests {
             .transport_header(),
             "unicast;X-GS-ClientPort=42001-42002"
         );
+    }
+
+    #[test]
+    fn rtsp_url_parser_rejects_malformed_or_oversized_ports() {
+        assert_eq!(port_from_url("rtsp://127.0.0.1:48010").unwrap(), 48010);
+        assert_eq!(port_from_url("rtsp://[::1]:48010").unwrap(), 48010);
+        assert_eq!(
+            BoundedRtspClient::new("rtsp://[::1]:48010", Duration::from_secs(1))
+                .unwrap()
+                .target(),
+            "rtsp://[::1]:48010"
+        );
+        assert!(port_from_url("rtsp://host:not-a-port").is_err());
+        assert!(port_from_url("rtsp://host:0").is_err());
+        assert!(port_from_url(&format!("rtsp://{}", "h".repeat(MAX_RTSP_URL_BYTES))).is_err());
+    }
+
+    #[test]
+    fn bounded_rtsp_response_rejects_malformed_lengths_and_headers() {
+        let mut truncated = Cursor::new(b"RTSP/1.0 200 OK\r\nContent-Length: 4\r\n\r\nx".to_vec());
+        assert!(read_response(&mut truncated).is_err());
+
+        let mut invalid_length =
+            Cursor::new(b"RTSP/1.0 200 OK\r\nContent-Length: nope\r\n\r\n".to_vec());
+        assert!(read_response(&mut invalid_length).is_err());
+
+        let mut oversized_header = Cursor::new(
+            [
+                b"RTSP/1.0 200 OK\r\n".as_slice(),
+                &vec![b'x'; MAX_RTSP_HEADER_BYTES],
+            ]
+            .concat(),
+        );
+        assert!(read_response(&mut oversized_header).is_err());
+    }
+
+    #[test]
+    fn bounded_rtsp_response_limits_body_and_sdp_audio_metadata() {
+        let mut oversized_body = Cursor::new(
+            [
+                b"RTSP/1.0 200 OK\r\n\r\n".as_slice(),
+                &vec![b'x'; MAX_RTSP_BODY_BYTES + 1],
+            ]
+            .concat(),
+        );
+        assert!(read_response(&mut oversized_body).is_err());
+
+        let sdp = (0..=MAX_SDP_SURROUND_PARAMS)
+            .map(|_| "a=fmtp:97 surround-params=x\r\n")
+            .collect::<String>();
+        assert!(parse_sdp(sdp.as_bytes()).is_err());
     }
 }

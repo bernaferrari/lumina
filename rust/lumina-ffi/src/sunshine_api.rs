@@ -1,4 +1,5 @@
 //! Sunshine sessions are independent of the companion transport and its decoder.
+use crate::audio::{SunshineOpusDecoder, SUNSHINE_AUDIO_CHANNELS, SUNSHINE_AUDIO_SAMPLE_RATE};
 use crate::LuminaEncodedPacket;
 use lumina_sunshine::{Identity, InputEvent, Session, SessionConfig};
 use parking_lot::Mutex;
@@ -24,6 +25,25 @@ pub enum SunshineError {
     /// Appended to preserve the wire discriminants of the existing variants.
     #[error("Sunshine is busy with another client and this client could not resume its session")]
     HostBusy,
+    /// Appended so existing Sunshine error discriminants remain stable when
+    /// audio-encode is disabled and callers request playback.
+    #[error("Sunshine audio playback is unavailable in this build")]
+    AudioUnavailable,
+}
+
+const MAX_AUDIO_PACKETS_PER_POLL: usize = 32;
+
+/// One decoded Sunshine audio packet. `pcm_s16le` is interleaved signed
+/// 16-bit little-endian PCM. `rtp_timestamp` and `sequence` are transport
+/// metadata for a platform audio queue; this API does not claim A/V sync.
+#[derive(uniffi::Record, Clone)]
+pub struct SunshineAudioFrame {
+    pub sequence: u16,
+    pub rtp_timestamp: u32,
+    pub marker: bool,
+    pub sample_rate: u32,
+    pub channels: u8,
+    pub pcm_s16le: Vec<u8>,
 }
 
 fn validate_host(host: &str) -> Result<(), SunshineError> {
@@ -84,6 +104,7 @@ pub fn sunshine_pair(
 pub struct SunshineConnection {
     session: Arc<Mutex<Option<Session>>>,
     fps: u32,
+    audio_decoder: Mutex<Option<SunshineOpusDecoder>>,
     input_tx: Mutex<Option<SyncSender<InputCommand>>>,
     input_thread: Mutex<Option<JoinHandle<()>>>,
     input_error: Arc<Mutex<Option<String>>>,
@@ -129,6 +150,7 @@ impl SunshineConnection {
             _ => SunshineError::Session,
         })?;
         let session = Arc::new(Mutex::new(Some(session)));
+        let audio_decoder = SunshineOpusDecoder::new();
         let (input_tx, input_rx) = sync_channel(256);
         let worker_session = Arc::clone(&session);
         let input_error = Arc::new(Mutex::new(None));
@@ -140,6 +162,7 @@ impl SunshineConnection {
         Ok(Arc::new(Self {
             session,
             fps,
+            audio_decoder: Mutex::new(audio_decoder),
             input_tx: Mutex::new(Some(input_tx)),
             input_thread: Mutex::new(Some(input_thread)),
             input_error,
@@ -165,6 +188,39 @@ impl SunshineConnection {
                 })
             })
             .map_err(|_| SunshineError::Session)
+    }
+
+    /// Poll one decoded Sunshine Opus frame without blocking. FEC and invalid
+    /// Opus packets are discarded within a bounded per-call budget; the
+    /// connection remains usable when a platform consumer falls behind.
+    pub fn poll_audio(&self) -> Result<Option<SunshineAudioFrame>, SunshineError> {
+        let mut decoder = self.audio_decoder.lock();
+        let decoder = decoder.as_mut().ok_or(SunshineError::AudioUnavailable)?;
+        if self.input_error.lock().is_some() {
+            return Err(SunshineError::Session);
+        }
+        let mut session = self.session.lock();
+        let session = session.as_mut().ok_or(SunshineError::Stopped)?;
+        for _ in 0..MAX_AUDIO_PACKETS_PER_POLL {
+            let Some(packet) = session.poll_audio().map_err(|_| SunshineError::Session)? else {
+                return Ok(None);
+            };
+            if packet.kind != lumina_sunshine::AudioPacketKind::Opus {
+                continue;
+            }
+            let Some(pcm_s16le) = decoder.decode(&packet.payload) else {
+                continue;
+            };
+            return Ok(Some(SunshineAudioFrame {
+                sequence: packet.sequence,
+                rtp_timestamp: packet.timestamp,
+                marker: packet.marker,
+                sample_rate: SUNSHINE_AUDIO_SAMPLE_RATE,
+                channels: SUNSHINE_AUDIO_CHANNELS,
+                pcm_s16le,
+            }));
+        }
+        Ok(None)
     }
 
     pub fn stop(&self) {

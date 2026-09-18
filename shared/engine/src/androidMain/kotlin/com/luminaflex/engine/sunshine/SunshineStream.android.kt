@@ -3,6 +3,7 @@ package com.luminaflex.engine.sunshine
 import android.view.Surface
 import android.util.Log
 import com.luminaflex.domain.model.VideoCodec
+import com.luminaflex.engine.audio.RemoteAudioPlayer
 import com.luminaflex.engine.decode.EncodedVideoPacket
 import kotlinx.coroutines.*
 
@@ -70,9 +71,23 @@ private class AndroidSunshineSessionConnection(
     private val request: SunshineStreamRequest,
 ) : SunshineSessionConnection {
     private var closed = false
+    private val audioPlayer = RemoteAudioPlayer()
+
     override suspend fun poll(): SunshineDecodedFrame? {
         check(!closed) { "Sunshine connection is closed" }
         return try {
+            // Audio is drained in the same bounded poll loop as video so a
+            // slow platform consumer cannot accumulate native Opus packets or
+            // allow audio latency to grow without limit. RemoteAudioPlayer
+            // owns the platform queue and drops when its bounded queue is full.
+            for (index in 0 until MAX_AUDIO_PACKETS_PER_POLL) {
+                val audio = native.pollAudio() ?: break
+                audioPlayer.playPcm(
+                    samples = audio.pcmS16le,
+                    sampleRate = audio.sampleRate.toInt(),
+                    channels = audio.channels.toInt(),
+                )
+            }
             val packet = native.pollFrame()
             val rendered = if (packet == null) decoder.drainPending() else decoder.decode(EncodedVideoPacket(
                 packet.width.toInt(), packet.height.toInt(), packet.timestampUs.toLong(), packet.keyframe, packet.payload,
@@ -102,9 +117,14 @@ private class AndroidSunshineSessionConnection(
     override suspend fun close() {
         if (closed) return
         closed = true
+        audioPlayer.stop()
         runCatching { native.stop() }
         runCatching { native.destroy() }
         decoder.release()
+    }
+
+    private companion object {
+        const val MAX_AUDIO_PACKETS_PER_POLL = 4
     }
 }
 
