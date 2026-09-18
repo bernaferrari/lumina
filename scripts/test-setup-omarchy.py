@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     commands.mkdir()
     log = root / "calls"
     fake = commands / "host"
-    fake.write_text('#!/bin/bash\nprintf "host-export\\n" >> "$TEST_LOG"\n')
+    fake.write_text('#!/bin/bash\nif [[ "${1:-}" == "--version" ]]; then\n  printf "lumina-host-agent 0.1.0\\n"\n  exit 0\nfi\nprintf "host-export\\n" >> "$TEST_LOG"\n')
     fake.chmod(0o755)
     systemctl = commands / "systemctl"
     systemctl.write_text('#!/bin/bash\nprintf "systemctl %s\\n" "$*" >> "$TEST_LOG"\n')
@@ -62,4 +62,15 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     assert not trust_store.parent.exists()
     invalid = subprocess.run(["bash", str(script), "--address=host:4433"], env=env, capture_output=True)
     assert invalid.returncode == 2
+    missing_binary = subprocess.run(["bash", str(script)], env=env, capture_output=True)
+    assert missing_binary.returncode == 2, "consumer install must require a matching binary"
+    conflicting = subprocess.run(args + ["--build-from-source"], env=env, capture_output=True)
+    assert conflicting.returncode == 2, "source fallback must be explicit"
+    bad = commands / "bad-host"
+    bad.write_text('#!/bin/bash\nif [[ "${1:-}" == "--version" ]]; then printf "lumina-host-agent 9.9.9\\n"; exit 0; fi\n')
+    bad.chmod(0o755)
+    mismatched = subprocess.run(
+        ["bash", str(script), f"--binary={bad}"], env=env, capture_output=True
+    )
+    assert mismatched.returncode == 1, "installer must reject a mismatched host binary"
 print("Installer checks passed: private credentials, literal paths, export ordering, reinstall stability.")
