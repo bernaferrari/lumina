@@ -48,8 +48,8 @@
       "evidence": "The isolated simulator probe presented 1,051 H.264 samples in 35 seconds and the display layer reported rendering.",
       "limitations": [
         "This does not establish physical-iPhone latency, energy, HEVC, background/foreground, or full-app touch behavior.",
-        "A local iOS-scope debug XCFramework and Swift binding were regenerated and passed source/header/static-library consistency checks; this does not establish a signed packaged app or physical-device acceptance.",
-        "The regenerated bridge exposes Sunshine timed video/audio and queue-contract APIs, but no packaged iOS app or physical-device playback run is recorded."
+        "A local release iOS XCFramework and Swift/C bindings were regenerated for device and simulator slices and passed source/header/static-library consistency checks; this does not establish a signed packaged app or physical-device acceptance.",
+        "The regenerated bridge exposes Sunshine timed video/audio, decoded-frame, and queue-contract APIs, but no packaged iOS app or physical-device playback run is recorded."
       ]
     },
     {

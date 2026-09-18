@@ -59,7 +59,7 @@ Reed-Solomon recovery and loss beyond the parity budget, RTP audio parsing,
 bounded audio clock pacing and timestamp wrap, legacy input encryption, and
 reconstruction of a captured HEVC frame with packet loss. They do not replace a
 real device session, sustained playback, cross-stream A/V clock validation,
-audio parity recovery, mandatory media-encryption support, or reconnect
+audio parity recovery, live mandatory-media interoperability, or reconnect
 acceptance test.
 
 The opt-in `probe` example uses `SUNSHINE_HOST`, `SUNSHINE_PIN`, and
