@@ -52,14 +52,14 @@ actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolea
                         return@onPreviewKeyEvent true
                     }
                     val typed = event.utf16CodePoint
-                    if (typed != 0 &&
-                        !Character.isISOControl(typed) &&
+                    val typedText = typedCodePointText(typed)
+                    if (typedText != null &&
                         !event.isCtrlPressed &&
                         !event.isMetaPressed &&
                         !event.isAltPressed
                     ) {
                         imeCommittedKeys.add(keyCode)
-                        viewModel.sendImeCommit(typed.toChar().toString())
+                        viewModel.sendImeCommit(typedText)
                         return@onPreviewKeyEvent true
                     }
                     imeCommittedKeys.remove(keyCode)
@@ -89,6 +89,16 @@ actual fun Modifier.sessionHardwareInput(enabled: Boolean, reverseScroll: Boolea
                 change.consume()
             }
         }
+}
+
+/**
+ * Compose reports the Unicode scalar value, not necessarily a UTF-16 code
+ * unit. Keeping this conversion at the desktop IME boundary preserves emoji
+ * and supplementary-plane scripts while still filtering control characters.
+ */
+internal fun typedCodePointText(codePoint: Int): String? {
+    if (!Character.isValidCodePoint(codePoint) || Character.isISOControl(codePoint)) return null
+    return String(Character.toChars(codePoint))
 }
 
 private fun composeKeyCode(nativeCode: Int): Int = when (nativeCode) {
