@@ -32,6 +32,7 @@ data class PairingPreview(
     val certificateFingerprint: String,
     val hasCredential: Boolean,
     val deviceId: String = "legacy",
+    val permissions: Set<DeviceTrustPermission> = setOf(DeviceTrustPermission.VIEW),
 )
 
 @Serializable
@@ -73,6 +74,18 @@ interface PairingCredentialRepository {
     suspend fun delete(hostId: String)
 }
 
+/**
+ * Existing pairing seam consumed by the Add Computer journey.
+ *
+ * Keeping the journey on this boundary means preview/confirmation stays separate
+ * from the compensating persistence transaction owned by [PairingImportCoordinator].
+ */
+interface AddComputerPairingGateway {
+    fun previewPairing(raw: String): Result<PairingPreview>
+
+    suspend fun importPairing(raw: String): Result<RemoteHost>
+}
+
 @Singleton(binds = [PairingCredentialRepository::class])
 class VaultPairingCredentialRepository(
     private val credentialVault: CredentialVault,
@@ -109,10 +122,10 @@ class PairingImportCoordinator(
     private val sessionRepository: SessionRepository,
     private val credentialRepository: PairingCredentialRepository,
     private val deviceTrustRepository: DeviceTrustRepository,
-) {
+) : AddComputerPairingGateway {
     private val importMutex = Mutex()
 
-    fun previewPairing(raw: String): Result<PairingPreview> =
+    override fun previewPairing(raw: String): Result<PairingPreview> =
         PairingImportParser.parse(raw).map { parsed ->
             PairingPreview(
                 parsed.name,
@@ -120,6 +133,7 @@ class PairingImportCoordinator(
                 parsed.fingerprint,
                 parsed.credential != null,
                 parsed.deviceId,
+                parsed.permissions,
             )
         }
 
@@ -130,7 +144,7 @@ class PairingImportCoordinator(
      * serialized snapshot/compensation protocol. Cancellation is deliberately rethrown
      * after compensation instead of being converted into a successful-looking failure.
      */
-    suspend fun importPairing(raw: String): Result<RemoteHost> {
+    override suspend fun importPairing(raw: String): Result<RemoteHost> {
         val parsed = PairingImportParser.parse(raw).getOrElse { return Result.failure(it) }
 
         return importMutex.withLock {
