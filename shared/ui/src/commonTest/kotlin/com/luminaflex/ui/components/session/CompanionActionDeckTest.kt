@@ -1,5 +1,6 @@
 package com.luminaflex.ui.components.session
 
+import com.luminaflex.domain.model.CompanionDeckLayout
 import com.luminaflex.engine.protocol.*
 import kotlin.test.*
 
@@ -41,5 +42,14 @@ class CompanionActionDeckTest {
         assertEquals(listOf("same", "night"), catalog.map { it.id })
         assertEquals(action, resolveFavoriteAction(catalog.last(), snapshot))
         assertNull(resolveFavoriteAction(catalog.last(), snapshot.copy(menu = emptyList())))
+    }
+
+    @Test fun savedColumnPreferenceNeverExceedsWhatTheSurfaceCanFit() {
+        assertEquals(1, companionDeckColumnCount(CompanionDeckLayout.THREE_COLUMNS, 280f, 1f))
+        assertEquals(2, companionDeckColumnCount(CompanionDeckLayout.THREE_COLUMNS, 390f, 1f))
+        assertEquals(3, companionDeckColumnCount(CompanionDeckLayout.THREE_COLUMNS, 844f, 1f))
+        assertEquals(1, companionDeckColumnCount(CompanionDeckLayout.ONE_COLUMN, 844f, 1f))
+        assertEquals(2, companionDeckColumnCount(CompanionDeckLayout.AUTO, 390f, 1f))
+        assertEquals(1, companionDeckColumnCount(CompanionDeckLayout.TWO_COLUMNS, 390f, 2f))
     }
 }

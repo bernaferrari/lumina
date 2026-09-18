@@ -128,6 +128,19 @@ class CompanionRemoteGestureTest {
             scene.sendPointerEvent(PointerEventType.Release, previousCentre, type = PointerType.Touch)
             Snapshot.sendApplyNotifications(); scene.render()
             assertEquals(listOf(DesktopCompanionAction("shortcut", "semantic:workspace_previous")), actions)
+
+            actions.clear()
+            val direct = nodes().single {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.any { text ->
+                    text == "Switch to 3 · Three"
+                } == true
+            }
+            assertTrue(direct.boundsInRoot.width >= 48f && direct.boundsInRoot.height >= 48f)
+            val directCentre = direct.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, directCentre, type = PointerType.Touch)
+            scene.sendPointerEvent(PointerEventType.Release, directCentre, type = PointerType.Touch)
+            Snapshot.sendApplyNotifications(); scene.render()
+            assertEquals(listOf(DesktopCompanionAction("workspace", "3")), actions)
         } finally {
             scene.close()
         }

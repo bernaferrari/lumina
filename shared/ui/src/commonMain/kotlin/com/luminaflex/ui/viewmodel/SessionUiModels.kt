@@ -1,6 +1,7 @@
 package com.luminaflex.ui.viewmodel
 
 import com.luminaflex.domain.model.ConnectionStatus
+import com.luminaflex.domain.model.CompanionDeckLayout
 import com.luminaflex.domain.model.ConnectivityPath
 import com.luminaflex.domain.model.RemoteDisplay
 import com.luminaflex.domain.model.RemotePointerMode
@@ -99,6 +100,7 @@ data class SessionUiState(
     val companionMode: Boolean = false,
     val companionDeckVisible: Boolean = false,
     val companionFavorites: List<com.luminaflex.domain.model.CompanionFavorite> = emptyList(),
+    val companionDeckLayout: CompanionDeckLayout = CompanionDeckLayout.AUTO,
     val companionSnapshot: DesktopCompanionSnapshot? = null,
     val companionLoading: Boolean = false,
     val companionPreviewLoading: Boolean = false,

@@ -5,6 +5,7 @@ import com.luminaflex.connectivity.rdp.isRdpSession
 import com.luminaflex.connectivity.vnc.isMacOsVncTarget
 import com.luminaflex.connectivity.vnc.isVncSession
 import com.luminaflex.domain.model.CompanionFavorite
+import com.luminaflex.domain.model.CompanionDeckLayout
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.LuminaConfig
@@ -17,6 +18,8 @@ import com.luminaflex.domain.model.TransportType
 import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.domain.model.VncAuthMode
 import com.luminaflex.domain.model.moveCompanionFavorite
+import com.luminaflex.domain.model.companionDeckLayout
+import com.luminaflex.domain.model.setCompanionDeckLayout
 import com.luminaflex.domain.model.toggleCompanionFavorite
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.security.CredentialVault
@@ -134,6 +137,7 @@ class SessionViewModel(
                         state.copy(
                             smoothScaling = config.viewer.smoothScaling,
                             companionFavorites = config.viewer.companionFavorites[state.hostId].orEmpty(),
+                            companionDeckLayout = config.viewer.companionDeckLayout(state.hostId),
                         )
                     }
                 }
@@ -396,6 +400,7 @@ class SessionViewModel(
                 companionMode = companionSession,
                 companionDeckVisible = companionSession,
                 companionFavorites = viewerConfig.companionFavorites[hostId].orEmpty(),
+                companionDeckLayout = viewerConfig.companionDeckLayout(hostId),
                 companionSnapshot = null,
                 companionFeedback = null,
                 companionPreviewLoading = false,
@@ -1463,6 +1468,20 @@ class SessionViewModel(
             throw cancelled
         } catch (_: Exception) {
             postSideEffect(SessionSideEffect.ShowToast("Couldn’t reorder the deck. Try again."))
+        }
+    }
+
+    fun setCompanionDeckLayout(layout: CompanionDeckLayout) = intent {
+        val hostId = state.hostId
+        if (hostId.isBlank()) return@intent
+        try {
+            configRepository.updateConfig { config ->
+                config.copy(viewer = config.viewer.setCompanionDeckLayout(hostId, layout))
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            postSideEffect(SessionSideEffect.ShowToast("Couldn’t save the deck layout. Try again."))
         }
     }
 

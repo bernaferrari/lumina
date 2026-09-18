@@ -43,6 +43,8 @@ data class AppSettings(
 data class ViewerSettings(
     /** Ordered favorites, scoped to the paired computer identity. */
     val companionFavorites: Map<String, List<CompanionFavorite>> = emptyMap(),
+    /** Validated companion deck layout ids, scoped to the paired computer identity. */
+    val companionDeckLayouts: Map<String, String> = emptyMap(),
     val hostAddress: String = "127.0.0.1:4433",
     val hostCertPath: String = "config/host-cert.der",
     /** Last selected phone/tablet viewport preset id for session viewer. */

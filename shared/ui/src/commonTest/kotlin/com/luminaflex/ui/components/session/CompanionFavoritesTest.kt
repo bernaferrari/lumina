@@ -77,4 +77,26 @@ class CompanionFavoritesTest {
             moved.moveCompanionFavorite("host-a", first.key, 10).companionFavorites.getValue("host-a"),
         )
     }
+
+    @Test fun deckLayoutPersistsPerHostAndUnknownIdsFailClosedToAutomatic() {
+        val saved = ViewerSettings().setCompanionDeckLayout("host-a", CompanionDeckLayout.THREE_COLUMNS)
+        val restored = Json.decodeFromString<LuminaConfig>(Json.encodeToString(LuminaConfig(viewer = saved))).viewer
+
+        assertEquals(CompanionDeckLayout.THREE_COLUMNS, restored.companionDeckLayout("host-a"))
+        assertEquals(CompanionDeckLayout.AUTO, restored.companionDeckLayout("host-b"))
+        assertEquals(
+            CompanionDeckLayout.AUTO,
+            restored.copy(companionDeckLayouts = mapOf("host-a" to "future_layout")).companionDeckLayout("host-a"),
+        )
+        assertEquals(
+            CompanionDeckLayout.THREE_COLUMNS,
+            restored.setCompanionDeckLayout("host-b", CompanionDeckLayout.THREE_COLUMNS).companionDeckLayout("host-b"),
+        )
+    }
+
+    @Test fun blankHostCannotCreateADeckLayoutPreference() {
+        val settings = ViewerSettings().setCompanionDeckLayout("", CompanionDeckLayout.TWO_COLUMNS)
+        assertTrue(settings.companionDeckLayouts.isEmpty())
+        assertEquals(CompanionDeckLayout.AUTO, settings.companionDeckLayout(""))
+    }
 }

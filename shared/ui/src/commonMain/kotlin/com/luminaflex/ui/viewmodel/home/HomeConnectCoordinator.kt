@@ -145,7 +145,10 @@ class HomeConnectCoordinator(
                             hostId
                     },
                 ),
-                viewer = config.viewer.copy(companionFavorites = config.viewer.companionFavorites - hostId),
+                viewer = config.viewer.copy(
+                    companionFavorites = config.viewer.companionFavorites - hostId,
+                    companionDeckLayouts = config.viewer.companionDeckLayouts - hostId,
+                ),
                 security = config.security.copy(
                     pairingCertificates = config.security.pairingCertificates - hostId,
                     trustedCertFingerprints = config.security.trustedCertFingerprints - hostId,
