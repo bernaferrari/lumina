@@ -76,6 +76,7 @@ import com.luminaflex.ui.viewmodel.session.SessionRemoteIo
 import com.luminaflex.ui.viewmodel.session.SessionTunnelController
 import com.luminaflex.ui.viewmodel.session.SessionViewportController
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -167,6 +168,9 @@ class SessionViewModel(
 
     /** Pending auto-reconnect backoff coroutine; cancelled when the user takes over. */
     private var autoReconnectJob: Job? = null
+    /** Current Orbit connection intent, cancellable immediately by the user. */
+    @Volatile
+    private var activeConnectJob: Job? = null
     private var adaptiveQuality: AdaptiveQualityController? = null
     private var adaptiveQualityLevelJob: Job? = null
     private val _adaptiveQualityLevel = MutableStateFlow(AdaptiveQualityLevel.EXCELLENT)
@@ -319,7 +323,18 @@ class SessionViewModel(
             engineProvider = { engine },
         )
 
-    fun connect(hostId: String, profile: ConnectionProfile? = null, companionMode: Boolean = false) = intent {
+    fun connect(hostId: String, profile: ConnectionProfile? = null, companionMode: Boolean = false): Job {
+        activeConnectJob?.takeIf { it.isActive }?.let { return it }
+        return trackConnectJob(connectInternal(hostId, profile, companionMode))
+    }
+
+    private fun trackConnectJob(job: Job): Job {
+        activeConnectJob = job
+        job.invokeOnCompletion { if (activeConnectJob === job) activeConnectJob = null }
+        return job
+    }
+
+    private fun connectInternal(hostId: String, profile: ConnectionProfile? = null, companionMode: Boolean = false) = intent {
         // Manual connect / first connect resets the auto-reconnect budget.
         // Reconnect attempts pass through here too — only clear when not already reconnecting.
         if (state.connectionStatus != ConnectionStatus.RECONNECTING) {
@@ -433,6 +448,8 @@ class SessionViewModel(
                     vncPassword = vncPassword,
                     rdpPassword = rdpPassword,
                 )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 val message = classifyConnectionError(error)
                 interactionLogger.state(
@@ -512,6 +529,7 @@ class SessionViewModel(
         }
 
         pendingVncNegotiated = negotiated
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         openProtocolConnection(
             hostId = hostId,
             profile = resolvedProfile,
@@ -544,6 +562,8 @@ class SessionViewModel(
                     config = config,
                     vncPassword = password,
                 )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 val message = classifyConnectionError(error)
                 reduce {
@@ -557,6 +577,7 @@ class SessionViewModel(
                 return@intent
             }
         pendingVncNegotiated = negotiated
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         openProtocolConnection(
             hostId = pending.hostId,
             profile = profile,
@@ -661,6 +682,8 @@ class SessionViewModel(
                     config = config,
                     rdpPassword = password,
                 )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 val message = classifyConnectionError(error)
                 reduce {
@@ -682,6 +705,7 @@ class SessionViewModel(
                 )
             }
         }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         openProtocolConnection(
             hostId = pending.hostId,
             profile = profile,
@@ -720,6 +744,7 @@ class SessionViewModel(
         reduce { state.copy(pendingCertTrust = null) }
         val streaming = configRepository.getConfig().streaming
         val qualityProfile = StreamQualityProfiles.resolve(streaming)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         openProtocolConnection(
             hostId = pending.hostId,
             profile = profile,
@@ -748,7 +773,7 @@ class SessionViewModel(
         negotiated: NegotiatedSession,
         streaming: StreamingSettings,
         qualityProfile: StreamQualityProfile,
-    ) = intent {
+    ) = trackConnectJob(intent {
         val relayEndpoint = negotiated.relayEndpoint
         if (relayEndpoint != null) {
             connectivity.connectViaRelay(profile.hostId, relayEndpoint)
@@ -756,6 +781,7 @@ class SessionViewModel(
             connectivity.connectP2P(profile.hostId)
         }
 
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         val protocolEngine =
             engineFactory.create(
                 transport = negotiated.agreed.transport,
@@ -789,8 +815,10 @@ class SessionViewModel(
             } else {
                 protocolEngine.connect(negotiated)
             }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
         connectResult
             .onSuccess {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 interactionLogger.setSessionContext(sessionId = negotiated.sessionId, hostId = hostId)
                 interactionLogger.state(
                     "screen.session",
@@ -819,6 +847,8 @@ class SessionViewModel(
                                 password = savedPassword,
                             )
                         }.onFailure { error ->
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                            if (error is kotlinx.coroutines.CancellationException) throw error
                             postSideEffect(
                                 SessionSideEffect.ShowToast(
                                     error.message ?: "Couldn't save the VNC password on this device.",
@@ -849,6 +879,7 @@ class SessionViewModel(
                         curtainMode = false,
                     )
                 }
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (state.sunshineVideoEnabled && companionSession) startSunshineStream(autoStart = true)
                 // The semantic deck is useful alongside video as well as in
                 // control-only mode; fetch its snapshot whenever the session
@@ -878,6 +909,8 @@ class SessionViewModel(
                     }
                 }
             }.onFailure { error ->
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (error is kotlinx.coroutines.CancellationException) throw error
                 if (vncSession && isVncAuthFailure(error)) {
                     reduce {
                         state.copy(
@@ -908,11 +941,12 @@ class SessionViewModel(
                     )
                 }
                 postSideEffect(SessionSideEffect.ShowToast(message))
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 scheduleAutoReconnect(message)
             }
         pendingNegotiated = null
         pendingVncNegotiated = null
-    }
+    })
 
     /** Selects a quality preset. AUTO adapts to the network; the others freeze the level. */
     fun setQualityPreset(preset: QualityPreset) = intent {
@@ -1097,7 +1131,7 @@ class SessionViewModel(
             engineObserver.stopObserving()
             engine?.disconnect()
             engine = null
-            connect(stateNow.hostId, profile)
+            trackConnectJob(connectInternal(stateNow.hostId, profile))
         }
     }
 
@@ -1127,60 +1161,67 @@ class SessionViewModel(
                 errorMessage = null,
             )
         }
-        connect(hostId, profile, companionMode = companionSession)
+        trackConnectJob(connectInternal(hostId, profile, companionMode = companionSession))
     }
 
-    fun disconnect() = intent {
-        val hostId = state.hostId
-        val frame = frameSink.value
-        frameSink.value = null
-        lastFramePresets = null
-        lastFrameViewport = null
-        interactionLogger.action("screen.session", "session.disconnect", mapOf("host_id" to hostId))
-        sunshinePairingJob?.cancel()
-        sunshinePairingJob = null
-        sunshineAutoStartSession = null
-        sunshineStartGeneration++
-        sunshineStreamController.stop()
-        autoReconnectJob?.cancel()
-        autoReconnectJob = null
-        autoReconnectAttempts = 0
-        engineObserver.stopObserving()
-        if (sessionMedia.sessionRecordingActive) {
-            val stop = sessionMedia.stopRecording()
-            when {
-                stop.exportedPath != null ->
-                    postSideEffect(SessionSideEffect.ShowToast("Session exported to ${stop.exportedPath}"))
-                stop.path != null ->
-                    postSideEffect(SessionSideEffect.ShowToast("Session saved to ${stop.path}"))
+    fun disconnect(): Job {
+        // Cancel before enqueueing cleanup; Orbit serializes intents, so doing
+        // this only inside the cleanup intent would allow a slow negotiate to
+        // keep running and potentially open a late engine.
+        activeConnectJob?.cancel()
+        activeConnectJob = null
+        return intent {
+            val hostId = state.hostId
+            val frame = frameSink.value
+            frameSink.value = null
+            lastFramePresets = null
+            lastFrameViewport = null
+            interactionLogger.action("screen.session", "session.disconnect", mapOf("host_id" to hostId))
+            sunshinePairingJob?.cancel()
+            sunshinePairingJob = null
+            sunshineAutoStartSession = null
+            sunshineStartGeneration++
+            sunshineStreamController.stop()
+            autoReconnectJob?.cancel()
+            autoReconnectJob = null
+            autoReconnectAttempts = 0
+            engineObserver.stopObserving()
+            if (sessionMedia.sessionRecordingActive) {
+                val stop = sessionMedia.stopRecording()
+                when {
+                    stop.exportedPath != null ->
+                        postSideEffect(SessionSideEffect.ShowToast("Session exported to ${stop.exportedPath}"))
+                    stop.path != null ->
+                        postSideEffect(SessionSideEffect.ShowToast("Session saved to ${stop.path}"))
+                }
             }
-        }
-        sessionMedia.stopAll(engine)
-        adaptiveQualityLevelJob?.cancel()
-        adaptiveQualityLevelJob = null
-        adaptiveQuality = null
-        _adaptiveQualityLevel.value = AdaptiveQualityLevel.EXCELLENT
-        engine?.disconnect()
-        engine = null
-        reduce {
-            state.copy(
-                connectionStatus = ConnectionStatus.DISCONNECTED,
-                viewportPresetBarVisible = false,
-                curtainMode = false,
-                clipboardSyncActive = false,
-                clipboardPreview = null,
-                audioEnabled = false,
-                recordingEnabled = false,
-                adaptiveQualityActive = false,
-            )
-        }
-        if (hostId.isNotBlank() && frame != null) {
-            scope.launch {
-                hostPreviewStore.saveFromFrame(hostId, frame)
+            sessionMedia.stopAll(engine)
+            adaptiveQualityLevelJob?.cancel()
+            adaptiveQualityLevelJob = null
+            adaptiveQuality = null
+            _adaptiveQualityLevel.value = AdaptiveQualityLevel.EXCELLENT
+            engine?.disconnect()
+            engine = null
+            reduce {
+                state.copy(
+                    connectionStatus = ConnectionStatus.DISCONNECTED,
+                    viewportPresetBarVisible = false,
+                    curtainMode = false,
+                    clipboardSyncActive = false,
+                    clipboardPreview = null,
+                    audioEnabled = false,
+                    recordingEnabled = false,
+                    adaptiveQualityActive = false,
+                )
             }
+            if (hostId.isNotBlank() && frame != null) {
+                scope.launch {
+                    hostPreviewStore.saveFromFrame(hostId, frame)
+                }
+            }
+            interactionLogger.clearSessionContext()
+            postSideEffect(SessionSideEffect.Disconnected)
         }
-        interactionLogger.clearSessionContext()
-        postSideEffect(SessionSideEffect.Disconnected)
     }
 
     /**
@@ -1198,6 +1239,8 @@ class SessionViewModel(
     fun close() {
         if (closed) return
         closed = true
+        activeConnectJob?.cancel()
+        activeConnectJob = null
         sunshinePairingJob?.cancel()
         sunshineStreamController.close()
         val activeEngine =

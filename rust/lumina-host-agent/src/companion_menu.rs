@@ -12,6 +12,7 @@ use std::{
 mod apps;
 const MAX_BYTES: u64 = 1024 * 1024;
 const MAX_ITEMS: usize = 1024;
+const MAX_MENU_ICON_BYTES: usize = 512 * 1024;
 
 pub(crate) fn build() -> Vec<CompanionMenuItem> {
     // Menu snapshots are polled with window state; don't repeatedly launch guard
@@ -81,7 +82,7 @@ fn catalog(metadata: &Map<String, Value>) -> Vec<CompanionMenuItem> {
                 && visible(child_id, data, &mut visited.clone())
         })
     }
-    metadata
+    let mut rows: Vec<_> = metadata
         .iter()
         .filter(|(id, _)| id.as_str() != "root")
         .filter_map(|(id, node)| {
@@ -110,7 +111,22 @@ fn catalog(metadata: &Map<String, Value>) -> Vec<CompanionMenuItem> {
             Some(row)
         })
         .take(MAX_ITEMS)
-        .collect()
+        .collect();
+    // Bound the aggregate icon payload as well as each individual asset. This
+    // keeps a large host menu from turning a routine snapshot into a multi-MB
+    // response while retaining icons in stable metadata order.
+    let mut icon_budget = MAX_MENU_ICON_BYTES;
+    for row in &mut rows {
+        let Some(icon) = row.icon.as_ref() else {
+            continue;
+        };
+        if icon.data_base64.len() > icon_budget {
+            row.icon = None;
+        } else {
+            icon_budget -= icon.data_base64.len();
+        }
+    }
+    rows
 }
 
 // Match the shell's visibility/checked expressions, evaluated on the host from
@@ -187,27 +203,27 @@ fn add_providers(data: &mut Map<String, Value>) {
                 .unwrap_or_default()
                 .lines()
                 .filter(|s| !s.trim().is_empty())
-                    .map(|value| {
-                        (
-                            value.to_owned(),
-                            format!("omarchy-font-set {}", shell_quote(value)),
-                            String::new(),
-                        )
+                .map(|value| {
+                    (
+                        value.to_owned(),
+                        format!("omarchy-font-set {}", shell_quote(value)),
+                        String::new(),
+                    )
                 })
                 .collect(),
             "power-profiles" => local_output("omarchy-powerprofiles-list", &[])
                 .unwrap_or_default()
                 .lines()
                 .filter(|s| !s.trim().is_empty())
-                    .map(|value| {
-                        (
-                            value.to_owned(),
-                            format!(
-                                "omarchy-powerprofiles-set autodetect {}",
-                                shell_quote(value)
-                            ),
-                            String::new(),
-                        )
+                .map(|value| {
+                    (
+                        value.to_owned(),
+                        format!(
+                            "omarchy-powerprofiles-set autodetect {}",
+                            shell_quote(value)
+                        ),
+                        String::new(),
+                    )
                 })
                 .collect(),
             _ => Vec::new(),
@@ -251,10 +267,9 @@ fn item(id: &str, node: &Value, action: Option<CompanionAction>) -> CompanionMen
             .to_owned(),
         description: Some(text(node, "description").chars().take(256).collect())
             .filter(|s: &String| !s.is_empty()),
-        icon: text(node, "icon")
-            .is_empty()
-            .then(|| None)
-            .unwrap_or_else(|| super::companion_assets::app_icon(text(node, "icon"))),
+        icon: (!text(node, "icon").is_empty())
+            .then(|| super::companion_assets::desktop_entry_icon(text(node, "icon")))
+            .flatten(),
         action,
     }
 }

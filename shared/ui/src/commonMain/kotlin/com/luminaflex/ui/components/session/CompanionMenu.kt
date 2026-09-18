@@ -1,5 +1,7 @@
 package com.luminaflex.ui.components.session
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -89,92 +91,92 @@ internal fun CompanionMenu(
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = navigateBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = if (folder == null) "Back to remote" else "Back to ${menu.folder(folder.parentId)?.label ?: "menu"}")
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = when { query.isNotEmpty() -> "Clear menu search"; folder == null -> "Back to remote"; else -> "Back to ${menu.folder(folder.parentId)?.label ?: "menu"}" })
             }
             Text(folder?.label ?: "Menu", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             TextButton(onClick = onDismiss) { Text("Done") }
         }
-    Column(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp).border(BorderStroke(1.dp, foreground.copy(alpha = 0.35f)), RectangleShape)) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text(if (folder == null) "Go…" else "Search ${folder.label.lowercase()}…") },
-            shape = RectangleShape,
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search menu" },
-            trailingIcon = if (query.isNotEmpty()) {
-                { IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, contentDescription = "Clear menu search") } }
-            } else {
-                null
-            },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = foreground,
-                unfocusedTextColor = foreground,
-                focusedLabelColor = accent,
-                unfocusedLabelColor = foreground,
-                focusedBorderColor = accent,
-                unfocusedBorderColor = Color.Transparent,
-                cursorColor = accent,
-            ),
-        )
-        if (visible.isEmpty()) {
-            Text(
-                if (query.isNotBlank()) "No menu items match “${query.take(80)}”." else "This host has no menu items available here.",
-                style = MaterialTheme.typography.bodyMedium,
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 8.dp).border(BorderStroke(1.dp, foreground.copy(alpha = 0.35f)), RectangleShape)) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text(if (folder == null) "Go…" else "Search ${folder.label.lowercase()}…") },
+                shape = RectangleShape,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search menu" },
+                trailingIcon = if (query.isNotEmpty()) {
+                    { IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, contentDescription = "Clear menu search") } }
+                } else {
+                    null
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = foreground,
+                    unfocusedTextColor = foreground,
+                    focusedLabelColor = accent,
+                    unfocusedLabelColor = foreground,
+                    focusedBorderColor = accent,
+                    unfocusedBorderColor = Color.Transparent,
+                    cursorColor = accent,
+                ),
             )
-        }
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            state = remember(currentId, query) { LazyListState() },
-        ) {
-            items(visible, key = { it.id }) { item ->
-                val isFolder = menu.isFolder(item)
-                val canInvoke = isFolder || (actionsEnabled && item.action != null)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .combinedClickable(
-                            enabled = canInvoke,
-                            role = Role.Button,
-                            onClick = {
-                                if (isFolder) {
-                                    folderId = item.id
-                                    query = ""
-                                } else if (actionsEnabled) {
-                                    if (isDestructiveMenuItem(item)) {
-                                        confirmation = item
-                                    } else {
-                                        item.action?.let(onInvokeAction)
+            if (visible.isEmpty()) {
+                Text(
+                    if (query.isNotBlank()) "No menu items match “${query.take(80)}”." else "This host has no menu items available here.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                state = remember(currentId, query) { LazyListState() },
+            ) {
+                items(visible, key = { it.id }) { item ->
+                    val isFolder = menu.isFolder(item)
+                    val canInvoke = isFolder || (actionsEnabled && item.action != null)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .combinedClickable(
+                                enabled = canInvoke,
+                                role = Role.Button,
+                                onClick = {
+                                    if (isFolder) {
+                                        folderId = item.id
+                                        query = ""
+                                    } else if (actionsEnabled) {
+                                        if (isDestructiveMenuItem(item)) {
+                                            confirmation = item
+                                        } else {
+                                            item.action?.let(onInvokeAction)
+                                        }
                                     }
-                                }
-                            },
-                            onLongClick = if (!isFolder && item.action != null) {
-                                { onToggleFavorite(CompanionFavorite(CompanionFavoriteSource.MENU, item.id, item.label)) }
-                            } else null,
-                        )
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        companionMenuIcon(item, isFolder),
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.padding(end = 14.dp).size(18.dp),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(item.label, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        val detail = if (query.isNotBlank()) menu.breadcrumb(item.parentId) else item.description
-                        if (!detail.isNullOrBlank()) {
-                            Text(detail, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                },
+                                onLongClick = if (!isFolder && item.action != null) {
+                                    { onToggleFavorite(CompanionFavorite(CompanionFavoriteSource.MENU, item.id, item.label)) }
+                                } else null,
+                            )
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val bitmap = remember(item.icon) { item.icon?.let { decodeCompanionIcon(it.dataBase64, it.mimeType, it.width, it.height) } }
+                        Box(Modifier.padding(end = 14.dp).size(22.dp), contentAlignment = Alignment.Center) {
+                            if (bitmap != null) Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize())
+                            else Icon(companionMenuIcon(item, isFolder), contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
                         }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.label, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            val detail = if (query.isNotBlank()) menu.breadcrumb(item.parentId) else item.description
+                            if (!detail.isNullOrBlank()) {
+                                Text(detail, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (isFolder) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Open ${item.label}", tint = accent)
                     }
-                    if (isFolder) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Open ${item.label}", tint = accent)
                 }
             }
         }
-    }
     }
     confirmation?.let { item ->
         AlertDialog(
@@ -250,10 +252,11 @@ internal class CompanionMenuIndex(items: List<DesktopCompanionMenuItem>) {
         return if (search.isEmpty()) {
             valid.filter { it.parentId == parentId }
         } else {
-            valid.filter {
-                it.label.contains(search, ignoreCase = true) ||
-                    it.description.orEmpty().contains(search, ignoreCase = true) ||
-                    breadcrumb(it.parentId).contains(search, ignoreCase = true)
+            valid.filter { item ->
+                val inSection = parentId == null || generateSequence(item.parentId) { byId[it]?.parentId }.any { it == parentId }
+                inSection && (item.label.contains(search, ignoreCase = true) ||
+                    item.description.orEmpty().contains(search, ignoreCase = true) ||
+                    breadcrumb(item.parentId).contains(search, ignoreCase = true))
             }
         }
     }
