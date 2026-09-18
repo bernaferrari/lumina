@@ -27,9 +27,9 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 use std::time::Instant;
 
-use crate::input_injection::InputInjector;
 #[cfg(target_os = "linux")]
 use crate::input_injection::{self, InputStatus};
+use crate::input_injection::{InputFailureReason, InputInjector};
 
 #[path = "companion_assets.rs"]
 mod companion_assets;
@@ -280,11 +280,18 @@ pub(crate) async fn handle(
     .await
     {
         Ok(result) => result,
-        Err(error) => (
-            CompanionResponse::error(request_id, format!("companion worker failed: {error}")),
-            InputInjector::new(),
-        ),
+        Err(error) => worker_failure_response(request_id, error),
     }
+}
+
+fn worker_failure_response(
+    request_id: String,
+    error: impl std::fmt::Display,
+) -> (CompanionResponse, InputInjector) {
+    (
+        CompanionResponse::error(request_id, format!("companion worker failed: {error}")),
+        InputInjector::failed(InputFailureReason::BackendStopped),
+    )
 }
 
 fn handle_sync(
@@ -1665,6 +1672,31 @@ mod tests {
         assert_eq!(
             response.error.as_deref(),
             Some("companion clipboard permission is disabled")
+        );
+    }
+
+    #[test]
+    fn companion_worker_failure_returns_typed_input_failure() {
+        let (response, mut input) =
+            worker_failure_response("worker-failed".into(), "simulated cancellation");
+        assert_eq!(
+            response.error.as_deref(),
+            Some("companion worker failed: simulated cancellation")
+        );
+        assert_eq!(
+            input.take_failure(),
+            Some(crate::input_injection::InputFailedEvent {
+                reason: crate::input_injection::InputFailureReason::BackendStopped,
+                recoverable: true,
+            })
+        );
+        assert_eq!(input.take_failure(), None);
+        assert_eq!(
+            input.state(),
+            crate::input_injection::InputState::Failed(crate::input_injection::InputFailedEvent {
+                reason: crate::input_injection::InputFailureReason::BackendStopped,
+                recoverable: true,
+            })
         );
     }
 }

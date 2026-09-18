@@ -182,6 +182,9 @@ pub async fn run_control_loop(
                             kind: lumina_core::control::MSG_COMPANION_RESPONSE, payload,
                         }).await?;
                     }
+                    if let Some(event) = take_input_failure_message(&mut input) {
+                        stream.send_message(&event).await?;
+                    }
                     release_input_if_control_lease_lost(
                         &mut input,
                         lease_registry,
@@ -248,10 +251,8 @@ pub async fn run_control_loop(
                     lease_registry,
                     &session_id,
                 );
-                if let Some(event) = input.take_failure() {
-                    stream
-                        .send_message(&ControlMessage::chat(event.wire_message(), true))
-                        .await?;
+                if let Some(event) = take_input_failure_message(&mut input) {
+                    stream.send_message(&event).await?;
                 }
                 if permissions.clipboard {
                     if let Some(text) = read_host_clipboard_text() {
@@ -302,6 +303,14 @@ pub async fn run_control_loop(
 
 pub(crate) fn raw_input_authorized(permissions: HostPermissions, owns_lease: bool) -> bool {
     permissions.input && owns_lease
+}
+
+pub(crate) fn take_input_failure_message(
+    input: &mut input_injection::InputInjector,
+) -> Option<ControlMessage> {
+    input
+        .take_failure()
+        .map(|event| ControlMessage::chat(event.wire_message(), true))
 }
 
 /// Mutations that affect shared desktop/video control state must be issued by
@@ -552,10 +561,8 @@ async fn handle_control_message(
                     })
                     .unwrap_or((stream_w, stream_h));
                 let _ = input.inject_input(&json, stream_w, stream_h, display_w, display_h);
-                if let Some(event) = input.take_failure() {
-                    stream
-                        .send_message(&ControlMessage::chat(event.wire_message(), true))
-                        .await?;
+                if let Some(event) = take_input_failure_message(input) {
+                    stream.send_message(&event).await?;
                 }
                 audit::record_input_injection(session_id, classify_input_kind(&json));
             }
@@ -824,5 +831,21 @@ mod lease_tests {
             },
             true,
         ));
+    }
+
+    #[test]
+    fn input_failure_is_emitted_as_one_actionable_host_event() {
+        let mut input = input_injection::InputInjector::failed(
+            input_injection::InputFailureReason::QueueOverflow,
+        );
+        let message = take_input_failure_message(&mut input).expect("failure event");
+        assert_eq!(message.kind, lumina_core::control::MSG_CHAT);
+        let chat = message.parse_chat().expect("chat payload");
+        assert!(chat.from_host);
+        assert_eq!(
+            chat.text,
+            "input_failed code=queue_overflow recoverable=true message=Remote input stopped: the host input queue overflowed. Reconnect to resume control."
+        );
+        assert!(take_input_failure_message(&mut input).is_none());
     }
 }

@@ -593,6 +593,24 @@ impl InputInjector {
         }
     }
 
+    /// Construct a terminal injector after its owning worker could not return
+    /// the original state to the control loop. The owner has already been
+    /// dropped by that point; retaining the failure lets the caller emit the
+    /// same actionable event as a queue or native-backend failure.
+    pub(crate) fn failed(reason: InputFailureReason) -> Self {
+        Self {
+            owner: None,
+            reverse_scroll: false,
+            pending_status: None,
+            failure: Some(InputFailedEvent {
+                reason,
+                recoverable: true,
+            }),
+            failure_reported: false,
+            operation_failure: None,
+        }
+    }
+
     pub fn set_reverse_scroll(&mut self, enabled: bool) {
         self.reverse_scroll = enabled;
     }
@@ -1368,6 +1386,80 @@ mod tests {
             owner.send(InputCommand::Key(18, true)),
             Err(InputStatus::QueueOverflow)
         ); // permanently disabled until reconnect
+    }
+
+    #[test]
+    fn injector_surfaces_overflow_and_detaches_failed_owner() {
+        let (events, observed) = std::sync::mpsc::channel();
+        let (resume, gate) = std::sync::mpsc::channel();
+        let owner = NativeOwner::start_with(
+            1,
+            move || FakeBackend {
+                events,
+                held_keys: Vec::new(),
+                held_buttons: Vec::new(),
+                gate: Some(gate),
+                panic_on_key_press: false,
+            },
+            FakeBackend::dispatch,
+        )
+        .unwrap();
+        let mut injector = InputInjector {
+            owner: Some(owner),
+            reverse_scroll: false,
+            pending_status: None,
+            failure: None,
+            failure_reported: false,
+            operation_failure: None,
+        };
+        injector
+            .owner
+            .as_ref()
+            .unwrap()
+            .send(InputCommand::Key(17, true))
+            .unwrap();
+        assert_eq!(
+            observed.recv_timeout(Duration::from_secs(2)).unwrap().0,
+            "press"
+        );
+        injector
+            .owner
+            .as_ref()
+            .unwrap()
+            .send(InputCommand::Move(1, 1, 10, 10))
+            .unwrap();
+        assert_eq!(
+            injector
+                .owner
+                .as_ref()
+                .unwrap()
+                .send(InputCommand::Key(17, false)),
+            Err(InputStatus::QueueOverflow)
+        );
+        assert_eq!(
+            injector.take_failure(),
+            Some(InputFailedEvent {
+                reason: InputFailureReason::QueueOverflow,
+                recoverable: true,
+            })
+        );
+        assert!(injector.owner.is_none());
+        assert_eq!(
+            injector.state(),
+            InputState::Failed(InputFailedEvent {
+                reason: InputFailureReason::QueueOverflow,
+                recoverable: true,
+            })
+        );
+        resume.send(()).unwrap();
+        assert_eq!(
+            observed.recv_timeout(Duration::from_secs(2)).unwrap().0,
+            "release"
+        );
+        assert_eq!(
+            observed.recv_timeout(Duration::from_secs(2)).unwrap().0,
+            "drop"
+        );
     }
 
     #[test]
