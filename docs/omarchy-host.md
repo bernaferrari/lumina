@@ -112,8 +112,10 @@ Legacy Sunshine
 input remains encrypted even when media encryption is disabled. The companion
 continues working independently when streaming is unavailable.
 
-For daily use, install a matching host executable as a graphical-session user
-service. This preserves the pairing identity and password across reinstalls:
+For daily use, install a matching versioned host executable as a graphical-session
+user service. The installer checks the binary version against the repository
+release contract before replacing the service, and preserves the pairing identity
+and password across reinstalls:
 
 ```bash
 ./scripts/setup-omarchy.sh --binary=/path/to/lumina-host-agent \
@@ -122,12 +124,30 @@ service. This preserves the pairing identity and password across reinstalls:
 systemctl --user status lumina-host-agent.service
 ```
 
+The normal path does not require Rust. A source build is an explicit development
+fallback only:
+
+```bash
+./scripts/setup-omarchy.sh --build-from-source \
+  --bind=127.0.0.1:4433
+```
+
+Before pairing, run the read-only route and firewall checklist. It checks the
+local UDP listener, LAN route, optional Tailscale daemon state, and available
+firewall inspection tools; it never changes firewall rules. Add --probe only
+when you want one bounded UDP send:
+
+```bash
+./scripts/diagnose-omarchy-host.sh --endpoint=YOUR_TAILSCALE_IP:4433
+./scripts/diagnose-omarchy-host.sh --endpoint=YOUR_TAILSCALE_IP:4433 --json
+```
+
 Run this inside the logged-in Hyprland session. `--bind` controls the listening
 interface; `--address` is the reachable address exported to the phone. Omitting
 `--bind` listens on all IPv4 interfaces. Share the pairing file only with your
 phone: it contains a credential. The installer replaces the executable atomically
-and restarts the service while retaining the saved identity. Consumer binary
-distribution and off-site acceptance are still pending.
+and restarts the service while retaining the saved identity. Signed consumer
+binary distribution and off-site acceptance are still pending.
 
 Both direct clients and hosts must be rebuilt together: after authentication they
 now explicitly negotiate whether the session requires video. Older direct clients

@@ -10,18 +10,20 @@ DELETE_TRUST=0
 ADDRESS=""
 PAIRING=""
 HOST_BINARY=""
+BUILD_FROM_SOURCE=0
 BIND="0.0.0.0:4433"
 HOST_LABEL="${LUMINA_HOST_NAME:-$(hostname)}"
 for arg in "$@"; do
   case "$arg" in
     --binary=*) HOST_BINARY="${arg#*=}" ;;
+    --build-from-source) BUILD_FROM_SOURCE=1 ;;
     --bind=*) BIND="${arg#*=}" ;;
     --dry-run) DRY_RUN=1 ;;
     --uninstall) ACTION="uninstall" ;;
     --delete-trust) DELETE_TRUST=1 ;;
     --address=*) ADDRESS="${arg#*=}" ;;
     --pairing=*) PAIRING="${arg#*=}" ;;
-    *) echo "usage: $0 [--dry-run] [--uninstall [--delete-trust]] [--binary=PATH] [--bind=IP:PORT] [--address=HOST:PORT] [--pairing=PATH]" >&2; exit 2 ;;
+    *) echo "usage: $0 [--dry-run] [--uninstall [--delete-trust]] [--binary=PATH | --build-from-source] [--bind=IP:PORT] [--address=HOST:PORT] [--pairing=PATH]" >&2; exit 2 ;;
   esac
 done
 
@@ -114,8 +116,32 @@ if [[ "$ACTION" == "uninstall" ]]; then
   exit 0
 fi
 
+if [[ -n "$HOST_BINARY" && "$BUILD_FROM_SOURCE" == "1" ]]; then
+  echo "--binary and --build-from-source are mutually exclusive." >&2
+  exit 2
+fi
+if [[ -z "$HOST_BINARY" && "$BUILD_FROM_SOURCE" == "0" && "$DRY_RUN" == "0" ]]; then
+  echo "A versioned release binary is required. Pass --binary=/path/to/lumina-host-agent; use --build-from-source only for development." >&2
+  exit 2
+fi
+
 INSTALL_VERSION="$("$ROOT/scripts/release-metadata.sh" --version-only)"
 export LUMINA_INSTALL_VERSION="$INSTALL_VERSION"
+
+validate_binary_version() {
+  local binary="$1" reported actual
+  [[ -f "$binary" && -x "$binary" ]] || {
+    echo "FAIL: host binary is missing or not executable: $binary" >&2
+    exit 1
+  }
+  reported="$("$binary" --version 2>/dev/null || true)"
+  actual="$(printf '%s\n' "$reported" | sed -nE 's/.* ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' | tail -n 1)"
+  if [[ -z "$actual" || "$actual" != "$INSTALL_VERSION" ]]; then
+    echo "FAIL: host binary version '${actual:-unreported}' does not match release ${INSTALL_VERSION}." >&2
+    echo "Use the matching packaged host binary or explicitly opt into --build-from-source." >&2
+    exit 1
+  fi
+}
 PREVIOUS_VERSION=""
 if [[ -f "$INSTALL_METADATA" ]]; then
   PREVIOUS_VERSION="$(python3 - "$INSTALL_METADATA" <<'PY'
@@ -136,6 +162,7 @@ if (( ! DRY_RUN )); then
     cargo build --manifest-path "$ROOT/rust/Cargo.toml" --release -p lumina-host-agent
     HOST_BINARY="$ROOT/rust/target/release/lumina-host-agent"
   fi
+  validate_binary_version "$HOST_BINARY"
   # Replace the inode atomically so upgrading a running host cannot truncate it.
   if [[ -x "$BIN_DIR/lumina-host-agent" ]]; then
     cp -f "$BIN_DIR/lumina-host-agent" "$BIN_DIR/lumina-host-agent.previous"
@@ -148,8 +175,15 @@ if (( ! DRY_RUN )); then
     chmod 600 "$PASSWORD_FILE"
   fi
 else
-  run cargo build --manifest-path "$ROOT/rust/Cargo.toml" --release -p lumina-host-agent
-  run install -m 0755 rust/target/release/lumina-host-agent "$BIN_DIR/lumina-host-agent"
+  if [[ -n "$HOST_BINARY" ]]; then
+    validate_binary_version "$HOST_BINARY"
+    run install -m 0755 "$HOST_BINARY" "$BIN_DIR/lumina-host-agent"
+  elif [[ "$BUILD_FROM_SOURCE" == "1" ]]; then
+    run cargo build --manifest-path "$ROOT/rust/Cargo.toml" --release -p lumina-host-agent
+    run install -m 0755 rust/target/release/lumina-host-agent "$BIN_DIR/lumina-host-agent"
+  else
+    echo "Dry run: provide --binary=/path/to/lumina-host-agent to validate a matching release binary." >&2
+  fi
   run head -c 32 /dev/urandom '>' "$PASSWORD_FILE"
 fi
 

@@ -130,6 +130,21 @@ the path came from a local build. Run its focused fixture test with:
 ./scripts/test-artifact-identity.sh
 ```
 
+## Omarchy host installer
+
+Pass the matching lumina-host-agent from the versioned bundle to the user-service
+installer. It rejects binaries whose --version does not match
+release-metadata.json and keeps source compilation out of the normal consumer
+path:
+
+    ./scripts/setup-omarchy.sh --binary=./dist/lumina-host-bundle/bin/lumina-host-agent
+      --bind=HOST_IP:4433 --address=HOST_IP:4433
+      --pairing=$HOME/.config/lumina/pairing.txt
+    ./scripts/diagnose-omarchy-host.sh --endpoint=HOST_IP:4433
+
+Use --build-from-source only for development. Diagnostics are read-only by
+default; --probe sends one bounded UDP datagram but never edits firewall state.
+
 ## Local operator/contributor checklist
 
 Before sharing a build or asking for help, capture only the evidence needed for

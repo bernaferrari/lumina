@@ -198,7 +198,11 @@ enum Source {
 }
 
 #[derive(Parser, Debug)]
-#[command(name = "lumina-host-agent", about = "LuminaFlex headless host agent")]
+#[command(
+    name = "lumina-host-agent",
+    version = env!("CARGO_PKG_VERSION"),
+    about = "LuminaFlex headless host agent"
+)]
 struct Args {
     /// Inspect Linux host prerequisites without starting capture or opening a listener.
     #[arg(long)]
