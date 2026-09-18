@@ -16,6 +16,7 @@ import com.luminaflex.domain.model.StreamingSettings
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.domain.model.VncAuthMode
+import com.luminaflex.domain.model.moveCompanionFavorite
 import com.luminaflex.domain.model.toggleCompanionFavorite
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.security.CredentialVault
@@ -1448,6 +1449,20 @@ class SessionViewModel(
             throw cancelled
         } catch (_: Exception) {
             postSideEffect(SessionSideEffect.ShowToast("Couldn’t save favorites. Try again."))
+        }
+    }
+
+    fun moveCompanionFavorite(favoriteKey: String, delta: Int) = intent {
+        val hostId = state.hostId
+        if (hostId.isBlank()) return@intent
+        try {
+            configRepository.updateConfig { config ->
+                config.copy(viewer = config.viewer.moveCompanionFavorite(hostId, favoriteKey, delta))
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            postSideEffect(SessionSideEffect.ShowToast("Couldn’t reorder the deck. Try again."))
         }
     }
 

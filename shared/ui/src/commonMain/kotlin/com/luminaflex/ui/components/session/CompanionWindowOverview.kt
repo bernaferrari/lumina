@@ -140,8 +140,8 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                             }
                         }
                     }
-                    .pointerInput(geometry, arrangementMode, canMove, canReorder, canResize, destinationIds) {
-                        if (!canMove && !canReorder && !canResize) return@pointerInput
+                    .pointerInput(geometry, arrangementMode, canMove, canReorder, canResize, canWindowState, destinationIds) {
+                        if (!canMove && !canReorder && !canResize && !canWindowState) return@pointerInput
                         try {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { position ->
@@ -233,6 +233,21 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                                                         dimensions?.first ?: window?.width ?: 0,
                                                         dimensions?.second ?: window?.height ?: 0,
                                                         mapBounds.contains(dragPoint),
+                                                    ),
+                                                )
+                                            }
+                                            "fullscreen" -> {
+                                                val local = dragPoint - mapBounds.topLeft
+                                                applyGestureResult(
+                                                    companionWindowFullscreenGesture(
+                                                        latestSnapshot,
+                                                        latestEnabled,
+                                                        address,
+                                                        companionWindowCenterDropContains(
+                                                            mapBounds.width,
+                                                            mapBounds.height,
+                                                            local,
+                                                        ),
                                                     ),
                                                 )
                                             }
@@ -332,15 +347,34 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                         )
                     }
                 }
+                if (arranging && arrangementMode == "fullscreen" && canWindowState) {
+                    val centerWidth = size.width * 0.34f
+                    val centerHeight = size.height * 0.34f
+                    drawRoundRect(
+                        color = scheme.primary.copy(alpha = if (draggingAddress != null) 0.18f else 0.08f),
+                        topLeft = Offset((size.width - centerWidth) / 2f, (size.height - centerHeight) / 2f),
+                        size = Size(centerWidth, centerHeight),
+                        cornerRadius = CornerRadius(12.dp.toPx()),
+                    )
+                    drawRoundRect(
+                        color = scheme.primary.copy(alpha = 0.8f),
+                        topLeft = Offset((size.width - centerWidth) / 2f, (size.height - centerHeight) / 2f),
+                        size = Size(centerWidth, centerHeight),
+                        cornerRadius = CornerRadius(12.dp.toPx()),
+                        style = Stroke(2.dp.toPx()),
+                    )
+                }
             }
             Text(
                 when {
                     draggingAddress != null && draggingMode == "reorder" -> "Release over another tile to reorder; outside cancels"
                     draggingAddress != null && draggingMode == "resize" -> "Release inside the layout to resize; outside cancels"
+                    draggingAddress != null && draggingMode == "fullscreen" -> "Release in the center target to fullscreen; outside cancels"
                     draggingAddress != null -> "Release over a workspace to move"
                     !enabled -> "View only"
                     arrangementMode == "reorder" && canReorder -> "Tap to focus · hold a tile to reorder"
                     arrangementMode == "resize" && canResize -> "Tap to focus · hold the corner handle to resize"
+                    arrangementMode == "fullscreen" && canWindowState -> "Tap to focus · hold a tile and drop it in the center to fullscreen"
                     canMove -> "Tap to focus · hold to move"
                     else -> "Tap a window to focus"
                 },
@@ -398,6 +432,16 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                             if (!canResize) stateDescription = "Unavailable: host tile resize dispatch is not advertised."
                         },
                     ) { Text("Resize tile") }
+                    TextButton(
+                        onClick = {
+                            arrangementMode = "fullscreen"
+                            gestureStatus = null
+                        },
+                        enabled = windows.isNotEmpty(),
+                        modifier = Modifier.heightIn(min = 48.dp).semantics {
+                            if (!canWindowState) stateDescription = "Unavailable: host window state dispatch is not advertised."
+                        },
+                    ) { Text("Fullscreen drop") }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(

@@ -68,6 +68,7 @@ internal fun SessionControlDeck(
     hostName: String? = null,
     favorites: List<CompanionFavorite> = emptyList(),
     onToggleFavorite: (CompanionFavorite) -> Unit = {},
+    onMoveFavorite: (String, Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     if (!visible) return
@@ -420,7 +421,7 @@ internal fun SessionControlDeck(
                             ) {
                                 pages.SaveableStateProvider("deck") {
                                     CompanionActionDeck(
-                                        snapshot, favorites, enabled, onInvokeAction, onToggleFavorite,
+                                        snapshot, favorites, enabled, onInvokeAction, onToggleFavorite, onMoveFavorite,
                                         compactHeight = toolHeight * .8f - 64.dp, onDismiss = { toolPage = null },
                                         unavailableReason = companionControlsUnavailableReason(snapshot, watchOnly, errorMessage),
                                         onRetry = if (errorMessage != null && !watchOnly) onRefresh else null,

@@ -154,4 +154,29 @@ class CompanionWindowArrangementTest {
         assertEquals("0x10", companionWindowResizeHandleAt(tiles, 400f, 200f, Offset(191f, 163f), 8f, 18f))
         assertEquals(960 to 720, companionWindowResizeDimensions(snapshot().windows, "0x10", Offset(38.4f, 28.8f), 400f, 200f, 8f))
     }
+
+    @Test
+    fun center_drop_fullscreen_is_capability_and_target_safe() {
+        val withoutCapability = companionWindowFullscreenGesture(snapshot(), true, "0x10", releasedInCenter = true)
+        assertEquals(
+            CompanionWindowUnavailableReason.HOST_CAPABILITY_NOT_ADVERTISED,
+            assertIs<CompanionWindowGestureResult.Unavailable>(withoutCapability).reason,
+        )
+
+        val supported = snapshot(capabilities = listOf("window_state"))
+        assertEquals(
+            CompanionWindowGestureCancelReason.RELEASE_OUTSIDE_TARGET,
+            assertIs<CompanionWindowGestureResult.Cancel>(
+                companionWindowFullscreenGesture(supported, true, "0x10", releasedInCenter = false),
+            ).reason,
+        )
+        assertEquals(
+            com.luminaflex.engine.protocol.DesktopCompanionAction("fullscreen_window", "0x10"),
+            assertIs<CompanionWindowGestureResult.Commit>(
+                companionWindowFullscreenGesture(supported, true, "0x10", releasedInCenter = true),
+            ).action,
+        )
+        assertTrue(companionWindowCenterDropContains(400f, 200f, Offset(200f, 100f)))
+        assertTrue(!companionWindowCenterDropContains(400f, 200f, Offset(8f, 8f)))
+    }
 }
