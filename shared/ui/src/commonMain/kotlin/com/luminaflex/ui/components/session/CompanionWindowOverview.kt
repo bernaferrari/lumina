@@ -60,6 +60,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
     val canMove = enabled && "move_window_to_workspace" in snapshot.capabilities
     val canReorder = enabled && COMPANION_REORDER_WINDOW_CAPABILITY in snapshot.capabilities
     val canResize = enabled && COMPANION_RESIZE_WINDOW_CAPABILITY in snapshot.capabilities
+    val canWindowState = enabled && "window_state" in snapshot.capabilities
     val destinations = snapshot.workspaces.filter { it.id > 0 && it.id != focused.workspaceId }.distinctBy { it.id }
     var moveMenu by remember { mutableStateOf(false) }
     var arranging by rememberSaveable(active.id) { mutableStateOf(false) }
@@ -116,7 +117,7 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
         }
     }
 
-    val hasArrangementUi = destinations.isNotEmpty() || windows.size > 1 || geometry.isNotEmpty()
+    val hasArrangementUi = destinations.isNotEmpty() || windows.size > 1 || geometry.isNotEmpty() || canWindowState
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (geometry.isNotEmpty()) {
@@ -397,6 +398,34 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                             if (!canResize) stateDescription = "Unavailable: host tile resize dispatch is not advertised."
                         },
                     ) { Text("Resize tile") }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            companionWindowStateAction(latestSnapshot, latestEnabled, "fullscreen_window", focused.address)
+                                ?.let {
+                                    gestureStatus = "Fullscreen toggle committed for ${focused.app.ifBlank { "window" }}."
+                                    latestInvoke(it)
+                                }
+                        },
+                        enabled = canWindowState,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics {
+                            if (!canWindowState) stateDescription = "Unavailable: host window state dispatch is not advertised."
+                        },
+                    ) { Text("Fullscreen") }
+                    TextButton(
+                        onClick = {
+                            companionWindowStateAction(latestSnapshot, latestEnabled, "floating_window", focused.address)
+                                ?.let {
+                                    gestureStatus = "Float/tile toggle committed for ${focused.app.ifBlank { "window" }}."
+                                    latestInvoke(it)
+                                }
+                        },
+                        enabled = canWindowState,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics {
+                            if (!canWindowState) stateDescription = "Unavailable: host window state dispatch is not advertised."
+                        },
+                    ) { Text("Float / tile") }
                 }
                 when (arrangementMode) {
                     "reorder" -> {
@@ -724,6 +753,20 @@ internal fun companionMoveAction(
     if (!Regex("0x[0-9a-fA-F]+").matches(address) || address.length > 66) return null
     if (workspaceId <= 0 || workspaceId == window.workspaceId || snapshot.workspaces.none { it.id == workspaceId }) return null
     return DesktopCompanionAction("move_window_to_workspace", "$address@$workspaceId")
+}
+
+internal fun companionWindowStateAction(
+    snapshot: DesktopCompanionSnapshot,
+    enabled: Boolean,
+    type: String,
+    address: String,
+): DesktopCompanionAction? {
+    if (!enabled || !snapshot.supported || "window_state" !in snapshot.capabilities) return null
+    if (type != "fullscreen_window" && type != "floating_window") return null
+    val activeWorkspace = snapshot.workspaces.firstOrNull { it.active }?.id ?: return null
+    val window = snapshot.windows.firstOrNull { it.address == address } ?: return null
+    if (window.workspaceId != activeWorkspace || !isCompanionWindowAddress(address)) return null
+    return DesktopCompanionAction(type, address)
 }
 
 /** Resolves a completed drag against measured workspace targets; outside releases cancel. */

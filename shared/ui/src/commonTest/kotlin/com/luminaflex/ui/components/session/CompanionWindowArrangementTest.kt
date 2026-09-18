@@ -125,6 +125,22 @@ class CompanionWindowArrangementTest {
     }
 
     @Test
+    fun windowStateActionsAreExplicitlyTargetedAndCapabilityGated() {
+        val unavailable = companionWindowStateAction(snapshot(), true, "fullscreen_window", "0x10")
+        assertEquals(null, unavailable)
+        assertEquals(
+            com.luminaflex.engine.protocol.DesktopCompanionAction("fullscreen_window", "0x10"),
+            companionWindowStateAction(snapshot(capabilities = listOf("window_state")), true, "fullscreen_window", "0x10"),
+        )
+        assertEquals(
+            com.luminaflex.engine.protocol.DesktopCompanionAction("floating_window", "0x10"),
+            companionWindowStateAction(snapshot(capabilities = listOf("window_state")), true, "floating_window", "0x10"),
+        )
+        assertEquals(null, companionWindowStateAction(snapshot(capabilities = listOf("window_state")), true, "fullscreen_window", "0x30"))
+        assertEquals(null, companionWindowStateAction(snapshot(capabilities = listOf("window_state")), true, "menu", "0x10"))
+    }
+
+    @Test
     fun measuredTargetsUseTileIdentityAndConvertCornerDragToDesktopPixels() {
         val tiles = companionWindowLayout(snapshot().windows)
         assertEquals(

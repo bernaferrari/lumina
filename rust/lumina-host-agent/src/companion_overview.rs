@@ -171,6 +171,30 @@ fn mapped(window: &Value) -> bool {
         .unwrap_or(true)
 }
 
+pub(super) fn validate_current_window(
+    raw: Option<&str>,
+    clients: &Value,
+    active_workspace: &Value,
+) -> Result<String, String> {
+    let invalid = || "window state target must be a current window address".to_owned();
+    let address = address(raw.ok_or_else(invalid)?).ok_or_else(invalid)?;
+    let window = live_window(clients, &address).ok_or_else(invalid)?;
+    if !mapped(window) {
+        return Err(invalid());
+    }
+    let window_workspace = workspace_id(window).ok_or_else(invalid)?;
+    let active_workspace = active_workspace
+        .get("id")
+        .and_then(Value::as_i64)
+        .and_then(|id| i32::try_from(id).ok())
+        .filter(|id| *id > 0)
+        .ok_or_else(invalid)?;
+    if window_workspace != active_workspace {
+        return Err(invalid());
+    }
+    Ok(address)
+}
+
 impl ReorderWindowTarget {
     pub(super) fn parse(target: Option<&str>) -> Result<Self, String> {
         let invalid = || "reorder target must be source@target@before|after".to_owned();
@@ -481,5 +505,27 @@ mod tests {
                 r##"dispatch hl.dsp.window.resize({ window = "address:0xabc", x = 800, y = 600, relative = false })"##.to_owned(),
             )
         );
+    }
+
+    #[test]
+    fn window_state_target_is_current_and_mapped() {
+        let clients = json!([{
+            "address":"0xabc", "workspace":{"id":2}, "mapped":true,
+            "at":[0,0], "size":[400,300]
+        }]);
+        assert_eq!(
+            validate_current_window(Some("0xAbC"), &clients, &json!({"id":2})),
+            Ok("0xabc".to_owned())
+        );
+        for target in [None, Some("0xdef"), Some("0xabc;exec")] {
+            assert!(validate_current_window(target, &clients, &json!({"id":2})).is_err());
+        }
+        assert!(validate_current_window(Some("0xabc"), &clients, &json!({"id":3})).is_err());
+        assert!(validate_current_window(
+            Some("0xabc"),
+            &json!([{"address":"0xabc", "workspace":{"id":2}, "mapped":false}]),
+            &json!({"id":2})
+        )
+        .is_err());
     }
 }
