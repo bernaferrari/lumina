@@ -24,4 +24,22 @@ class CompanionWindowsTest {
     @Test fun missingWorkspaceDoesNotHideWindows() {
         assertEquals(3, companionVisibleWindows(snapshot.copy(workspaces = emptyList()), "", false).size)
     }
+    @Test fun carouselUsesSpatialOrderInsteadOfInternalAddresses() {
+        val spatial = snapshot.copy(windows = listOf(
+            snapshot.windows[0].copy(address = "z", x = 0, y = 0),
+            snapshot.windows[2].copy(address = "a", x = 900, y = 0),
+            snapshot.windows[1].copy(x = -100, y = 0),
+        ))
+        assertEquals(listOf("z", "a"), carouselWindows(spatial).map { it.address })
+    }
+    @Test fun arrowsDispatchHostDirectionalFocusNotCarouselIndices() {
+        val advertised = snapshot.copy(shortcuts = listOf(
+            DesktopCompanionShortcut("semantic:focus_left", "Focus left", ""),
+            DesktopCompanionShortcut("semantic:focus_right", "Focus right", ""),
+        ))
+        assertEquals(DesktopCompanionAction("shortcut", "semantic:focus_left"), carouselDirection(advertised, true, false))
+        assertEquals(DesktopCompanionAction("shortcut", "semantic:focus_right"), carouselDirection(advertised, true, true))
+        assertNull(carouselDirection(advertised, false, true))
+        assertNull(carouselDirection(snapshot, true, true))
+    }
 }
