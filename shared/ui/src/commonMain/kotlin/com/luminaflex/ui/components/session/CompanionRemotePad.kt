@@ -19,6 +19,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
@@ -66,11 +67,25 @@ internal fun CompanionRemotePad(
     var viewportTransform by remember(sunshineController) { mutableStateOf(SunshineViewportTransform()) }
     val live = sunshineController != null && sunshineState.phase !in setOf(SunshineStreamPhase.IDLE, SunshineStreamPhase.FAILED)
     val pointerEnabled = enabled && sunshineState.phase == SunshineStreamPhase.STREAMING
+    val keyboardGate = streamKeyboardGate(
+        sessionInputEnabled = enabled,
+        controllerAvailable = sunshineController != null,
+        streamLive = sunshineState.phase == SunshineStreamPhase.STREAMING,
+    )
     val showPointerControls = live && pointerControls
     val latestSnapshot by rememberUpdatedState(snapshot)
     val latestEnabled by rememberUpdatedState(enabled)
     val latestInvoke by rememberUpdatedState(invoke)
-    CompanionStreamKeyboard(visible = showKeyboard && pointerEnabled, onDismiss = { showKeyboard = false }, onInput = { sunshineController?.sendInput(it) })
+    CompanionStreamKeyboard(
+        visible = streamKeyboardVisibility(showKeyboard, keyboardGate),
+        onDismiss = { showKeyboard = false },
+        onInput = { sunshineController?.sendInput(it) },
+        onPaste = if (keyboardGate.enabled && "paste_text" in snapshot.capabilities) {
+            { text -> latestInvoke(DesktopCompanionAction("paste_text", text)) }
+        } else {
+            null
+        },
+    )
     val focused = snapshot.windows.firstOrNull { it.focused }
     val workspaces = snapshot.workspaces.distinctBy { it.id }.sortedBy { it.id }
     val workspaceIndex = workspaces.indexOfFirst { it.active }
@@ -127,7 +142,7 @@ internal fun CompanionRemotePad(
             CompanionStreamControls(
                 mode = pointerMode, onMode = { pointerMode = it; if (it == SunshinePointerMode.Touch) expanded = true },
                 transform = viewportTransform, onTransform = { viewportTransform = it },
-                enabled = pointerEnabled, onInput = { sunshineController?.sendInput(it) },
+                enabled = pointerEnabled, onInput = { sunshineController.sendInput(it) },
                 onOmarchy = { pointerControls = false }, onOverview = onOverview,
                 modifier = Modifier.fillMaxWidth(), compact = true,
             )
@@ -183,8 +198,14 @@ internal fun CompanionRemotePad(
             Icon(Icons.Rounded.Dashboard, null, Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp)); Text("Windows")
         }
+        IconButton(
+            onClick = { showKeyboard = true },
+            enabled = keyboardGate.enabled,
+            modifier = Modifier.semantics {
+                if (!keyboardGate.enabled) stateDescription = keyboardGate.stateDescription
+            },
+        ) { Icon(Icons.Rounded.Keyboard, "Desktop keyboard") }
         if (live) {
-            IconButton(onClick = { showKeyboard = true }, enabled = pointerEnabled) { Icon(Icons.Rounded.Keyboard, "Desktop keyboard") }
             IconButton(onClick = { pointerControls = true }) { Icon(Icons.Rounded.TouchApp, "Control directly on video") }
         }
         Box {

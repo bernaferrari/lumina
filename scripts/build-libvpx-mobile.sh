@@ -8,6 +8,7 @@ SRC_DIR="$ROOT/rust/vendor/libvpx-${VPX_VERSION}"
 INSTALL_ROOT="$ROOT/rust/vendor/libvpx"
 ARCHIVE="$ROOT/rust/vendor/libvpx-${VPX_VERSION}.tar.gz"
 URL="https://github.com/webmproject/libvpx/archive/refs/tags/v${VPX_VERSION}.tar.gz"
+MOBILE_SCOPE="${MOBILE_SCOPE:-all}"
 
 mkdir -p "$ROOT/rust/vendor"
 
@@ -161,11 +162,13 @@ build_for_target() {
   popd >/dev/null
 }
 
-build_for_android_abi arm64-v8a
-build_for_android_abi x86_64
+if [[ "$MOBILE_SCOPE" != "ios" ]]; then
+  build_for_android_abi arm64-v8a
+  build_for_android_abi x86_64
+fi
 # iOS targets need Apple's SDK tooling; skip them when xcrun is absent
 # (e.g. the Linux CI Android job) instead of failing under set -e.
-if command -v xcrun >/dev/null 2>&1; then
+if [[ "$MOBILE_SCOPE" != "android" ]] && command -v xcrun >/dev/null 2>&1; then
   build_for_target aarch64-apple-ios
   build_for_target aarch64-apple-ios-sim
 else

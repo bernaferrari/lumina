@@ -9,6 +9,8 @@ use lumina_core::companion::{
 use lumina_core::control::ControlMessage;
 use tokio::sync::watch;
 
+use crate::companion_replay::{CompanionReplayCache, ReplayDecision};
+
 pub(crate) async fn handle_companion(
     message: &ControlMessage,
     media: &watch::Sender<bool>,
@@ -17,6 +19,7 @@ pub(crate) async fn handle_companion(
     video_available: bool,
     session_id: &str,
     leases: &companion_lease::CompanionLeaseRegistry,
+    replay_cache: &mut CompanionReplayCache,
 ) -> Option<CompanionResponse> {
     if message.payload.len() > 4096 {
         return None;
@@ -46,6 +49,20 @@ pub(crate) async fn handle_companion(
             leases,
         ));
     }
+
+    // An exact retry is a response replay only. In particular, this path does
+    // not re-enter the compositor dispatch, so toggles and destructive actions
+    // cannot be applied twice. The cache is session-scoped and therefore does
+    // not grant a reconnected session any authority from an older session.
+    if allow_input && companion_mutation_requires_control_lease(&request) {
+        match replay_cache.lookup(session_id, &request, crate::now_millis()) {
+            ReplayDecision::Execute => {}
+            ReplayDecision::Replay(response) | ReplayDecision::Reject(response) => {
+                return Some(response)
+            }
+        }
+    }
+
     // Keep the existing permission response authoritative. A viewer that was
     // not granted input must still receive the normal permission denial rather
     // than learning or acquiring anything about the current owner.
@@ -80,6 +97,7 @@ pub(crate) async fn handle_companion(
         request.action.action_type = "snapshot".into();
         request.action.target = None;
     }
+    let replay_request = request.clone();
     let mut response = crate::companion::handle(
         request,
         crate::companion::CompanionPermissions::new(allow_input, allow_clipboard),
@@ -88,6 +106,10 @@ pub(crate) async fn handle_companion(
     if let Some(snapshot) = response.snapshot.as_mut() {
         snapshot.video_enabled = *media.borrow();
     }
+    // Cache the complete response after adding the session's current media
+    // state, so an exact retry is a truthful response replay as well as a
+    // no-double-dispatch guarantee.
+    replay_cache.record(session_id, &replay_request, &response, crate::now_millis());
     Some(response)
 }
 
@@ -195,5 +217,56 @@ mod tests {
                 .unwrap(),
             Some(CompanionLeaseCommand::Release)
         );
+    }
+
+    #[tokio::test]
+    async fn stale_snapshot_mutation_is_rejected_and_retries_cannot_dispatch() {
+        let session_id = "stale-session";
+        let now = crate::now_millis();
+        let leases = companion_lease::CompanionLeaseRegistry::default();
+        leases.acquire(session_id, 5_000, now).unwrap();
+        let (media, _media_rx) = watch::channel(false);
+        let request = CompanionRequest {
+            request_id: "stale-request".into(),
+            action: CompanionAction {
+                action_type: "workspace".into(),
+                target: Some("1".into()),
+                generation: Some(0),
+                revision: Some(1),
+            },
+        };
+        let message = ControlMessage::companion_request(&request);
+        let mut replay_cache = CompanionReplayCache::new(session_id);
+
+        let first = handle_companion(
+            &message,
+            &media,
+            true,
+            true,
+            true,
+            session_id,
+            &leases,
+            &mut replay_cache,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            first.error.as_deref(),
+            Some("desktop state is stale; host generation changed")
+        );
+
+        let second = handle_companion(
+            &message,
+            &media,
+            true,
+            true,
+            true,
+            session_id,
+            &leases,
+            &mut replay_cache,
+        )
+        .await
+        .unwrap();
+        assert_eq!(second, first);
     }
 }

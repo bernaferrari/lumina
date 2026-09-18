@@ -24,7 +24,10 @@ bd prime                  # repository issue-tracking workflow
 Build the native desktop library and generated Kotlin bindings with
 `./scripts/build-rust.sh`. Build mobile JNI, the iOS XCFramework, and Swift
 bindings with `./scripts/build-rust-mobile.sh`; an iOS framework build is not
-an app-shell or physical-device acceptance result.
+an app-shell or physical-device acceptance result. When only one mobile
+toolchain is available, use `MOBILE_SCOPE=ios` or `MOBILE_SCOPE=android` to
+avoid coupling that artifact rebuild to the other platform's SDK; the default
+`MOBILE_SCOPE=all` remains the complete mobile build.
 
 For a focused change, prefer the smallest relevant gate:
 

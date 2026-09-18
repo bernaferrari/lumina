@@ -271,6 +271,17 @@ impl CompanionRequest {
     }
 }
 
+/// Stable semantic identity for a request payload. This is deliberately kept
+/// outside the wire model so legacy clients continue to send the same
+/// `request_id` and action fields while hosts can reject ambiguous retries.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CompanionActionFingerprint {
+    pub action_type: String,
+    pub target: Option<String>,
+    pub generation: Option<u64>,
+    pub revision: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CompanionAction {
     #[serde(rename = "type")]
@@ -292,6 +303,18 @@ impl CompanionAction {
 
     pub fn policy(&self) -> CompanionActionPolicy {
         self.kind().policy()
+    }
+
+    /// Return the complete action identity used for bounded replay
+    /// protection. Snapshot tokens are included so the same request id cannot
+    /// silently move from one desktop revision to another.
+    pub fn fingerprint(&self) -> CompanionActionFingerprint {
+        CompanionActionFingerprint {
+            action_type: self.action_type.clone(),
+            target: self.target.clone(),
+            generation: self.generation,
+            revision: self.revision,
+        }
     }
 
     pub fn control_lease_command(&self) -> Result<Option<CompanionLeaseCommand>, String> {
@@ -638,6 +661,25 @@ mod tests {
         };
         assert_eq!(request.correlation_id().unwrap().as_str(), "request-1");
         assert!(CompanionCorrelationId::parse("bad\nrequest").is_err());
+    }
+
+    #[test]
+    fn action_fingerprint_includes_payload_and_snapshot_tokens() {
+        let action = CompanionAction {
+            action_type: "move_window_to_workspace".into(),
+            target: Some("0xabc@3".into()),
+            generation: Some(7),
+            revision: Some(11),
+        };
+        assert_eq!(
+            action.fingerprint(),
+            CompanionActionFingerprint {
+                action_type: "move_window_to_workspace".into(),
+                target: Some("0xabc@3".into()),
+                generation: Some(7),
+                revision: Some(11),
+            }
+        );
     }
 
     #[test]

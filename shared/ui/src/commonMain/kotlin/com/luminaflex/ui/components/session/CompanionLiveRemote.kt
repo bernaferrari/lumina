@@ -64,15 +64,22 @@ internal fun CompanionLiveRemote(
     var pairingDialog by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val live = controller != null && stream.phase == SunshineStreamPhase.STREAMING
-    val inputEnabled = enabled && live && videoWanted
+    val keyboardGate = streamKeyboardGate(
+        sessionInputEnabled = enabled,
+        controllerAvailable = controller != null,
+        streamLive = live,
+        videoWanted = videoWanted,
+        unavailableReason = unavailableReason,
+    )
+    val inputEnabled = keyboardGate.enabled
     val videoSize = Size(stream.width.takeIf { it > 0 }?.toFloat() ?: 1280f, stream.height.takeIf { it > 0 }?.toFloat() ?: 720f)
     val focused = snapshot.windows.firstOrNull { it.focused }
     val workspace = snapshot.workspaces.firstOrNull { it.active }
     LaunchedEffect(fitRequest) { transform = SunshineViewportTransform() }
     LaunchedEffect(viewport, videoSize) { transform = transform.copy(pan = SunshineViewportMath.clampPan(viewport, videoSize, transform.zoom, transform.pan)) }
     LaunchedEffect(paired) { if (paired) pairingDialog = false }
-    LaunchedEffect(inputEnabled, videoWanted) {
-        if (!inputEnabled) {
+    LaunchedEffect(keyboardGate.enabled, videoWanted) {
+        if (!keyboardGate.enabled) {
             keyboard = false
             keyboardDraft = ""
         }
@@ -124,11 +131,11 @@ internal fun CompanionLiveRemote(
                 }
                 if (!controlsExpanded && !keyboard) {
                     Surface(
-                        onClick = { keyboard = true }, enabled = inputEnabled,
+                        onClick = { keyboard = true }, enabled = keyboardGate.enabled,
                         shape = RoundedCornerShape(8.dp), color = colors.surface.copy(alpha = .94f),
                         border = BorderStroke(1.dp, colors.outlineVariant),
                         modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).size(48.dp).semantics {
-                            if (!inputEnabled) stateDescription = "Unavailable: ${unavailableReason ?: "Desktop input is disabled."}"
+                            if (!keyboardGate.enabled) stateDescription = keyboardGate.stateDescription
                         },
                     ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Keyboard, "Keyboard", Modifier.size(22.dp)) } }
                     Surface(
@@ -159,9 +166,9 @@ internal fun CompanionLiveRemote(
                     }
                     IconButton(
                         onClick = { keyboard = true },
-                        enabled = inputEnabled,
+                        enabled = keyboardGate.enabled,
                         modifier = Modifier.semantics {
-                            if (!inputEnabled) stateDescription = "Unavailable: ${unavailableReason ?: "Desktop input is disabled."}"
+                            if (!keyboardGate.enabled) stateDescription = keyboardGate.stateDescription
                         },
                     ) { Icon(Icons.Rounded.Keyboard, "Keyboard") }
                 }
@@ -170,11 +177,11 @@ internal fun CompanionLiveRemote(
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (videoWanted) video(Modifier.weight(1f).fillMaxWidth()) else Spacer(Modifier.weight(1f))
             CompanionStreamKeyboard(
-                visible = keyboard && inputEnabled, draft = keyboardDraft, onDraftChange = { keyboardDraft = it },
-                onPaste = if (inputEnabled && "paste_text" in snapshot.capabilities) { text -> invoke(DesktopCompanionAction("paste_text", text)) } else null,
+                visible = streamKeyboardVisibility(keyboard, keyboardGate), draft = keyboardDraft, onDraftChange = { keyboardDraft = it },
+                onPaste = if (keyboardGate.enabled && "paste_text" in snapshot.capabilities) { text -> invoke(DesktopCompanionAction("paste_text", text)) } else null,
                 onDismiss = { keyboard = false }, onInput = { controller?.sendInput(it) },
             )
-            if ((!keyboard || !inputEnabled) && (controlsExpanded || !videoWanted)) dock(Modifier.fillMaxWidth())
+            if ((!keyboard || !keyboardGate.enabled) && (controlsExpanded || !videoWanted)) dock(Modifier.fillMaxWidth())
         }
     }
     if (pairingDialog) AlertDialog(

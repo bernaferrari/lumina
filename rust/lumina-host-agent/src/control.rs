@@ -110,6 +110,9 @@ pub async fn run_control_loop(
     // and lease handoff. This sender is not connected to video; it only keeps
     // the existing session-media API uniform when no video sender exists.
     let (fallback_media, _fallback_media_rx) = tokio::sync::watch::channel(false);
+    // Request replay protection is scoped to this authenticated control
+    // process. Reconnects receive a new session id and a fresh cache.
+    let mut companion_replay = crate::companion_replay::CompanionReplayCache::new(&session_id);
 
     loop {
         tokio::select! {
@@ -156,6 +159,7 @@ pub async fn run_control_loop(
                         video_available,
                         &session_id,
                         lease_registry,
+                        &mut companion_replay,
                     )
                     .await;
                     if let Some(response) = response {

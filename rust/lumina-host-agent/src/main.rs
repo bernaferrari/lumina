@@ -3,6 +3,7 @@ mod audio_playback;
 mod audit;
 mod clipboard_sync;
 mod companion;
+mod companion_replay;
 mod control;
 mod curtain;
 mod direct_viewers;

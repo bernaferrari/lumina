@@ -8,6 +8,7 @@ SRC_DIR="$ROOT/rust/vendor/opus-${OPUS_VERSION}"
 INSTALL_ROOT="$ROOT/rust/vendor/opus"
 ARCHIVE="$ROOT/rust/vendor/opus-${OPUS_VERSION}.tar.gz"
 URL="https://github.com/xiph/opus/archive/refs/tags/v${OPUS_VERSION}.tar.gz"
+MOBILE_SCOPE="${MOBILE_SCOPE:-all}"
 
 mkdir -p "$ROOT/rust/vendor"
 if [[ ! -d "$SRC_DIR" ]]; then
@@ -96,11 +97,13 @@ build_for_ios() {
   cmake --build "$build_dir" --target install -j"$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 }
 
-build_for_android_abi arm64-v8a
-build_for_android_abi x86_64
+if [[ "$MOBILE_SCOPE" != "ios" ]]; then
+  build_for_android_abi arm64-v8a
+  build_for_android_abi x86_64
+fi
 # iOS targets need Apple's SDK tooling; skip them when xcrun is absent
 # (e.g. the Linux CI Android job) instead of failing under set -e.
-if command -v xcrun >/dev/null 2>&1; then
+if [[ "$MOBILE_SCOPE" != "android" ]] && command -v xcrun >/dev/null 2>&1; then
   build_for_ios aarch64-apple-ios
   build_for_ios aarch64-apple-ios-sim
 else
