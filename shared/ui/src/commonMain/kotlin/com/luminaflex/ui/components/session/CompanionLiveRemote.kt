@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -38,6 +40,79 @@ internal enum class CompanionRemoteLayout {
 /** Keep a roomy landscape surface from making the video compete with its dock. */
 internal fun companionRemoteLayout(width: Dp, height: Dp): CompanionRemoteLayout =
     if (width >= 640.dp && height >= 360.dp) CompanionRemoteLayout.SPLIT else CompanionRemoteLayout.STACKED
+
+/**
+ * Measure the video and controls as siblings while keeping one composition slot
+ * for the native video host. Breakpoint changes move that host; they do not
+ * move the AndroidView/iOS presenter itself between different Row/Column call
+ * sites, so a resize does not implicitly replace the streaming session.
+ */
+@Composable
+private fun CompanionRemoteSurfaceLayout(
+    layout: CompanionRemoteLayout,
+    videoWanted: Boolean,
+    video: @Composable () -> Unit,
+    panel: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Layout(
+        modifier = modifier,
+        content = {
+            Box(Modifier.layoutId("video")) {
+                if (videoWanted) video()
+            }
+            Box(Modifier.layoutId("panel")) { panel() }
+        },
+    ) { measurables, constraints ->
+        val videoMeasurable = measurables.first { it.layoutId == "video" }
+        val panelMeasurable = measurables.first { it.layoutId == "panel" }
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val spacing = 8.dp.roundToPx()
+
+        if (layout == CompanionRemoteLayout.SPLIT) {
+            val panelMaxWidth = minOf(width, 360.dp.roundToPx())
+            val panelMinWidth = minOf(panelMaxWidth, 288.dp.roundToPx())
+            val panelPlaceable = panelMeasurable.measure(
+                constraints.copy(
+                    minWidth = panelMinWidth,
+                    maxWidth = panelMaxWidth,
+                    minHeight = height,
+                ),
+            )
+            val videoWidth = (width - panelPlaceable.width - spacing).coerceAtLeast(0)
+            val videoPlaceable = videoMeasurable.measure(
+                constraints.copy(
+                    minWidth = videoWidth,
+                    maxWidth = videoWidth,
+                    minHeight = height,
+                    maxHeight = height,
+                ),
+            )
+            layout(width, height) {
+                videoPlaceable.placeRelative(0, 0)
+                panelPlaceable.placeRelative(videoWidth + spacing, 0)
+            }
+        } else {
+            val panelPlaceable = panelMeasurable.measure(
+                constraints.copy(minWidth = 0, minHeight = 0),
+            )
+            val videoHeight = (height - panelPlaceable.height - spacing).coerceAtLeast(0)
+            val videoPlaceable = videoMeasurable.measure(
+                constraints.copy(
+                    minWidth = width,
+                    maxWidth = width,
+                    minHeight = videoHeight,
+                    maxHeight = videoHeight,
+                ),
+            )
+            layout(width, height) {
+                videoPlaceable.placeRelative(0, 0)
+                panelPlaceable.placeRelative(0, videoHeight + spacing)
+            }
+        }
+    }
+}
 
 /** One persistent video surface. Tools open above it without detaching the decoder. */
 @Composable
@@ -265,27 +340,39 @@ internal fun CompanionLiveRemote(
             )
         }
         val layout = companionRemoteLayout(maxWidth, maxHeight)
-        if (layout == CompanionRemoteLayout.SPLIT) {
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (videoWanted) video(Modifier.weight(1f).fillMaxHeight()) else Spacer(Modifier.weight(1f))
-                VerticalDivider(color = colors.onSurface.copy(alpha = 0.10f))
-                Column(
+        val panel: @Composable () -> Unit = {
+            if (layout == CompanionRemoteLayout.SPLIT) {
+                Row(
                     Modifier.widthIn(min = 288.dp, max = 360.dp).fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    VerticalDivider(color = colors.onSurface.copy(alpha = 0.10f))
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        keyboardPanel()
+                        if ((!keyboard || !keyboardGate.enabled) && (controlsExpanded || !videoWanted)) {
+                            dock(Modifier.fillMaxWidth().weight(1f))
+                        }
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     keyboardPanel()
                     if ((!keyboard || !keyboardGate.enabled) && (controlsExpanded || !videoWanted)) {
-                        dock(Modifier.fillMaxWidth().weight(1f))
+                        dock(Modifier.fillMaxWidth())
                     }
                 }
             }
-        } else {
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (videoWanted) video(Modifier.weight(1f).fillMaxWidth()) else Spacer(Modifier.weight(1f))
-                keyboardPanel()
-                if ((!keyboard || !keyboardGate.enabled) && (controlsExpanded || !videoWanted)) dock(Modifier.fillMaxWidth())
-            }
         }
+        CompanionRemoteSurfaceLayout(
+            layout = layout,
+            videoWanted = videoWanted,
+            video = { video(Modifier.fillMaxSize()) },
+            panel = panel,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
     if (pairingDialog) {
         AlertDialog(

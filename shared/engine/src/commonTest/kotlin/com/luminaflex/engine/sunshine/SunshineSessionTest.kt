@@ -88,10 +88,12 @@ class SunshineSessionTest {
         session.close()
     }
 
-    @Test fun attachingSameSurfaceIsIdempotent() = runBlocking {
+    @Test fun responsiveLayoutReattachingTheSameSurfaceDoesNotRestartConnection() = runBlocking {
         val backend = FakeBackend(); val session = SunshineSession(backend)
         session.start(request()); session.attachSurface("a")
         waitFor { backend.opened.size == 1 }
+        // Stacked/split breakpoint changes must preserve the native surface
+        // identity; reapplying that attachment must not replace transport.
         session.attachSurface("a"); delay(50)
         assertEquals(1, backend.opened.size)
         session.close()
