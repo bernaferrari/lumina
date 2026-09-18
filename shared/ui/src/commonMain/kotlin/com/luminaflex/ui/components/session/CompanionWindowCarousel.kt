@@ -12,6 +12,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.foundation.pager.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
@@ -25,54 +31,47 @@ import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.DesktopCompanionAction
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 
-/** Browsing is local; only an explicit tap changes the host's focused window. */
+/** Compact, snapping window selection. A fling sends one action after settling. */
 @Composable
 internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled: Boolean, invoke: (DesktopCompanionAction) -> Unit) {
     val active = snapshot.workspaces.firstOrNull { it.active }
     val windows = snapshot.windows.filter { active == null || it.workspaceId == active.id }.distinctBy { it.address }.sortedBy { it.address }
     if (windows.isEmpty()) {
-        Text("No windows here yet", style = MaterialTheme.typography.titleMedium)
+        Text("No open windows", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp))
         return
     }
-    // Preserve browsing across polling/title updates; reset safely if membership changes.
     key(windows.map { it.address }) {
         val pager = rememberPagerState(initialPage = windows.indexOfFirst { it.focused }.coerceAtLeast(0), pageCount = { windows.size })
-        val focusedIndex = windows.indexOfFirst { it.focused }
-        LaunchedEffect(windows.firstOrNull { it.focused }?.address) {
-            if (!pager.isScrollInProgress && focusedIndex >= 0) pager.animateScrollToPage(focusedIndex)
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            HorizontalPager(state = pager, contentPadding = PaddingValues(horizontal = 12.dp), pageSpacing = 8.dp, key = { windows[it].address }) { page ->
-                val window = windows[page]
-                Surface(
-                    onClick = { invoke(DesktopCompanionAction("focus_window", window.address)) },
-                    enabled = enabled,
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.035f),
-                    border = BorderStroke(1.dp, if (window.focused) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp).semantics { stateDescription = if (window.focused) "Focused window" else "Tap to focus window" },
-                ) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val icon = remember(window.icon) {
-                            window.icon?.let { asset ->
-                                decodeCompanionIcon(asset.dataBase64, asset.mimeType, asset.width, asset.height)
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            if (icon != null) {
-                                Image(icon, contentDescription = null, modifier = Modifier.size(28.dp), contentScale = ContentScale.Fit)
-                            } else {
-                                Icon(Icons.Rounded.DesktopWindows, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
-                            }
-                            Text(window.app.ifBlank { "Application" }, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (window.focused) Text("Active", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                        }
-                        Text(window.title.ifBlank { window.app }, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+        val scope = rememberCoroutineScope()
+        val latestWindows by rememberUpdatedState(windows)
+        val latestEnabled by rememberUpdatedState(enabled)
+        val latestInvoke by rememberUpdatedState(invoke)
+        LaunchedEffect(pager) {
+            snapshotFlow { pager.settledPage }.drop(1).collect { page ->
+                latestWindows.getOrNull(page)?.let { window ->
+                    if (latestEnabled && !window.focused) latestInvoke(DesktopCompanionAction("focus_window", window.address))
                 }
             }
-            Text("${pager.currentPage + 1} of ${windows.size} · swipe to browse, tap to focus", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp))
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            HorizontalPager(state = pager, pageSize = PageSize.Fixed(80.dp),
+                contentPadding = PaddingValues(horizontal = ((maxWidth - 80.dp) / 2).coerceAtLeast(0.dp)), pageSpacing = 8.dp,
+                flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(5)),
+                key = { windows[it].address }, modifier = Modifier.fillMaxWidth().height(100.dp)) { page ->
+                val window = windows[page]
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(onClick = {
+                        if (pager.settledPage == page) { if (enabled) invoke(DesktopCompanionAction("focus_window", window.address)) }
+                        else scope.launch { pager.animateScrollToPage(page) }
+                    }, enabled = enabled, shape = CircleShape,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .04f),
+                        border = BorderStroke(1.5.dp, if (pager.currentPage == page) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = .3f)),
+                        modifier = Modifier.size(60.dp).semantics { stateDescription = if (window.focused) "Focused window" else "Tap to focus window" }) {
+                        Box(Modifier.padding(12.dp), contentAlignment = Alignment.Center) { WindowStoryIcon(window, Modifier.size(30.dp)) }
+                    }
+                    Text(window.app.ifBlank { "App" }, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
         }
     }
 }

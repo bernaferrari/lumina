@@ -1,5 +1,6 @@
 package com.luminaflex.ui.components.session
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -76,7 +77,7 @@ internal fun CompanionPreviewViewport(
     LaunchedEffect(displaySize, videoSize) {
         onLiveTransform(liveTransform.copy(pan = SunshineViewportMath.clampPan(displaySize, videoSize, liveTransform.zoom, liveTransform.pan)))
     }
-    Column(modifier.fillMaxWidth().background(colors.background)) {
+    Column(modifier.fillMaxWidth().border(1.dp, colors.onSurface.copy(alpha = .14f)).background(colors.background)) {
         Box(Modifier.weight(1f).fillMaxWidth()
             .onSizeChanged { displaySize = Size(it.width.toFloat(), it.height.toFloat()) }
             .then(if (streaming && inputEnabled) Modifier.sunshineGestures(
@@ -139,17 +140,22 @@ internal fun CompanionPreviewViewport(
                     Text(if (streaming) "Live" else "Connecting…", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 }
             } else {
-                Text(if (current && image != null) "Still · ${focused?.app?.ifBlank { "Preview" } ?: "Preview"}" else "Preview", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Preview", modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             if (sunshineIdentityAvailable) {
-                IconButton(
+                TextButton(
                     onClick = if (live) onStopSunshine else onStartSunshine,
                     enabled = if (live) true else !loading && sunshineState.phase != SunshineStreamPhase.CONNECTING,
-                ) { Icon(if (live) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, if (live) "Stop Sunshine screen sharing" else "Start Sunshine screen sharing", Modifier.size(20.dp)) }
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Icon(if (live) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (live) "Stop" else "Go live", style = MaterialTheme.typography.labelMedium)
+                }
             } else {
-                IconButton(onClick = { pairingDialog = true; onProbeSunshine() }, enabled = !sunshinePairing) {
-                    Icon(Icons.Rounded.Link, "Pair Sunshine", Modifier.size(20.dp))
+                TextButton(onClick = { pairingDialog = true; onProbeSunshine() }, enabled = !sunshinePairing, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Set up video", style = MaterialTheme.typography.labelMedium)
                 }
             }
             if (!inputEnabled) Box {

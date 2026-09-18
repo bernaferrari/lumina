@@ -60,7 +60,7 @@ internal fun CompanionRemotePad(
     var expanded by rememberSaveable { mutableStateOf(false) }
     var moreMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var showKeyboard by remember { mutableStateOf(false) }
-    var semanticSplit by rememberSaveable { mutableStateOf(0.5f) }
+    var semanticSplit by rememberSaveable { mutableStateOf(0.62f) }
     var pointerControls by rememberSaveable { mutableStateOf(true) }
     var pointerMode by rememberSaveable { mutableStateOf(SunshinePointerMode.Trackpad) }
     var viewportTransform by remember(sunshineController) { mutableStateOf(SunshineViewportTransform()) }
@@ -107,11 +107,11 @@ internal fun CompanionRemotePad(
     }
     val availableHeight = maxHeight
     val splitLayout = bounded && !showPointerControls && !expanded && landscapeHeight == null
-    val maxSplit = (1f - 340f / maxHeight.value.coerceAtLeast(1f)).coerceIn(0.2f, 0.7f)
+    val maxSplit = (1f - 280f / maxHeight.value.coerceAtLeast(1f)).coerceIn(0.2f, 0.7f)
     val effectiveSplit = semanticSplit.coerceIn(0.2f, maxSplit)
     val hasPreview = live || "focused_preview" in snapshot.capabilities
     val containerHeightPx = maxHeight.value * density
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(colors.onSurface.copy(alpha = 0.045f)).then(if (landscapeHeight != null && showPointerControls) Modifier.height(landscapeHeight.coerceAtLeast(220.dp)) else if (bounded && hasPreview) Modifier.fillMaxHeight() else Modifier), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+    Column(Modifier.fillMaxWidth().then(if (landscapeHeight != null && showPointerControls) Modifier.height(landscapeHeight.coerceAtLeast(220.dp)) else if (bounded && hasPreview) Modifier.fillMaxHeight() else Modifier), verticalArrangement = Arrangement.spacedBy(0.dp)) {
         renderPreview(if (splitLayout) Modifier.height(if (hasPreview) availableHeight * effectiveSplit else 112.dp) else if ((expanded || showPointerControls) && (bounded || landscapeHeight != null && showPointerControls)) Modifier.weight(1f) else Modifier.height(if (expanded || showPointerControls) 240.dp else viewportHeight))
         if (splitLayout && hasPreview) {
             Box(Modifier.fillMaxWidth().height(48.dp).pointerInput(containerHeightPx, maxSplit) {
@@ -139,20 +139,6 @@ internal fun CompanionRemotePad(
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         ) {
             CompanionWindowCarousel(snapshot, enabled, invoke)
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onOverview, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Icon(Icons.Rounded.Dashboard, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Arrange")
-                }
-                val fullscreen = companionQuickAction(snapshot, enabled, "semantic:fullscreen")
-                OutlinedButton(onClick = { companionQuickAction(latestSnapshot, latestEnabled, "semantic:fullscreen")?.let(latestInvoke) },
-                    enabled = fullscreen != null, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                    Icon(Icons.Rounded.Fullscreen, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Fullscreen")
-                }
-            }
             if (!enabled) Text("Controls paused", modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
         Surface(
@@ -194,7 +180,10 @@ internal fun CompanionRemotePad(
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Text("Windows", modifier = Modifier.padding(start = 16.dp), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+        TextButton(onClick = onOverview, modifier = Modifier.heightIn(min = 48.dp)) {
+            Icon(Icons.Rounded.Dashboard, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp)); Text("Windows")
+        }
         if (live) {
             IconButton(onClick = { showKeyboard = true }, enabled = pointerEnabled) { Icon(Icons.Rounded.Keyboard, "Desktop keyboard") }
             IconButton(onClick = { pointerControls = true }) { Icon(Icons.Rounded.TouchApp, "Control directly on video") }
@@ -210,6 +199,8 @@ internal fun CompanionRemotePad(
                     DropdownMenuItem(text = { Text("More preview") }, onClick = { semanticSplit = .67f; moreMenuExpanded = false })
                     HorizontalDivider()
                 }
+                DropdownMenuItem(text = { Text("Fullscreen") }, enabled = companionQuickAction(snapshot, enabled, "semantic:fullscreen") != null,
+                    onClick = { companionQuickAction(latestSnapshot, latestEnabled, "semantic:fullscreen")?.let(latestInvoke); moreMenuExpanded = false })
                 val floatAction = companionQuickAction(snapshot, enabled, "semantic:floating")
                 DropdownMenuItem(text = { Text(if (focused?.floating == true) "Tile window" else "Float window") },
                     enabled = floatAction != null,

@@ -154,7 +154,7 @@ private fun WindowStoryStage(window: DesktopCompanionWindow, image: ImageBitmap?
 }
 
 @Composable
-private fun WindowStoryIcon(window: DesktopCompanionWindow, modifier: Modifier) {
+internal fun WindowStoryIcon(window: DesktopCompanionWindow, modifier: Modifier) {
     val icon = remember(window.icon) { window.icon?.let { decodeCompanionIcon(it.dataBase64, it.mimeType, it.width, it.height) } }
     if (icon != null) Image(icon, null, modifier, contentScale = ContentScale.Fit)
     else Icon(Icons.Rounded.DesktopWindows, null, modifier, tint = MaterialTheme.colorScheme.primary)

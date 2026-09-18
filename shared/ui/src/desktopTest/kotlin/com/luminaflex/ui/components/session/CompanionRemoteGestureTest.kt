@@ -55,8 +55,8 @@ class CompanionRemoteGestureTest {
             scene.sendPointerEvent(PointerEventType.Release, start + Offset(0f, 80f), type = PointerType.Touch)
             Snapshot.sendApplyNotifications(); scene.render()
             assertTrue(divider().boundsInRoot.top > before.top + 20f, "Dragging down gives more space to the screen")
-            val select = nodes().single { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Arrange" } == true }
-            assertTrue(select.boundsInRoot.bottom < 844f)
+            val select = nodes().single { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == "Windows" } == true }
+            assertTrue(select.boundsInRoot.bottom <= 844f)
             assertTrue(select.boundsInRoot.height >= 48f)
         } finally { scene.close() }
     }
