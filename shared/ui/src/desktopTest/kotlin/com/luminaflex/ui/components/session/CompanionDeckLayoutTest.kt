@@ -52,7 +52,7 @@ class CompanionDeckLayoutTest {
             }
             try {
                 scene.draw("initial-$width")
-                val tab = scene.nodes().single { it.hasText("Deck") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+                val tab = scene.nodes().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Deck") == true && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 assertTrue(tab.config[SemanticsActions.OnClick].action!!.invoke())
                 // Let the modal sheet finish its entrance before measuring hit areas.
                 repeat(40) { frame ->
