@@ -51,6 +51,15 @@ pub(crate) fn menu_action_command(id: &str) -> Option<String> {
     (!command.is_empty()).then(|| command.to_owned())
 }
 
+/// Resolve an installed-app row from a fresh catalog. The opaque launch ID is
+/// host-generated and is mapped back to a currently eligible desktop entry;
+/// the phone never supplies a command or desktop filename to the launcher.
+pub(crate) fn menu_app_launch_target(id: &str) -> Option<String> {
+    let data = load_catalog()?;
+    let launch_id = data.get(id)?.get("app_launch_id").and_then(Value::as_str)?;
+    apps::resolve_launch_target(&omarchy_root(), launch_id)
+}
+
 fn load_catalog() -> Option<Map<String, Value>> {
     let mut data = load_metadata()?;
     add_providers(&mut data);
@@ -69,7 +78,7 @@ fn catalog(metadata: &Map<String, Value>) -> Vec<CompanionMenuItem> {
         {
             return false;
         }
-        if !text(node, "action").is_empty() {
+        if !text(node, "action").is_empty() || !text(node, "app_launch_id").is_empty() {
             return true;
         }
         let target = if text(node, "target").is_empty() {
@@ -100,7 +109,7 @@ fn catalog(metadata: &Map<String, Value>) -> Vec<CompanionMenuItem> {
                 }
                 ancestor = parent(&current, metadata.get(&current)?);
             }
-            let action = (!text(node, "action").is_empty()).then(|| CompanionAction {
+            let action = (is_action_node(node)).then(|| CompanionAction {
                 action_type: "menu_action".into(),
                 action_id: None,
                 target: Some(id.clone()),
@@ -194,6 +203,14 @@ fn shell_quote(s: &str) -> String {
 }
 
 fn add_providers(data: &mut Map<String, Value>) {
+    struct ProviderRow {
+        row_id: String,
+        label: String,
+        action: Option<String>,
+        app_launch_id: Option<String>,
+        icon: String,
+    }
+
     let providers: Vec<_> = data
         .iter()
         .filter(|(_, node)| !text(node, "provider").is_empty())
@@ -201,17 +218,36 @@ fn add_providers(data: &mut Map<String, Value>) {
         .collect();
     for (id, provider) in providers {
         let rows = match provider.as_str() {
-            "apps" => apps::entries(&omarchy_root()),
+            "apps" => apps::entries(&omarchy_root())
+                .into_iter()
+                .map(|row| ProviderRow {
+                    row_id: format!("{id}.app.{}", row.launch_id),
+                    label: row.label,
+                    action: None,
+                    app_launch_id: Some(row.launch_id),
+                    icon: row.icon,
+                })
+                .collect(),
             "fonts" => local_output("omarchy-font-list", &[])
                 .unwrap_or_default()
                 .lines()
                 .filter(|s| !s.trim().is_empty())
                 .map(|value| {
-                    (
-                        value.to_owned(),
-                        format!("omarchy-font-set {}", shell_quote(value)),
-                        String::new(),
-                    )
+                    let label = value.to_owned();
+                    ProviderRow {
+                        row_id: format!(
+                            "{id}.entry:{}",
+                            label
+                                .as_bytes()
+                                .iter()
+                                .map(|b| format!("{b:02x}"))
+                                .collect::<String>()
+                        ),
+                        label,
+                        action: Some(format!("omarchy-font-set {}", shell_quote(value))),
+                        app_launch_id: None,
+                        icon: String::new(),
+                    }
                 })
                 .collect(),
             "power-profiles" => local_output("omarchy-powerprofiles-list", &[])
@@ -219,35 +255,50 @@ fn add_providers(data: &mut Map<String, Value>) {
                 .lines()
                 .filter(|s| !s.trim().is_empty())
                 .map(|value| {
-                    (
-                        value.to_owned(),
-                        format!(
+                    let label = value.to_owned();
+                    ProviderRow {
+                        row_id: format!(
+                            "{id}.entry:{}",
+                            label
+                                .as_bytes()
+                                .iter()
+                                .map(|b| format!("{b:02x}"))
+                                .collect::<String>()
+                        ),
+                        label,
+                        action: Some(format!(
                             "omarchy-powerprofiles-set autodetect {}",
                             shell_quote(value)
-                        ),
-                        String::new(),
-                    )
+                        )),
+                        app_launch_id: None,
+                        icon: String::new(),
+                    }
                 })
                 .collect(),
             _ => Vec::new(),
         };
-        for (label, command, icon) in rows.into_iter().take(512) {
-            // Stable content-based id, independent of the provider's current order.
-            let row_id = format!(
-                "{id}.entry:{}",
-                label
-                    .as_bytes()
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>()
-            );
+        for row in rows.into_iter().take(512) {
+            // Provider rows remain stable when discovery order changes. App
+            // rows use an opaque launch ID; trusted menu providers retain
+            // their existing content-based IDs.
+            let ProviderRow {
+                row_id,
+                label,
+                action,
+                app_launch_id,
+                icon,
+            } = row;
             if data.contains_key(&row_id) {
                 continue;
             }
-            data.insert(
-                row_id,
-                serde_json::json!({"parent":id,"label":label,"action":command,"icon":icon}),
-            );
+            let mut node = serde_json::json!({"parent":id,"label":label,"icon":icon});
+            if let Some(action) = action {
+                node["action"] = Value::String(action);
+            }
+            if let Some(app_launch_id) = app_launch_id {
+                node["app_launch_id"] = Value::String(app_launch_id);
+            }
+            data.insert(row_id, node);
         }
     }
 }
@@ -278,6 +329,9 @@ fn item(id: &str, node: &Value, action: Option<CompanionAction>) -> CompanionMen
 }
 fn text<'a>(node: &'a Value, key: &str) -> &'a str {
     node.get(key).and_then(Value::as_str).unwrap_or("")
+}
+fn is_action_node(node: &Value) -> bool {
+    !text(node, "action").is_empty() || !text(node, "app_launch_id").is_empty()
 }
 fn parent(id: &str, node: &Value) -> Option<String> {
     let p = node
@@ -497,6 +551,23 @@ mod tests {
     #[test]
     fn provider_arguments_are_shell_quoted() {
         assert_eq!(shell_quote("a'b; echo x"), "'a'\\''b; echo x'");
+    }
+
+    #[test]
+    fn installed_app_metadata_becomes_a_menu_action_without_an_exec_string() {
+        let source = parse_jsonc(
+            r#"{"apps":{"label":"Apps"},"apps.terminal":{"parent":"apps","label":"Terminal","app_launch_id":"app:0123456789abcdef0123456789abcdef","icon":"utilities-terminal"}}"#,
+        )
+        .unwrap();
+        let menu = catalog(&source);
+        let row = menu.iter().find(|row| row.label == "Terminal").unwrap();
+        assert_eq!(row.parent_id.as_deref(), Some("omarchy:apps"));
+        assert_eq!(
+            row.action
+                .as_ref()
+                .and_then(|action| action.target.as_deref()),
+            Some("apps.terminal")
+        );
     }
     #[test]
     fn theme_targets_cannot_escape_roots_or_become_options() {
