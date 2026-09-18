@@ -81,4 +81,55 @@ class CompanionRemoteGestureTest {
             scene.close()
         }
     }
+
+    @Test fun workspaceSwipeAndButtonUseAdvertisedSemanticActions() {
+        val actions = mutableListOf<DesktopCompanionAction>()
+        val snapshot = DesktopCompanionSnapshot(
+            schema = 1,
+            supported = true,
+            videoEnabled = false,
+            workspaces = listOf(
+                DesktopCompanionWorkspace(1, "One", active = false, windows = 0),
+                DesktopCompanionWorkspace(2, "Two", active = true, windows = 1),
+                DesktopCompanionWorkspace(3, "Three", active = false, windows = 0),
+            ),
+            shortcuts = listOf(
+                DesktopCompanionShortcut("semantic:workspace_next", "Next workspace", ""),
+                DesktopCompanionShortcut("semantic:workspace_previous", "Previous workspace", ""),
+            ),
+        )
+        val scene = ImageComposeScene(390, 844, Density(1f)) {
+            LuminaTheme(darkTheme = true) {
+                CompanionRemotePad(snapshot, true, actions::add, bounded = true, onOverview = {})
+            }
+        }
+        fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
+        fun nodes() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+        try {
+            Snapshot.sendApplyNotifications(); scene.render()
+            val switcher = nodes().single {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.any { text ->
+                    text == "Workspace switcher. Swipe left or right to change workspace."
+                } == true
+            }
+            val start = switcher.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, start, type = PointerType.Touch)
+            scene.sendPointerEvent(PointerEventType.Move, start + Offset(-80f, 0f), type = PointerType.Touch)
+            scene.sendPointerEvent(PointerEventType.Release, start + Offset(-80f, 0f), type = PointerType.Touch)
+            Snapshot.sendApplyNotifications(); scene.render()
+            assertEquals(listOf(DesktopCompanionAction("shortcut", "semantic:workspace_next")), actions)
+
+            actions.clear()
+            val previous = nodes().single {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.any { text -> text == "Previous workspace" } == true
+            }
+            val previousCentre = previous.boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, previousCentre, type = PointerType.Touch)
+            scene.sendPointerEvent(PointerEventType.Release, previousCentre, type = PointerType.Touch)
+            Snapshot.sendApplyNotifications(); scene.render()
+            assertEquals(listOf(DesktopCompanionAction("shortcut", "semantic:workspace_previous")), actions)
+        } finally {
+            scene.close()
+        }
+    }
 }

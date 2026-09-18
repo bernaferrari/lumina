@@ -1,12 +1,26 @@
 package com.luminaflex.ui.components.session
 
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
+import com.luminaflex.engine.protocol.DesktopCompanionAction
+import com.luminaflex.engine.protocol.DesktopCompanionShortcut
+import com.luminaflex.engine.protocol.DesktopCompanionWorkspace
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class CompanionRemotePadTest {
     private val snapshot = DesktopCompanionSnapshot(1, true, capabilities = listOf("remote_navigation"), videoEnabled = false)
+    private val workspaceSnapshot = snapshot.copy(
+        workspaces = listOf(
+            DesktopCompanionWorkspace(1, "One", active = false, windows = 0),
+            DesktopCompanionWorkspace(2, "Two", active = true, windows = 1),
+            DesktopCompanionWorkspace(3, "Three", active = false, windows = 0),
+        ),
+        shortcuts = listOf(
+            DesktopCompanionShortcut("semantic:workspace_next", "Next workspace", ""),
+            DesktopCompanionShortcut("semantic:workspace_previous", "Previous workspace", ""),
+        ),
+    )
 
     @Test fun commonActionsRequireFocusedWindowAndCurrentHostMetadata() {
         val host = snapshot.copy(
@@ -60,8 +74,25 @@ class CompanionRemotePadTest {
     }
 
     @Test fun workspaceStripSwipesCommitOneAdjacentWorkspaceAndCancelShortTravel() {
-        assertEquals(2, companionWorkspaceTargetIndex(activeIndex = 1, dragDistance = -60f, workspaceCount = 3))
-        assertEquals(0, companionWorkspaceTargetIndex(activeIndex = 1, dragDistance = 60f, workspaceCount = 3))
-        assertNull(companionWorkspaceTargetIndex(activeIndex = 1, dragDistance = 47f, workspaceCount = 3))
+        assertEquals(
+            DesktopCompanionAction("shortcut", "semantic:workspace_next"),
+            companionWorkspaceFlingAction(workspaceSnapshot, true, dragDistance = -60f),
+        )
+        assertEquals(
+            DesktopCompanionAction("shortcut", "semantic:workspace_previous"),
+            companionWorkspaceFlingAction(workspaceSnapshot, true, dragDistance = 60f),
+        )
+        assertNull(companionWorkspaceFlingAction(workspaceSnapshot, true, dragDistance = 47f))
+    }
+
+    @Test fun workspaceActionsRequireAdvertisedSemanticCapabilities() {
+        assertEquals(
+            DesktopCompanionAction("shortcut", "semantic:workspace_next"),
+            companionWorkspaceSemanticAction(workspaceSnapshot, true, next = true),
+        )
+        assertNull(companionWorkspaceSemanticAction(workspaceSnapshot.copy(shortcuts = emptyList()), true, next = true))
+        assertNull(companionWorkspaceSemanticAction(workspaceSnapshot, false, next = true))
+        assertNull(companionWorkspaceFlingAction(workspaceSnapshot.copy(supported = false), true, -60f))
+        assertNull(companionWorkspaceFlingAction(workspaceSnapshot.copy(workspaces = workspaceSnapshot.workspaces.map { it.copy(active = it.id == 1) }), true, 60f))
     }
 }
