@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +52,7 @@ import com.luminaflex.domain.model.CompanionFavorite
 import com.luminaflex.domain.model.CompanionFavoriteSource
 import com.luminaflex.engine.protocol.DesktopCompanionAction
 import com.luminaflex.engine.protocol.DesktopCompanionMenuItem
+import com.luminaflex.engine.protocol.DesktopCompanionOperation
 import com.luminaflex.ui.platform.LuminaBackHandler
 
 /** Local navigation over host metadata; only a leaf selection crosses the network. */
@@ -64,6 +66,7 @@ internal fun CompanionMenu(
     onInvokeAction: (DesktopCompanionAction) -> Unit,
     favorites: List<CompanionFavorite> = emptyList(),
     onToggleFavorite: (CompanionFavorite) -> Unit = {},
+    operation: DesktopCompanionOperation? = null,
     onDismiss: () -> Unit,
 ) {
     var folderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -151,7 +154,8 @@ internal fun CompanionMenu(
             ) {
                 items(visible, key = { it.id }) { item ->
                     val isFolder = menu.isFolder(item)
-                    val canInvoke = isFolder || (actionsEnabled && item.action != null)
+                    val operationBlocked = item.action?.let { companionOperationBlocksAction(it, operation) } == true
+                    val canInvoke = isFolder || (actionsEnabled && item.action != null && !operationBlocked)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -163,7 +167,7 @@ internal fun CompanionMenu(
                                     if (isFolder) {
                                         folderId = item.id
                                         query = ""
-                                    } else if (actionsEnabled) {
+                                    } else if (actionsEnabled && !operationBlocked) {
                                         if (isDestructiveMenuItem(item)) {
                                             confirmation = item
                                         } else {
@@ -177,6 +181,11 @@ internal fun CompanionMenu(
                                     null
                                 },
                             )
+                            .semantics {
+                                if (operationBlocked) {
+                                    stateDescription = companionOperationUnavailableReason(operation)
+                                }
+                            }
                             .padding(horizontal = 12.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

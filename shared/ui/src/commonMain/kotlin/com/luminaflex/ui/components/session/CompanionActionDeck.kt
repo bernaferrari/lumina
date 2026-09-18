@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.CompanionFavorite
 import com.luminaflex.domain.model.CompanionFavoriteSource
 import com.luminaflex.engine.protocol.DesktopCompanionAction
+import com.luminaflex.engine.protocol.DesktopCompanionActionKind
+import com.luminaflex.engine.protocol.DesktopCompanionOperation
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.ui.platform.LuminaHapticType
 import com.luminaflex.ui.platform.rememberLuminaHaptics
@@ -50,6 +52,26 @@ internal fun starterDeck(snapshot: DesktopCompanionSnapshot): List<CompanionFavo
     val catalog = deckCatalog(snapshot).associateBy { it.key }
     return order.mapNotNull { catalog["SHORTCUT:semantic:$it"] }
 }
+
+/** Only actions that start another host operation conflict with a running one. */
+internal fun companionOperationBlocksAction(
+    action: DesktopCompanionAction,
+    operation: DesktopCompanionOperation?,
+): Boolean {
+    if (operation?.status != "running") return false
+    // The host serializes this entire operation family, so mirror that lock
+    // for every action that could start another fixed operation.
+    return action.kind in setOf(
+        DesktopCompanionActionKind.MENU,
+        DesktopCompanionActionKind.MENU_ACTION,
+        DesktopCompanionActionKind.THEME,
+        DesktopCompanionActionKind.THEME_MENU,
+        DesktopCompanionActionKind.SYSTEM_MENU,
+    )
+}
+
+internal fun companionOperationUnavailableReason(operation: DesktopCompanionOperation?): String =
+    "${operation?.label?.takeIf { it.isNotBlank() } ?: "Another host operation"} is still running."
 
 @Composable
 internal fun CompanionActionDeck(
@@ -107,11 +129,13 @@ internal fun CompanionActionDeck(
                                     val disabledReason = when {
                                         action == null -> "This action is no longer advertised by this computer."
                                         !enabled -> unavailableReason ?: "Desktop actions are disabled."
+                                        companionOperationBlocksAction(action, snapshot.operation) ->
+                                            companionOperationUnavailableReason(snapshot.operation)
                                         else -> null
                                     }
                                     DeckPad(
                                         favorite,
-                                        action != null && enabled,
+                                        action != null && enabled && disabledReason == null,
                                         disabledReason,
                                         snapshot.menu.firstOrNull {
                                             it.id == favorite.id && favorite.source == CompanionFavoriteSource.MENU
