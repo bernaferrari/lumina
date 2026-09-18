@@ -26,10 +26,12 @@ const MAX_DESKTOP_BYTES: u64 = 64 * 1024;
 const CACHE_TTL: Duration = Duration::from_secs(60);
 const PREVIEW_TIMEOUT: Duration = Duration::from_millis(900);
 const PREVIEW_MAX_BYTES: u64 = 4 * 1024 * 1024;
+const PREVIEW_MAX_SOURCE_PX: u32 = 2_048;
 const PREVIEW_MAX_PX: u32 = 512;
 // Base64 expands by 4/3; keep the encoded wire field below 256 KiB even
 // before the surrounding JSON envelope is added.
 const PREVIEW_MAX_OUTPUT_BYTES: usize = 192 * 1024;
+const PREVIEW_MAX_ENCODE_ATTEMPTS: usize = 24;
 
 struct CachedIcon {
     created: Instant,
@@ -820,18 +822,37 @@ pub(super) fn focused_preview(
         let Some((x, y, width, height)) = visible_crop_geometry(active, monitors) else {
             return preview("empty", window_address, None);
         };
-        let Some(path) = capture_with_grim(x, y, width, height) else {
-            return preview("unsupported", window_address, None);
+        let deadline = Instant::now() + PREVIEW_TIMEOUT;
+        let path = match capture_with_grim(x, y, width, height, deadline) {
+            Ok(path) => path,
+            Err(failure) => return preview(preview_failure_status(failure), window_address, None),
         };
-        let asset = load_preview(&path);
+        let asset = load_preview(&path, deadline);
         let _ = std::fs::remove_file(&path);
         if let Some(parent) = path.parent() {
             let _ = std::fs::remove_dir(parent);
         }
         match asset {
-            Some(asset) => preview("ready", window_address, Some(asset)),
-            None => preview("empty", window_address, None),
+            Ok(asset) => preview("ready", window_address, Some(asset)),
+            Err(failure) => preview(preview_failure_status(failure), window_address, None),
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PreviewFailure {
+    DeadlineExceeded,
+    InvalidSource,
+    OutputBudgetExceeded,
+    Unavailable,
+}
+
+fn preview_failure_status(failure: PreviewFailure) -> &'static str {
+    match failure {
+        PreviewFailure::DeadlineExceeded => "timeout",
+        PreviewFailure::InvalidSource => "unsupported",
+        PreviewFailure::OutputBudgetExceeded => "too_large",
+        PreviewFailure::Unavailable => "unsupported",
     }
 }
 
@@ -920,28 +941,35 @@ fn preview_scale(width: u32, height: u32) -> f32 {
 }
 
 #[cfg(target_os = "linux")]
-fn capture_with_grim(x: i32, y: i32, width: u32, height: u32) -> Option<PathBuf> {
+fn capture_with_grim(
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    deadline: Instant,
+) -> Result<PathBuf, PreviewFailure> {
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
+        .map_err(|_| PreviewFailure::Unavailable)?
         .as_nanos();
     let dir = std::env::temp_dir().join(format!(
         "lumina-companion-preview-{}-{nonce}",
         std::process::id()
     ));
     use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|_| PreviewFailure::Unavailable)?;
     let path = dir.join("preview.png");
     let geometry = format!("{x},{y} {width}x{height}");
     let scale = format!("{:.4}", preview_scale(width, height));
+    let Some(path_string) = path.to_str() else {
+        let _ = std::fs::remove_dir(&dir);
+        return Err(PreviewFailure::Unavailable);
+    };
     let spawned = std::process::Command::new("/usr/bin/grim")
-        .args([
-            "-g",
-            geometry.as_str(),
-            "-s",
-            scale.as_str(),
-            path.to_str()?,
-        ])
+        .args(["-g", geometry.as_str(), "-s", scale.as_str(), path_string])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -950,10 +978,9 @@ fn capture_with_grim(x: i32, y: i32, width: u32, height: u32) -> Option<PathBuf>
         Ok(child) => child,
         Err(_) => {
             let _ = std::fs::remove_dir(&dir);
-            return None;
+            return Err(PreviewFailure::Unavailable);
         }
     };
-    let deadline = Instant::now() + PREVIEW_TIMEOUT;
     loop {
         match child.try_wait() {
             Err(_) => {
@@ -961,57 +988,93 @@ fn capture_with_grim(x: i32, y: i32, width: u32, height: u32) -> Option<PathBuf>
                 let _ = child.wait();
                 let _ = std::fs::remove_file(&path);
                 let _ = std::fs::remove_dir(&dir);
-                return None;
+                return Err(PreviewFailure::Unavailable);
             }
-            Ok(Some(status)) if status.success() => return Some(path),
+            Ok(Some(status)) if status.success() => return Ok(path),
             Ok(Some(_)) => {
                 let _ = std::fs::remove_file(&path);
                 let _ = std::fs::remove_dir(&dir);
-                return None;
+                return Err(PreviewFailure::Unavailable);
             }
             Ok(None) if Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = std::fs::remove_file(&path);
                 let _ = std::fs::remove_dir(&dir);
-                return None;
+                return Err(PreviewFailure::DeadlineExceeded);
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
         }
     }
 }
 
-fn load_preview(path: &Path) -> Option<CompanionAsset> {
-    let metadata = std::fs::metadata(path).ok()?;
-    if metadata.len() == 0 || metadata.len() > PREVIEW_MAX_BYTES {
-        return None;
+fn load_preview(path: &Path, deadline: Instant) -> Result<CompanionAsset, PreviewFailure> {
+    if Instant::now() >= deadline {
+        return Err(PreviewFailure::DeadlineExceeded);
     }
-    let bytes = std::fs::read(path).ok()?;
+    let metadata = std::fs::metadata(path).map_err(|_| PreviewFailure::InvalidSource)?;
+    if metadata.len() == 0 || metadata.len() > PREVIEW_MAX_BYTES {
+        return Err(PreviewFailure::InvalidSource);
+    }
+    let bytes = std::fs::read(path).map_err(|_| PreviewFailure::InvalidSource)?;
+    if Instant::now() >= deadline {
+        return Err(PreviewFailure::DeadlineExceeded);
+    }
     let reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
         .with_guessed_format()
-        .ok()?;
-    let (source_width, source_height) = reader.into_dimensions().ok()?;
-    if source_width == 0 || source_height == 0 || source_width > 2_048 || source_height > 2_048 {
-        return None;
+        .map_err(|_| PreviewFailure::InvalidSource)?;
+    let (source_width, source_height) = reader
+        .into_dimensions()
+        .map_err(|_| PreviewFailure::InvalidSource)?;
+    if source_width == 0
+        || source_height == 0
+        || source_width > PREVIEW_MAX_SOURCE_PX
+        || source_height > PREVIEW_MAX_SOURCE_PX
+        || u64::from(source_width) * u64::from(source_height)
+            > u64::from(PREVIEW_MAX_SOURCE_PX) * u64::from(PREVIEW_MAX_SOURCE_PX)
+    {
+        return Err(PreviewFailure::InvalidSource);
     }
-    let image = image::load_from_memory(&bytes).ok()?;
-    let image = image.thumbnail(PREVIEW_MAX_PX, PREVIEW_MAX_PX).to_rgba8();
-    let width = image.width();
-    let height = image.height();
-    let mut encoded = Vec::new();
-    image
-        .write_to(
-            &mut std::io::Cursor::new(&mut encoded),
-            image::ImageFormat::Png,
-        )
-        .ok()?;
-    (encoded.len() <= PREVIEW_MAX_OUTPUT_BYTES).then(|| CompanionAsset {
-        kind: "visible_window_crop".into(),
-        mime_type: "image/png".into(),
-        data_base64: base64::engine::general_purpose::STANDARD.encode(encoded),
-        width,
-        height,
-    })
+    let image = image::load_from_memory(&bytes).map_err(|_| PreviewFailure::InvalidSource)?;
+    encode_preview(&image, deadline)
+}
+
+fn encode_preview(
+    source: &image::DynamicImage,
+    deadline: Instant,
+) -> Result<CompanionAsset, PreviewFailure> {
+    let mut max_dimension = source.width().max(source.height()).min(PREVIEW_MAX_PX);
+    for _ in 0..PREVIEW_MAX_ENCODE_ATTEMPTS {
+        if Instant::now() >= deadline {
+            return Err(PreviewFailure::DeadlineExceeded);
+        }
+        let image = source
+            .thumbnail(max_dimension.max(1), max_dimension.max(1))
+            .to_rgba8();
+        let width = image.width();
+        let height = image.height();
+        let mut encoded = Vec::new();
+        image
+            .write_to(
+                &mut std::io::Cursor::new(&mut encoded),
+                image::ImageFormat::Png,
+            )
+            .map_err(|_| PreviewFailure::InvalidSource)?;
+        if encoded.len() <= PREVIEW_MAX_OUTPUT_BYTES {
+            return Ok(CompanionAsset {
+                kind: "visible_window_crop".into(),
+                mime_type: "image/png".into(),
+                data_base64: base64::engine::general_purpose::STANDARD.encode(encoded),
+                width,
+                height,
+            });
+        }
+        if max_dimension <= 1 {
+            break;
+        }
+        max_dimension = (max_dimension.saturating_mul(3) / 4).max(1);
+    }
+    Err(PreviewFailure::OutputBudgetExceeded)
 }
 
 #[cfg(test)]
@@ -1069,6 +1132,71 @@ mod tests {
         png.extend_from_slice(&[0; 4]);
         assert!(safe_source_dimensions(&png).is_none());
         assert!(safe_source_dimensions(b"not an image").is_none());
+    }
+
+    #[test]
+    fn adaptive_preview_encoding_handles_deterministic_high_entropy_png() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        let width = 512u32;
+        let height = 288u32;
+        let mut state = 0x9e37_79b9u32;
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        for _ in 0..(width * height) {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            pixels.extend_from_slice(&[state as u8, (state >> 8) as u8, (state >> 16) as u8, 255]);
+        }
+        let source = image::DynamicImage::ImageRgba8(
+            image::RgbaImage::from_raw(width, height, pixels).expect("test pixels"),
+        );
+        let mut source_png = Vec::new();
+        source
+            .write_to(
+                &mut std::io::Cursor::new(&mut source_png),
+                image::ImageFormat::Png,
+            )
+            .expect("encode source png");
+        assert!(source_png.len() > PREVIEW_MAX_OUTPUT_BYTES);
+
+        static NEXT_PATH: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "lumina-companion-preview-regression-{}-{}-{}.png",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test"),
+            NEXT_PATH.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::write(&path, source_png).expect("write source png");
+        let asset = load_preview(&path, Instant::now() + Duration::from_secs(5))
+            .expect("high entropy preview should adapt");
+        let _ = std::fs::remove_file(&path);
+
+        let encoded = base64::engine::general_purpose::STANDARD
+            .decode(asset.data_base64)
+            .expect("asset base64");
+        assert!(encoded.len() <= PREVIEW_MAX_OUTPUT_BYTES);
+        assert!(asset.width < width || asset.height < height);
+        assert_eq!(
+            u64::from(asset.width) * u64::from(height),
+            u64::from(asset.height) * u64::from(width),
+            "adaptive resize must preserve aspect ratio"
+        );
+        let decoded = image::load_from_memory(&encoded).expect("encoded preview");
+        assert_eq!(
+            (decoded.width(), decoded.height()),
+            (asset.width, asset.height)
+        );
+    }
+
+    #[test]
+    fn preview_encoding_honors_expired_deadline() {
+        let source = image::DynamicImage::new_rgba8(32, 32);
+        let deadline = Instant::now() - Duration::from_millis(1);
+        assert_eq!(
+            encode_preview(&source, deadline),
+            Err(PreviewFailure::DeadlineExceeded)
+        );
     }
 
     #[test]
