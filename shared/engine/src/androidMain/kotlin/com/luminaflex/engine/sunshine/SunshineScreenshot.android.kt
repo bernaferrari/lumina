@@ -5,8 +5,11 @@ import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import android.view.Surface
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.suspendCoroutine
 import kotlin.coroutines.resume
 
 private var SunshineStreamController.captureSurface: Surface?
@@ -23,29 +26,24 @@ actual suspend fun SunshineStreamController.captureScreenshot(): SunshineScreens
     val height = state.height.takeIf { it in 1..4320 } ?: 720
     if (width.toLong() * height > 33_177_600L) return null
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    val result = try {
-        suspendCancellableCoroutine<Int> { continuation ->
-            continuation.invokeOnCancellation { bitmap.recycle() }
-            try {
-                PixelCopy.request(surface, bitmap, { code ->
-                    if (continuation.isActive) continuation.resume(code)
-                }, Handler(Looper.getMainLooper()))
-            } catch (error: Throwable) {
-                if (error is CancellationException) throw error
-                if (continuation.isActive) continuation.resume(PixelCopy.ERROR_UNKNOWN)
+    // PixelCopy cannot be cancelled. Keep ownership until its callback even if
+    // the caller leaves the session, then release the bitmap in every path.
+    val pixels = try {
+        val result = withContext(NonCancellable) {
+            suspendCoroutine<Int> { continuation ->
+                try {
+                    PixelCopy.request(surface, bitmap, { code -> continuation.resume(code) }, Handler(Looper.getMainLooper()))
+                } catch (_: IllegalArgumentException) {
+                    continuation.resume(PixelCopy.ERROR_UNKNOWN)
+                }
             }
         }
-    } catch (error: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        if (result != PixelCopy.SUCCESS) return null
+        IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
+    } finally {
         bitmap.recycle()
-        throw error
     }
-    if (result != PixelCopy.SUCCESS) {
-        bitmap.recycle()
-        return null
-    }
-    val pixels = IntArray(width * height)
-    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-    bitmap.recycle()
     val rgba = ByteArray(width * height * 4)
     pixels.forEachIndexed { index, pixel ->
         val offset = index * 4

@@ -67,6 +67,9 @@ internal fun SessionControlDeck(
     onCancelSunshinePairing: () -> Unit = {},
     onStartSunshine: () -> Unit = {},
     onStopSunshine: () -> Unit = {},
+    onScreenshot: (Boolean) -> Unit = {},
+    screenshotBusy: Boolean = false,
+    onSendImage: () -> Unit = {},
     actionStatus: String? = null,
     canUndo: Boolean = false,
     onUndo: () -> Unit = {},
@@ -120,17 +123,30 @@ internal fun SessionControlDeck(
                     Column(Modifier.fillMaxSize()) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(hostName?.takeIf { it.isNotBlank() } ?: "Omarchy", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(when {
+                            val videoStatus = when {
                                 !sunshineVideoEnabled -> "Video off"
-                                sunshineState.phase == com.luminaflex.engine.sunshine.SunshineStreamPhase.STREAMING -> "Live"
                                 sunshineState.phase == com.luminaflex.engine.sunshine.SunshineStreamPhase.FAILED -> "Video interrupted"
+                                sunshineState.phase == com.luminaflex.engine.sunshine.SunshineStreamPhase.STREAMING -> null
                                 else -> "Connecting"
-                            }, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = .65f))
+                            }
+                            videoStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = .65f)) }
+                            var screenshotMenu by remember { mutableStateOf(false) }
+                            Box {
+                                IconButton(onClick = { screenshotMenu = true }, enabled = !screenshotBusy && sunshineVideoEnabled && sunshineState.phase == com.luminaflex.engine.sunshine.SunshineStreamPhase.STREAMING) {
+                                    Icon(Icons.Rounded.PhotoCamera, "Screenshot")
+                                }
+                                DropdownMenu(screenshotMenu, { screenshotMenu = false }) {
+                                    DropdownMenuItem(text = { Text("Save screenshot") }, onClick = { screenshotMenu = false; onScreenshot(false) })
+                                    DropdownMenuItem(text = { Text("Copy screenshot") }, onClick = { screenshotMenu = false; onScreenshot(true) })
+                                }
+                            }
                             if (canUndo && enabled) TextButton(onClick = onUndo) { Text("Undo") }
                             var connectionMenu by remember { mutableStateOf(false) }
                             Box {
                                 IconButton(onClick = { connectionMenu = true }) { Icon(Icons.Rounded.MoreHoriz, "Session options") }
                                 DropdownMenu(connectionMenu, { connectionMenu = false }) {
+                                    DropdownMenuItem(text = { Text("Send image…") }, enabled = enabled,
+                                        onClick = { connectionMenu = false; onSendImage() })
                                     DropdownMenuItem(text = { Text(if (sunshineVideoEnabled) "Turn video off" else "Turn video on") },
                                         onClick = { connectionMenu = false; onSunshineVideoEnabledChange(!sunshineVideoEnabled) })
                                     DropdownMenuItem(text = { Text("Reconnect") }, onClick = { connectionMenu = false; onReconnect() })

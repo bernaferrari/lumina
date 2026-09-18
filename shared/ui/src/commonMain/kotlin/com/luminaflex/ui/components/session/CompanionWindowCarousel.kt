@@ -22,6 +22,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.abs
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
@@ -59,11 +61,16 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
                 flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(5)),
                 key = { windows[it].address }, modifier = Modifier.fillMaxWidth().height(86.dp)) { page ->
                 val window = windows[page]
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.fillMaxWidth().graphicsLayer {
+                    val distance = abs((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
+                    scaleX = 1f - distance * .08f
+                    scaleY = scaleX
+                    alpha = 1f - distance * .3f
+                }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(onClick = {
                         if (pager.settledPage == page) { if (enabled) invoke(DesktopCompanionAction("focus_window", window.address)) }
                         else scope.launch { pager.animateScrollToPage(page) }
-                    }, enabled = enabled, shape = RoundedCornerShape(12.dp),
+                    }, enabled = enabled, shape = RoundedCornerShape(16.dp),
                         color = if (pager.currentPage == page) MaterialTheme.colorScheme.primary.copy(alpha = .14f) else MaterialTheme.colorScheme.onSurface.copy(alpha = .045f),
                         border = if (pager.currentPage == page) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .5f)) else null,
                         modifier = Modifier.size(width = 64.dp, height = 52.dp).semantics { stateDescription = if (window.focused) "Focused window" else "Tap to focus window" }) {

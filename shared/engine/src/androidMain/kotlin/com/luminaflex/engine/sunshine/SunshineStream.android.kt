@@ -1,6 +1,7 @@
 package com.luminaflex.engine.sunshine
 
 import android.view.Surface
+import android.util.Log
 import com.luminaflex.domain.model.VideoCodec
 import com.luminaflex.engine.decode.EncodedVideoPacket
 import kotlinx.coroutines.*
@@ -51,7 +52,11 @@ internal class AndroidSunshineSessionBackend : SunshineSessionBackend<Surface> {
                 request.width.toUInt(), request.height.toUInt(), request.fps.toUInt(), request.bitrateKbps.toUInt(),
             )
             return AndroidSunshineSessionConnection(native, decoder, request)
-        } catch (error: Exception) { decoder.release(); throw error }
+        } catch (error: Exception) {
+            Log.e("LuminaSunshine", "Failed to open Sunshine stream (${request.codec})", error)
+            decoder.release()
+            throw error
+        }
 
     }
 }
@@ -64,15 +69,20 @@ private class AndroidSunshineSessionConnection(
     private var closed = false
     override suspend fun poll(): SunshineDecodedFrame? {
         check(!closed) { "Sunshine connection is closed" }
-        val packet = native.pollFrame()
-        val rendered = if (packet == null) decoder.drainPending() else decoder.decode(EncodedVideoPacket(
-            packet.width.toInt(), packet.height.toInt(), packet.timestampUs.toLong(), packet.keyframe, packet.payload,
-        ))
-        return if (rendered > 0) SunshineDecodedFrame(
-            packet?.width?.toInt() ?: request.width,
-            packet?.height?.toInt() ?: request.height,
-            rendered.toLong(),
-        ) else null
+        return try {
+            val packet = native.pollFrame()
+            val rendered = if (packet == null) decoder.drainPending() else decoder.decode(EncodedVideoPacket(
+                packet.width.toInt(), packet.height.toInt(), packet.timestampUs.toLong(), packet.keyframe, packet.payload,
+            ))
+            if (rendered > 0) SunshineDecodedFrame(
+                packet?.width?.toInt() ?: request.width,
+                packet?.height?.toInt() ?: request.height,
+                rendered.toLong(),
+            ) else null
+        } catch (error: Exception) {
+            Log.e("LuminaSunshine", "Sunshine frame decode/poll failed", error)
+            throw error
+        }
     }
 
     override suspend fun sendInput(event: SunshineInputEvent) {

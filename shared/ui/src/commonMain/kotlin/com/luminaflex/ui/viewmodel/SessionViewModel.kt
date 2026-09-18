@@ -1337,6 +1337,7 @@ class SessionViewModel(
             SessionSideEffect.ShowToast(
                 when {
                     result == "copied" -> "Screenshot copied"
+                    result is String && result.startsWith("content://") -> "Screenshot saved to Pictures/Lumina"
                     result is String -> "Saved screenshot to $result"
                     else -> "Live screenshot is unavailable"
                 },
