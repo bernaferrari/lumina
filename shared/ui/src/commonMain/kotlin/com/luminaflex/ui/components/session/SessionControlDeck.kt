@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.CompanionFavorite
+import com.luminaflex.domain.model.CompanionDeckLayout
 import com.luminaflex.engine.protocol.*
 import com.luminaflex.engine.sunshine.SunshineStreamController
 import com.luminaflex.engine.sunshine.SunshineStreamState
@@ -69,6 +70,8 @@ internal fun SessionControlDeck(
     favorites: List<CompanionFavorite> = emptyList(),
     onToggleFavorite: (CompanionFavorite) -> Unit = {},
     onMoveFavorite: (String, Int) -> Unit = { _, _ -> },
+    deckLayout: CompanionDeckLayout = CompanionDeckLayout.AUTO,
+    onDeckLayoutChange: (CompanionDeckLayout) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (!visible) return
@@ -431,6 +434,7 @@ internal fun SessionControlDeck(
                                 pages.SaveableStateProvider("deck") {
                                     CompanionActionDeck(
                                         snapshot, favorites, enabled, onInvokeAction, onToggleFavorite, onMoveFavorite,
+                                        layout = deckLayout, onLayoutChange = onDeckLayoutChange,
                                         compactHeight = toolHeight * .8f - 64.dp, onDismiss = { toolPage = null },
                                         unavailableReason = companionControlsUnavailableReason(snapshot, watchOnly, errorMessage),
                                         onRetry = if (errorMessage != null && !watchOnly) onRefresh else null,

@@ -2,11 +2,13 @@ package com.luminaflex.ui.components.session
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -19,12 +21,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.luminaflex.domain.model.CompanionDeckLayout
 import com.luminaflex.domain.model.CompanionFavorite
 import com.luminaflex.domain.model.CompanionFavoriteSource
 import com.luminaflex.engine.protocol.DesktopCompanionAction
@@ -51,6 +56,16 @@ internal fun starterDeck(snapshot: DesktopCompanionSnapshot): List<CompanionFavo
     val order = listOf("workspace_previous", "workspace_next", "fullscreen", "floating", "scratchpad", "menu", "theme_menu")
     val catalog = deckCatalog(snapshot).associateBy { it.key }
     return order.mapNotNull { catalog["SHORTCUT:semantic:$it"] }
+}
+
+/**
+ * Resolve the saved column preference against the current usable width. A
+ * preference never forces overflow: a narrow surface caps the requested
+ * number of columns at the responsive automatic count.
+ */
+internal fun companionDeckColumnCount(layout: CompanionDeckLayout, maxWidth: Float, fontScale: Float): Int {
+    val automatic = ((maxWidth + 12f) / (156f * fontScale.coerceAtLeast(1f) + 12f)).toInt().coerceIn(1, 3)
+    return (layout.requestedColumns ?: automatic).coerceIn(1, automatic)
 }
 
 /** Only actions that start another host operation conflict with a running one. */
@@ -81,6 +96,8 @@ internal fun CompanionActionDeck(
     onInvoke: (DesktopCompanionAction) -> Unit,
     onToggle: (CompanionFavorite) -> Unit,
     onMove: (String, Int) -> Unit = { _, _ -> },
+    layout: CompanionDeckLayout = CompanionDeckLayout.AUTO,
+    onLayoutChange: (CompanionDeckLayout) -> Unit = {},
     compactHeight: Dp? = null,
     onDismiss: (() -> Unit)? = null,
     unavailableReason: String? = null,
@@ -119,7 +136,7 @@ internal fun CompanionActionDeck(
         } else {
             BoxWithConstraints {
                 val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-                val columns = ((maxWidth.value + 12f) / (156f * fontScale + 12f)).toInt().coerceIn(1, 3)
+                val columns = companionDeckColumnCount(layout, maxWidth.value, fontScale)
                 Column(verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp)) {
                     pads.chunked(columns).forEach { row ->
                         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -157,7 +174,16 @@ internal fun CompanionActionDeck(
             }
         }
     }
-    if (editing) DeckEditor(catalog, favorites, onToggle, onMove) { editing = false }
+    if (editing) {
+        DeckEditor(
+            catalog = catalog,
+            favorites = favorites,
+            layout = layout,
+            onToggle = onToggle,
+            onMove = onMove,
+            onLayoutChange = onLayoutChange,
+        ) { editing = false }
+    }
 }
 
 @Composable
@@ -300,8 +326,10 @@ private fun deckIcon(favorite: CompanionFavorite): ImageVector = when (favorite.
 private fun DeckEditor(
     catalog: List<CompanionFavorite>,
     favorites: List<CompanionFavorite>,
+    layout: CompanionDeckLayout,
     onToggle: (CompanionFavorite) -> Unit,
     onMove: (String, Int) -> Unit,
+    onLayoutChange: (CompanionDeckLayout) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -309,7 +337,16 @@ private fun DeckEditor(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         dragHandle = null,
     ) {
-        DeckEditorContent(catalog, favorites, onToggle, onDismiss, Modifier.imePadding(), onMove)
+        DeckEditorContent(
+            catalog = catalog,
+            favorites = favorites,
+            layout = layout,
+            onToggle = onToggle,
+            onDismiss = onDismiss,
+            modifier = Modifier.imePadding(),
+            onMove = onMove,
+            onLayoutChange = onLayoutChange,
+        )
     }
 }
 
@@ -322,6 +359,8 @@ internal fun DeckEditorContent(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     onMove: (String, Int) -> Unit = { _, _ -> },
+    layout: CompanionDeckLayout = CompanionDeckLayout.AUTO,
+    onLayoutChange: (CompanionDeckLayout) -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val selected = favorites.map { it.key }.toSet()
@@ -336,6 +375,33 @@ internal fun DeckEditorContent(
         }
         item(key = "intro") {
             Text("Choose buttons for this computer. Changes save as you go.", style = MaterialTheme.typography.bodyMedium)
+        }
+        item(key = "layout") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Button layout", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Saved for this computer. Narrow screens cap the choice to the columns that fit.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CompanionDeckLayout.choices.forEach { option ->
+                        FilterChip(
+                            selected = layout == option,
+                            onClick = { onLayoutChange(option) },
+                            label = { Text(option.label) },
+                            modifier = Modifier.heightIn(min = 48.dp).semantics {
+                                role = Role.RadioButton
+                                contentDescription = "Deck layout ${option.label}"
+                                stateDescription = if (layout == option) "Selected" else "Not selected"
+                            },
+                        )
+                    }
+                }
+            }
         }
         item(key = "search") {
             OutlinedTextField(query, {

@@ -14,6 +14,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import com.luminaflex.domain.model.CompanionFavorite
+import com.luminaflex.domain.model.CompanionDeckLayout
 import com.luminaflex.engine.protocol.*
 import com.luminaflex.ui.theme.LuminaTheme
 import com.luminaflex.ui.theme.omarchyWebsiteThemes
@@ -93,11 +94,19 @@ class CompanionDeckLayoutTest {
 
     @Test fun editorRemainsScrollableInKeyboardSizedViewportAndPreservesSelection() {
         var favorites by mutableStateOf(emptyList<CompanionFavorite>())
+        var selectedLayout by mutableStateOf(CompanionDeckLayout.AUTO)
         val catalog = deckCatalog(snapshot)
         val scene = ImageComposeScene(640, 844, Density(1f, 1.5f)) {
             LuminaTheme(darkTheme = true, colorSchemeOverride = omarchyWebsiteThemes.first().colorScheme()) {
                 Surface(Modifier.fillMaxSize()) {
-                    DeckEditorContent(catalog, favorites, { favorite -> favorites = listOf(favorite) }, {})
+                    DeckEditorContent(
+                        catalog = catalog,
+                        favorites = favorites,
+                        onToggle = { favorite -> favorites = listOf(favorite) },
+                        onDismiss = {},
+                        layout = selectedLayout,
+                        onLayoutChange = { selectedLayout = it },
+                    )
                 }
             }
         }
@@ -106,6 +115,12 @@ class CompanionDeckLayoutTest {
             scene.draw("editor-portrait")
             val row = scene.nodes().single { it.hasText("Previous workspace") && it.config.getOrNull(SemanticsActions.OnClick) != null }
             assertTrue(row.config[SemanticsActions.OnClick].action!!.invoke())
+            val threeColumnChoice = scene.nodes().single {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Deck layout 3 columns") == true
+            }
+            assertEquals(Role.RadioButton, threeColumnChoice.config[SemanticsProperties.Role])
+            assertTrue(threeColumnChoice.config[SemanticsActions.OnClick].action!!.invoke())
+            assertEquals(CompanionDeckLayout.THREE_COLUMNS, selectedLayout)
             val search = scene.nodes().single { it.config.getOrNull(SemanticsActions.SetText) != null }
             assertTrue(search.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("workspace")))
             scene.draw("editor-portrait-selected")

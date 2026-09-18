@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -88,7 +90,7 @@ internal fun CompanionRemotePad(
     val focused = snapshot.windows.firstOrNull { it.focused }
     val workspaces = snapshot.workspaces.distinctBy { it.id }.sortedBy { it.id }
     val workspaceIndex = workspaces.indexOfFirst { it.active }
-    val workspace = workspaces.getOrNull(workspaceIndex)
+    val activeWorkspace = workspaces.getOrNull(workspaceIndex)
     val density = LocalDensity.current.density
     val colors = MaterialTheme.colorScheme
 
@@ -218,31 +220,34 @@ internal fun CompanionRemotePad(
             }
             Surface(
                 color = Color.Transparent,
-                modifier = Modifier.semantics { contentDescription = "Workspace switcher. Swipe left or right to change workspace." },
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    Modifier.fillMaxWidth().pointerInput(workspaces.map { it.id }, enabled, snapshot.supported, snapshot.shortcuts) {
-                        var distance = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { distance = 0f },
-                            onDragCancel = { distance = 0f },
-                            onDragEnd = {
-                                // Clear before invoking: action callbacks may synchronously recompose or
-                                // cancel this pointer scope, and a completed fling must never leak into the next one.
-                                val committedDistance = distance / density
-                                distance = 0f
-                                companionWorkspaceFlingAction(latestSnapshot, latestEnabled, committedDistance)?.let(latestInvoke)
-                            },
-                            onHorizontalDrag = { change, amount ->
-                                if (companionWorkspaceGestureEnabled(latestSnapshot, latestEnabled)) {
-                                    change.consume()
-                                    distance += amount
-                                }
-                            },
-                        )
-                    },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth().pointerInput(workspaces.map { it.id }, enabled, snapshot.supported, snapshot.shortcuts) {
+                            var distance = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { distance = 0f },
+                                onDragCancel = { distance = 0f },
+                                onDragEnd = {
+                                    // Clear before invoking: action callbacks may synchronously recompose or
+                                    // cancel this pointer scope, and a completed fling must never leak into the next one.
+                                    val committedDistance = distance / density
+                                    distance = 0f
+                                    companionWorkspaceFlingAction(latestSnapshot, latestEnabled, committedDistance)?.let(latestInvoke)
+                                },
+                                onHorizontalDrag = { change, amount ->
+                                    if (companionWorkspaceGestureEnabled(latestSnapshot, latestEnabled)) {
+                                        change.consume()
+                                        distance += amount
+                                    }
+                                },
+                            )
+                        }.semantics {
+                            contentDescription = "Workspace switcher. Swipe left or right to change workspace."
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                     val previousWorkspaceAction = companionWorkspaceSemanticAction(snapshot, enabled, next = false)
                     IconButton(
                         onClick = {
@@ -252,14 +257,21 @@ internal fun CompanionRemotePad(
                     ) {
                         Icon(Icons.Rounded.ChevronLeft, "Previous workspace")
                     }
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (workspaces.isEmpty()) {
                         Text(
-                            workspace?.let { if (it.name == it.id.toString()) "Workspace ${it.id}" else "${it.id} · ${it.name}" }
-                                ?: "No active workspace",
+                            "No active workspace",
                             style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
+                    } else {
+                        val label = activeWorkspace?.let {
+                            if (it.name == it.id.toString()) "Workspace ${it.id}" else "${it.id} · ${it.name}"
+                        } ?: "No active workspace"
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("Swipe or choose below", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
                     }
                     val nextWorkspaceAction = companionWorkspaceSemanticAction(snapshot, enabled, next = true)
                     IconButton(
@@ -269,6 +281,39 @@ internal fun CompanionRemotePad(
                         enabled = nextWorkspaceAction != null && workspaceIndex >= 0 && workspaceIndex < workspaces.lastIndex,
                     ) {
                         Icon(Icons.Rounded.ChevronRight, "Next workspace")
+                    }
+                    }
+                    if (workspaces.size > 1) {
+                        // Keep every host-reported workspace independently reachable.
+                        // The row scrolls horizontally while the header above retains
+                        // the one-action swipe gesture.
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth().semantics {
+                                contentDescription = "Workspace choices"
+                            },
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            items(workspaces, key = { it.id }) { item ->
+                                val label = if (item.name == item.id.toString()) {
+                                    "Workspace ${item.id}"
+                                } else {
+                                    "${item.id} · ${item.name}"
+                                }
+                                FilterChip(
+                                    selected = item.active,
+                                    onClick = {
+                                        companionWorkspaceTargetAction(latestSnapshot, latestEnabled, item.id)?.let(latestInvoke)
+                                    },
+                                    enabled = enabled && snapshot.supported && !item.active,
+                                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).semantics {
+                                        contentDescription = if (item.active) "$label, current workspace" else "Switch to $label"
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -374,6 +419,18 @@ internal fun companionWorkspaceSemanticAction(
     val id = if (next) WORKSPACE_NEXT_SEMANTIC_ID else WORKSPACE_PREVIOUS_SEMANTIC_ID
     return snapshot.shortcuts.firstOrNull { it.id == id }?.let { DesktopCompanionAction("shortcut", id) }
 }
+
+/** Direct workspace selection uses the host-validated workspace action. */
+internal fun companionWorkspaceTargetAction(
+    snapshot: DesktopCompanionSnapshot,
+    enabled: Boolean,
+    workspaceId: Int,
+): DesktopCompanionAction? =
+    if (enabled && snapshot.supported && workspaceId > 0) {
+        DesktopCompanionAction("workspace", workspaceId.toString())
+    } else {
+        null
+    }
 
 /** Commit one adjacent semantic workspace action after an intentional horizontal fling. */
 internal fun companionWorkspaceFlingAction(
