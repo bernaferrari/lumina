@@ -14,8 +14,9 @@ pixel buffers never cross Kotlin. AV1 is not advertised on this path. iOS device
 codec availability is hardware-checked; the simulator permits software H.264.
 Backgrounding detaches the surface; returning to the foreground reattaches it.
 The desktop target is intentionally separate and currently reports Sunshine
-streaming as unavailable. Sunshine audio is drained for session continuity, not
-played, and hosts requiring mandatory media encryption are rejected. Legacy
+streaming as unavailable. Sunshine audio is validated and bounded in the native
+session, but is not played because no platform playback path is wired; hosts
+requiring mandatory media encryption are rejected. Legacy
 Sunshine input remains encrypted on its ordered control channel.
 
 ## Building

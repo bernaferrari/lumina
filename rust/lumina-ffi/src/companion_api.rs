@@ -118,6 +118,7 @@ mod tests {
 
     #[test]
     fn response_correlation_routes_by_request_id_and_removes_pending_entry() {
+        let _serial = crate::engine::lock_engine_tests();
         let request_id = "companion-test-correlation".to_owned();
         let (sender, receiver) = std::sync::mpsc::channel();
         ENGINE
@@ -134,6 +135,7 @@ mod tests {
 
     #[test]
     fn overview_fields_survive_native_response_forwarding() {
+        let _serial = crate::engine::lock_engine_tests();
         let request_id = "companion-test-overview";
         let wire = serde_json::json!({
             "request_id":request_id,

@@ -11,6 +11,8 @@ use std::sync::Arc;
 use lumina_transport::StreamMetricsSampler;
 
 #[cfg(feature = "software-decode")]
+use crate::engine::SessionLease;
+#[cfg(feature = "software-decode")]
 use crate::{FrameCallback, LuminaStreamMetrics, LuminaVideoFrame, MetricsCallback};
 
 pub(crate) fn maybe_decrypt_packet(packet: &mut VideoPacket, decryptor: &Mutex<Decryptor>) -> bool {
@@ -29,6 +31,10 @@ pub(crate) fn maybe_decrypt_packet(packet: &mut VideoPacket, decryptor: &Mutex<D
 
 #[cfg(feature = "software-decode")]
 pub(crate) struct DecodePumpState {
+    /// Lease captured by this decoder pump.  It is invalidated when the FFI
+    /// session is replaced or disconnected, even if the stream task has not
+    /// observed EOF yet.
+    session: SessionLease,
     pub sampler: StreamMetricsSampler,
     /// Timestamp (µs) of the last frame stored for `capture_screenshot`.
     last_screenshot_store_us: u64,
@@ -49,11 +55,26 @@ const HW_STALL_NO_OUTPUT_LIMIT: u32 = 60;
 #[cfg(feature = "software-decode")]
 impl DecodePumpState {
     pub fn new() -> Self {
+        let session = {
+            let state = crate::ENGINE.lock();
+            state
+                .current_session()
+                .unwrap_or_else(|| SessionLease::detached(state.current_generation()))
+        };
+        Self::for_session(session)
+    }
+
+    pub(crate) fn for_session(session: SessionLease) -> Self {
         Self {
+            session,
             sampler: StreamMetricsSampler::new(0.0),
             last_screenshot_store_us: 0,
             consecutive_no_output: 0,
         }
+    }
+
+    fn session_is_current(&self) -> bool {
+        self.session.is_active() && crate::ENGINE.lock().owns_session(&self.session)
     }
 }
 
@@ -67,6 +88,11 @@ pub(crate) fn process_video_packet(
     state: &mut DecodePumpState,
     latency_ms: f64,
 ) {
+    // A replacement can happen while the old stream still yields packets.
+    // Stop at the first boundary before touching its decryptor or callback.
+    if !state.session_is_current() {
+        return;
+    }
     if let Some(decryptor) = decryptor {
         if !maybe_decrypt_packet(packet, decryptor) {
             tracing::debug!("skipping encrypted frame: decrypt failed");
@@ -90,6 +116,7 @@ pub(crate) fn process_video_packet(
         ) {
             Ok(Some(decoded)) => {
                 state.consecutive_no_output = 0;
+                let session = state.session.clone();
                 let decode_us = decode_started.elapsed().as_micros() as u64;
                 let present_started = std::time::Instant::now();
                 let width = decoded.width;
@@ -101,7 +128,14 @@ pub(crate) fn process_video_packet(
                     i64::try_from(timestamp_us).unwrap_or(i64::MAX),
                 );
                 if presented {
-                    maybe_cache_gpu_screenshot(width, height, timestamp_us, pixel_buffer, state);
+                    maybe_cache_gpu_screenshot(
+                        width,
+                        height,
+                        timestamp_us,
+                        pixel_buffer,
+                        &session,
+                        state,
+                    );
                     lumina_decode::release_pixel_buffer(pixel_buffer);
                     let present_us = present_started.elapsed().as_micros() as u64;
                     record_pipeline_sample(
@@ -118,9 +152,10 @@ pub(crate) fn process_video_packet(
                         packet.payload.len(),
                         latency_ms,
                         frame_callback,
+                        &session,
                         state,
                     );
-                    emit_metrics(metrics_callback, state);
+                    emit_metrics(metrics_callback, &session, state);
                 } else {
                     lumina_decode::release_pixel_buffer(pixel_buffer);
                 }
@@ -188,13 +223,18 @@ pub(crate) fn process_video_packet(
         data: decoded.rgba,
         stride,
     };
+    if !state.session_is_current() {
+        return;
+    }
     if frame
         .timestamp_us
         .saturating_sub(state.last_screenshot_store_us)
         >= SCREENSHOT_CACHE_MIN_INTERVAL_US
         || state.last_screenshot_store_us == 0
     {
-        crate::ENGINE.lock().last_frame = Some(std::sync::Arc::new(frame.clone()));
+        crate::ENGINE
+            .lock()
+            .publish_frame(&state.session, frame.clone());
         state.last_screenshot_store_us = frame.timestamp_us;
     }
     let present_us = 0;
@@ -205,7 +245,9 @@ pub(crate) fn process_video_packet(
         present_us,
         transport_us,
     );
-    frame_callback.on_frame(frame);
+    if !emit_frame_callback_if_current(&state.session, frame_callback, frame) {
+        return;
+    }
 
     let Some(metrics_callback) = metrics_callback else {
         return;
@@ -213,6 +255,9 @@ pub(crate) fn process_video_packet(
     let Some(snapshot) = state.sampler.maybe_snapshot(15) else {
         return;
     };
+    if !state.session_is_current() {
+        return;
+    }
     metrics_callback.on_metrics(LuminaStreamMetrics {
         latency_ms: snapshot.latency_ms,
         fps: snapshot.fps,
@@ -230,18 +275,50 @@ fn emit_gpu_frame(
     payload_len: usize,
     latency_ms: f64,
     frame_callback: &Arc<dyn FrameCallback>,
+    session: &SessionLease,
     state: &mut DecodePumpState,
 ) {
+    if !state.session_is_current() {
+        return;
+    }
     state.sampler.set_latency_ms(latency_ms);
     state.sampler.record_frame(timestamp_us, payload_len);
     // Empty RGBA tells Compose to skip Skia; screenshot pixels live in last_frame.
-    frame_callback.on_frame(LuminaVideoFrame {
-        width,
-        height,
-        timestamp_us,
-        data: Vec::new(),
-        stride: 0,
-    });
+    let _ = emit_frame_callback_if_current(
+        session,
+        frame_callback,
+        LuminaVideoFrame {
+            width,
+            height,
+            timestamp_us,
+            data: Vec::new(),
+            stride: 0,
+        },
+    );
+}
+
+#[cfg(feature = "software-decode")]
+fn emit_frame_callback_if_current(
+    session: &SessionLease,
+    frame_callback: &Arc<dyn FrameCallback>,
+    frame: LuminaVideoFrame,
+) -> bool {
+    let current = session.is_active() && crate::ENGINE.lock().owns_session(session);
+    emit_frame_callback_if_owned(session, frame_callback, frame, current)
+}
+
+#[cfg(feature = "software-decode")]
+fn emit_frame_callback_if_owned(
+    session: &SessionLease,
+    frame_callback: &Arc<dyn FrameCallback>,
+    frame: LuminaVideoFrame,
+    current: bool,
+) -> bool {
+    if !session.is_active() || !current {
+        return false;
+    }
+    frame_callback.on_frame(frame);
+    true
 }
 
 #[cfg(feature = "software-decode")]
@@ -250,8 +327,12 @@ fn maybe_cache_gpu_screenshot(
     _height: u32,
     timestamp_us: u64,
     pixel_buffer: *mut std::ffi::c_void,
+    session: &SessionLease,
     state: &mut DecodePumpState,
 ) {
+    if !state.session_is_current() {
+        return;
+    }
     if state.last_screenshot_store_us != 0
         && timestamp_us.saturating_sub(state.last_screenshot_store_us)
             < SCREENSHOT_CACHE_MIN_INTERVAL_US
@@ -264,21 +345,30 @@ fn maybe_cache_gpu_screenshot(
     let Some(stride) = copy_w.checked_mul(4) else {
         return;
     };
-    crate::ENGINE.lock().last_frame = Some(std::sync::Arc::new(LuminaVideoFrame {
+    let frame = LuminaVideoFrame {
         width: copy_w,
         height: copy_h,
         timestamp_us,
         data: rgba,
         stride,
-    }));
-    state.last_screenshot_store_us = timestamp_us;
+    };
+    if crate::ENGINE.lock().publish_frame(session, frame) {
+        state.last_screenshot_store_us = timestamp_us;
+    }
 }
 
 #[cfg(feature = "software-decode")]
-fn emit_metrics(metrics_callback: Option<&Arc<dyn MetricsCallback>>, state: &mut DecodePumpState) {
+fn emit_metrics(
+    metrics_callback: Option<&Arc<dyn MetricsCallback>>,
+    session: &SessionLease,
+    state: &mut DecodePumpState,
+) {
     let Some(metrics_callback) = metrics_callback else {
         return;
     };
+    if !state.session_is_current() || !session.is_active() {
+        return;
+    }
     let Some(snapshot) = state.sampler.maybe_snapshot(15) else {
         return;
     };
@@ -289,6 +379,55 @@ fn emit_metrics(metrics_callback: Option<&Arc<dyn MetricsCallback>>, state: &mut
         packet_loss: snapshot.packet_loss,
         jitter_ms: snapshot.jitter_ms,
     });
+}
+
+#[cfg(all(test, feature = "software-decode"))]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    struct RecordingFrameCallback(Mutex<Vec<u64>>);
+
+    impl FrameCallback for RecordingFrameCallback {
+        fn on_frame(&self, frame: LuminaVideoFrame) {
+            self.0.lock().unwrap().push(frame.timestamp_us);
+        }
+    }
+
+    #[test]
+    fn old_generation_callback_is_dropped_after_replacement() {
+        let old = SessionLease::new(1);
+        let current = SessionLease::new(2);
+        old.invalidate();
+        let recording = Arc::new(RecordingFrameCallback(Mutex::new(Vec::new())));
+        let callback: Arc<dyn FrameCallback> = recording.clone();
+
+        assert!(!emit_frame_callback_if_owned(
+            &old,
+            &callback,
+            LuminaVideoFrame {
+                width: 1,
+                height: 1,
+                timestamp_us: 1,
+                data: vec![0; 4],
+                stride: 4,
+            },
+            false,
+        ));
+        assert!(emit_frame_callback_if_owned(
+            &current,
+            &callback,
+            LuminaVideoFrame {
+                width: 1,
+                height: 1,
+                timestamp_us: 2,
+                data: vec![0; 4],
+                stride: 4,
+            },
+            true,
+        ));
+        assert_eq!(*recording.0.lock().unwrap(), vec![2]);
+    }
 }
 
 #[cfg(feature = "software-decode")]

@@ -2,15 +2,20 @@ package com.luminaflex.connectivity.pairing
 
 import com.luminaflex.connectivity.util.formatHostPort
 import com.luminaflex.connectivity.util.parseHostPort
-import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.ConnectivityPath
+import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.domain.repository.HostRepository
 import com.luminaflex.domain.repository.SessionRepository
 import com.luminaflex.domain.security.CredentialVault
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.io.encoding.Base64
@@ -45,58 +50,211 @@ data class ParsedPairing(
     val fingerprint: String get() = CertificateFingerprint.sha256Hex(certificateDer)
 }
 
+/**
+ * The credential boundary used by pairing imports.
+ *
+ * Keeping this seam in connectivity makes the multi-repository import
+ * compensatable in tests and in platform-specific storage implementations.
+ */
+interface PairingCredentialRepository {
+    suspend fun read(hostId: String): String?
+
+    suspend fun write(hostId: String, displayName: String, credential: String)
+
+    suspend fun delete(hostId: String)
+}
+
+@Singleton(binds = [PairingCredentialRepository::class])
+class VaultPairingCredentialRepository(
+    private val credentialVault: CredentialVault,
+) : PairingCredentialRepository {
+    override suspend fun read(hostId: String): String? = credentialVault.password(hostId)
+
+    override suspend fun write(hostId: String, displayName: String, credential: String) {
+        credentialVault.saveRelayPassword(hostId, displayName, credential)
+    }
+
+    override suspend fun delete(hostId: String) {
+        credentialVault.remove(hostId)
+    }
+}
+
+/** Signals that an import failed and at least one compensating operation failed too. */
+class PairingImportRecoveryException(
+    val hostId: String,
+    cause: Throwable,
+    val rollbackFailures: List<Throwable>,
+) : IllegalStateException(
+    "Pairing import for $hostId failed and rollback was incomplete; manual recovery is required",
+    cause,
+) {
+    init {
+        rollbackFailures.forEach(::addSuppressed)
+    }
+}
+
 @Singleton
 class PairingImportCoordinator(
     private val configRepository: ConfigRepository,
     private val hostRepository: HostRepository,
     private val sessionRepository: SessionRepository,
-    private val credentialVault: CredentialVault,
+    private val credentialRepository: PairingCredentialRepository,
 ) {
+    private val importMutex = Mutex()
+
     fun previewPairing(raw: String): Result<PairingPreview> =
         PairingImportParser.parse(raw).map { parsed ->
             PairingPreview(parsed.name, parsed.address, parsed.fingerprint, parsed.credential != null)
         }
 
-    /** Persists only after the caller has shown [PairingPreview] and received approval. */
-    suspend fun importPairing(raw: String): Result<RemoteHost> = runCatching {
-        val parsed = PairingImportParser.parse(raw).getOrThrow()
-        val host = RemoteHost(
-            id = parsed.hostId,
-            displayName = parsed.name,
-            platform = Platform.LINUX,
-            online = false,
-            capabilities = Capability(),
-            address = parsed.host,
-            port = parsed.port,
-            path = ConnectivityPath.PRECONNECT,
-        )
-        hostRepository.upsertHost(host)
-        configRepository.updateConfig { config ->
-            config.copy(
-                security = config.security.copy(
-                    trustedCertFingerprints = config.security.trustedCertFingerprints + (parsed.hostId to parsed.fingerprint),
-                    pairingCertificates = config.security.pairingCertificates +
-                        (parsed.hostId to Base64.Default.encode(parsed.certificateDer)),
-                ),
-                connectivity = config.connectivity.copy(
-                    preconnectHosts = (config.connectivity.preconnectHosts.filterNot { it.substringBefore('@') == parsed.hostId } +
-                        "${parsed.hostId}@${parsed.address}").distinct(),
-                ),
-            )
+    /**
+     * Persists only after the caller has shown [PairingPreview] and received approval.
+     *
+     * The repositories do not share a database transaction, so this operation uses a
+     * serialized snapshot/compensation protocol. Cancellation is deliberately rethrown
+     * after compensation instead of being converted into a successful-looking failure.
+     */
+    suspend fun importPairing(raw: String): Result<RemoteHost> {
+        val parsed = PairingImportParser.parse(raw).getOrElse { return Result.failure(it) }
+
+        return importMutex.withLock {
+            val snapshot = try {
+                ImportSnapshot(
+                    host = hostRepository.getHost(parsed.hostId),
+                    config = configRepository.getConfig(),
+                    credential = credentialRepository.read(parsed.hostId),
+                    profile = sessionRepository.getProfiles().firstOrNull { it.id == profileId(parsed.hostId) },
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                return@withLock Result.failure(error)
+            }
+
+            val host = hostFor(parsed)
+            val profile = profileFor(parsed)
+            val nextConfig = configFor(snapshot.config, parsed)
+
+            try {
+                if (snapshot.host != host) {
+                    hostRepository.upsertHost(host)
+                }
+                if (snapshot.config != nextConfig) {
+                    configRepository.updateConfig { nextConfig }
+                }
+                parsed.credential?.let { credential ->
+                    if (snapshot.credential != credential) {
+                        credentialRepository.write(parsed.hostId, parsed.name, credential)
+                    }
+                }
+                if (snapshot.profile != profile) {
+                    sessionRepository.saveProfile(profile)
+                }
+                Result.success(host)
+            } catch (cancelled: CancellationException) {
+                val rollbackFailures = compensate(parsed, snapshot)
+                if (rollbackFailures.isNotEmpty()) {
+                    cancelled.addSuppressed(
+                        PairingImportRecoveryException(parsed.hostId, cancelled, rollbackFailures),
+                    )
+                }
+                throw cancelled
+            } catch (error: Throwable) {
+                val rollbackFailures = compensate(parsed, snapshot)
+                if (rollbackFailures.isEmpty()) {
+                    Result.failure(error)
+                } else {
+                    Result.failure(PairingImportRecoveryException(parsed.hostId, error, rollbackFailures))
+                }
+            }
         }
-        parsed.credential?.let { credentialVault.saveRelayPassword(parsed.hostId, parsed.name, it) }
-        sessionRepository.saveProfile(
-            ConnectionProfile(
-                id = "pairing_${parsed.hostId}",
-                name = parsed.name,
-                hostId = parsed.hostId,
-                preferredTransport = com.luminaflex.domain.model.TransportType.QUIC,
-                directP2P = true,
-            ),
-        )
-        host
     }
 
+    private fun hostFor(parsed: ParsedPairing): RemoteHost = RemoteHost(
+        id = parsed.hostId,
+        displayName = parsed.name,
+        platform = Platform.LINUX,
+        online = false,
+        address = parsed.host,
+        port = parsed.port,
+        path = ConnectivityPath.PRECONNECT,
+    )
+
+    private fun profileFor(parsed: ParsedPairing): ConnectionProfile = ConnectionProfile(
+        id = profileId(parsed.hostId),
+        name = parsed.name,
+        hostId = parsed.hostId,
+        preferredTransport = com.luminaflex.domain.model.TransportType.QUIC,
+        directP2P = true,
+    )
+
+    private fun profileId(hostId: String): String = "pairing_$hostId"
+
+    private fun configFor(config: LuminaConfig, parsed: ParsedPairing): LuminaConfig = config.copy(
+        security = config.security.copy(
+            trustedCertFingerprints = config.security.trustedCertFingerprints +
+                (parsed.hostId to parsed.fingerprint),
+            pairingCertificates = config.security.pairingCertificates +
+                (parsed.hostId to Base64.Default.encode(parsed.certificateDer)),
+        ),
+        connectivity = config.connectivity.copy(
+            preconnectHosts = (config.connectivity.preconnectHosts
+                .filterNot { it.substringBefore('@') == parsed.hostId } +
+                "${parsed.hostId}@${parsed.address}").distinct(),
+        ),
+    )
+
+    private suspend fun compensate(
+        parsed: ParsedPairing,
+        snapshot: ImportSnapshot,
+    ): List<Throwable> = withContext(NonCancellable) {
+        val failures = mutableListOf<Throwable>()
+
+        suspend fun attempt(block: suspend () -> Unit) {
+            try {
+                block()
+            } catch (error: Throwable) {
+                failures += error
+            }
+        }
+
+        // Reverse the write order. Each restore uses the snapshot, not the desired
+        // value, so a repeated import is both idempotent and recoverable.
+        attempt {
+            if (snapshot.profile == null) {
+                sessionRepository.deleteProfile(profileId(parsed.hostId))
+            } else {
+                sessionRepository.saveProfile(snapshot.profile)
+            }
+        }
+        attempt {
+            if (snapshot.credential == null) {
+                credentialRepository.delete(parsed.hostId)
+            } else {
+                credentialRepository.write(
+                    parsed.hostId,
+                    snapshot.host?.displayName ?: parsed.name,
+                    snapshot.credential,
+                )
+            }
+        }
+        attempt { configRepository.updateConfig { snapshot.config } }
+        attempt {
+            if (snapshot.host == null) {
+                hostRepository.removeHost(parsed.hostId)
+            } else {
+                hostRepository.upsertHost(snapshot.host)
+            }
+        }
+        failures
+    }
+
+    private data class ImportSnapshot(
+        val host: RemoteHost?,
+        val config: LuminaConfig,
+        val credential: String?,
+        val profile: ConnectionProfile?,
+    )
 }
 
 internal object PairingImportParser {

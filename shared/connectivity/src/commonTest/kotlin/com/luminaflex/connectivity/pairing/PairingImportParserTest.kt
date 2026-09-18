@@ -8,42 +8,49 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalEncodingApi::class)
-class PairingImportParserTest {
-    private val validCertificate = Base64.Default.decode("MIIDDTCCAfWgAwIBAgIUIO2Td/z75HAaY5OGN+1tWr51cg4wDQYJKoZIhvcNAQELBQAwFjEUMBIGA1UEAwwLbHVtaW5hLXRlc3QwHhcNMjYwOTE3MDY1ODU5WhcNMjYwOTE5MDY1ODU5WjAWMRQwEgYDVQQDDAtsdW1pbmEtdGVzdDCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAJmfmYCaErDoROyqcYuYqKgfyGNk4zM2KJ4T0otKFci1gh1yNCnt70e2mHZ7BIdDvwNM/Fyv+ZHPc1NRHAC/fbywCWFvdYwHvn1L5izTHQSjKpCOYRNtk8szKm7eU0Sg3569BPJk5SzPA7zjwVYheQ95+gyGlsAQchZcTYnG+KMivOaob1e8vWKSvTw+JSBuMLnX0P9pyGgqlZd534YxsYtrlRw13JvwKx43hZGmpFNPvOfnCxMX3UJOpKHnjOMeKCHVyq9aE+v463fZmToaC8yiAFFF1+gRbrlI8JskUAHObirdlpmiMc00qFKBh6K+m5mAsa9g9jt4iFsGJN+RLokCAwEAAaNTMFEwHQYDVR0OBBYEFH0C291pc316eDdrc9JZgT1K+UjKMB8GA1UdIwQYMBaAFH0C291pc316eDdrc9JZgT1K+UjKMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBAA6dDxpJGkrBQGo5ZGbKNHy7inUvUNG8oaUMujT56qrS2cqi5QgXRlHrMPz4Kpjuwjzf3a6STXVNxLu+H7D2/yz3n80Q54ura9MQBsdtNJvdb83NqPULyJ+Kazy350F/omMDLxgc/dkpR6P2CO+5h1Ag/w+a5GE6P9TmmCREXp1iLCfy2S/+eN894i6L//JbVjgy2w3zv1r25FXkRTB0xCVVSmE8tUCdc0auOxOtjQbZ2OOW0YXstvUM+gR6mT/C6RZdM2IuifkBK2mal3Wzdnz5iYJfsdBzruNhTUM+gR6mD+RPutY9HlY+cRHjSf9FgmBqWE0r08uFd9nomlo8dP9dO7Q=".replace("QbZ2", "QbZ2"))
-    private fun link(address: String = "100.107.85.3:4433", certificate: ByteArray = validCertificate, version: Int = 1, credential: String = "secret"): String {
+internal val validPairingCertificate = Base64.Default.decode("MIIDDTCCAfWgAwIBAgIUIO2Td/z75HAaY5OGN+1tWr51cg4wDQYJKoZIhvcNAQELBQAwFjEUMBIGA1UEAwwLbHVtaW5hLXRlc3QwHhcNMjYwOTE3MDY1ODU5WhcNMjYwOTE5MDY1ODU5WjAWMRQwEgYDVQQDDAtsdW1pbmEtdGVzdDCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBAJmfmYCaErDoROyqcYuYqKgfyGNk4zM2KJ4T0otKFci1gh1yNCnt70e2mHZ7BIdDvwNM/Fyv+ZHPc1NRHAC/fbywCWFvdYwHvn1L5izTHQSjKpCOYRNtk8szKm7eU0Sg3569BPJk5SzPA7zjwVYheQ95+gyGlsAQchZcTYnG+KMivOaob1e8vWKSvTw+JSBuMLnX0P9pyGgqlZd534YxsYtrlRw13JvwKx43hZGmpFNPvOfnCxMX3UJOpKHnjOMeKCHVyq9aE+v463fZmToaC8yiAFFF1+gRbrlI8JskUAHObirdlpmiMc00qFKBh6K+m5mAsa9g9jt4iFsGJN+RLokCAwEAAaNTMFEwHQYDVR0OBBYEFH0C291pc316eDdrc9JZgT1K+UjKMB8GA1UdIwQYMBaAFH0C291pc316eDdrc9JZgT1K+UjKMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBAA6dDxpJGkrBQGo5ZGbKNHy7inUvUNG8oaUMujT56qrS2cqi5QgXRlHrMPz4Kpjuwjzf3a6STXVNxLu+H7D2/yz3n80Q54ura9MQBsdtNJvdb83NqPULyJ+Kazy350F/omMDLxgc/dkpR6P2CO+5h1Ag/w+a5GE6P9TmmCREXp1iLCfy2S/+eN894i6L//JbVjgy2w3zv1r25FXkRTB0xCVVSmE8tUCdc0auOxOtjQbZ2OOW0YXstvUM+gR6mT/C6RZdM2IuifkBK2mal3Wzdnz5iYJfsdBzruNhTUM+gR6mD+RPutY9HlY+cRHjSf9FgmBqWE0r08uFd9nomlo8dP9dO7Q=".replace("QbZ2", "QbZ2"))
+
+internal fun pairingTestLink(
+    address: String = "100.107.85.3:4433",
+    certificate: ByteArray = validPairingCertificate,
+    version: Int = 1,
+    credential: String = "secret",
+): String {
         val json = "{\"version\":$version,\"name\":\"Omarchy\",\"address\":\"$address\",\"certificate\":\"${Base64.Default.encode(certificate)}\",\"credential\":\"$credential\"}"
         return "lumina://host?data=${Base64.UrlSafe.encode(json.encodeToByteArray())}"
-    }
+}
+
+class PairingImportParserTest {
 
     @Test
     fun parsesPreviewPayloadAndStableIdentity() {
-        val parsed = PairingImportParser.parse(link()).getOrThrow()
+        val parsed = PairingImportParser.parse(pairingTestLink()).getOrThrow()
         assertEquals("Omarchy", parsed.name)
         assertEquals("100.107.85.3", parsed.host)
         assertTrue(parsed.hostId.startsWith("cert_"))
         assertTrue(parsed.credential != null)
-        assertEquals(parsed.hostId, PairingImportParser.parse(link()).getOrThrow().hostId)
+        assertEquals(parsed.hostId, PairingImportParser.parse(pairingTestLink()).getOrThrow().hostId)
         assertTrue(parsed.certificateDer.size > 500)
     }
 
     @Test
     fun acceptsHostExportWithoutOuterBase64PaddingAndStandardCertificateEncoding() {
-        val encoded = link().removePrefix("lumina://host?data=").trimEnd('=')
+        val encoded = pairingTestLink().removePrefix("lumina://host?data=").trimEnd('=')
         val parsed = PairingImportParser.parse("lumina://host?data=$encoded").getOrThrow()
         assertTrue(parsed.certificateDer.size > 500)
     }
 
     @Test
     fun rejectsWrongVersionPrivateKeyMarkerAndOversizedCredential() {
-        assertFalse(PairingImportParser.parse(link(version = 2)).isSuccess)
+        assertFalse(PairingImportParser.parse(pairingTestLink(version = 2)).isSuccess)
         val privateKey = ByteArray(96) { if (it == 0) 0x30 else 1 }.also { "PRIVATE KEY".encodeToByteArray().copyInto(it, 20) }
-        assertFalse(PairingImportParser.parse(link(certificate = privateKey)).isSuccess)
-        assertFalse(PairingImportParser.parse(link(credential = "x".repeat(4097))).isSuccess)
+        assertFalse(PairingImportParser.parse(pairingTestLink(certificate = privateKey)).isSuccess)
+        assertFalse(PairingImportParser.parse(pairingTestLink(credential = "x".repeat(4097))).isSuccess)
     }
 
     @Test
     fun rejectsMalformedEndpoint() {
-        assertFalse(PairingImportParser.parse(link("not an endpoint")).isSuccess)
-        assertFalse(PairingImportParser.parse(link("[fd7a:115c:a1e0::1")).isSuccess)
+        assertFalse(PairingImportParser.parse(pairingTestLink("not an endpoint")).isSuccess)
+        assertFalse(PairingImportParser.parse(pairingTestLink("[fd7a:115c:a1e0::1")).isSuccess)
     }
 }
