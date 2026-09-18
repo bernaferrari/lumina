@@ -19,8 +19,10 @@ see `NOTICE-STARFIRE`.
 Android has an independent MediaCodec surface and explicit start/stop in the
 streaming viewport. The Android adapter selects the intersection of host
 advertising and local decoder support for AV1, HEVC, or H.264. iOS has a separate
-Swift `AVSampleBufferDisplayLayer` surface for H.264 and HEVC; the desktop
-adapter deliberately reports Sunshine streaming as unavailable.
+Swift `AVSampleBufferDisplayLayer` surface for H.264 and HEVC. The desktop
+adapter uses the owned Sunshine session, bounded software RGBA decode, Compose
+Skia presentation, and bounded PCM playback; live host interoperability and
+cross-platform release support remain unverified.
 
 The recorded Android emulator and iOS simulator observations are partial
 evidence, not a general release claim. See
