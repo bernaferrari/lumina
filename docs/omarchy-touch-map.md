@@ -34,13 +34,13 @@ This map describes the phone controls that LuminaFlex can safely offer for an Om
 | Reorder tiles within a workspace | — | Planned | The overview reflects Hyprland geometry but does not change split order or layout direction |
 | Close a window | — | Planned | No close action is exposed yet; do not map a swipe to destructive close |
 | Type arbitrary text | — | Planned for companion remote | The companion pad sends navigation keys only; other session keyboard paths are separate |
-| Live screen preview through Sunshine | — | Planned | Sunshine integration currently provides read-only discovery; companion-only sessions deliberately run without capture or encoding |
+| Live screen preview through Sunshine | — | Separate partial path | Android emulator HEVC and iOS simulator H.264 evidence exist; companion-only sessions still deliberately run without capture or encoding |
 
 ## Interaction rules
 
 - Running windows come from the host's live Hyprland `clients` snapshot. Installed applications are not currently enumerated or launchable; an app launcher needs a separate, explicitly allowlisted host capability.
 - A swipe emits at most one semantic action when it crosses the threshold. A cancelled drag, a disabled/watch-only state, a stale snapshot, or a boundary swipe emits nothing.
-- The phone should keep the semantic controls usable without video. A future Sunshine client can add preview alongside this map without changing the focus/workspace/menu action vocabulary.
+- The phone keeps the semantic controls usable without video. The Sunshine client adds preview as a separate session path without changing the focus/workspace/menu action vocabulary; its platform limits are recorded in the capability/evidence manifest.
 
 ## Action feedback and reconnection
 

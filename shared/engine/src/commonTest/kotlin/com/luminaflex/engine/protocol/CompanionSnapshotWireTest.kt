@@ -14,5 +14,29 @@ class CompanionSnapshotWireTest {
     @Test fun olderHostWithoutAssetsStillDecodes() {
         val snapshot = Json.decodeFromString<DesktopCompanionSnapshot>("""{"schema":1,"supported":true,"video_enabled":false}""")
         assertNull(snapshot.focusedPreview)
+        assertEquals(0L, snapshot.generation)
+        assertEquals(0L, snapshot.revision)
+    }
+
+    @Test fun actionKindAndSnapshotTokenRemainTypedWithoutChangingOldWireDefaults() {
+        val old = Json.decodeFromString<DesktopCompanionAction>("""{"type":"workspace","target":"2"}""")
+        assertEquals(DesktopCompanionActionKind.WORKSPACE, old.kind)
+        assertNull(old.generation)
+        assertNull(old.revision)
+
+        val scoped = old.scopedTo(
+            DesktopCompanionSnapshot(
+                schema = 1,
+                supported = true,
+                videoEnabled = false,
+                generation = 7,
+                revision = 12,
+            ),
+        )
+        assertEquals(7L, scoped.generation)
+        assertEquals(12L, scoped.revision)
+        val encoded = Json.encodeToString(DesktopCompanionAction.serializer(), scoped)
+        assert(encoded.contains("\"generation\":7"))
+        assert(encoded.contains("\"revision\":12"))
     }
 }

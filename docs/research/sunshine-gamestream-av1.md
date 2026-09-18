@@ -8,6 +8,17 @@ headers for wire facts only, and the clean-room Apache-2.0 Starfire project.
 Moonlight-common-c is GPL-3.0 and is therefore not a dependency or source for
 this product.
 
+## Status note — 2026-09-18
+
+This is a dated feasibility note, not the current capability contract. Since it
+was written, LuminaFlex added a native bounded session path, Android MediaCodec
+and iOS `AVSampleBufferDisplayLayer` adapters, and live emulator/simulator
+observations. Desktop Sunshine, Sunshine audio playback, mandatory media
+encryption, physical-device acceptance, and public/off-site acceptance remain
+unsupported or unknown as recorded in the [capability/evidence manifest](../CAPABILITY_EVIDENCE.json).
+The historical blockers below describe the state on 2026-09-17 and should not
+be read as saying that no session state machine exists today.
+
 ## Finding
 
 This is a multi-plane protocol implementation, not an RTSP-only feature. The

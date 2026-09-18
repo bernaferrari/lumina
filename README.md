@@ -177,6 +177,7 @@ gates; compile success is not substituted for real-device results.
 | Evidence | Guide |
 |---|---|
 | Release-quality scorecard | [Quality scorecard](docs/QUALITY_SCORECARD.md) |
+| Platform capability and evidence status | [Capability/evidence manifest](docs/CAPABILITY_EVIDENCE.md) |
 | Controlled latency comparison | [Latency bakeoff](docs/LATENCY_BAKEOFF.md) |
 | Loss, recovery, and long-session behavior | [WAN soak testing](docs/WAN_SOAK.md) |
 | Media over QUIC verification | [MoQ smoke testing](docs/MOQ_SMOKE.md) |

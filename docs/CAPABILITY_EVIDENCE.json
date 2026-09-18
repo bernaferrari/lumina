@@ -1,0 +1,134 @@
+{
+  "schema": 1,
+  "manifest_version": "2026-09-18",
+  "product": "LuminaFlex",
+  "scope": "Sunshine integration and related platform/release evidence",
+  "result_values": {
+    "verified": "The named scenario was directly exercised or covered by a focused automated test.",
+    "partial": "Some parts of the named scenario were exercised, but an explicit limitation remains.",
+    "unsupported": "The current implementation deliberately does not provide this capability.",
+    "unknown": "No sufficient evidence is recorded; this is not a passing result."
+  },
+  "entries": [
+    {
+      "id": "sunshine-rust-protocol-tests",
+      "platform": "platform-independent Rust",
+      "backend": "lumina-sunshine + pinned Starfire clean-room protocol core",
+      "build": "Cargo workspace source at version 0.1.0",
+      "scenario": "Codec capability bits, codec-specific SDP, pairing proof rejection, bounded reassembly, packet loss/keyframe recovery, and legacy input encryption tests",
+      "date": "2026-09-18",
+      "result": "verified",
+      "evidence": "Focused lumina-sunshine tests cover protocol fixtures and the chained AES-GCM legacy input envelope.",
+      "limitations": [
+        "Unit and fixture tests do not establish interoperability, sustained playback, audio playback, or reconnect behavior on a device."
+      ]
+    },
+    {
+      "id": "sunshine-android-emulator-hevc",
+      "platform": "Android emulator",
+      "backend": "SunshineSession -> UniFFI -> Android MediaCodec surface",
+      "build": "Android debug APK with arm64-v8a and x86_64 JNI from the 2026-09-17 acceptance build; ARM64 JNI was rebuilt on 2026-09-18",
+      "scenario": "Pair with the Omarchy Sunshine host over the configured Tailscale path and decode a live HEVC stream",
+      "date": "2026-09-17",
+      "result": "partial",
+      "evidence": "Native protocol probes delivered 1,799 HEVC and 1,800 H.264 frames in separate 30-second runs; Android emulator pairing and live HEVC decoding were observed.",
+      "limitations": [
+        "Preview expansion, rotation, sustained playback, and long-session reconnect acceptance remain unknown.",
+        "An emulator is not evidence for physical-device touch, thermal, battery, or latency behavior."
+      ]
+    },
+    {
+      "id": "sunshine-ios-simulator-h264",
+      "platform": "iOS simulator",
+      "backend": "SunshineSession -> Swift LuminaSunshineStream -> AVSampleBufferDisplayLayer",
+      "build": "Matched Rust library and iPhone 16 Pro simulator framework",
+      "scenario": "Pair with the Omarchy Sunshine host and present H.264 access units through the native video surface",
+      "date": "2026-09-17",
+      "result": "partial",
+      "evidence": "The isolated simulator probe presented 1,051 H.264 samples in 35 seconds and the display layer reported rendering.",
+      "limitations": [
+        "This does not establish physical-iPhone latency, energy, HEVC, background/foreground, or full-app touch behavior.",
+        "The iOS XCFramework needs a native rebuild with the current cross-OpenSSL toolchain before current native changes can be claimed in a packaged iOS artifact."
+      ]
+    },
+    {
+      "id": "sunshine-desktop-client",
+      "platform": "Compose Desktop",
+      "backend": "desktop SunshineStreamController",
+      "build": "Current source checkout",
+      "scenario": "Pair, open, decode, and present a Sunshine stream from the desktop target",
+      "date": "2026-09-18",
+      "result": "unsupported",
+      "evidence": "The desktop adapter reports that Sunshine streaming and pairing are currently Android-only; it does not silently claim a desktop surface.",
+      "limitations": [
+        "Desktop Sunshine support requires a separate implementation and acceptance task."
+      ]
+    },
+    {
+      "id": "sunshine-audio-playback",
+      "platform": "Android and iOS Sunshine viewer",
+      "backend": "Sunshine RTSP audio plane",
+      "build": "Current native Sunshine session backend",
+      "scenario": "Receive Sunshine audio and play it through the mobile viewer",
+      "date": "2026-09-18",
+      "result": "unsupported",
+      "evidence": "The native session drains the audio socket for continuity but no Sunshine audio playback path is implemented.",
+      "limitations": [
+        "This is separate from LuminaFlex's non-Sunshine audio paths."
+      ]
+    },
+    {
+      "id": "sunshine-mandatory-media-encryption",
+      "platform": "Android and iOS Sunshine viewer",
+      "backend": "Sunshine RTSP media/control negotiation",
+      "build": "Current native Sunshine session backend",
+      "scenario": "Connect to a Sunshine host that requires mandatory media encryption",
+      "date": "2026-09-18",
+      "result": "unsupported",
+      "evidence": "The RTSP path refuses mandatory media-encryption requests before ANNOUNCE. Legacy Sunshine input remains AES-GCM encrypted on its ordered control channel even when media encryption is disabled.",
+      "limitations": [
+        "No host policy is weakened to make an encrypted-required session appear to work.",
+        "A trusted network does not turn mandatory media-encryption support into a verified capability."
+      ]
+    },
+    {
+      "id": "sunshine-physical-device-acceptance",
+      "platform": "Physical Android and iOS devices",
+      "backend": "Android MediaCodec and iOS VideoToolbox Sunshine surfaces",
+      "build": "Unknown; no physical-device artifact/evidence is recorded in this checkout",
+      "scenario": "Pair, stream, interact, rotate, background/resume, measure latency/energy, and sustain a Sunshine session on physical phones",
+      "date": "2026-09-18",
+      "result": "unknown",
+      "evidence": "No physical Android phone or physical iPhone acceptance artifact is available.",
+      "limitations": [
+        "Do not infer this result from emulator/simulator or compile evidence."
+      ]
+    },
+    {
+      "id": "sunshine-public-offsite-acceptance",
+      "platform": "Off-site/WAN host and viewer",
+      "backend": "Sunshine over an operator-controlled route",
+      "build": "Unknown",
+      "scenario": "Sustained authenticated Sunshine streaming and reconnect over a public/off-site route, including encrypted-required host policy",
+      "date": "2026-09-18",
+      "result": "unknown",
+      "evidence": "The recorded Tailscale lab is not a public-WAN or arbitrary off-site acceptance run.",
+      "limitations": [
+        "No claim is made for Internet routing, NAT/firewall diversity, public relay behavior, or off-site encrypted media."
+      ]
+    },
+    {
+      "id": "sunshine-ci-runtime-equivalence",
+      "platform": "CI runners",
+      "backend": "Gradle/Kotlin platform builds and Rust workspace checks",
+      "build": "Workflow-defined Linux/macOS/Windows/Android/iOS compile and test jobs",
+      "scenario": "Use CI compile/test success as proof of Sunshine runtime behavior on a physical device or packaged artifact",
+      "date": "2026-09-18",
+      "result": "unknown",
+      "evidence": "CI can link platform paths and run shared tests, but the manifest records no physical-device runtime or current packaged iOS Sunshine acceptance.",
+      "limitations": [
+        "CI evidence must not be promoted to a passing physical-device, audio, encrypted-media, desktop, or off-site result."
+      ]
+    }
+  ]
+}

@@ -13,6 +13,10 @@ Apple's `AVSampleBufferDisplayLayer`. Compressed samples stay ordered; decoded
 pixel buffers never cross Kotlin. AV1 is not advertised on this path. iOS device
 codec availability is hardware-checked; the simulator permits software H.264.
 Backgrounding detaches the surface; returning to the foreground reattaches it.
+The desktop target is intentionally separate and currently reports Sunshine
+streaming as unavailable. Sunshine audio is drained for session continuity, not
+played, and hosts requiring mandatory media encryption are rejected. Legacy
+Sunshine input remains encrypted on its ordered control channel.
 
 ## Building
 
@@ -40,14 +44,18 @@ bundle settings. No Sunshine web credentials are embedded in the application.
 On September 17, 2026, an isolated iPhone 16 Pro simulator probe used this Swift
 bridge and the matched Rust library to pair with an Omarchy Sunshine host and
 present 1,051 H.264 samples in 35 seconds. The display layer reported `.rendering`.
-The complete simulator framework also linked, iOS device UI compilation passed,
-and shared tests and Android APK assembly passed. The live probe validates
-native pairing, transport, and presentation; it is not a claim of
+The complete simulator framework linked, and the iOS device UI/shared test/
+Android APK build jobs completed. Those are compile/test observations, not
+physical-device runtime evidence. The live probe validates native pairing,
+transport, and presentation; it is not a claim of
 physical-iPhone latency, energy use, HEVC, or full-app touch acceptance.
 
 Full Unicode typing is still withheld across platforms (`remote-c5d`). Sustained
 stream stability remains tracked separately (`remote-sx7`). This integration
 covers video and existing mouse/key input, not a new Sunshine audio playback path.
+Physical-device, public/off-site, and current packaged-XCFramework runtime
+acceptance are recorded as unknown in the
+[capability/evidence manifest](CAPABILITY_EVIDENCE.json), not as CI passes.
 
 
 September 18 packaging note: shared Kotlin UI compiles with the compact deck, inline keyboard, and zoom-follow changes. Sunshine Desktop resume recovery and the appended HostBusy error are present in native source; Android ARM64 JNI has been rebuilt. The iOS XCFramework still needs a native rebuild with cross OpenSSL before these native changes are available on iOS. Kotlin compilation alone does not verify that runtime.

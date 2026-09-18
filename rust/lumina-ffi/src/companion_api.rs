@@ -1,7 +1,9 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use lumina_core::companion::{CompanionAction, CompanionRequest, CompanionResponse};
+use lumina_core::companion::{
+    CompanionAction, CompanionActionKind, CompanionRequest, CompanionResponse,
+};
 use lumina_core::control::ControlMessage;
 
 use crate::engine::{dispatch_control_message, ENGINE};
@@ -26,7 +28,7 @@ pub fn companion_request(action_json: String) -> String {
         "companion-{}",
         NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed)
     );
-    let is_video_action = action.action_type == "video";
+    let is_video_action = action.kind() == CompanionActionKind::Video;
     let request = CompanionRequest {
         request_id: request_id.clone(),
         action,

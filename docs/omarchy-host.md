@@ -47,9 +47,11 @@ validation of their particular compositor, rather than changing a distro check.
 ## Phone companion and Sunshine
 
 Sunshine compatibility is the primary streaming integration direction. Lumina owns
-its phone interface and semantic desktop controls; Sunshine can supply capture,
-encoding, audio and virtual input. A future native Lumina host remains an optional
-backend. The companion does not embed Moonlight or require launching its app.
+its phone interface and semantic desktop controls; Sunshine supplies capture,
+encoding, and virtual input for the current viewer path. Sunshine audio is drained
+for session continuity but is not played by this integration. A future native
+Lumina host remains an optional backend. The companion does not embed Moonlight or
+require launching its app.
 
 The current milestone adds an authenticated **control-only** connection. On the
 host, inside the logged-in Hyprland session:
@@ -91,12 +93,15 @@ The Sunshine integration includes bounded `/serverinfo` discovery, native pairin
 app listing and an Android streaming/decoder path. On September 17, 2026, the
 Omarchy host delivered 1,799 HEVC and 1,800 H.264 encoded frames in separate
 30-second native protocol checks over Tailscale. Android emulator pairing and
-live HEVC decoding also passed. Preview expansion exposed an input timeout;
+live HEVC decoding were observed. Preview expansion exposed an input timeout;
 fixed decoder-buffer dimensions and reduced UI invalidation are implemented,
 but sustained playback through expansion and rotation still needs acceptance.
 Codec selection prefers AV1, then HEVC, then H.264,
-using the intersection of host capabilities and local decoder support. Audio playback and hosts
-requiring GameStream media/control encryption remain unsupported. The companion
+using the intersection of host capabilities and local decoder support. The iOS
+source path supports H.264/HEVC presentation; its simulator evidence is partial
+and the current XCFramework still needs a native rebuild. Sunshine audio playback
+and mandatory GameStream media encryption remain unsupported. Legacy Sunshine
+input remains encrypted even when media encryption is disabled. The companion
 continues working independently when streaming is unavailable.
 
 For daily use, install a matching host executable as a graphical-session user
@@ -288,10 +293,12 @@ choose **Add & open controls**. Android also opens `lumina://host` links directl
 into that review. The pairing link is a credential: do not publish it or paste it
 into a shared chat. The phone stores its password in CredentialVault.
 
-The current phone experience opens Desktop and Menu controls without video.
-Sunshine pairing and streaming inside Lumina are still in development. Setup is
+The companion experience opens Desktop and Menu controls without video, while the
+separate Sunshine viewer path is available in source on Android and iOS. Setup is
 currently a source-build workflow; a signed, packaged one-click installer and
-physical-phone/offsite acceptance remain release work.
+physical-phone/off-site acceptance remain release work. See the
+[capability/evidence manifest](CAPABILITY_EVIDENCE.md) for what is verified versus
+unknown.
 
 For service diagnostics:
 

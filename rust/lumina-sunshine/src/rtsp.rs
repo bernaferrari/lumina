@@ -6,7 +6,24 @@ use crate::{Codec, Error};
 use starfire_core::rtsp::{AnnounceConfig, RtspClient, RtspSession, SdpInfo, StreamSetup};
 use std::time::Duration;
 
-pub fn handshake(url: &str, cfg: &AnnounceConfig, codec: Codec) -> Result<RtspSession, Error> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientPorts {
+    pub video: u16,
+    pub audio: u16,
+}
+
+impl ClientPorts {
+    fn transport_header(self) -> String {
+        format!("unicast;X-GS-ClientPort={}-{}", self.video, self.audio)
+    }
+}
+
+pub fn handshake(
+    url: &str,
+    cfg: &AnnounceConfig,
+    codec: Codec,
+    client_ports: ClientPorts,
+) -> Result<RtspSession, Error> {
     let mut c = RtspClient::new(url, Duration::from_secs(10))?;
     let gs = ("X-GS-ClientVersion", "14");
     c.request("OPTIONS", None, &[gs], b"")?;
@@ -31,12 +48,13 @@ pub fn handshake(url: &str, cfg: &AnnounceConfig, codec: Codec) -> Result<RtspSe
     let mut session_id = String::new();
     let mut ping_payload = Vec::new();
     let mut connect_data = 0;
+    let transport = client_ports.transport_header();
     for stream in ["video", "audio", "control"] {
         let uri = format!("{target}/streamid={stream}");
         let r = c.request(
             "SETUP",
             Some(&uri),
-            &[("Transport", "unicast;X-GS-ClientPort=50000-50001"), gs],
+            &[("Transport", transport.as_str()), gs],
             b"",
         )?;
         if r.status != 200 {
@@ -185,5 +203,17 @@ mod tests {
         assert!(!requires_encrypted_media(0));
         assert!(!requires_encrypted_media(1));
         assert!(requires_encrypted_media(7));
+    }
+
+    #[test]
+    fn client_ports_are_connection_owned_and_advertised() {
+        assert_eq!(
+            ClientPorts {
+                video: 42_001,
+                audio: 42_002
+            }
+            .transport_header(),
+            "unicast;X-GS-ClientPort=42001-42002"
+        );
     }
 }

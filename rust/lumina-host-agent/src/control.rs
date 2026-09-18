@@ -13,6 +13,7 @@ use crate::curtain;
 use crate::file_ops;
 use crate::input_injection;
 use lumina_capture::list_displays;
+use lumina_core::companion::{CompanionActionKind, CompanionPermission};
 use lumina_core::control::{
     ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
     MSG_COLLAB_PARTICIPANT, MSG_CURTAIN, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK,
@@ -134,12 +135,24 @@ pub async fn run_control_loop(
                 if message.kind == lumina_core::control::MSG_COMPANION_REQUEST {
                     if let Some((media, video_available)) = &companion_media {
                         let response = crate::session_media::handle_companion(
-                            &message, media, permissions.input, *video_available,
-                        ).await;
+                            &message,
+                            media,
+                            permissions.input,
+                            permissions.clipboard,
+                            *video_available,
+                        )
+                        .await;
                         if let Some(response) = response {
                             if response.error.is_none() && permissions.input
                                 && serde_json::from_slice::<lumina_core::companion::CompanionRequest>(&message.payload)
-                                    .is_ok_and(|request| request.action.action_type != "snapshot") {
+                                    .is_ok_and(|request| {
+                                        request.action.kind() != CompanionActionKind::Snapshot
+                                            && matches!(
+                                                request.action.policy().permission,
+                                                CompanionPermission::Input
+                                                    | CompanionPermission::InputAndClipboard,
+                                            )
+                                    }) {
                                 last_input.store(now_millis(), Ordering::Relaxed);
                             }
                             let payload = serde_json::to_vec(&response)

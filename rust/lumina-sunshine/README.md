@@ -17,23 +17,29 @@ see `NOTICE-STARFIRE`.
 ## Current limits and validation
 
 Android has an independent MediaCodec surface and explicit start/stop in the
-companion viewport. Shared UI currently enforces AV1; HEVC is implemented at
-the protocol/decoder boundary but is not enabled as an automatic fallback.
-The available Vega host advertises HEVC/H.264 only. Live acceptance is pending
-the user's codec choice and entering Lumina's PIN in Sunshine's web interface.
-Do not describe the current implementation as a verified live stream.
+streaming viewport. The Android adapter selects the intersection of host
+advertising and local decoder support for AV1, HEVC, or H.264. iOS has a separate
+Swift `AVSampleBufferDisplayLayer` surface for H.264 and HEVC; the desktop
+adapter deliberately reports Sunshine streaming as unavailable.
 
-The transport currently negotiates plaintext media/control. Hosts requiring
-encrypted media are rejected without changing their policy. For remote use,
-encrypted media support remains required unless using a trusted encrypted
-network such as Tailscale with compatible Sunshine policy. Audio is drained
-for session continuity but not played. Desktop/iOS surfaces are unsupported.
+The recorded Android emulator and iOS simulator observations are partial
+evidence, not a general release claim. See
+[`docs/CAPABILITY_EVIDENCE.json`](../../docs/CAPABILITY_EVIDENCE.json) for the
+dated scenarios and limits.
+
+Sunshine media remains plaintext-only in this backend: hosts requiring mandatory
+media encryption are rejected without changing their policy. Legacy Sunshine
+input is still AES-GCM encrypted on one ordered control channel even when media
+encryption is disabled. Audio is drained for session continuity but not played.
+Physical-device, sustained/reconnect, public/off-site, and packaged iOS
+acceptance remain unknown unless the manifest records new evidence.
 Custom Sunshine ports and IPv6 are not yet supported by the FFI.
 
 Tests cover codec bits, codec-specific SDP, server PIN proof rejection,
-multiblock assembly, stale packets, keyframe recovery, and reconstruction of
-a captured HEVC frame with packet loss. They do not replace a real Android
-session, sustained playback, or reconnect acceptance test.
+multiblock assembly, stale packets, keyframe recovery, legacy input encryption,
+and reconstruction of a captured HEVC frame with packet loss. They do not
+replace a real device session, sustained playback, audio playback, mandatory
+media-encryption support, or reconnect acceptance test.
 
 The opt-in `probe` example uses `SUNSHINE_HOST`, `SUNSHINE_PIN`, and
 `SUNSHINE_CODEC` (`av1`, `hevc`, or `h264`). Start it while entering the same
