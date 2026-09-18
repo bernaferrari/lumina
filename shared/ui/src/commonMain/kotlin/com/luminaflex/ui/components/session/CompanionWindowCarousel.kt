@@ -49,6 +49,20 @@ internal fun confirmedCarouselRequest(
         (requestedRevision != null && snapshotRevision > requestedRevision)
 }
 
+internal const val carouselRequestFallbackDelayMillis = 2_000L
+
+internal fun shouldExpireCarouselRequest(
+    currentAddress: String?,
+    currentRevision: Long?,
+    requestAddress: String?,
+    requestRevision: Long?,
+    elapsedMillis: Long,
+    timeoutMillis: Long = carouselRequestFallbackDelayMillis,
+): Boolean = currentAddress != null &&
+    currentAddress == requestAddress &&
+    currentRevision == requestRevision &&
+    elapsedMillis >= timeoutMillis
+
 /** Square window tiles; a user fling focuses once, host updates never echo input. */
 @Composable
 internal fun CompanionWindowCarousel(
@@ -85,17 +99,25 @@ internal fun CompanionWindowCarousel(
             val latestWindows by rememberUpdatedState(windows)
             val latestEnabled by rememberUpdatedState(enabled)
             val latestInvoke by rememberUpdatedState(invoke)
+            val latestSnapshotRevision by rememberUpdatedState(snapshot.revision)
             var requestedAddress by remember { mutableStateOf<String?>(null) }
             var requestedRevision by remember { mutableStateOf<Long?>(null) }
             var userScroll by remember { mutableStateOf(false) }
             val focusedAddress = windows.firstOrNull { it.focused }?.address
-            // Revisioned hosts clear the pending tile only after a newer host
-            // snapshot confirms or rejects the request. Older hosts retain the
-            // bounded timeout fallback because they cannot identify a response.
             LaunchedEffect(requestedAddress, requestedRevision) {
-                if (requestedAddress != null && requestedRevision == null) {
-                    delay(2000)
+                val requestAddress = requestedAddress ?: return@LaunchedEffect
+                val requestRevision = requestedRevision
+                delay(carouselRequestFallbackDelayMillis)
+                if (shouldExpireCarouselRequest(
+                        currentAddress = requestedAddress,
+                        currentRevision = requestedRevision,
+                        requestAddress = requestAddress,
+                        requestRevision = requestRevision,
+                        elapsedMillis = carouselRequestFallbackDelayMillis,
+                    )
+                ) {
                     requestedAddress = null
+                    requestedRevision = null
                 }
             }
             // Geometry changes must not retarget a gesture or trigger a second snap.
@@ -133,7 +155,7 @@ internal fun CompanionWindowCarousel(
                         latestWindows.getOrNull(page)?.let { window ->
                             if (latestEnabled && !window.focused) {
                                 requestedAddress = window.address
-                                requestedRevision = snapshot.revision.takeIf { it > 0L }
+                                requestedRevision = latestSnapshotRevision.takeIf { it > 0L }
                                 latestInvoke(DesktopCompanionAction("focus_window", window.address))
                             }
                         }
@@ -157,7 +179,7 @@ internal fun CompanionWindowCarousel(
                         onClick = {
                             if (!window.focused) {
                                 requestedAddress = window.address
-                                requestedRevision = snapshot.revision.takeIf { it > 0L }
+                                requestedRevision = latestSnapshotRevision.takeIf { it > 0L }
                                 invoke(DesktopCompanionAction("focus_window", window.address))
                             }
                             scope.launch { pager.animateScrollToPage(page) }

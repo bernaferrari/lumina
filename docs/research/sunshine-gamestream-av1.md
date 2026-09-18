@@ -13,9 +13,10 @@ this product.
 This is a dated feasibility note, not the current capability contract. Since it
 was written, LuminaFlex added a native bounded session path, Android MediaCodec
 and iOS `AVSampleBufferDisplayLayer` adapters, and live emulator/simulator
-observations. Desktop Sunshine, Sunshine audio playback, mandatory media
+observations. Desktop Sunshine and Sunshine audio playback now have bounded
+source-level paths, while live host interoperability, mandatory media
 encryption, physical-device acceptance, and public/off-site acceptance remain
-unsupported or unknown as recorded in the [capability/evidence manifest](../CAPABILITY_EVIDENCE.json).
+partial or unknown as recorded in the [capability/evidence manifest](../CAPABILITY_EVIDENCE.json).
 The historical blockers below describe the state on 2026-09-17 and should not
 be read as saying that no session state machine exists today.
 

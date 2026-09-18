@@ -80,4 +80,43 @@ class CompanionWindowsTest {
             confirmedCarouselRequest("window-a", null, 0, "window-b"),
         )
     }
+
+    @Test fun carouselRequestFallbackExpiresUnchangedRequestWithoutHostConfirmation() {
+        assertFalse(
+            shouldExpireCarouselRequest(
+                "window-a",
+                12,
+                "window-a",
+                12,
+                elapsedMillis = 1_999,
+            ),
+        )
+        assertTrue(
+            shouldExpireCarouselRequest(
+                "window-a",
+                12,
+                "window-a",
+                12,
+                elapsedMillis = 2_000,
+            ),
+        )
+        assertFalse(
+            shouldExpireCarouselRequest(
+                "window-b",
+                12,
+                "window-a",
+                12,
+                elapsedMillis = 2_000,
+            ),
+        )
+        assertFalse(
+            shouldExpireCarouselRequest(
+                "window-a",
+                13,
+                "window-a",
+                12,
+                elapsedMillis = 2_000,
+            ),
+        )
+    }
 }
