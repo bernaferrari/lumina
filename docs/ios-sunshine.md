@@ -55,9 +55,11 @@ physical-device runtime evidence. The live probe validates native pairing,
 transport, and presentation; it is not a claim of
 physical-iPhone latency, energy use, HEVC, or full-app touch acceptance.
 
-Full Unicode typing is still withheld across platforms (`remote-c5d`). Sustained
-stream stability remains tracked separately (`remote-sx7`). This integration
-covers video and existing mouse/key input, not a new Sunshine audio playback path.
+The host-side Unicode text path now uses bounded `wtype` or `wl-copy` delivery
+on Linux and reports an explicit unavailable state when neither backend exists;
+live editor acceptance remains unverified. Sustained stream stability remains
+tracked separately (`remote-sx7`). This integration covers video and existing
+mouse/key input; iOS Sunshine audio playback remains unwired.
 Physical-device, public/off-site, and current packaged-XCFramework runtime
 acceptance are recorded as unknown in the
 [capability/evidence manifest](CAPABILITY_EVIDENCE.json), not as CI passes.

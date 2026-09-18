@@ -41,10 +41,7 @@ pub struct UInputBackend {
 
 impl UInputBackend {
     pub fn access_available() -> bool {
-        OpenOptions::new()
-            .write(true)
-            .open("/dev/uinput")
-            .is_ok()
+        OpenOptions::new().write(true).open("/dev/uinput").is_ok()
     }
 
     /// Create the virtual input device. Failure is returned, rather than
