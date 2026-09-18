@@ -125,31 +125,28 @@ internal fun SessionControlDeck(
                 val toolHeight = maxHeight
                 Box(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                                snapshot?.workspaces?.distinctBy { it.id }?.forEach { workspace ->
-                                    TextButton(
-                                        onClick = { onInvokeAction(DesktopCompanionAction("workspace", workspace.id.toString())) },
-                                        enabled = enabled,
-                                        shape = RoundedCornerShape(4.dp),
-                                        colors = ButtonDefaults.textButtonColors(
-                                            containerColor = if (workspace.active) accent.copy(alpha = .14f) else Color.Transparent,
-                                            contentColor = if (workspace.active) accent else fg.copy(alpha = .65f)),
-                                        contentPadding = PaddingValues(0.dp),
-                                        modifier = Modifier.width(40.dp).height(48.dp).semantics {
-                                            contentDescription = "Workspace ${workspace.id}"
-                                            selected = workspace.active
-                                        },
-                                    ) { Text(workspace.id.toString(), style = MaterialTheme.typography.labelLarge) }
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            BoxWithConstraints(Modifier.weight(1f)) {
+                                val workspaces = snapshot?.workspaces?.distinctBy { it.id }.orEmpty()
+                                val tabWidth = (maxWidth / workspaces.size.coerceAtLeast(1)).coerceIn(32.dp, 44.dp)
+                                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                    workspaces.forEach { workspace ->
+                                        TextButton(
+                                            onClick = { onInvokeAction(DesktopCompanionAction("workspace", workspace.id.toString())) },
+                                            enabled = enabled,
+                                            shape = RoundedCornerShape(4.dp),
+                                            colors = ButtonDefaults.textButtonColors(
+                                                containerColor = if (workspace.active) accent.copy(alpha = .14f) else Color.Transparent,
+                                                contentColor = if (workspace.active) accent else fg.copy(alpha = .65f)),
+                                            contentPadding = PaddingValues(0.dp),
+                                            modifier = Modifier.width(tabWidth).height(48.dp).semantics {
+                                                contentDescription = "Workspace ${workspace.id}"
+                                                selected = workspace.active
+                                            },
+                                        ) { Text(workspace.id.toString(), style = MaterialTheme.typography.labelLarge) }
+                                    }
                                 }
                             }
-                            val videoStatus = when {
-                                !sunshineVideoEnabled -> "Video off"
-                                sunshineState.phase == com.luminaflex.engine.sunshine.SunshineStreamPhase.FAILED -> null
-                                sunshineState.phase == com.luminaflex.engine.sunshine.SunshineStreamPhase.STREAMING -> null
-                                else -> "Connecting"
-                            }
-                            videoStatus?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = .65f)) }
                             val connecting = (loading && snapshot == null) ||
                                 (sunshineVideoEnabled && sunshineIdentityAvailable && sunshineError == null &&
                                     sunshineState.phase in listOf(com.luminaflex.engine.sunshine.SunshineStreamPhase.IDLE, com.luminaflex.engine.sunshine.SunshineStreamPhase.WAITING_FOR_SURFACE, com.luminaflex.engine.sunshine.SunshineStreamPhase.CONNECTING))
@@ -160,11 +157,12 @@ internal fun SessionControlDeck(
                                     IconButton(onClick = { toolPage = "deck" }) { Icon(CompanionToolbarIcons.Deck, "Deck", tint = fg, modifier = Modifier.size(22.dp)) }
                                     IconButton(onClick = { toolPage = "menu" }) { Icon(CompanionToolbarIcons.Menu, "Menu", tint = fg, modifier = Modifier.size(22.dp)) }
                                 }
-                                if (canUndo && enabled) TextButton(onClick = onUndo) { Text("Undo") }
                                 var connectionMenu by remember { mutableStateOf(false) }
                                 Box {
-                                    IconButton(onClick = { connectionMenu = true }) { Icon(Icons.Rounded.MoreHoriz, "Session options") }
+                                    IconButton(onClick = { connectionMenu = true }) { Icon(Icons.Rounded.Tune, "Session controls") }
                                     DropdownMenu(connectionMenu, { connectionMenu = false }) {
+                                        if (canUndo && enabled) DropdownMenuItem(text = { Text("Undo") },
+                                            onClick = { connectionMenu = false; onUndo() })
                                         SunshinePointerMode.entries.forEach { mode ->
                                             DropdownMenuItem(text = { Text("${mode.name} mode") },
                                                 trailingIcon = { if (pointerMode == mode) Icon(Icons.Rounded.Check, "Selected") },
