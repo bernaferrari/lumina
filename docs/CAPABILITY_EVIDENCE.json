@@ -190,10 +190,10 @@
       "build": "Current shared engine source",
       "scenario": "Legacy and versioned control/video intent negotiation handles unknown optional features and rejects unsupported versions with bounded errors",
       "date": "2026-09-18",
-      "result": "verified",
-      "evidence": "Focused desktop engine tests cover legacy compatibility, common-mode negotiation, unknown-feature ignoring, payload bounds, and stable unsupported-version responses.",
+      "result": "partial",
+      "evidence": "Focused Kotlin engine tests plus 49 lumina-core and 16 lumina-transport tests cover legacy compatibility, versioned wire parsing, common-mode validation, unknown-feature ignoring, payload bounds, and stable unsupported-version acknowledgements.",
       "limitations": [
-        "This is a local protocol-contract test; old/new peer interoperability and network transport behavior remain unexercised."
+        "The wire parser and session-intent implementation are locally tested, but old/new peer interoperability and network transport behavior remain unexercised."
       ]
     },
     {
