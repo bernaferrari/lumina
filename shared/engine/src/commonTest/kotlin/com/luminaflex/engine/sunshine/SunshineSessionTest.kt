@@ -7,8 +7,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertContentEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class SunshineSessionTest {
@@ -125,5 +127,37 @@ class SunshineSessionTest {
     @Test fun closePreventsStart() = runBlocking<Unit> {
         val session = SunshineSession(FakeBackend()); session.close()
         assertFailsWith<IllegalStateException> { session.start(request()) }
+    }
+
+    @Test fun retainsCpuFrameForScreenshotCapture() = runBlocking {
+        val pixels = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
+        val session = SunshineSession(object : SunshineSessionBackend<String> {
+            override suspend fun open(request: SunshineStreamRequest, surface: String): SunshineSessionConnection =
+                object : SunshineSessionConnection {
+                    private var delivered = false
+
+                    override suspend fun poll(): SunshineDecodedFrame? {
+                        if (delivered) {
+                            delay(1_000)
+                            return null
+                        }
+                        delivered = true
+                        return SunshineDecodedFrame(2, 1, rgba = pixels, stride = 8)
+                    }
+
+                    override suspend fun sendInput(event: SunshineInputEvent) = Unit
+                    override suspend fun close() = Unit
+                }
+        })
+        session.attachSurface("desktop")
+        session.start(request())
+        waitFor { session.state.value.phase == SunshineStreamPhase.STREAMING }
+
+        val screenshot = assertNotNull(session.state.value.lastFrame)
+        assertEquals(2, screenshot.width)
+        assertEquals(1, screenshot.height)
+        assertEquals(8, screenshot.stride)
+        assertContentEquals(pixels, screenshot.rgba)
+        session.close()
     }
 }
