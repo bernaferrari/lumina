@@ -45,12 +45,13 @@ class HostRegistry {
 
     suspend fun snapshot(): List<RegisteredHost> = mutex.withLock { hosts.values.toList() }
 
-    suspend fun toRemoteHosts(): List<RemoteHost> = snapshot().map { entry ->
+    // Cached endpoints remain useful for connection attempts, but are not presence.
+    suspend fun toRemoteHosts(discoveredIds: Set<String>): List<RemoteHost> = snapshot().filter { it.id in discoveredIds }.map { entry ->
         RemoteHost(
             id = entry.id,
             displayName = entry.displayName,
             platform = entry.platform,
-            online = true,
+            online = entry.path != ConnectivityPath.PRECONNECT,
             address = entry.address,
             port = entry.port,
             path = entry.path,

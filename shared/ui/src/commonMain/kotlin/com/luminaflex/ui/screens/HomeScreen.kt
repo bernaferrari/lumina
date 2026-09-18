@@ -82,6 +82,7 @@ import com.luminaflex.ui.res.*
 import com.luminaflex.ui.theme.LuminaExpressiveMotion
 import com.luminaflex.ui.viewmodel.HomeViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
@@ -142,6 +143,15 @@ fun HomeScreen(
     LaunchedEffect(homeResumeToken) {
         if (homeResumeToken > 0) {
             viewModel.onReturnedFromSession()
+        }
+    }
+
+    LaunchedEffect(state.settings.autoFindDevices, homeResumeToken) {
+        if (state.settings.autoFindDevices) {
+            while (true) {
+                delay(30_000)
+                viewModel.discoverHosts(showErrors = false)
+            }
         }
     }
 
@@ -301,7 +311,7 @@ fun HomeScreen(
 
                     if (!prefersSettingsDialog) {
                         OmarchyHome(
-                            hosts = (state.savedHosts + state.hosts).distinctBy { it.id },
+                            hosts = (state.hosts + state.savedHosts).distinctBy { it.id }.sortedByDescending { it.online },
                             discovering = state.isDiscovering,
                             error = state.error,
                             onAdd = { showOmarchySetup = true },
