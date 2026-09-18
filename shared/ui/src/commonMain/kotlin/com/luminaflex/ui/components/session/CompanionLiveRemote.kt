@@ -24,10 +24,20 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.*
 import com.luminaflex.engine.sunshine.*
 import com.luminaflex.ui.render.SunshineVideoSurface
+
+internal enum class CompanionRemoteLayout {
+    STACKED,
+    SPLIT,
+}
+
+/** Keep a roomy landscape surface from making the video compete with its dock. */
+internal fun companionRemoteLayout(width: Dp, height: Dp): CompanionRemoteLayout =
+    if (width >= 640.dp && height >= 360.dp) CompanionRemoteLayout.SPLIT else CompanionRemoteLayout.STACKED
 
 /** One persistent video surface. Tools open above it without detaching the decoder. */
 @Composable
@@ -238,8 +248,7 @@ internal fun CompanionLiveRemote(
                 }
             }
         }
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (videoWanted) video(Modifier.weight(1f).fillMaxWidth()) else Spacer(Modifier.weight(1f))
+        val keyboardPanel: @Composable () -> Unit = {
             CompanionStreamKeyboard(
                 visible = streamKeyboardVisibility(keyboard, keyboardGate),
                 draft = keyboardDraft,
@@ -254,7 +263,28 @@ internal fun CompanionLiveRemote(
                 onDismiss = { keyboard = false },
                 onInput = { controller?.sendInput(it) },
             )
-            if ((!keyboard || !keyboardGate.enabled) && (controlsExpanded || !videoWanted)) dock(Modifier.fillMaxWidth())
+        }
+        val layout = companionRemoteLayout(maxWidth, maxHeight)
+        if (layout == CompanionRemoteLayout.SPLIT) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (videoWanted) video(Modifier.weight(1f).fillMaxHeight()) else Spacer(Modifier.weight(1f))
+                VerticalDivider(color = colors.onSurface.copy(alpha = 0.10f))
+                Column(
+                    Modifier.widthIn(min = 288.dp, max = 360.dp).fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    keyboardPanel()
+                    if ((!keyboard || !keyboardGate.enabled) && (controlsExpanded || !videoWanted)) {
+                        dock(Modifier.fillMaxWidth().weight(1f))
+                    }
+                }
+            }
+        } else {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (videoWanted) video(Modifier.weight(1f).fillMaxWidth()) else Spacer(Modifier.weight(1f))
+                keyboardPanel()
+                if ((!keyboard || !keyboardGate.enabled) && (controlsExpanded || !videoWanted)) dock(Modifier.fillMaxWidth())
+            }
         }
     }
     if (pairingDialog) {

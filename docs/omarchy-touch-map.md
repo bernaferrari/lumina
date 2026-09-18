@@ -40,7 +40,7 @@ This map describes the phone controls that LuminaFlex can safely offer for an Om
 
 - Running windows come from the host's live Hyprland `clients` snapshot. Installed applications are not currently enumerated or launchable; an app launcher needs a separate, explicitly allowlisted host capability.
 - A swipe emits at most one semantic action when it crosses the threshold. A cancelled drag, a disabled/watch-only state, a stale snapshot, or a boundary swipe emits nothing.
-- The phone keeps the semantic controls usable without video. The Sunshine client adds preview as a separate session path without changing the focus/workspace/menu action vocabulary; its platform limits are recorded in the capability/evidence manifest.
+- The phone keeps the semantic controls usable without video. The Sunshine client adds preview as a separate session path without changing the focus/workspace/menu action vocabulary; its platform limits are recorded in the capability/evidence manifest. Roomy landscape, tablet, and desktop surfaces use a split video/control layout with a fixed-width dock, while portrait and short-height surfaces keep the stacked layout so video and touch targets retain usable space.
 
 ## Action feedback and reconnection
 
