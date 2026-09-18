@@ -56,10 +56,10 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-            HorizontalPager(state = pager, pageSize = PageSize.Fixed(76.dp),
-                contentPadding = PaddingValues(horizontal = ((maxWidth - 76.dp) / 2).coerceAtLeast(0.dp)), pageSpacing = 4.dp,
+            HorizontalPager(state = pager, pageSize = PageSize.Fixed(156.dp),
+                contentPadding = PaddingValues(horizontal = ((maxWidth - 156.dp) / 2).coerceAtLeast(0.dp)), pageSpacing = 8.dp,
                 flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(5)),
-                key = { windows[it].address }, modifier = Modifier.fillMaxWidth().height(66.dp)) { page ->
+                key = { windows[it].address }, modifier = Modifier.fillMaxWidth().height(64.dp)) { page ->
                 val window = windows[page]
                 Column(Modifier.fillMaxWidth().graphicsLayer {
                     val distance = abs((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
@@ -70,13 +70,16 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
                     Surface(onClick = {
                         if (pager.settledPage == page) { if (enabled) invoke(DesktopCompanionAction("focus_window", window.address)) }
                         else scope.launch { pager.animateScrollToPage(page) }
-                    }, enabled = enabled, shape = RoundedCornerShape(10.dp),
-                        color = if (pager.currentPage == page) MaterialTheme.colorScheme.primary.copy(alpha = .14f) else MaterialTheme.colorScheme.onSurface.copy(alpha = .045f),
+                    }, enabled = enabled, shape = RoundedCornerShape(8.dp),
+                        color = if (pager.currentPage == page) MaterialTheme.colorScheme.primary.copy(alpha = .14f) else MaterialTheme.colorScheme.surface,
                         border = if (pager.currentPage == page) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = .5f)) else null,
-                        modifier = Modifier.size(44.dp).semantics { stateDescription = if (window.focused) "Focused window" else "Tap to focus window" }) {
-                        Box(Modifier.padding(8.dp), contentAlignment = Alignment.Center) { WindowStoryIcon(window, Modifier.size(26.dp)) }
+                        modifier = Modifier.fillMaxWidth().height(52.dp).semantics { stateDescription = if (window.focused) "Focused window" else "Tap to focus window" }) {
+                        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (window.icon != null) WindowStoryIcon(window, Modifier.size(24.dp))
+                            else Text(companionWindowLabel(window).take(1), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.width(24.dp))
+                            Text(companionWindowLabel(window), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        }
                     }
-                    Text(companionWindowLabel(window), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

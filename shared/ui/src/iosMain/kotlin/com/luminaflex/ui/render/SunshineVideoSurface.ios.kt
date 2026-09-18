@@ -19,7 +19,9 @@ import platform.CoreGraphics.CGAffineTransformMakeTranslation
 @Composable
 actual fun SunshineVideoSurface(controller: SunshineStreamController, modifier: Modifier, viewportZoom: Float, viewportPanX: Float, viewportPanY: Float, videoWidth: Int, videoHeight: Int) {
     val density = LocalDensity.current.density
-    val view = remember(controller) { LuminaGpuVideoView().apply { userInteractionEnabled = false } }
+    // Keep the native layer translucent so letterboxing reveals the themed
+    // Compose parent instead of the native view's default black fill.
+    val view = remember(controller) { LuminaGpuVideoView().apply { userInteractionEnabled = false; opaque = false; backgroundColor = platform.UIKit.UIColor.clearColor } }
     DisposableEffect(controller, view) {
         controller.attachSurface(view)
         val center = NSNotificationCenter.defaultCenter

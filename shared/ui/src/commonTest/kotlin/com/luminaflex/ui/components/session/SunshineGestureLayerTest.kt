@@ -30,6 +30,31 @@ class SunshineGestureLayerTest {
         assertEquals(Offset.Zero, SunshineViewportMath.clampPan(display, video, 1f, Offset(10f, 10f)))
     }
 
+    @Test fun pointerFollowIsStableAtFitAndInTheViewportCenter() {
+        val fit = SunshineViewportMath.followPointer(display, video, SunshineViewportTransform(), Offset(4f, 300f))
+        assertEquals(SunshineViewportTransform(), fit)
+        val zoomed = SunshineViewportTransform(2f, Offset.Zero)
+        assertEquals(zoomed, SunshineViewportMath.followPointer(display, video, zoomed, Offset(500f, 300f)))
+    }
+
+    @Test fun pointerFollowMovesTowardAnEdgeAndRespectsPanBounds() {
+        val zoomed = SunshineViewportTransform(2f, Offset.Zero)
+        val next = SunshineViewportMath.followPointer(display, video, zoomed, Offset(2f, 300f))
+        assertTrue(next.pan.x > 0f)
+
+        val bounded = SunshineViewportMath.followPointer(display, video, SunshineViewportTransform(2f, Offset(499f, 0f)), Offset(0f, 300f), maxStepFraction = 1f)
+        assertEquals(500f, bounded.pan.x, 0.001f)
+    }
+
+    @Test fun trackedVideoPointerPansWithoutNeedingTheFingerAtAnEdge() {
+        val zoomed = SunshineViewportTransform(2f, Offset.Zero)
+        val next = SunshineViewportMath.followVideoPointer(display, video, zoomed, Offset(video.width, video.height / 2f))
+        assertTrue(next.pan.x < 0f)
+
+        val bounded = SunshineViewportMath.followVideoPointer(display, video, SunshineViewportTransform(2f, Offset(-499f, 0f)), Offset(video.width, video.height / 2f), maxStepFraction = 1f)
+        assertEquals(-500f, bounded.pan.x, 0.001f)
+    }
+
     @Test fun inertiaDecaysAndIsBounded() {
         val initial = Offset(2400f, 0f)
         val config = TrackpadInertiaConfig(maxDurationMillis = 300L)

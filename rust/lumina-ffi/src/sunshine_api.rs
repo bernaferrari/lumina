@@ -21,6 +21,9 @@ pub enum SunshineError {
     Session,
     #[error("Sunshine stream has stopped")]
     Stopped,
+    /// Appended to preserve the wire discriminants of the existing variants.
+    #[error("Sunshine is busy with another client and this client could not resume its session")]
+    HostBusy,
 }
 
 fn validate_host(host: &str) -> Result<(), SunshineError> {
@@ -122,6 +125,7 @@ impl SunshineConnection {
         };
         let session = Session::start(&host, &identity, config).map_err(|error| match error {
             lumina_sunshine::Error::CodecUnavailable { .. } => SunshineError::UnsupportedCodec,
+            lumina_sunshine::Error::HostBusy => SunshineError::HostBusy,
             _ => SunshineError::Session,
         })?;
         let session = Arc::new(Mutex::new(Some(session)));

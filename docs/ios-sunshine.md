@@ -48,3 +48,6 @@ physical-iPhone latency, energy use, HEVC, or full-app touch acceptance.
 Full Unicode typing is still withheld across platforms (`remote-c5d`). Sustained
 stream stability remains tracked separately (`remote-sx7`). This integration
 covers video and existing mouse/key input, not a new Sunshine audio playback path.
+
+
+September 18 packaging note: shared Kotlin UI compiles with the compact deck, inline keyboard, and zoom-follow changes. Sunshine Desktop resume recovery and the appended HostBusy error are present in native source; Android ARM64 JNI has been rebuilt. The iOS XCFramework still needs a native rebuild with cross OpenSSL before these native changes are available on iOS. Kotlin compilation alone does not verify that runtime.

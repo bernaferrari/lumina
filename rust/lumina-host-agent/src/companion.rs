@@ -27,6 +27,11 @@ mod companion_overview;
 #[path = "companion_remote.rs"]
 mod companion_remote;
 
+#[path = "companion_text.rs"]
+mod companion_text;
+#[path = "companion_workspaces.rs"]
+mod companion_workspaces;
+
 const IPC_TIMEOUT: Duration = Duration::from_millis(600);
 const MAX_IPC_BYTES: usize = 1024 * 1024;
 const MAX_ITEMS: usize = 256;
@@ -57,6 +62,7 @@ fn handle_sync(request: &CompanionRequest, allow_input: bool) -> CompanionRespon
         "move_window_to_workspace" if allow_input => {
             dispatch_move_window(request.action.target.as_deref())
         }
+        "paste_text" if allow_input => dispatch_paste_text(request.action.target.as_deref()),
         "remote_key" if allow_input => dispatch_remote_key(request.action.target.as_deref()),
         "shortcut" if allow_input => dispatch_shortcut(request.action.target.as_deref()),
         "focus_left" | "focus_right" | "focus_up" | "focus_down" | "workspace_next"
@@ -85,6 +91,7 @@ fn handle_sync(request: &CompanionRequest, allow_input: bool) -> CompanionRespon
         | "theme"
         | "menu_action"
         | "move_window_to_workspace"
+        | "paste_text"
         | "remote_key" => Err("companion actions are disabled".to_owned()),
         _ => Err("unsupported companion action".to_owned()),
     };
@@ -128,6 +135,9 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
             companion_remote::available(&version, active_window.as_ref(), &clients)
         }) {
             capabilities.push("remote_navigation".to_owned());
+            if Path::new("/usr/bin/wl-copy").is_file() {
+                capabilities.push("paste_text".to_owned());
+            }
         }
         let mut asset_budget = MAX_ASSET_RESPONSE_BYTES;
         let windows = clients
@@ -191,6 +201,11 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
                 }
             })
             .collect::<Vec<_>>();
+        let workspaces = companion_workspaces::merge_declared_slots(
+            workspaces,
+            &companion_workspaces::declared_ids(),
+            active_id,
+        );
 
         Ok(DesktopCompanionSnapshot {
             schema: 1,
@@ -253,12 +268,7 @@ fn focused_preview(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, St
 fn dispatch_workspace(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
     let target = parse_workspace_target(target)?;
     let workspaces = ipc_json("workspaces")?;
-    if !workspaces
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|workspace| workspace.get("id").and_then(as_i32) == Some(target))
-    {
+    if !companion_workspaces::is_declared_or_live(target, &workspaces) {
         return Err("workspace target is stale or unavailable".to_owned());
     }
     dispatch_workspace_command(target)?;
@@ -294,7 +304,15 @@ fn dispatch_move_window(target: Option<&str>) -> Result<DesktopCompanionSnapshot
     let target = companion_overview::MoveWindowTarget::parse(target)?;
     // Never act on the phone's cached overview without rechecking live state.
     let clients = ipc_json("clients")?;
-    let workspaces = ipc_json("workspaces")?;
+    let mut workspaces = ipc_json("workspaces")?;
+    // The bar advertises empty slots before Hyprland creates them.
+    if let Some(items) = workspaces.as_array_mut() {
+        for id in companion_workspaces::declared_ids() {
+            if !items.iter().any(|item| item.get("id").and_then(as_i32) == Some(id)) {
+                items.push(serde_json::json!({ "id": id }));
+            }
+        }
+    }
     target.validate_current(&clients, &workspaces)?;
     let (legacy, lua) = target.commands();
     dispatch_legacy_or_lua(&legacy, &lua)?;
@@ -304,6 +322,26 @@ fn dispatch_move_window(target: Option<&str>) -> Result<DesktopCompanionSnapshot
 #[cfg(not(target_os = "linux"))]
 fn dispatch_move_window(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
     Err("Hyprland companion is only supported on Linux".to_owned())
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_paste_text(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    let text = companion_text::validate(target)?;
+    let version = ipc_json("version")?;
+    let active = ipc_json("activewindow")?;
+    let clients = ipc_json("clients")?;
+    if !companion_remote::available(&version, Some(&active), &clients) {
+        return Err("Paste requires a focused native Wayland app and supported Hyprland version".into());
+    }
+    let lua = companion_remote::uses_lua(&version).ok_or("Paste is unavailable")?;
+    companion_text::copy(text)?;
+    ipc_command(companion_text::command(lua))?;
+    snapshot()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dispatch_paste_text(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
+    Err("Wayland clipboard paste is only available on Linux".into())
 }
 
 #[cfg(target_os = "linux")]

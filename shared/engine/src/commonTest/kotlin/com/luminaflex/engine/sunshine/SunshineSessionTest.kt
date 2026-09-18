@@ -31,6 +31,23 @@ class SunshineSessionTest {
         }
     }
 
+    @Test fun reportsOwnedResumeFailureAsBusyInsteadOfGenericStreamError() = runBlocking {
+        val backend = object : SunshineSessionBackend<String> {
+            override suspend fun open(request: SunshineStreamRequest, surface: String): SunshineSessionConnection {
+                throw SunshineHostBusyException()
+            }
+        }
+        val session = SunshineSession(backend)
+        session.attachSurface("a")
+        session.start(request())
+        waitFor { session.state.value.phase == SunshineStreamPhase.FAILED }
+        assertEquals(
+            "Sunshine has an active session that could not be resumed.",
+            session.state.value.error,
+        )
+        session.close()
+    }
+
     private fun request() = SunshineStreamRequest("host", "identity", "h264")
 
     private suspend fun waitFor(check: () -> Boolean) = withTimeout(5_000) {

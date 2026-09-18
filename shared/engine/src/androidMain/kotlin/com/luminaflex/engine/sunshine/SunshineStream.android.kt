@@ -52,6 +52,9 @@ internal class AndroidSunshineSessionBackend : SunshineSessionBackend<Surface> {
                 request.width.toUInt(), request.height.toUInt(), request.fps.toUInt(), request.bitrateKbps.toUInt(),
             )
             return AndroidSunshineSessionConnection(native, decoder, request)
+        } catch (_: uniffi.lumina_ffi.SunshineException.HostBusy) {
+            decoder.release()
+            throw SunshineHostBusyException()
         } catch (error: Exception) {
             Log.e("LuminaSunshine", "Failed to open Sunshine stream (${request.codec})", error)
             decoder.release()

@@ -54,6 +54,11 @@ class CompanionDeckLayoutTest {
                 scene.draw("initial-$width")
                 val tab = scene.nodes().single { it.hasText("Deck") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 assertTrue(tab.config[SemanticsActions.OnClick].action!!.invoke())
+                // Let the modal sheet finish its entrance before measuring hit areas.
+                repeat(40) { frame ->
+                    Snapshot.sendApplyNotifications()
+                    scene.render((frame + 1) * 16_666_667L)
+                }
                 scene.draw("deck-$width-$height")
                 val pads = snapshot.shortcuts.map { shortcut ->
                     scene.nodes().single { it.hasText(shortcut.label) && it.config.getOrNull(SemanticsActions.OnClick) != null }
