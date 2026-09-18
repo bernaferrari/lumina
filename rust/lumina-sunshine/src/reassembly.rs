@@ -264,6 +264,25 @@ mod tests {
     }
 
     #[test]
+    fn deterministic_malformed_datagram_sweep_never_panics() {
+        let mut state = 0x243f_6a88u32;
+        for length in 0..=MAX_PACKET + 32 {
+            let mut bytes = Vec::with_capacity(length);
+            for _ in 0..length {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                bytes.push(state as u8);
+            }
+            let mut reassembler = Reassembler::new(Codec::Hevc);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = reassembler.push(&bytes);
+            }));
+            assert!(result.is_ok(), "random video datagram panicked at {length}");
+        }
+    }
+
+    #[test]
     fn malformed_frame_metadata_is_rejected_and_cannot_poison_the_next_frame() {
         let mut r = Reassembler::new(Codec::Hevc);
         let mut malformed = packet(1, 0, 1, &[0, 0, 0, 2, 9, 0, 0, 0, 8]);
