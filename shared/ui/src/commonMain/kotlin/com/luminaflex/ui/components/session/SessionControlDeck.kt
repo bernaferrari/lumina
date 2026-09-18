@@ -157,7 +157,7 @@ internal fun SessionControlDeck(
 
                 Column(
                     Modifier.weight(1f, fill = fullScreen)
-                        .then(if (selectedPage != "remote" || !boundedRemote) Modifier.verticalScroll(contentScrollState) else Modifier)
+                        .then(if (selectedPage != "desktop" && (selectedPage != "remote" || !boundedRemote)) Modifier.verticalScroll(contentScrollState) else Modifier)
                         .padding(horizontal = if (selectedPage == "remote") 8.dp else 16.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
@@ -210,7 +210,7 @@ internal fun SessionControlDeck(
                                 }
                             } else {
                                 pages.SaveableStateProvider("desktop") {
-                                    CompanionDesktopPage(snapshot, enabled, onInvokeAction)
+                                    CompanionDesktopPage(snapshot, enabled, onInvokeAction, preview, previewLoading, onPreview)
                                 }
                             }
                         }

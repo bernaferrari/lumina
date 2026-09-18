@@ -1,126 +1,201 @@
 package com.luminaflex.ui.components.session
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.*
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
-/** One list of real windows; workspace changes and window moves are separate actions. */
+/** The filmstrip is the selection model: browse locally, focus once after snapping. */
 @Composable
-internal fun CompanionDesktopPage(snapshot: DesktopCompanionSnapshot, enabled: Boolean, invoke: (DesktopCompanionAction) -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
-    var searching by rememberSaveable { mutableStateOf(false) }
-    var showAll by rememberSaveable { mutableStateOf(false) }
-    var layout by rememberSaveable { mutableStateOf(false) }
-    var workspaceMenu by remember { mutableStateOf(false) }
+internal fun CompanionDesktopPage(
+    snapshot: DesktopCompanionSnapshot,
+    enabled: Boolean,
+    invoke: (DesktopCompanionAction) -> Unit,
+    preview: DesktopCompanionPreview? = null,
+    previewLoading: Boolean = false,
+    onPreview: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     val active = snapshot.workspaces.firstOrNull { it.active }
-    val windows = companionVisibleWindows(snapshot, query, showAll).distinctBy { it.address }
-    val colors = MaterialTheme.colorScheme
-
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Windows", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
-            IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
-                Icon(if (searching) Icons.Rounded.Close else Icons.Rounded.Search, if (searching) "Close window search" else "Search windows")
+    val windows = snapshot.windows.filter { active == null || it.workspaceId == active.id }.distinctBy { it.address }.sortedBy { it.address }
+    // Only actual host images are cached, never synthetic thumbnails or another window's image.
+    val previews = remember { mutableStateMapOf<String, ImageBitmap>() }
+    LaunchedEffect(preview) {
+        val address = preview?.windowAddress
+        val asset = preview?.asset
+        if (address != null && asset != null) decodeCompanionPreview(asset)?.let { bitmap ->
+            previews.remove(address)
+            if (previews.size >= 8) previews.remove(previews.keys.first())
+            previews[address] = bitmap
+        }
+    }
+    LaunchedEffect(snapshot.windows.map { it.address }) {
+        previews.keys.filter { address -> snapshot.windows.none { it.address == address } }.forEach(previews::remove)
+    }
+    val focusedAddress = snapshot.windows.firstOrNull { it.focused }?.address
+    LaunchedEffect(focusedAddress, "focused_preview" in snapshot.capabilities) {
+        if (focusedAddress != null && "focused_preview" in snapshot.capabilities) onPreview()
+    }
+    if (windows.isEmpty()) {
+        Box(modifier.fillMaxWidth().heightIn(min = 200.dp), contentAlignment = Alignment.Center) { Text("No open windows in this workspace.") }
+        WorkspacePicker(snapshot, enabled, invoke)
+        return
+    }
+    key(active?.id, windows.map { it.address }) {
+        val pager = rememberPagerState(initialPage = windows.indexOfFirst { it.focused }.coerceAtLeast(0), pageCount = { windows.size })
+        val scope = rememberCoroutineScope()
+        val latestEnabled by rememberUpdatedState(enabled)
+        val latestInvoke by rememberUpdatedState(invoke)
+        val latestWindows by rememberUpdatedState(windows)
+        val selected = windows[pager.currentPage.coerceIn(windows.indices)]
+        // First composition is observational. Polling host titles/focus must not restart this collector.
+        LaunchedEffect(pager) {
+            snapshotFlow { pager.settledPage }.distinctUntilChanged().drop(1).collect { page ->
+                latestWindows.getOrNull(page)?.let { window ->
+                    if (latestEnabled && !window.focused) latestInvoke(DesktopCompanionAction("focus_window", window.address))
+                }
             }
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                TextButton(onClick = { workspaceMenu = true }) {
-                    Text(if (showAll || active == null) "All workspaces" else workspaceLabel(active))
-                    Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
-                }
-                DropdownMenu(expanded = workspaceMenu, onDismissRequest = { workspaceMenu = false }) {
-                    DropdownMenuItem(text = { Text("All workspaces") }, onClick = { showAll = true; layout = false; workspaceMenu = false })
-                    snapshot.workspaces.distinctBy { it.id }.forEach { workspace ->
-                        DropdownMenuItem(text = { Text(workspaceLabel(workspace)) }, enabled = enabled || workspace.active,
-                            onClick = {
-                                workspaceMenu = false; showAll = false
-                                if (!workspace.active && enabled) invoke(DesktopCompanionAction("workspace", workspace.id.toString()))
-                            })
+        BoxWithConstraints(modifier.fillMaxSize()) {
+            val bounded = constraints.hasBoundedHeight
+            val landscape = bounded && maxWidth > maxHeight
+            val stage: @Composable (Modifier) -> Unit = { stageModifier ->
+                WindowStoryStage(selected, previews[selected.address], previewLoading && selected.focused,
+                    "focused_preview" in snapshot.capabilities, stageModifier)
+            }
+            val dock: @Composable (Modifier) -> Unit = { dockModifier ->
+                Column(dockModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f)) { WorkspacePicker(snapshot, enabled, invoke) }
+                        WindowStoryActions(selected, snapshot, enabled, invoke, onPreview)
+                    }
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val pageWidth = 80.dp
+                        HorizontalPager(
+                            state = pager, pageSize = PageSize.Fixed(pageWidth),
+                            contentPadding = PaddingValues(horizontal = ((maxWidth - pageWidth) / 2).coerceAtLeast(0.dp)),
+                            pageSpacing = 8.dp,
+                            flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(5)),
+                            key = { windows[it].address },
+                            modifier = Modifier.fillMaxWidth().height(100.dp).semantics { contentDescription = "Window carousel. Swipe to switch windows." },
+                        ) { page ->
+                            val window = windows[page]
+                            val distance = abs((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
+                            Column(Modifier.fillMaxWidth().graphicsLayer { scaleX = 1f - distance * .12f; scaleY = scaleX },
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Surface(
+                                    onClick = {
+                                        if (pager.settledPage == page && !pager.isScrollInProgress) {
+                                            if (enabled && !window.focused) invoke(DesktopCompanionAction("focus_window", window.address))
+                                        } else scope.launch { pager.animateScrollToPage(page) }
+                                    },
+                                    shape = CircleShape, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .06f),
+                                    border = BorderStroke(1.5.dp, if (pager.currentPage == page) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = .3f)),
+                                    modifier = Modifier.size(60.dp).semantics {
+                                        contentDescription = "Show ${window.app}: ${window.title}"
+                                        this.selected = pager.currentPage == page
+                                    },
+                                ) {
+                                    Box(Modifier.padding(10.dp), contentAlignment = Alignment.Center) { WindowStoryIcon(window, Modifier.size(32.dp)) }
+                                }
+                                Text(window.app.ifBlank { "App" }, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
             }
-            if (!showAll && query.isBlank() && windows.isNotEmpty()) TextButton(onClick = { layout = !layout }) {
-                Icon(if (layout) Icons.Rounded.ViewList else Icons.Rounded.Dashboard, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (layout) "List" else "Layout")
+            if (landscape) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                stage(Modifier.weight(1f).fillMaxHeight())
+                dock(Modifier.width(240.dp))
+            } else Column(Modifier.fillMaxWidth().then(if (bounded) Modifier.fillMaxHeight() else Modifier), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                stage(if (bounded) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth().height(320.dp))
+                dock(Modifier.fillMaxWidth())
             }
-        }
-        if (searching) OutlinedTextField(
-            value = query, onValueChange = { query = it }, singleLine = true,
-            label = { Text("Search all windows") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
-            modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
-        )
-        if (layout && query.isBlank() && !showAll) {
-            CompanionWindowOverview(snapshot, enabled, invoke)
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                windows.forEach { window ->
-                    key(window.address) { DesktopWindowRow(window, snapshot, enabled, showAll || query.isNotBlank(), invoke) }
-                }
-            }
-            if (windows.isEmpty()) Text(
-                if (query.isNotBlank()) "No windows match “${query.trim()}”." else "No open windows here.",
-                modifier = Modifier.padding(vertical = 24.dp), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
-            )
         }
     }
 }
 
-private fun workspaceLabel(workspace: DesktopCompanionWorkspace): String =
+@Composable
+private fun WindowStoryStage(window: DesktopCompanionWindow, image: ImageBitmap?, loading: Boolean, canPreview: Boolean, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.onSurface.copy(alpha = .035f)), contentAlignment = Alignment.Center) {
+            if (image != null) Image(image, "Preview of ${window.app}", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            else Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(24.dp)) {
+                WindowStoryIcon(window, Modifier.size(40.dp))
+                Text(if (loading) "Loading preview…" else if (canPreview) "Waiting for window preview" else "Preview unavailable", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            if (loading) LinearProgressIndicator(Modifier.align(Alignment.BottomCenter).fillMaxWidth())
+        }
+        Text(window.title.ifBlank { window.app }, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}
+
+@Composable
+private fun WindowStoryIcon(window: DesktopCompanionWindow, modifier: Modifier) {
+    val icon = remember(window.icon) { window.icon?.let { decodeCompanionIcon(it.dataBase64, it.mimeType, it.width, it.height) } }
+    if (icon != null) Image(icon, null, modifier, contentScale = ContentScale.Fit)
+    else Icon(Icons.Rounded.DesktopWindows, null, modifier, tint = MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun WorkspacePicker(snapshot: DesktopCompanionSnapshot, enabled: Boolean, invoke: (DesktopCompanionAction) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    val active = snapshot.workspaces.firstOrNull { it.active }
+    Box {
+        TextButton(onClick = { expanded = true }) {
+            Text(active?.let(::workspaceLabel) ?: "Workspaces", style = MaterialTheme.typography.labelMedium)
+            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(18.dp))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            snapshot.workspaces.distinctBy { it.id }.forEach { workspace ->
+                DropdownMenuItem(text = { Text(workspaceLabel(workspace)) }, enabled = enabled || workspace.active,
+                    onClick = { expanded = false; if (enabled && !workspace.active) invoke(DesktopCompanionAction("workspace", workspace.id.toString())) })
+            }
+        }
+    }
+}
+
+private fun workspaceLabel(workspace: DesktopCompanionWorkspace) =
     if (workspace.name.isBlank() || workspace.name == workspace.id.toString()) "Workspace ${workspace.id}" else "${workspace.id} · ${workspace.name}"
 
 @Composable
-private fun DesktopWindowRow(window: DesktopCompanionWindow, snapshot: DesktopCompanionSnapshot, enabled: Boolean, showWorkspace: Boolean, invoke: (DesktopCompanionAction) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    var menu by remember { mutableStateOf(false) }
-    val icon = remember(window.icon) { window.icon?.let { decodeCompanionIcon(it.dataBase64, it.mimeType, it.width, it.height) } }
-    val destinations = snapshot.workspaces.filter { it.id > 0 && it.id != window.workspaceId }.distinctBy { it.id }
-    val canMove = "move_window_to_workspace" in snapshot.capabilities && destinations.isNotEmpty()
-    Surface(
-        onClick = { invoke(DesktopCompanionAction("focus_window", window.address)) }, enabled = enabled,
-        color = if (window.focused) colors.primary.copy(alpha = 0.09f) else colors.surface,
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth().semantics { stateDescription = if (window.focused) "Focused window" else "Tap to focus window" },
-    ) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 88.dp).padding(start = 14.dp, top = 14.dp, bottom = 14.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Surface(shape = RoundedCornerShape(10.dp), color = colors.onSurface.copy(alpha = 0.05f)) {
-                Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                    if (icon != null) Image(icon, null, Modifier.size(30.dp))
-                    else Icon(Icons.Rounded.DesktopWindows, null, Modifier.size(24.dp), tint = colors.onSurfaceVariant)
-                }
+private fun WindowStoryActions(window: DesktopCompanionWindow, snapshot: DesktopCompanionSnapshot, enabled: Boolean, invoke: (DesktopCompanionAction) -> Unit, onPreview: () -> Unit) {
+    var expanded by remember(window.address) { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) { Icon(Icons.Rounded.MoreHoriz, "Window actions") }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text("Refresh preview") }, enabled = window.focused && "focused_preview" in snapshot.capabilities, onClick = { expanded = false; onPreview() })
+            if (window.focused) listOf("semantic:fullscreen" to "Fullscreen", "semantic:floating" to if (window.floating) "Tile window" else "Float window").forEach { (id, label) ->
+                DropdownMenuItem(text = { Text(label) }, enabled = companionQuickAction(snapshot, enabled, id) != null,
+                    onClick = { expanded = false; companionQuickAction(snapshot, enabled, id)?.let(invoke) })
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(window.app.ifBlank { "Application" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (window.title.isNotBlank() && window.title != window.app) Text(window.title, style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (showWorkspace) Text("Workspace ${window.workspaceId}", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            if ("move_window_to_workspace" in snapshot.capabilities) snapshot.workspaces.filter { it.id > 0 && it.id != window.workspaceId }.distinctBy { it.id }.forEach { destination ->
+                DropdownMenuItem(text = { Text("Move to ${workspaceLabel(destination).replaceFirstChar { it.lowercase() }}") }, enabled = enabled,
+                    onClick = { expanded = false; companionMoveAction(snapshot, enabled, window.address, destination.id)?.let(invoke) })
             }
-            if (window.focused) Icon(Icons.Rounded.Check, "Active window", Modifier.size(16.dp), tint = colors.primary)
-            if (canMove) Box {
-                IconButton(onClick = { menu = true }, enabled = enabled) { Icon(Icons.Rounded.MoreHoriz, "Actions for ${window.app}") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    destinations.forEach { destination ->
-                        DropdownMenuItem(text = { Text("Move to ${workspaceLabel(destination).replaceFirstChar { it.lowercase() }}") }, onClick = {
-                            menu = false
-                            companionMoveAction(snapshot, enabled, window.address, destination.id)?.let(invoke)
-                        })
-                    }
-                }
-            } else Spacer(Modifier.width(8.dp))
         }
     }
 }

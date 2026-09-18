@@ -1,13 +1,14 @@
 package com.luminaflex.ui.components.session
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -18,42 +19,48 @@ import kotlin.test.*
 
 @OptIn(ExperimentalComposeUiApi::class)
 class CompanionDesktopPageTest {
-    @Test fun windowListFocusesCorrectWindowAndKeepsLayoutOptional() {
-        val snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false,
-            workspaces = listOf(DesktopCompanionWorkspace(1, "1", true, 3), DesktopCompanionWorkspace(2, "Code", false, 0)),
-            windows = listOf(
-                DesktopCompanionWindow("0x1", "Daily notes", "Obsidian", 1, focused = true),
-                DesktopCompanionWindow("0x2", "Omarchy — Documentation", "Chromium", 1, focused = false),
-                DesktopCompanionWindow("0x3", "~/projects/lumina", "Terminal", 1, focused = false)),
-            capabilities = listOf("move_window_to_workspace"))
-        for ((width, height) in listOf(390 to 844, 844 to 390)) {
+    @Test fun flingUpdatesStoryAndFocusesOnlyAfterSettling() {
+        for (enabled in listOf(true, false)) for ((width, height) in listOf(390 to 844, 844 to 390)) {
             val actions = mutableListOf<DesktopCompanionAction>()
+            val snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false,
+                workspaces = listOf(DesktopCompanionWorkspace(1, "1", true, 3)),
+                windows = listOf(
+                    DesktopCompanionWindow("0x1", "Daily notes", "Obsidian", 1, focused = true),
+                    DesktopCompanionWindow("0x2", "Omarchy — Documentation", "Chromium", 1, focused = false),
+                    DesktopCompanionWindow("0x3", "~/projects/lumina", "Terminal", 1, focused = false)))
             val scene = ImageComposeScene(width, height, Density(1f)) {
                 LuminaTheme(darkTheme = true, dynamicColor = false) {
-                    Surface { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-                        CompanionDesktopPage(snapshot, true, actions::add)
-                    } }
+                    Surface { CompanionDesktopPage(snapshot, enabled, actions::add, modifier = Modifier.fillMaxSize().padding(16.dp)) }
                 }
             }
             fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
             fun nodes() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+            fun render() { Snapshot.sendApplyNotifications(); scene.render() }
             try {
-                Snapshot.sendApplyNotifications()
+                render()
+                assertTrue(actions.isEmpty(), "Opening the page must not change host focus")
+                val carousel = nodes().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Window carousel. Swipe to switch windows.") == true }
+                val bounds = carousel.boundsInRoot
+                assertTrue(bounds.height <= 110f && bounds.bottom <= height)
+                val start = Offset(bounds.center.x + 65f, bounds.center.y)
+                scene.sendPointerEvent(PointerEventType.Press, start, type = PointerType.Touch, timeMillis = 100)
+                scene.sendPointerEvent(PointerEventType.Move, start - Offset(35f, 0f), type = PointerType.Touch, timeMillis = 140)
+                render()
+                scene.sendPointerEvent(PointerEventType.Move, start - Offset(110f, 0f), type = PointerType.Touch, timeMillis = 180)
+                render()
+                assertTrue(actions.isEmpty(), "Dragging must not spam host focus")
+                scene.sendPointerEvent(PointerEventType.Release, start - Offset(110f, 0f), type = PointerType.Touch, timeMillis = 190)
+                repeat(100) { render(); Thread.sleep(10) }
+                val selected = nodes().single { it.config.getOrNull(SemanticsProperties.Selected) == true && it.config.getOrNull(SemanticsProperties.ContentDescription)?.any { text -> text.startsWith("Show ") } == true }
+                val description = selected.config[SemanticsProperties.ContentDescription].first()
+                val target = snapshot.windows.single { description == "Show ${it.app}: ${it.title}" }
+                assertNotEquals("0x1", target.address)
+                assertTrue(nodes().any { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == target.title } == true }, "Upper story follows the carousel")
+                if (enabled) assertEquals(listOf(DesktopCompanionAction("focus_window", target.address)), actions)
+                else assertTrue(actions.isEmpty(), "View-only browsing must never control the host")
                 val image = scene.render()
-                val file = File("build/outputs/desktop-redesign/$width.png")
+                val file = File("build/outputs/window-stories/$width.png")
                 file.parentFile.mkdirs(); file.writeBytes(image.encodeToData()!!.bytes)
-                assertFalse(nodes().any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.any { text -> text.startsWith("Workspace layout") } == true })
-                val browser = nodes().single { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Chromium" } == true && it.config.getOrNull(SemanticsActions.OnClick) != null }
-                assertTrue(browser.boundsInRoot.height >= 48f)
-                assertTrue(browser.config[SemanticsActions.OnClick].action!!.invoke())
-                assertEquals(listOf(DesktopCompanionAction("focus_window", "0x2")), actions)
-                val options = nodes().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Actions for Chromium") == true && it.config.getOrNull(SemanticsActions.OnClick) != null }
-                assertTrue(options.config[SemanticsActions.OnClick].action!!.invoke())
-                Snapshot.sendApplyNotifications(); scene.render()
-                val move = nodes().single { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Move to 2 · Code" } == true && it.config.getOrNull(SemanticsActions.OnClick) != null }
-                assertTrue(move.config[SemanticsActions.OnClick].action!!.invoke())
-                assertEquals(companionMoveAction(snapshot, true, "0x2", 2), actions.last())
-                assertEquals(2, actions.size, "Opening window options must not focus its parent row")
             } finally { scene.close() }
         }
     }
