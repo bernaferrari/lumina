@@ -69,6 +69,7 @@ acceptance are recorded as unknown in the
 September 18 packaging note: shared Kotlin UI compiles with the compact deck,
 inline keyboard, and zoom-follow changes. Sunshine Desktop resume recovery and
 the appended HostBusy error are present in native source; Android ARM64 JNI has
-been rebuilt. The iOS XCFramework still needs a native rebuild with cross
-OpenSSL before the current native source changes are available in a packaged
-app. Kotlin compilation alone does not verify that runtime.
+been rebuilt. The release iOS XCFramework and Swift/C bindings were rebuilt
+locally from the current Rust source, and `check-ios-artifact.sh` passed for the
+device and simulator slices. This is still not a signed Xcode app or physical-
+device runtime evidence.

@@ -652,6 +652,15 @@ public protocol SunshineConnectionProtocol: AnyObject, Sendable {
      */
     func pollAudio() throws  -> SunshineAudioFrame?
 
+    /**
+     * Poll and decode one Sunshine video access unit to bounded RGBA pixels.
+     *
+     * This is primarily the desktop fallback boundary: Android uses MediaCodec
+     * surfaces and iOS uses its native sample-buffer presenter. The decoder is
+     * retained per connection so reference frames never cross sessions.
+     */
+    func pollDecodedFrame() throws  -> LuminaVideoFrame?
+
     func pollFrame() throws  -> LuminaEncodedPacket?
 
     /**
@@ -770,6 +779,21 @@ open func mediaQueueStats()throws  -> SunshineMediaQueueStats  {
 open func pollAudio()throws  -> SunshineAudioFrame?  {
     return try  FfiConverterOptionTypeSunshineAudioFrame.lift(try rustCallWithError(FfiConverterTypeSunshineError_lift) {
     uniffi_lumina_ffi_fn_method_sunshineconnection_poll_audio(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+
+    /**
+     * Poll and decode one Sunshine video access unit to bounded RGBA pixels.
+     *
+     * This is primarily the desktop fallback boundary: Android uses MediaCodec
+     * surfaces and iOS uses its native sample-buffer presenter. The decoder is
+     * retained per connection so reference frames never cross sessions.
+     */
+open func pollDecodedFrame()throws  -> LuminaVideoFrame?  {
+    return try  FfiConverterOptionTypeLuminaVideoFrame.lift(try rustCallWithError(FfiConverterTypeSunshineError_lift) {
+    uniffi_lumina_ffi_fn_method_sunshineconnection_poll_decoded_frame(
             self.uniffiCloneHandle(),$0
     )
 })
@@ -6440,6 +6464,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_sunshineconnection_poll_audio() != 64773) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_sunshineconnection_poll_decoded_frame() != 20333) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_sunshineconnection_poll_frame() != 10521) {

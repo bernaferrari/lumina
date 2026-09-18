@@ -103,11 +103,15 @@ fixed decoder-buffer dimensions and reduced UI invalidation are implemented,
 but sustained playback through expansion and rotation still needs acceptance.
 Codec selection prefers AV1, then HEVC, then H.264,
 using the intersection of host capabilities and local decoder support. The iOS
-source path supports H.264/HEVC presentation; its simulator evidence is partial
-and the current XCFramework still needs a native rebuild. Desktop Sunshine now
+source path supports H.264/HEVC presentation; its simulator evidence is partial,
+and the current release XCFramework was rebuilt locally on September 18 with
+source/header/static-library consistency checks. Desktop Sunshine now
 has a bounded Rust-decoder/Compose playback path, but no live desktop acceptance
 run is recorded. Sunshine audio playback is wired for Android and desktop source
-builds; iOS audio and mandatory GameStream media encryption remain unsupported.
+builds, and the iOS source path drains generated PCM through a bounded native
+audio queue. The native session negotiates Sunshine's RI-key control/video/audio
+media modes and fails closed on unsupported mandatory flags. Physical-device,
+mandatory-media interoperability, and sustained playback evidence remain open.
 Legacy Sunshine
 input remains encrypted even when media encryption is disabled. The companion
 continues working independently when streaming is unavailable.
