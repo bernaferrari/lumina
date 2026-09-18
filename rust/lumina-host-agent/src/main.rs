@@ -42,7 +42,9 @@ use lumina_core::file_transfer::set_incoming_directory;
 use lumina_core::protocol::VideoPacket;
 use lumina_crypto::keys::KeyPair;
 use lumina_crypto::{encrypt_video_payload, Encryptor, LABEL_VIDEO_S2C};
-use lumina_encode::video::{EncodedVideoFrame, VideoEncoderBackend, VideoEncoderConfig};
+use lumina_encode::video::{
+    EncodedVideoFrame, PendingOutput, VideoEncoderBackend, VideoEncoderConfig,
+};
 use lumina_encode::{compute_motion_diff, MotionMetrics};
 use lumina_transport::quic::{QuicConfig, QuicServer};
 use lumina_transport::relay::{RelayConfig, RelayConnector};
@@ -57,6 +59,27 @@ use trust_store::{DeviceTrustStore, TrustedCredential};
 const CHANGE_SKIP_THRESHOLD: f64 = 0.3;
 
 const CAPTURE_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StaticCaptureAction {
+    Encode,
+    FlushPending,
+    Skip,
+}
+
+fn static_capture_action(
+    force_keyframe: bool,
+    dirty_empty: bool,
+    pending_output: PendingOutput,
+) -> StaticCaptureAction {
+    if force_keyframe || !dirty_empty {
+        StaticCaptureAction::Encode
+    } else if pending_output.can_flush() {
+        StaticCaptureAction::FlushPending
+    } else {
+        StaticCaptureAction::Skip
+    }
+}
 
 /// Monotonic counter for direct-QUIC session ids used in audit records.
 static SESSION_ID: AtomicU64 = AtomicU64::new(1);
@@ -1327,15 +1350,18 @@ fn run_capture_encode_loop(
                 height: frame.height,
             }]
         });
-        // rav1e needs future input to emit buffered frames, including the last
-        // desktop update. Preserve its cadence even when capture is unchanged.
-        let can_skip_static = video_codec != VideoCodec::Av1;
-        if can_skip_static && !force_keyframe && dirty.is_empty() {
-            debug!("Skipping encode: frame identical (0 dirty regions)");
+        // Static AV1 captures may skip work, except when the encoder explicitly
+        // grants a bounded duplicate budget to release a buffered real frame.
+        let static_action =
+            static_capture_action(force_keyframe, dirty.is_empty(), encoder.pending_output());
+        if static_action == StaticCaptureAction::Skip {
+            debug!(pending = ?encoder.pending_output(), "Skipping encode: frame identical");
             next_frame += frame_interval;
             thread::sleep(next_frame.saturating_duration_since(Instant::now()));
             continue;
         }
+        let flush_pending = static_action == StaticCaptureAction::FlushPending;
+        let can_skip_static = video_codec != VideoCodec::Av1;
         let full_frame = dirty.len() == 1
             && dirty[0].x == 0
             && dirty[0].y == 0
@@ -1350,11 +1376,19 @@ fn run_capture_encode_loop(
             );
         }
 
-        let motion = previous
-            .as_ref()
-            .map(|prev| MotionMetrics::from_diff(&compute_motion_diff(prev, &frame)))
-            .unwrap_or_default();
-        if can_skip_static && !force_keyframe && motion.change_percentage < CHANGE_SKIP_THRESHOLD {
+        let motion = if flush_pending {
+            MotionMetrics::default()
+        } else {
+            previous
+                .as_ref()
+                .map(|prev| MotionMetrics::from_diff(&compute_motion_diff(prev, &frame)))
+                .unwrap_or_default()
+        };
+        if !flush_pending
+            && can_skip_static
+            && !force_keyframe
+            && motion.change_percentage < CHANGE_SKIP_THRESHOLD
+        {
             next_frame += frame_interval;
             thread::sleep(next_frame.saturating_duration_since(Instant::now()));
             continue;
@@ -1366,18 +1400,19 @@ fn run_capture_encode_loop(
         // frames instead of allocating a fresh Vec every time.
         let mut packet_buf = std::mem::take(&mut *packet_pool.lock());
         let encode_started = Instant::now();
-        if let Err(error) =
+        let encode_result = if flush_pending {
+            debug!("Flushing one bounded AV1 duplicate");
+            encoder.flush_pending_into(&frame, &mut packet_buf)
+        } else {
             encoder.encode_into(&frame, force_keyframe, &motion, &dirty, &mut packet_buf)
-        {
+        };
+        if let Err(error) = encode_result {
             warn!("video encode failed: {error}");
             packet_buf.clear();
             *packet_pool.lock() = packet_buf;
             next_frame += frame_interval;
             thread::sleep(next_frame.saturating_duration_since(Instant::now()));
             continue;
-        }
-        if let Ok(extra) = encoder.drain_packets() {
-            packet_buf.extend(extra);
         }
         let encode_us = encode_started.elapsed().as_micros() as u64;
         lumina_core::pipeline_latency::record_sample(
@@ -1502,6 +1537,34 @@ mod tests {
         assert_eq!(
             check_session_timeouts(0, 0, Some(u64::MAX), Some(u64::MAX)),
             None
+        );
+    }
+
+    #[test]
+    fn static_capture_action_flushes_once_then_skips() {
+        assert_eq!(
+            static_capture_action(false, true, PendingOutput::Flushable { remaining: 2 }),
+            StaticCaptureAction::FlushPending
+        );
+        assert_eq!(
+            static_capture_action(false, true, PendingOutput::Held),
+            StaticCaptureAction::Skip
+        );
+        assert_eq!(
+            static_capture_action(false, true, PendingOutput::None),
+            StaticCaptureAction::Skip
+        );
+    }
+
+    #[test]
+    fn static_capture_action_keeps_first_and_changed_frames() {
+        assert_eq!(
+            static_capture_action(true, true, PendingOutput::None),
+            StaticCaptureAction::Encode
+        );
+        assert_eq!(
+            static_capture_action(false, false, PendingOutput::Held),
+            StaticCaptureAction::Encode
         );
     }
 }
