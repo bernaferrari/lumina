@@ -1,8 +1,8 @@
 use serde_json::Value;
-use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
+use std::collections::VecDeque;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Arc, Condvar, Mutex,
 };
 use std::thread::JoinHandle;
 use tracing::warn;
@@ -36,6 +36,77 @@ pub enum InputStatus {
     BackendUnavailable,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InputFailureReason {
+    QueueOverflow,
+    BackendStopped,
+    BackendUnavailable,
+}
+
+impl InputFailureReason {
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::QueueOverflow => "queue_overflow",
+            Self::BackendStopped => "backend_stopped",
+            Self::BackendUnavailable => "backend_unavailable",
+        }
+    }
+
+    pub const fn user_message(self) -> &'static str {
+        match self {
+            Self::QueueOverflow => {
+                "Remote input stopped: the host input queue overflowed. Reconnect to resume control."
+            }
+            Self::BackendStopped => {
+                "Remote input stopped: the native input backend exited. Reconnect to resume control."
+            }
+            Self::BackendUnavailable => {
+                "Remote input unavailable: the host could not start its native input owner."
+            }
+        }
+    }
+
+    const fn status(self) -> InputStatus {
+        match self {
+            Self::QueueOverflow => InputStatus::QueueOverflow,
+            Self::BackendStopped => InputStatus::BackendStopped,
+            Self::BackendUnavailable => InputStatus::BackendUnavailable,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InputFailedEvent {
+    pub reason: InputFailureReason,
+    /// Recreating the session owner is a deliberate recovery action. The
+    /// failed owner is never silently restarted in-place.
+    pub recoverable: bool,
+}
+
+impl InputFailedEvent {
+    pub const fn code(self) -> &'static str {
+        self.reason.code()
+    }
+
+    /// Stable control payload text. It retains a machine-readable event
+    /// prefix while remaining useful to older callers that only expose chat.
+    pub fn wire_message(self) -> String {
+        format!(
+            "input_failed code={} recoverable={} message={}",
+            self.code(),
+            self.recoverable,
+            self.reason.user_message()
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InputState {
+    Idle,
+    Active,
+    Failed(InputFailedEvent),
+}
+
 impl InputStatus {
     pub const fn is_failure(self) -> bool {
         matches!(
@@ -47,15 +118,18 @@ impl InputStatus {
     /// Stable, user-visible text for the host-to-viewer status event.
     pub const fn user_message(self) -> Option<&'static str> {
         match self {
-            Self::QueueOverflow => Some(
-                "Remote input stopped: the host input queue overflowed. Reconnect to resume control.",
-            ),
-            Self::BackendStopped => Some(
-                "Remote input stopped: the native input backend exited. Reconnect to resume control.",
-            ),
-            Self::BackendUnavailable => Some(
-                "Remote input unavailable: the host could not start its native input owner.",
-            ),
+            Self::QueueOverflow => Some(InputFailureReason::QueueOverflow.user_message()),
+            Self::BackendStopped => Some(InputFailureReason::BackendStopped.user_message()),
+            Self::BackendUnavailable => Some(InputFailureReason::BackendUnavailable.user_message()),
+            Self::Accepted | Self::Ignored => None,
+        }
+    }
+
+    const fn failure_reason(self) -> Option<InputFailureReason> {
+        match self {
+            Self::QueueOverflow => Some(InputFailureReason::QueueOverflow),
+            Self::BackendStopped => Some(InputFailureReason::BackendStopped),
+            Self::BackendUnavailable => Some(InputFailureReason::BackendUnavailable),
             Self::Accepted | Self::Ignored => None,
         }
     }
@@ -70,7 +144,8 @@ pub struct InputInjector {
     owner: Option<NativeOwner>,
     reverse_scroll: bool,
     pending_status: Option<InputStatus>,
-    reported_status: Option<InputStatus>,
+    failure: Option<InputFailedEvent>,
+    failure_reported: bool,
 }
 
 enum InputCommand {
@@ -83,10 +158,107 @@ enum InputCommand {
 }
 
 struct NativeOwner {
-    tx: SyncSender<InputCommand>,
+    queue: Arc<InputQueue>,
+    cancelled: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+struct InputQueue {
+    capacity: usize,
+    state: Mutex<QueueState>,
+    wake: Condvar,
     cancelled: Arc<AtomicBool>,
     failure: Arc<Mutex<Option<InputStatus>>>,
-    thread: Option<JoinHandle<()>>,
+}
+
+struct QueueState {
+    commands: VecDeque<InputCommand>,
+    closed: bool,
+}
+
+impl InputQueue {
+    fn new(
+        capacity: usize,
+        cancelled: Arc<AtomicBool>,
+        failure: Arc<Mutex<Option<InputStatus>>>,
+    ) -> Self {
+        Self {
+            capacity: capacity.max(1),
+            state: Mutex::new(QueueState {
+                commands: VecDeque::new(),
+                closed: false,
+            }),
+            wake: Condvar::new(),
+            cancelled,
+            failure,
+        }
+    }
+
+    fn send(&self, command: InputCommand) -> Result<(), InputStatus> {
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(self.status().unwrap_or(InputStatus::BackendStopped));
+        }
+
+        let mut state = self.state.lock().map_err(|_| InputStatus::BackendStopped)?;
+        if state.closed || self.cancelled.load(Ordering::Acquire) {
+            return Err(self.status().unwrap_or(InputStatus::BackendStopped));
+        }
+
+        if state.commands.len() < self.capacity {
+            state.commands.push_back(command);
+            self.wake.notify_one();
+            return Ok(());
+        }
+
+        // Motion is the only lossy/coalescible command. Replacing the
+        // trailing motion preserves ordering across every key/button edge.
+        if matches!(&command, InputCommand::Move(..))
+            && matches!(state.commands.back(), Some(InputCommand::Move(..)))
+        {
+            *state.commands.back_mut().expect("motion was just matched") = command;
+            return Ok(());
+        }
+
+        drop(state);
+        self.fail(InputStatus::QueueOverflow);
+        Err(InputStatus::QueueOverflow)
+    }
+
+    fn recv(&self) -> Option<InputCommand> {
+        let mut state = self.state.lock().ok()?;
+        loop {
+            if let Some(command) = state.commands.pop_front() {
+                return Some(command);
+            }
+            if state.closed || self.cancelled.load(Ordering::Acquire) {
+                return None;
+            }
+            state = self.wake.wait(state).ok()?;
+        }
+    }
+
+    fn fail(&self, status: InputStatus) {
+        record_failure(&self.failure, status);
+        self.cancelled.store(true, Ordering::Release);
+        if let Ok(mut state) = self.state.lock() {
+            state.commands.clear();
+            state.closed = true;
+        }
+        self.wake.notify_all();
+    }
+
+    fn close(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        if let Ok(mut state) = self.state.lock() {
+            state.commands.clear();
+            state.closed = true;
+        }
+        self.wake.notify_all();
+    }
+
+    fn status(&self) -> Option<InputStatus> {
+        self.failure.lock().ok().and_then(|failure| *failure)
+    }
 }
 
 impl NativeOwner {
@@ -110,16 +282,28 @@ impl NativeOwner {
         create: impl FnOnce() -> B + Send + 'static,
         dispatch: fn(&mut B, InputCommand),
     ) -> Result<Self, InputStatus> {
-        let (tx, rx) = sync_channel(capacity);
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let failure = Arc::new(Mutex::new(None));
-        let worker_failure = Arc::clone(&failure);
+        let queue = Arc::new(InputQueue::new(
+            capacity,
+            Arc::clone(&cancelled),
+            Arc::clone(&failure),
+        ));
+        let worker_queue = Arc::clone(&queue);
         let thread = std::thread::Builder::new()
             .name("lumina-input-owner".into())
             .spawn(move || {
-                let mut backend = create();
-                while let Ok(command) = rx.recv() {
+                let mut backend =
+                    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(create)) {
+                        Ok(backend) => backend,
+                        Err(_) => {
+                            worker_queue.fail(InputStatus::BackendUnavailable);
+                            warn!("native input backend failed during initialization");
+                            return;
+                        }
+                    };
+                while let Some(command) = worker_queue.recv() {
                     if worker_cancelled.load(Ordering::Acquire) {
                         break;
                     }
@@ -128,8 +312,7 @@ impl NativeOwner {
                     }))
                     .is_err()
                     {
-                        record_failure(&worker_failure, InputStatus::BackendStopped);
-                        worker_cancelled.store(true, Ordering::Release);
+                        worker_queue.fail(InputStatus::BackendStopped);
                         warn!("native input backend stopped while dispatching an event");
                         break;
                     }
@@ -141,32 +324,23 @@ impl NativeOwner {
             })
             .map_err(|_| InputStatus::BackendUnavailable)?;
         Ok(Self {
-            tx,
+            queue,
             cancelled,
-            failure,
             thread: Some(thread),
         })
     }
 
     fn send(&self, command: InputCommand) -> Result<(), InputStatus> {
-        if self.cancelled.load(Ordering::Acquire) {
-            return Err(self.status().unwrap_or(InputStatus::BackendStopped));
-        }
-        if let Err(error) = self.tx.try_send(command) {
-            let status = match error {
-                TrySendError::Full(_) => InputStatus::QueueOverflow,
-                TrySendError::Disconnected(_) => InputStatus::BackendStopped,
-            };
-            record_failure(&self.failure, status);
-            self.cancelled.store(true, Ordering::Release);
+        let result = self.queue.send(command);
+        if let Err(status) = result {
             match status {
                 InputStatus::QueueOverflow => warn!(
                     "input event queue full; disabling input for this session; worker will release held state"
                 ),
-                InputStatus::BackendStopped => {
+                InputStatus::BackendStopped | InputStatus::BackendUnavailable => {
                     warn!("input owner stopped; disabling input for this session")
                 }
-                InputStatus::Accepted | InputStatus::Ignored | InputStatus::BackendUnavailable => {}
+                InputStatus::Accepted | InputStatus::Ignored => {}
             }
             return Err(status);
         }
@@ -174,7 +348,7 @@ impl NativeOwner {
     }
 
     fn status(&self) -> Option<InputStatus> {
-        self.failure.lock().ok().and_then(|failure| *failure)
+        self.queue.status()
     }
 }
 
@@ -188,10 +362,10 @@ fn record_failure(failure: &Mutex<Option<InputStatus>>, status: InputStatus) {
 
 impl Drop for NativeOwner {
     fn drop(&mut self) {
-        self.cancelled.store(true, Ordering::Release);
-        // Dropping the sender wakes recv; the worker drops its backend, whose
-        // Drop implementation releases any native state it owns. Never join:
-        // a stalled native call must not block the Tokio session task.
+        self.queue.close();
+        // Closing the queue wakes the worker; its backend drops on that owner
+        // thread and releases every held native key/button. Never join: a
+        // stalled native call must not block the Tokio session task.
         self.thread.take();
     }
 }
@@ -202,7 +376,8 @@ impl InputInjector {
             owner: None,
             reverse_scroll: false,
             pending_status: None,
-            reported_status: None,
+            failure: None,
+            failure_reported: false,
         }
     }
 
@@ -214,12 +389,36 @@ impl InputInjector {
     /// when host authorization is revoked or a control lease expires; the
     /// owner's destructor remains responsible for releasing held state.
     pub fn release_owner(&mut self) -> bool {
-        let released = self.owner.take().is_some();
-        if released {
+        let had_state =
+            self.owner.is_some() || self.failure.is_some() || self.pending_status.is_some();
+        self.owner.take();
+        if had_state {
             self.pending_status = None;
-            self.reported_status = None;
+            self.failure = None;
+            self.failure_reported = false;
         }
-        released
+        had_state
+    }
+
+    fn refresh_failure(&mut self) {
+        if self.failure.is_some() {
+            return;
+        }
+        let status = self
+            .pending_status
+            .take()
+            .or_else(|| self.owner.as_ref().and_then(NativeOwner::status));
+        if let Some(status) = status {
+            if let Some(reason) = status.failure_reason() {
+                // A failed owner is never reused. Dropping it also initiates
+                // backend-owned held-state cleanup before recovery is allowed.
+                self.owner.take();
+                self.failure = Some(InputFailedEvent {
+                    reason,
+                    recoverable: true,
+                });
+            }
+        }
     }
 
     /// Inject one remote input event using this session's native handle.
@@ -231,37 +430,73 @@ impl InputInjector {
         display_width: u32,
         display_height: u32,
     ) -> InputStatus {
+        self.refresh_failure();
+        if let Some(failure) = self.failure {
+            return failure.reason.status();
+        }
         if self.owner.is_none() {
             match NativeOwner::start() {
                 Ok(owner) => self.owner = Some(owner),
                 Err(status) => {
                     warn!("input event dropped because native owner is unavailable");
                     self.pending_status = Some(status);
+                    self.refresh_failure();
                     return status;
                 }
             }
         }
-        inject_input_with(
+        let status = inject_input_with(
             self,
             json,
             stream_width,
             stream_height,
             display_width,
             display_height,
-        )
+        );
+        if status.is_failure() {
+            self.pending_status = Some(status);
+            self.refresh_failure();
+        }
+        status
     }
 
-    /// Take the next terminal owner failure exactly once.
-    pub fn take_status(&mut self) -> Option<InputStatus> {
-        let status = self
-            .pending_status
-            .take()
-            .or_else(|| self.owner.as_ref().and_then(NativeOwner::status))?;
-        if !status.is_failure() || self.reported_status == Some(status) {
+    /// Return the current typed owner state. A failed state remains visible
+    /// until [`Self::recover`] or [`Self::release_owner`] is called.
+    pub fn state(&mut self) -> InputState {
+        self.refresh_failure();
+        match self.failure {
+            Some(failure) => InputState::Failed(failure),
+            None if self.owner.is_some() => InputState::Active,
+            None => InputState::Idle,
+        }
+    }
+
+    /// Take the terminal owner failure exactly once for control/API callers.
+    pub fn take_failure(&mut self) -> Option<InputFailedEvent> {
+        self.refresh_failure();
+        if self.failure_reported {
             return None;
         }
-        self.reported_status = Some(status);
-        Some(status)
+        self.failure_reported = self.failure.is_some();
+        self.failure
+    }
+
+    /// Compatibility accessor for callers that only need the status enum.
+    pub fn take_status(&mut self) -> Option<InputStatus> {
+        self.take_failure().map(|failure| failure.reason.status())
+    }
+
+    /// Explicitly permit the next input packet to create a fresh owner.
+    /// Recovery is never implicit after a terminal failure.
+    pub fn recover(&mut self) -> bool {
+        self.refresh_failure();
+        if self.failure.is_some() {
+            self.failure = None;
+            self.failure_reported = false;
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -488,6 +723,93 @@ mod tests {
         );
         assert!(InputStatus::QueueOverflow.is_failure());
         assert!(!InputStatus::Ignored.is_failure());
+
+        let event = InputFailedEvent {
+            reason: InputFailureReason::QueueOverflow,
+            recoverable: true,
+        };
+        assert_eq!(event.code(), "queue_overflow");
+        assert_eq!(
+            event.wire_message(),
+            "input_failed code=queue_overflow recoverable=true message=Remote input stopped: the host input queue overflowed. Reconnect to resume control."
+        );
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum MotionObserved {
+        KeyPress,
+        Move(i32, i32),
+        KeyRelease,
+    }
+
+    struct MotionBackend {
+        events: std::sync::mpsc::Sender<MotionObserved>,
+        gate: Option<std::sync::mpsc::Receiver<()>>,
+    }
+
+    fn dispatch_motion(backend: &mut MotionBackend, command: InputCommand) {
+        match command {
+            InputCommand::Key(_, true) => {
+                backend.events.send(MotionObserved::KeyPress).unwrap();
+                if let Some(gate) = backend.gate.take() {
+                    gate.recv().unwrap();
+                    gate.recv().unwrap();
+                }
+            }
+            InputCommand::Move(x, y, _, _) => {
+                backend.events.send(MotionObserved::Move(x, y)).unwrap();
+            }
+            InputCommand::Key(_, false) => {
+                backend.events.send(MotionObserved::KeyRelease).unwrap();
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn coalesces_only_trailing_motion_and_preserves_key_edges() {
+        let (events, observed) = std::sync::mpsc::channel();
+        let (resume, gate) = std::sync::mpsc::channel();
+        let owner = NativeOwner::start_with(
+            1,
+            move || MotionBackend {
+                events,
+                gate: Some(gate),
+            },
+            dispatch_motion,
+        )
+        .unwrap();
+
+        owner.send(InputCommand::Key(17, true)).unwrap();
+        assert_eq!(
+            observed
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap(),
+            MotionObserved::KeyPress
+        );
+
+        owner.send(InputCommand::Move(10, 20, 100, 100)).unwrap();
+        owner.send(InputCommand::Move(30, 40, 100, 100)).unwrap();
+        assert_eq!(owner.status(), None);
+        resume.send(()).unwrap();
+        resume.send(()).unwrap();
+
+        assert_eq!(
+            observed
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap(),
+            MotionObserved::Move(30, 40)
+        );
+        assert!(observed.try_recv().is_err());
+
+        owner.send(InputCommand::Key(17, false)).unwrap();
+        assert_eq!(
+            observed
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap(),
+            MotionObserved::KeyRelease
+        );
+        drop(owner);
     }
 
     #[test]
@@ -631,7 +953,8 @@ mod tests {
             owner: Some(owner),
             reverse_scroll: false,
             pending_status: None,
-            reported_status: None,
+            failure: None,
+            failure_reported: false,
         };
         injector
             .owner
@@ -663,6 +986,15 @@ mod tests {
         );
         assert_eq!(injector.take_status(), Some(InputStatus::BackendStopped));
         assert_eq!(injector.take_status(), None);
+        assert_eq!(
+            injector.state(),
+            InputState::Failed(InputFailedEvent {
+                reason: InputFailureReason::BackendStopped,
+                recoverable: true,
+            })
+        );
+        assert!(injector.recover());
+        assert_eq!(injector.state(), InputState::Idle);
         assert_eq!(
             observed
                 .recv_timeout(std::time::Duration::from_secs(2))

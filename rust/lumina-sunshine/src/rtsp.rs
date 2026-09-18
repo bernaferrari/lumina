@@ -121,7 +121,7 @@ fn contains_control(value: &str) -> bool {
         .any(|byte| byte == b'\r' || byte == b'\n' || byte == 0)
 }
 
-fn parse_rtsp_url(rtsp_url: &str) -> Result<(String, u16), Error> {
+fn parse_rtsp_url_with_default(rtsp_url: &str, default_port: u16) -> Result<(String, u16), Error> {
     if rtsp_url.len() > MAX_RTSP_URL_BYTES {
         return Err(Error::Protocol(
             "RTSP URL exceeds the 512-byte limit".into(),
@@ -143,7 +143,7 @@ fn parse_rtsp_url(rtsp_url: &str) -> Result<(String, u16), Error> {
             Some(value) => value
                 .parse()
                 .map_err(|_| Error::Protocol("RTSP URL has an invalid port".into()))?,
-            None if suffix.is_empty() => 48010,
+            None if suffix.is_empty() => default_port,
             None => return Err(Error::Protocol("RTSP URL has junk after IPv6 host".into())),
         };
         (host.to_owned(), port)
@@ -154,7 +154,7 @@ fn parse_rtsp_url(rtsp_url: &str) -> Result<(String, u16), Error> {
                 port.parse()
                     .map_err(|_| Error::Protocol("RTSP URL has an invalid port".into()))?,
             ),
-            None => (authority.to_owned(), 48010),
+            None => (authority.to_owned(), default_port),
             Some(_) => return Err(Error::Protocol("RTSP IPv6 host must be bracketed".into())),
         }
     };
@@ -166,8 +166,17 @@ fn parse_rtsp_url(rtsp_url: &str) -> Result<(String, u16), Error> {
     Ok((host, port))
 }
 
+fn parse_rtsp_url(rtsp_url: &str) -> Result<(String, u16), Error> {
+    parse_rtsp_url_with_default(rtsp_url, 48_010)
+}
+
+#[cfg(test)]
 pub(crate) fn port_from_url(rtsp_url: &str) -> Result<u16, Error> {
     parse_rtsp_url(rtsp_url).map(|(_, port)| port)
+}
+
+pub(crate) fn port_from_url_with_default(rtsp_url: &str, default_port: u16) -> Result<u16, Error> {
+    parse_rtsp_url_with_default(rtsp_url, default_port).map(|(_, port)| port)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -604,6 +613,10 @@ mod tests {
     fn rtsp_url_parser_rejects_malformed_or_oversized_ports() {
         assert_eq!(port_from_url("rtsp://127.0.0.1:48010").unwrap(), 48010);
         assert_eq!(port_from_url("rtsp://[::1]:48010").unwrap(), 48010);
+        assert_eq!(
+            port_from_url_with_default("rtsp://sunshine", 48110).unwrap(),
+            48110
+        );
         assert_eq!(
             BoundedRtspClient::new("rtsp://[::1]:48010", Duration::from_secs(1))
                 .unwrap()

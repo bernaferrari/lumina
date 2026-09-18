@@ -19,7 +19,7 @@ interface ProtocolEngine {
     suspend fun connect(session: NegotiatedSession): Result<Unit>
 
     suspend fun connectDesktopCompanion(session: NegotiatedSession): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Companion mode requires a direct Lumina connection"))
+        unsupportedProtocolOperation("Companion mode requires a direct Lumina connection")
 
     suspend fun disconnect(): Result<Unit>
 
@@ -65,59 +65,55 @@ interface ProtocolEngine {
     fun observePermissionResponses(): Flow<PermissionResponse> = emptyFlow()
 
     suspend fun selectDisplay(index: Int): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Display selection is unavailable for this transport"))
+        unsupportedProtocolOperation("Display selection is unavailable for this transport")
 
     suspend fun sendCollaboratorCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Collaborator cursors are unavailable for this transport"))
+        unsupportedProtocolOperation("Collaborator cursors are unavailable for this transport")
 
     suspend fun sendInputEvent(event: InputEvent): Result<Unit>
 
     suspend fun fetchDesktopCompanion(): Result<DesktopCompanionSnapshot> =
-        Result.failure(UnsupportedOperationException("Desktop companion is unavailable for this transport"))
+        unsupportedProtocolOperation("Desktop companion is unavailable for this transport")
 
     suspend fun invokeDesktopAction(action: DesktopCompanionAction): Result<DesktopCompanionSnapshot> =
-        Result.failure(UnsupportedOperationException("Desktop companion is unavailable for this transport"))
+        unsupportedProtocolOperation("Desktop companion is unavailable for this transport")
 
     suspend fun setDesktopVideoEnabled(enabled: Boolean): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Desktop companion is unavailable for this transport"))
+        unsupportedProtocolOperation("Desktop companion is unavailable for this transport")
 
     suspend fun sendTextInput(text: String): Result<Unit> = sendInputEvent(InputEvent.Text(text))
 
     suspend fun sendPasteText(text: String): Result<Unit> = sendInputEvent(InputEvent.PasteText(text))
 
     suspend fun sendCurtain(enabled: Boolean): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Curtain mode is unavailable for this transport"))
+        unsupportedProtocolOperation("Curtain mode is unavailable for this transport")
 
     suspend fun sendPowerAction(action: PowerAction): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Power actions are not available for this transport"))
+        unsupportedProtocolOperation("Power actions are not available for this transport")
 
     suspend fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Stream configuration is unavailable for this transport"))
+        unsupportedProtocolOperation("Stream configuration is unavailable for this transport")
 
     /** Ask the peer to grant an action the local profile currently denies. */
     suspend fun sendPermissionRequest(action: String, reason: String): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Permission requests are unavailable for this transport"))
+        unsupportedProtocolOperation("Permission requests are unavailable for this transport")
 
     /** Reply to a permission request: grant (once/always) or deny. */
     suspend fun sendPermissionResponse(action: String, granted: Boolean, scope: PermissionScope): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Permission responses are unavailable for this transport"))
+        unsupportedProtocolOperation("Permission responses are unavailable for this transport")
 
     suspend fun sendClipboard(data: ClipboardPayload): Result<Unit>
 
     suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle>
 
     suspend fun listRemoteDirectory(path: String = ""): Result<RemoteDirectoryListing> =
-        Result.failure(UnsupportedOperationException("Remote finder unavailable"))
+        unsupportedProtocolOperation("Remote finder unavailable")
 
     suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> =
-        Result.failure(UnsupportedOperationException("Remote finder unavailable"))
+        unsupportedProtocolOperation("Remote finder unavailable")
 
     suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> =
-        Result.failure(
-            UnsupportedOperationException(
-                "Upload to a remote directory is unavailable for this transport",
-            ),
-        )
+        unsupportedProtocolOperation("Upload to a remote directory is unavailable for this transport")
 
     suspend fun startAudio(): Result<Unit>
 
@@ -125,6 +121,13 @@ interface ProtocolEngine {
 
     suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit>
 }
+
+/** A capability was requested from an adapter that does not implement it. */
+class UnsupportedProtocolOperation(message: String) : UnsupportedOperationException(message)
+
+/** Keep unsupported capabilities distinguishable from transport, permission, and timeout errors. */
+internal fun <T> unsupportedProtocolOperation(message: String): Result<T> =
+    Result.failure(UnsupportedProtocolOperation(message))
 
 interface ProtocolEngineFactory {
     fun create(transport: TransportType, capabilities: Capability): ProtocolEngine

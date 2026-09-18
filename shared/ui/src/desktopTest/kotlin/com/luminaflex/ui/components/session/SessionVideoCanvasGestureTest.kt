@@ -136,7 +136,19 @@ class SessionVideoCanvasGestureTest {
     }
 
     @Test
-    fun cancellationReleasesAbsoluteDragAndCollaborationPointer() = withScene(
+    fun absoluteDragReleasedOutsideCanvasStillReleasesRemoteButton() =
+        withScene(RemotePointerMode.ABSOLUTE) { scene, events ->
+            scene.send(PointerEventType.Press, Offset(100f, 200f), 100)
+            scene.send(PointerEventType.Move, Offset(130f, 200f), 120)
+            scene.send(PointerEventType.Move, Offset(450f, 450f), 140)
+            scene.send(PointerEventType.Release, Offset(450f, 450f), 160)
+
+            assertEquals(1, events.count { it == Event.AbsoluteDragEnd })
+            assertFalse(events.any { it is Event.AbsoluteTap })
+        }
+
+    @Test
+    fun modalCancellationReleasesAbsoluteDragAndCollaborationPointer() = withScene(
         mode = RemotePointerMode.ABSOLUTE,
         collaborationPointerEnabled = true,
     ) { scene, events ->
@@ -149,7 +161,65 @@ class SessionVideoCanvasGestureTest {
         Snapshot.sendApplyNotifications()
         scene.render(300_000_000)
 
-        assertEquals(Event.AbsoluteDragEnd, events[events.lastIndex - 1])
+        assertEquals(1, events.count { it == Event.AbsoluteDragEnd })
+        assertFalse(events.any { it is Event.AbsoluteTap })
         assertEquals(Event.Collaborator(0f, 0f, false), events.last())
+    }
+
+    @Test
+    fun pointerModeChangeCancelsActiveDragBeforeInstallingTheNewMode() {
+        val events = mutableListOf<Event>()
+        var mode = RemotePointerMode.ABSOLUTE
+        val scene = ImageComposeScene(400, 400, Density(1f)) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .sessionVideoCanvasGestures(
+                        frameWidth = 800,
+                        frameHeight = 400,
+                        remoteInputEnabled = true,
+                        collaborationPointerEnabled = false,
+                        pointerMode = mode,
+                        haptics = NoOpLuminaHaptics,
+                        onAbsoluteMove = { x, y -> events += Event.AbsoluteMove(x, y) },
+                        onAbsoluteDragStart = { x, y -> events += Event.AbsoluteDragStart(x, y) },
+                        onAbsoluteDragEnd = { events += Event.AbsoluteDragEnd },
+                        onTrackpadDrag = { dx, dy, _, _ -> events += Event.TrackpadMove(dx, dy) },
+                    ),
+            )
+        }
+        try {
+            Snapshot.sendApplyNotifications()
+            scene.render()
+            scene.send(PointerEventType.Press, Offset(100f, 200f), 100)
+            scene.send(PointerEventType.Move, Offset(130f, 200f), 120)
+
+            mode = RemotePointerMode.TRACKPAD
+            scene.setContent {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .sessionVideoCanvasGestures(
+                            frameWidth = 800,
+                            frameHeight = 400,
+                            remoteInputEnabled = true,
+                            collaborationPointerEnabled = false,
+                            pointerMode = mode,
+                            haptics = NoOpLuminaHaptics,
+                            onAbsoluteMove = { x, y -> events += Event.AbsoluteMove(x, y) },
+                            onAbsoluteDragStart = { x, y -> events += Event.AbsoluteDragStart(x, y) },
+                            onAbsoluteDragEnd = { events += Event.AbsoluteDragEnd },
+                            onTrackpadDrag = { dx, dy, _, _ -> events += Event.TrackpadMove(dx, dy) },
+                        ),
+                )
+            }
+            Snapshot.sendApplyNotifications()
+            scene.render(300_000_000)
+
+            assertEquals(1, events.count { it == Event.AbsoluteDragEnd })
+            assertFalse(events.any { it is Event.AbsoluteTap })
+        } finally {
+            scene.close()
+        }
     }
 }

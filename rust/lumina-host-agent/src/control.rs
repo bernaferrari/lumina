@@ -231,6 +231,11 @@ pub async fn run_control_loop(
                     lease_registry,
                     &session_id,
                 );
+                if let Some(event) = input.take_failure() {
+                    stream
+                        .send_message(&ControlMessage::chat(event.wire_message(), true))
+                        .await?;
+                }
                 if permissions.clipboard {
                     if let Some(text) = read_host_clipboard_text() {
                     let already_synced = clipboard.last_host_text.as_deref() == Some(text.as_str())
@@ -519,13 +524,11 @@ async fn handle_control_message(
                             .map(|d| (d.width, d.height))
                     })
                     .unwrap_or((stream_w, stream_h));
-                input.inject_input(&json, stream_w, stream_h, display_w, display_h);
-                if let Some(status) = input.take_status() {
-                    if let Some(message) = status.user_message() {
-                        stream
-                            .send_message(&ControlMessage::chat(message, true))
-                            .await?;
-                    }
+                let _ = input.inject_input(&json, stream_w, stream_h, display_w, display_h);
+                if let Some(event) = input.take_failure() {
+                    stream
+                        .send_message(&ControlMessage::chat(event.wire_message(), true))
+                        .await?;
                 }
                 audit::record_input_injection(session_id, classify_input_kind(&json));
             }

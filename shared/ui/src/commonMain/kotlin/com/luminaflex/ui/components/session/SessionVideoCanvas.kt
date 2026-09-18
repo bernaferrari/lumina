@@ -21,9 +21,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -475,15 +477,30 @@ internal fun Modifier.sessionVideoCanvasGestures(
     onTrackpadDrag: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     onRightClick: (Float, Float) -> Unit = { _, _ -> },
     onMouseScroll: (Int, Int) -> Unit = { _, _ -> },
-): Modifier = pointerInput(
-    frameWidth,
-    frameHeight,
-    remoteInputEnabled,
-    collaborationPointerEnabled,
-    pointerMode,
-    supportsTabletGestures,
-) {
-    if (!remoteInputEnabled && !collaborationPointerEnabled) return@pointerInput
+): Modifier = composed {
+    // The pointer coroutine survives ordinary recomposition. Keep the callbacks
+    // current without restarting an in-flight gesture; behavior keys below still
+    // restart it when the input mode or surface capability actually changes.
+    val currentHaptics by rememberUpdatedState(haptics)
+    val currentOnPointerMove by rememberUpdatedState(onPointerMove)
+    val currentOnAbsoluteTap by rememberUpdatedState(onAbsoluteTap)
+    val currentOnAbsoluteMove by rememberUpdatedState(onAbsoluteMove)
+    val currentOnAbsoluteDragStart by rememberUpdatedState(onAbsoluteDragStart)
+    val currentOnAbsoluteDragEnd by rememberUpdatedState(onAbsoluteDragEnd)
+    val currentOnTrackpadTap by rememberUpdatedState(onTrackpadTap)
+    val currentOnTrackpadDrag by rememberUpdatedState(onTrackpadDrag)
+    val currentOnRightClick by rememberUpdatedState(onRightClick)
+    val currentOnMouseScroll by rememberUpdatedState(onMouseScroll)
+
+    pointerInput(
+        frameWidth,
+        frameHeight,
+        remoteInputEnabled,
+        collaborationPointerEnabled,
+        pointerMode,
+        supportsTabletGestures,
+    ) {
+        if (!remoteInputEnabled && !collaborationPointerEnabled) return@pointerInput
 
     val canvasSize = Size(size.width.toFloat(), size.height.toFloat())
     val canvasWidth = size.width.toFloat()
@@ -502,16 +519,16 @@ internal fun Modifier.sessionVideoCanvasGestures(
     fun map(position: Offset): Pair<Float, Float> =
         mapToFrame(position.x, position.y, canvasSize, frameWidth, frameHeight)
 
-    fun releaseActiveInput() {
-        if (absoluteDragActive) {
-            absoluteDragActive = false
-            onAbsoluteDragEnd()
+        fun releaseActiveInput() {
+            if (absoluteDragActive) {
+                absoluteDragActive = false
+                currentOnAbsoluteDragEnd()
+            }
+            if (collaborationPointerActive) {
+                collaborationPointerActive = false
+                currentOnPointerMove(0f, 0f, false)
+            }
         }
-        if (collaborationPointerActive) {
-            collaborationPointerActive = false
-            onPointerMove(0f, 0f, false)
-        }
-    }
 
     fun startDrag(position: Offset) {
         val (x, y) = map(position)
@@ -520,20 +537,20 @@ internal fun Modifier.sessionVideoCanvasGestures(
                 absoluteDragActive = true
                 if (collaborationPointerEnabled) {
                     collaborationPointerActive = true
-                    onPointerMove(x, y, true)
+                    currentOnPointerMove(x, y, true)
                 }
-                onAbsoluteDragStart(x, y)
+                currentOnAbsoluteDragStart(x, y)
             }
             SessionCanvasGestureMode.TRACKPAD -> {
-                if (supportsTabletGestures) haptics.perform(LuminaHapticType.EdgePan)
+                if (supportsTabletGestures) currentHaptics.perform(LuminaHapticType.EdgePan)
                 if (collaborationPointerEnabled) {
                     collaborationPointerActive = true
-                    onPointerMove(x, y, true)
+                    currentOnPointerMove(x, y, true)
                 }
             }
             SessionCanvasGestureMode.COLLABORATION -> {
                 collaborationPointerActive = true
-                onPointerMove(x, y, true)
+                currentOnPointerMove(x, y, true)
             }
         }
     }
@@ -542,26 +559,26 @@ internal fun Modifier.sessionVideoCanvasGestures(
         val (x, y) = map(position)
         when (mode) {
             SessionCanvasGestureMode.ABSOLUTE -> {
-                if (collaborationPointerEnabled) onPointerMove(x, y, true)
-                onAbsoluteMove(x, y)
+                if (collaborationPointerEnabled) currentOnPointerMove(x, y, true)
+                currentOnAbsoluteMove(x, y)
             }
             SessionCanvasGestureMode.TRACKPAD -> {
                 if (supportsTabletGestures) {
                     val (scrollX, scrollY) = computeTrackpadScroll(delta.x, delta.y)
-                    if (scrollX != 0 || scrollY != 0) onMouseScroll(scrollX, scrollY)
+                    if (scrollX != 0 || scrollY != 0) currentOnMouseScroll(scrollX, scrollY)
                 } else {
-                    onTrackpadDrag(delta.x, delta.y, canvasWidth, canvasHeight)
+                    currentOnTrackpadDrag(delta.x, delta.y, canvasWidth, canvasHeight)
                 }
-                if (collaborationPointerEnabled) onPointerMove(x, y, true)
+                if (collaborationPointerEnabled) currentOnPointerMove(x, y, true)
             }
-            SessionCanvasGestureMode.COLLABORATION -> onPointerMove(x, y, true)
+            SessionCanvasGestureMode.COLLABORATION -> currentOnPointerMove(x, y, true)
         }
     }
 
     fun emitLongPress(position: Offset) {
         val (x, y) = map(position)
-        haptics.perform(LuminaHapticType.LongPress)
-        onRightClick(x, y)
+        currentHaptics.perform(LuminaHapticType.LongPress)
+        currentOnRightClick(x, y)
     }
 
     try {
@@ -570,9 +587,7 @@ internal fun Modifier.sessionVideoCanvasGestures(
             down.consume()
 
             var lastPosition = down.position
-            var dragging = false
-            var longPressTriggered = false
-            var cancelled = false
+            var state = SessionCanvasGestureState.Pressed
             var lastUptimeMillis = down.uptimeMillis
 
             try {
@@ -581,55 +596,57 @@ internal fun Modifier.sessionVideoCanvasGestures(
                     val remainingLongPressMillis =
                         viewConfiguration.longPressTimeoutMillis - elapsedMillis
                     val event =
-                        if (!dragging && !longPressTriggered && remainingLongPressMillis > 0L) {
+                        if (state == SessionCanvasGestureState.Pressed && remainingLongPressMillis > 0L) {
                             withTimeoutOrNull(remainingLongPressMillis) { awaitPointerEvent() }
                         } else {
                             awaitPointerEvent()
                         }
 
                     if (event == null) {
-                        if (!dragging && !longPressTriggered && mode != SessionCanvasGestureMode.COLLABORATION) {
-                            longPressTriggered = true
-                            emitLongPress(down.position)
+                        if (state == SessionCanvasGestureState.Pressed) {
+                            state = SessionCanvasGestureState.LongPressed
+                            if (mode != SessionCanvasGestureMode.COLLABORATION) {
+                                emitLongPress(down.position)
+                            }
                         }
                         continue
                     }
 
                     lastUptimeMillis = event.changes.maxOfOrNull { it.uptimeMillis } ?: lastUptimeMillis
                     if (event.changes.any { it.isConsumed }) {
-                        cancelled = true
+                        state = SessionCanvasGestureState.Cancelled
                         break
                     }
                     if (event.changes.count { it.pressed } > 1) {
                         // Pinch/viewport gestures own multi-pointer input. Do not
                         // turn their release into a click or a stuck drag.
-                        cancelled = true
+                        state = SessionCanvasGestureState.Cancelled
                         break
                     }
                     if (event.changes.any { it.id != down.id }) {
-                        cancelled = true
+                        state = SessionCanvasGestureState.Cancelled
                         break
                     }
 
                     val change = event.changes.firstOrNull { it.id == down.id }
                     if (change == null) {
-                        cancelled = true
+                        state = SessionCanvasGestureState.Cancelled
                         break
                     }
 
                     val elapsedAtEvent = change.uptimeMillis - down.uptimeMillis
                     val distanceFromDown = (change.position - down.position).getDistance()
                     var startedDragging = false
-                    if (!dragging && !longPressTriggered) {
+                    if (state == SessionCanvasGestureState.Pressed) {
                         when {
                             distanceFromDown > viewConfiguration.touchSlop && change.pressed -> {
-                                dragging = true
+                                state = SessionCanvasGestureState.Dragging
                                 startedDragging = true
                                 startDrag(change.position)
                             }
                             elapsedAtEvent >= viewConfiguration.longPressTimeoutMillis -> {
                                 if (mode != SessionCanvasGestureMode.COLLABORATION) {
-                                    longPressTriggered = true
+                                    state = SessionCanvasGestureState.LongPressed
                                     emitLongPress(down.position)
                                 }
                             }
@@ -641,23 +658,23 @@ internal fun Modifier.sessionVideoCanvasGestures(
                         break
                     }
 
-                    if (dragging && !startedDragging) {
+                    if (state == SessionCanvasGestureState.Dragging && !startedDragging) {
                         updateDrag(change.position, change.position - lastPosition)
                     }
                     lastPosition = change.position
                     event.changes.forEach { it.consume() }
                 }
 
-                if (!cancelled && !dragging && !longPressTriggered) {
+                if (state == SessionCanvasGestureState.Pressed) {
                     when (mode) {
                         SessionCanvasGestureMode.ABSOLUTE -> {
                             val (x, y) = map(lastPosition)
-                            haptics.perform(LuminaHapticType.Tap)
-                            onAbsoluteTap(x, y)
+                            currentHaptics.perform(LuminaHapticType.Tap)
+                            currentOnAbsoluteTap(x, y)
                         }
                         SessionCanvasGestureMode.TRACKPAD -> {
-                            haptics.perform(LuminaHapticType.Tap)
-                            onTrackpadTap()
+                            currentHaptics.perform(LuminaHapticType.Tap)
+                            currentOnTrackpadTap()
                         }
                         SessionCanvasGestureMode.COLLABORATION -> Unit
                     }
@@ -669,12 +686,20 @@ internal fun Modifier.sessionVideoCanvasGestures(
     } finally {
         releaseActiveInput()
     }
+    }
 }
 
 private enum class SessionCanvasGestureMode {
     ABSOLUTE,
     TRACKPAD,
     COLLABORATION,
+}
+
+private enum class SessionCanvasGestureState {
+    Pressed,
+    Dragging,
+    LongPressed,
+    Cancelled,
 }
 
 /**
