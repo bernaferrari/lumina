@@ -1,5 +1,6 @@
 package com.luminaflex.connectivity.enrollment
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 
 /**
@@ -268,6 +269,8 @@ class EnrollmentLifecycle(
 
         val verification = try {
             proofValidator.verify(state.invitation, request)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Throwable) {
             EnrollmentProofResult.UNAVAILABLE
         }

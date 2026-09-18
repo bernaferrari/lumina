@@ -22,6 +22,8 @@ import uniffi.lumina_ffi.LuminaVncSshConfig
 import uniffi.lumina_ffi.MetricsCallback
 
 internal object UniffiBridgeCore {
+    fun runtimeIdentity(): String = uniffi.lumina_ffi.runtimeIdentity()
+
     fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) {
         uniffi.lumina_ffi.initialize(sessionId, relayEndpoint, capabilitiesJson)
     }

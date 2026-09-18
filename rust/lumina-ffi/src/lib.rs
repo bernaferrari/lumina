@@ -20,6 +20,7 @@ mod pumps;
 mod rdp;
 #[cfg(feature = "vnc-sftp")]
 mod rdp_sftp;
+mod runtime_identity;
 mod secret;
 mod session_api;
 mod sunshine_api;
@@ -48,6 +49,7 @@ pub use control_api::*;
 pub use errors::LuminaFfiError;
 pub use file_api::*;
 pub use pumps::*;
+pub use runtime_identity::*;
 pub use secret::*;
 pub use session_api::*;
 pub use sunshine_api::*;

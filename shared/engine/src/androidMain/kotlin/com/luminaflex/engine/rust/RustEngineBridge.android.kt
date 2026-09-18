@@ -30,6 +30,8 @@ actual class RustEngineBridge actual constructor() {
         bindSecretCipherBackend(this::secretSeal, this::secretOpen)
     }
 
+    actual fun runtimeIdentity(): String = UniffiBridgeCore.runtimeIdentity()
+
     actual fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) {
         UniffiBridgeCore.initialize(sessionId, relayEndpoint, capabilitiesJson)
         decoder?.release()
