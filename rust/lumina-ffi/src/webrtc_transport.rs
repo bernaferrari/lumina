@@ -747,6 +747,9 @@ pub fn webrtc_start_encoded_frame_pump(
                     Ok(bytes) => bytes,
                     Err(_) => break,
                 };
+                if !crate::engine::transport_is_current(&receive_transport) {
+                    break;
+                }
                 let mut packet = match lumina_core::protocol::VideoPacket::decode(&encoded) {
                     Ok(packet) => packet,
                     Err(_) => {
@@ -863,6 +866,9 @@ pub fn webrtc_start_frame_pump(
                     Ok(bytes) => bytes,
                     Err(_) => break,
                 };
+                if !crate::engine::transport_is_current(&transport) {
+                    break;
+                }
                 let mut packet = match lumina_core::protocol::VideoPacket::decode(&encoded) {
                     Ok(packet) => packet,
                     Err(_) => continue,
@@ -912,6 +918,9 @@ pub fn webrtc_start_control_pump(
 
     thread::spawn(move || {
         runtime.block_on(async move {
+            #[cfg(feature = "audio-encode")]
+            let mut audio_decoder = crate::audio::SessionAudioDecoder::default();
+
             loop {
                 if !crate::engine::transport_is_current(&transport) {
                     break;
@@ -920,6 +929,12 @@ pub fn webrtc_start_control_pump(
                     Ok(bytes) => bytes,
                     Err(_) => break,
                 };
+                // A data-channel receive can complete after disconnect. The
+                // transport lease, not the process-global WEBRTC callback
+                // slots, decides whether this message is still admissible.
+                if !crate::engine::transport_is_current(&transport) {
+                    break;
+                }
                 let message = match ControlMessage::decode(&payload) {
                     Ok(message) => message,
                     Err(_) => continue,
@@ -985,7 +1000,7 @@ pub fn webrtc_start_control_pump(
                                 (audio, message.parse_audio_frame())
                             {
                                 #[cfg(feature = "audio-encode")]
-                                let samples = crate::audio::decode_audio_payload(
+                                let samples = audio_decoder.decode(
                                     payload.sample_rate,
                                     payload.channels,
                                     &payload.samples,

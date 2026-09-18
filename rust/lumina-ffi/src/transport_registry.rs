@@ -211,6 +211,26 @@ mod tests {
     }
 
     #[test]
+    fn delayed_worker_callback_is_rejected_after_reconnect() {
+        let mut registry = TransportRegistry::default();
+        let session = session(50);
+        let old = registry
+            .open(session.clone(), NativeTransportKind::Quic)
+            .unwrap();
+        let replacement = registry.open(session, NativeTransportKind::Quic).unwrap();
+        let mut callbacks = Vec::new();
+
+        if registry.accepts(&old) {
+            callbacks.push("old");
+        }
+        if registry.accepts(&replacement) {
+            callbacks.push("replacement");
+        }
+
+        assert_eq!(callbacks, vec!["replacement"]);
+    }
+
+    #[test]
     fn replacement_and_close_order_do_not_cross_talk() {
         let mut registry = TransportRegistry::default();
         let first_session = session(30);

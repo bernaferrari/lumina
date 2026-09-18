@@ -44,7 +44,7 @@ async fn recv_current_packet(
     transport: &TransportLease,
 ) -> Option<VideoPacket> {
     loop {
-        if !transport.is_active() {
+        if !crate::engine::transport_is_current(transport) {
             return None;
         }
         let received = {
@@ -52,7 +52,11 @@ async fn recv_current_packet(
             tokio::time::timeout(std::time::Duration::from_millis(100), guard.recv()).await
         };
         match received {
-            Ok(packet) => return packet,
+            Ok(Some(packet)) if crate::engine::transport_is_current(transport) => {
+                return Some(packet)
+            }
+            Ok(Some(_)) => return None,
+            Ok(None) => return None,
             Err(_) => continue,
         }
     }
