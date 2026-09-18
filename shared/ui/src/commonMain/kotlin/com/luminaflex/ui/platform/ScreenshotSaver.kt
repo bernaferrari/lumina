@@ -11,3 +11,5 @@ package com.luminaflex.ui.platform
  * @return the absolute path of the saved file, or `null` on failure.
  */
 expect fun saveScreenshotPng(width: Int, height: Int, rgba: ByteArray, stride: Int): String?
+
+expect fun copyScreenshotPng(width: Int, height: Int, rgba: ByteArray, stride: Int): Boolean

@@ -51,12 +51,15 @@ import com.luminaflex.engine.sunshine.SunshineStreamRequest
 import com.luminaflex.engine.sunshine.sunshineAvailableCodecs
 import com.luminaflex.engine.sunshine.sunshineGenerateClientIdentity
 import com.luminaflex.engine.sunshine.sunshinePairClient
+import com.luminaflex.engine.sunshine.captureScreenshot
 import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.plugins.SessionPluginCoordinator
 import com.luminaflex.ui.components.RemoteSpecialKey
 import com.luminaflex.ui.components.RemoteTextDeliveryMode
 import com.luminaflex.ui.platform.isSessionRecordingExportSupported
 import com.luminaflex.ui.platform.sunshineGeneratePairingPin
+import com.luminaflex.ui.platform.saveScreenshotPng
+import com.luminaflex.ui.platform.copyScreenshotPng
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.ui.viewmodel.session.AutoReconnectDecision
 import com.luminaflex.ui.viewmodel.session.CompanionRequestGate
@@ -1309,6 +1312,37 @@ class SessionViewModel(
 
     // ── Screenshot ──────────────────────────────────────────────────────────────
     fun takeScreenshot() = featureController.takeScreenshot()
+
+    /** Saves the current decoded Sunshine surface without capturing app chrome. */
+    fun takeSunshineScreenshot(copyToClipboard: Boolean = false) = intent {
+        if (state.connectionStatus != ConnectionStatus.CONNECTED || state.screenshotBusy ||
+            sunshineStreamController.state.value.phase != SunshineStreamPhase.STREAMING
+        ) return@intent
+        reduce { state.copy(screenshotBusy = true) }
+        val result = try {
+            sunshineStreamController.captureScreenshot()?.let { frame ->
+                if (copyToClipboard) {
+                    if (copyScreenshotPng(frame.width, frame.height, frame.rgba, frame.stride)) "copied" else null
+                } else {
+                    saveScreenshotPng(frame.width, frame.height, frame.rgba, frame.stride)
+                }
+            }
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (_: Throwable) {
+            null
+        }
+        reduce { state.copy(screenshotBusy = false) }
+        postSideEffect(
+            SessionSideEffect.ShowToast(
+                when {
+                    result == "copied" -> "Screenshot copied"
+                    result is String -> "Saved screenshot to $result"
+                    else -> "Live screenshot is unavailable"
+                },
+            ),
+        )
+    }
 
     // ── Switch sides ────────────────────────────────────────────────────────────
     fun switchSides() = featureController.switchSides()

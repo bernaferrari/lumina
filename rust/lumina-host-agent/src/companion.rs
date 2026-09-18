@@ -438,9 +438,9 @@ fn dispatch_theme(_target: Option<&str>) -> Result<DesktopCompanionSnapshot, Str
 #[cfg(target_os = "linux")]
 fn dispatch_menu_action(target: Option<&str>) -> Result<DesktopCompanionSnapshot, String> {
     let target = target.ok_or_else(|| "menu action target is required".to_owned())?;
-    let (program, args) = companion_menu::menu_action_command(target)
+    let command = companion_menu::menu_action_command(target)
         .ok_or_else(|| "menu action is unsupported or stale".to_owned())?;
-    companion_operation::start_fixed(program, args, "Omarchy toggle")?;
+    companion_operation::start_fixed("/usr/bin/bash", &["-c", &command], "Omarchy menu")?;
     snapshot()
 }
 

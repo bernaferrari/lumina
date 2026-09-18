@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.background
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -30,6 +32,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Image
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.HotCornerAction
 import com.luminaflex.domain.model.LuminaConfig
@@ -61,6 +65,7 @@ import com.luminaflex.ui.platform.ObserveSessionPictureInPicture
 import com.luminaflex.ui.platform.TrackInteractionSurface
 import com.luminaflex.ui.platform.luminaSafeDrawingPadding
 import com.luminaflex.ui.platform.rememberFilePickerLauncher
+import com.luminaflex.ui.platform.rememberImagePickerLauncher
 import com.luminaflex.ui.platform.rememberSessionFileDropModifier
 import com.luminaflex.ui.platform.rememberSessionWindowHost
 import com.luminaflex.ui.res.*
@@ -131,6 +136,13 @@ fun SessionScreen(
                 path == FILE_PICKER_UNAVAILABLE -> viewModel.notifyFilePickerUnavailable()
                 path == FILE_STAGING_FAILED -> viewModel.notifyFileStagingFailed()
                 path.isNotBlank() -> viewModel.uploadToRemoteFinderDirectory(path)
+            }
+        }
+    val pickImage =
+        rememberImagePickerLauncher { path ->
+            when {
+                path == FILE_STAGING_FAILED -> viewModel.notifyFileStagingFailed()
+                path.isNotBlank() -> viewModel.uploadFile(path)
             }
         }
 
@@ -335,6 +347,22 @@ fun SessionScreen(
                                     .padding(horizontal = 12.dp, vertical = 12.dp)
                             },
                     )
+
+                    if (state.companionMode &&
+                        state.connectionStatus == ConnectionStatus.CONNECTED &&
+                        !state.watchOnlyMode
+                    ) {
+                        IconButton(
+                            onClick = pickImage,
+                            modifier =
+                                Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .luminaSafeDrawingPadding()
+                                    .padding(12.dp),
+                        ) {
+                            Icon(Icons.Rounded.Image, contentDescription = "Send image")
+                        }
+                    }
 
                     WhiteboardOverlay(
                         active = state.annotationMode,
