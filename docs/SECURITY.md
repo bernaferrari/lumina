@@ -41,6 +41,18 @@ derivable. The web gateway only advertises `"e2ee": true` when
 `--device-password` / `LUMINA_DEVICE_PASSWORD` is non-empty (native FS path).
 Operators must set a device password for confidential sessions.
 
+## Local security-input gate
+
+The deterministic parser, media-authentication, lease-authorization, input
+cleanup, and stale-session checks can be run without a relay or device:
+
+```sh
+./scripts/test-security-inputs.sh
+```
+
+This is a local regression gate. It is not fuzzing, interoperability,
+cross-network, CI, or production security evidence.
+
 
 
 ## Support codes (wormhole) and 2FA

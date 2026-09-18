@@ -48,6 +48,7 @@ git status --short
 ./scripts/test-release-metadata.sh
 ./scripts/test-artifact-identity.sh
 python3 scripts/test-support-bundle.py
+./scripts/test-security-inputs.sh
 ```
 
 The broader local gate is `make test` (or `./scripts/ship.sh` when the full
@@ -63,6 +64,7 @@ Use the following meanings when reporting results:
 | `test-release-metadata.sh` | the version-drift fixture and deterministic JSON contract pass | that the current platform can package or run |
 | `test-artifact-identity.sh` | the hash/identity collector handles its fixture safely | that an artifact was built, tested, trusted, or signed |
 | `test-support-bundle.py` | the diagnostics allowlist and rejection path pass | that the captured product runtime is healthy |
+| `test-security-inputs.sh` | bounded parser, media-auth, lease, input-cleanup, and stale-session suites pass locally | interoperability, fuzz coverage, CI, or runtime/network security acceptance |
 | `make test` / `ship.sh` | the configured local correctness gates pass | CI status or runtime equivalence on other platforms |
 
 Do not attach generated `build/`, `dist/`, credentials, pairing files, or
