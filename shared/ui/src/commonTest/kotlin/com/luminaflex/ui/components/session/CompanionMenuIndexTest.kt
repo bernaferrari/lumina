@@ -46,6 +46,9 @@ class CompanionMenuIndexTest {
         assertEquals(listOf(apps, settings), menu.visibleItems(null, ""))
         assertEquals(listOf(terminal), menu.visibleItems(null, "terminal"))
         assertEquals("Apps", menu.breadcrumb(terminal.parentId))
+        assertEquals(listOf(terminal), menu.visibleItems("apps", "terminal"))
+        assertTrue(menu.visibleItems("apps", "appearance").isEmpty())
+        assertEquals(listOf(appearance), menu.visibleItems(null, "appearance"))
     }
 
     @Test fun destructiveLeavesRequireConfirmationClassification() {

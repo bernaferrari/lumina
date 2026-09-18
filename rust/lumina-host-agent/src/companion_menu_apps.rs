@@ -157,7 +157,10 @@ mod tests {
     #[test]
     fn hides_overrides_and_other_desktops() {
         let base = "[Desktop Entry]\nType=Application\nName=Terminal\n";
-        assert_eq!(entry_fields(base, "Hyprland"), Some(("Terminal".into(), "".into())));
+        assert_eq!(
+            entry_fields(base, "Hyprland"),
+            Some(("Terminal".into(), "".into()))
+        );
         for tail in [
             "Hidden=true",
             "NoDisplay=true",

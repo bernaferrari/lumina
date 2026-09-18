@@ -157,6 +157,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn menu_icons_survive_the_native_response_round_trip() {
+        let wire = serde_json::json!({
+            "request_id": "menu-icons",
+            "snapshot": {
+                "schema": 1, "supported": true, "workspaces": [], "windows": [],
+                "shortcuts": [], "video_enabled": false,
+                "menu": [{"id": "apps.test", "label": "Test app", "icon": {
+                    "kind": "app_icon", "mime_type": "image/png", "data_base64": "AQID",
+                    "width": 16, "height": 16
+                }}]
+            }
+        });
+        let response: CompanionResponse = serde_json::from_value(wire.clone()).unwrap();
+        let encoded = serde_json::to_value(response).unwrap();
+        assert_eq!(
+            encoded["snapshot"]["menu"][0]["icon"],
+            wire["snapshot"]["menu"][0]["icon"]
+        );
+    }
+
+    #[test]
     fn old_snapshot_defaults_overview_fields_and_new_geometry_round_trips() {
         let old = serde_json::json!({
             "schema":1,"supported":true,"workspaces":[],"shortcuts":[],"video_enabled":false,

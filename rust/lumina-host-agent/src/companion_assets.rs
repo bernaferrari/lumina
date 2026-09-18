@@ -65,12 +65,58 @@ pub(super) fn app_icon(app: &str) -> Option<CompanionAsset> {
     asset
 }
 
+/// Resolve an XDG desktop-entry `Icon=` value. Absolute paths are accepted
+/// only when they canonicalize beneath the host's standard icon roots; menu
+/// metadata is host-owned, but this keeps the resolver safe if that metadata
+/// is ever extended or overridden. Bare names use the normal icon-theme walk.
+pub(super) fn desktop_entry_icon(icon: &str) -> Option<CompanionAsset> {
+    let value = icon.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if value.starts_with('/') {
+        let path = trusted_icon_path(Path::new(value))?;
+        return load_icon(&path);
+    }
+    // Desktop-entry icon keys are case-sensitive, unlike normalized window classes.
+    safe_name(value)?;
+    if value != value.to_ascii_lowercase() {
+        return icon_path(value).and_then(|path| load_icon(&path));
+    }
+    app_icon(value)
+}
+
+fn trusted_icon_path(path: &Path) -> Option<PathBuf> {
+    let canonical = path.canonicalize().ok()?;
+    if !canonical.is_file() {
+        return None;
+    }
+    let mut roots = vec![
+        PathBuf::from("/usr/share/icons"),
+        PathBuf::from("/usr/local/share/icons"),
+        PathBuf::from("/usr/share/pixmaps"),
+    ];
+    if let Some(data) = dirs::data_dir() {
+        roots.push(data.join("icons"));
+        roots.push(data.join("pixmaps"));
+    }
+    roots
+        .into_iter()
+        .filter_map(|root| root.canonicalize().ok())
+        .find(|root| canonical.starts_with(root))
+        .map(|_| canonical)
+}
+
 fn load_icon(path: &Path) -> Option<CompanionAsset> {
     let metadata = std::fs::metadata(&path).ok()?;
     if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_ICON_BYTES {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = if path.extension().and_then(|ext| ext.to_str()) == Some("svg") {
+        rasterize_svg(path)?
+    } else {
+        std::fs::read(path).ok()?
+    };
     // Inspect the PNG header before decoding so a tiny compressed payload
     // cannot allocate an unbounded image during decompression.
     safe_source_dimensions(&bytes)?;
@@ -93,6 +139,26 @@ fn load_icon(path: &Path) -> Option<CompanionAsset> {
         width,
         height,
     })
+}
+
+fn rasterize_svg(path: &Path) -> Option<Vec<u8>> {
+    let output = std::process::Command::new("timeout")
+        .args([
+            "--kill-after=1",
+            "2",
+            "rsvg-convert",
+            "-w",
+            "64",
+            "-h",
+            "64",
+            "-f",
+            "png",
+        ])
+        .arg(path)
+        .output()
+        .ok()?;
+    (output.status.success() && !output.stdout.is_empty() && output.stdout.len() <= 32 * 1024)
+        .then_some(output.stdout)
 }
 
 fn safe_source_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -126,18 +192,16 @@ fn safe_name(raw: &str) -> Option<String> {
 }
 
 fn icon_path(name: &str) -> Option<PathBuf> {
-    let mut roots = vec![
-        PathBuf::from("/usr/share/icons"),
-        PathBuf::from("/usr/local/share/icons"),
-        PathBuf::from("/usr/share/pixmaps"),
-    ];
+    let mut roots = Vec::new();
     if let Some(data) = dirs::data_dir() {
         roots.push(data.join("icons"));
     }
-    // SVG/XPM are deliberately excluded: this wire asset is PNG and the
-    // image crate is configured for PNG only, so those candidates can never
-    // produce a useful icon and would only add filesystem work.
-    let candidates = [format!("{name}.png")];
+    roots.extend([
+        PathBuf::from("/usr/share/icons"),
+        PathBuf::from("/usr/local/share/icons"),
+        PathBuf::from("/usr/share/pixmaps"),
+    ]);
+    let candidates = [format!("{name}.png"), format!("{name}.svg")];
     let mut visited = 0usize;
     roots
         .into_iter()
@@ -153,28 +217,84 @@ fn find_icon(
     if depth > 4 || *visited >= MAX_WALK_ENTRIES {
         return None;
     }
+    // Look up the exact filenames before enumerating a theme directory. Large
+    // themes contain tens of thousands of files; counting those files against
+    // the directory budget prevented later themes (including XTerm) resolving.
+    for candidate in candidates {
+        let path = root.join(candidate);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    *visited += 1;
     let entries = std::fs::read_dir(root).ok()?;
     for entry in entries.flatten() {
-        *visited += 1;
         if *visited >= MAX_WALK_ENTRIES {
             return None;
         }
-        let path = entry.path();
-        if path.is_file() {
-            if path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| candidates.iter().any(|candidate| candidate == n))
-            {
-                return Some(path);
-            }
-        } else if path.is_dir() {
-            if let Some(found) = find_icon(&path, candidates, depth + 1, visited) {
+        // Do not follow directory symlinks into cycles or outside icon roots.
+        if entry.file_type().ok().is_some_and(|kind| kind.is_dir()) {
+            if let Some(found) = find_icon(&entry.path(), candidates, depth + 1, visited) {
                 return Some(found);
             }
         }
     }
     None
+}
+
+#[cfg(test)]
+mod icon_resolution_tests {
+    use super::desktop_entry_icon;
+    use std::path::Path;
+
+    #[test]
+    fn installed_xterm_svg_resolves_in_large_themes() {
+        if Path::new("/usr/share/icons/Papirus/48x48/apps/xterm-color_48x48.svg").exists()
+            && Path::new("/usr/bin/rsvg-convert").exists()
+        {
+            assert!(desktop_entry_icon("xterm-color_48x48").is_some());
+        }
+    }
+
+    #[test]
+    fn installed_chrome_icon_keeps_case() {
+        let name = "chrome-cmkncekebbebpfilplodngbpllndjkfo-Default";
+        let installed = dirs::data_dir()
+            .map(|root| root.join(format!("icons/hicolor/48x48/apps/{name}.png")))
+            .is_some_and(|path| path.exists());
+        if installed {
+            assert!(desktop_entry_icon(name).is_some());
+        }
+    }
+
+    #[test]
+    fn installed_svg_rasterizer_writes_png_to_stdout() {
+        let path = Path::new("/usr/share/icons/Papirus/24x24/apps/chrome-cmkncekebbebpfilplodngbpllndjkfo-Default.svg");
+        if path.exists() && Path::new("/usr/bin/rsvg-convert").exists() {
+            let bytes = super::rasterize_svg(path).expect("SVG must be returned on stdout");
+            assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        }
+    }
+
+    #[test]
+    fn installed_png_desktop_icons_resolve_through_icon_theme_walk() {
+        for name in ["aether", "basecamp", "chatgpt"] {
+            let installed = [
+                format!("/usr/share/icons/{name}.png"),
+                format!("/usr/share/pixmaps/{name}.png"),
+                format!("/usr/share/icons/hicolor/256x256/apps/{name}.png"),
+                format!("/usr/share/icons/hicolor/512x512/apps/{name}.png"),
+            ]
+            .iter()
+            .any(|path| Path::new(path).exists());
+            if installed {
+                assert!(
+                    desktop_entry_icon(name).is_some(),
+                    "failed to resolve {name}"
+                );
+            }
+        }
+    }
 }
 
 /// Capture only on an explicit authenticated request. The crop is the

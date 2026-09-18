@@ -6,12 +6,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
 @Composable
 actual fun CompanionSystemBars(background: Color, darkIcons: Boolean) {
+    val configuration = LocalConfiguration.current
     val context = LocalContext.current
     val view = LocalView.current
     var activityContext = context
@@ -23,7 +25,7 @@ actual fun CompanionSystemBars(background: Color, darkIcons: Boolean) {
     val window = (activityContext as? Activity)?.window
     if (window == null) return
 
-    DisposableEffect(window, view, background, darkIcons) {
+    DisposableEffect(window, view, background, darkIcons, configuration.orientation, configuration.uiMode) {
         val previousStatus = window.statusBarColor
         val previousNavigation = window.navigationBarColor
         val controller = WindowCompat.getInsetsController(window, view)

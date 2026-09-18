@@ -99,10 +99,6 @@ internal fun CompanionLiveRemote(
         val dock: @Composable (Modifier) -> Unit = { dockModifier ->
             Column(dockModifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                        Text(focused?.let(::companionWindowLabel) ?: "Windows", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (!videoWanted) Text("Video off", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                    }
                     Box {
                         TextButton(onClick = { workspaceMenu = true }) {
                             Text(workspace?.let { "Workspace ${it.id}" } ?: "Workspaces", style = MaterialTheme.typography.labelSmall)
@@ -115,6 +111,7 @@ internal fun CompanionLiveRemote(
                             }
                         }
                     }
+                    Spacer(Modifier.weight(1f))
                     Box {
                         IconButton(onClick = { windowMenu = true }) { Icon(Icons.Rounded.MoreHoriz, "Window actions") }
                         DropdownMenu(windowMenu, { windowMenu = false }) {

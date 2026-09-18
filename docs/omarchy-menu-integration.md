@@ -41,7 +41,11 @@ removal, and configuration-reset actions before sending them.
 ## Limits
 
 This is a shared-source adapter, not an export of Quickshell's live QML model.
-Third-party provider types and menu links need explicit adapter support. Icons
-use native mobile equivalents rather than distributing Omarchy's icon font.
+Third-party provider types and menu links need explicit adapter support. Application
+rows use host-resolved desktop-entry icons: PNG assets and SVG assets rasterized
+by the host’s `rsvg-convert` (librsvg), with bounded dimensions and payloads.
+Desktop-entry icon keys retain their case, and large themes use direct filename
+lookup within a bounded directory walk.
+Category icons use native mobile equivalents rather than distributing Omarchy's icon font.
 Desktop-dependent commands (for example an interactive theme picker) open their
 normal host UI and remain usable through the live video.
