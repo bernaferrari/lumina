@@ -6,7 +6,14 @@ import kotlinx.coroutines.flow.*
 import kotlin.time.TimeSource
 
 /** Platform code owns packet decoding and presentation, never session policy. */
-data class SunshineDecodedFrame(val width: Int, val height: Int, val decodedCount: Long = 1)
+data class SunshineDecodedFrame(
+    val width: Int,
+    val height: Int,
+    val decodedCount: Long = 1,
+    /** Optional CPU-readable RGBA output for platforms without a native surface. */
+    val rgba: ByteArray? = null,
+    val stride: Int = width * 4,
+)
 interface SunshineSessionConnection {
     suspend fun poll(): SunshineDecodedFrame?
     suspend fun sendInput(event: SunshineInputEvent)
@@ -75,7 +82,15 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                         if (frame != null && frame.decodedCount > 0) {
                             frames += frame.decodedCount
                             lastFrame = TimeSource.Monotonic.markNow()
-                            mutableState.value = SunshineStreamState(SunshineStreamPhase.STREAMING, frames, frame.width, frame.height)
+                            mutableState.value = SunshineStreamState(
+                                phase = SunshineStreamPhase.STREAMING,
+                                decodedFrames = frames,
+                                width = frame.width,
+                                height = frame.height,
+                                lastFrame = frame.rgba?.let { rgba ->
+                                    SunshineScreenshot(frame.width, frame.height, rgba, frame.stride)
+                                },
+                            )
                         } else delay(8)
                     }
                 } catch (timeout: TimeoutCancellationException) {

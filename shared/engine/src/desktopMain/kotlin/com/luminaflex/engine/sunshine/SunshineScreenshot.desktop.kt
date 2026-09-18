@@ -1,3 +1,4 @@
 package com.luminaflex.engine.sunshine
 
-actual suspend fun SunshineStreamController.captureScreenshot(): SunshineScreenshot? = null
+// Desktop screenshots are exposed by SunshineStream.desktop.kt from the
+// controller's last decoded RGBA frame.

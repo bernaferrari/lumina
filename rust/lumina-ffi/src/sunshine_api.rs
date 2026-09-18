@@ -1,6 +1,6 @@
 //! Sunshine sessions are independent of the companion transport and its decoder.
 use crate::audio::{SunshineOpusDecoder, SUNSHINE_AUDIO_CHANNELS, SUNSHINE_AUDIO_SAMPLE_RATE};
-use crate::LuminaEncodedPacket;
+use crate::{LuminaEncodedPacket, LuminaVideoFrame};
 use lumina_sunshine::{
     AvSyncDecision, Identity, InputEvent, Session, SessionConfig, SunshineEndpoint, SyncAction,
     SyncConfidence,
@@ -9,6 +9,15 @@ use parking_lot::Mutex;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+
+#[cfg(feature = "software-decode")]
+struct SunshineVideoDecoder(lumina_decode::VideoDecoder);
+
+// The decoder is accessed only while holding `video_decoder`. The native
+// codec handles are therefore never used concurrently or moved after the
+// connection is published through UniFFI.
+#[cfg(feature = "software-decode")]
+unsafe impl Send for SunshineVideoDecoder {}
 
 // Do not pass upstream errors across FFI: some contain URLs with session keys.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -192,6 +201,9 @@ pub fn sunshine_pair(
 pub struct SunshineConnection {
     session: Arc<Mutex<Option<Session>>>,
     fps: u32,
+    codec: String,
+    #[cfg(feature = "software-decode")]
+    video_decoder: Mutex<Option<SunshineVideoDecoder>>,
     audio_decoder: Mutex<Option<SunshineOpusDecoder>>,
     input_tx: Mutex<Option<SyncSender<InputCommand>>>,
     input_thread: Mutex<Option<JoinHandle<()>>>,
@@ -281,6 +293,9 @@ impl SunshineConnection {
         Ok(Arc::new(Self {
             session,
             fps,
+            codec: codec_name(&codec).to_owned(),
+            #[cfg(feature = "software-decode")]
+            video_decoder: Mutex::new(None),
             audio_decoder: Mutex::new(audio_decoder),
             input_tx: Mutex::new(Some(input_tx)),
             input_thread: Mutex::new(Some(input_thread)),
@@ -307,6 +322,58 @@ impl SunshineConnection {
                 })
             })
             .map_err(|_| SunshineError::Session)
+    }
+
+    /// Poll and decode one Sunshine video access unit to bounded RGBA pixels.
+    ///
+    /// This is primarily the desktop fallback boundary: Android uses MediaCodec
+    /// surfaces and iOS uses its native sample-buffer presenter. The decoder is
+    /// retained per connection so reference frames never cross sessions.
+    pub fn poll_decoded_frame(&self) -> Result<Option<LuminaVideoFrame>, SunshineError> {
+        #[cfg(not(feature = "software-decode"))]
+        {
+            Err(SunshineError::UnsupportedCodec)
+        }
+        #[cfg(feature = "software-decode")]
+        {
+            let Some(packet) = self.poll_frame()? else {
+                return Ok(None);
+            };
+            let codec = match self.codec.as_str() {
+                "av1" => lumina_core::capabilities::VideoCodec::Av1,
+                "h264" => lumina_core::capabilities::VideoCodec::H264,
+                "hevc" => lumina_core::capabilities::VideoCodec::H265,
+                _ => return Err(SunshineError::UnsupportedCodec),
+            };
+            let mut decoder = self.video_decoder.lock();
+            if decoder.is_none() {
+                *decoder = lumina_decode::VideoDecoder::try_new(codec)
+                    .ok()
+                    .map(SunshineVideoDecoder);
+            }
+            let decoder = decoder.as_mut().ok_or(SunshineError::UnsupportedCodec)?;
+            let Some(decoded) = decoder
+                .0
+                .decode(
+                    &packet.payload,
+                    packet.timestamp_us,
+                    packet.width,
+                    packet.height,
+                    packet.keyframe,
+                )
+                .map_err(|_| SunshineError::UnsupportedCodec)?
+            else {
+                return Ok(None);
+            };
+            let stride = decoded.width.checked_mul(4).ok_or(SunshineError::Session)?;
+            Ok(Some(LuminaVideoFrame {
+                width: decoded.width,
+                height: decoded.height,
+                timestamp_us: decoded.timestamp_us,
+                data: decoded.rgba,
+                stride,
+            }))
+        }
     }
 
     /// Poll one encoded frame with the local timing and alignment metadata.
@@ -417,6 +484,14 @@ impl SunshineConnection {
     }
     pub fn send_text(&self, text: String) -> Result<(), SunshineError> {
         enqueue(self, InputEvent::Text(text))
+    }
+}
+
+fn codec_name(codec: &lumina_sunshine::Codec) -> &'static str {
+    match codec {
+        lumina_sunshine::Codec::Av1 => "av1",
+        lumina_sunshine::Codec::H264 => "h264",
+        lumina_sunshine::Codec::Hevc => "hevc",
     }
 }
 
