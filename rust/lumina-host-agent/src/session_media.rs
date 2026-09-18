@@ -3,20 +3,19 @@
 pub(crate) mod companion_lease;
 
 use lumina_core::companion::{
-    CompanionActionKind, CompanionLeaseCommand, CompanionPermission, CompanionRequest,
-    CompanionResponse,
+    CompanionActionKind, CompanionLeaseCommand, CompanionRequest, CompanionResponse,
 };
 use lumina_core::control::ControlMessage;
 use tokio::sync::watch;
 
 use crate::companion_replay::{CompanionReplayCache, ReplayDecision};
+use crate::control::HostPermissions;
 use crate::input_injection::InputInjector;
 
 pub(crate) async fn handle_companion(
     message: &ControlMessage,
     media: &watch::Sender<bool>,
-    allow_input: bool,
-    allow_clipboard: bool,
+    permissions: HostPermissions,
     video_available: bool,
     session_id: &str,
     leases: &companion_lease::CompanionLeaseRegistry,
@@ -38,7 +37,7 @@ pub(crate) async fn handle_companion(
         Err(error) => return Some(CompanionResponse::error(request.request_id, error)),
     };
     if let Some(command) = lease_command {
-        if !allow_input {
+        if !permissions.input {
             return Some(CompanionResponse::error(
                 request.request_id,
                 "companion actions are disabled",
@@ -56,7 +55,7 @@ pub(crate) async fn handle_companion(
     // not re-enter the compositor dispatch, so toggles and destructive actions
     // cannot be applied twice. The cache is session-scoped and therefore does
     // not grant a reconnected session any authority from an older session.
-    if allow_input && companion_mutation_requires_control_lease(&request) {
+    if permissions.input && companion_mutation_requires_control_lease(&request) {
         match replay_cache.lookup(session_id, &request, crate::now_millis()) {
             ReplayDecision::Execute => {}
             ReplayDecision::Replay(response) | ReplayDecision::Reject(response) => {
@@ -68,7 +67,7 @@ pub(crate) async fn handle_companion(
     // Keep the existing permission response authoritative. A viewer that was
     // not granted input must still receive the normal permission denial rather
     // than learning or acquiring anything about the current owner.
-    if allow_input
+    if permissions.input
         && companion_mutation_requires_control_lease(&request)
         && !leases.can_mutate(session_id, crate::now_millis())
     {
@@ -88,6 +87,12 @@ pub(crate) async fn handle_companion(
                 ))
             }
         };
+        if enabled && !permissions.view {
+            return Some(CompanionResponse::error(
+                request.request_id,
+                "companion viewing permission is disabled",
+            ));
+        }
         if enabled && !video_available {
             return Some(CompanionResponse::error(
                 request.request_id,
@@ -102,7 +107,16 @@ pub(crate) async fn handle_companion(
     let replay_request = request.clone();
     let (mut response, restored_input) = crate::companion::handle(
         request,
-        crate::companion::CompanionPermissions::new(allow_input, allow_clipboard),
+        crate::companion::CompanionPermissions::from_scopes(
+            permissions.view,
+            permissions.input,
+            permissions.clipboard,
+            permissions.files,
+            permissions.app_launch,
+            permissions.theme,
+            permissions.system,
+            permissions.admin,
+        ),
         std::mem::replace(input, InputInjector::new()),
     )
     .await;
@@ -118,10 +132,7 @@ pub(crate) async fn handle_companion(
 }
 
 pub(crate) fn companion_mutation_requires_control_lease(request: &CompanionRequest) -> bool {
-    matches!(
-        request.action.policy().permission,
-        CompanionPermission::Input | CompanionPermission::InputAndClipboard
-    )
+    request.action.policy().permission.requires_input_lease()
 }
 
 fn handle_lease_command(
@@ -194,6 +205,19 @@ mod tests {
         }
     }
 
+    fn permissions() -> HostPermissions {
+        HostPermissions {
+            view: true,
+            input: true,
+            clipboard: true,
+            files: true,
+            app_launch: true,
+            theme: true,
+            system: true,
+            admin: true,
+        }
+    }
+
     #[test]
     fn only_input_permission_actions_require_the_lease() {
         assert!(!companion_mutation_requires_control_lease(&request(
@@ -248,8 +272,7 @@ mod tests {
         let first = handle_companion(
             &message,
             &media,
-            true,
-            true,
+            permissions(),
             true,
             session_id,
             &leases,
@@ -266,8 +289,7 @@ mod tests {
         let second = handle_companion(
             &message,
             &media,
-            true,
-            true,
+            permissions(),
             true,
             session_id,
             &leases,

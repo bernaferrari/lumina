@@ -10,8 +10,7 @@
 use std::collections::VecDeque;
 
 use lumina_core::companion::{
-    CompanionActionFingerprint, CompanionCorrelationId, CompanionPermission, CompanionRequest,
-    CompanionResponse,
+    CompanionActionFingerprint, CompanionCorrelationId, CompanionRequest, CompanionResponse,
 };
 
 /// Keep the replay window small enough that a long-lived viewer cannot grow
@@ -169,10 +168,7 @@ impl CompanionReplayCache {
 }
 
 pub(crate) fn is_replayable_mutation(request: &CompanionRequest) -> bool {
-    matches!(
-        request.action.policy().permission,
-        CompanionPermission::Input | CompanionPermission::InputAndClipboard
-    )
+    request.action.policy().permission.requires_input_lease()
 }
 
 #[cfg(test)]

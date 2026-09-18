@@ -255,13 +255,53 @@ fn desktop_sync() -> &'static Mutex<DesktopSync> {
 /// the live capability check below before any compositor or shell operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CompanionPermissions {
+    pub view: bool,
     pub input: bool,
     pub clipboard: bool,
+    pub files: bool,
+    pub app_launch: bool,
+    pub theme: bool,
+    pub system: bool,
+    pub admin: bool,
 }
 
 impl CompanionPermissions {
+    /// Preserve the old two-flag constructor for focused unit tests and
+    /// legacy callers. Production sessions use `from_scopes`, which starts
+    /// newly privileged permissions disabled.
     pub(crate) const fn new(input: bool, clipboard: bool) -> Self {
-        Self { input, clipboard }
+        Self {
+            view: true,
+            input,
+            clipboard,
+            files: false,
+            app_launch: false,
+            theme: false,
+            system: false,
+            admin: false,
+        }
+    }
+
+    pub(crate) const fn from_scopes(
+        view: bool,
+        input: bool,
+        clipboard: bool,
+        files: bool,
+        app_launch: bool,
+        theme: bool,
+        system: bool,
+        admin: bool,
+    ) -> Self {
+        Self {
+            view,
+            input,
+            clipboard,
+            files,
+            app_launch,
+            theme,
+            system,
+            admin,
+        }
     }
 }
 
@@ -351,13 +391,23 @@ fn authorize(
         return Err("unsupported companion action".to_owned());
     }
 
-    match request.action.policy().permission {
+    let permission = required_permission(request, kind);
+    match permission {
         CompanionPermission::None => {}
-        CompanionPermission::Input if !permissions.input => {
-            return Err("companion actions are disabled".to_owned())
+        CompanionPermission::View => {
+            if !permissions.view {
+                return Err("companion viewing permission is disabled".to_owned());
+            }
         }
-        CompanionPermission::Clipboard if !permissions.clipboard => {
-            return Err("companion clipboard permission is disabled".to_owned())
+        CompanionPermission::Input => {
+            if !permissions.input {
+                return Err("companion actions are disabled".to_owned());
+            }
+        }
+        CompanionPermission::Clipboard => {
+            if !permissions.clipboard {
+                return Err("companion clipboard permission is disabled".to_owned());
+            }
         }
         CompanionPermission::InputAndClipboard => {
             if !permissions.input {
@@ -367,12 +417,61 @@ fn authorize(
                 return Err("companion clipboard permission is disabled".to_owned());
             }
         }
-        CompanionPermission::Input | CompanionPermission::Clipboard => {}
+        CompanionPermission::Files => {
+            if !permissions.files {
+                return Err("companion file permission is disabled".to_owned());
+            }
+        }
+        CompanionPermission::AppLaunch => {
+            if !permissions.app_launch {
+                return Err("companion app-launch permission is disabled".to_owned());
+            }
+        }
+        CompanionPermission::Theme => {
+            if !permissions.theme {
+                return Err("companion theme permission is disabled".to_owned());
+            }
+        }
+        CompanionPermission::System => {
+            if !permissions.system {
+                return Err("companion system permission is disabled".to_owned());
+            }
+        }
+        CompanionPermission::Admin => {
+            if !permissions.admin {
+                return Err("companion administration permission is disabled".to_owned());
+            }
+        }
     }
 
     validate_snapshot_token(&request.action)?;
     check_live_capability(kind, request.action.policy().capability)?;
     Ok(kind)
+}
+
+fn required_permission(
+    request: &CompanionRequest,
+    kind: CompanionActionKind,
+) -> CompanionPermission {
+    if kind != CompanionActionKind::MenuAction {
+        return request.action.policy().permission;
+    }
+
+    // Menu actions are a host-owned catalog, not a client-provided command.
+    // Installed-app rows receive the narrow app-launch scope; every other
+    // menu command is treated as administration until it has an explicit,
+    // independently classified policy.
+    #[cfg(target_os = "linux")]
+    if request
+        .action
+        .target
+        .as_deref()
+        .and_then(companion_menu::menu_app_launch_target)
+        .is_some()
+    {
+        return CompanionPermission::AppLaunch;
+    }
+    CompanionPermission::Admin
 }
 
 fn validate_snapshot_token(action: &lumina_core::companion::CompanionAction) -> Result<(), String> {
@@ -1617,6 +1716,52 @@ mod tests {
         assert_eq!(
             response.error.as_deref(),
             Some("companion actions are disabled")
+        );
+    }
+
+    #[test]
+    fn denies_viewing_before_snapshot_dispatch() {
+        let mut input = InputInjector::new();
+        let response = handle_sync(
+            &CompanionRequest {
+                request_id: "view-deny".into(),
+                action: CompanionAction {
+                    action_type: "snapshot".into(),
+                    action_id: None,
+                    target: None,
+                    generation: None,
+                    revision: None,
+                },
+            },
+            CompanionPermissions::from_scopes(false, true, true, true, true, true, true, true),
+            &mut input,
+        );
+        assert_eq!(
+            response.error.as_deref(),
+            Some("companion viewing permission is disabled")
+        );
+    }
+
+    #[test]
+    fn denies_theme_before_target_validation_without_theme_scope() {
+        let mut input = InputInjector::new();
+        let response = handle_sync(
+            &CompanionRequest {
+                request_id: "theme-deny".into(),
+                action: CompanionAction {
+                    action_type: "theme".into(),
+                    action_id: None,
+                    target: Some("not-a-valid-theme".into()),
+                    generation: None,
+                    revision: None,
+                },
+            },
+            CompanionPermissions::from_scopes(true, true, true, true, true, false, true, true),
+            &mut input,
+        );
+        assert_eq!(
+            response.error.as_deref(),
+            Some("companion theme permission is disabled")
         );
     }
 

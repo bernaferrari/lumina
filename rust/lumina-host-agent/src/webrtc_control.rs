@@ -38,10 +38,12 @@ pub async fn run_webrtc_control_loop(
 ) {
     let _lease_guard = companion_lease::SessionLeaseGuard::new(&session_id);
     let lease_registry = companion_lease::global_registry();
-    if let Ok(displays) = list_displays() {
-        let payload = ControlMessage::display_list(&displays).encode();
-        let _ = connection.send_control(&payload).await;
-        info!("relay WebRTC host sent {} display(s)", displays.len());
+    if permissions.view {
+        if let Ok(displays) = list_displays() {
+            let payload = ControlMessage::display_list(&displays).encode();
+            let _ = connection.send_control(&payload).await;
+            info!("relay WebRTC host sent {} display(s)", displays.len());
+        }
     }
 
     let mut input = input_injection::InputInjector::new();
@@ -54,6 +56,9 @@ pub async fn run_webrtc_control_loop(
             audio_result = audio_rx.recv() => {
                 match audio_result {
                     Ok(frame) => {
+                        if !permissions.view {
+                            continue;
+                        }
                         let message = ControlMessage::audio_frame(
                             &lumina_core::control::AudioFramePayload {
                                 timestamp_us: frame.timestamp_us,
@@ -136,7 +141,7 @@ async fn handle_message(
             Ok(reversed) => input.set_reverse_scroll(reversed),
             Err(error) => warn!("invalid scroll-direction payload: {error}"),
         },
-        MSG_LIST_DISPLAYS => {
+        MSG_LIST_DISPLAYS if permissions.view => {
             let displays = list_displays().unwrap_or_default();
             connection
                 .send_control(&ControlMessage::display_list(&displays).encode())
@@ -157,7 +162,7 @@ async fn handle_message(
                 set_host_clipboard(&payload);
             }
         }
-        MSG_SELECT_DISPLAY => {
+        MSG_SELECT_DISPLAY if permissions.view => {
             if let Ok(index) = message.parse_select_display_index() {
                 let display_count = list_displays().map(|d| d.len()).unwrap_or(0);
                 if index < display_count {

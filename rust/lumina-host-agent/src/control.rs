@@ -13,7 +13,7 @@ use crate::curtain;
 use crate::file_ops;
 use crate::input_injection;
 use lumina_capture::list_displays;
-use lumina_core::companion::{CompanionActionKind, CompanionPermission};
+use lumina_core::companion::CompanionActionKind;
 use lumina_core::control::{
     ControlMessage, MSG_AUDIO_FRAME, MSG_CHAT, MSG_CLIPBOARD, MSG_COLLAB_CURSOR,
     MSG_COLLAB_PARTICIPANT, MSG_CURTAIN, MSG_DIR_LIST, MSG_DISPLAY_LIST, MSG_FILE_ACK,
@@ -35,9 +35,14 @@ use crate::stream_runtime::StreamRuntimeConfig;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HostPermissions {
+    pub view: bool,
     pub input: bool,
     pub clipboard: bool,
     pub files: bool,
+    pub app_launch: bool,
+    pub theme: bool,
+    pub system: bool,
+    pub admin: bool,
 }
 use lumina_core::error::Result;
 use lumina_encode::EncodedAudioFrame;
@@ -82,7 +87,7 @@ pub async fn run_control_loop(
     let _lease_guard = companion_lease::SessionLeaseGuard::new(&session_id);
     let lease_registry = companion_lease::global_registry();
 
-    {
+    if permissions.view {
         let displays = list_displays().unwrap_or_default();
         stream
             .send_message(&ControlMessage::display_list(&displays))
@@ -154,8 +159,7 @@ pub async fn run_control_loop(
                     let response = crate::session_media::handle_companion(
                         &message,
                         media,
-                        permissions.input,
-                        permissions.clipboard,
+                        permissions,
                         video_available,
                         &session_id,
                         lease_registry,
@@ -168,11 +172,7 @@ pub async fn run_control_loop(
                             && serde_json::from_slice::<lumina_core::companion::CompanionRequest>(&message.payload)
                                 .is_ok_and(|request| {
                                     request.action.kind() != CompanionActionKind::Snapshot
-                                        && matches!(
-                                            request.action.policy().permission,
-                                            CompanionPermission::Input
-                                                | CompanionPermission::InputAndClipboard,
-                                        )
+                                        && request.action.policy().permission.requires_input_lease()
                                 }) {
                             last_input.store(now_millis(), Ordering::Relaxed);
                         }
@@ -353,7 +353,7 @@ async fn handle_control_message(
     input: &mut input_injection::InputInjector,
 ) -> Result<()> {
     match message.kind {
-        MSG_LIST_DISPLAYS => {
+        MSG_LIST_DISPLAYS if permissions.view => {
             let displays = list_displays().unwrap_or_default();
             stream
                 .send_message(&ControlMessage::display_list(&displays))
@@ -381,7 +381,7 @@ async fn handle_control_message(
             }
             Err(error) => warn!("invalid clipboard payload: {error}"),
         },
-        MSG_SELECT_DISPLAY => match message.parse_select_display_index() {
+        MSG_SELECT_DISPLAY if permissions.view => match message.parse_select_display_index() {
             Ok(index) => {
                 let display_count = list_displays().map(|d| d.len()).unwrap_or(0);
                 if index < display_count {
@@ -611,7 +611,7 @@ async fn handle_control_message(
             }
             Err(error) => warn!("invalid whiteboard payload: {error}"),
         },
-        MSG_POWER_ACTION => match message.parse_power_action() {
+        MSG_POWER_ACTION if permissions.admin => match message.parse_power_action() {
             Ok(payload) => match RemotePowerAction::parse(&payload.action) {
                 Some(action) => {
                     if !allow_power_actions {
@@ -688,6 +688,10 @@ async fn handle_control_message(
             },
             Err(error) => warn!("invalid power action payload: {error}"),
         },
+        MSG_POWER_ACTION => {
+            warn!("remote power action rejected: administration permission is not granted");
+            audit::record_connection_rejected(session_id, "power_permission_denied");
+        }
         MSG_SESSION_TRANSFER => match message.parse_session_transfer() {
             Ok(payload) => {
                 info!(
@@ -712,7 +716,7 @@ async fn handle_control_message(
             }
             Err(error) => warn!("invalid session-transfer payload: {error}"),
         },
-        MSG_VPN_START => match message.parse_vpn_config() {
+        MSG_VPN_START if permissions.admin => match message.parse_vpn_config() {
             Ok(config) => {
                 if !enable_vpn {
                     warn!("VPN start requested for {session_id} but --enable-vpn is not set");
@@ -772,11 +776,18 @@ async fn handle_control_message(
             }
             Err(error) => warn!("invalid VPN config payload: {error}"),
         },
-        MSG_VPN_STOP => {
+        MSG_VPN_START => {
+            warn!("VPN start rejected: administration permission is not granted");
+            audit::record_connection_rejected(session_id, "vpn_permission_denied");
+        }
+        MSG_VPN_STOP if permissions.admin => {
             if let Some(handle) = vpn.take() {
                 handle.stop();
                 info!("VPN tunnel torn down for {session_id}");
             }
+        }
+        MSG_VPN_STOP => {
+            warn!("VPN stop rejected: administration permission is not granted");
         }
         other => warn!("unexpected control message type: {other}"),
     }
@@ -809,25 +820,40 @@ mod lease_tests {
     fn raw_input_requires_both_existing_permission_and_control_ownership() {
         assert!(raw_input_authorized(
             HostPermissions {
+                view: true,
                 input: true,
                 clipboard: false,
                 files: false,
+                app_launch: false,
+                theme: false,
+                system: false,
+                admin: false,
             },
             true,
         ));
         assert!(!raw_input_authorized(
             HostPermissions {
+                view: true,
                 input: true,
                 clipboard: false,
                 files: false,
+                app_launch: false,
+                theme: false,
+                system: false,
+                admin: false,
             },
             false,
         ));
         assert!(!raw_input_authorized(
             HostPermissions {
+                view: true,
                 input: false,
                 clipboard: true,
                 files: true,
+                app_launch: false,
+                theme: false,
+                system: false,
+                admin: false,
             },
             true,
         ));
