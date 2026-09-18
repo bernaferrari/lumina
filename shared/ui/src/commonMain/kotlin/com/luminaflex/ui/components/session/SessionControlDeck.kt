@@ -55,6 +55,8 @@ internal fun SessionControlDeck(
     previewError: String? = null,
     sunshineController: SunshineStreamController? = null,
     sunshineState: SunshineStreamState = SunshineStreamState(),
+    sunshineVideoEnabled: Boolean = true,
+    onSunshineVideoEnabledChange: (Boolean) -> Unit = {},
     sunshineIdentityAvailable: Boolean = false,
     sunshinePairing: Boolean = false,
     sunshinePairingPin: String? = null,
@@ -83,7 +85,7 @@ internal fun SessionControlDeck(
             onRefresh()
         }
     }
-    var selectedPage by rememberSaveable { mutableStateOf("remote") }
+    var toolPage by rememberSaveable { mutableStateOf<String?>(null) }
     val pages = rememberSaveableStateHolder()
     val contentScrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
@@ -111,139 +113,69 @@ internal fun SessionControlDeck(
     )
     val enabled = snapshot?.supported == true && !watchOnly && errorMessage == null && snapshot.operation?.status != "running"
     MaterialTheme(colorScheme = scheme) {
-        Surface(
-            modifier.fillMaxWidth().then(if (fullScreen) Modifier.fillMaxHeight() else Modifier),
-            color = bg,
-            contentColor = fg,
-            shape = RectangleShape,
-        ) {
+        Surface(modifier.fillMaxWidth().then(if (fullScreen) Modifier.fillMaxHeight() else Modifier.heightIn(min = 420.dp)), color = bg, contentColor = fg) {
             BoxWithConstraints {
-                val compactRemote = maxHeight < 720.dp
-                val compactLandscape = maxWidth > maxHeight && maxHeight < 480.dp
-                val compactDeckHeight = maxHeight.takeIf { compactLandscape }
-                val boundedRemote = fullScreen && maxHeight >= 580.dp && LocalDensity.current.fontScale <= 1.3f
-            Column {
-                // The shell bar stays put while the selected page scrolls.
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(hostName?.takeIf { it.isNotBlank() } ?: "Omarchy", style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (errorMessage == null && !watchOnly && snapshot?.supported == true && actionStatus == null) {
-                            Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(accent).semantics { contentDescription = "Connected" })
-                        } else Text(when {
-                            errorMessage != null -> "Connection needs attention"
-                            watchOnly -> "View only"
-                            snapshot?.supported == true -> actionStatus ?: "Connected"
-                            loading -> "Connecting…"
-                            else -> "Offline"
-                        }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = fg.copy(alpha = 0.7f))
-                    }
-                    if (canUndo && enabled) {
-                        TextButton(onClick = onUndo, modifier = Modifier.heightIn(min = 48.dp)) { Text("Undo") }
-                    }
-                    var connectionMenu by remember { mutableStateOf(false) }
-                    Box {
-                        IconButton(onClick = { connectionMenu = true }) { Icon(Icons.Rounded.MoreHoriz, "Connection options") }
-                        DropdownMenu(expanded = connectionMenu, onDismissRequest = { connectionMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text(if (errorMessage != null) "Reconnect" else "Refresh desktop") },
-                                enabled = !loading || errorMessage != null,
-                                onClick = { connectionMenu = false; if (errorMessage != null) onReconnect() else onRefresh() },
-                            )
-                            DropdownMenuItem(text = { Text(if (fullScreen) "Disconnect" else "Close controls") }, onClick = { connectionMenu = false; onDismiss() })
-                        }
-                    }
-                }
-
-                Column(
-                    Modifier.weight(1f, fill = fullScreen)
-                        .then(if (selectedPage != "desktop" && (selectedPage != "remote" || !boundedRemote)) Modifier.verticalScroll(contentScrollState) else Modifier)
-                        .padding(horizontal = if (selectedPage == "remote") 8.dp else 16.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                ) {
-                    when {
-                        loading && snapshot == null -> {
-                            LinearProgressIndicator(Modifier.fillMaxWidth(), color = accent)
-                            Text("Connecting to your desktop…", style = MaterialTheme.typography.bodyMedium)
-                        }
-                        snapshot == null || !snapshot.supported -> {
-                            Text(errorMessage ?: snapshot?.message ?: "Desktop controls are unavailable.")
-                            OutlinedButton(onClick = onReconnect, shape = RectangleShape) { Text("RECONNECT") }
-                        }
-                        else -> {
-                            if (watchOnly ||
-                                errorMessage != null
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        if (watchOnly) "View only — controls paused" else "Connection interrupted. Your desktop controls are paused.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (errorMessage != null) TextButton(onClick = onReconnect) { Text("Reconnect") }
+                val toolHeight = maxHeight
+                Box(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(hostName?.takeIf { it.isNotBlank() } ?: "Omarchy", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(when {
+                                !sunshineVideoEnabled -> "Video off"
+                                sunshineState.phase == com.luminaflex.engine.sunshine.SunshineStreamPhase.STREAMING -> "Live"
+                                sunshineState.phase == com.luminaflex.engine.sunshine.SunshineStreamPhase.FAILED -> "Video interrupted"
+                                else -> "Connecting"
+                            }, style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = .65f))
+                            if (canUndo && enabled) TextButton(onClick = onUndo) { Text("Undo") }
+                            var connectionMenu by remember { mutableStateOf(false) }
+                            Box {
+                                IconButton(onClick = { connectionMenu = true }) { Icon(Icons.Rounded.MoreHoriz, "Session options") }
+                                DropdownMenu(connectionMenu, { connectionMenu = false }) {
+                                    DropdownMenuItem(text = { Text(if (sunshineVideoEnabled) "Turn video off" else "Turn video on") },
+                                        onClick = { connectionMenu = false; onSunshineVideoEnabledChange(!sunshineVideoEnabled) })
+                                    DropdownMenuItem(text = { Text("Reconnect") }, onClick = { connectionMenu = false; onReconnect() })
+                                    DropdownMenuItem(text = { Text("Disconnect") }, onClick = { connectionMenu = false; onDismiss() })
                                 }
                             }
-                            snapshot.operation?.let { op ->
-                                Text("${op.label} · ${op.status}", style = MaterialTheme.typography.bodySmall, color = accent)
+                        }
+                        if (watchOnly || errorMessage != null) Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (watchOnly) "View only" else "Desktop controls disconnected", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            if (errorMessage != null) TextButton(onClick = onReconnect) { Text("Reconnect") }
+                        }
+                        if (snapshot?.supported == true) {
+                            CompanionLiveRemote(snapshot, enabled, onInvokeAction, sunshineController, sunshineState,
+                                sunshineVideoEnabled, sunshineIdentityAvailable, sunshinePairing, sunshinePairingPin, sunshineHost, sunshineError,
+                                onRetry = { if (sunshineIdentityAvailable) onStartSunshine() else onProbeSunshine() },
+                                onPair = onBeginSunshinePairing, onCancelPair = onCancelSunshinePairing,
+                                onDeck = { toolPage = "deck" }, onMenu = { toolPage = "menu" },
+                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 4.dp))
+                        } else Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (loading) CircularProgressIndicator(Modifier.size(24.dp))
+                                Text(errorMessage ?: snapshot?.message ?: "Connecting to your computer…", style = MaterialTheme.typography.bodyMedium)
+                                if (!loading) TextButton(onClick = onReconnect) { Text("Reconnect") }
                             }
-                            if (selectedPage == "menu") {
-                                pages.SaveableStateProvider("menu") {
+                        }
+                    }
+                    // Tools cover the remote but keep its native video surface mounted.
+                    if (toolPage != null && snapshot != null) Surface(Modifier.fillMaxSize(), color = bg) {
+                        Column(Modifier.fillMaxSize()) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (toolPage == "deck") "Deck" else "Menu", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { toolPage = null }) { Text("Done") }
+                            }
+                            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
+                                if (toolPage == "deck") pages.SaveableStateProvider("deck") {
+                                    CompanionActionDeck(snapshot, favorites, enabled, onInvokeAction, onToggleFavorite, compactHeight = toolHeight.takeIf { it < 480.dp })
+                                } else pages.SaveableStateProvider("menu") {
                                     CompanionMenu(snapshot.menu, enabled, fg, accent, onInvokeAction, favorites, onToggleFavorite)
                                 }
-                            } else if (selectedPage == "deck") {
-                                pages.SaveableStateProvider("deck") {
-                                    CompanionActionDeck(snapshot, favorites, enabled, onInvokeAction, onToggleFavorite, compactHeight = compactDeckHeight)
-                                }
-                            } else if (selectedPage == "remote") {
-                                pages.SaveableStateProvider("remote") {
-                                    CompanionRemotePad(snapshot, enabled, onInvokeAction, compact = compactRemote, onPreview = onPreview,
-                                        preview = preview, previewLoading = previewLoading, previewError = previewError,
-                                        sunshineController = sunshineController, sunshineState = sunshineState,
-                                        sunshineIdentityAvailable = sunshineIdentityAvailable, sunshinePairing = sunshinePairing, sunshinePairingPin = sunshinePairingPin, sunshineHost = sunshineHost,
-                                        sunshineError = sunshineError, onProbeSunshine = onProbeSunshine,
-                                        onBeginSunshinePairing = onBeginSunshinePairing, onCancelSunshinePairing = onCancelSunshinePairing,
-                                        onStartSunshine = onStartSunshine, onStopSunshine = onStopSunshine,
-                                        bounded = boundedRemote, landscapeHeight = compactDeckHeight?.minus(130.dp)) {
-                                        selectedPage = "desktop"
-                                        scope.launch { contentScrollState.scrollTo(0) }
-                                    }
-                                }
-                            } else {
-                                pages.SaveableStateProvider("desktop") {
-                                    CompanionDesktopPage(snapshot, enabled, onInvokeAction, preview, previewLoading, onPreview)
-                                }
-                            }
-                        }
-                    }
-                }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf("remote" to "Remote", "desktop" to "Desktop", "deck" to "Deck", "menu" to "Menu").forEach { (page, label) ->
-                        val selected = selectedPage == page
-                        Column(
-                            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).selectable(selected, role = Role.Tab, onClick = {
-                                selectedPage = page
-                                scope.launch { contentScrollState.scrollTo(0) }
-                            }).background(if (selected) accent.copy(alpha = 0.08f) else Color.Transparent),
-                        ) {
-                            val icon = when (page) {
-                                "remote" -> Icons.Rounded.TouchApp
-                                "menu" -> Icons.Rounded.Search
-                                "deck" -> Icons.Rounded.GridView
-                                else -> Icons.Rounded.DesktopWindows
-                            }
-                            val tint = if (selected) accent else fg.copy(alpha = 0.7f)
-                            Column(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(vertical = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
-                                Icon(icon, null, Modifier.size(18.dp), tint = tint)
-                                Text(label, style = MaterialTheme.typography.labelSmall, color = tint)
                             }
                         }
                     }
                 }
             }
         }
-    }
     }
 }
 

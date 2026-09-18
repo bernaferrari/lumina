@@ -37,6 +37,7 @@ import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.ui.relay.RelayDevicePresence
 import com.luminaflex.ui.viewmodel.home.HomeConnectCoordinator
+import com.luminaflex.ui.viewmodel.home.HomeConnectionPolicy
 import com.luminaflex.ui.viewmodel.home.HomeSettingsCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -393,21 +394,11 @@ class HomeViewModel(
 
     /** Connect straight from an address-book entry, refreshing [SavedHost.lastConnected]. */
     fun connectToSavedHost(host: SavedHost) = intent {
-        val now = Clock.System.now().toString()
-        savedHostRepository.upsert(host.copy(lastConnected = now))
-        interactionLogger.setSessionContext(hostId = host.hostId)
-        interactionLogger.action(
-            "screen.address_book",
-            "address_book.connect",
-            mapOf("host_id" to host.hostId, "host_name" to host.displayName),
+        connectToHost(
+            host.hostId,
+            companionMode = HomeConnectionPolicy.companionModeForHost(host.hostId),
+            displayNameOverride = host.displayName,
         )
-        reduce {
-            state.copy(
-                connectionStatus = ConnectionStatus.CONNECTING,
-                settings = state.settings.copy(lastConnectedHostName = host.displayName),
-            )
-        }
-        postSideEffect(HomeSideEffect.NavigateToSession(host.hostId))
     }
 
     suspend fun createHostSupportCode(): String? = homeConnect.createHostSupportCode()
@@ -686,9 +677,13 @@ class HomeViewModel(
         }
     }
 
-    fun connectToHost(hostId: String, companionMode: Boolean = false) = intent {
+    fun connectToHost(
+        hostId: String,
+        companionMode: Boolean = HomeConnectionPolicy.companionModeForHost(hostId),
+        displayNameOverride: String? = null,
+    ) = intent {
         val host = (state.hosts + state.savedHosts).find { it.id == hostId } ?: hostRepository.getHost(hostId)
-        val displayName = host?.displayName ?: hostId
+        val displayName = displayNameOverride?.takeIf { it.isNotBlank() } ?: host?.displayName ?: hostId
         interactionLogger.setSessionContext(hostId = hostId)
         interactionLogger.action("screen.home", "host.connect", mapOf("host_id" to hostId, "host_name" to displayName))
         homeConnect.prepareHostConnect(hostId, displayName, host)
@@ -725,7 +720,12 @@ class HomeViewModel(
                 statusMessage = "Opening $label…",
             )
         }
-        postSideEffect(HomeSideEffect.NavigateToSession(hostId))
+        postSideEffect(
+            HomeSideEffect.NavigateToSession(
+                hostId,
+                companionMode = HomeConnectionPolicy.companionModeForHost(hostId),
+            ),
+        )
         reduce { state.copy(isAutoConnecting = false) }
     }
 

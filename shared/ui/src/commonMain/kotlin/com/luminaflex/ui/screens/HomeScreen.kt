@@ -306,7 +306,7 @@ fun HomeScreen(
                             error = state.error,
                             onAdd = { showOmarchySetup = true },
                             onDiscover = { viewModel.discoverHosts() },
-                            onConnect = { host -> viewModel.connectToHost(host.id, companionMode = host.id.startsWith("cert_")) },
+                            onConnect = { host -> viewModel.connectToHost(host.id) },
                             onDismissError = { viewModel.clearError() },
                             onRename = { host -> renameHostId = host.id; renameHostName = host.displayName },
                             onRemove = { pendingDeleteHost = it },

@@ -6,10 +6,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
+import platform.UIKit.UIApplicationDidBecomeActiveNotification
 
 @Composable
-actual fun ObserveAppBackground(onBackground: () -> Unit) {
+actual fun ObserveAppBackground(onBackground: () -> Unit, onForeground: () -> Unit) {
     val currentOnBackground = rememberUpdatedState(onBackground)
+    val currentOnForeground = rememberUpdatedState(onForeground)
     DisposableEffect(Unit) {
         val center = NSNotificationCenter.defaultCenter
         val observer = center.addObserverForName(
@@ -17,6 +19,14 @@ actual fun ObserveAppBackground(onBackground: () -> Unit) {
             `object` = null,
             queue = NSOperationQueue.mainQueue,
         ) { currentOnBackground.value() }
-        onDispose { center.removeObserver(observer) }
+        val foregroundObserver = center.addObserverForName(
+            name = UIApplicationDidBecomeActiveNotification,
+            `object` = null,
+            queue = NSOperationQueue.mainQueue,
+        ) { currentOnForeground.value() }
+        onDispose {
+            center.removeObserver(observer)
+            center.removeObserver(foregroundObserver)
+        }
     }
 }

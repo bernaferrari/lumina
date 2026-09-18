@@ -111,6 +111,8 @@ data class SessionUiState(
     val sunshinePairing: Boolean = false,
     val sunshinePairingPin: String? = null,
     val sunshineErrorMessage: String? = null,
+    /** Video is enabled for each newly opened session; the Deck can opt out explicitly. */
+    val sunshineVideoEnabled: Boolean = true,
 )
 
 data class PendingCertTrust(val hostId: String, val displayName: String, val fingerprint: String)

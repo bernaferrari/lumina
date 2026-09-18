@@ -92,7 +92,10 @@ fun SessionScreen(
         viewModel.sunshineStreamController.state.map { it.copy(decodedFrames = 0) }.distinctUntilChanged()
     }
     val sunshineState by sunshineUiState.collectAsState(initial = SunshineStreamState())
-    ObserveAppBackground { viewModel.stopSunshineStream() }
+    ObserveAppBackground(
+        onBackground = { viewModel.stopSunshineStream() },
+        onForeground = { viewModel.resumeSunshineStream() },
+    )
     val configRepository: ConfigRepository = koinInject()
     val config by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
     TrackInteractionSurface(
@@ -310,6 +313,8 @@ fun SessionScreen(
                         sunshinePairingPin = state.sunshinePairingPin,
                         sunshineHost = state.resolvedEndpoint,
                         sunshineError = state.sunshineErrorMessage,
+                        sunshineVideoEnabled = state.sunshineVideoEnabled,
+                        onSunshineVideoEnabledChange = { viewModel.setSunshineVideoEnabled(it) },
                         onProbeSunshine = { viewModel.probeSunshine() },
                         onBeginSunshinePairing = { viewModel.beginSunshinePairing() },
                         onCancelSunshinePairing = { viewModel.cancelSunshinePairing() },
