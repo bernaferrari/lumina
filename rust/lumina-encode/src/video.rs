@@ -48,6 +48,26 @@ pub struct EncodedVideoFrame {
     pub codec: VideoCodec,
 }
 
+/// Streaming state for bounded lookahead recovery. `Flushable` carries the
+/// remaining duplicate-input budget; `Held` means it is exhausted and the
+/// next action must wait for a real capture. This is not rav1e's terminal
+/// `Context::flush` operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingOutput {
+    None,
+    Flushable { remaining: u8 },
+    Held,
+}
+
+impl PendingOutput {
+    pub const fn can_flush(self) -> bool {
+        matches!(self, Self::Flushable { remaining: 1.. })
+    }
+}
+
+/// Bound recovery from rav1e's one-frame lookahead on static desktops.
+const MAX_PENDING_DUPLICATE_FRAMES: u8 = 8;
+
 /// Frames a different motion bucket must persist before we pay for a rav1e
 /// `Context` rebuild. At 60 fps this is ~133 ms — short enough to re-tune on a
 /// real scene change, long enough to ignore a single-frame motion spike.
@@ -81,6 +101,7 @@ pub struct VideoEncoder {
     /// heap allocations on the rav1e hot path.
     yuv_scratch: Yuv420Frame,
     thread_count: usize,
+    pending_output: PendingOutput,
 }
 
 impl VideoEncoder {
@@ -100,6 +121,7 @@ impl VideoEncoder {
             previous_chroma: None,
             yuv_scratch: Yuv420Frame::default(),
             thread_count,
+            pending_output: PendingOutput::None,
         }
     }
 
@@ -120,6 +142,10 @@ impl VideoEncoder {
         Ok(packets)
     }
 
+    pub fn pending_output(&self) -> PendingOutput {
+        self.pending_output
+    }
+
     /// Encode one frame, appending the resulting packets to `out` (cleared
     /// first). This is the **hot path**: it converts RGBA→YUV420 into the reusable
     /// [`yuv_scratch`] (zero heap allocation once warm) and appends packets to a
@@ -137,7 +163,7 @@ impl VideoEncoder {
         motion: &MotionMetrics,
         dirty: &[DirtyRect],
         out: &mut Vec<EncodedVideoFrame>,
-    ) -> Result<()> {
+    ) -> Result<PendingOutput> {
         if self.config.codec != VideoCodec::Av1 {
             return Err(LuminaError::Codec("only AV1 encoder is implemented".into()));
         }
@@ -263,7 +289,34 @@ impl VideoEncoder {
                 self.config.codec,
             ));
         }
-        Ok(())
+        self.pending_output = PendingOutput::Flushable {
+            remaining: MAX_PENDING_DUPLICATE_FRAMES,
+        };
+        Ok(self.pending_output)
+    }
+
+    /// Submit only the bounded duplicate inputs needed to release buffered
+    /// output. Once the budget is exhausted, static callers must wait for a
+    /// real frame instead of pumping duplicates forever.
+    pub fn flush_pending_into(
+        &mut self,
+        frame: &CapturedFrame,
+        out: &mut Vec<EncodedVideoFrame>,
+    ) -> Result<PendingOutput> {
+        out.clear();
+        let remaining = match self.pending_output {
+            PendingOutput::Flushable { remaining } => remaining,
+            state => return Ok(state),
+        };
+        self.encode_into(frame, false, &MotionMetrics::default(), &[], out)?;
+        self.pending_output = if remaining > 1 {
+            PendingOutput::Flushable {
+                remaining: remaining - 1,
+            }
+        } else {
+            PendingOutput::Held
+        };
+        Ok(self.pending_output)
     }
 
     /// Convenience wrapper around [`encode_into`](Self::encode_into) for callers
@@ -321,6 +374,7 @@ impl VideoEncoder {
         self.width = width;
         self.height = height;
         self.previous_chroma = None;
+        self.pending_output = PendingOutput::None;
         Ok(())
     }
 }
@@ -731,7 +785,7 @@ impl VideoEncoderBackend {
         motion: &MotionMetrics,
         dirty: &[DirtyRect],
         out: &mut Vec<EncodedVideoFrame>,
-    ) -> Result<()> {
+    ) -> Result<PendingOutput> {
         out.clear();
         match self {
             Self::Av1Rav1e(encoder) => {
@@ -753,22 +807,22 @@ impl VideoEncoderBackend {
                     height: frame.height,
                     codec: VideoCodec::Av1,
                 }));
-                Ok(())
+                Ok(PendingOutput::None)
             }
             #[cfg(all(feature = "videotoolbox", target_os = "macos"))]
             Self::VideoToolbox(encoder) => {
                 out.extend(encoder.encode(frame, force_keyframe, motion)?);
-                Ok(())
+                Ok(PendingOutput::None)
             }
             #[cfg(feature = "vpx")]
             Self::Vpx(encoder) => {
                 out.extend(encoder.encode(frame, force_keyframe, motion)?);
-                Ok(())
+                Ok(PendingOutput::None)
             }
             #[cfg(all(feature = "windows-mf", target_os = "windows"))]
             Self::MfH264(encoder) => {
                 out.extend(encoder.encode(frame, force_keyframe, motion)?);
-                Ok(())
+                Ok(PendingOutput::None)
             }
             #[cfg(all(feature = "vaapi-encode", target_os = "linux"))]
             Self::Vaapi(encoder) => {
@@ -785,8 +839,29 @@ impl VideoEncoderBackend {
                         codec,
                     });
                 }
-                Ok(())
+                Ok(PendingOutput::None)
             }
+        }
+    }
+
+    #[allow(unreachable_patterns)]
+    pub fn pending_output(&self) -> PendingOutput {
+        match self {
+            Self::Av1Rav1e(encoder) => encoder.pending_output(),
+            _ => PendingOutput::None,
+        }
+    }
+
+    #[allow(unreachable_patterns)]
+    pub fn flush_pending_into(
+        &mut self,
+        frame: &CapturedFrame,
+        out: &mut Vec<EncodedVideoFrame>,
+    ) -> Result<PendingOutput> {
+        out.clear();
+        match self {
+            Self::Av1Rav1e(encoder) => encoder.flush_pending_into(frame, out),
+            _ => Ok(PendingOutput::None),
         }
     }
 
@@ -1126,5 +1201,78 @@ mod tests {
             later_keyframe,
             "forcing a later keyframe must not require resetting the context"
         );
+    }
+
+    #[test]
+    fn pending_output_flush_is_bounded_and_preserves_updates() {
+        let mut encoder = VideoEncoder::new(VideoEncoderConfig {
+            codec: VideoCodec::Av1,
+            encode_width: 64,
+            encode_height: 64,
+            speed_preset: 10,
+            target_bitrate_kbps: 1_000,
+            max_fps: 30,
+            color_matrix: ColorMatrix::Bt709,
+        });
+        let frame = |value: u8, timestamp_us: u64| CapturedFrame {
+            width: 64,
+            height: 64,
+            stride: 256,
+            timestamp_us,
+            data: vec![value; 256 * 64],
+            format: PixelFormat::Rgba,
+            #[cfg(all(feature = "sck", target_os = "macos"))]
+            pixel_buffer: None,
+        };
+        let initial = frame(128, 1);
+        let changed = frame(220, 2);
+        let mut out = Vec::new();
+
+        let state = encoder
+            .encode_into(&initial, true, &MotionMetrics::default(), &[], &mut out)
+            .expect("initial keyframe encode must succeed");
+        assert!(state.can_flush());
+        let mut saw_keyframe = out.iter().any(|packet| packet.is_keyframe);
+        for _ in 0..MAX_PENDING_DUPLICATE_FRAMES {
+            let state = encoder
+                .flush_pending_into(&initial, &mut out)
+                .expect("initial keyframe flush must succeed");
+            saw_keyframe |= out.iter().any(|packet| packet.is_keyframe);
+            if !state.can_flush() {
+                break;
+            }
+        }
+        assert!(saw_keyframe, "first keyframe must survive bounded flushing");
+        assert_eq!(encoder.pending_output(), PendingOutput::Held);
+
+        encoder
+            .flush_pending_into(&initial, &mut out)
+            .expect("held output query must succeed");
+        assert!(
+            out.is_empty(),
+            "held output must not pump another duplicate"
+        );
+
+        let state = encoder
+            .encode_into(&changed, false, &MotionMetrics::default(), &[], &mut out)
+            .expect("changed frame encode must succeed");
+        assert!(state.can_flush());
+        let mut saw_final_update = !out.is_empty();
+        for _ in 0..MAX_PENDING_DUPLICATE_FRAMES {
+            let state = encoder
+                .flush_pending_into(&changed, &mut out)
+                .expect("final update flush must succeed");
+            saw_final_update |= !out.is_empty();
+            if !state.can_flush() {
+                break;
+            }
+        }
+        assert!(saw_final_update, "final update must be emitted");
+        assert_eq!(encoder.pending_output(), PendingOutput::Held);
+
+        encoder
+            .flush_pending_into(&changed, &mut out)
+            .expect("final held output query must succeed");
+        assert!(out.is_empty(), "final update must not pump forever");
     }
 }
