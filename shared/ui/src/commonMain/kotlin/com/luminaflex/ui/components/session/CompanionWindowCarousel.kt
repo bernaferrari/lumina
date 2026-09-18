@@ -1,6 +1,5 @@
 package com.luminaflex.ui.components.session
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.*
@@ -12,11 +11,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlin.math.abs
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
@@ -25,6 +23,8 @@ import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.engine.protocol.DesktopCompanionWindow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import androidx.compose.ui.graphics.graphicsLayer
 
 internal fun carouselWindows(snapshot: DesktopCompanionSnapshot): List<DesktopCompanionWindow> {
     val active = snapshot.workspaces.firstOrNull { it.active }
@@ -49,16 +49,15 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
         }
         return
     }
-    val band = carouselViewportBand(windows, snapshot.workspaceViewport)
-    val anchor = carouselAnchor(windows, band)
+    val focusedPage = windows.indexOfFirst { it.focused }.coerceAtLeast(0)
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().height(84.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(76.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { carouselDirection(snapshot, enabled, false)?.let(invoke) },
             enabled = carouselDirection(snapshot, enabled, false) != null) {
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Focus window left")
         }
-        key(windows.map { it.address }) {
-            val pager = rememberPagerState(initialPage = anchor.page, initialPageOffsetFraction = anchor.offset, pageCount = { windows.size })
+        key(snapshot.workspaces.firstOrNull { it.active }?.id) {
+            val pager = rememberPagerState(initialPage = focusedPage, pageCount = { windows.size })
             val scope = rememberCoroutineScope()
             val dragging by pager.interactionSource.collectIsDraggedAsState()
             val latestWindows by rememberUpdatedState(windows)
@@ -72,11 +71,15 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
             LaunchedEffect(requestedAddress) {
                 if (requestedAddress != null) { delay(2000); requestedAddress = null }
             }
-            LaunchedEffect(focusedAddress, requestedAddress, pager.isScrollInProgress, anchor) {
+            // Geometry changes must not retarget a gesture or trigger a second snap.
+            // Wait for a real host focus change (or request timeout), then follow it.
+            LaunchedEffect(focusedAddress, requestedAddress, windows.map { it.address }) {
                 if (focusedAddress == requestedAddress) requestedAddress = null
-                if (!pager.isScrollInProgress && !userScroll && requestedAddress == null) {
-                    if (pager.currentPage != anchor.page || abs(pager.currentPageOffsetFraction - anchor.offset) > .02f) {
-                        pager.animateScrollToPage(anchor.page, anchor.offset)
+                if (requestedAddress == null) {
+                    snapshotFlow { !pager.isScrollInProgress && !userScroll }.first { it }
+                    val target = latestWindows.indexOfFirst { it.focused }.coerceAtLeast(0)
+                    if (pager.currentPage != target || abs(pager.currentPageOffsetFraction) > .02f) {
+                        pager.animateScrollToPage(target)
                     }
                 }
             }
@@ -99,31 +102,31 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
                     contentPadding = PaddingValues(horizontal = ((maxWidth - 56.dp) / 2).coerceAtLeast(0.dp)), pageSpacing = 10.dp,
                     userScrollEnabled = enabled,
                     flingBehavior = PagerDefaults.flingBehavior(pager, pagerSnapDistance = PagerSnapDistance.atMost(5)),
-                    key = { windows[it].address }, modifier = Modifier.fillMaxWidth().height(72.dp).drawBehind {
-                        band?.let { visible ->
-                            val origin = (size.width - CarouselTileSize.dp.toPx()) / 2f -
-                                (pager.currentPage + pager.currentPageOffsetFraction) * CarouselTileStride.dp.toPx()
-                            val x = origin + visible.left.dp.toPx() - 4.dp.toPx()
-                            val width = (visible.right - visible.left).dp.toPx() + 8.dp.toPx()
-                            val top = Offset(x, 2.dp.toPx())
-                            val extent = Size(width, size.height - 4.dp.toPx())
-                            drawRoundRect(colors.primary.copy(alpha = .045f), top, extent, CornerRadius(8.dp.toPx()))
-                            drawRoundRect(colors.onSurface.copy(alpha = .32f), top, extent, CornerRadius(8.dp.toPx()), style = Stroke(1.dp.toPx()))
-                        }
-                    }) { page ->
+                    key = { windows[it].address }, modifier = Modifier.fillMaxWidth().height(64.dp)) { page ->
                     val window = windows[page]
-                    val centered = window.focused
+                    val centered = window.address == (requestedAddress ?: focusedAddress)
                     Surface(onClick = {
-                        requestedAddress = window.address
-                        invoke(DesktopCompanionAction("focus_window", window.address))
+                        if (!window.focused) {
+                            requestedAddress = window.address
+                            invoke(DesktopCompanionAction("focus_window", window.address))
+                        }
                         scope.launch { pager.animateScrollToPage(page) }
-                    }, enabled = enabled, shape = RoundedCornerShape(6.dp),
-                        color = if (centered) colors.primary.copy(alpha = .12f) else colors.onSurface.copy(alpha = .035f),
-                        border = BorderStroke(1.dp, if (centered) colors.primary.copy(alpha = .7f) else colors.outlineVariant.copy(alpha = .5f)),
-                        modifier = Modifier.size(56.dp).semantics {
+                    }, enabled = enabled, shape = RoundedCornerShape(10.dp),
+                        color = if (centered) colors.primary.copy(alpha = .12f) else androidx.compose.ui.graphics.Color.Transparent,
+                        modifier = Modifier.size(56.dp).graphicsLayer {
+                            val proximity = (1f - abs(pager.currentPage - page + pager.currentPageOffsetFraction)).coerceIn(0f, 1f)
+                            scaleX = .88f + .12f * proximity
+                            scaleY = scaleX
+                            alpha = .65f + .35f * proximity
+                        }.drawWithContent {
+                            drawContent()
+                            if (centered) drawRoundRect(colors.primary,
+                                Offset((size.width - 18.dp.toPx()) / 2f, size.height - 3.dp.toPx()),
+                                Size(18.dp.toPx(), 2.dp.toPx()), CornerRadius(1.dp.toPx()))
+                        }.semantics {
                             contentDescription = "${companionWindowLabel(window)}: ${window.title}"
                             selected = window.focused
-                            stateDescription = if (window.focused) "Focused window" else if (window.address in band?.addresses.orEmpty()) "On screen" else "Off screen; tap to focus"
+                            stateDescription = if (window.focused) "Focused window" else "Tap to focus"
                         }) {
                         Box(Modifier.padding(12.dp), contentAlignment = Alignment.Center) {
                             if (window.icon != null) WindowStoryIcon(window, Modifier.size(28.dp))

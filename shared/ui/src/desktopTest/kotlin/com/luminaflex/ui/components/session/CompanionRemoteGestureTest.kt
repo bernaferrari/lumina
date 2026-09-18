@@ -18,7 +18,7 @@ class CompanionRemoteGestureTest {
     @Test fun windowTapFocusesItsAddressAndNoDirectionalPadIsShown() {
         val actions = mutableListOf<DesktopCompanionAction>()
         val snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false,
-            windows = listOf(DesktopCompanionWindow("0x123", "Project", "Terminal", 1, focused = true)))
+            windows = listOf(DesktopCompanionWindow("0x123", "Project", "Terminal", 1, focused = false)))
         val scene = ImageComposeScene(390, 844, Density(1f)) {
             LuminaTheme(darkTheme = true) {
                 CompanionRemotePad(snapshot, true, actions::add, bounded = true, onOverview = {})
@@ -29,7 +29,7 @@ class CompanionRemoteGestureTest {
             Snapshot.sendApplyNotifications(); scene.render()
             val nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
             assertFalse(nodes.any { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Select" } == true })
-            val window = nodes.single { it.config.getOrNull(SemanticsProperties.StateDescription) == "Focused window" }
+            val window = nodes.single { it.config.getOrNull(SemanticsProperties.StateDescription) == "Tap to focus" }
             val centre = window.boundsInRoot.center
             scene.sendPointerEvent(PointerEventType.Press, centre, type = PointerType.Touch)
             scene.sendPointerEvent(PointerEventType.Release, centre, type = PointerType.Touch)

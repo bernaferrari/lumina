@@ -4,7 +4,7 @@
 
 The live remote now places host-declared numbered workspaces in its top bar. Omarchy's installed `shell/plugins/bar/widgets/Workspaces.qml` supplies its literal `var ids` slots; live workspaces are merged with those empty slots. Invalid or unavailable metadata falls back to live workspaces. Switching and moving windows validate current host data, including declared empty slots.
 
-The square window strip separates keyboard focus from the monitor viewport. A shared frame marks windows intersecting the active workspace monitor (including partial edge windows); the focused tile has its own highlight. The strip centers the viewport group, so changing focus within a visible group does not recenter it. Monitor coordinates are converted to logical pixels with output scale and rotation. Geometry is not an occlusion map; overlapping floating windows can both be marked. Older hosts without viewport metadata retain focus-centered navigation.
+The carousel centers the focused window. A swipe settles on one app and sends one focus request; host focus updates never echo a command. Geometry changes do not recenter the strip. Linux desktop metadata supplies app icons, with initials only when no asset is available.
 
 Deck opens as a compact bottom sheet over the mounted video. Menu favorites reuse host icon assets; menu font glyphs use the host foreground and application artwork retains its colors. Screenshot, input mode, fit-to-screen, window actions, video toggling, and disconnect are in the session overflow.
 
@@ -20,7 +20,7 @@ This map describes the phone controls that LuminaFlex can safely offer for an Om
 | Desktop behavior | Phone gesture or control | Current status | Semantic action / boundary |
 | --- | --- | --- | --- |
 | Move focus between tiled windows | In **Windows** mode, swipe the remote pad up/down/left/right; tap **Overview** to open the workspace layout | Implemented | `focus_up`, `focus_down`, `focus_left`, `focus_right`; tap opens the geometry overview |
-| Browse running windows | Swipe the carousel in Windows remote mode, then tap a card to focus it | Implemented | Browsing stays local; a tap sends `focus_window` using the live client address |
+| Browse running windows | Swipe to snap to an app, or tap its tile | Implemented | Settling a swipe or tapping sends `focus_window` using the live client address |
 | Cycle focused windows | Swipe the focused-app card on Desktop or use its left/right arrows | Implemented | `focus_window` within the current workspace |
 | Change workspace | Swipe the workspace heading, tap a numbered workspace, or use previous/next buttons | Implemented | `workspace` with the live workspace id; boundary swipes are no-ops |
 | Move an existing window to another workspace | Long-press a window tile, drag to a destination workspace, release; the explicit **Move** menu is the fallback | Implemented | `move_window_to_workspace`, with stale client/workspace validation |
