@@ -151,8 +151,9 @@ logged-in graphical session. A successful doctor check means that known local
 prerequisites were found; it is not a remote-session acceptance result.
 
 The current known release limits are deliberately explicit: desktop Sunshine
-playback is unsupported, Sunshine audio playback is not claimed, the iOS
-XCFramework is not a distributable signed app, and the host/relay workflows are
-source/development paths. Use `CAPABILITY_EVIDENCE.md` and its JSON companion
+playback is implemented as a source-level bounded decoder/presenter path but
+has no live macOS/Windows/Linux acceptance evidence, iOS Sunshine audio remains
+unwired, the iOS XCFramework is not a distributable signed app, and the
+host/relay workflows are source/development paths. Use `CAPABILITY_EVIDENCE.md` and its JSON companion
 for the per-capability result vocabulary (`verified`, `partial`, `unsupported`,
 `unknown`).
