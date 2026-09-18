@@ -26,6 +26,7 @@ import VideoToolbox
 @objc public final class LuminaSunshineStream: NSObject {
     private var connection: SunshineConnection?
     private let presenter: LuminaSunshineVideoPresenter
+    private let audioPlayer = LuminaPcmAudioPlayer()
     private let lock = NSLock()
     private var lastIdr = Date.distantPast
 
@@ -44,7 +45,19 @@ import VideoToolbox
 
     @objc public func pollAndPresent() throws -> NSNumber {
         lock.lock(); let connection = self.connection; lock.unlock()
-        guard let connection, let packet = try connection.pollFrame() else { return false }
+        guard let connection else { return false }
+        // Keep the native audio queue bounded by draining a small batch on the
+        // same IO poll that advances video. LuminaPcmAudioPlayer drops excess
+        // queued PCM rather than allowing latency to grow without limit.
+        for _ in 0..<4 {
+            guard let audio = try connection.pollAudio() else { break }
+            audioPlayer.play(
+                samples: audio.pcmS16le,
+                sampleRate: audio.sampleRate,
+                channels: audio.channels,
+            )
+        }
+        guard let packet = try connection.pollFrame() else { return false }
         let presented = presenter.present(payload: packet.payload, width: packet.width, height: packet.height, timestampUs: packet.timestampUs)
         if !presented && Date().timeIntervalSince(lastIdr) >= 1 { try connection.requestIdr(); lastIdr = Date() }
         return NSNumber(value: presented)
@@ -65,7 +78,12 @@ import VideoToolbox
     @objc public func sendScroll(dx: Float, dy: Float) throws { try currentConnection()?.sendScroll(dx: dx, dy: dy) }
     @objc public func sendKey(keyCode: UInt32, pressed: Bool) throws { try currentConnection()?.sendKey(keyCode: keyCode, pressed: pressed) }
     @objc public func sendText(_ text: String) throws { try currentConnection()?.sendText(text: text) }
-    @objc public func stop() { lock.lock(); let connection = self.connection; self.connection = nil; lock.unlock(); connection?.stop(); presenter.reset() }
+    @objc public func stop() {
+        lock.lock(); let connection = self.connection; self.connection = nil; lock.unlock()
+        connection?.stop()
+        audioPlayer.stop()
+        presenter.reset()
+    }
 
     @objc public static func availableCodecs() -> Set<String> {
         var result = Set<String>()

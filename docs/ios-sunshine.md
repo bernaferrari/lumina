@@ -7,17 +7,18 @@ Compose code owns Touch/Trackpad gestures, inertia, zoom, themes, menus, and the
 adjustable screen/Hyprland-control split.
 
 The iOS adapter only bridges pairing, the existing Rust Sunshine connection,
-and an instance-owned UIKit video surface. `LuminaSunshineStream.swift` converts
+and instance-owned UIKit video/audio surfaces. `LuminaSunshineStream.swift` converts
 H.264/HEVC Annex-B access units into Core Media samples and presents them through
 Apple's `AVSampleBufferDisplayLayer`. Compressed samples stay ordered; decoded
 pixel buffers never cross Kotlin. AV1 is not advertised on this path. iOS device
 codec availability is hardware-checked; the simulator permits software H.264.
 Backgrounding detaches the surface; returning to the foreground reattaches it.
-The desktop target is intentionally separate and currently reports Sunshine
-playback as an explicit unsupported capability, while pairing remains available.
-Sunshine audio is validated and bounded in the native session; Android drains
-decoded Opus through a bounded timestamp-paced playback buffer, while iOS and
-desktop audio remain explicit unsupported capabilities. The native session
+The desktop target is intentionally separate and uses its bounded software
+playback fallback where the host platform supports it, while pairing remains
+available independently. Sunshine audio is validated and bounded in the native
+session; Android and desktop drain decoded Opus through bounded timestamp-paced
+playback buffers, and iOS drains generated PCM frames through a bounded
+`AVAudioPlayerNode` queue. The native session
 negotiates Sunshine's RI-key control/video/audio encryption modes, rejects
 unknown or unsupported flags before launch, and keeps the legacy input envelope
 only for sessions that do not negotiate control-v2. Control-v2 authenticates
@@ -58,11 +59,16 @@ physical-iPhone latency, energy use, HEVC, or full-app touch acceptance.
 The host-side Unicode text path now uses bounded `wtype` or `wl-copy` delivery
 on Linux and reports an explicit unavailable state when neither backend exists;
 live editor acceptance remains unverified. Sustained stream stability remains
-tracked separately (`remote-sx7`). This integration covers video and existing
-mouse/key input; iOS Sunshine audio playback remains unwired.
+tracked separately (`remote-sx7`). This integration covers video, native iOS
+audio queue wiring, and existing mouse/key input.
 Physical-device, public/off-site, and current packaged-XCFramework runtime
 acceptance are recorded as unknown in the
 [capability/evidence manifest](CAPABILITY_EVIDENCE.json), not as CI passes.
 
 
-September 18 packaging note: shared Kotlin UI compiles with the compact deck, inline keyboard, and zoom-follow changes. Sunshine Desktop resume recovery and the appended HostBusy error are present in native source; Android ARM64 JNI has been rebuilt. The iOS XCFramework still needs a native rebuild with cross OpenSSL before these native changes are available on iOS. Kotlin compilation alone does not verify that runtime.
+September 18 packaging note: shared Kotlin UI compiles with the compact deck,
+inline keyboard, and zoom-follow changes. Sunshine Desktop resume recovery and
+the appended HostBusy error are present in native source; Android ARM64 JNI has
+been rebuilt. The iOS XCFramework still needs a native rebuild with cross
+OpenSSL before the current native source changes are available in a packaged
+app. Kotlin compilation alone does not verify that runtime.
