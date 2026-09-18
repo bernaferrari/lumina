@@ -196,8 +196,7 @@ class HomeViewModel(
             val message =
                 when {
                     hosts.isEmpty() -> "Nothing found yet. Open Lumina on the device you want, then try again."
-                    hosts.size == 1 -> "1 device ready — tap Open."
-                    else -> "${hosts.size} devices ready — tap one to open."
+                    else -> ""
                 }
             reduce {
                 state.copy(
