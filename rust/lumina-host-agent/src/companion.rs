@@ -378,7 +378,8 @@ fn handle_sync(
         | CompanionActionKind::Floating
         | CompanionActionKind::Menu
         | CompanionActionKind::ThemeMenu
-        | CompanionActionKind::SystemMenu => dispatch_semantic(request.action.action_type.as_str()),
+        | CompanionActionKind::SystemMenu
+        | CompanionActionKind::Scratchpad => dispatch_semantic(request.action.action_type.as_str()),
         CompanionActionKind::Theme => dispatch_theme(request.action.target.as_deref()),
         CompanionActionKind::MenuAction => dispatch_menu_action(request.action.target.as_deref()),
         CompanionActionKind::Unknown => Err("unsupported companion action".to_owned()),
@@ -1132,6 +1133,7 @@ fn dispatch_semantic(action: &str) -> Result<DesktopCompanionSnapshot, String> {
         "menu" => run_omarchy_action(&[])?,
         "theme_menu" => run_omarchy_action(&["menu", "summon", "style.theme"])?,
         "system_menu" => run_omarchy_action(&["menu", "toggle", "system"])?,
+        "scratchpad" => dispatch_scratchpad()?,
         _ => return Err("unsupported semantic action".to_owned()),
     }
     snapshot()
@@ -1313,6 +1315,14 @@ fn dispatch_safe_bind(dispatcher: &str, argument: &str) -> Result<(), String> {
         }
         _ => Err("shortcut is not an allowed semantic action".to_owned()),
     }
+}
+
+#[cfg(target_os = "linux")]
+fn dispatch_scratchpad() -> Result<(), String> {
+    // Keep the scratchpad semantic and fixed: the phone cannot supply a
+    // workspace name or command. Hyprland owns the special-workspace toggle.
+    let _ = ipc_command("dispatch togglespecialworkspace magic")?;
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
@@ -1554,6 +1564,7 @@ fn semantic_shortcuts() -> Vec<CompanionShortcut> {
         ("workspace_previous", "Previous workspace"),
         ("fullscreen", "Toggle fullscreen"),
         ("floating", "Toggle floating"),
+        ("scratchpad", "Toggle scratchpad"),
         ("menu", "Open Omarchy menu"),
         ("theme_menu", "Open theme menu"),
         ("system_menu", "Open system menu"),
@@ -1732,6 +1743,9 @@ mod tests {
         assert!(shortcuts
             .iter()
             .any(|item| item.id == "semantic:focus_left"));
+        assert!(shortcuts
+            .iter()
+            .any(|item| item.id == "semantic:scratchpad"));
         assert!(shortcuts.iter().all(|item| item.shortcut.is_empty()));
     }
 

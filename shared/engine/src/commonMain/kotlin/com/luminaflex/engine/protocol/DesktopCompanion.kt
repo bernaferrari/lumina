@@ -83,6 +83,7 @@ enum class DesktopCompanionActionKind(val wireName: String, val permission: Desk
     MENU("menu", DesktopCompanionPermission.SYSTEM),
     THEME_MENU("theme_menu", DesktopCompanionPermission.THEME),
     SYSTEM_MENU("system_menu", DesktopCompanionPermission.SYSTEM),
+    SCRATCHPAD("scratchpad", DesktopCompanionPermission.INPUT),
     THEME("theme", DesktopCompanionPermission.THEME),
     MENU_ACTION("menu_action", DesktopCompanionPermission.APP_LAUNCH),
     UNKNOWN("", DesktopCompanionPermission.NONE),
