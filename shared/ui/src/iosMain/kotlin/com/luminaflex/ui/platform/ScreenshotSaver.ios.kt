@@ -15,10 +15,15 @@ import platform.Foundation.NSUUID
 import platform.Foundation.create
 import platform.Foundation.writeToFile
 
+private const val MAX_SCREENSHOT_PIXELS = 33_177_600L
+private const val MAX_SCREENSHOT_BYTES = 128L * 1024L * 1024L
+
 actual fun saveScreenshotPng(width: Int, height: Int, rgba: ByteArray, stride: Int): String? {
-    if (width <= 0 || height <= 0 || stride < width * 4) return null
+    if (width <= 0 || height <= 0 || stride.toLong() < width.toLong() * 4L) return null
     val requiredBytes = stride.toLong() * height
-    if (requiredBytes > rgba.size) return null
+    if (width.toLong() * height.toLong() > MAX_SCREENSHOT_PIXELS ||
+        requiredBytes !in 1..MAX_SCREENSHOT_BYTES ||
+        requiredBytes != rgba.size.toLong()) return null
 
     val info = ImageInfo(width, height, ColorType.RGBA_8888, ColorAlphaType.UNPREMUL)
     val encoded = Image.makeRaster(info, rgba, stride).encodeToData(EncodedImageFormat.PNG) ?: return null

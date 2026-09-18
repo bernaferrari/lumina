@@ -7,23 +7,53 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import lumina_ffi.LuminaGpuVideoView
 import lumina_ffi.LuminaSunshineStream
+import platform.Foundation.NSLock
 
 actual class SunshineStreamController actual constructor() {
-    private val session = SunshineSession(IosSunshineBackend())
+    internal val captureState = IosSunshineCaptureState()
+    private val session = SunshineSession(IosSunshineBackend(captureState))
     actual val state = session.state
     actual fun start(request: SunshineStreamRequest) = session.start(request)
     actual fun stop() = session.stop()
     actual fun sendInput(event: SunshineInputEvent) = session.sendInput(event)
-    actual fun close() = session.close()
+    actual fun close() {
+        captureState.clear()
+        session.close()
+    }
     fun attachSurface(view: LuminaGpuVideoView) = session.attachSurface(view)
     fun detachSurface(view: LuminaGpuVideoView) = session.detachSurface(view)
 }
 
-private class IosSunshineBackend : SunshineSessionBackend<LuminaGpuVideoView> {
+internal class IosSunshineCaptureState {
+    private val lock = NSLock()
+    private var native: LuminaSunshineStream? = null
+
+    fun set(stream: LuminaSunshineStream) {
+        lock.lock()
+        native = stream
+        lock.unlock()
+    }
+
+    fun clear(stream: LuminaSunshineStream? = null) {
+        lock.lock()
+        if (stream == null || native === stream) native = null
+        lock.unlock()
+    }
+
+    fun current(): LuminaSunshineStream? {
+        lock.lock()
+        val result = native
+        lock.unlock()
+        return result
+    }
+}
+
+private class IosSunshineBackend(private val captureState: IosSunshineCaptureState) : SunshineSessionBackend<LuminaGpuVideoView> {
     override suspend fun open(request: SunshineStreamRequest, surface: LuminaGpuVideoView): SunshineSessionConnection {
         val native = LuminaSunshineStream(surface)
         try {
             IosFfiInterop.runBool("Open Sunshine") { native.openHost(request.host, request.identityJson, request.codec, request.width.toUInt(), request.height.toUInt(), request.fps.toUInt(), request.bitrateKbps.toUInt(), it) }
+            captureState.set(native)
             return object : SunshineSessionConnection {
                 override suspend fun poll(): SunshineDecodedFrame? {
                     val presented = IosFfiInterop.runResult("Present Sunshine") { native.pollAndPresentAndReturnError(it) }
@@ -41,9 +71,15 @@ private class IosSunshineBackend : SunshineSessionBackend<LuminaGpuVideoView> {
                         }
                     }
                 }
-                override suspend fun close() { native.stop() }
+                override suspend fun close() {
+                    try { native.stop() } finally { captureState.clear(native) }
+                }
             }
-        } catch (error: Exception) { native.stop(); throw error }
+        } catch (error: Exception) {
+            native.stop()
+            captureState.clear(native)
+            throw error
+        }
     }
 }
 
