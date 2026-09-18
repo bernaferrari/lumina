@@ -1,11 +1,16 @@
 package com.luminaflex.engine.protocol
 
 import kotlinx.serialization.json.Json
-import kotlin.test.*
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 class CompanionSnapshotWireTest {
     @Test fun readsHostSnakeCasePreviewAndAddress() {
-        val snapshot = Json.decodeFromString<DesktopCompanionSnapshot>("""{"schema":1,"supported":true,"video_enabled":false,"focused_preview":{"status":"ready","window_address":"0xabc","asset":{"kind":"visible_window_crop","mime_type":"image/png","data_base64":"AAAA","width":512,"height":288}}}""")
+        val snapshot =
+            Json.decodeFromString<DesktopCompanionSnapshot>(
+                """{"schema":1,"supported":true,"video_enabled":false,"focused_preview":{"status":"ready","window_address":"0xabc","asset":{"kind":"visible_window_crop","mime_type":"image/png","data_base64":"AAAA","width":512,"height":288}}}""",
+            )
         assertEquals("ready", snapshot.focusedPreview?.status)
         assertEquals("0xabc", snapshot.focusedPreview?.windowAddress)
         assertEquals(512, snapshot.focusedPreview?.asset?.width)
@@ -59,5 +64,29 @@ class CompanionSnapshotWireTest {
         assertEquals("ui-action-9", scoped.actionId)
         val encoded = Json.encodeToString(DesktopCompanionAction.serializer(), scoped)
         assert(encoded.contains("\"action_id\":\"ui-action-9\""))
+    }
+
+    @Test fun revisionTokenRequiresACompletePositiveWirePair() {
+        val snapshot = Json.decodeFromString<DesktopCompanionSnapshot>(
+            """{"schema":1,"supported":true,"video_enabled":false,"generation":7,"revision":12}""",
+        )
+
+        assertEquals(7L, snapshot.revisionToken?.generation)
+        assertEquals(12L, snapshot.revisionToken?.revision)
+        assertNull(DesktopCompanionRevision.fromWire(7L, null))
+        assertNull(DesktopCompanionRevision.fromWire(0L, 12L))
+        assertNull(DesktopCompanionRevision.fromWire(-1L, 12L))
+    }
+
+    @Test fun scopingPartialSnapshotDoesNotEmitAnInvalidToken() {
+        val action = DesktopCompanionAction("focus_window", "0xabc", actionId = "ui-action-10")
+        val scoped = action.scopedTo(
+            DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false, generation = 7),
+        )
+
+        assertEquals("ui-action-10", scoped.actionId)
+        assertNull(scoped.generation)
+        assertNull(scoped.revision)
+        assertNull(scoped.revisionToken)
     }
 }

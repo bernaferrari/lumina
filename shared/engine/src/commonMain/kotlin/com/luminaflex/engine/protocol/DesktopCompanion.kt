@@ -16,11 +16,46 @@ data class DesktopCompanionAction(
     val kind: DesktopCompanionActionKind
         get() = DesktopCompanionActionKind.fromWire(type)
 
-    /** Attach the snapshot token without sending zero-valued legacy defaults. */
-    fun scopedTo(snapshot: DesktopCompanionSnapshot): DesktopCompanionAction = copy(
-        generation = snapshot.generation.takeIf { it != 0L },
-        revision = snapshot.revision.takeIf { it != 0L },
+    /** A complete optimistic-concurrency token, when this action carries one. */
+    val revisionToken: DesktopCompanionRevision?
+        get() = DesktopCompanionRevision.fromWire(generation, revision)
+
+    /** Attach a complete snapshot token without changing the wire shape. */
+    fun scopedTo(snapshot: DesktopCompanionSnapshot): DesktopCompanionAction =
+        snapshot.revisionToken?.let(::scopedTo) ?: copy(generation = null, revision = null)
+
+    /** Attach a validated token while retaining the existing flat wire fields. */
+    fun scopedTo(revision: DesktopCompanionRevision): DesktopCompanionAction = copy(
+        generation = revision.generation,
+        revision = revision.revision,
     )
+}
+
+/**
+ * Complete host desktop state identity used for optimistic action scoping.
+ *
+ * The transport intentionally keeps its existing flat `generation` and
+ * `revision` fields for compatibility. This model prevents callers from
+ * constructing or forwarding only half of the token.
+ */
+data class DesktopCompanionRevision(
+    val generation: Long,
+    val revision: Long,
+) {
+    init {
+        require(generation > 0L && revision > 0L) {
+            "Desktop companion revisions must be positive"
+        }
+    }
+
+    companion object {
+        fun fromWire(generation: Long?, revision: Long?): DesktopCompanionRevision? =
+            if (generation != null && revision != null && generation > 0L && revision > 0L) {
+                DesktopCompanionRevision(generation, revision)
+            } else {
+                null
+            }
+    }
 }
 
 enum class DesktopCompanionActionKind(val wireName: String, val permission: DesktopCompanionPermission) {
@@ -88,7 +123,11 @@ data class DesktopCompanionSnapshot(
     val generation: Long = 0L,
     /** Zero means the host did not supply a state revision. */
     val revision: Long = 0L,
-)
+) {
+    /** A complete host token; legacy or malformed partial tokens are treated as absent. */
+    val revisionToken: DesktopCompanionRevision?
+        get() = DesktopCompanionRevision.fromWire(generation, revision)
+}
 
 @Serializable
 data class DesktopCompanionViewport(
