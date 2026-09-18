@@ -13,6 +13,9 @@ import com.luminaflex.connectivity.tailscale.TailscaleProbe
 import com.luminaflex.connectivity.util.formatHostPort
 import com.luminaflex.connectivity.util.parsePreconnectEntry
 import com.luminaflex.domain.model.ConnectivityPath
+import com.luminaflex.domain.model.DiscoverySighting
+import com.luminaflex.domain.model.HostPresence
+import com.luminaflex.domain.model.HostRouteKind
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.model.TransportType
@@ -155,10 +158,18 @@ class DefaultConnectivityManager(
                                 platform =
                                 runCatching { Platform.valueOf(device.platform.uppercase()) }
                                     .getOrDefault(Platform.LINUX),
-                                online = device.online,
+                                online = false,
                                 path = ConnectivityPath.RELAY,
                                 address = relayUrl,
                                 port = connectivity.defaultQuicPort,
+                                presence = if (device.online) {
+                                    HostPresence.discovered(
+                                        DiscoverySighting.PRODUCT_RELAY,
+                                        HostRouteKind.PRODUCT_RELAY,
+                                    )
+                                } else {
+                                    HostPresence.unknown(HostRouteKind.PRODUCT_RELAY)
+                                },
                             ),
                         )
                     }

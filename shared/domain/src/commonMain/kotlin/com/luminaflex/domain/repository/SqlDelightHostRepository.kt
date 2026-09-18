@@ -4,6 +4,7 @@ import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import com.luminaflex.domain.db.LuminaDatabase
 import com.luminaflex.domain.model.Capability
+import com.luminaflex.domain.model.HostPresence
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.platform.luminaDbDispatcher
@@ -47,11 +48,13 @@ class SqlDelightHostRepository(private val database: LuminaDatabase) : HostRepos
                 id = host.id,
                 display_name = host.displayName,
                 platform = host.platform.name,
-                online = if (host.online) 1L else 0L,
+                online = if (host.presence.isAuthenticatedReachable) 1L else 0L,
                 last_seen =
-                host.lastSeen ?: kotlin.time.Clock.System
-                    .now()
-                    .toString(),
+                host.presence.lastVerifiedEpochMs
+                    ?.let(kotlin.time.Instant::fromEpochMilliseconds)
+                    ?.toString()
+                    ?: host.lastSeen
+                    ?: kotlin.time.Clock.System.now().toString(),
                 capabilities_json = json.encodeToString(host.capabilities),
             )
         }
@@ -67,6 +70,21 @@ class SqlDelightHostRepository(private val database: LuminaDatabase) : HostRepos
 
     override suspend fun publishDiscovered(hosts: List<RemoteHost>) {
         discovered.value = hosts
+    }
+
+    override suspend fun recordPresence(hostId: String, presence: HostPresence) {
+        val live = discovered.value.firstOrNull { it.id == hostId }
+        val stored = live ?: withContext(luminaDbDispatcher) {
+            database.hostsQueries
+                .selectById(hostId)
+                .executeAsOneOrNull()
+                ?.let(::rowToHost)
+        }
+        stored?.let { host ->
+            val updated = host.copy(online = presence.isReachable, presence = presence)
+            discovered.value = discovered.value.map { if (it.id == hostId) updated else it }
+            upsertHost(updated)
+        }
     }
 
     private fun rowToHost(row: com.luminaflex.domain.db.Remote_host): RemoteHost {
@@ -94,9 +112,13 @@ class SqlDelightHostRepository(private val database: LuminaDatabase) : HostRepos
             id = row.id,
             displayName = row.display_name,
             platform = platform,
-            online = row.online == 1L,
+            // Persisted online flags are historical, not current presence. The
+            // old table cannot distinguish its last-seen timestamp from an
+            // authenticated verification, so a fresh typed result is required.
+            online = false,
             lastSeen = row.last_seen,
             capabilities = capabilities,
+            presence = HostPresence.unknown(),
         )
     }
 

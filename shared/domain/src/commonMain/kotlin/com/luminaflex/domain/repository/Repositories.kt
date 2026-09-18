@@ -3,6 +3,7 @@ package com.luminaflex.domain.repository
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.NegotiatedSession
+import com.luminaflex.domain.model.HostPresence
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.model.SavedHost
 import com.luminaflex.domain.model.StreamMetrics
@@ -32,6 +33,21 @@ interface HostRepository {
     suspend fun discoverLocalHosts(): List<RemoteHost>
 
     suspend fun publishDiscovered(hosts: List<RemoteHost>)
+
+    /**
+     * Record an authenticated result without making endpoint discovery look like
+     * reachability. Implementations may persist the compatible legacy fields;
+     * the typed value remains the source of truth for live state.
+     */
+    suspend fun recordPresence(hostId: String, presence: HostPresence) {
+        val current = getHost(hostId) ?: return
+        upsertHost(
+            current.copy(
+                online = presence.isReachable,
+                presence = presence,
+            ),
+        )
+    }
 }
 
 interface SavedHostRepository {

@@ -21,6 +21,7 @@ import com.luminaflex.domain.connectivity.HostEndpointResolver
 import com.luminaflex.domain.connectivity.SessionTransportPolicy
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.ConnectivityPath
+import com.luminaflex.domain.model.HostRouteKind
 import com.luminaflex.domain.model.ResolvedEndpoint
 import com.luminaflex.domain.model.iceServersFromConfig
 import com.luminaflex.domain.repository.ConfigRepository
@@ -113,6 +114,7 @@ class DefaultHostEndpointResolver(
                 cachedEndpointAvailable = cachedEndpointAvailable,
                 failure = RouteResolutionFailure.DIRECT_ROUTE_DISABLED,
                 presenceSource = PresenceSource.NONE,
+                routeKind = HostRouteKind.UNKNOWN,
             )
         }
         val tailscaleRouteRequired = profile.tailscaleEnabled ||
@@ -134,6 +136,7 @@ class DefaultHostEndpointResolver(
                 cachedEndpointAvailable = cachedEndpointAvailable,
                 failure = RouteResolutionFailure.TAILSCALE_PEER_UNAVAILABLE,
                 presenceSource = PresenceSource.TAILSCALE,
+                routeKind = HostRouteKind.TAILNET_UNKNOWN,
             )
         }
 
@@ -200,6 +203,7 @@ class DefaultHostEndpointResolver(
                 cachedEndpointAvailable = cachedEndpointAvailable,
                 failure = RouteResolutionFailure.DIRECT_ROUTE_DISABLED,
                 presenceSource = PresenceSource.NONE,
+                routeKind = HostRouteKind.UNKNOWN,
             )
         }
 
@@ -225,6 +229,7 @@ class DefaultHostEndpointResolver(
         cachedEndpointAvailable: Boolean,
         failure: RouteResolutionFailure,
         presenceSource: PresenceSource,
+        routeKind: HostRouteKind,
     ): ResolvedEndpoint {
         if (relayUrl != null && relayFallback) {
             return ResolvedEndpoint(
@@ -242,6 +247,7 @@ class DefaultHostEndpointResolver(
                 presenceSource = presenceSource,
                 presence = PresenceState.UNKNOWN,
                 recovery = RecoveryState.RETRY_ROUTE,
+                routeKind = routeKind,
             ),
         )
     }

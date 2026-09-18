@@ -11,6 +11,8 @@ import com.luminaflex.domain.connectivity.SessionTransportPolicy
 import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.ConnectivityPath
+import com.luminaflex.domain.model.HostPresence
+import com.luminaflex.domain.model.toHostRouteKind
 import com.luminaflex.domain.model.NegotiatedSession
 import com.luminaflex.domain.model.SessionRole
 import com.luminaflex.domain.model.TransportType
@@ -133,6 +135,8 @@ class ConnectToHostUseCase(
             certPath = config.viewer.hostCertPath,
             hostCertB64 = resolved.hostCertB64,
             connectionPath = resolved.path,
+            // Endpoint selection identifies a route, not an authenticated host.
+            hostPresence = HostPresence.unknown(routeKind = resolved.path.toHostRouteKind()),
             iceServers = iceServers,
             vncAuthMode = profile.vncAuthMode,
             vncUsername = profile.vncUsername,

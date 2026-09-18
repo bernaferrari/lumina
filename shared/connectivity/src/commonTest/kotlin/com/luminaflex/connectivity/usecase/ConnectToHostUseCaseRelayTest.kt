@@ -1,8 +1,11 @@
 package com.luminaflex.connectivity.usecase
 
 import com.luminaflex.domain.connectivity.HostEndpointResolver
+import com.luminaflex.domain.model.AuthenticatedReachability
 import com.luminaflex.domain.model.ConnectionProfile
 import com.luminaflex.domain.model.ConnectivityPath
+import com.luminaflex.domain.model.HostPresenceOutcome
+import com.luminaflex.domain.model.HostRouteKind
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.ResolvedEndpoint
 import com.luminaflex.domain.model.StreamQualityProfiles
@@ -70,6 +73,9 @@ class ConnectToHostUseCaseRelayTest {
         assertEquals("tok_abc", session.relayToken)
         assertNull(session.hostAddress)
         assertEquals(ConnectivityPath.RELAY, session.connectionPath)
+        assertEquals(HostRouteKind.PRODUCT_RELAY, session.hostPresence.routeKind)
+        assertEquals(AuthenticatedReachability.UNKNOWN, session.hostPresence.authenticatedReachability)
+        assertEquals(HostPresenceOutcome.UNKNOWN, session.hostPresence.outcome)
     }
 
     @Test
@@ -106,6 +112,8 @@ class ConnectToHostUseCaseRelayTest {
 
         assertEquals(TransportType.QUIC, session.agreed.transport)
         assertEquals("192.168.1.10:4433", session.hostAddress)
+        assertEquals(HostRouteKind.LAN, session.hostPresence.routeKind)
+        assertEquals(HostPresenceOutcome.UNKNOWN, session.hostPresence.outcome)
     }
 }
 
