@@ -42,7 +42,12 @@ pub fn initialize(session_id: String, relay_endpoint: Option<String>, capabiliti
         companion_mode: false,
     });
 
+    // Initialization is a session replacement boundary.  Wake old companion
+    // callers first, then invalidate every native worker/callback lease before
+    // publishing the new session configuration.
+    crate::companion_api::clear_pending_companion("viewer session replaced");
     let mut state = ENGINE.lock();
+    state.replace_session();
     let _ = state.session_manager.create(SessionConfig {
         session_id: session_id.clone(),
         relay_endpoint,
@@ -76,7 +81,9 @@ pub fn moq_connect() -> Result<(), LuminaFfiError> {
 /// will prove during the handshake. `None` => ECDHE-only.
 #[uniffi::export]
 pub fn set_session_credential(credential: Option<String>) {
-    ENGINE.lock().viewer_credential = credential.map(String::into_bytes);
+    ENGINE
+        .lock()
+        .set_credential(credential.map(String::into_bytes));
 }
 
 /// Snapshot of in-process pipeline stage timings. Not glass-to-glass.
@@ -93,6 +100,7 @@ pub(crate) struct ConnectGuard {
     /// Disconnect epoch captured at gate time; if it moved by publish time the
     /// session was torn down mid-handshake and the state must not be published.
     pub(crate) disconnect_epoch: u64,
+    pub(crate) session: crate::engine::SessionLease,
 }
 
 impl Drop for ConnectGuard {
@@ -100,7 +108,9 @@ impl Drop for ConnectGuard {
         let mut state = ENGINE.lock();
         // A disconnect may already have allowed a newer attempt to start.
         // Finishing the old attempt must not clear the newer attempt's gate.
-        if state.disconnect_epoch == self.disconnect_epoch {
+        if state.disconnect_epoch == self.disconnect_epoch
+            && (!self.session.is_active() || state.owns_session(&self.session))
+        {
             state.connecting = false;
         }
     }
@@ -118,6 +128,9 @@ pub(crate) fn begin_connect() -> Result<ConnectGuard, LuminaFfiError> {
     state.connecting = true;
     Ok(ConnectGuard {
         disconnect_epoch: state.disconnect_epoch,
+        session: state
+            .current_session()
+            .unwrap_or_else(|| crate::engine::SessionLease::detached(state.current_generation())),
     })
 }
 
@@ -294,7 +307,11 @@ pub fn connect() -> Result<(), LuminaFfiError> {
         tokio::runtime::Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?,
     )));
     let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
-    let cancelled = || ENGINE.lock().disconnect_epoch != guard.disconnect_epoch;
+    let session = guard.session.clone();
+    let cancelled = || {
+        let state = ENGINE.lock();
+        state.disconnect_epoch != guard.disconnect_epoch || !state.owns_session(&session)
+    };
     let host_addr = runtime.block_on(connection_step(
         deadline,
         cancelled,
@@ -302,7 +319,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     ))?;
     {
         let mut state = ENGINE.lock();
-        if state.disconnect_epoch != guard.disconnect_epoch {
+        if state.disconnect_epoch != guard.disconnect_epoch || !state.owns_session(&session) {
             return Err(LuminaFfiError::ConnectionFailed);
         }
         state.host_addr = Some(host_addr);
@@ -319,7 +336,10 @@ pub fn connect() -> Result<(), LuminaFfiError> {
 
     // A disconnect that raced the handshake must win: never publish into a
     // torn-down (or restarted) session.
-    if ENGINE.lock().disconnect_epoch != guard.disconnect_epoch {
+    if {
+        let state = ENGINE.lock();
+        state.disconnect_epoch != guard.disconnect_epoch || !state.owns_session(&session)
+    } {
         return Err(LuminaFfiError::ConnectionFailed);
     }
 
@@ -348,7 +368,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     // Authenticated E2EE handshake. The host refuses control if this viewer
     // cannot prove it knows the credential; on success the control stream is
     // switched to AEAD-protected records and a per-session video key is derived.
-    let credential = ENGINE.lock().viewer_credential.clone().unwrap_or_default();
+    let credential = ENGINE.lock().credential_for(&session).unwrap_or_default();
     let video_key = runtime
         .block_on(connection_step(
             deadline,
@@ -420,7 +440,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
         // Final re-validation under the same hold that publishes: a disconnect
         // that raced the handshake must win, so drop the fresh runtime/streams
         // (locals) instead of resurrecting a torn-down session.
-        if state.disconnect_epoch != guard.disconnect_epoch {
+        if state.disconnect_epoch != guard.disconnect_epoch || !state.owns_session(&session) {
             return Err(LuminaFfiError::ConnectionFailed);
         }
         state
@@ -431,7 +451,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
         state.video_stream = video_stream;
         state.control_stream = Some(control);
         state.control_receiver = Some(control_receiver);
-        state.control_generation = state.control_generation.wrapping_add(1);
+        state.control_generation = session.generation();
         state.quic_connection = Some(quic_connection);
         state.displays = displays;
         state.latency_ms = latency_ms;
@@ -450,28 +470,12 @@ pub fn disconnect() -> Result<(), LuminaFfiError> {
     crate::companion_api::clear_pending_companion("session disconnected");
     crate::moq_transport::clear_moq_flag();
     let mut state = ENGINE.lock();
-    // Invalidate any handshake still in flight so its late publish is refused.
-    state.disconnect_epoch += 1;
-    state.connecting = false;
-    if let Some(id) = state.session_id.clone() {
-        let _ = state
-            .session_manager
-            .set_state(&id, SessionState::Disconnected);
-    }
-    state.connected = false;
-    state.video_stream = None;
-    state.control_stream = None;
-    state.control_receiver = None;
-    state.pending_display_response = None;
-    state.pending_directory_response = None;
-    if let Some(connection) = state.quic_connection.take() {
-        connection.close(0, b"viewer disconnected");
-    }
+    // Invalidate any handshake, decoder, callback, or control worker still in
+    // flight before clearing the resources it may have retained.
+    state.invalidate_session();
     crate::tunnel::clear_all_tunnels();
     crate::vpn::clear_vpn();
     state.runtime = None;
-    state.decryptor = None;
-    state.viewer_credential = None;
     Ok(())
 }
 
@@ -549,16 +553,7 @@ mod tests {
     }
 
     use super::*;
-    use parking_lot::MutexGuard;
-    use std::sync::LazyLock;
-
-    /// All tests in this module mutate the process-global [`ENGINE`]. The
-    /// default Rust test harness runs tests concurrently, so they serialize
-    static TEST_GUARD: LazyLock<Mutex<()>> = LazyLock::new(Mutex::default);
-
-    fn lock_engine_tests() -> MutexGuard<'static, ()> {
-        TEST_GUARD.lock()
-    }
+    use crate::engine::lock_engine_tests;
 
     #[test]
     fn failed_attempt_does_not_wait_for_blocking_dns_worker() {

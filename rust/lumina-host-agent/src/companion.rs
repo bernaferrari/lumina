@@ -11,7 +11,15 @@ use lumina_core::companion::{
 };
 #[cfg(target_os = "linux")]
 use lumina_core::companion::{CompanionWindow, CompanionWorkspace};
+#[cfg(target_os = "linux")]
+use parking_lot::Mutex;
 use serde_json::Value;
+#[cfg(target_os = "linux")]
+use std::collections::VecDeque;
+#[cfg(target_os = "linux")]
+use std::io::{ErrorKind, Read};
+#[cfg(target_os = "linux")]
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
@@ -42,9 +50,201 @@ const MAX_IPC_BYTES: usize = 1024 * 1024;
 const MAX_ITEMS: usize = 256;
 const MAX_TEXT_CHARS: usize = 512;
 const MAX_ASSET_RESPONSE_BYTES: usize = 512 * 1024;
+#[cfg(target_os = "linux")]
+const MAX_EVENT_LINE_BYTES: usize = 1024;
+#[cfg(target_os = "linux")]
+const MAX_EVENT_BUFFER_BYTES: usize = 16 * 1024;
+#[cfg(target_os = "linux")]
+const MAX_EVENT_HISTORY: usize = 256;
+#[cfg(target_os = "linux")]
+const MAX_RECONCILE_ATTEMPTS: usize = 2;
 
 static DESKTOP_REVISION: AtomicU64 = AtomicU64::new(0);
-static DESKTOP_GENERATION: OnceLock<u64> = OnceLock::new();
+static DESKTOP_GENERATION: OnceLock<AtomicU64> = OnceLock::new();
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum CompositorEventKind {
+    Focus,
+    Workspace,
+    Window,
+    Output,
+    Configuration,
+    Other,
+}
+
+#[cfg(target_os = "linux")]
+impl CompositorEventKind {
+    fn parse(line: &[u8]) -> Self {
+        let Ok(line) = std::str::from_utf8(line) else {
+            return Self::Other;
+        };
+        let name = line.split_once(">>").map(|(name, _)| name).unwrap_or(line);
+        match name {
+            "activewindow" | "activewindowv2" | "focusedmon" => Self::Focus,
+            "workspace" | "workspacev2" | "moveworkspace" | "moveworkspacev2"
+            | "createworkspace" | "destroyworkspace" | "renameworkspace" => Self::Workspace,
+            "openwindow" | "openwindowv2" | "closewindow" | "closewindowv2" | "movewindow"
+            | "movewindowv2" | "windowtitle" | "urgent" | "changefloatingmode" | "fullscreen"
+            | "fullscreenstate" | "minimize" | "pin" => Self::Window,
+            "monitoradded"
+            | "monitoraddedv2"
+            | "monitorremoved"
+            | "monitorremovedv2"
+            | "configreloaded"
+            | "forcerendererreload" => Self::Output,
+            "activelayout" | "submap" => Self::Configuration,
+            _ => Self::Other,
+        }
+    }
+
+    fn requires_reconcile(self) -> bool {
+        !matches!(self, Self::Other)
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct EventDrain {
+    relevant: bool,
+    overflowed: bool,
+    disconnected: bool,
+}
+
+#[cfg(target_os = "linux")]
+struct EventSubscription {
+    stream: UnixStream,
+    partial: Vec<u8>,
+    history: VecDeque<CompositorEventKind>,
+}
+
+#[cfg(target_os = "linux")]
+impl EventSubscription {
+    fn connect() -> Option<Self> {
+        let path = ipc_event_socket().ok()?;
+        let stream = UnixStream::connect(path).ok()?;
+        stream.set_nonblocking(true).ok()?;
+        Some(Self {
+            stream,
+            partial: Vec::new(),
+            history: VecDeque::with_capacity(MAX_EVENT_HISTORY),
+        })
+    }
+
+    fn drain(&mut self) -> EventDrain {
+        let mut result = EventDrain::default();
+        let mut bytes = [0u8; 4096];
+        loop {
+            match self.stream.read(&mut bytes) {
+                Ok(0) => {
+                    result.disconnected = true;
+                    break;
+                }
+                Ok(read) => {
+                    self.partial.extend_from_slice(&bytes[..read]);
+                    if self.partial.len() > MAX_EVENT_BUFFER_BYTES {
+                        self.partial.clear();
+                        result.overflowed = true;
+                    }
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+                Err(_) => {
+                    result.disconnected = true;
+                    break;
+                }
+            }
+        }
+
+        while let Some(newline) = self.partial.iter().position(|byte| *byte == b'\n') {
+            let line = self.partial.drain(..=newline).collect::<Vec<_>>();
+            let line = line.strip_suffix(&[b'\n']).unwrap_or(&line);
+            let line = line.strip_suffix(&[b'\r']).unwrap_or(line);
+            if line.len() > MAX_EVENT_LINE_BYTES {
+                result.overflowed = true;
+                continue;
+            }
+            let kind = CompositorEventKind::parse(line);
+            result.relevant |= kind.requires_reconcile();
+            if self.history.len() >= MAX_EVENT_HISTORY {
+                self.history.pop_front();
+                result.overflowed = true;
+            }
+            self.history.push_back(kind);
+        }
+        if self.partial.len() > MAX_EVENT_LINE_BYTES {
+            self.partial.clear();
+            result.overflowed = true;
+        }
+        result
+    }
+}
+
+#[cfg(target_os = "linux")]
+struct DesktopSync {
+    subscription: Option<EventSubscription>,
+    last_fingerprint: Option<u64>,
+}
+
+#[cfg(target_os = "linux")]
+impl DesktopSync {
+    fn new() -> Self {
+        Self {
+            subscription: None,
+            last_fingerprint: None,
+        }
+    }
+
+    /// Connect before any authoritative query. If the event socket is not
+    /// available, snapshots continue through the bounded low-frequency
+    /// reconciliation path rather than claiming event support.
+    fn begin_snapshot(&mut self) {
+        if self.subscription.is_none() {
+            self.subscription = EventSubscription::connect();
+        }
+        let disconnected = self
+            .subscription
+            .as_mut()
+            .map(|subscription| subscription.drain().disconnected)
+            .unwrap_or(false);
+        if disconnected {
+            self.reset_generation();
+        }
+    }
+
+    fn drain_pending_events(&mut self) -> bool {
+        let Some(drain) = self.subscription.as_mut().map(EventSubscription::drain) else {
+            return false;
+        };
+        if drain.disconnected {
+            self.reset_generation();
+        }
+        drain.relevant || drain.overflowed || drain.disconnected
+    }
+
+    fn reset_generation(&mut self) {
+        self.subscription = None;
+        self.last_fingerprint = None;
+        advance_desktop_generation();
+    }
+
+    fn changed_during_snapshot(&mut self) -> bool {
+        self.drain_pending_events()
+    }
+
+    fn commit_fingerprint(&mut self, fingerprint: u64) -> u64 {
+        if self.last_fingerprint != Some(fingerprint) {
+            self.last_fingerprint = Some(fingerprint);
+            next_desktop_revision();
+        }
+        DESKTOP_REVISION.load(Ordering::Acquire)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn desktop_sync() -> &'static Mutex<DesktopSync> {
+    static SYNC: OnceLock<Mutex<DesktopSync>> = OnceLock::new();
+    SYNC.get_or_init(|| Mutex::new(DesktopSync::new()))
+}
 
 /// The companion permission profile is deliberately narrower than the host's
 /// complete control profile. A request must pass both this scope check and
@@ -160,6 +360,16 @@ fn validate_snapshot_token(action: &lumina_core::companion::CompanionAction) -> 
     if expected_generation != desktop_generation() {
         return Err("desktop state is stale; host generation changed".to_owned());
     }
+    #[cfg(target_os = "linux")]
+    {
+        let mut sync = desktop_sync().lock();
+        if sync.drain_pending_events() {
+            // Invalidate the action before it reaches the compositor. The
+            // next snapshot will authoritatively reconcile the event stream.
+            next_desktop_revision();
+            return Err("desktop state is stale; refresh the companion snapshot".to_owned());
+        }
+    }
     if let Some(expected_revision) = action.revision {
         let current_revision = DESKTOP_REVISION.load(Ordering::Acquire);
         if expected_revision != current_revision {
@@ -208,19 +418,34 @@ fn check_live_capability(
 }
 
 fn desktop_generation() -> u64 {
-    *DESKTOP_GENERATION.get_or_init(|| {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|value| value.as_nanos() as u64)
-            .unwrap_or(1);
-        let pid = u64::from(std::process::id());
-        let generation = nanos ^ pid.rotate_left(17);
-        if generation == 0 {
-            1
-        } else {
-            generation
-        }
-    })
+    DESKTOP_GENERATION
+        .get_or_init(|| AtomicU64::new(initial_desktop_generation()))
+        .load(Ordering::Acquire)
+}
+
+fn initial_desktop_generation() -> u64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_nanos() as u64)
+        .unwrap_or(1);
+    let pid = u64::from(std::process::id());
+    let generation = nanos ^ pid.rotate_left(17);
+    if generation == 0 {
+        1
+    } else {
+        generation
+    }
+}
+
+fn advance_desktop_generation() -> u64 {
+    let generation = DESKTOP_GENERATION
+        .get_or_init(|| AtomicU64::new(initial_desktop_generation()))
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+            Some(current.saturating_add(1).max(1))
+        })
+        .unwrap_or_else(|current| current.saturating_add(1).max(1));
+    DESKTOP_REVISION.store(0, Ordering::Release);
+    generation
 }
 
 #[cfg(target_os = "linux")]
@@ -235,8 +460,57 @@ fn next_desktop_revision() -> u64 {
 fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
     #[cfg(target_os = "linux")]
     {
-        let generation = desktop_generation();
-        let revision = next_desktop_revision();
+        let mut sync = desktop_sync().lock();
+        for attempt in 0..MAX_RECONCILE_ATTEMPTS {
+            // The subscription is established before the first query in the
+            // authoritative assembly. Events seen after the query cause a
+            // bounded retry; persistent churn becomes an explicit resync
+            // error instead of an unbounded polling/backlog loop.
+            sync.begin_snapshot();
+            let mut snapshot = snapshot_authoritative()?;
+            if sync.changed_during_snapshot() {
+                if attempt + 1 < MAX_RECONCILE_ATTEMPTS {
+                    continue;
+                }
+                return Err("desktop state changed during snapshot; resync required".to_owned());
+            }
+            snapshot.generation = desktop_generation();
+            snapshot.revision = sync.commit_fingerprint(snapshot_fingerprint(&snapshot));
+            return Ok(snapshot);
+        }
+        unreachable!("bounded snapshot reconciliation always returns")
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        snapshot_authoritative()
+    }
+}
+
+fn snapshot_fingerprint(snapshot: &DesktopCompanionSnapshot) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    // Generation/revision are deliberately excluded: the fingerprint is the
+    // desktop state that determines whether a new revision is warranted.
+    if let Ok(bytes) = serde_json::to_vec(&(
+        &snapshot.theme,
+        &snapshot.workspaces,
+        &snapshot.windows,
+        &snapshot.shortcuts,
+        &snapshot.menu,
+        &snapshot.operation,
+        &snapshot.capabilities,
+        &snapshot.workspace_viewport,
+    )) {
+        for byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    }
+    hash
+}
+
+fn snapshot_authoritative() -> Result<DesktopCompanionSnapshot, String> {
+    #[cfg(target_os = "linux")]
+    {
         let workspaces = ipc_json("workspaces")?;
         let clients = ipc_json("clients")?;
         let active_workspace = ipc_json("activeworkspace").ok();
@@ -360,8 +634,8 @@ fn snapshot() -> Result<DesktopCompanionSnapshot, String> {
                 window_address: None,
                 asset: None,
             }),
-            generation,
-            revision,
+            generation: 0,
+            revision: 0,
         })
     }
     #[cfg(not(target_os = "linux"))]
@@ -798,6 +1072,18 @@ fn ipc_socket() -> Result<PathBuf, String> {
 }
 
 #[cfg(target_os = "linux")]
+fn ipc_event_socket() -> Result<PathBuf, String> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .ok_or_else(|| "XDG_RUNTIME_DIR is missing".to_owned())?;
+    let instance = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE")
+        .ok_or_else(|| "HYPRLAND_INSTANCE_SIGNATURE is missing".to_owned())?;
+    Ok(PathBuf::from(runtime)
+        .join("hypr")
+        .join(instance)
+        .join(".socket2.sock"))
+}
+
+#[cfg(target_os = "linux")]
 fn ipc_json(command: &str) -> Result<Value, String> {
     let bytes = ipc_command(&format!("j/{command}"))?;
     serde_json::from_slice(&bytes).map_err(|error| format!("invalid Hyprland JSON: {error}"))
@@ -1065,6 +1351,64 @@ fn as_i32(value: &Value) -> Option<i32> {
 mod tests {
     use super::*;
     use lumina_core::companion::CompanionAction;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn compositor_events_are_bounded_and_trigger_authoritative_reconciliation() {
+        use std::io::Write;
+        use std::os::unix::net::UnixStream;
+
+        let (mut writer, reader) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        let mut subscription = EventSubscription {
+            stream: reader,
+            partial: Vec::new(),
+            history: VecDeque::with_capacity(MAX_EVENT_HISTORY),
+        };
+        writer
+            .write_all(b"activewindowv2>>0xabc\nunknown>>duplicate\n")
+            .unwrap();
+        let first = subscription.drain();
+        assert!(first.relevant);
+        assert!(!first.disconnected);
+        assert_eq!(subscription.history.len(), 2);
+
+        let (mut writer, reader) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        let mut sync = DesktopSync {
+            subscription: Some(EventSubscription {
+                stream: reader,
+                partial: Vec::new(),
+                history: VecDeque::with_capacity(MAX_EVENT_HISTORY),
+            }),
+            last_fingerprint: None,
+        };
+        writer.write_all(b"monitoraddedv2>>DP-1\n").unwrap();
+        assert!(sync.changed_during_snapshot());
+
+        let (mut writer, reader) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        let mut overflow = EventSubscription {
+            stream: reader,
+            partial: Vec::new(),
+            history: VecDeque::with_capacity(MAX_EVENT_HISTORY),
+        };
+        for _ in 0..(MAX_EVENT_HISTORY + 1) {
+            writer.write_all(b"workspace>>1\n").unwrap();
+        }
+        assert!(overflow.drain().overflowed);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unchanged_authoritative_state_keeps_the_same_revision() {
+        let mut sync = DesktopSync::new();
+        let first = sync.commit_fingerprint(0x1234);
+        let second = sync.commit_fingerprint(0x1234);
+        assert_eq!(first, second);
+        let changed = sync.commit_fingerprint(0x5678);
+        assert!(changed > second);
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

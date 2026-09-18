@@ -10,6 +10,7 @@ use starfire_core::pairing::{ClientIdentity, PairingClient};
 use starfire_core::rtsp::AnnounceConfig;
 use starfire_core::video::AccessUnit;
 pub use starfire_core::video::Codec;
+use std::collections::VecDeque;
 use std::net::{Ipv6Addr, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 mod input_crypto;
@@ -19,7 +20,12 @@ mod rtsp;
 
 const MAX_DATAGRAM: usize = 2048;
 const MAX_PACKETS_PER_POLL: usize = 32;
+const MAX_AUDIO_PACKETS_PER_POLL: usize = 8;
+const MAX_AUDIO_QUEUE: usize = 32;
 const STALL_TIMEOUT: Duration = Duration::from_secs(10);
+const AUDIO_RTP_HEADER_LEN: usize = 12;
+const AUDIO_OPUS_PAYLOAD_TYPE: u8 = 97;
+const AUDIO_FEC_PAYLOAD_TYPE: u8 = 127;
 // Sunshine codec-mode bits validated by the host capture fixtures. Starfire's
 // provisional CodecCaps mapping predates these values and is not used here.
 const CODEC_AV1_MAIN8: u32 = 0x10000;
@@ -145,6 +151,184 @@ pub struct EncodedFrame {
     pub codec: Codec,
 }
 
+/// The two audio RTP packet classes emitted by the pinned Sunshine protocol
+/// fixtures. FEC is retained as an event so a future recovery stage can use it;
+/// it is never handed to an Opus decoder as if it were audio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioPacketKind {
+    Opus,
+    Fec,
+}
+
+/// A validated, still-encoded Sunshine audio event.
+///
+/// `payload` is the RTP payload after any CSRC/extension header and padding.
+/// For [`AudioPacketKind::Opus`] it is an Opus packet; for
+/// [`AudioPacketKind::Fec`] it is parity data. This backend deliberately does
+/// not claim to decrypt, decode, play, or synchronize these bytes. The RTP
+/// sequence and timestamp are exposed so a platform audio stage can add those
+/// responsibilities without having to re-parse the network datagram.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioPacket {
+    pub kind: AudioPacketKind,
+    pub sequence: u16,
+    pub timestamp: u32,
+    pub ssrc: u32,
+    pub marker: bool,
+    pub payload: Vec<u8>,
+}
+
+/// Why an inbound audio datagram was rejected before it entered the bounded
+/// queue. No malformed packet is allowed to reach a future decoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum AudioPacketError {
+    #[error("RTP header is truncated")]
+    TruncatedHeader,
+    #[error("RTP version is not 2")]
+    UnsupportedVersion,
+    #[error("RTP CSRC/extension header is truncated")]
+    TruncatedExtension,
+    #[error("RTP extension length overflows the packet")]
+    InvalidExtensionLength,
+    #[error("RTP padding is invalid")]
+    InvalidPadding,
+    #[error("audio RTP payload type {0} is unsupported")]
+    UnsupportedPayloadType(u8),
+    #[error("audio RTP payload is empty")]
+    EmptyPayload,
+}
+
+impl AudioPacket {
+    /// Parse one Sunshine audio RTP datagram without decoding or decrypting it.
+    ///
+    /// Payload types 97 (Opus data) and 127 (audio FEC) are the values captured
+    /// by the pinned Starfire protocol implementation. Standard RTP marker,
+    /// CSRC, extension, and padding fields are honored so the returned payload
+    /// cannot accidentally include transport metadata.
+    pub fn parse(datagram: &[u8]) -> Result<Self, AudioPacketError> {
+        if datagram.len() < AUDIO_RTP_HEADER_LEN {
+            return Err(AudioPacketError::TruncatedHeader);
+        }
+        if datagram[0] >> 6 != 2 {
+            return Err(AudioPacketError::UnsupportedVersion);
+        }
+
+        let csrc_count = usize::from(datagram[0] & 0x0f);
+        let csrc_bytes = csrc_count * 4;
+        let mut payload_start = AUDIO_RTP_HEADER_LEN
+            .checked_add(csrc_bytes)
+            .ok_or(AudioPacketError::InvalidExtensionLength)?;
+        if payload_start > datagram.len() {
+            return Err(AudioPacketError::TruncatedExtension);
+        }
+
+        if datagram[0] & 0x10 != 0 {
+            if datagram.len() - payload_start < 4 {
+                return Err(AudioPacketError::TruncatedExtension);
+            }
+            let extension_words = usize::from(u16::from_be_bytes([
+                datagram[payload_start + 2],
+                datagram[payload_start + 3],
+            ]));
+            let extension_bytes = extension_words
+                .checked_mul(4)
+                .and_then(|n| n.checked_add(4))
+                .ok_or(AudioPacketError::InvalidExtensionLength)?;
+            payload_start = payload_start
+                .checked_add(extension_bytes)
+                .ok_or(AudioPacketError::InvalidExtensionLength)?;
+            if payload_start > datagram.len() {
+                return Err(AudioPacketError::InvalidExtensionLength);
+            }
+        }
+
+        let mut payload_end = datagram.len();
+        if datagram[0] & 0x20 != 0 {
+            let padding = usize::from(*datagram.last().unwrap_or(&0));
+            if padding == 0 || padding > payload_end - payload_start {
+                return Err(AudioPacketError::InvalidPadding);
+            }
+            payload_end -= padding;
+        }
+        if payload_end <= payload_start {
+            return Err(AudioPacketError::EmptyPayload);
+        }
+
+        let payload_type = datagram[1] & 0x7f;
+        let kind = match payload_type {
+            AUDIO_OPUS_PAYLOAD_TYPE => AudioPacketKind::Opus,
+            AUDIO_FEC_PAYLOAD_TYPE => AudioPacketKind::Fec,
+            other => return Err(AudioPacketError::UnsupportedPayloadType(other)),
+        };
+
+        Ok(Self {
+            kind,
+            sequence: u16::from_be_bytes([datagram[2], datagram[3]]),
+            timestamp: u32::from_be_bytes([datagram[4], datagram[5], datagram[6], datagram[7]]),
+            ssrc: u32::from_be_bytes([datagram[8], datagram[9], datagram[10], datagram[11]]),
+            marker: datagram[1] & 0x80 != 0,
+            payload: datagram[payload_start..payload_end].to_vec(),
+        })
+    }
+}
+
+/// Counters for the bounded audio ingest path. Invalid and overflowed packets
+/// are observable rather than silently disappearing with the old drain loop.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AudioStats {
+    pub datagrams_received: u64,
+    pub valid_packets: u64,
+    pub delivered_packets: u64,
+    pub dropped_packets: u64,
+    pub malformed_packets: u64,
+    pub opus_packets: u64,
+    pub fec_packets: u64,
+}
+
+#[derive(Debug, Default)]
+struct AudioQueue {
+    packets: VecDeque<AudioPacket>,
+    stats: AudioStats,
+}
+
+impl AudioQueue {
+    fn record_datagram(&mut self) {
+        self.stats.datagrams_received += 1;
+    }
+
+    fn record_malformed(&mut self) {
+        self.stats.malformed_packets += 1;
+    }
+
+    fn push(&mut self, packet: AudioPacket) {
+        self.stats.valid_packets += 1;
+        match packet.kind {
+            AudioPacketKind::Opus => self.stats.opus_packets += 1,
+            AudioPacketKind::Fec => self.stats.fec_packets += 1,
+        }
+        if self.packets.len() == MAX_AUDIO_QUEUE {
+            // Keep the queue bounded and biased toward current audio. A stale
+            // packet is less useful to a future jitter/decode stage than the
+            // newest packet, and the loss is made explicit in stats.
+            self.packets.pop_front();
+            self.stats.dropped_packets += 1;
+        }
+        self.packets.push_back(packet);
+    }
+
+    fn pop(&mut self) -> Option<AudioPacket> {
+        let packet = self.packets.pop_front();
+        if packet.is_some() {
+            self.stats.delivered_packets += 1;
+        }
+        packet
+    }
+
+    fn stats(&self) -> AudioStats {
+        self.stats
+    }
+}
+
 pub struct Session {
     client: PairedClient,
     control: starfire_core::control::ControlChannel,
@@ -154,6 +338,7 @@ pub struct Session {
     ping_seq: u32,
     last_ping: Instant,
     depacketizer: reassembly::Reassembler,
+    audio_queue: AudioQueue,
     config: SessionConfig,
     last_frame: Instant,
     owned_launch: bool,
@@ -355,6 +540,7 @@ impl Session {
             ping_seq: 0,
             last_ping: Instant::now() - Duration::from_secs(1),
             depacketizer: reassembly::Reassembler::new(config.codec),
+            audio_queue: AudioQueue::default(),
             config,
             last_frame: Instant::now(),
             owned_launch: owns_launched_app,
@@ -398,14 +584,7 @@ impl Session {
         if self.last_ping.elapsed() >= Duration::from_millis(200) {
             self.ping();
         }
-        for _ in 0..8 {
-            let mut audio = [0u8; MAX_DATAGRAM + 1];
-            match self.audio.recv(&mut audio) {
-                Ok(_) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                Err(e) => return Err(e.into()),
-            }
-        }
+        self.drain_audio()?;
         if self.last_loss_report.elapsed() >= Duration::from_secs(1) {
             let _ = self.send_loss_stats(self.loss_count, 1000, 0);
             self.loss_count = 0;
@@ -452,6 +631,41 @@ impl Session {
         }
         std::thread::sleep(Duration::from_millis(2));
         Ok(None)
+    }
+
+    /// Return one validated, encoded audio event without blocking. Audio is
+    /// drained independently from video and retained in a 32-packet queue;
+    /// callers that do not consume audio still cannot make memory grow.
+    pub fn poll_audio(&mut self) -> Result<Option<AudioPacket>, Error> {
+        self.drain_audio()?;
+        Ok(self.audio_queue.pop())
+    }
+
+    /// Return counters for the bounded audio ingest path. These counters do
+    /// not imply that Opus was decoded or that audio reached a speaker.
+    pub fn audio_stats(&self) -> AudioStats {
+        self.audio_queue.stats()
+    }
+
+    fn drain_audio(&mut self) -> Result<(), Error> {
+        for _ in 0..MAX_AUDIO_PACKETS_PER_POLL {
+            let mut datagram = [0u8; MAX_DATAGRAM + 1];
+            let n = match self.audio.recv(&mut datagram) {
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(e) => return Err(e.into()),
+            };
+            self.audio_queue.record_datagram();
+            if n > MAX_DATAGRAM {
+                self.audio_queue.record_malformed();
+                continue;
+            }
+            match AudioPacket::parse(&datagram[..n]) {
+                Ok(packet) => self.audio_queue.push(packet),
+                Err(_) => self.audio_queue.record_malformed(),
+            }
+        }
+        Ok(())
     }
 
     /// Ask Sunshine to emit a fresh keyframe after a decoder or packet-loss
@@ -693,5 +907,100 @@ mod tests {
         assert_eq!(accumulate_delta(&mut remainder, 0.4), 0);
         assert_eq!(accumulate_delta(&mut remainder, 0.4), 1);
         assert!((remainder - (-0.2)).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn audio_packet_parser_strips_rtp_headers_extensions_and_padding() {
+        let mut packet = vec![
+            0xb1, 0xe1, // RTP v2, one CSRC, extension, padding, marker + Opus
+            0x12, 0x34, // sequence
+            0x01, 0x02, 0x03, 0x04, // timestamp
+            0x05, 0x06, 0x07, 0x08, // SSRC
+            0x09, 0x0a, 0x0b, 0x0c, // CSRC
+            0x10, 0x00, 0x00, 0x01, // extension profile + one 32-bit word
+            0xaa, 0xbb, 0xcc, 0xdd, // extension data
+            0xde, 0xad, // Opus payload
+            0x00, 0x02, // two bytes of RTP padding
+        ];
+        let parsed = AudioPacket::parse(&packet).unwrap();
+        assert_eq!(parsed.kind, AudioPacketKind::Opus);
+        assert_eq!(parsed.sequence, 0x1234);
+        assert_eq!(parsed.timestamp, 0x01020304);
+        assert_eq!(parsed.ssrc, 0x05060708);
+        assert!(parsed.marker);
+        assert_eq!(parsed.payload, vec![0xde, 0xad]);
+
+        packet[1] = AUDIO_FEC_PAYLOAD_TYPE;
+        let fec = AudioPacket::parse(&packet).unwrap();
+        assert_eq!(fec.kind, AudioPacketKind::Fec);
+    }
+
+    #[test]
+    fn audio_packet_parser_rejects_unsupported_or_malformed_datagrams() {
+        assert_eq!(
+            AudioPacket::parse(&[0; AUDIO_RTP_HEADER_LEN]),
+            Err(AudioPacketError::UnsupportedVersion)
+        );
+
+        let mut unsupported = vec![0x80, 96, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0xaa];
+        assert_eq!(
+            AudioPacket::parse(&unsupported),
+            Err(AudioPacketError::UnsupportedPayloadType(96))
+        );
+
+        unsupported[1] = AUDIO_OPUS_PAYLOAD_TYPE;
+        unsupported.truncate(AUDIO_RTP_HEADER_LEN);
+        assert_eq!(
+            AudioPacket::parse(&unsupported),
+            Err(AudioPacketError::EmptyPayload)
+        );
+
+        let mut bad_padding = vec![
+            0xa0,
+            AUDIO_OPUS_PAYLOAD_TYPE,
+            0,
+            1,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            1,
+            0x02,
+        ];
+        assert_eq!(
+            AudioPacket::parse(&bad_padding),
+            Err(AudioPacketError::InvalidPadding)
+        );
+        bad_padding.push(0x03);
+        assert_eq!(
+            AudioPacket::parse(&bad_padding),
+            Err(AudioPacketError::InvalidPadding)
+        );
+    }
+
+    #[test]
+    fn audio_queue_is_bounded_and_biases_toward_current_packets() {
+        let mut queue = AudioQueue::default();
+        for sequence in 0..=MAX_AUDIO_QUEUE as u16 {
+            queue.record_datagram();
+            queue.push(AudioPacket {
+                kind: AudioPacketKind::Opus,
+                sequence,
+                timestamp: u32::from(sequence),
+                ssrc: 7,
+                marker: false,
+                payload: vec![0xf8],
+            });
+        }
+
+        assert_eq!(queue.stats.datagrams_received, (MAX_AUDIO_QUEUE + 1) as u64);
+        assert_eq!(queue.stats.valid_packets, (MAX_AUDIO_QUEUE + 1) as u64);
+        assert_eq!(queue.stats.opus_packets, (MAX_AUDIO_QUEUE + 1) as u64);
+        assert_eq!(queue.stats.dropped_packets, 1);
+        assert_eq!(queue.pop().unwrap().sequence, 1);
+        assert_eq!(queue.stats.delivered_packets, 1);
     }
 }

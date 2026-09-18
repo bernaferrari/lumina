@@ -39,6 +39,16 @@ internal fun carouselDirection(snapshot: DesktopCompanionSnapshot, enabled: Bool
     return snapshot.shortcuts.firstOrNull { it.id == id }?.let { DesktopCompanionAction("shortcut", it.id) }
 }
 
+internal fun confirmedCarouselRequest(
+    requestedAddress: String?,
+    requestedRevision: Long?,
+    snapshotRevision: Long,
+    focusedAddress: String?,
+): String? = requestedAddress?.takeUnless { address ->
+    address == focusedAddress ||
+        (requestedRevision != null && snapshotRevision > requestedRevision)
+}
+
 /** Square window tiles; a user fling focuses once, host updates never echo input. */
 @Composable
 internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled: Boolean, invoke: (DesktopCompanionAction) -> Unit) {
@@ -64,17 +74,37 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
             val latestEnabled by rememberUpdatedState(enabled)
             val latestInvoke by rememberUpdatedState(invoke)
             var requestedAddress by remember { mutableStateOf<String?>(null) }
+            var requestedRevision by remember { mutableStateOf<Long?>(null) }
             var userScroll by remember { mutableStateOf(false) }
             val focusedAddress = windows.firstOrNull { it.focused }?.address
-            // Allow the action response to arrive before a periodic old snapshot
-            // can pull the carousel back. Failed requests eventually resync.
-            LaunchedEffect(requestedAddress) {
-                if (requestedAddress != null) { delay(2000); requestedAddress = null }
+            // Revisioned hosts clear the pending tile only after a newer host
+            // snapshot confirms or rejects the request. Older hosts retain the
+            // bounded timeout fallback because they cannot identify a response.
+            LaunchedEffect(requestedAddress, requestedRevision) {
+                if (requestedAddress != null && requestedRevision == null) {
+                    delay(2000)
+                    requestedAddress = null
+                }
             }
             // Geometry changes must not retarget a gesture or trigger a second snap.
             // Wait for a real host focus change (or request timeout), then follow it.
-            LaunchedEffect(focusedAddress, requestedAddress, windows.map { it.address }) {
-                if (focusedAddress == requestedAddress) requestedAddress = null
+            LaunchedEffect(
+                focusedAddress,
+                snapshot.revision,
+                requestedAddress,
+                requestedRevision,
+                windows.map { it.address },
+            ) {
+                val remaining = confirmedCarouselRequest(
+                    requestedAddress = requestedAddress,
+                    requestedRevision = requestedRevision,
+                    snapshotRevision = snapshot.revision,
+                    focusedAddress = focusedAddress,
+                )
+                if (remaining == null) {
+                    requestedAddress = null
+                    requestedRevision = null
+                }
                 if (requestedAddress == null) {
                     snapshotFlow { !pager.isScrollInProgress && !userScroll }.first { it }
                     val target = latestWindows.indexOfFirst { it.focused }.coerceAtLeast(0)
@@ -91,6 +121,7 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
                         latestWindows.getOrNull(page)?.let { window ->
                             if (latestEnabled && !window.focused) {
                                 requestedAddress = window.address
+                                requestedRevision = snapshot.revision.takeIf { it > 0L }
                                 latestInvoke(DesktopCompanionAction("focus_window", window.address))
                             }
                         }
@@ -108,6 +139,7 @@ internal fun CompanionWindowCarousel(snapshot: DesktopCompanionSnapshot, enabled
                     Surface(onClick = {
                         if (!window.focused) {
                             requestedAddress = window.address
+                            requestedRevision = snapshot.revision.takeIf { it > 0L }
                             invoke(DesktopCompanionAction("focus_window", window.address))
                         }
                         scope.launch { pager.animateScrollToPage(page) }

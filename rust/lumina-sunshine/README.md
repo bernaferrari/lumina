@@ -30,7 +30,9 @@ dated scenarios and limits.
 Sunshine media remains plaintext-only in this backend: hosts requiring mandatory
 media encryption are rejected without changing their policy. Legacy Sunshine
 input is still AES-GCM encrypted on one ordered control channel even when media
-encryption is disabled. Audio is drained for session continuity but not played.
+encryption is disabled. The native session validates and bounds encoded audio
+packets in a per-session queue for continuity, but no platform playback path is
+wired, so Sunshine audio is not played.
 Physical-device, sustained/reconnect, public/off-site, and packaged iOS
 acceptance remain unknown unless the manifest records new evidence.
 Custom Sunshine ports and IPv6 are not yet supported by the FFI.

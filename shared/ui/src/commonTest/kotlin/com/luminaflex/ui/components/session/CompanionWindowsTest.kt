@@ -42,4 +42,20 @@ class CompanionWindowsTest {
         assertNull(carouselDirection(advertised, false, true))
         assertNull(carouselDirection(snapshot, true, true))
     }
+
+    @Test fun revisionedCarouselRequestWaitsForHostConfirmation() {
+        assertEquals(
+            "window-a",
+            confirmedCarouselRequest("window-a", 12, 12, "window-b"),
+        )
+        assertNull(confirmedCarouselRequest("window-a", 12, 13, "window-b"))
+        assertNull(confirmedCarouselRequest("window-a", 12, 12, "window-a"))
+    }
+
+    @Test fun legacyCarouselRequestUsesTheBoundedFallback() {
+        assertEquals(
+            "window-a",
+            confirmedCarouselRequest("window-a", null, 0, "window-b"),
+        )
+    }
 }

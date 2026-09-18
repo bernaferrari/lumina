@@ -1,0 +1,197 @@
+package com.luminaflex.connectivity.pairing
+
+import com.luminaflex.domain.model.ConnectionProfile
+import com.luminaflex.domain.model.LuminaConfig
+import com.luminaflex.domain.model.RemoteHost
+import com.luminaflex.domain.repository.ConfigRepository
+import com.luminaflex.domain.repository.HostRepository
+import com.luminaflex.domain.repository.SessionRepository
+import com.luminaflex.domain.model.NegotiatedSession
+import com.luminaflex.domain.model.StreamMetrics
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class PairingImportCoordinatorTest {
+    @Test
+    fun repeatedImportDoesNotRewriteEquivalentState() = runBlocking {
+        val fixture = Fixture()
+        val coordinator = fixture.coordinator()
+
+        assertTrue(coordinator.importPairing(pairingTestLink()).isSuccess)
+        assertTrue(coordinator.importPairing(pairingTestLink()).isSuccess)
+
+        assertEquals(1, fixture.hosts.upsertCalls)
+        assertEquals(1, fixture.config.updates)
+        assertEquals(1, fixture.credentials.writes)
+        assertEquals(1, fixture.sessions.saves)
+        assertEquals(1, fixture.hosts.values.size)
+        assertEquals(1, fixture.sessions.values.size)
+    }
+
+    @Test
+    fun profileFailureCompensatesEarlierWrites() = runBlocking {
+        val parsed = PairingImportParser.parse(pairingTestLink()).getOrThrow()
+        val previousHost = RemoteHost(
+            id = parsed.hostId,
+            displayName = "Previous name",
+            platform = com.luminaflex.domain.model.Platform.LINUX,
+            address = "192.0.2.10",
+        )
+        val previousProfile = ConnectionProfile(
+            id = "pairing_${parsed.hostId}",
+            name = "Previous name",
+            hostId = parsed.hostId,
+        )
+        val fixture = Fixture()
+        fixture.hosts.values[parsed.hostId] = previousHost
+        fixture.credentials.values[parsed.hostId] = "previous-secret"
+        fixture.sessions.values[previousProfile.id] = previousProfile
+        fixture.sessions.failure = IllegalStateException("profile persistence failed")
+        val beforeConfig = fixture.config.value
+
+        val result = fixture.coordinator().importPairing(pairingTestLink())
+
+        assertFalse(result.isSuccess)
+        assertEquals("profile persistence failed", result.exceptionOrNull()?.message)
+        assertEquals(previousHost, fixture.hosts.values[parsed.hostId])
+        assertEquals(beforeConfig, fixture.config.value)
+        assertEquals("previous-secret", fixture.credentials.values[parsed.hostId])
+        assertEquals(previousProfile, fixture.sessions.values[previousProfile.id])
+        assertEquals(0, fixture.hosts.removes)
+    }
+
+    @Test
+    fun cancellationCompensatesAndIsStillPropagated() = runBlocking {
+        val fixture = Fixture()
+        fixture.sessions.failure = CancellationException("import cancelled")
+
+        assertFailsWith<CancellationException> {
+            fixture.coordinator().importPairing(pairingTestLink())
+        }
+
+        assertTrue(fixture.hosts.values.isEmpty())
+        assertEquals(LuminaConfig(), fixture.config.value)
+        assertTrue(fixture.credentials.values.isEmpty())
+        assertTrue(fixture.sessions.values.isEmpty())
+    }
+
+    @Test
+    fun failedCompensationReturnsExplicitRecoveryError() = runBlocking {
+        val fixture = Fixture()
+        fixture.sessions.failure = IllegalStateException("profile persistence failed")
+        fixture.hosts.failureOnRemove = IllegalStateException("host removal failed")
+
+        val result = fixture.coordinator().importPairing(pairingTestLink())
+
+        val recovery = result.exceptionOrNull() as? PairingImportRecoveryException
+            ?: error("expected explicit recovery error")
+        assertEquals(1, recovery.rollbackFailures.size)
+        assertEquals("host removal failed", recovery.rollbackFailures.single().message)
+    }
+
+    private class Fixture(
+        val config: FakeConfigRepository = FakeConfigRepository(LuminaConfig()),
+        val hosts: FakeHostRepository = FakeHostRepository(),
+        val sessions: FakeSessionRepository = FakeSessionRepository(),
+        val credentials: FakeCredentialRepository = FakeCredentialRepository(),
+    ) {
+        fun coordinator() = PairingImportCoordinator(config, hosts, sessions, credentials)
+    }
+}
+
+private class FakeConfigRepository(initial: LuminaConfig) : ConfigRepository {
+    private val state = MutableStateFlow(initial)
+    var updates = 0
+        private set
+    val value: LuminaConfig get() = state.value
+
+    override fun observeConfig(): Flow<LuminaConfig> = state
+
+    override suspend fun getConfig(): LuminaConfig = state.value
+
+    override suspend fun updateConfig(transform: (LuminaConfig) -> LuminaConfig) {
+        updates += 1
+        state.value = transform(state.value)
+    }
+
+    override suspend fun loadFromYaml(yaml: String): LuminaConfig = state.value
+
+    override suspend fun exportToYaml(): String = ""
+}
+
+private class FakeHostRepository : HostRepository {
+    val values = linkedMapOf<String, RemoteHost>()
+    var upsertCalls = 0
+        private set
+    var removes = 0
+        private set
+    var failureOnRemove: Throwable? = null
+
+    override fun observeHosts(): Flow<List<RemoteHost>> = MutableStateFlow(values.values.toList())
+
+    override suspend fun getHost(id: String): RemoteHost? = values[id]
+
+    override suspend fun upsertHost(host: RemoteHost) {
+        upsertCalls += 1
+        values[host.id] = host
+    }
+
+    override suspend fun removeHost(id: String) {
+        removes += 1
+        failureOnRemove?.let { throw it }
+        values.remove(id)
+    }
+
+    override suspend fun discoverLocalHosts(): List<RemoteHost> = values.values.toList()
+
+    override suspend fun publishDiscovered(hosts: List<RemoteHost>) = Unit
+}
+
+private class FakeSessionRepository : SessionRepository {
+    val values = linkedMapOf<String, ConnectionProfile>()
+    var saves = 0
+        private set
+    var failure: Throwable? = null
+
+    override fun observeActiveSession(): Flow<NegotiatedSession?> = MutableStateFlow(null)
+
+    override fun observeMetrics(): Flow<StreamMetrics> = MutableStateFlow(StreamMetrics())
+
+    override suspend fun getProfiles(): List<ConnectionProfile> = values.values.toList()
+
+    override suspend fun saveProfile(profile: ConnectionProfile) {
+        saves += 1
+        val pendingFailure = failure
+        failure = null
+        pendingFailure?.let { throw it }
+        values[profile.id] = profile
+    }
+
+    override suspend fun deleteProfile(id: String) {
+        values.remove(id)
+    }
+}
+
+private class FakeCredentialRepository : PairingCredentialRepository {
+    val values = linkedMapOf<String, String>()
+    var writes = 0
+        private set
+
+    override suspend fun read(hostId: String): String? = values[hostId]
+
+    override suspend fun write(hostId: String, displayName: String, credential: String) {
+        writes += 1
+        values[hostId] = credential
+    }
+
+    override suspend fun delete(hostId: String) {
+        values.remove(hostId)
+    }
+}

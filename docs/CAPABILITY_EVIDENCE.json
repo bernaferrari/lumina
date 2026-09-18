@@ -72,7 +72,7 @@
       "scenario": "Receive Sunshine audio and play it through the mobile viewer",
       "date": "2026-09-18",
       "result": "unsupported",
-      "evidence": "The native session drains the audio socket for continuity but no Sunshine audio playback path is implemented.",
+      "evidence": "The native session validates and bounds encoded audio packets in a per-session queue, but no platform Sunshine audio playback path is implemented.",
       "limitations": [
         "This is separate from LuminaFlex's non-Sunshine audio paths."
       ]

@@ -18,6 +18,9 @@ const MAX_ICON_PX: u32 = 64;
 const MAX_SOURCE_PX: u32 = 512;
 const MAX_WALK_ENTRIES: usize = 4_000;
 const MAX_CACHE_ENTRIES: usize = 256;
+const MAX_CACHE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_CONTENT_CACHE_ENTRIES: usize = 256;
+const MAX_CONTENT_CACHE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_DESKTOP_ENTRIES: usize = 512;
 const MAX_DESKTOP_BYTES: u64 = 64 * 1024;
 const CACHE_TTL: Duration = Duration::from_secs(60);
@@ -33,9 +36,158 @@ struct CachedIcon {
     asset: Option<CompanionAsset>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct AssetDigest {
+    first: u64,
+    second: u64,
+    length: u32,
+}
+
+#[derive(Clone)]
+struct CachedAsset {
+    created: Instant,
+    asset: CompanionAsset,
+}
+
+struct BoundedAssetCache {
+    entries: HashMap<AssetDigest, CachedAsset>,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl BoundedAssetCache {
+    fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            max_entries,
+            max_bytes,
+        }
+    }
+
+    fn get(&mut self, key: AssetDigest) -> Option<CompanionAsset> {
+        let cached = self.entries.get(&key)?;
+        if cached.created.elapsed() >= CACHE_TTL {
+            self.entries.remove(&key);
+            return None;
+        }
+        Some(cached.asset.clone())
+    }
+
+    fn insert(&mut self, key: AssetDigest, asset: CompanionAsset) {
+        self.entries.remove(&key);
+        let bytes = asset.data_base64.len();
+        self.evict_expired();
+        while !self.entries.is_empty()
+            && (self.entries.len() >= self.max_entries
+                || self.total_bytes().saturating_add(bytes) > self.max_bytes)
+        {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, value)| value.created)
+                .map(|(key, _)| *key)
+            else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        if self.max_entries > 0 && bytes <= self.max_bytes {
+            self.entries.insert(
+                key,
+                CachedAsset {
+                    created: Instant::now(),
+                    asset,
+                },
+            );
+        }
+    }
+
+    fn evict_expired(&mut self) {
+        self.entries
+            .retain(|_, value| value.created.elapsed() < CACHE_TTL);
+    }
+
+    fn total_bytes(&self) -> usize {
+        self.entries
+            .values()
+            .map(|value| value.asset.data_base64.len())
+            .sum()
+    }
+}
+
 fn cache() -> &'static Mutex<HashMap<String, CachedIcon>> {
     static CACHE: OnceLock<Mutex<HashMap<String, CachedIcon>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn content_cache() -> &'static Mutex<BoundedAssetCache> {
+    static CACHE: OnceLock<Mutex<BoundedAssetCache>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        Mutex::new(BoundedAssetCache::new(
+            MAX_CONTENT_CACHE_ENTRIES,
+            MAX_CONTENT_CACHE_BYTES,
+        ))
+    })
+}
+
+fn asset_digest(bytes: &[u8]) -> AssetDigest {
+    // Two independent FNV lanes plus length provide a stable, process-local
+    // content address without adding a crypto dependency to this bounded
+    // cache. It is a reuse key, not an authenticity claim.
+    let mut first = 0xcbf29ce484222325u64;
+    let mut second = 0x84222325cbf29ce4u64;
+    for byte in bytes {
+        first ^= u64::from(*byte);
+        first = first.wrapping_mul(0x100000001b3);
+        second ^= u64::from(*byte).rotate_left(13);
+        second = second.wrapping_mul(0x100000001b3 ^ 0x9e3779b97f4a7c15);
+    }
+    AssetDigest {
+        first,
+        second,
+        length: bytes.len().min(u32::MAX as usize) as u32,
+    }
+}
+
+fn cache_named(key: String, asset: Option<CompanionAsset>) {
+    let mut entries = cache().lock();
+    entries.remove(&key);
+    entries.retain(|_, value| value.created.elapsed() < CACHE_TTL);
+    let bytes = asset
+        .as_ref()
+        .map(|value| value.data_base64.len())
+        .unwrap_or_default();
+    while !entries.is_empty()
+        && (entries.len() >= MAX_CACHE_ENTRIES
+            || entries
+                .values()
+                .map(|value| {
+                    value
+                        .asset
+                        .as_ref()
+                        .map(|asset| asset.data_base64.len())
+                        .unwrap_or_default()
+                })
+                .sum::<usize>()
+                .saturating_add(bytes)
+                > MAX_CACHE_BYTES)
+    {
+        let Some(oldest) = entries
+            .iter()
+            .min_by_key(|(_, value)| value.created)
+            .map(|(key, _)| key.clone())
+        else {
+            break;
+        };
+        entries.remove(&oldest);
+    }
+    entries.insert(
+        key,
+        CachedIcon {
+            created: Instant::now(),
+            asset,
+        },
+    );
 }
 
 pub(super) fn app_icon(app: &str) -> Option<CompanionAsset> {
@@ -47,23 +199,7 @@ pub(super) fn app_icon(app: &str) -> Option<CompanionAsset> {
     }
     cache().lock().remove(&name);
     let asset = icon_path(&name).and_then(|path| load_icon(&path));
-    let mut entries = cache().lock();
-    if entries.len() >= MAX_CACHE_ENTRIES {
-        if let Some(oldest) = entries
-            .iter()
-            .min_by_key(|(_, value)| value.created)
-            .map(|(key, _)| key.clone())
-        {
-            entries.remove(&oldest);
-        }
-    }
-    entries.insert(
-        name,
-        CachedIcon {
-            created: Instant::now(),
-            asset: asset.clone(),
-        },
-    );
+    cache_named(name, asset.clone());
     asset
 }
 
@@ -352,20 +488,7 @@ pub(super) fn menu_icon(value: &str, icon_font: &str) -> Option<CompanionAsset> 
             asset.kind = "menu_glyph".into();
             asset
         });
-    let mut entries = cache().lock();
-    if entries.len() >= MAX_CACHE_ENTRIES {
-        entries.retain(|_, value| value.created.elapsed() < CACHE_TTL);
-        if entries.len() >= MAX_CACHE_ENTRIES {
-            entries.clear();
-        }
-    }
-    entries.insert(
-        key,
-        CachedIcon {
-            created: Instant::now(),
-            asset: asset.clone(),
-        },
-    );
+    cache_named(key, asset.clone());
     asset
 }
 
@@ -416,6 +539,10 @@ fn icon_from_bytes(bytes: &[u8]) -> Option<CompanionAsset> {
     // Inspect the PNG header before decoding so a tiny compressed payload
     // cannot allocate an unbounded image during decompression.
     safe_source_dimensions(bytes)?;
+    let digest = asset_digest(bytes);
+    if let Some(asset) = content_cache().lock().get(digest) {
+        return Some(asset);
+    }
     let decoded = image::load_from_memory(bytes).ok()?;
     let thumbnail = decoded.thumbnail(MAX_ICON_PX, MAX_ICON_PX).to_rgba8();
     let width = thumbnail.width();
@@ -428,13 +555,15 @@ fn icon_from_bytes(bytes: &[u8]) -> Option<CompanionAsset> {
     if png.len() > 32 * 1024 {
         return None;
     }
-    Some(CompanionAsset {
+    let asset = CompanionAsset {
         kind: "app_icon".into(),
         mime_type: "image/png".into(),
         data_base64: base64::engine::general_purpose::STANDARD.encode(png),
         width,
         height,
-    })
+    };
+    content_cache().lock().insert(digest, asset.clone());
+    Some(asset)
 }
 
 fn rasterize_svg(path: &Path) -> Option<Vec<u8>> {
@@ -888,6 +1017,38 @@ fn load_preview(path: &Path) -> Option<CompanionAsset> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_asset(data: &str) -> CompanionAsset {
+        CompanionAsset {
+            kind: "app_icon".into(),
+            mime_type: "image/png".into(),
+            data_base64: data.into(),
+            width: 1,
+            height: 1,
+        }
+    }
+
+    #[test]
+    fn content_address_is_stable_and_distinguishes_payloads() {
+        assert_eq!(asset_digest(b"same"), asset_digest(b"same"));
+        assert_ne!(asset_digest(b"same"), asset_digest(b"different"));
+        assert_ne!(asset_digest(b"a"), asset_digest(b"aa"));
+    }
+
+    #[test]
+    fn content_cache_reuses_entries_and_stays_within_count_and_byte_bounds() {
+        let mut cache = BoundedAssetCache::new(2, 8);
+        let first = asset_digest(b"first");
+        let second = asset_digest(b"second");
+        let third = asset_digest(b"third");
+        cache.insert(first, test_asset("1234"));
+        cache.insert(second, test_asset("5678"));
+        assert_eq!(cache.get(first).unwrap().data_base64, "1234");
+        cache.insert(third, test_asset("9"));
+        assert!(cache.entries.len() <= 2);
+        assert!(cache.total_bytes() <= 8);
+        assert_eq!(cache.get(third).unwrap().data_base64, "9");
+    }
 
     #[test]
     fn rejects_path_traversal_and_shell_like_names() {
