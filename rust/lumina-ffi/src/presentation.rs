@@ -90,11 +90,13 @@ impl PresentationRegistry {
         true
     }
 
-    pub(crate) fn close_view(&mut self, view: usize) -> bool {
+    pub(crate) fn close_view_for(&mut self, session: &SessionLease, view: usize) -> bool {
         let generations: Vec<_> = self
             .surfaces
             .iter()
-            .filter(|(_, binding)| binding.view == view)
+            .filter(|(_, binding)| {
+                binding.view == view && binding.lease.session.same_identity(session)
+            })
             .map(|(generation, _)| *generation)
             .collect();
         let mut closed = false;
@@ -189,7 +191,10 @@ pub(crate) fn detach_current() {
 }
 
 pub(crate) fn close_view(view: usize) {
-    let _ = PRESENTATION.lock().close_view(view);
+    let Some(session) = ENGINE.lock().current_session() else {
+        return;
+    };
+    let _ = PRESENTATION.lock().close_view_for(&session, view);
 }
 
 pub(crate) fn has_surface(session: &SessionLease) -> bool {
@@ -313,5 +318,20 @@ mod tests {
         sessions[0].invalidate();
         assert!(registry.open(session(99), 99).is_some());
         assert!(!registry.accepts_frame(&leases[0]));
+    }
+
+    #[test]
+    fn closing_a_view_only_removes_the_owning_session_binding() {
+        let mut registry = PresentationRegistry::default();
+        let first = session(1);
+        let second = session(2);
+        let first_surface = registry.open(first.clone(), 77).unwrap();
+        let second_surface = registry.open(second.clone(), 77).unwrap();
+
+        assert!(registry.close_view_for(&first, 77));
+        assert!(!registry.accepts_frame(&first_surface));
+        assert!(registry.accepts_frame(&second_surface));
+        assert!(!registry.close_view_for(&first, 77));
+        assert!(registry.close_view_for(&second, 77));
     }
 }

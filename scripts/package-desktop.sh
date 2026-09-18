@@ -112,10 +112,16 @@ record_checksum() {
   printf '%s  %s\n' "$digest" "$(basename "$artifact")" >> "$CHECKSUMS"
 }
 
+RELEASE_METADATA="$DIST/release-metadata.json"
+./scripts/release-metadata.sh --output "$RELEASE_METADATA" --check
+cp -f "$RELEASE_METADATA" "$STAGE/release-metadata.json"
+record_checksum "$RELEASE_METADATA"
+
 BUNDLE_ARCHIVE="$DIST/lumina-host-bundle-${OS}.tar.gz"
 tar -czf "$BUNDLE_ARCHIVE" -C "$DIST" "$(basename "$STAGE")"
 record_checksum "$BUNDLE_ARCHIVE"
 IDENTITY_ARTIFACTS=(
+  --artifact "release-metadata=$RELEASE_METADATA"
   --artifact "host-bundle=$BUNDLE_ARCHIVE"
 )
 
