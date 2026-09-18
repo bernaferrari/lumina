@@ -152,7 +152,7 @@
       "scenario": "Bounded event-assisted reconciliation, stale desktop revisions, asset limits, and scale/rotation/negative-origin coordinate mapping",
       "date": "2026-09-18",
       "result": "partial",
-      "evidence": "The host-agent all-target test suite passed 85 tests, including bounded asset cache, stale snapshot rejection, and mixed-scale/rotation/negative-origin transform cases.",
+      "evidence": "The host-agent all-target test suite passed 86 tests, including bounded asset cache, stale snapshot rejection, and mixed-scale/rotation/negative-origin transform cases.",
       "limitations": [
         "Linux Hyprland event-socket behavior and compositor restart/hotplug recovery were not exercised on this macOS host."
       ]
@@ -178,7 +178,7 @@
       "scenario": "Input queue overflow or backend death becomes a typed viewer-visible failure and releases held keys/buttons",
       "date": "2026-09-18",
       "result": "verified",
-      "evidence": "The host-agent binary test suite passed 85 tests, including queue overflow, backend panic, worker-thread ownership, and held-key/button cleanup cases.",
+      "evidence": "The host-agent binary test suite passed 86 tests, including queue overflow, backend panic, worker-thread ownership, and held-key/button cleanup cases.",
       "limitations": [
         "The tests use a fake native backend and do not establish physical-device input latency or compositor behavior."
       ]
@@ -217,7 +217,7 @@
       "scenario": "One authenticated viewer owns bounded semantic/input mutations while observers remain read-only; expiry, stale ownership, and disconnect release are fail-closed",
       "date": "2026-09-18",
       "result": "verified",
-      "evidence": "The lumina-core and host-agent suites passed 46 and 85 tests, including bounded acquire/renew/release parsing, concurrent acquisition, stale-handle rejection, expiry handoff, raw-input authorization, and held-input cleanup after lease loss.",
+      "evidence": "The lumina-core and host-agent suites passed 46 and 86 tests, including bounded acquire/renew/release parsing, concurrent acquisition, stale-handle rejection, expiry handoff, raw-input authorization, and held-input cleanup after lease loss.",
       "limitations": [
         "This verifies the local host-side contract with synthetic sessions; physical multi-viewer behavior, packaged clients, and cross-network acceptance remain unexercised."
       ]
@@ -233,6 +233,19 @@
       "evidence": "The full shared-engine desktop test task passed, including focused diagnostics mapping, wire-name stability, unknown-error redaction, and Sunshine session state integration tests.",
       "limitations": [
         "The contract is locally tested; packaged mobile UI presentation, device decoder failures, and runtime support-bundle export remain unexercised."
+      ]
+    },
+    {
+      "id": "runtime-build-abi-identity",
+      "platform": "Kotlin desktop test target",
+      "backend": "shared engine runtime identity contract",
+      "build": "Current shared engine source",
+      "scenario": "A viewer rejects malformed, stale, or ABI-incompatible native runtime identities before ABI-dependent calls",
+      "date": "2026-09-18",
+      "result": "verified",
+      "evidence": "The shared-engine desktop test task passed runtime identity round-trip, schema/size validation, source/build staleness, ABI mismatch, and redacted remediation tests.",
+      "limitations": [
+        "Platform build metadata production, cross-language handshake wiring, packaged artifacts, and physical-device acceptance remain unexercised."
       ]
     }
   ]

@@ -288,10 +288,10 @@ fn release_input_if_control_lease_lost(
     session_id: &str,
 ) {
     if !leases.can_mutate(session_id, now_millis()) {
-        // Replacing the per-session injector drops its native owner. The
-        // existing worker-owned cleanup then releases every held key/button,
-        // including when the lease expired without a new input packet.
-        *input = input_injection::InputInjector::new();
+        // Dropping the per-session owner invokes worker-owned cleanup and
+        // releases every held key/button, including when the lease expired
+        // without a new input packet. Do not recreate an owner for observers.
+        input.release_owner();
     }
 }
 

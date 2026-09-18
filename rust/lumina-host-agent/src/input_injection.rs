@@ -210,6 +210,18 @@ impl InputInjector {
         self.reverse_scroll = enabled;
     }
 
+    /// Drop the native owner without creating a replacement. This is used
+    /// when host authorization is revoked or a control lease expires; the
+    /// owner's destructor remains responsible for releasing held state.
+    pub fn release_owner(&mut self) -> bool {
+        let released = self.owner.take().is_some();
+        if released {
+            self.pending_status = None;
+            self.reported_status = None;
+        }
+        released
+    }
+
     /// Inject one remote input event using this session's native handle.
     pub fn inject_input(
         &mut self,
@@ -658,5 +670,12 @@ mod tests {
                 .0,
             "drop"
         );
+    }
+
+    #[test]
+    fn releasing_an_empty_injector_is_a_noop() {
+        let mut injector = InputInjector::new();
+        assert!(!injector.release_owner());
+        assert!(!injector.release_owner());
     }
 }
