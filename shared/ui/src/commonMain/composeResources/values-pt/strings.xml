@@ -189,20 +189,26 @@
     <string name="companion_keyboard_unavailable_state">Indisponível: %1$s</string>
     <string name="companion_enter_sent">Enter enviado para o computador.</string>
     <string name="companion_text_paste_requested">Colagem de texto solicitada.</string>
+    <string name="companion_text_input_requested">Texto enviado.</string>
     <string name="companion_text_paste_unavailable_feedback">A colagem de texto não está disponível nesta ligação.</string>
     <string name="companion_backspace_sent">Backspace enviado para o computador.</string>
     <string name="companion_remote_keyboard">Teclado remoto</string>
     <string name="companion_keyboard_controls_text_unavailable">Controlos do teclado disponíveis. A colagem de texto não está disponível.</string>
     <string name="companion_text_paste_focused">A entrada para colar texto está focada.</string>
+    <string name="companion_text_input_focused">A entrada de texto está focada.</string>
     <string name="companion_keyboard_text_paste_not_focused">Controlos do teclado disponíveis. A entrada para colar texto não está focada.</string>
+    <string name="companion_keyboard_text_input_not_focused">Controlos do teclado disponíveis. A entrada de texto não está focada.</string>
     <string name="companion_text_paste_unavailable_state">Indisponível: a colagem de texto não está disponível nesta ligação.</string>
     <string name="companion_show_phone_keyboard">Mostrar teclado do telemóvel</string>
     <string name="companion_text_paste_label">Colar texto</string>
+    <string name="companion_text_input_label">Entrada de texto</string>
     <string name="companion_text_paste_placeholder">Colar texto no computador…</string>
+    <string name="companion_text_input_placeholder">Escrever texto no computador…</string>
     <string name="companion_text_paste_unavailable_label">Colagem de texto indisponível</string>
     <string name="companion_backspace_cd">Backspace no computador</string>
     <string name="companion_enter_cd">Enter no computador</string>
     <string name="companion_paste_text_cd">Colar texto</string>
+    <string name="companion_send_text_cd">Enviar texto</string>
     <string name="companion_close_keyboard">Fechar teclado</string>
 
     <!-- Connection status -->

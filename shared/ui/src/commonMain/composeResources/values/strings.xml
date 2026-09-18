@@ -192,20 +192,26 @@
     <string name="companion_keyboard_unavailable_state">Unavailable: %1$s</string>
     <string name="companion_enter_sent">Enter sent to computer.</string>
     <string name="companion_text_paste_requested">Text paste requested.</string>
+    <string name="companion_text_input_requested">Text input sent.</string>
     <string name="companion_text_paste_unavailable_feedback">Text paste is unavailable on this connection.</string>
     <string name="companion_backspace_sent">Backspace sent to computer.</string>
     <string name="companion_remote_keyboard">Remote keyboard</string>
     <string name="companion_keyboard_controls_text_unavailable">Keyboard controls available. Text paste is unavailable.</string>
     <string name="companion_text_paste_focused">Text paste input is focused.</string>
+    <string name="companion_text_input_focused">Text input is focused.</string>
     <string name="companion_keyboard_text_paste_not_focused">Keyboard controls available. Text paste input is not focused.</string>
+    <string name="companion_keyboard_text_input_not_focused">Keyboard controls available. Text input is not focused.</string>
     <string name="companion_text_paste_unavailable_state">Unavailable: Text paste is unavailable on this connection.</string>
     <string name="companion_show_phone_keyboard">Show phone keyboard</string>
     <string name="companion_text_paste_label">Text paste</string>
+    <string name="companion_text_input_label">Text input</string>
     <string name="companion_text_paste_placeholder">Paste text to computer…</string>
+    <string name="companion_text_input_placeholder">Type text to computer…</string>
     <string name="companion_text_paste_unavailable_label">Text paste unavailable</string>
     <string name="companion_backspace_cd">Backspace on computer</string>
     <string name="companion_enter_cd">Enter on computer</string>
     <string name="companion_paste_text_cd">Paste text</string>
+    <string name="companion_send_text_cd">Send text</string>
     <string name="companion_close_keyboard">Close keyboard</string>
 
     <!-- Connection status -->

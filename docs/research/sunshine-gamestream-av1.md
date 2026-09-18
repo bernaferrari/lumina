@@ -159,8 +159,11 @@ wheel and arrow events while the native HEVC probe delivered 1800 frames over
 landscape, including a stream restart after rotation. A later Android session
 disconnected after about 108 seconds; sustained-session acceptance remains open.
 
-Full Unicode typing is withheld from the UI: scalar-sized packets still failed
-live Linux input testing. Navigation and modifier shortcuts remain available.
-Tests cover the legacy encryption envelope and IV chaining, letterbox/zoom math,
-click/drag cancellation, scroll versus tap, pinch in both modes, and inertia
-cancellation on a new contact. Physical-device feel has not yet been evaluated.
+The companion UI now exposes bounded native Sunshine Unicode input. The host
+encodes one reliable input packet per Unicode code point, while semantic
+`paste_text` remains preferred when the host advertises it. Live Linux editor,
+keyboard-layout, and composition acceptance remains open. Navigation and
+modifier shortcuts remain available. Tests cover the legacy encryption envelope
+and IV chaining, bounded Unicode encoding, letterbox/zoom math, click/drag
+cancellation, scroll versus tap, pinch in both modes, and inertia cancellation
+on a new contact. Physical-device feel has not yet been evaluated.

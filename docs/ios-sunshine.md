@@ -56,11 +56,12 @@ physical-device runtime evidence. The live probe validates native pairing,
 transport, and presentation; it is not a claim of
 physical-iPhone latency, energy use, HEVC, or full-app touch acceptance.
 
-The host-side Unicode text path now uses bounded `wtype` or `wl-copy` delivery
-on Linux and reports an explicit unavailable state when neither backend exists;
-live editor acceptance remains unverified. Sustained stream stability remains
-tracked separately (`remote-sx7`). This integration covers video, native iOS
-audio queue wiring, and existing mouse/key input.
+The host-side semantic text path uses bounded `wtype` or `wl-copy` delivery on
+Linux when advertised. The shared companion keyboard falls back to bounded
+native Sunshine UTF-8 input when `paste_text` is unavailable; live editor,
+keyboard-layout, and composition acceptance remain unverified. Sustained stream
+stability remains tracked separately (`remote-sx7`). This integration covers
+video, native iOS audio queue wiring, and existing mouse/key input.
 Physical-device, public/off-site, and current packaged-XCFramework runtime
 acceptance are recorded as unknown in the
 [capability/evidence manifest](CAPABILITY_EVIDENCE.json), not as CI passes.

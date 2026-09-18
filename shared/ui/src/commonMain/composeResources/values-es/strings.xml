@@ -189,20 +189,26 @@
     <string name="companion_keyboard_unavailable_state">No disponible: %1$s</string>
     <string name="companion_enter_sent">Intro enviada al ordenador.</string>
     <string name="companion_text_paste_requested">Pegado de texto solicitado.</string>
+    <string name="companion_text_input_requested">Texto enviado.</string>
     <string name="companion_text_paste_unavailable_feedback">El pegado de texto no está disponible en esta conexión.</string>
     <string name="companion_backspace_sent">Retroceso enviado al ordenador.</string>
     <string name="companion_remote_keyboard">Teclado remoto</string>
     <string name="companion_keyboard_controls_text_unavailable">Controles del teclado disponibles. El pegado de texto no está disponible.</string>
     <string name="companion_text_paste_focused">La entrada para pegar texto tiene el foco.</string>
+    <string name="companion_text_input_focused">La entrada de texto tiene el foco.</string>
     <string name="companion_keyboard_text_paste_not_focused">Controles del teclado disponibles. La entrada para pegar texto no tiene el foco.</string>
+    <string name="companion_keyboard_text_input_not_focused">Controles del teclado disponibles. La entrada de texto no tiene el foco.</string>
     <string name="companion_text_paste_unavailable_state">No disponible: el pegado de texto no está disponible en esta conexión.</string>
     <string name="companion_show_phone_keyboard">Mostrar teclado del teléfono</string>
     <string name="companion_text_paste_label">Pegar texto</string>
+    <string name="companion_text_input_label">Entrada de texto</string>
     <string name="companion_text_paste_placeholder">Pegar texto en el ordenador…</string>
+    <string name="companion_text_input_placeholder">Escribir texto en el ordenador…</string>
     <string name="companion_text_paste_unavailable_label">Pegado de texto no disponible</string>
     <string name="companion_backspace_cd">Retroceso en el ordenador</string>
     <string name="companion_enter_cd">Intro en el ordenador</string>
     <string name="companion_paste_text_cd">Pegar texto</string>
+    <string name="companion_send_text_cd">Enviar texto</string>
     <string name="companion_close_keyboard">Cerrar teclado</string>
 
     <!-- Connection status -->
