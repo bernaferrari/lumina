@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
@@ -57,6 +58,7 @@ internal fun CompanionActionDeck(
     enabled: Boolean,
     onInvoke: (DesktopCompanionAction) -> Unit,
     onToggle: (CompanionFavorite) -> Unit,
+    onMove: (String, Int) -> Unit = { _, _ -> },
     compactHeight: Dp? = null,
     onDismiss: (() -> Unit)? = null,
     unavailableReason: String? = null,
@@ -131,7 +133,7 @@ internal fun CompanionActionDeck(
             }
         }
     }
-    if (editing) DeckEditor(catalog, favorites, onToggle) { editing = false }
+    if (editing) DeckEditor(catalog, favorites, onToggle, onMove) { editing = false }
 }
 
 @Composable
@@ -274,6 +276,7 @@ private fun DeckEditor(
     catalog: List<CompanionFavorite>,
     favorites: List<CompanionFavorite>,
     onToggle: (CompanionFavorite) -> Unit,
+    onMove: (String, Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(
@@ -281,7 +284,7 @@ private fun DeckEditor(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         dragHandle = null,
     ) {
-        DeckEditorContent(catalog, favorites, onToggle, onDismiss, Modifier.imePadding())
+        DeckEditorContent(catalog, favorites, onToggle, onDismiss, Modifier.imePadding(), onMove)
     }
 }
 
@@ -293,6 +296,7 @@ internal fun DeckEditorContent(
     onToggle: (CompanionFavorite) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onMove: (String, Int) -> Unit = { _, _ -> },
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val selected = favorites.map { it.key }.toSet()
@@ -315,6 +319,7 @@ internal fun DeckEditorContent(
         }
         if (choices.isEmpty()) item(key = "empty") { Text("No actions found.", modifier = Modifier.padding(vertical = 20.dp)) }
         items(choices, key = { it.key }) { favorite ->
+            val savedIndex = favorites.indexOfFirst { it.key == favorite.key }
             Surface(
                 checked = favorite.key in selected,
                 onCheckedChange = { onToggle(favorite) },
@@ -344,6 +349,24 @@ internal fun DeckEditorContent(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    if (savedIndex >= 0) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            IconButton(
+                                onClick = { onMove(favorite.key, -1) },
+                                enabled = savedIndex > 0,
+                                modifier = Modifier.size(48.dp).semantics {
+                                    contentDescription = "Move ${favorite.label} earlier"
+                                },
+                            ) { Icon(Icons.Rounded.ArrowUpward, null) }
+                            IconButton(
+                                onClick = { onMove(favorite.key, 1) },
+                                enabled = savedIndex < favorites.lastIndex,
+                                modifier = Modifier.size(48.dp).semantics {
+                                    contentDescription = "Move ${favorite.label} later"
+                                },
+                            ) { Icon(Icons.Rounded.ArrowDownward, null) }
+                        }
                     }
                     Checkbox(checked = favorite.key in selected, onCheckedChange = null, modifier = Modifier.clearAndSetSemantics {})
                 }

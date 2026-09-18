@@ -61,4 +61,20 @@ class CompanionFavoritesTest {
         assertNull(resolveFavoriteAction(menu, snapshot.copy(supported = false)))
         assertNull(resolveFavoriteAction(menu, snapshot.copy(menu = emptyList())))
     }
+
+    @Test fun movePreservesHostScopeAndClampsAtDeckEdges() {
+        val first = CompanionFavorite(CompanionFavoriteSource.SHORTCUT, "a", "A")
+        val second = CompanionFavorite(CompanionFavoriteSource.SHORTCUT, "b", "B")
+        val third = CompanionFavorite(CompanionFavoriteSource.MENU, "c", "C")
+        val settings = ViewerSettings().copy(companionFavorites = mapOf("host-a" to listOf(first, second, third)))
+
+        val moved = settings.moveCompanionFavorite("host-a", second.key, -1)
+        assertEquals(listOf(second, first, third), moved.companionFavorites.getValue("host-a"))
+        assertFalse(moved.companionFavorites.containsKey("host-b"))
+        assertEquals(moved, moved.moveCompanionFavorite("host-a", second.key, -10))
+        assertEquals(
+            listOf(second, third, first),
+            moved.moveCompanionFavorite("host-a", first.key, 10).companionFavorites.getValue("host-a"),
+        )
+    }
 }

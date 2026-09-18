@@ -20,6 +20,7 @@ internal const val COMPANION_RESIZE_WINDOW_CAPABILITY = "resize_window"
 internal enum class CompanionWindowOperation {
     REORDER_TILES,
     RESIZE_TILE,
+    FULLSCREEN_WINDOW,
 }
 
 internal enum class CompanionWindowUnavailableReason {
@@ -178,6 +179,51 @@ internal fun companionWindowResizeGesture(
     )
 }
 
+/**
+ * Resolve the center-drop fullscreen gesture without guessing a compositor
+ * chord. The center zone is measured in the overview's own coordinate space;
+ * the host still revalidates the window immediately before dispatch.
+ */
+internal fun companionWindowFullscreenGesture(
+    snapshot: DesktopCompanionSnapshot,
+    enabled: Boolean,
+    address: String,
+    releasedInCenter: Boolean,
+): CompanionWindowGestureResult {
+    val unavailable = companionWindowUnavailable(
+        snapshot = snapshot,
+        enabled = enabled,
+        operation = CompanionWindowOperation.FULLSCREEN_WINDOW,
+        capability = "window_state",
+    )
+    if (unavailable != null) return unavailable
+    if (!releasedInCenter) {
+        return CompanionWindowGestureResult.Cancel(
+            CompanionWindowGestureCancelReason.RELEASE_OUTSIDE_TARGET,
+            "Fullscreen cancelled; release the window in the center target.",
+        )
+    }
+
+    val activeWorkspaceId = snapshot.workspaces.firstOrNull { it.active }?.id
+    val window = snapshot.windows.firstOrNull { it.address == address }
+    if (!isCompanionWindowAddress(address) ||
+        window == null ||
+        activeWorkspaceId == null ||
+        window.workspaceId != activeWorkspaceId
+    ) {
+        return CompanionWindowGestureResult.Unavailable(
+            CompanionWindowOperation.FULLSCREEN_WINDOW,
+            CompanionWindowUnavailableReason.INVALID_WINDOW_TARGET,
+            "Fullscreen needs a current window in the active workspace.",
+        )
+    }
+
+    return CompanionWindowGestureResult.Commit(
+        action = DesktopCompanionAction("fullscreen_window", window.address),
+        message = "Release committed: fullscreen ${window.app.ifBlank { "window" }}.",
+    )
+}
+
 private fun companionWindowUnavailable(
     snapshot: DesktopCompanionSnapshot,
     enabled: Boolean,
@@ -202,6 +248,22 @@ private fun companionWindowUnavailable(
 }
 
 internal fun isCompanionWindowAddress(address: String): Boolean = address.length <= 66 && Regex("0x[0-9a-fA-F]+").matches(address)
+
+/** The center drop target intentionally leaves a generous, forgiving zone. */
+internal fun companionWindowCenterDropContains(
+    width: Float,
+    height: Float,
+    position: Offset,
+    fraction: Float = 0.34f,
+): Boolean {
+    if (width <= 0f || height <= 0f || !fraction.isFinite()) return false
+    val size = fraction.coerceIn(0.15f, 0.8f)
+    val targetWidth = width * size
+    val targetHeight = height * size
+    val left = (width - targetWidth) / 2f
+    val top = (height - targetHeight) / 2f
+    return Rect(left, top, left + targetWidth, top + targetHeight).contains(position)
+}
 
 /** Returns the corner handle target using the same letterboxed map transform as the overview. */
 internal fun companionWindowResizeHandleAt(

@@ -305,6 +305,7 @@ fun SessionScreen(
                         hostName = sessionTitle,
                         favorites = state.companionFavorites,
                         onToggleFavorite = { viewModel.toggleCompanionFavorite(it) },
+                        onMoveFavorite = { key, delta -> viewModel.moveCompanionFavorite(key, delta) },
                         snapshot = state.companionSnapshot,
                         loading = state.companionLoading,
                         errorMessage = state.companionErrorMessage,
