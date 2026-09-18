@@ -16,6 +16,9 @@ interface SunshineSessionBackend<S> {
     suspend fun open(request: SunshineStreamRequest, surface: S): SunshineSessionConnection
 }
 
+/** The host has an active session that this paired client could not resume. */
+class SunshineHostBusyException : Exception()
+
 /** Shared Android/iOS lifecycle. Replacement waits for native cleanup before opening. */
 class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
     private class Request(val config: SunshineStreamRequest)
@@ -73,6 +76,9 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                         } else delay(8)
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: SunshineHostBusyException) {
+                    fail(current, "Sunshine has an active session that could not be resumed.")
+                }
                 catch (_: Exception) { fail(current, "Sunshine video stopped. Check the connection and decoder support, then retry.") }
                 finally {
                     active.value?.takeIf { it.intent === current }?.let { active.compareAndSet(it, null) }

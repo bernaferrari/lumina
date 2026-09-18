@@ -6,7 +6,13 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,31 +50,29 @@ internal fun CompanionLiveRemote(
     onRetry: () -> Unit,
     onPair: () -> Unit,
     onCancelPair: () -> Unit,
-    onDeck: () -> Unit,
-    onMenu: () -> Unit,
+    mode: SunshinePointerMode,
+    fitRequest: Int,
     modifier: Modifier = Modifier,
 ) {
     var controlsExpanded by rememberSaveable { mutableStateOf(true) }
-    var mode by rememberSaveable { mutableStateOf(SunshinePointerMode.Trackpad) }
     var transform by remember(controller) { mutableStateOf(SunshineViewportTransform()) }
     var viewport by remember { mutableStateOf(Size.Zero) }
     var keyboard by remember { mutableStateOf(false) }
-    var modeMenu by remember { mutableStateOf(false) }
-    var workspaceMenu by remember { mutableStateOf(false) }
+    var keyboardDraft by remember { mutableStateOf("") }
     var pairingDialog by remember { mutableStateOf(false) }
-    var windowMenu by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val live = stream.phase == SunshineStreamPhase.STREAMING
     val inputEnabled = enabled && live && videoWanted
     val videoSize = Size(stream.width.takeIf { it > 0 }?.toFloat() ?: 1280f, stream.height.takeIf { it > 0 }?.toFloat() ?: 720f)
     val focused = snapshot.windows.firstOrNull { it.focused }
     val workspace = snapshot.workspaces.firstOrNull { it.active }
+    LaunchedEffect(fitRequest) { transform = SunshineViewportTransform() }
     LaunchedEffect(viewport, videoSize) { transform = transform.copy(pan = SunshineViewportMath.clampPan(viewport, videoSize, transform.zoom, transform.pan)) }
     LaunchedEffect(paired) { if (paired) pairingDialog = false }
 
-    BoxWithConstraints(modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier.fillMaxSize().then(if (keyboard) Modifier.imePadding() else Modifier)) {
         val video: @Composable (Modifier) -> Unit = { videoModifier ->
-            Box(videoModifier.clip(RoundedCornerShape(12.dp)).background(Color.Black)
+            Box(videoModifier.clip(RoundedCornerShape(12.dp)).background(colors.background)
                 .onSizeChanged { viewport = Size(it.width.toFloat(), it.height.toFloat()) }
                 .then(if (inputEnabled) Modifier.sunshineGestures(mode, viewport, videoSize, transform, { transform = it }, { controller?.sendInput(it.toSunshineInput()) }) else Modifier),
                 contentAlignment = Alignment.Center) {
@@ -100,48 +104,30 @@ internal fun CompanionLiveRemote(
                         }
                     }
                 }
+                if (!controlsExpanded && !keyboard) {
+                    Surface(
+                        onClick = { keyboard = true }, enabled = inputEnabled,
+                        shape = RoundedCornerShape(8.dp), color = colors.surface.copy(alpha = .94f),
+                        border = BorderStroke(1.dp, colors.outlineVariant),
+                        modifier = Modifier.align(Alignment.BottomStart).padding(12.dp).size(48.dp),
+                    ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Keyboard, "Keyboard", Modifier.size(22.dp)) } }
+                    Surface(
+                        onClick = { controlsExpanded = true },
+                        shape = RoundedCornerShape(8.dp), color = colors.surface.copy(alpha = .94f),
+                        border = BorderStroke(1.dp, colors.outlineVariant),
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(48.dp),
+                    ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.KeyboardArrowUp, "Show window controls", Modifier.size(22.dp)) } }
+                }
             }
         }
         val dock: @Composable (Modifier) -> Unit = { dockModifier ->
             Column(dockModifier) {
                 AnimatedVisibility(
-                    visible = controlsExpanded,
+                    visible = controlsExpanded && !keyboard,
                     enter = expandVertically(tween(220), expandFrom = Alignment.Bottom) + fadeIn(tween(160)),
                     exit = shrinkVertically(tween(180), shrinkTowards = Alignment.Bottom) + fadeOut(tween(120)),
                 ) {
                 Column {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Box {
-                        TextButton(onClick = { workspaceMenu = true }) {
-                            Text(workspace?.let { "Workspace ${it.id}" } ?: "Workspaces", style = MaterialTheme.typography.labelSmall)
-                            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(16.dp))
-                        }
-                        DropdownMenu(workspaceMenu, { workspaceMenu = false }) {
-                            snapshot.workspaces.distinctBy { it.id }.forEach { destination ->
-                                DropdownMenuItem(text = { Text(if (destination.name == destination.id.toString()) "Workspace ${destination.id}" else "${destination.id} · ${destination.name}") }, enabled = enabled,
-                                    onClick = { workspaceMenu = false; invoke(DesktopCompanionAction("workspace", destination.id.toString())) })
-                            }
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    IconButton(
-                        onClick = { companionQuickAction(snapshot, enabled, "semantic:fullscreen")?.let(invoke) },
-                        enabled = companionQuickAction(snapshot, enabled, "semantic:fullscreen") != null,
-                    ) { Icon(Icons.Rounded.Fullscreen, "Toggle window fullscreen", Modifier.size(20.dp)) }
-                    Box {
-                        IconButton(onClick = { windowMenu = true }) { Icon(Icons.Rounded.MoreHoriz, "Window actions") }
-                        DropdownMenu(windowMenu, { windowMenu = false }) {
-                            listOf("semantic:fullscreen" to "Fullscreen", "semantic:floating" to if (focused?.floating == true) "Tile window" else "Float window").forEach { (id, label) ->
-                                DropdownMenuItem(text = { Text(label) }, enabled = companionQuickAction(snapshot, enabled, id) != null,
-                                    onClick = { windowMenu = false; companionQuickAction(snapshot, enabled, id)?.let(invoke) })
-                            }
-                            if (focused != null && "move_window_to_workspace" in snapshot.capabilities) snapshot.workspaces.filter { it.id > 0 && it.id != focused.workspaceId }.forEach { destination ->
-                                DropdownMenuItem(text = { Text("Move to workspace ${destination.id}") }, enabled = enabled,
-                                    onClick = { windowMenu = false; companionMoveAction(snapshot, enabled, focused.address, destination.id)?.let(invoke) })
-                            }
-                        }
-                    }
-                }
                 CompanionWindowCarousel(snapshot, enabled, invoke)
                 }
                 }
@@ -151,28 +137,20 @@ internal fun CompanionLiveRemote(
                         Icon(if (controlsExpanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
                             if (controlsExpanded) "Hide window controls" else "Show window controls", tint = colors.onSurface)
                     }
-                    Box {
-                        TextButton(onClick = { modeMenu = true }) {
-                            Text(mode.name, style = MaterialTheme.typography.labelSmall, color = colors.onSurface)
-                            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(14.dp), tint = colors.onSurfaceVariant)
-                        }
-                        DropdownMenu(modeMenu, { modeMenu = false }) {
-                            SunshinePointerMode.entries.forEach { item -> DropdownMenuItem(text = { Text(item.name) }, onClick = { mode = item; modeMenu = false }) }
-                            DropdownMenuItem(text = { Text("Fit desktop") }, onClick = { transform = SunshineViewportTransform(); modeMenu = false })
-                        }
-                    }
                     IconButton(onClick = { keyboard = true }, enabled = inputEnabled) { Icon(Icons.Rounded.Keyboard, "Keyboard") }
-                    TextButton(onClick = onDeck) { Text("Deck", style = MaterialTheme.typography.labelMedium, color = colors.onSurface) }
-                    TextButton(onClick = onMenu) { Text("Menu", style = MaterialTheme.typography.labelMedium, color = colors.onSurface) }
                 }
             }
         }
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (videoWanted) video(Modifier.weight(1f).fillMaxWidth()) else Spacer(Modifier.weight(1f))
-            dock(Modifier.fillMaxWidth())
+            CompanionStreamKeyboard(
+                visible = keyboard && inputEnabled, draft = keyboardDraft, onDraftChange = { keyboardDraft = it },
+                onPaste = if ("paste_text" in snapshot.capabilities) { text -> invoke(DesktopCompanionAction("paste_text", text)) } else null,
+                onDismiss = { keyboard = false }, onInput = { controller?.sendInput(it) },
+            )
+            if ((!keyboard || !inputEnabled) && (controlsExpanded || !videoWanted)) dock(Modifier.fillMaxWidth())
         }
     }
-    CompanionStreamKeyboard(visible = keyboard && inputEnabled, onDismiss = { keyboard = false }, onInput = { controller?.sendInput(it) })
     if (pairingDialog) AlertDialog(
         onDismissRequest = { if (!pairing) pairingDialog = false }, title = { Text("Pair Sunshine") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

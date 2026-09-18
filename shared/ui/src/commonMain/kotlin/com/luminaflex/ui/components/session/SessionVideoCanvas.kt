@@ -120,7 +120,9 @@ internal fun RemoteDesktopCanvas(
         modifier =
         modifier
             .then(hardwareInput)
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+            // Letterboxing belongs to the active host/app theme, rather than a
+            // fixed black canvas that fights Omarchy's background color.
+            .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.Center,
     ) {
         if ((imageBitmap != null || gpuSurfaceFrame) && frame != null) {

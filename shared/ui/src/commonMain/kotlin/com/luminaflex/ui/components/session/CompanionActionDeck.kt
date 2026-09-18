@@ -1,6 +1,7 @@
 package com.luminaflex.ui.components.session
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -18,6 +19,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import com.luminaflex.domain.model.CompanionFavorite
@@ -52,6 +54,7 @@ internal fun CompanionActionDeck(
     onInvoke: (DesktopCompanionAction) -> Unit,
     onToggle: (CompanionFavorite) -> Unit,
     compactHeight: Dp? = null,
+    onDismiss: (() -> Unit)? = null,
 ) {
     val compact = compactHeight != null
     // Leave room for the host bar, deck toolbar, navigation, and spacing.
@@ -64,16 +67,19 @@ internal fun CompanionActionDeck(
     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Your deck", style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium)
+                Text("Deck", style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium)
             }
             TextButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Rounded.Tune, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Edit")
             }
+            if (onDismiss != null) IconButton(onClick = onDismiss) {
+                Icon(Icons.Rounded.Close, "Close deck")
+            }
         }
         if (pads.isEmpty()) {
-            Text("Choose shortcuts and menu actions from this computer to build your deck.", style = MaterialTheme.typography.bodyLarge)
+            Text(if (compact) "No actions pinned" else "Choose shortcuts and menu actions from this computer to build your deck.", style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge)
             OutlinedButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Choose buttons") }
         } else {
             BoxWithConstraints {
@@ -87,6 +93,7 @@ internal fun CompanionActionDeck(
                                     val action = resolveFavoriteAction(favorite, snapshot)
                                     DeckPad(favorite, action != null && enabled,
                                         if (action == null) "Unavailable" else null,
+                                        snapshot.menu.firstOrNull { it.id == favorite.id && favorite.source == CompanionFavoriteSource.MENU }?.icon,
                                         Modifier.weight(1f).fillMaxHeight(), compact, padHeight) { action?.let(onInvoke) }
                                 }
                             }
@@ -102,7 +109,16 @@ internal fun CompanionActionDeck(
 }
 
 @Composable
-private fun DeckPad(favorite: CompanionFavorite, enabled: Boolean, status: String?, modifier: Modifier, compact: Boolean, padHeight: Dp, onClick: () -> Unit) {
+private fun DeckPad(
+    favorite: CompanionFavorite,
+    enabled: Boolean,
+    status: String?,
+    hostIcon: com.luminaflex.engine.protocol.DesktopCompanionAsset?,
+    modifier: Modifier,
+    compact: Boolean,
+    padHeight: Dp,
+    onClick: () -> Unit,
+) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberLuminaHaptics()
@@ -116,22 +132,28 @@ private fun DeckPad(favorite: CompanionFavorite, enabled: Boolean, status: Strin
             scaleX = if (pressed) 0.97f else 1f
             scaleY = if (pressed) 0.97f else 1f
         },
-        shape = RoundedCornerShape(12.dp),
-        color = colors.primary.copy(alpha = if (pressed) 0.22f else 0.07f),
+        shape = RoundedCornerShape(if (compact) 4.dp else 8.dp),
+        color = colors.primary.copy(alpha = if (pressed) 0.22f else if (compact) 0.045f else 0.07f),
         contentColor = if (enabled) colors.onSurface else colors.onSurfaceVariant,
-        border = BorderStroke(if (pressed) 2.dp else 1.dp, colors.primary.copy(alpha = if (pressed) 0.9f else 0.3f)),
+        border = BorderStroke(if (pressed) 2.dp else 1.dp, colors.primary.copy(alpha = if (pressed) 0.9f else if (compact) 0.22f else 0.3f)),
     ) {
+        val bitmap = remember(hostIcon) { hostIcon?.let { decodeCompanionIcon(it.dataBase64, it.mimeType, it.width, it.height) } }
+        val iconTint = if (hostIcon?.kind == "menu_glyph") {
+            if (enabled) colors.onSurface else colors.onSurfaceVariant
+        } else if (enabled) colors.primary else colors.onSurfaceVariant
         if (compact) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(deckIcon(favorite), null, Modifier.size(24.dp), tint = if (enabled) colors.primary else colors.onSurfaceVariant)
+            Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (bitmap != null) Image(bitmap, null, Modifier.size(22.dp), contentScale = ContentScale.Fit, colorFilter = if (hostIcon?.kind == "menu_glyph") androidx.compose.ui.graphics.ColorFilter.tint(iconTint) else null)
+                else Icon(deckIcon(favorite), null, Modifier.size(22.dp), tint = iconTint)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(favorite.label, style = MaterialTheme.typography.titleSmall)
-                    if (status != null) Text(status, style = MaterialTheme.typography.bodySmall)
+                    Text(favorite.label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    if (status != null) Text(status, style = MaterialTheme.typography.labelSmall)
                 }
             }
         } else {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(deckIcon(favorite), null, Modifier.size(32.dp), tint = if (enabled) colors.primary else colors.onSurfaceVariant)
+                if (bitmap != null) Image(bitmap, null, Modifier.size(32.dp), contentScale = ContentScale.Fit, colorFilter = if (hostIcon?.kind == "menu_glyph") androidx.compose.ui.graphics.ColorFilter.tint(iconTint) else null)
+                else Icon(deckIcon(favorite), null, Modifier.size(32.dp), tint = iconTint)
                 Spacer(Modifier.weight(1f))
                 Text(favorite.label, style = MaterialTheme.typography.titleMedium)
                 if (status != null) Text(status, style = MaterialTheme.typography.bodySmall)

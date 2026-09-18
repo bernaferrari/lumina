@@ -34,6 +34,10 @@ fn codec_advertised(mask: u32, codec: Codec) -> bool {
     }
 }
 
+fn can_resume_desktop(current_game: u32, desktop_app_id: &str) -> bool {
+    current_game != 0 && current_game.to_string() == desktop_app_id
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("protocol: {0}")]
@@ -161,9 +165,8 @@ pub struct Session {
     input_scroll_remainder: (f32, f32),
 }
 
-/// A caller-owned input event. Text is intentionally absent: Sunshine's
-/// GameStream input packet has no Unicode text primitive; callers should use
-/// VK key events (or a clipboard path) for text entry.
+/// A caller-owned input event. Text uses Sunshine's UTF-8 input extension;
+/// key events remain available for navigation and explicit key chords.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InputEvent {
     MoveAbsolute { x: f32, y: f32 },
@@ -200,10 +203,13 @@ impl Session {
             Some(cert),
         )?;
         let client = PairedClient::new(https, host, 47984, &identity.unique_id);
+        let launch = LaunchConfig {
+            width: config.width,
+            height: config.height,
+            fps: config.fps,
+            ..Default::default()
+        };
         let info = client.server_info()?;
-        if info.current_game.unwrap_or(0) != 0 {
-            return Err(Error::HostBusy);
-        }
         let codec_ok = codec_advertised(info.server_codec_mode_support.unwrap_or(0), config.codec);
         if !codec_ok {
             return Err(Error::CodecUnavailable {
@@ -216,11 +222,18 @@ impl Session {
             .find(|app| app.title.eq_ignore_ascii_case("Desktop"))
             .map(|app| app.id)
             .ok_or_else(|| Error::Protocol("Desktop app is not advertised".into()))?;
-        let launch = LaunchConfig {
-            width: config.width,
-            height: config.height,
-            fps: config.fps,
-            ..Default::default()
+        let current_game = info.current_game.unwrap_or(0);
+        let resumed = if current_game != 0 {
+            // Sunshine's /resume is authenticated but does not identify the
+            // prior stream owner. Restrict it to the advertised Desktop app;
+            // it is non-destructive and Sunshine decides whether capacity is
+            // available. Never call /cancel here.
+            if !can_resume_desktop(current_game, &app_id) {
+                return Err(Error::HostBusy);
+            }
+            Some(client.resume(&launch).map_err(|_| Error::HostBusy)?)
+        } else {
+            None
         };
         let announced = AnnounceConfig {
             width: config.width,
@@ -229,7 +242,11 @@ impl Session {
             bitrate_kbps: config.bitrate_kbps,
             ..Default::default()
         };
-        let launched = client.launch(&app_id, &launch)?;
+        let owns_launched_app = resumed.is_none();
+        let launched = match resumed {
+            Some(session) => session,
+            None => client.launch(&app_id, &launch)?,
+        };
         let rtsp_port = launched
             .rtsp_url
             .rsplit(':')
@@ -243,7 +260,9 @@ impl Session {
         ) {
             Ok(v) => v,
             Err(e) => {
-                let _ = client.cancel();
+                if owns_launched_app {
+                    let _ = client.cancel();
+                }
                 return Err(e.into());
             }
         };
@@ -256,7 +275,9 @@ impl Session {
             }) {
             Ok(v) => v,
             Err(e) => {
-                let _ = client.cancel();
+                if owns_launched_app {
+                    let _ = client.cancel();
+                }
                 return Err(e.into());
             }
         };
@@ -269,38 +290,52 @@ impl Session {
         ) {
             Ok(v) => v,
             Err(e) => {
-                let _ = client.cancel();
+                if owns_launched_app {
+                    let _ = client.cancel();
+                }
                 return Err(e.into());
             }
         };
         let video = match UdpSocket::bind("0.0.0.0:50000") {
             Ok(v) => v,
             Err(e) => {
-                let _ = client.cancel();
+                if owns_launched_app {
+                    let _ = client.cancel();
+                }
                 return Err(e.into());
             }
         };
         if let Err(e) = video.connect(format!("{host}:{}", setup.ports.video_port)) {
-            let _ = client.cancel();
+            if owns_launched_app {
+                let _ = client.cancel();
+            }
             return Err(e.into());
         }
         if let Err(e) = video.set_nonblocking(true) {
-            let _ = client.cancel();
+            if owns_launched_app {
+                let _ = client.cancel();
+            }
             return Err(e.into());
         }
         let audio = match UdpSocket::bind("0.0.0.0:50001") {
             Ok(v) => v,
             Err(e) => {
-                let _ = client.cancel();
+                if owns_launched_app {
+                    let _ = client.cancel();
+                }
                 return Err(e.into());
             }
         };
         if let Err(e) = audio.connect(format!("{host}:{}", setup.ports.audio_port)) {
-            let _ = client.cancel();
+            if owns_launched_app {
+                let _ = client.cancel();
+            }
             return Err(e.into());
         }
         if let Err(e) = audio.set_nonblocking(true) {
-            let _ = client.cancel();
+            if owns_launched_app {
+                let _ = client.cancel();
+            }
             return Err(e.into());
         }
         let mut out = Self {
@@ -314,7 +349,7 @@ impl Session {
             depacketizer: reassembly::Reassembler::new(config.codec),
             config,
             last_frame: Instant::now(),
-            owned_launch: true,
+            owned_launch: owns_launched_app,
             last_idr: Instant::now() - Duration::from_secs(1),
             last_loss_report: Instant::now(),
             loss_count: 0,
@@ -569,6 +604,12 @@ mod tests {
         assert!(codec_advertised(0x10101, Codec::Hevc));
         assert!(codec_advertised(0x101, Codec::H264));
         assert!(!codec_advertised(0x100, Codec::Av1));
+    }
+    #[test]
+    fn resume_is_limited_to_the_advertised_desktop_app() {
+        assert!(can_resume_desktop(881448767, "881448767"));
+        assert!(!can_resume_desktop(123, "881448767"));
+        assert!(!can_resume_desktop(0, "881448767"));
     }
     #[test]
     fn session_is_thread_safe_for_ffi_storage() {

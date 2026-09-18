@@ -22,6 +22,8 @@ actual fun GpuVideoSurface(width: Int, height: Int, modifier: Modifier, viewport
         modifier = modifier,
         factory = {
             LuminaGpuVideoView().also { view ->
+                view.opaque = false
+                view.backgroundColor = platform.UIKit.UIColor.clearColor
                 VideoDecoderSurface.attach(view, width.coerceAtLeast(1), height.coerceAtLeast(1))
             }
         },

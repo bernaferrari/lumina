@@ -3,6 +3,7 @@ package com.luminaflex.ui.components.session
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -38,6 +39,7 @@ import kotlin.math.max
 import kotlin.math.pow
 
 /** A touch-sized companion to Omarchy's framed windows and command menu. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SessionControlDeck(
     visible: Boolean,
@@ -88,6 +90,8 @@ internal fun SessionControlDeck(
             onRefresh()
         }
     }
+    var pointerMode by rememberSaveable { mutableStateOf(SunshinePointerMode.Trackpad) }
+    var fitRequest by remember { mutableIntStateOf(0) }
     var toolPage by rememberSaveable { mutableStateOf<String?>(null) }
     val pages = rememberSaveableStateHolder()
     val contentScrollState = rememberScrollState()
@@ -122,10 +126,26 @@ internal fun SessionControlDeck(
                 Box(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(hostName?.takeIf { it.isNotBlank() } ?: "Omarchy", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                                snapshot?.workspaces?.distinctBy { it.id }?.forEach { workspace ->
+                                    TextButton(
+                                        onClick = { onInvokeAction(DesktopCompanionAction("workspace", workspace.id.toString())) },
+                                        enabled = enabled,
+                                        shape = RoundedCornerShape(4.dp),
+                                        colors = ButtonDefaults.textButtonColors(
+                                            containerColor = if (workspace.active) accent.copy(alpha = .14f) else Color.Transparent,
+                                            contentColor = if (workspace.active) accent else fg.copy(alpha = .65f)),
+                                        contentPadding = PaddingValues(0.dp),
+                                        modifier = Modifier.width(40.dp).height(48.dp).semantics {
+                                            contentDescription = "Workspace ${workspace.id}"
+                                            selected = workspace.active
+                                        },
+                                    ) { Text(workspace.id.toString(), style = MaterialTheme.typography.labelLarge) }
+                                }
+                            }
                             val videoStatus = when {
                                 !sunshineVideoEnabled -> "Video off"
-                                sunshineState.phase == com.luminaflex.engine.sunshine.SunshineStreamPhase.FAILED -> "Video interrupted"
+                                sunshineState.phase == com.luminaflex.engine.sunshine.SunshineStreamPhase.FAILED -> null
                                 sunshineState.phase == com.luminaflex.engine.sunshine.SunshineStreamPhase.STREAMING -> null
                                 else -> "Connecting"
                             }
@@ -136,21 +156,39 @@ internal fun SessionControlDeck(
                             if (connecting) {
                                 TextButton(onClick = onDismiss) { Text("Cancel") }
                             } else {
-                                var screenshotMenu by remember { mutableStateOf(false) }
-                                Box {
-                                    IconButton(onClick = { screenshotMenu = true }, enabled = !screenshotBusy && sunshineVideoEnabled && sunshineState.phase == com.luminaflex.engine.sunshine.SunshineStreamPhase.STREAMING) {
-                                        Icon(Icons.Rounded.PhotoCamera, "Screenshot")
-                                    }
-                                    DropdownMenu(screenshotMenu, { screenshotMenu = false }) {
-                                        DropdownMenuItem(text = { Text("Save screenshot") }, onClick = { screenshotMenu = false; onScreenshot(false) })
-                                        DropdownMenuItem(text = { Text("Copy screenshot") }, onClick = { screenshotMenu = false; onScreenshot(true) })
-                                    }
+                                if (snapshot?.supported == true) {
+                                    TextButton(onClick = { toolPage = "deck" }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(48.dp)) { Text("Deck", style = MaterialTheme.typography.labelMedium) }
+                                    TextButton(onClick = { toolPage = "menu" }, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(48.dp)) { Text("Menu", style = MaterialTheme.typography.labelMedium) }
                                 }
                                 if (canUndo && enabled) TextButton(onClick = onUndo) { Text("Undo") }
                                 var connectionMenu by remember { mutableStateOf(false) }
                                 Box {
                                     IconButton(onClick = { connectionMenu = true }) { Icon(Icons.Rounded.MoreHoriz, "Session options") }
                                     DropdownMenu(connectionMenu, { connectionMenu = false }) {
+                                        SunshinePointerMode.entries.forEach { mode ->
+                                            DropdownMenuItem(text = { Text("${mode.name} mode") },
+                                                trailingIcon = { if (pointerMode == mode) Icon(Icons.Rounded.Check, "Selected") },
+                                                onClick = { pointerMode = mode; connectionMenu = false })
+                                        }
+                                        DropdownMenuItem(text = { Text("Fit desktop") },
+                                            onClick = { fitRequest++; connectionMenu = false })
+                                        if (snapshot != null) {
+                                            val focused = snapshot.windows.firstOrNull { it.focused }
+                                            listOf("semantic:fullscreen" to "Fullscreen window", "semantic:floating" to if (focused?.floating == true) "Tile window" else "Float window").forEach { (id, label) ->
+                                                DropdownMenuItem(text = { Text(label) }, enabled = companionQuickAction(snapshot, enabled, id) != null,
+                                                    onClick = { connectionMenu = false; companionQuickAction(snapshot, enabled, id)?.let(onInvokeAction) })
+                                            }
+                                            if (focused != null && "move_window_to_workspace" in snapshot.capabilities) snapshot.workspaces.filter { it.id > 0 && it.id != focused.workspaceId }.forEach { destination ->
+                                                DropdownMenuItem(text = { Text("Move to workspace ${destination.id}") }, enabled = enabled,
+                                                    onClick = { connectionMenu = false; companionMoveAction(snapshot, enabled, focused.address, destination.id)?.let(onInvokeAction) })
+                                            }
+                                        }
+                                        HorizontalDivider()
+                                        val captureEnabled = !screenshotBusy && sunshineVideoEnabled && sunshineState.phase == com.luminaflex.engine.sunshine.SunshineStreamPhase.STREAMING
+                                        DropdownMenuItem(text = { Text("Save screenshot") }, enabled = captureEnabled,
+                                            onClick = { connectionMenu = false; onScreenshot(false) })
+                                        DropdownMenuItem(text = { Text("Copy screenshot") }, enabled = captureEnabled,
+                                            onClick = { connectionMenu = false; onScreenshot(true) })
                                         DropdownMenuItem(text = { Text("Send image…") }, enabled = enabled,
                                             onClick = { connectionMenu = false; onSendImage() })
                                         DropdownMenuItem(text = { Text(if (sunshineVideoEnabled) "Turn video off" else "Turn video on") },
@@ -170,7 +208,7 @@ internal fun SessionControlDeck(
                                 sunshineVideoEnabled, sunshineIdentityAvailable, sunshinePairing, sunshinePairingPin, sunshineHost, sunshineError,
                                 onRetry = { if (sunshineIdentityAvailable) onStartSunshine() else onProbeSunshine() },
                                 onPair = onBeginSunshinePairing, onCancelPair = onCancelSunshinePairing,
-                                onDeck = { toolPage = "deck" }, onMenu = { toolPage = "menu" },
+                                mode = pointerMode, fitRequest = fitRequest,
                                 modifier = Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 4.dp))
                         } else Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -181,20 +219,22 @@ internal fun SessionControlDeck(
                         }
                     }
                     // Tools cover the remote but keep its native video surface mounted.
-                    if (toolPage != null && snapshot != null) Surface(Modifier.fillMaxSize(), color = bg) {
-                        if (toolPage == "menu") pages.SaveableStateProvider("menu") {
+                    if (toolPage == "menu" && snapshot != null) Surface(Modifier.fillMaxSize(), color = bg) {
+                        pages.SaveableStateProvider("menu") {
                             CompanionMenu(snapshot.menu, enabled, fg, accent, onInvokeAction, favorites, onToggleFavorite, onDismiss = { toolPage = null })
-                        } else {
-                            com.luminaflex.ui.platform.LuminaBackHandler { toolPage = null }
-                            Column(Modifier.fillMaxSize()) {
-                                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Deck", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                    TextButton(onClick = { toolPage = null }) { Text("Done") }
-                                }
-                                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp)) {
-                                    pages.SaveableStateProvider("deck") {
-                                        CompanionActionDeck(snapshot, favorites, enabled, onInvokeAction, onToggleFavorite, compactHeight = toolHeight.takeIf { it < 480.dp })
-                                    }
+                        }
+                    }
+                    if (toolPage == "deck" && snapshot != null) {
+                        ModalBottomSheet(
+                            onDismissRequest = { toolPage = null },
+                            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                            containerColor = bg,
+                            contentColor = fg,
+                        ) {
+                            Column(Modifier.fillMaxWidth().heightIn(max = toolHeight * .8f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+                                pages.SaveableStateProvider("deck") {
+                                    CompanionActionDeck(snapshot, favorites, enabled, onInvokeAction, onToggleFavorite,
+                                        compactHeight = toolHeight * .8f - 64.dp, onDismiss = { toolPage = null })
                                 }
                             }
                         }

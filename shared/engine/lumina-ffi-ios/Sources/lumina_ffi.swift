@@ -2230,6 +2230,7 @@ public enum SunshineError: Swift.Error, Equatable, Hashable, Foundation.Localize
     case UnsupportedCodec
     case Session
     case Stopped
+    case HostBusy
 
     
 
@@ -2265,6 +2266,7 @@ public struct FfiConverterTypeSunshineError: FfiConverterRustBuffer {
         case 4: return .UnsupportedCodec
         case 5: return .Session
         case 6: return .Stopped
+        case 7: return .HostBusy
 
          default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -2299,6 +2301,9 @@ public struct FfiConverterTypeSunshineError: FfiConverterRustBuffer {
         
         case .Stopped:
             writeInt(&buf, Int32(6))
+
+        case .HostBusy:
+            writeInt(&buf, Int32(7))
         
         }
     }

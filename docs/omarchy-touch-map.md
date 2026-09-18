@@ -1,5 +1,18 @@
 # Omarchy touch map
 
+## Current mobile shell (September 18)
+
+The live remote now places host-declared numbered workspaces in its top bar. Omarchy's installed `shell/plugins/bar/widgets/Workspaces.qml` supplies its literal `var ids` slots; live workspaces are merged with those empty slots. Invalid or unavailable metadata falls back to live workspaces. Switching and moving windows validate current host data, including declared empty slots.
+
+Deck opens as a compact bottom sheet over the mounted video. Menu favorites reuse host icon assets; menu font glyphs use the host foreground and application artwork retains its colors. Screenshot, input mode, fit-to-screen, window actions, video toggling, and disconnect are in the session overflow.
+
+The keyboard is an inline composer. On supported native Wayland apps, submitting text writes the Wayland clipboard and sends Shift+Insert, preserving embedded newlines as text. Empty-buffer Return and Backspace send explicit keys. The host advertises `paste_text` only when its navigation backend and `wl-copy` are available; other hosts use Sunshine UTF-8 input. Input is bounded to 16 KiB. Applications retain control over how pasted text is handled.
+
+At fit zoom, Trackpad uses relative mouse input. When zoomed, its first movement synchronizes a local pointer to the visible viewport center, then absolute input and inertia keep the view following that pointer near its edges. Sunshine does not expose host cursor feedback, so another local mouse can temporarily diverge until the phone moves again. Hiding the dock exposes a themed keyboard button at bottom-left and a restore control at bottom-right.
+
+The remaining sections document the earlier companion/overview controls and their initial acceptance results; they are not the current mobile navigation layout.
+
+
 This map describes the phone controls that LuminaFlex can safely offer for an Omarchy/Hyprland host. It uses semantic host actions and current snapshot data; it does not invent a keyboard shortcut or pretend that a video stream is present.
 
 | Desktop behavior | Phone gesture or control | Current status | Semantic action / boundary |

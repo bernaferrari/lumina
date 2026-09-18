@@ -27,7 +27,7 @@ class CompanionLiveRemoteTest {
                     stream = SunshineStreamState(phase = SunshineStreamPhase.FAILED),
                     videoWanted = true, paired = false, pairing = false, pairingPin = null,
                     host = "computer.local", error = "Pair Sunshine before starting screen sharing.",
-                    onRetry = {}, onPair = { pairingRequests++ }, onCancelPair = {}, onDeck = {}, onMenu = {},
+                    onRetry = {}, onPair = { pairingRequests++ }, onCancelPair = {}, mode = SunshinePointerMode.Trackpad, fitRequest = 0,
                 )
             }
         }
