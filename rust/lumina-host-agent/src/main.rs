@@ -115,9 +115,16 @@ fn generate_device_credential() -> anyhow::Result<String> {
 
 fn permissions_for_scopes(scopes: &[String]) -> control::HostPermissions {
     control::HostPermissions {
+        view: scopes.iter().any(|scope| scope == "view"),
         input: scopes.iter().any(|scope| scope == "input"),
         clipboard: scopes.iter().any(|scope| scope == "clipboard"),
-        files: scopes.iter().any(|scope| scope == "file_transfer"),
+        files: scopes
+            .iter()
+            .any(|scope| matches!(scope.as_str(), "file_transfer" | "files" | "file_access")),
+        app_launch: scopes.iter().any(|scope| scope == "app_launch"),
+        theme: scopes.iter().any(|scope| scope == "theme"),
+        system: scopes.iter().any(|scope| scope == "system"),
+        admin: scopes.iter().any(|scope| scope == "admin"),
     }
 }
 
@@ -549,9 +556,14 @@ async fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     let host_permissions = control::HostPermissions {
+        view: true,
         input: !args.watch_only,
         clipboard: !args.disable_clipboard,
         files: !args.disable_file_transfer,
+        app_launch: false,
+        theme: false,
+        system: false,
+        admin: args.allow_power_actions || args.enable_vpn,
     };
     // IP allow-list: parse each `--allow-cidr` into an `IpNet` up front so the
     // accept loop never admits a connection it would reject, and bad input
@@ -653,15 +665,21 @@ async fn main() -> anyhow::Result<()> {
         if active.is_empty() && trust_store_is_unconfigured {
             // Preserve explicit development/ECDHE-only mode when no password
             // was configured. A configured trust store never falls back to it.
+            let mut scopes = vec![
+                "view".into(),
+                "input".into(),
+                "clipboard".into(),
+                "file_transfer".into(),
+            ];
+            if args.allow_power_actions || args.enable_vpn {
+                // Anonymous development mode has no durable device grant. The
+                // existing explicit host flags remain its authority boundary.
+                scopes.push("admin".into());
+            }
             vec![TrustedCredential {
                 device_id: "anonymous".to_owned(),
                 credential: Vec::new(),
-                scopes: vec![
-                    "view".into(),
-                    "input".into(),
-                    "clipboard".into(),
-                    "file_transfer".into(),
-                ],
+                scopes,
                 credential_version: 0,
             }]
         } else {
@@ -844,7 +862,7 @@ async fn main() -> anyhow::Result<()> {
                 enable_vpn,
                 allow_tunnels,
                 host_permissions,
-                video_available,
+                video_available && host_permissions.view,
             )
             .await
         };
@@ -931,7 +949,7 @@ async fn stream_to_client(
     };
     let video_enabled = lumina_transport::session_intent::server_with_media_policy(
         &mut control_stream,
-        video_available,
+        video_available && permissions.view,
     )
     .await?;
     let (media_tx, mut media_rx) = tokio::sync::watch::channel(video_enabled);
@@ -1477,6 +1495,42 @@ fn open_encoder(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_scopes_do_not_gain_new_privileged_permissions() {
+        let permissions = permissions_for_scopes(&[
+            "view".into(),
+            "input".into(),
+            "clipboard".into(),
+            "file_transfer".into(),
+        ]);
+        assert!(permissions.view);
+        assert!(permissions.input);
+        assert!(permissions.clipboard);
+        assert!(permissions.files);
+        assert!(!permissions.app_launch);
+        assert!(!permissions.theme);
+        assert!(!permissions.system);
+        assert!(!permissions.admin);
+    }
+
+    #[test]
+    fn privileged_scopes_are_independently_mapped() {
+        let permissions = permissions_for_scopes(&[
+            "view".into(),
+            "app_launch".into(),
+            "theme".into(),
+            "system".into(),
+            "admin".into(),
+        ]);
+        assert!(permissions.view);
+        assert!(!permissions.input);
+        assert!(!permissions.files);
+        assert!(permissions.app_launch);
+        assert!(permissions.theme);
+        assert!(permissions.system);
+        assert!(permissions.admin);
+    }
 
     #[test]
     fn ip_allowed_empty_list_admits_all() {

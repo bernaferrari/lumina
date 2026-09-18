@@ -38,11 +38,15 @@ working capture baseline; DMA-BUF/zero-copy and hardware encoding remain separat
 performance work. PipeWire/WirePlumber are relevant to audio and the generic
 portal backend, but are not prerequisites for direct Hyprland screen capture.
 
-Other Wayland compositors retain the xcap portal integration. That path is not
-validated: xcap 0.9.6 has a D-Bus response-routing problem observed during this
-work, and its monitor discovery also depends on XWayland's `DISPLAY`. A failure
-under Wayland never falls back to X11 capture. Ubuntu and Debian support require
-validation of their particular compositor, rather than changing a distro check.
+Other Wayland compositors use Lumina's bounded portal/PipeWire backend rather
+than xcap's recorder. It keeps the ScreenCast proxy, request listeners, session
+path, and PipeWire remote FD on one D-Bus connection, registers each response
+listener before issuing its request, and closes the session on timeout or
+failure. Source-level ownership and timeout tests pass, but portal consent,
+PipeWire negotiation, and live capture on a non-Hyprland compositor remain
+unvalidated. A failure under Wayland never falls back to X11 capture. Ubuntu
+and Debian support require validation of their particular compositor, rather
+than changing a distro check.
 
 ## Phone companion and Sunshine
 

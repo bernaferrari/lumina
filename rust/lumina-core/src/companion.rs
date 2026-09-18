@@ -59,9 +59,29 @@ pub enum CompanionCapability {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompanionPermission {
     None,
+    /// Read-only companion metadata, previews, and negotiated video.
+    View,
     Input,
     Clipboard,
     InputAndClipboard,
+    /// Direct file listing and transfer permission. This is also represented
+    /// on the legacy control channel, but remains explicit in the companion
+    /// policy vocabulary for future file actions.
+    Files,
+    /// Launch an installed application resolved by the host catalog.
+    AppLaunch,
+    /// Change the host theme or open its theme controls.
+    Theme,
+    /// Open or change non-administrative system controls.
+    System,
+    /// Perform host administration such as power or VPN operations.
+    Admin,
+}
+
+impl CompanionPermission {
+    pub const fn requires_input_lease(self) -> bool {
+        matches!(self, Self::Input | Self::InputAndClipboard)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,15 +201,15 @@ impl CompanionActionKind {
         match self {
             Snapshot => CompanionActionPolicy {
                 capability: CompanionCapability::Snapshot,
-                permission: CompanionPermission::None,
+                permission: CompanionPermission::View,
             },
             FocusedPreview => CompanionActionPolicy {
                 capability: CompanionCapability::FocusedPreview,
-                permission: CompanionPermission::None,
+                permission: CompanionPermission::View,
             },
             Video => CompanionActionPolicy {
                 capability: CompanionCapability::Video,
-                permission: CompanionPermission::None,
+                permission: CompanionPermission::View,
             },
             Workspace | WorkspaceNext | WorkspacePrevious => CompanionActionPolicy {
                 capability: CompanionCapability::WorkspaceControl,
@@ -215,18 +235,31 @@ impl CompanionActionKind {
                 capability: CompanionCapability::Shortcut,
                 permission: CompanionPermission::Input,
             },
-            FocusLeft | FocusRight | FocusUp | FocusDown | Fullscreen | Floating | Menu
-            | ThemeMenu | SystemMenu => CompanionActionPolicy {
+            FocusLeft | FocusRight | FocusUp | FocusDown | Fullscreen | Floating => {
+                CompanionActionPolicy {
+                    capability: CompanionCapability::SemanticControl,
+                    permission: CompanionPermission::Input,
+                }
+            }
+            Menu => CompanionActionPolicy {
                 capability: CompanionCapability::SemanticControl,
-                permission: CompanionPermission::Input,
+                permission: CompanionPermission::System,
+            },
+            ThemeMenu => CompanionActionPolicy {
+                capability: CompanionCapability::SemanticControl,
+                permission: CompanionPermission::Theme,
+            },
+            SystemMenu => CompanionActionPolicy {
+                capability: CompanionCapability::SemanticControl,
+                permission: CompanionPermission::System,
             },
             Theme => CompanionActionPolicy {
                 capability: CompanionCapability::Theme,
-                permission: CompanionPermission::Input,
+                permission: CompanionPermission::Theme,
             },
             MenuAction => CompanionActionPolicy {
                 capability: CompanionCapability::MenuAction,
-                permission: CompanionPermission::Input,
+                permission: CompanionPermission::AppLaunch,
             },
             Unknown => CompanionActionPolicy {
                 capability: CompanionCapability::Snapshot,
@@ -883,6 +916,36 @@ mod tests {
         assert_eq!(action.revision, None);
         assert_eq!(action.kind(), CompanionActionKind::Workspace);
         assert_eq!(action.policy().permission, CompanionPermission::Input);
+    }
+
+    #[test]
+    fn companion_actions_have_independent_permission_policies() {
+        assert_eq!(
+            CompanionActionKind::Snapshot.policy().permission,
+            CompanionPermission::View
+        );
+        assert_eq!(
+            CompanionActionKind::Video.policy().permission,
+            CompanionPermission::View
+        );
+        assert_eq!(
+            CompanionActionKind::Theme.policy().permission,
+            CompanionPermission::Theme
+        );
+        assert_eq!(
+            CompanionActionKind::ThemeMenu.policy().permission,
+            CompanionPermission::Theme
+        );
+        assert_eq!(
+            CompanionActionKind::SystemMenu.policy().permission,
+            CompanionPermission::System
+        );
+        assert_eq!(
+            CompanionActionKind::MenuAction.policy().permission,
+            CompanionPermission::AppLaunch
+        );
+        assert!(!CompanionPermission::View.requires_input_lease());
+        assert!(CompanionPermission::Input.requires_input_lease());
     }
 
     #[test]

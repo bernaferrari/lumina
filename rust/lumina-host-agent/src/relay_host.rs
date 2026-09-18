@@ -243,6 +243,12 @@ async fn run_viewer_session(
     });
 
     // Video forwarding: subscribe independently to the shared broadcast encoder.
+    if !permissions.view {
+        // Keep the authenticated control channel alive for an explicitly
+        // non-viewing device, but never publish media to it.
+        let _ = control_task.await;
+        return;
+    }
     let mut video_rx = packet_tx.subscribe();
     let mut encryptor = Encryptor::new(&video_key);
     // A broadcast lag can discard dependent interframes. After any lag, wait

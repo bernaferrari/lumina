@@ -110,8 +110,13 @@ private fun saveToPrivateFilesAndShare(context: Context, bitmap: Bitmap, name: S
     // Android 26–28 have no scoped MediaStore write path. Expose the durable
     // file through a read-only FileProvider and open the system share sheet.
     // The application context is intentional: a screenshot may be requested
-    // while no Activity instance is currently available.
-    shareScreenshot(context, file)
+    // while no Activity instance is currently available. If the chooser cannot
+    // be opened, remove the private-only artifact instead of reporting a save
+    // that the user cannot reach.
+    if (!shareScreenshot(context, file)) {
+        file.delete()
+        return null
+    }
     return file.absolutePath
 }
 
