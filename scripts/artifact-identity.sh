@@ -241,6 +241,43 @@ for path in (
 generation_inputs.sort(key=lambda record: record["path"])
 generation_identity_records = generation_inputs + generation_files
 
+ios_source_root = root / "shared/engine/lumina-ffi-ios/Sources"
+ios_xcframework_root = root / "shared/engine/lumina-ffi-ios/LuminaRustFFI.xcframework"
+ios_source_files = [
+    file_record(path)
+    for path in sorted(ios_source_root.iterdir())
+    if path.is_file() and path.suffix in {".swift", ".h", ".modulemap"}
+] if ios_source_root.is_dir() else []
+ios_xcframework_files = tree_records(ios_xcframework_root)
+ios_mismatches = []
+ios_slices = {}
+if ios_xcframework_root.is_dir():
+    source_by_name = {record["path"].rsplit("/", 1)[-1]: record for record in ios_source_files}
+    for slice_name in ("ios-arm64", "ios-arm64-simulator"):
+        headers_root = ios_xcframework_root / slice_name / "Headers"
+        header_records = tree_records(headers_root)
+        header_by_name = {record["path"].rsplit("/", 1)[-1]: record for record in header_records}
+        missing = sorted(set(source_by_name) - set(header_by_name))
+        if missing:
+            ios_mismatches.append(f"{slice_name}:missing=" + ",".join(missing))
+        for name, source_record in source_by_name.items():
+            header_record = header_by_name.get(name)
+            if header_record and header_record["sha256"] != source_record["sha256"]:
+                ios_mismatches.append(f"{slice_name}:stale={name}")
+        binary = ios_xcframework_root / slice_name / "liblumina_ffi.a"
+        binary_bytes = binary.read_bytes() if binary.is_file() else b""
+        ios_slices[slice_name] = {
+            "binary": file_record(binary) if binary.is_file() else None,
+            "contract_symbol_present": b"ffi_lumina_ffi_uniffi_contract_version" in binary_bytes,
+            "headers": header_records,
+            "headers_sha256": records_digest(header_records),
+        }
+ios_status = (
+    "aligned" if ios_source_files and ios_xcframework_files and not ios_mismatches
+    else "stale" if ios_source_files and ios_xcframework_files
+    else "missing"
+)
+
 manifest = {
     "schema": "luminaflex.artifact-identity/v1",
     "collection": {
@@ -274,6 +311,25 @@ manifest = {
             "output_sha256": records_digest(generation_files),
             "inputs": generation_inputs,
             "sha256": records_digest(generation_identity_records),
+        },
+        "ios": {
+            "status": ios_status,
+            "source": {
+                "output": relative(ios_source_root),
+                "files": ios_source_files,
+                "sha256": records_digest(ios_source_files),
+            },
+            "xcframework": {
+                "output": relative(ios_xcframework_root),
+                "files": ios_xcframework_files,
+                "sha256": records_digest(ios_xcframework_files),
+                "slices": ios_slices,
+            },
+            "mismatches": ios_mismatches,
+            "diagnostic": (
+                "local iOS source/header/static-library consistency only; "
+                "signing and device validation are unknown"
+            ),
         },
     },
     "artifacts": artifacts,

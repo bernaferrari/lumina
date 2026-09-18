@@ -19,6 +19,7 @@ kotlin {
         iosTarget.binaries.framework {
             baseName = "LuminaFlex"
             isStatic = true
+            binaryOption("bundleId", "com.luminaflex.ios")
         }
     }
 

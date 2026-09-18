@@ -14,12 +14,19 @@ case "$TARGET" in
     ;;
 esac
 
+"$ROOT/scripts/release-metadata.sh" --root "$ROOT" --check >/dev/null
+
 ANDROID_BASE=(-p lumina-ffi --no-default-features --features webrtc,mobile-vpx-decode,mobile-openssl,vnc-sftp,audio-encode)
 IOS_FLAGS=(-p lumina-ffi --no-default-features --features webrtc,mobile-vpx-decode,mobile-openssl,vnc-sftp,audio-encode)
 IOS_DIR="$ROOT/shared/engine/lumina-ffi-ios"
 BINDINGS_DIR="$IOS_DIR/Sources"
 VPX_VERSION="${VPX_VERSION:-1.14.1}"
 JNI_OUT="../shared/engine/src/androidMain/jniLibs"
+IOS_DEPLOYMENT_TARGET="${IOS_DEPLOYMENT_TARGET:-$(sed -n 's/^lumina\.ios\.deploymentTarget=//p' "$ROOT/gradle.properties" | head -1)}"
+if [[ ! "$IOS_DEPLOYMENT_TARGET" =~ ^[0-9]+\.[0-9]+$ ]]; then
+  echo "error: invalid iOS deployment target: $IOS_DEPLOYMENT_TARGET" >&2
+  exit 2
+fi
 
 if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
   if [[ -n "${NDK_HOME:-}" ]]; then
@@ -94,7 +101,7 @@ done
 unset OPUS_LIB_DIR OPUS_STATIC OPUS_NO_PKG VPX_LIB_DIR VPX_INCLUDE_DIR VPX_STATIC PKG_CONFIG_ALLOW_CROSS
 
 echo "==> iOS static libraries (arm64 device + arm64 simulator)..."
-export IPHONEOS_DEPLOYMENT_TARGET=14.0
+export IPHONEOS_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET"
 for arch in aarch64-apple-ios-sim aarch64-apple-ios; do
   # Stale audiopus/env-libvpx build scripts may link Homebrew/macOS objects.
   find "target/$arch/${TARGET}/build" -maxdepth 1 \( -name 'audiopus_sys-*' -o -name 'env-libvpx-sys-*' \) -exec rm -rf {} + 2>/dev/null || true
@@ -108,10 +115,10 @@ for arch in aarch64-apple-ios-sim aarch64-apple-ios; do
   export OPUS_NO_PKG=1
   if [[ "$arch" == *sim* ]]; then
     sim_sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
-    export BINDGEN_EXTRA_CLANG_ARGS="-isysroot $sim_sdk -target arm64-apple-ios14.0-simulator"
+    export BINDGEN_EXTRA_CLANG_ARGS="-isysroot $sim_sdk -target arm64-apple-ios${IOS_DEPLOYMENT_TARGET}-simulator"
   else
     ios_sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
-    export BINDGEN_EXTRA_CLANG_ARGS="-isysroot $ios_sdk -target arm64-apple-ios14.0"
+    export BINDGEN_EXTRA_CLANG_ARGS="-isysroot $ios_sdk -target arm64-apple-ios${IOS_DEPLOYMENT_TARGET}"
   fi
   cargo "${CARGO_BUILD_ARGS[@]}" "${IOS_FLAGS[@]}" --target "$arch"
   unset BINDGEN_EXTRA_CLANG_ARGS
@@ -127,6 +134,7 @@ fi
 
 echo "==> UniFFI bindings..."
 mkdir -p ../shared/engine/generated/uniffi
+rm -f "$BINDINGS_DIR/lumina_ffi.swift" "$BINDINGS_DIR/lumina_ffiFFI.h" "$BINDINGS_DIR/lumina_ffiFFI.modulemap"
 cargo run --features bindgen-cli --bin uniffi-bindgen -- generate --language kotlin --library \
   --out-dir ../shared/engine/generated/uniffi \
   "target/${TARGET}/liblumina_ffi.dylib"
@@ -144,7 +152,9 @@ xcodebuild -create-xcframework \
   -headers "$BINDINGS_DIR" \
   -output "$IOS_DIR/LuminaRustFFI.xcframework"
 
+"$ROOT/scripts/check-ios-artifact.sh" --root "$ROOT"
+
 echo "==> Pruning mobile cross-target artifacts (outputs are in jniLibs/ + xcframework)..."
 "$ROOT/scripts/prune-rust-target.sh" mobile
 
-echo "Done."
+echo "Done. Local iOS source/binding/XCFramework consistency check passed; signing and device validation remain outside this script."

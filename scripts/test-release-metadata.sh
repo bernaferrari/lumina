@@ -7,10 +7,12 @@ MANIFEST_A="$FIXTURE/a.json"
 MANIFEST_B="$FIXTURE/b.json"
 trap 'rm -rf "$FIXTURE"' EXIT
 
-mkdir -p "$FIXTURE/rust" "$FIXTURE/app/android" "$FIXTURE/app/web/extension"
+mkdir -p "$FIXTURE/rust" "$FIXTURE/app/android" "$FIXTURE/app/web/extension" \
+  "$FIXTURE/shared/engine/lumina-ffi-ios" "$FIXTURE/shared/engine"
 cat > "$FIXTURE/gradle.properties" <<'EOF'
 lumina.version=2.4.0-SNAPSHOT
 lumina.versionCode=20400
+lumina.ios.deploymentTarget=15.0
 EOF
 cat > "$FIXTURE/rust/Cargo.toml" <<'EOF'
 [workspace.package]
@@ -26,6 +28,16 @@ android {
 EOF
 cat > "$FIXTURE/app/web/extension/manifest.json" <<'EOF'
 {"manifest_version":3,"version":"2.4.0"}
+EOF
+cat > "$FIXTURE/shared/engine/lumina-ffi-ios/LuminaFfi.podspec" <<'EOF'
+Pod::Spec.new do |s|
+  s.version = '2.4.0'
+end
+EOF
+cat > "$FIXTURE/shared/engine/LuminaEngine.podspec" <<'EOF'
+Pod::Spec.new do |spec|
+  spec.version = '2.4.0'
+end
 EOF
 
 "$ROOT/scripts/release-metadata.sh" --root "$FIXTURE" --output "$MANIFEST_A" --check

@@ -15,7 +15,8 @@ usage() {
 Usage: scripts/release-metadata.sh [--root DIR] [--output FILE] [--check] [--version-only]
 
 The generated JSON is the local release metadata contract. It compares the
-Gradle, Rust, Android, and web-extension version sources and fails on drift.
+Gradle, Rust, Android, iOS podspec, and web-extension version sources and fails
+on drift.
 EOF
 }
 
@@ -67,6 +68,13 @@ def cargo_workspace_version(text):
     return match.group(1)
 
 
+def podspec_version(text, name):
+    match = re.search(r"(?m)^\s*(?:s|spec)\.version\s*=\s*['\"]([^'\"]+)['\"]", text)
+    if not match:
+        raise SystemExit(f"FAIL: missing CocoaPods version for {name}")
+    return match.group(1)
+
+
 def normalized(version):
     match = re.fullmatch(r"(\d+\.\d+\.\d+)(?:[-+].*)?", version)
     if not match:
@@ -80,6 +88,8 @@ version_code = int(property_value(gradle, "lumina.versionCode"))
 artifact_version = normalized(gradle_version)
 
 rust_version = cargo_workspace_version(read("rust/Cargo.toml"))
+ios_ffi_pod_version = podspec_version(read("shared/engine/lumina-ffi-ios/LuminaFfi.podspec"), "LuminaFfi")
+ios_engine_pod_version = podspec_version(read("shared/engine/LuminaEngine.podspec"), "LuminaEngine")
 extension = json.loads(read("app/web/extension/manifest.json"))
 extension_version = extension.get("version")
 if not isinstance(extension_version, str):
@@ -101,6 +111,8 @@ versions = {
     "gradle": gradle_version,
     "rust_workspace": rust_version,
     "android": android_version,
+    "ios_ffi_pod": ios_ffi_pod_version,
+    "ios_engine_pod": ios_engine_pod_version,
     "web_extension": extension_version,
 }
 drift = {name: value for name, value in versions.items() if normalized(value) != artifact_version}
@@ -128,6 +140,19 @@ metadata = {
         "web_extension": {
             "manifest_version": 3,
             "version": artifact_version,
+        },
+        "ios": {
+            "bundle_id": "com.luminaflex.ios",
+            "framework_name": "LuminaFlex",
+            "deployment_target": property_value(gradle, "lumina.ios.deploymentTarget"),
+            "ffi_pod": {
+                "name": "LuminaFfi",
+                "version": artifact_version,
+            },
+            "engine_pod": {
+                "name": "LuminaEngine",
+                "version": artifact_version,
+            },
         },
         "host_agent": {
             "binary_name": "lumina-host-agent",
