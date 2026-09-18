@@ -64,8 +64,8 @@ internal fun CompanionFavorites(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text(favorite.label, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (action == null || !enabled) {
-                        Text(if (action == null) "Unavailable on this host" else "Controls paused", style = MaterialTheme.typography.bodySmall)
+                    if (action == null) {
+                        Text("Unavailable on this computer", style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 FavoriteToggle(favorite, favorites, onToggle)

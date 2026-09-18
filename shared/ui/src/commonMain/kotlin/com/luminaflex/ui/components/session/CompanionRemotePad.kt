@@ -139,7 +139,6 @@ internal fun CompanionRemotePad(
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         ) {
             CompanionWindowCarousel(snapshot, enabled, invoke)
-            if (!enabled) Text("Controls paused", modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
         }
         Surface(
             color = Color.Transparent,
