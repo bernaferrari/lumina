@@ -101,6 +101,8 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                                     request.config,
                                     selected = true,
                                     frameAgeMs = 0.0,
+                                    observedWidth = frame.width,
+                                    observedHeight = frame.height,
                                 ),
                                 lastFrame = frame.rgba?.let { rgba ->
                                     SunshineScreenshot(frame.width, frame.height, rgba, frame.stride)
@@ -163,6 +165,8 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
         diagnostic: SunshineSessionDiagnostic? = null,
         selected: Boolean = false,
         frameAgeMs: Double? = null,
+        observedWidth: Int? = null,
+        observedHeight: Int? = null,
     ) = sunshineDiagnosticReport(
         SunshineDiagnosticReportInput(
             requestedCodec = request.codec,
@@ -170,6 +174,10 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
             availableCodecs = request.codec.takeIf { selected }?.let(::setOf).orEmpty(),
             codecAvailabilityKnown = selected,
             frameAgeMs = frameAgeMs,
+            requestedWidth = request.width,
+            requestedHeight = request.height,
+            observedWidth = observedWidth,
+            observedHeight = observedHeight,
             diagnostic = diagnostic,
         ),
     )

@@ -11,9 +11,11 @@ import com.luminaflex.domain.model.DiagnosticFrameInfo
 import com.luminaflex.domain.model.DiagnosticRecoveryInfo
 import com.luminaflex.domain.model.DiagnosticRecoveryState
 import com.luminaflex.domain.model.DiagnosticRemedy
+import com.luminaflex.domain.model.DiagnosticResolutionInfo
 import com.luminaflex.domain.model.DiagnosticRouteInfo
 import com.luminaflex.domain.model.HostPresence
 import com.luminaflex.domain.model.SessionDiagnosticReport
+import com.luminaflex.domain.model.Resolution
 import com.luminaflex.domain.model.VideoCodec
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -32,6 +34,10 @@ data class SunshineDiagnosticReportInput(
     val codecAvailabilityKnown: Boolean = true,
     val presence: HostPresence = HostPresence.unknown(),
     val frameAgeMs: Double? = null,
+    val requestedWidth: Int? = null,
+    val requestedHeight: Int? = null,
+    val observedWidth: Int? = null,
+    val observedHeight: Int? = null,
     val diagnostic: SunshineSessionDiagnostic? = null,
     val failure: Throwable? = null,
     val requestedCapability: SunshinePlaybackCapability? = null,
@@ -101,6 +107,10 @@ fun sunshineDiagnosticReport(input: SunshineDiagnosticReportInput): SessionDiagn
             presence = input.presence.outcome,
         ),
         frame = input.frameAgeMs.toFrameInfo(),
+        resolution = DiagnosticResolutionInfo(
+            requested = input.requestedResolution(),
+            observed = input.observedResolution(),
+        ),
         recovery = DiagnosticRecoveryInfo(
             code = code,
             state = state,
@@ -109,6 +119,19 @@ fun sunshineDiagnosticReport(input: SunshineDiagnosticReportInput): SessionDiagn
         capability = capability,
     )
 }
+
+private fun SunshineDiagnosticReportInput.requestedResolution(): Resolution? =
+    safeResolution(requestedWidth, requestedHeight)
+
+private fun SunshineDiagnosticReportInput.observedResolution(): Resolution? =
+    safeResolution(observedWidth, observedHeight)
+
+private fun safeResolution(width: Int?, height: Int?): Resolution? =
+    if (width != null && height != null && width in 1..8_192 && height in 1..8_192) {
+        Resolution(width, height)
+    } else {
+        null
+    }
 
 /** Serialize only the safe typed report; exception and transport payloads are never consulted here. */
 fun SessionDiagnosticReport.toSafeDiagnosticJson(): String = SAFE_JSON.encodeToString(this)

@@ -149,6 +149,9 @@
     <string name="session_diagnostic_title">Diagnóstico da ligação</string>
     <string name="session_diagnostic_label_route">Rota</string>
     <string name="session_diagnostic_label_codec">Codec</string>
+    <string name="session_diagnostic_label_resolution">Resolução</string>
+    <string name="session_diagnostic_resolution">%1$d×%2$d</string>
+    <string name="session_diagnostic_resolution_unknown">Desconhecida</string>
     <string name="session_diagnostic_label_frame_age">Idade do frame</string>
     <string name="session_diagnostic_label_recovery">Recuperação</string>
     <string name="session_diagnostic_label_remedy">Solução</string>

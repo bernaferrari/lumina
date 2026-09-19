@@ -27,6 +27,10 @@ class SunshineDiagnosticReportTest {
                 availableCodecs = setOf("h264", "hevc"),
                 presence = HostPresence.unknown(routeKind = HostRouteKind.TAILNET_UNKNOWN),
                 frameAgeMs = 42.0,
+                requestedWidth = 1920,
+                requestedHeight = 1080,
+                observedWidth = 1280,
+                observedHeight = 720,
                 failure = IllegalStateException(
                     "credential=top-secret endpoint=https://user:password@example.invalid content=private clipboard",
                 ),
@@ -36,6 +40,8 @@ class SunshineDiagnosticReportTest {
 
         assertEquals(DiagnosticCodecStatus.FALLBACK, report.codec.status)
         assertEquals(DiagnosticFrameAgeState.FRESH, report.frame.state)
+        assertEquals(1920, report.resolution.requested?.width)
+        assertEquals(720, report.resolution.observed?.height)
         assertTrue(exported.contains("TAILNET_UNKNOWN"))
         assertTrue(exported.contains("fallback"))
         assertFalse(exported.contains("top-secret"))

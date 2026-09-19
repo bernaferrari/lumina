@@ -27,6 +27,7 @@ import com.luminaflex.domain.model.DiagnosticRecoveryState
 import com.luminaflex.domain.model.DiagnosticRemedy
 import com.luminaflex.domain.model.HostRouteKind
 import com.luminaflex.domain.model.HostPresence
+import com.luminaflex.domain.model.Resolution
 import com.luminaflex.domain.model.SessionDiagnosticReport
 import com.luminaflex.domain.model.VideoCodec
 import com.luminaflex.engine.sunshine.SunshineDiagnosticReportInput
@@ -63,8 +64,11 @@ import com.luminaflex.ui.res.session_diagnostic_route_tailnet
 import com.luminaflex.ui.res.session_diagnostic_route_wireguard
 import com.luminaflex.ui.res.session_diagnostic_route_unknown
 import com.luminaflex.ui.res.session_diagnostic_title
+import com.luminaflex.ui.res.session_diagnostic_resolution
+import com.luminaflex.ui.res.session_diagnostic_resolution_unknown
 import com.luminaflex.ui.res.session_diagnostic_label_codec
 import com.luminaflex.ui.res.session_diagnostic_label_frame_age
+import com.luminaflex.ui.res.session_diagnostic_label_resolution
 import com.luminaflex.ui.res.session_diagnostic_label_recovery
 import com.luminaflex.ui.res.session_diagnostic_label_remedy
 import com.luminaflex.ui.res.session_diagnostic_label_route
@@ -91,6 +95,9 @@ internal fun sessionDiagnosticReportFor(
                     SunshineDiagnosticReportInput(frameAgeMs = observedFrameAge),
                 ).frame
             },
+            resolution = report.resolution.copy(
+                observed = report.resolution.observed ?: sunshineObservedResolution(sunshine),
+            ),
         )
     }
     val codec = state.sunshineSelectedCodec?.wireName()
@@ -115,10 +122,19 @@ internal fun sessionDiagnosticReportFor(
             codecAvailabilityKnown = codec != null,
             presence = HostPresence.unknown(routeKind = route),
             frameAgeMs = observedFrameAge,
+            observedWidth = sunshineObservedResolution(sunshine)?.width,
+            observedHeight = sunshineObservedResolution(sunshine)?.height,
             diagnostic = typedFailure,
         ),
     )
 }
+
+private fun sunshineObservedResolution(sunshine: SunshineStreamState): Resolution? =
+    if (sunshine.phase == SunshineStreamPhase.STREAMING && sunshine.width > 0 && sunshine.height > 0) {
+        Resolution(sunshine.width, sunshine.height)
+    } else {
+        null
+    }
 
 internal fun SessionDiagnosticReport.isActionable(): Boolean =
     recovery.code != DiagnosticFailureCode.NONE ||
@@ -166,6 +182,10 @@ internal fun SessionDiagnosticsPanel(
             DiagnosticRow(
                 stringResource(Res.string.session_diagnostic_label_codec),
                 diagnosticCodecLabel(report),
+            )
+            DiagnosticRow(
+                stringResource(Res.string.session_diagnostic_label_resolution),
+                diagnosticResolutionLabel(report),
             )
             DiagnosticRow(
                 stringResource(Res.string.session_diagnostic_label_frame_age),
@@ -242,6 +262,17 @@ private fun diagnosticFrameLabel(report: SessionDiagnosticReport): String = when
         report.frame.ageMs?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: 0,
     ) + " · " + stringResource(Res.string.session_diagnostic_frame_stale)
     DiagnosticFrameAgeState.UNKNOWN -> stringResource(Res.string.session_diagnostic_frame_unknown)
+}
+
+@Composable
+private fun diagnosticResolutionLabel(report: SessionDiagnosticReport): String {
+    val resolution = report.resolution.observed ?: report.resolution.requested
+        ?: return stringResource(Res.string.session_diagnostic_resolution_unknown)
+    return stringResource(
+        Res.string.session_diagnostic_resolution,
+        resolution.width,
+        resolution.height,
+    )
 }
 
 @Composable
