@@ -9,6 +9,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use tracing::warn;
 
+use crate::output_mapping;
+
 #[cfg(target_os = "linux")]
 mod uinput;
 
@@ -34,6 +36,7 @@ pub enum InputStatus {
     Accepted,
     Ready,
     Ignored,
+    StaleGeneration,
     QueueOverflow,
     BackendStopped,
     BackendUnavailable,
@@ -137,7 +140,7 @@ impl InputStatus {
             Self::TextBackendUnavailable => {
                 Some(InputFailureReason::TextBackendUnavailable.user_message())
             }
-            Self::Accepted | Self::Ready | Self::Ignored => None,
+            Self::Accepted | Self::Ready | Self::Ignored | Self::StaleGeneration => None,
         }
     }
 
@@ -147,7 +150,7 @@ impl InputStatus {
             Self::BackendStopped => Some(InputFailureReason::BackendStopped),
             Self::BackendUnavailable => Some(InputFailureReason::BackendUnavailable),
             Self::TextBackendUnavailable => Some(InputFailureReason::TextBackendUnavailable),
-            Self::Accepted | Self::Ready | Self::Ignored => None,
+            Self::Accepted | Self::Ready | Self::Ignored | Self::StaleGeneration => None,
         }
     }
 }
@@ -502,7 +505,10 @@ impl NativeOwner {
                 InputStatus::TextBackendUnavailable => {
                     warn!("native Unicode text backend is unavailable")
                 }
-                    InputStatus::Accepted | InputStatus::Ready | InputStatus::Ignored => {}
+                InputStatus::Accepted
+                | InputStatus::Ready
+                | InputStatus::Ignored
+                | InputStatus::StaleGeneration => {}
             }
             return Err(status);
         }
@@ -693,18 +699,61 @@ impl InputInjector {
         display_width: u32,
         display_height: u32,
     ) -> InputStatus {
-        let readiness = self.ensure_ready();
-        if readiness.is_failure() {
-            return readiness;
-        }
-        let status = inject_input_with(
-            self,
-            json,
+        let Some(mapping) = output_mapping::legacy_mapping(
             stream_width,
             stream_height,
             display_width,
             display_height,
-        );
+        ) else {
+            return InputStatus::Ignored;
+        };
+        self.inject_input_with_mapping(json, &mapping)
+    }
+
+    /// Inject using the stable compositor output selected by the control
+    /// path. The output index is resolved to a name before mapping; it is not
+    /// retained as identity.
+    pub(crate) fn inject_input_for_output(
+        &mut self,
+        json: &str,
+        stream_width: u32,
+        stream_height: u32,
+        display_width: u32,
+        display_height: u32,
+        output_name: &str,
+    ) -> InputStatus {
+        let Some(mapping) = output_mapping::mapping_for_identity(
+            output_name,
+            display_width,
+            display_height,
+            stream_width,
+            stream_height,
+            stream_width,
+            stream_height,
+        )
+        .or_else(|| {
+            output_mapping::legacy_mapping(
+                stream_width,
+                stream_height,
+                display_width,
+                display_height,
+            )
+        }) else {
+            return InputStatus::Ignored;
+        };
+        self.inject_input_with_mapping(json, &mapping)
+    }
+
+    fn inject_input_with_mapping(
+        &mut self,
+        json: &str,
+        mapping: &output_mapping::OutputMapping,
+    ) -> InputStatus {
+        let readiness = self.ensure_ready();
+        if readiness.is_failure() {
+            return readiness;
+        }
+        let status = inject_input_with(self, json, mapping);
         if status == InputStatus::TextBackendUnavailable {
             self.operation_failure = status.failure_reason().map(|reason| InputFailedEvent {
                 reason,
@@ -794,10 +843,7 @@ impl Drop for InputInjector {
 fn inject_input_with(
     injector: &mut InputInjector,
     json: &str,
-    stream_width: u32,
-    stream_height: u32,
-    display_width: u32,
-    display_height: u32,
+    mapping: &output_mapping::OutputMapping,
 ) -> InputStatus {
     let Ok(value) = serde_json::from_str::<Value>(json) else {
         warn!("invalid input JSON");
@@ -816,26 +862,34 @@ fn inject_input_with(
         Err(status) => status,
     };
 
-    let scale_x = if stream_width > 0 {
-        display_width as f64 / stream_width as f64
-    } else {
-        1.0
-    };
-    let scale_y = if stream_height > 0 {
-        display_height as f64 / stream_height as f64
-    } else {
-        1.0
-    };
-
     match kind {
         "mouse_move" => {
-            let x = value.get("x").and_then(|v| v.as_i64()).unwrap_or(0);
-            let y = value.get("y").and_then(|v| v.as_i64()).unwrap_or(0);
+            let x = value.get("x").and_then(Value::as_f64).unwrap_or(0.0);
+            let y = value.get("y").and_then(Value::as_f64).unwrap_or(0.0);
+            let expected_generation = value
+                .get("frame_generation")
+                .or_else(|| value.get("generation"))
+                .and_then(Value::as_u64);
+            if value
+                .get("output_id")
+                .or_else(|| value.get("output"))
+                .and_then(Value::as_str)
+                .is_some_and(|identity| identity != mapping.identity.as_str())
+            {
+                return InputStatus::StaleGeneration;
+            }
+            let point = match mapping.stream_to_input(x, y, expected_generation) {
+                Ok(point) => point,
+                Err(output_mapping::MappingError::StaleGeneration) => {
+                    return InputStatus::StaleGeneration;
+                }
+                Err(_) => return InputStatus::Ignored,
+            };
             enqueue(InputCommand::Move(
-                (x as f64 * scale_x).round() as i32,
-                (y as f64 * scale_y).round() as i32,
-                display_width,
-                display_height,
+                point.x,
+                point.y,
+                point.width,
+                point.height,
             ))
         }
         "mouse_button" => {

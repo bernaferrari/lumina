@@ -12,6 +12,7 @@ mod file_ops;
 mod input_injection;
 mod moq_control;
 mod moq_publish;
+mod output_mapping;
 mod power_action;
 mod relay_host;
 mod session_media;
@@ -1353,6 +1354,9 @@ fn run_capture_encode_loop(
         else {
             continue;
         };
+        if source == Source::Screen {
+            output_mapping::publish_capture_frame(active_display, frame.width, frame.height);
+        }
 
         if crate::curtain::is_curtain_enabled() {
             frame = black_frame(&frame);
