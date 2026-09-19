@@ -16,6 +16,18 @@ class CompanionSnapshotWireTest {
         assertEquals(512, snapshot.focusedPreview?.asset?.width)
     }
 
+    @Test fun assetContentAddressMetadataIsOptionalAndRoundTrips() {
+        val snapshot = Json.decodeFromString<DesktopCompanionSnapshot>(
+            """{"schema":1,"supported":true,"video_enabled":false,"focused_preview":{"status":"ready","asset":{"kind":"app_icon","mime_type":"image/png","data_base64":"AQID","width":1,"height":1,"hash":"0123456789abcdef","revision":"mtime:1"}}}""",
+        )
+
+        assertEquals("0123456789abcdef", snapshot.focusedPreview?.asset?.hash)
+        assertEquals("mtime:1", snapshot.focusedPreview?.asset?.revision)
+        val encoded = Json.encodeToString(DesktopCompanionSnapshot.serializer(), snapshot)
+        assert(encoded.contains("\"hash\":\"0123456789abcdef\""))
+        assert(encoded.contains("\"revision\":\"mtime:1\""))
+    }
+
     @Test fun olderHostWithoutAssetsStillDecodes() {
         val snapshot = Json.decodeFromString<DesktopCompanionSnapshot>("""{"schema":1,"supported":true,"video_enabled":false}""")
         assertNull(snapshot.focusedPreview)

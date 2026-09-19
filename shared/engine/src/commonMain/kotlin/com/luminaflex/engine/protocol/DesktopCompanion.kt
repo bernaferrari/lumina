@@ -172,6 +172,10 @@ data class DesktopCompanionAsset(
     @SerialName("data_base64") val dataBase64: String,
     val width: Int,
     val height: Int,
+    /** Optional content address used to reuse decoded assets across snapshots. */
+    val hash: String? = null,
+    /** Optional host-local source revision used to invalidate a named asset. */
+    val revision: String? = null,
 )
 
 @Serializable

@@ -181,9 +181,22 @@
       "scenario": "Bounded event-assisted reconciliation, stale desktop revisions, asset limits, and scale/rotation/negative-origin coordinate mapping",
       "date": "2026-09-19",
       "result": "partial",
-      "evidence": "The host-agent all-target test suite passed 126 tests, including bounded asset cache, stale snapshot rejection, mixed-scale/rotation/negative-origin transform cases, shared control-lease authorization, native input-failure propagation, window-arrangement and window-state target revalidation, and per-device trust-store migration/recovery/revocation/rotation.",
+      "evidence": "The host-agent all-target test suite passed 132 tests, including bounded content-addressed asset reuse and malformed-input rejection, stale snapshot rejection, mixed-scale/rotation/negative-origin transform cases with stable output identity, shared control-lease authorization, native input-failure propagation, window-arrangement and window-state target revalidation, and per-device trust-store migration/recovery/revocation/rotation. The companion carousel now scopes focus requests by action identity and host revision rather than expiring them on a fixed timer; focused desktop UI tests cover delayed acknowledgement, reordering, rejection, disappearance, and host-originated focus.",
       "limitations": [
         "Linux Hyprland event-socket behavior and compositor restart/hotplug recovery were not exercised on this macOS host."
+      ]
+    },
+    {
+      "id": "companion-relay-reachability-state",
+      "platform": "Kotlin shared UI relay presence",
+      "backend": "RelayDevicePresence authenticated HostStatusChecker",
+      "build": "Current shared UI source",
+      "scenario": "Preserve last-seen metadata, distinguish explicit offline from unknown, and clear stale online values after a failed authenticated probe or relay reset",
+      "date": "2026-09-19",
+      "result": "verified",
+      "evidence": "The typed hostReachability state preserves HostOnlineStatus metadata while the legacy hostStatuses map remains available. Focused RelayDevicePresence tests cover online metadata, explicit offline status, and failed-probe clearing; configuration removal and host-id changes clear stale entries.",
+      "limitations": [
+        "The current home cards still render the compatibility boolean projection; last-seen copy and route explanation remain a UI follow-up."
       ]
     },
     {
