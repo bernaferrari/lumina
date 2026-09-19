@@ -6,13 +6,9 @@ use clap::Parser;
 use lumina_crypto::{Decryptor, LABEL_VIDEO_S2C};
 use lumina_decode::VideoDecoder;
 use lumina_transport::client_handshake;
-use lumina_transport::latest::LatestSlot;
 use lumina_transport::quic::{QuicClient, QuicConfig};
 use lumina_transport::tls;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::thread;
-use std::time::Duration;
+use tokio::sync::mpsc;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -61,11 +57,13 @@ async fn main() -> anyhow::Result<()> {
     .await?;
     lumina_transport::session_intent::client(&mut control, true).await?;
     let mut stream = connection.accept_video_stream().await?;
-    let latest = Arc::new(LatestSlot::new());
-    let latest_reader = latest.clone();
-    let shutdown = Arc::new(AtomicBool::new(false));
-
-    let shutdown_flag = shutdown.clone();
+    // Encoded AV1 access units are reference chained: replacing an interframe
+    // with a newer packet can leave the decoder without a usable reference.
+    // Keep the queue bounded, preserve packet order, and apply backpressure to
+    // the QUIC reader when decode falls behind. This bounds latency/memory
+    // without silently dropping dependent packets.
+    let (packet_tx, mut packet_rx) =
+        mpsc::channel(lumina_transport::latest::ENCODED_QUEUE_CAPACITY);
     let mut decryptor = Decryptor::new(&secret.key(LABEL_VIDEO_S2C));
     tokio::spawn(async move {
         loop {
@@ -75,23 +73,23 @@ async fn main() -> anyhow::Result<()> {
                         Ok(payload) if !payload.is_empty() => {
                             packet.payload = payload;
                             packet.encrypted = false;
-                            latest.publish(packet);
+                            if packet_tx.send(packet).await.is_err() {
+                                warn!("encoded video queue closed before packet delivery");
+                                break;
+                            }
                         }
                         _ => {
                             warn!("encrypted video packet failed authentication");
-                            shutdown_flag.store(true, Ordering::Relaxed);
                             break;
                         }
                     }
                 }
                 Ok(_) => {
                     warn!("refusing unencrypted video packet");
-                    shutdown_flag.store(true, Ordering::Relaxed);
                     break;
                 }
                 Err(error) => {
                     warn!("stream closed: {error}");
-                    shutdown_flag.store(true, Ordering::Relaxed);
                     break;
                 }
             }
@@ -111,14 +109,7 @@ async fn main() -> anyhow::Result<()> {
     let mut bytes = 0u64;
     let mut last_timestamp = 0u64;
 
-    loop {
-        let Some(packet) = latest_reader.try_take() else {
-            if shutdown.load(Ordering::Relaxed) {
-                break;
-            }
-            thread::sleep(Duration::from_millis(2));
-            continue;
-        };
+    while let Some(packet) = packet_rx.recv().await {
         if packet.timestamp_us <= last_timestamp {
             continue;
         }
