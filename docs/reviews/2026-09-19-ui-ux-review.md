@@ -1,6 +1,6 @@
 # LuminaFlex UI/UX review and redesign direction
 
-Reviewed 2026-09-19 against source commit `43c4d63`. Review only; product implementation is intentionally deferred. Tracking: `remote-ivb5`.
+Reviewed 2026-09-19 against source commit `43c4d63`. This is the original review; subsequent implementation is recorded in [the redesign update](2026-09-19-redesign-update.md). Tracking: `remote-ivb5`.
 
 **Verdict: Blocked for the requested “easy for anyone” quality bar.** There is a recognizable visual identity and substantial interaction work, but the product still asks ordinary users to understand its deployment and connection architecture. The largest improvement is a complete, consistent first-success journey, followed by understandable session controls and recovery. A cosmetic refresh alone will not meet the brief.
 

@@ -31,7 +31,7 @@ body {
 .mark {
   width: 32px;
   height: 32px;
-  border-radius: 10px;
+  border-radius: 4px;
   background: linear-gradient(135deg, #6ea8ff, #9b7bff 55%, #5fd49a);
 }
 
@@ -60,7 +60,7 @@ label {
 
 input {
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: 4px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
@@ -69,7 +69,7 @@ input {
 
 button {
   border: 0;
-  border-radius: 10px;
+  border-radius: 4px;
   padding: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -104,3 +104,11 @@ button {
   font-size: 12px;
   min-height: 1.2em;
 }
+input { font: inherit; font-size: 16px; min-height: 48px; width: 100%; }
+button, summary { min-height: 48px; }
+summary { display: flex; align-items: center; }
+input:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+input[aria-invalid="true"] { border-color: #ff9d9d; }
+.hint { color: #ffb4b4; line-height: 1.5; }
+.primary { background: #315ca8; }
+button:disabled { opacity: .65; }

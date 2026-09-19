@@ -1,46 +1,49 @@
-const DEFAULTS = {
-  viewerUrl: "http://127.0.0.1:8080",
-  host: "127.0.0.1",
-};
-
+import { buildConnectUrl } from "./connection.js";
 const hostInput = document.getElementById("host");
 const viewerInput = document.getElementById("viewer-url");
 const form = document.getElementById("connect-form");
 const status = document.getElementById("status");
-
-function buildConnectUrl(viewerUrl, host) {
-  const base = viewerUrl.replace(/\/$/, "");
-  const url = new URL(base);
-  url.searchParams.set("host", host);
-  url.searchParams.set("connect", "1");
-  return url.toString();
-}
+const settings = document.getElementById("settings");
+const button = document.getElementById("connect");
 
 async function loadSettings() {
-  const stored = await chrome.storage.sync.get(DEFAULTS);
-  hostInput.value = stored.host || DEFAULTS.host;
-  viewerInput.value = stored.viewerUrl || DEFAULTS.viewerUrl;
+  try {
+    const stored = await chrome.storage.sync.get({ viewerUrl: "", host: "" });
+    hostInput.value = stored.host;
+    viewerInput.value = stored.viewerUrl;
+    settings.open = !stored.viewerUrl;
+  } catch {
+    settings.open = true;
+    status.textContent = "Couldn’t load saved settings. Enter your viewer URL to continue.";
+  }
 }
-
-async function saveSettings() {
-  await chrome.storage.sync.set({
-    host: hostInput.value.trim() || DEFAULTS.host,
-    viewerUrl: viewerInput.value.trim() || DEFAULTS.viewerUrl,
-  });
-}
-
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const host = hostInput.value.trim() || DEFAULTS.host;
-  const viewerUrl = viewerInput.value.trim() || DEFAULTS.viewerUrl;
-  await saveSettings();
-  const target = buildConnectUrl(viewerUrl, host);
-  status.textContent = "Opening viewer…";
-  await chrome.tabs.create({ url: target });
-  window.close();
+  let target;
+  try { target = buildConnectUrl(viewerInput.value, hostInput.value); }
+  catch (error) {
+    status.textContent = error.message;
+    const field = error.message.includes("computer") ? hostInput : viewerInput;
+    if (field === viewerInput) settings.open = true;
+    field.setAttribute("aria-invalid", "true");
+    field.focus();
+    return;
+  }
+  button.disabled = true;
+  button.textContent = "Opening…";
+  try {
+    await chrome.storage.sync.set({ host: hostInput.value.trim(), viewerUrl: viewerInput.value.trim() });
+    await chrome.tabs.create({ url: target });
+    window.close();
+  } catch {
+    status.textContent = "Couldn’t open the viewer. Check the URL and try again.";
+  } finally {
+    button.disabled = false;
+    button.textContent = "Open viewer";
+  }
 });
-
-viewerInput.addEventListener("change", saveSettings);
-hostInput.addEventListener("change", saveSettings);
-
+for (const input of [hostInput, viewerInput]) input.addEventListener("input", () => {
+  input.removeAttribute("aria-invalid");
+  status.textContent = "";
+});
 loadSettings();

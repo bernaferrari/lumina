@@ -19,7 +19,7 @@ assert.match(css, /\.theme-toggle\s*\{[^}]*width:\s*48px;[^}]*height:\s*48px;/s)
 assert.match(css, /\.tool-btn\s*\{[^}]*min-height:\s*48px;/s);
 assert.match(css, /prefers-reduced-motion:\s*reduce/);
 
-assert.match(serviceWorker, /const CACHE = "lumina-web-v3"/);
+assert.match(serviceWorker, /const CACHE = "lumina-web-v4"/);
 assert.match(serviceWorker, /pathname\.startsWith\("\/styles\/"\)/);
 
 console.log("ui-contract.test.mjs ok");

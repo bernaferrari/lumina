@@ -1,3 +1,4 @@
+import { connectionRequest, showFieldError, clearFieldError } from "./connect-form.js";
 import { Av1Decoder, probeDecoderSupport } from "./decoder.js";
 import { LatestVideoSlot } from "./latest-slot.js";
 import { StreamCanvas } from "./canvas.js";
@@ -246,6 +247,11 @@ function resolveWsUrl() {
 
 function setStatus(text, tone = "muted") {
   els.statusLabel.textContent = text;
+  const feedback = $("connection-feedback");
+  if (feedback && !els.connectCard.hidden) {
+    feedback.hidden = tone !== "error";
+    feedback.textContent = tone === "error" ? text : "";
+  }
   const dataTone =
     tone === "ok" || tone === "success"
       ? "success"
@@ -268,6 +274,7 @@ function showSession(visible) {
   els.bottomBar.hidden = !visible;
   els.btnDisconnect.hidden = !visible;
   els.metrics.hidden = !visible;
+  $("scaling-control").hidden = !visible;
 }
 
 function showOverlay(message, visible = true, { showReconnect = false } = {}) {
@@ -293,8 +300,9 @@ function setPathChip(label) {
 }
 
 function updateRelayPasswordVisibility() {
-  const show = isRelayDeviceId(els.hostInput.value.trim());
+  const show = isRelayDeviceId(els.hostInput.value.trim().replace(/[ -]/g, ""));
   els.relayPasswordRow.hidden = !show;
+  if (!show) clearFieldError(els.relayPassword, $("relay-password-error"));
 }
 
 function handleSessionEvent(event) {
@@ -438,7 +446,7 @@ async function decodePacket(packet) {
 async function ensureCodecs() {
   const codecs = await probeDecoderSupport();
   if (codecs.length === 0) {
-    setStatus("This browser lacks WebCodecs video decode (H264/H265/AV1/VP9/VP8)", "error");
+    setStatus("This browser cannot display the remote screen. Try an up-to-date browser or the native LuminaFlex app.", "error");
     return false;
   }
   return true;
@@ -569,7 +577,9 @@ function beginRelayConnect({ hostLabel, pathChip, overlay }) {
 
 async function connectRelay(deviceId, password) {
   if (!isRelayDeviceId(deviceId) || !password) {
-    setStatus("Enter a 9-digit device ID and password", "error");
+    showFieldError(els.relayPassword, $("relay-password-error"), "Enter the password shown on the computer you want to control.");
+    els.relayPasswordRow.hidden = false;
+    els.relayPassword.focus();
     return;
   }
   if (!(await ensureCodecs())) return;
@@ -607,7 +617,7 @@ async function connectWormhole(code) {
 
   beginRelayConnect({
     hostLabel: `code ${code}`,
-    pathChip: "Wormhole",
+    pathChip: "Invitation",
     overlay: "Connecting via wormhole…",
   });
 
@@ -707,7 +717,7 @@ async function connect(wsUrl, hostLabel) {
 
   const gatewayCodecs = await probeDecoderSupport();
   if (gatewayCodecs.length === 0) {
-    setStatus("This browser lacks WebCodecs video decode (H264/H265/AV1/VP9/VP8)", "error");
+    setStatus("This browser cannot display the remote screen. Try an up-to-date browser or the native LuminaFlex app.", "error");
     return;
   }
 
@@ -950,22 +960,47 @@ function bindInput() {
 }
 
 function bindChrome() {
-  els.connectForm.addEventListener("submit", (event) => {
+  let submitting = false;
+  const fields = [els.hostInput, els.relayPassword, els.wsUrl];
+  const clearErrors = () => fields.forEach(input => clearFieldError(input, $(`${input.id}-error`)));
+  const request = () => connectionRequest({
+    host: els.hostInput.value, password: els.relayPassword.value,
+    gateway: els.wsUrl.value, advanced: els.advanced.open,
+  });
+  fields.forEach(input => input.addEventListener("input", () => {
+    if (input.getAttribute("aria-invalid") === "true") {
+      const result = request();
+      if (result.field !== input.id) clearFieldError(input, $(`${input.id}-error`));
+    }
+    $("connection-feedback").hidden = true;
+  }));
+  els.connectForm.addEventListener("submit", async (event) => {
     event.preventDefault();
-    let parsed;
+    if (submitting) return;
+    clearErrors();
+    const result = request();
+    if (result.error) {
+      const input = $(result.field);
+      if (result.field === "relay-password") els.relayPasswordRow.hidden = false;
+      showFieldError(input, $(`${input.id}-error`), result.error);
+      input.focus();
+      return;
+    }
+    submitting = true;
+    const button = $("btn-connect");
+    button.disabled = true;
+    button.textContent = "Connecting…";
     try {
-      parsed = parseHostInput(els.hostInput.value.trim());
-    } catch (e) {
-      setStatus(e.message || "Invalid host", "error");
-      return;
+      if (result.target.mode === "relay") await connectRelay(result.target.deviceId, result.password);
+      else await connect(result.wsUrl, result.target.host);
+    } catch {
+      setStatus("Couldn’t connect. Check that sharing is on and the computer is reachable, then try again.", "error");
+      if (els.connectCard.hidden) showOverlay("Couldn’t reach this computer. Check sharing and your network, then reconnect.", true, { showReconnect: true });
+    } finally {
+      submitting = false;
+      button.disabled = false;
+      button.textContent = "Connect";
     }
-    if (!parsed) return;
-    if (parsed.mode === "relay") {
-      connectRelay(parsed.deviceId, els.relayPassword.value.trim());
-      return;
-    }
-    const wsUrl = resolveWsUrl() || parsed.wsUrl;
-    connect(wsUrl, parsed.host);
   });
 
   els.hostInput.addEventListener("input", () => {
@@ -1617,7 +1652,11 @@ function bootstrap() {
   const params = new URLSearchParams(location.search);
   const host = params.get("device") || defaultHost();
   els.hostInput.value = host;
-  els.wsUrl.value = localStorage.getItem("lumina.wsUrl") || gatewayUrlForHost(host) || "";
+  try {
+    els.wsUrl.value = localStorage.getItem("lumina.wsUrl") || gatewayUrlForHost(host) || "";
+  } catch {
+    els.wsUrl.value = "";
+  }
   updateRelayPasswordVisibility();
 
   // Zero-install wormhole: a `#code=XXXXXX` share link auto-connects. Read it

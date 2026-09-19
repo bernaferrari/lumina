@@ -2,7 +2,6 @@ package com.luminaflex.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -15,7 +14,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
@@ -82,17 +80,16 @@ fun LuminaRelayConnectCard(
                 }
             }
 
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 OutlinedTextField(
                     value = deviceId,
                     onValueChange = { deviceId = it.filter(Char::isDigit).take(9) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Device ID") },
+                    label = { Text("Connection code") },
                     placeholder = { Text("123456789") },
                     keyboardOptions =
                     KeyboardOptions(
@@ -103,7 +100,7 @@ fun LuminaRelayConnectCard(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it.take(32) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     label = { Text("Password") },
                     visualTransformation = PasswordVisualTransformation(),

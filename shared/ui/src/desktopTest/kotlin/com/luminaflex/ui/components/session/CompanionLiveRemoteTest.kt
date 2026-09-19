@@ -33,11 +33,11 @@ class CompanionLiveRemoteTest {
         }
         try {
             scene.render()
-            val pair = scene.nodes().single { it.hasText("Pair Sunshine") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            val pair = scene.nodes().single { it.hasText("Set up screen viewing") && it.config.getOrNull(SemanticsActions.OnClick) != null }
             pair.config[SemanticsActions.OnClick].action!!.invoke()
             Snapshot.sendApplyNotifications()
             scene.render()
-            scene.nodes().single { it.hasText("Begin pairing") && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            scene.nodes().single { it.hasText("Create pairing PIN") && it.config.getOrNull(SemanticsActions.OnClick) != null }
                 .config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals(1, pairingRequests)
             assertFalse(scene.nodes().any { it.hasText("Go live") || it.hasText("Preview") })

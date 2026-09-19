@@ -39,7 +39,10 @@ class CompanionRemoteGestureTest {
             scene.sendPointerEvent(PointerEventType.Press, centre, type = PointerType.Touch)
             scene.sendPointerEvent(PointerEventType.Release, centre, type = PointerType.Touch)
             scene.render()
-            assertEquals(listOf(DesktopCompanionAction("focus_window", "0x123")), actions)
+            assertEquals(1, actions.size)
+            assertEquals("focus_window", actions.single().type)
+            assertEquals("0x123", actions.single().target)
+            assertFalse(actions.single().actionId.isNullOrBlank(), "Focus requests must carry their acknowledgment ID")
         } finally {
             scene.close()
         }
@@ -106,7 +109,8 @@ class CompanionRemoteGestureTest {
         fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
         fun nodes() = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
         try {
-            Snapshot.sendApplyNotifications(); scene.render()
+            Snapshot.sendApplyNotifications()
+            scene.render()
             val switcher = nodes().single {
                 it.config.getOrNull(SemanticsProperties.ContentDescription)?.any { text ->
                     text == "Workspace switcher. Swipe left or right to change workspace."
@@ -116,7 +120,8 @@ class CompanionRemoteGestureTest {
             scene.sendPointerEvent(PointerEventType.Press, start, type = PointerType.Touch)
             scene.sendPointerEvent(PointerEventType.Move, start + Offset(-80f, 0f), type = PointerType.Touch)
             scene.sendPointerEvent(PointerEventType.Release, start + Offset(-80f, 0f), type = PointerType.Touch)
-            Snapshot.sendApplyNotifications(); scene.render()
+            Snapshot.sendApplyNotifications()
+            scene.render()
             assertEquals(listOf(DesktopCompanionAction("shortcut", "semantic:workspace_next")), actions)
 
             actions.clear()
@@ -126,7 +131,8 @@ class CompanionRemoteGestureTest {
             val previousCentre = previous.boundsInRoot.center
             scene.sendPointerEvent(PointerEventType.Press, previousCentre, type = PointerType.Touch)
             scene.sendPointerEvent(PointerEventType.Release, previousCentre, type = PointerType.Touch)
-            Snapshot.sendApplyNotifications(); scene.render()
+            Snapshot.sendApplyNotifications()
+            scene.render()
             assertEquals(listOf(DesktopCompanionAction("shortcut", "semantic:workspace_previous")), actions)
 
             actions.clear()
@@ -139,7 +145,8 @@ class CompanionRemoteGestureTest {
             val directCentre = direct.boundsInRoot.center
             scene.sendPointerEvent(PointerEventType.Press, directCentre, type = PointerType.Touch)
             scene.sendPointerEvent(PointerEventType.Release, directCentre, type = PointerType.Touch)
-            Snapshot.sendApplyNotifications(); scene.render()
+            Snapshot.sendApplyNotifications()
+            scene.render()
             assertEquals(listOf(DesktopCompanionAction("workspace", "3")), actions)
         } finally {
             scene.close()

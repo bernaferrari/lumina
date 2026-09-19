@@ -19,9 +19,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.*
 import com.luminaflex.engine.sunshine.*
 import com.luminaflex.ui.render.SunshineVideoSurface
+import com.luminaflex.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 internal enum class CompanionRemoteLayout {
     STACKED,
@@ -238,18 +240,18 @@ internal fun CompanionLiveRemote(
                                     if (paired) {
                                         TextButton(onClick = onRetry) { Text("Retry") }
                                     } else {
-                                        Button(onClick = { pairingDialog = true }) { Text("Pair Sunshine") }
+                                        Button(onClick = { pairingDialog = true }) { Text(stringResource(Res.string.ux_screen_setup)) }
                                     }
                                 }
                                 !paired -> {
                                     Icon(Icons.Rounded.ScreenShare, null, Modifier.size(28.dp))
-                                    Text("Connect live video", style = MaterialTheme.typography.titleMedium)
+                                    Text(stringResource(Res.string.ux_screen_setup), style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        "Pair with Sunshine once on this computer.",
+                                        stringResource(Res.string.ux_screen_setup_body),
                                         style = MaterialTheme.typography.bodyMedium,
                                         textAlign = TextAlign.Center,
                                     )
-                                    Button(onClick = { pairingDialog = true }) { Text("Pair Sunshine") }
+                                    Button(onClick = { pairingDialog = true }) { Text(stringResource(Res.string.ux_screen_setup)) }
                                 }
                                 else -> {
                                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -377,17 +379,17 @@ internal fun CompanionLiveRemote(
     if (pairingDialog) {
         AlertDialog(
             onDismissRequest = { if (!pairing) pairingDialog = false },
-            title = { Text("Pair Sunshine") },
+            title = { Text(stringResource(Res.string.ux_screen_setup)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Enter Lumina’s PIN in Sunshine on ${host ?: "your computer"}.")
+                    Text(stringResource(Res.string.ux_screen_pair_body, host ?: "your computer"))
                     pairingPin?.let { Text(it, style = MaterialTheme.typography.displaySmall) }
                     error?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
             },
             confirmButton = {
                 TextButton(onClick = onPair, enabled = !pairing && pairingPin == null) {
-                    Text(if (pairing) "Pairing…" else "Begin pairing")
+                    Text(stringResource(if (pairing) Res.string.ux_pairing_busy else Res.string.ux_start_pairing))
                 }
             },
             dismissButton = {

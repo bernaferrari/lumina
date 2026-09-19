@@ -1,27 +1,16 @@
-const DEFAULTS = {
-  viewerUrl: "http://127.0.0.1:8080",
-  host: "127.0.0.1",
-};
-
-async function getSettings() {
-  const stored = await chrome.storage.sync.get(DEFAULTS);
-  return { ...DEFAULTS, ...stored };
-}
-
-function buildConnectUrl(viewerUrl, host) {
-  const base = viewerUrl.replace(/\/$/, "");
-  const url = new URL(base);
-  url.searchParams.set("host", host);
-  url.searchParams.set("connect", "1");
-  return url.toString();
-}
+import { buildConnectUrl } from "./connection.js";
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type !== "connect") return;
-  getSettings().then((settings) => {
-    const target = buildConnectUrl(settings.viewerUrl, message.host || settings.host);
-    chrome.tabs.create({ url: target });
-    sendResponse({ ok: true, url: target });
-  });
+  (async () => {
+    try {
+      const { viewerUrl, host } = await chrome.storage.sync.get({ viewerUrl: "", host: "" });
+      const target = buildConnectUrl(viewerUrl, message.host || host);
+      await chrome.tabs.create({ url: target });
+      sendResponse({ ok: true, url: target });
+    } catch (error) {
+      sendResponse({ ok: false, error: error.message || "Open extension settings to configure your viewer." });
+    }
+  })();
   return true;
 });

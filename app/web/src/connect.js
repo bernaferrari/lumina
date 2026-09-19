@@ -96,7 +96,9 @@ export function shouldAutoConnect() {
  * @throws {Error} If `input` is non-empty but does not match any supported format.
  */
 export function parseHostInput(input) {
-  const raw = (input || "").trim();
+  const entry = (input || "").trim();
+  const digits = entry.replace(/[ -]/g, "");
+  const raw = /^\d{9}$/.test(digits) ? digits : entry;
   if (!raw) return null;
 
   if (isRelayDeviceId(raw)) {

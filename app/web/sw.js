@@ -10,7 +10,7 @@
 // The activate handler then purges every older cache, so clients drop stale
 // /src/*.js and index.html on the next load. (There is no build/hashing step,
 // so the version string is the cache-buster.)
-const CACHE = "lumina-web-v3";
+const CACHE = "lumina-web-v4";
 const PRECACHE = ["/", "/index.html", "/styles/main.css", "/manifest.webmanifest"];
 
 /** App code & shell — must always reflect the latest deploy. */

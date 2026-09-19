@@ -1,13 +1,10 @@
 package com.luminaflex.ui.components.home
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -19,9 +16,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.luminaflex.connectivity.pairing.PairingPreview
 import com.luminaflex.domain.model.RemoteHost
-import com.luminaflex.ui.platform.readClipboardText
+import com.luminaflex.ui.platform.supportsMdnsDiscovery
+import com.luminaflex.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /** Mobile home keeps connection choices out of the everyday control flow. */
 @Composable
@@ -35,6 +33,7 @@ internal fun OmarchyHome(
     onDismissError: () -> Unit,
     onRename: (RemoteHost) -> Unit = {},
     onRemove: (RemoteHost) -> Unit = {},
+    reachability: Map<String, com.luminaflex.domain.model.HostOnlineStatus> = emptyMap(),
     otherComputers: LazyListScope.() -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -43,27 +42,30 @@ internal fun OmarchyHome(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        item {
-            OmarchyEditorialHero(
-                computerCount = hosts.size,
-                showPrimaryAction = hosts.isEmpty(),
-                onPrimaryAction = onAdd,
-            )
+        if (hosts.isEmpty()) {
+            item {
+                OmarchyEditorialHero(
+                    computerCount = hosts.size,
+                    showPrimaryAction = hosts.isEmpty(),
+                    onPrimaryAction = onAdd,
+                )
+            }
         }
         if (error != null) {
             item {
-                Column(
-                    Modifier.fillMaxWidth().padding(vertical = 16.dp).border(1.dp, MaterialTheme.colorScheme.error).padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("Connection error", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
-                    Text(error, style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "Check the host and network, then try again.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(onClick = onDismissError, modifier = Modifier.heightIn(min = 48.dp)) { Text("Dismiss") }
+                var details by remember { mutableStateOf(false) }
+                Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Rounded.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
+                        Text(stringResource(Res.string.ux_connection_issue), style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text(stringResource(Res.string.ux_connection_help), style = MaterialTheme.typography.bodyLarge)
+                    Row {
+                        TextButton(onClick = onAdd) { Text(stringResource(Res.string.ux_add_computer)) }
+                        TextButton(onClick = onDismissError) { Text(stringResource(Res.string.cancel)) }
+                    }
+                    TextButton(onClick = { details = !details }) { Text(stringResource(Res.string.ux_details)) }
+                    if (details) Text(error, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -74,7 +76,7 @@ internal fun OmarchyHome(
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 ) {
                     Text(
-                        "Computers",
+                        stringResource(Res.string.ux_computers),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f),
@@ -82,7 +84,7 @@ internal fun OmarchyHome(
                     TextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Add")
+                        Text(stringResource(Res.string.ux_add_computer))
                     }
                 }
             }
@@ -100,7 +102,13 @@ internal fun OmarchyHome(
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(host.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (host.online) "Online" else "Saved",
+                            stringResource(
+                                when {
+                                    host.online || reachability[host.id]?.online == true -> Res.string.ux_available
+                                    reachability[host.id]?.lastSeenEpochMs != null -> Res.string.ux_offline
+                                    else -> Res.string.ux_unknown
+                                },
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (host.online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -131,20 +139,22 @@ internal fun OmarchyHome(
                 }
             }
         }
-        item {
-            OutlinedButton(
-                onClick = onDiscover,
-                enabled = !discovering,
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp),
-                shape = RectangleShape,
-            ) {
-                if (discovering) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Rounded.Radar, null)
+        if (supportsMdnsDiscovery) {
+            item {
+                OutlinedButton(
+                    onClick = onDiscover,
+                    enabled = !discovering,
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp),
+                    shape = RectangleShape,
+                ) {
+                    if (discovering) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Rounded.Radar, null)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(if (discovering) Res.string.ux_searching else Res.string.ux_nearby))
                 }
-                Spacer(Modifier.width(8.dp))
-                Text(if (discovering) "Looking nearby…" else "Find nearby computers")
             }
         }
         // Saved Omarchy hosts stay primary. VNC/RDP and manual connection
@@ -185,7 +195,7 @@ internal fun OmarchyEditorialHero(
             LuminaPixelWordmark(Modifier.fillMaxWidth().height(58.dp))
             if (computerCount == 0) {
                 Text(
-                    "Control your computer’s windows, workspaces, and apps.",
+                    stringResource(Res.string.ux_home_empty_body),
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -199,100 +209,9 @@ internal fun OmarchyEditorialHero(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(if (computerCount == 0) "Add computer" else "Add another")
+                    Text(stringResource(Res.string.ux_add_computer))
                 }
             }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun OmarchySetupSheet(
-    preview: PairingPreview?,
-    error: String?,
-    busy: Boolean,
-    onPreview: (String) -> Unit,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-    onVnc: () -> Unit,
-    onRdp: () -> Unit,
-) {
-    var link by remember { mutableStateOf("") }
-    var instructions by remember { mutableStateOf(false) }
-    ModalBottomSheet(onDismissRequest = {
-        if (!busy) onDismiss()
-    }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(
-            Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Text(if (preview == null) "Add computer" else "Confirm computer", style = MaterialTheme.typography.headlineMedium)
-            if (preview != null) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(preview.name, style = MaterialTheme.typography.titleLarge)
-                        Text(preview.address, style = MaterialTheme.typography.bodyMedium)
-                        Text("Only add a computer when this link came directly from its host.", style = MaterialTheme.typography.bodySmall)
-                        Text("Fingerprint", style = MaterialTheme.typography.labelLarge)
-                        Text(preview.certificateFingerprint.chunked(4).joinToString(" "), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                Button(onClick = onConfirm, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
-                    Text(if (busy) "Adding computer…" else "Add & open controls")
-                }
-            } else {
-                Text(
-                    "Set up the host once, then open its pairing link on your phone. Already have a link? Paste it below.",
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                OutlinedTextField(
-                    value = link,
-                    onValueChange = { link = it },
-                    label = { Text("Pairing link") },
-                    placeholder = { Text("lumina://host?data=…") },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 2,
-                    maxLines = 3,
-                    textStyle = MaterialTheme.typography.bodyLarge,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = {
-                        readClipboardText()?.let { link = it }
-                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Paste") }
-                    Button(onClick = {
-                        onPreview(link)
-                    }, enabled = link.isNotBlank(), modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text("Review computer") }
-                }
-                TextButton(onClick = { instructions = !instructions }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (instructions) "Hide host setup" else "Set up the host first")
-                }
-                if (instructions) {
-                    Text("On your Omarchy computer", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "From a LuminaFlex source checkout, run the setup script with your LAN or Tailscale address. " +
-                            "This development build needs Rust and the host’s build dependencies installed.",
-                    )
-                    Text(
-                        "./scripts/setup-omarchy.sh --address=YOUR_HOST:4433 --pairing=\"\$HOME/lumina-pairing.txt\"",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        "Transfer the pairing file privately to your phone, then copy its link here. Keep both devices on the same " +
-                            "network, or sign into Tailscale on both for access away from home.",
-                    )
-                }
-                HorizontalDivider()
-                Text("Other computers", style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TextButton(onClick = onVnc, modifier = Modifier.heightIn(min = 48.dp)) { Text("VNC") }
-                    TextButton(onClick = onRdp, modifier = Modifier.heightIn(min = 48.dp)) { Text("Windows · RDP") }
-                }
-            }
-            if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

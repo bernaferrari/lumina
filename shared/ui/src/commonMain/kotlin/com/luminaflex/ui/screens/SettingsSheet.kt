@@ -122,19 +122,19 @@ private enum class SettingsPage(val route: String, val title: String, val summar
     ),
     Streaming(
         route = "streaming",
-        title = "Streaming",
+        title = "Picture & sound",
         summary = "Picture quality and smooth playback.",
         icon = Icons.Rounded.Speed,
     ),
     Network(
         route = "network",
-        title = "Network & relay",
-        summary = "Tailscale, nearby access, and reconnecting.",
+        title = "Connections",
+        summary = "Nearby computers, remote access, and reconnecting.",
         icon = Icons.Rounded.Cloud,
     ),
     Security(
         route = "security",
-        title = "Security & privacy",
+        title = "Sharing & privacy",
         summary = "App lock and access rules.",
         icon = Icons.Rounded.Lock,
     ),
@@ -404,19 +404,25 @@ private fun SettingsBody(
         }
 
         if (page == SettingsPage.Streaming) {
-            SettingsSectionHeader(
-                title = "Codec",
-                subtitle = "Applied when you start your next session.",
-            )
-            SettingsGroupItem(
-                shape = settingsGroupShape(index = 0, count = 1),
-            ) {
-                SettingsDropdown(
-                    label = stringResource(Res.string.settings_codec),
-                    selected = settings.codecPreference,
-                    options = codecPreferenceOptions(),
-                    onSelected = onCodecPreferenceChanged,
+            var showAdvancedVideo by remember { mutableStateOf(false) }
+            TextButton(onClick = { showAdvancedVideo = !showAdvancedVideo }) {
+                Text(stringResource(Res.string.ux_advanced_video))
+            }
+            if (showAdvancedVideo) {
+                SettingsSectionHeader(
+                    title = "Codec",
+                    subtitle = "Applied when you start your next session.",
                 )
+                SettingsGroupItem(
+                    shape = settingsGroupShape(index = 0, count = 1),
+                ) {
+                    SettingsDropdown(
+                        label = stringResource(Res.string.settings_codec),
+                        selected = settings.codecPreference,
+                        options = codecPreferenceOptions(),
+                        onSelected = onCodecPreferenceChanged,
+                    )
+                }
             }
             SettingsSectionHeader(
                 title = "Limits",
@@ -544,35 +550,41 @@ private fun SettingsBody(
                 onCheckedChange = onAutoReconnectSessionsChanged,
                 shape = settingsGroupShape(index = 0, count = 1),
             )
-            SettingsSectionHeader(
-                title = stringResource(Res.string.settings_transport),
-                subtitle = transportSummary(settings.transportPreference),
-            )
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = settingsGroupShape(index = 0, count = 1),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                Box(modifier = Modifier.padding(14.dp)) {
-                    ConnectedChoiceRow(
-                        options =
-                        buildList {
-                            add(TransportPreference.AUTO to "Auto")
-                            add(TransportPreference.QUIC to "QUIC")
-                            add(TransportPreference.WEBRTC to "WebRTC")
-                            if (settings.developerMode) {
-                                add(TransportPreference.MOQ to "MoQ")
-                            }
-                        },
-                        selected =
-                        if (!settings.developerMode && settings.transportPreference == TransportPreference.MOQ) {
-                            TransportPreference.AUTO
-                        } else {
-                            settings.transportPreference
-                        },
-                        unselectedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        onSelected = onTransportPreferenceChanged,
-                    )
+            var showAdvancedTransport by remember { mutableStateOf(false) }
+            TextButton(onClick = { showAdvancedTransport = !showAdvancedTransport }) {
+                Text(stringResource(Res.string.ux_advanced_transport))
+            }
+            if (showAdvancedTransport) {
+                SettingsSectionHeader(
+                    title = stringResource(Res.string.settings_transport),
+                    subtitle = transportSummary(settings.transportPreference),
+                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = settingsGroupShape(index = 0, count = 1),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Box(modifier = Modifier.padding(14.dp)) {
+                        ConnectedChoiceRow(
+                            options =
+                            buildList {
+                                add(TransportPreference.AUTO to "Auto")
+                                add(TransportPreference.QUIC to "QUIC")
+                                add(TransportPreference.WEBRTC to "WebRTC")
+                                if (settings.developerMode) {
+                                    add(TransportPreference.MOQ to "MoQ")
+                                }
+                            },
+                            selected =
+                            if (!settings.developerMode && settings.transportPreference == TransportPreference.MOQ) {
+                                TransportPreference.AUTO
+                            } else {
+                                settings.transportPreference
+                            },
+                            unselectedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            onSelected = onTransportPreferenceChanged,
+                        )
+                    }
                 }
             }
         }
