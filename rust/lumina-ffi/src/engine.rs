@@ -654,6 +654,39 @@ pub(crate) fn dispatch_control_message(message: ControlMessage) -> Result<(), Lu
     send_control_message(&runtime, &control, message)
 }
 
+/// Send a control message through one captured native session. This is the
+/// session-owned counterpart to the legacy active-session helper above; it
+/// intentionally does not fall back to whichever session is currently active.
+pub(crate) fn dispatch_control_message_for(
+    session: &SessionLease,
+    message: ControlMessage,
+) -> Result<(), LuminaFfiError> {
+    #[cfg(feature = "webrtc")]
+    if crate::webrtc_transport::is_connected() {
+        // WebRTC still uses its compatibility facade. Refusing here is safer
+        // than silently sending an explicit handle's input to another active
+        // transport until that backend receives the same session lease seam.
+        return Err(LuminaFfiError::Transport);
+    }
+    let (runtime, control) = {
+        let state = ENGINE.lock();
+        state
+            .with_session(session, |session| {
+                let runtime = session
+                    .runtime
+                    .clone()
+                    .ok_or(LuminaFfiError::NotInitialized)?;
+                let control = session
+                    .control_stream
+                    .clone()
+                    .ok_or(LuminaFfiError::NotInitialized)?;
+                Ok::<_, LuminaFfiError>((runtime, control))
+            })
+            .ok_or(LuminaFfiError::NotInitialized)??
+    };
+    send_control_message(&runtime, &control, message)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

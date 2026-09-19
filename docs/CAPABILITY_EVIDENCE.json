@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "manifest_version": "2026-09-18",
+  "manifest_version": "2026-09-19",
   "product": "LuminaFlex",
   "scope": "Sunshine integration, companion synchronization, and related platform/release evidence",
   "result_values": {
@@ -16,9 +16,9 @@
       "backend": "lumina-sunshine + pinned Starfire clean-room protocol core",
       "build": "Cargo workspace source at version 0.1.0",
       "scenario": "Codec capability bits, codec-specific SDP, pairing proof rejection, bounded reassembly, packet loss/keyframe recovery, and legacy input encryption tests",
-      "date": "2026-09-18",
+      "date": "2026-09-19",
       "result": "verified",
-      "evidence": "The 58-test lumina-sunshine suite covers protocol fixtures, bounded reassembly/audio parsing including legal RTP padding, captured Reed-Solomon video recovery and unrecoverable-loss handling, encoded dependency-chain invalidation with bounded keyframe recovery, RI-key media/control tamper and replay cases, bounded local A/V timing and queue pressure, and the chained AES-GCM legacy input envelope.",
+      "evidence": "The 59-test lumina-sunshine suite covers protocol fixtures, bounded reassembly/audio parsing including legal RTP padding, captured Reed-Solomon video recovery and unrecoverable-loss handling, encoded dependency-chain invalidation with bounded keyframe recovery, RI-key media/control tamper and replay cases, bounded local A/V timing and queue pressure, the chained AES-GCM legacy input envelope, and IPv4/IPv6 Sunshine ANNOUNCE authority formatting.",
       "limitations": [
         "Unit and fixture tests do not establish interoperability, sustained playback, audio playback, or reconnect behavior on a device."
       ]
@@ -58,7 +58,7 @@
       "backend": "desktop SunshineStreamController -> Rust bounded decoder -> Compose Skia",
       "build": "Current source checkout",
       "scenario": "Pair, open, decode, and present a Sunshine stream from the desktop target",
-      "date": "2026-09-18",
+      "date": "2026-09-19",
       "result": "partial",
       "evidence": "The desktop adapter now owns the shared Sunshine lifecycle, opens the per-session JVM UniFFI connection, decodes bounded RGBA frames through the Rust software-decoder boundary, presents them through a Compose Skia image, routes Sunshine Opus through the bounded desktop audio player, and exposes desktop screenshot capture. Desktop engine and UI tests, plus default/no-default FFI checks, pass.",
       "limitations": [
@@ -153,10 +153,24 @@
       "scenario": "Retired native session generations cannot publish callbacks, frames, credentials, or cleanup into a replacement session",
       "date": "2026-09-18",
       "result": "partial",
-      "evidence": "The lumina-ffi library suite passed 54 default-feature tests, including stale callback, disconnect epoch, replacement cleanup, credential ownership, per-transport lease replacement, per-session engine state, timed Sunshine metadata, and session-owned presentation lease cases; the no-default-feature suite passed 45 tests.",
+      "evidence": "The lumina-ffi library suite passed 61 default-feature tests, including stale callback, disconnect epoch, replacement cleanup, credential ownership, per-transport lease replacement, per-session engine state, explicit NativeViewerSession handle isolation, typed handle input dispatch, timed Sunshine metadata, and session-owned presentation lease cases; the no-default-feature suite passed 52 tests.",
       "limitations": [
-        "The viewer connection registry still exposes one process-global active native session; the new presentation registry proves independent logical surfaces but not two simultaneous transport sessions.",
+        "Legacy free exports and the WebRTC compatibility path still use one process-global active-session facade; the new NativeViewerSession seam is not yet migrated through every platform caller or transport, and no two simultaneous live transport sessions were exercised.",
         "No physical surface or packaged mobile artifact was exercised."
+      ]
+    },
+    {
+      "id": "native-viewer-session-handles",
+      "platform": "Rust FFI and generated Kotlin binding",
+      "backend": "NativeViewerSession backed by the lumina-ffi EngineRegistry",
+      "build": "Cargo workspace source plus freshly generated UniFFI Kotlin bindings",
+      "scenario": "Create, configure, address, and close two native viewer sessions without cross-session state or stale-handle effects",
+      "date": "2026-09-19",
+      "result": "partial",
+      "evidence": "The explicit handle constructor, session-scoped connect path (including MoQ), credential/display accessors, typed control-input dispatch, activation compatibility method, and scoped teardown are covered by the lumina-ffi suite; the generated Kotlin binding exposes NativeViewerSession.",
+      "limitations": [
+        "The existing application still uses legacy bridge functions, and WebRTC/session-owned presentation migration remains open.",
+        "No live two-transport or packaged mobile runtime acceptance was performed."
       ]
     },
     {
@@ -165,7 +179,7 @@
       "backend": "lumina-host-agent companion synchronization, assets, and viewport transforms",
       "build": "Cargo workspace source at version 0.1.0",
       "scenario": "Bounded event-assisted reconciliation, stale desktop revisions, asset limits, and scale/rotation/negative-origin coordinate mapping",
-      "date": "2026-09-18",
+      "date": "2026-09-19",
       "result": "partial",
       "evidence": "The host-agent all-target test suite passed 126 tests, including bounded asset cache, stale snapshot rejection, mixed-scale/rotation/negative-origin transform cases, shared control-lease authorization, native input-failure propagation, window-arrangement and window-state target revalidation, and per-device trust-store migration/recovery/revocation/rotation.",
       "limitations": [
@@ -284,9 +298,9 @@
       "scenario": "Bounded single-use invitations enroll device identities into scoped permissions and support expiry, replay rejection, and per-scope revocation",
       "date": "2026-09-18",
       "result": "partial",
-      "evidence": "Connectivity desktop tests cover nine enrollment cases, including deterministic expiry, single-use consumption, verifier rejection/unavailability, scope isolation, malformed input bounds, and device revocation.",
+      "evidence": "Connectivity desktop tests cover thirteen enrollment cases, including deterministic expiry, single-use consumption, verifier rejection/unavailability, scope isolation, malformed input bounds, device revocation, versioned snapshot/restore, atomic rejection of inconsistent snapshots, and expiry reconciliation during restore.",
       "limitations": [
-        "The contract delegates proof verification and has no transport, persistence, reviewed cryptographic handshake, physical-device enrollment, or host-runtime integration yet."
+        "The recovery snapshot is an in-memory persistence boundary; the contract still delegates proof verification and has no durable store, transport, reviewed cryptographic handshake, physical-device enrollment, or host-runtime integration yet."
       ]
     },
     {

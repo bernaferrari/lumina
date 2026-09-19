@@ -641,6 +641,269 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 
 
+/**
+ * Explicit native viewer ownership for callers that need more than the
+ * historical process-wide active-session facade.
+ *
+ * Legacy exports remain available for compatibility, but new callers can
+ * retain this object and address one registry-owned session without selecting
+ * whichever session was most recently activated by another caller. Dropping
+ * the object closes only its own session and invalidates its workers.
+ */
+public protocol NativeViewerSessionProtocol: AnyObject, Sendable {
+
+    /**
+     * Make this session the target of legacy free functions. This is an
+     * explicit compatibility operation; handle methods do not require it.
+     */
+    func activate() throws
+
+    /**
+     * Connect this exact session without changing the active legacy facade.
+     */
+    func connect() throws
+
+    /**
+     * Close only this session. A stale handle returns the normal typed
+     * NotInitialized error rather than affecting a replacement session.
+     */
+    func disconnect() throws
+
+    func displays() throws  -> [LuminaDisplay]
+
+    func generation()  -> UInt64
+
+    func isActive()  -> Bool
+
+    func isConnected()  -> Bool
+
+    /**
+     * Send serialized semantic input through this handle's control stream.
+     * The legacy free function remains available, but cannot accidentally be
+     * used here because the captured lease is required at dispatch time.
+     */
+    func sendInput(serialized: String) throws
+
+    func sendTextInput(text: String) throws
+
+    func setCredential(credential: String?) throws
+
+}
+/**
+ * Explicit native viewer ownership for callers that need more than the
+ * historical process-wide active-session facade.
+ *
+ * Legacy exports remain available for compatibility, but new callers can
+ * retain this object and address one registry-owned session without selecting
+ * whichever session was most recently activated by another caller. Dropping
+ * the object closes only its own session and invalidates its workers.
+ */
+open class NativeViewerSession: NativeViewerSessionProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_lumina_ffi_fn_clone_nativeviewersession(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_lumina_ffi_fn_free_nativeviewersession(handle, $0) }
+    }
+
+
+public static func `open`(sessionId: String, relayEndpoint: String?, capabilitiesJson: String)throws  -> NativeViewerSession  {
+    return try  FfiConverterTypeNativeViewerSession_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_constructor_nativeviewersession_open(
+        FfiConverterString.lower(sessionId),
+        FfiConverterOptionString.lower(relayEndpoint),
+        FfiConverterString.lower(capabilitiesJson),$0
+    )
+})
+}
+
+
+
+    /**
+     * Make this session the target of legacy free functions. This is an
+     * explicit compatibility operation; handle methods do not require it.
+     */
+open func activate()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_activate(
+            self.uniffiCloneHandle(),$0
+    )
+}
+}
+
+    /**
+     * Connect this exact session without changing the active legacy facade.
+     */
+open func connect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_connect(
+            self.uniffiCloneHandle(),$0
+    )
+}
+}
+
+    /**
+     * Close only this session. A stale handle returns the normal typed
+     * NotInitialized error rather than affecting a replacement session.
+     */
+open func disconnect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_disconnect(
+            self.uniffiCloneHandle(),$0
+    )
+}
+}
+
+open func displays()throws  -> [LuminaDisplay]  {
+    return try  FfiConverterSequenceTypeLuminaDisplay.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_displays(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+
+open func generation() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_generation(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+
+open func isActive() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_is_active(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+
+open func isConnected() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_is_connected(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+
+    /**
+     * Send serialized semantic input through this handle's control stream.
+     * The legacy free function remains available, but cannot accidentally be
+     * used here because the captured lease is required at dispatch time.
+     */
+open func sendInput(serialized: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_send_input(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(serialized),$0
+    )
+}
+}
+
+open func sendTextInput(text: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_send_text_input(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(text),$0
+    )
+}
+}
+
+open func setCredential(credential: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_set_credential(
+            self.uniffiCloneHandle(),
+        FfiConverterOptionString.lower(credential),$0
+    )
+}
+}
+
+
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNativeViewerSession: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = NativeViewerSession
+
+    public static func lift(_ handle: UInt64) throws -> NativeViewerSession {
+        return NativeViewerSession(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: NativeViewerSession) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NativeViewerSession {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: NativeViewerSession, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeViewerSession_lift(_ handle: UInt64) throws -> NativeViewerSession {
+    return try FfiConverterTypeNativeViewerSession.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeViewerSession_lower(_ value: NativeViewerSession) -> UInt64 {
+    return FfiConverterTypeNativeViewerSession.lower(value)
+}
+
+
+
+
+
+
 public protocol SunshineConnectionProtocol: AnyObject, Sendable {
 
     func mediaQueueStats() throws  -> SunshineMediaQueueStats
@@ -6476,6 +6739,36 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_webrtc_start_frame_pump() != 141) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_activate() != 39347) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_connect() != 53359) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_disconnect() != 18433) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_displays() != 1970) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_generation() != 5988) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_is_active() != 17190) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_is_connected() != 42161) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_input() != 40528) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_text_input() != 31953) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_set_credential() != 48765) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_method_sunshineconnection_media_queue_stats() != 51723) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6516,6 +6809,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_sunshineconnection_sync_contract() != 49077) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_constructor_nativeviewersession_open() != 26189) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_constructor_sunshineconnection_open() != 55353) {

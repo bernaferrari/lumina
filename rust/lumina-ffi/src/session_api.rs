@@ -34,37 +34,168 @@ struct CapabilityJson {
     companion_mode: bool,
 }
 
-#[uniffi::export]
-pub fn initialize(session_id: String, relay_endpoint: Option<String>, capabilities_json: String) {
-    // `capabilities_json` must contain **Kotlin-agreed** caps (see TransportNegotiation + ConnectToHostUseCase).
-
-    let caps: CapabilitySet = serde_json::from_str(&capabilities_json).unwrap_or_default();
-    let json: CapabilityJson = serde_json::from_str(&capabilities_json).unwrap_or(CapabilityJson {
+fn parse_capabilities(capabilities_json: &str) -> (CapabilitySet, CapabilityJson) {
+    let caps: CapabilitySet = serde_json::from_str(capabilities_json).unwrap_or_default();
+    let json: CapabilityJson = serde_json::from_str(capabilities_json).unwrap_or(CapabilityJson {
         host_addr: None,
         cert_path: None,
         companion_mode: false,
     });
+    (caps, json)
+}
+
+fn configure_session(
+    session: &crate::engine::SessionLease,
+    session_id: String,
+    relay_endpoint: Option<String>,
+    capabilities_json: &str,
+) -> Result<(), LuminaFfiError> {
+    let (caps, json) = parse_capabilities(capabilities_json);
+    let mut registry = ENGINE.lock();
+    registry
+        .with_session_mut(session, |state| {
+            let _ = state.session_manager.create(SessionConfig {
+                session_id: session_id.clone(),
+                relay_endpoint,
+                host_capabilities: caps.clone(),
+                client_capabilities: caps.clone(),
+            });
+            state.session_id = Some(session_id);
+            state.negotiated_caps = caps;
+            state.companion_mode = json.companion_mode;
+            state.host_addr = json.host_addr.as_ref().and_then(|value| value.parse().ok());
+            state.host_endpoint = json.host_addr;
+            if let Some(cert_path) = json.cert_path {
+                state.cert_path = PathBuf::from(cert_path);
+            }
+        })
+        .ok_or(LuminaFfiError::NotInitialized)
+}
+
+#[uniffi::export]
+pub fn initialize(session_id: String, relay_endpoint: Option<String>, capabilities_json: String) {
+    // `capabilities_json` must contain **Kotlin-agreed** caps (see TransportNegotiation + ConnectToHostUseCase).
 
     // Initialization is a session replacement boundary.  Wake old companion
     // callers first, then invalidate every native worker/callback lease before
     // publishing the new session configuration.
     crate::companion_api::clear_pending_companion("viewer session replaced");
-    let mut state = ENGINE.lock();
-    state.replace_session();
-    let _ = state.session_manager.create(SessionConfig {
-        session_id: session_id.clone(),
-        relay_endpoint,
-        host_capabilities: caps.clone(),
-        client_capabilities: caps.clone(),
-    });
+    let session = ENGINE.lock().replace_session();
+    // The legacy API historically had no fallible initialization result. The
+    // replacement is always registry-owned here, so configuration cannot fail
+    // unless another thread tears it down concurrently; in that case the
+    // subsequent connect correctly reports NotInitialized.
+    let _ = configure_session(&session, session_id, relay_endpoint, &capabilities_json);
+}
 
-    state.session_id = Some(session_id);
-    state.negotiated_caps = caps;
-    state.companion_mode = json.companion_mode;
-    state.host_addr = json.host_addr.as_ref().and_then(|value| value.parse().ok());
-    state.host_endpoint = json.host_addr;
-    if let Some(cert_path) = json.cert_path {
-        state.cert_path = PathBuf::from(cert_path);
+/// Explicit native viewer ownership for callers that need more than the
+/// historical process-wide active-session facade.
+///
+/// Legacy exports remain available for compatibility, but new callers can
+/// retain this object and address one registry-owned session without selecting
+/// whichever session was most recently activated by another caller. Dropping
+/// the object closes only its own session and invalidates its workers.
+#[derive(uniffi::Object)]
+pub struct NativeViewerSession {
+    lease: crate::engine::SessionLease,
+}
+
+#[uniffi::export]
+impl NativeViewerSession {
+    #[uniffi::constructor]
+    pub fn open(
+        session_id: String,
+        relay_endpoint: Option<String>,
+        capabilities_json: String,
+    ) -> Result<Arc<Self>, LuminaFfiError> {
+        if session_id.trim().is_empty() || session_id.len() > 256 {
+            return Err(LuminaFfiError::InvalidInput(
+                "session id must be non-empty and bounded".into(),
+            ));
+        }
+        let lease = ENGINE.lock().create_session();
+        if let Err(error) =
+            configure_session(&lease, session_id, relay_endpoint, &capabilities_json)
+        {
+            let _ = ENGINE.lock().close_session(&lease);
+            return Err(error);
+        }
+        Ok(Arc::new(Self { lease }))
+    }
+
+    /// Connect this exact session without changing the active legacy facade.
+    pub fn connect(&self) -> Result<(), LuminaFfiError> {
+        connect_for_session(self.lease.clone())
+    }
+
+    /// Close only this session. A stale handle returns the normal typed
+    /// NotInitialized error rather than affecting a replacement session.
+    pub fn disconnect(&self) -> Result<(), LuminaFfiError> {
+        let mut registry = ENGINE.lock();
+        if !registry.close_session(&self.lease) {
+            return Err(LuminaFfiError::NotInitialized);
+        }
+        Ok(())
+    }
+
+    /// Make this session the target of legacy free functions. This is an
+    /// explicit compatibility operation; handle methods do not require it.
+    pub fn activate(&self) -> Result<(), LuminaFfiError> {
+        ENGINE
+            .lock()
+            .activate_session(&self.lease)
+            .then_some(())
+            .ok_or(LuminaFfiError::NotInitialized)
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.lease.generation()
+    }
+
+    pub fn is_active(&self) -> bool {
+        let registry = ENGINE.lock();
+        registry.owns_session(&self.lease)
+    }
+
+    pub fn is_connected(&self) -> bool {
+        ENGINE
+            .lock()
+            .with_session(&self.lease, |state| state.connected)
+            .unwrap_or(false)
+    }
+
+    pub fn displays(&self) -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
+        ENGINE
+            .lock()
+            .with_session(&self.lease, |state| state.displays.clone())
+            .ok_or(LuminaFfiError::NotInitialized)
+    }
+
+    pub fn set_credential(&self, credential: Option<String>) -> Result<(), LuminaFfiError> {
+        ENGINE
+            .lock()
+            .with_session_mut(&self.lease, |state| {
+                state.set_credential(credential.map(String::into_bytes));
+            })
+            .ok_or(LuminaFfiError::NotInitialized)
+    }
+
+    /// Send serialized semantic input through this handle's control stream.
+    /// The legacy free function remains available, but cannot accidentally be
+    /// used here because the captured lease is required at dispatch time.
+    pub fn send_input(&self, serialized: String) -> Result<(), LuminaFfiError> {
+        crate::engine::dispatch_control_message_for(&self.lease, ControlMessage::input(&serialized))
+    }
+
+    pub fn send_text_input(&self, text: String) -> Result<(), LuminaFfiError> {
+        let payload = serde_json::json!({ "type": "text", "text": text }).to_string();
+        self.send_input(payload)
+    }
+}
+
+impl Drop for NativeViewerSession {
+    fn drop(&mut self) {
+        let _ = ENGINE.lock().close_session(&self.lease);
     }
 }
 
@@ -144,6 +275,31 @@ pub(crate) fn begin_connect() -> Result<ConnectGuard, LuminaFfiError> {
             session.disconnect_epoch
         })
         .expect("current session must remain registry-owned");
+    Ok(ConnectGuard {
+        disconnect_epoch,
+        session,
+    })
+}
+
+pub(crate) fn begin_connect_for(
+    session: crate::engine::SessionLease,
+) -> Result<ConnectGuard, LuminaFfiError> {
+    let mut state = ENGINE.lock();
+    if !state.owns_session(&session) {
+        return Err(LuminaFfiError::NotInitialized);
+    }
+    let busy = state
+        .with_session(&session, |session| session.connected || session.connecting)
+        .unwrap_or(false);
+    if busy {
+        return Err(LuminaFfiError::AlreadyConnected);
+    }
+    let disconnect_epoch = state
+        .with_session_mut(&session, |session| {
+            session.connecting = true;
+            session.disconnect_epoch
+        })
+        .ok_or(LuminaFfiError::NotInitialized)?;
     Ok(ConnectGuard {
         disconnect_epoch,
         session,
@@ -372,6 +528,14 @@ pub fn connect() -> Result<(), LuminaFfiError> {
     // the MoQ delegation, which re-checks via this same flag) so concurrent
     // connects cannot race past the `connected` check.
     let guard = begin_connect()?;
+    connect_with_guard(guard)
+}
+
+fn connect_for_session(session: crate::engine::SessionLease) -> Result<(), LuminaFfiError> {
+    connect_with_guard(begin_connect_for(session)?)
+}
+
+fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
     let (session_id, host_endpoint, cert_path, negotiated_caps) = {
         let state = ENGINE.lock();
         state
@@ -419,7 +583,7 @@ pub fn connect() -> Result<(), LuminaFfiError> {
         // deterministically fails with AlreadyConnected. Dropping early loses
         // nothing: `disconnect_epoch` is only consumed by the QUIC path below.
         drop(guard);
-        return crate::moq_transport::connect_moq_viewer();
+        return crate::moq_transport::connect_moq_viewer_for(session);
     }
 
     // A disconnect that raced the handshake must win: never publish into a
@@ -714,6 +878,43 @@ mod tests {
 
         assert!(result.is_err());
         assert_eq!(attempted.lock().len(), 1);
+    }
+
+    #[test]
+    fn explicit_viewer_handles_keep_state_and_teardown_scoped() {
+        let _test_guard = crate::engine::lock_engine_tests();
+        let first = NativeViewerSession::open("first".into(), None, "{}".into()).unwrap();
+        let second = NativeViewerSession::open("second".into(), None, "{}".into()).unwrap();
+
+        assert_ne!(first.generation(), second.generation());
+        first.set_credential(Some("first-secret".into())).unwrap();
+        second.set_credential(Some("second-secret".into())).unwrap();
+
+        first.disconnect().unwrap();
+        assert!(!first.is_active());
+        assert!(second.is_active());
+        assert!(second.set_credential(None).is_ok());
+        assert!(matches!(
+            first.set_credential(None),
+            Err(LuminaFfiError::NotInitialized)
+        ));
+
+        second.disconnect().unwrap();
+    }
+
+    #[test]
+    fn legacy_initialize_replaces_only_the_active_explicit_session() {
+        let _test_guard = crate::engine::lock_engine_tests();
+        let active = NativeViewerSession::open("active".into(), None, "{}".into()).unwrap();
+        let survivor = NativeViewerSession::open("survivor".into(), None, "{}".into()).unwrap();
+        active.activate().unwrap();
+
+        initialize("replacement".into(), None, "{}".into());
+
+        assert!(!active.is_active());
+        assert!(survivor.is_active());
+        survivor.disconnect().unwrap();
+        disconnect().unwrap();
     }
 
     use super::*;

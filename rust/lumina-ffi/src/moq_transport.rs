@@ -19,6 +19,7 @@ use lumina_transport::tls;
 use parking_lot::Mutex;
 use tokio::sync::mpsc;
 
+use crate::engine::SessionLease;
 use crate::transport_registry::{NativeTransportKind, TransportLease};
 #[cfg(feature = "software-decode")]
 use crate::viewer_pump;
@@ -64,25 +65,39 @@ async fn recv_current_packet(
 
 /// MoQT video + QUIC control (viewer opens video+control streams; host accepts control only when `--moq-relay` is set).
 pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
+    let session = ENGINE
+        .lock()
+        .current_session()
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    connect_moq_viewer_for(session)
+}
+
+/// Connect an explicitly owned MoQ session without selecting a different
+/// registry entry as the legacy active session.
+pub(crate) fn connect_moq_viewer_for(session: SessionLease) -> Result<(), LuminaFfiError> {
     // Shared in-flight gate (same flag `connect()` arms before delegating here)
     // so concurrent connects cannot race past the `connected` check.
-    let guard = crate::session_api::begin_connect()?;
+    let guard = crate::session_api::begin_connect_for(session)?;
     let (session_id, host_addr, cert_path, negotiated_caps) = {
         let state = ENGINE.lock();
-        if state.negotiated_caps.transport != TransportKind::Moq {
-            return Err(LuminaFfiError::Transport);
-        }
-        let session_id = state
-            .session_id
-            .clone()
-            .ok_or(LuminaFfiError::NotInitialized)?;
-        let host_addr = state.host_addr.ok_or(LuminaFfiError::NotInitialized)?;
-        (
-            session_id,
-            host_addr,
-            state.cert_path.clone(),
-            state.negotiated_caps.clone(),
-        )
+        state
+            .with_session(&guard.session, |session| {
+                if session.negotiated_caps.transport != TransportKind::Moq {
+                    return Err(LuminaFfiError::Transport);
+                }
+                let session_id = session
+                    .session_id
+                    .clone()
+                    .ok_or(LuminaFfiError::NotInitialized)?;
+                let host_addr = session.host_addr.ok_or(LuminaFfiError::NotInitialized)?;
+                Ok((
+                    session_id,
+                    host_addr,
+                    session.cert_path.clone(),
+                    session.negotiated_caps.clone(),
+                ))
+            })
+            .ok_or(LuminaFfiError::NotInitialized)??
     };
 
     let relay_url = relay_url_for_host(host_addr.ip(), DEFAULT_RELAY_PORT)
@@ -158,46 +173,51 @@ pub fn connect_moq_viewer() -> Result<(), LuminaFfiError> {
     let mut state = ENGINE.lock();
     // A disconnect that raced the handshake must win: never publish into a
     // torn-down (or restarted) session.
-    if state.disconnect_epoch != guard.disconnect_epoch {
+    if !state.session_is_current(&guard.session, guard.disconnect_epoch) {
         return Err(LuminaFfiError::ConnectionFailed);
     }
     state
-        .session_manager
-        .set_state(&session_id, SessionState::Connected)
-        .map_err(|_| LuminaFfiError::ConnectionFailed)?;
-    state.runtime = Some(runtime);
-    state.video_stream = None;
-    state.control_stream = Some(control);
-    state.control_receiver = Some(control_receiver);
-    state.control_generation = state.control_generation.wrapping_add(1);
-    state.quic_connection = Some(quic_connection);
-    state.moq_packet_rx = Some(packet_rx);
-    state.displays = if displays.is_empty() {
-        vec![LuminaDisplay {
-            index: 0,
-            width: 1920,
-            height: 1080,
-            name: "Primary".to_string(),
-            primary: true,
-        }]
-    } else {
-        displays
-    };
-    state.latency_ms = latency_ms;
-    let moq_credential = state.viewer_credential.clone().unwrap_or_default();
-    state.decryptor = if moq_credential.is_empty() {
-        None
-    } else {
-        Some(Arc::new(Mutex::new(Decryptor::new(&password_video_key(
-            &moq_credential,
-        )))))
-    };
-    state.moq_active = true;
-    state
-        .install_transport(&guard.session, NativeTransportKind::Moq)
-        .ok_or(LuminaFfiError::ConnectionFailed)?;
-    state.connected = true;
-    state.connecting = false; // published: hand off to disconnect-time teardown
+        .with_session_mut(&guard.session, |session| {
+            session
+                .session_manager
+                .set_state(&session_id, SessionState::Connected)
+                .map_err(|_| LuminaFfiError::ConnectionFailed)?;
+            session.runtime = Some(runtime);
+            session.video_stream = None;
+            session.control_stream = Some(control);
+            session.control_receiver = Some(control_receiver);
+            session.control_generation = session.control_generation.wrapping_add(1);
+            session.quic_connection = Some(quic_connection);
+            session.moq_packet_rx = Some(packet_rx);
+            session.displays = if displays.is_empty() {
+                vec![LuminaDisplay {
+                    index: 0,
+                    width: 1920,
+                    height: 1080,
+                    name: "Primary".to_string(),
+                    primary: true,
+                }]
+            } else {
+                displays
+            };
+            session.latency_ms = latency_ms;
+            let moq_credential = session.viewer_credential.clone().unwrap_or_default();
+            session.decryptor = if moq_credential.is_empty() {
+                None
+            } else {
+                Some(Arc::new(Mutex::new(Decryptor::new(&password_video_key(
+                    &moq_credential,
+                )))))
+            };
+            session.moq_active = true;
+            session
+                .install_transport(&guard.session, NativeTransportKind::Moq)
+                .ok_or(LuminaFfiError::ConnectionFailed)?;
+            session.connected = true;
+            session.connecting = false; // published: hand off to disconnect-time teardown
+            Ok::<(), LuminaFfiError>(())
+        })
+        .ok_or(LuminaFfiError::ConnectionFailed)??;
     std::mem::forget(guard);
     tracing::info!(
         "MOQ viewer: video via {} control via QUIC {}",
