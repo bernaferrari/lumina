@@ -74,7 +74,7 @@ import VideoToolbox
     private func currentConnection() -> SunshineConnection? { lock.lock(); defer { lock.unlock() }; return connection }
     private func requireConnection() throws -> SunshineConnection {
         guard let connection = currentConnection() else {
-            throw captureError("Sunshine stream is not connected.")
+            throw NSError(domain: "LuminaSunshine", code: 2, userInfo: [NSLocalizedDescriptionKey: "Sunshine stream is not connected."])
         }
         return connection
     }
