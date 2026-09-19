@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use lumina_core::capabilities::{CapabilitySet, TransportKind};
-use lumina_core::control::{ControlMessage, StreamConfigPayload, MSG_DISPLAY_LIST};
+use lumina_core::control::{
+    AudioFramePayload, CollabCursorPayload, ControlMessage, StreamConfigPayload,
+    ViewerVideoPayload, MSG_DISPLAY_LIST,
+};
 use lumina_core::session::{SessionConfig, SessionState};
 use lumina_crypto::{Decryptor, LABEL_VIDEO_S2C};
 use lumina_transport::quic::{QuicClient, QuicConfig};
@@ -199,6 +202,129 @@ impl NativeViewerSession {
     pub fn send_text_input(&self, text: String) -> Result<(), LuminaFfiError> {
         let payload = serde_json::json!({ "type": "text", "text": text }).to_string();
         self.send_input(payload)
+    }
+
+    pub fn send_curtain(&self, enabled: bool) -> Result<(), LuminaFfiError> {
+        dispatch_control_message_for(&self.lease, ControlMessage::curtain(enabled))
+    }
+
+    pub fn send_power_action(&self, action: String) -> Result<(), LuminaFfiError> {
+        dispatch_control_message_for(&self.lease, ControlMessage::power_action(&action))
+    }
+
+    pub fn send_stream_config(
+        &self,
+        max_width: u32,
+        max_height: u32,
+        bitrate_kbps: u32,
+        max_fps: u32,
+        color_space: String,
+    ) -> Result<(), LuminaFfiError> {
+        dispatch_control_message_for(
+            &self.lease,
+            ControlMessage::stream_config(&StreamConfigPayload {
+                max_width,
+                max_height,
+                bitrate_kbps,
+                max_fps,
+                color_space,
+            }),
+        )
+    }
+
+    pub fn send_clipboard(&self, text: String) -> Result<(), LuminaFfiError> {
+        dispatch_control_message_for(&self.lease, ControlMessage::clipboard(text))
+    }
+
+    pub fn send_clipboard_payload(
+        &self,
+        text: Option<String>,
+        mime_type: Option<String>,
+        image_data: Option<Vec<u8>>,
+    ) -> Result<(), LuminaFfiError> {
+        let payload = crate::control_api::build_clipboard_payload(text, mime_type, image_data)?;
+        dispatch_control_message_for(&self.lease, ControlMessage::clipboard_payload(&payload))
+    }
+
+    pub fn send_collab_cursor(
+        &self,
+        participant_id: String,
+        name: String,
+        x: f32,
+        y: f32,
+        active: bool,
+    ) -> Result<(), LuminaFfiError> {
+        dispatch_control_message_for(
+            &self.lease,
+            ControlMessage::collab_cursor(&CollabCursorPayload {
+                participant_id,
+                name,
+                x,
+                y,
+                active,
+            }),
+        )
+    }
+
+    pub fn set_reverse_scroll(&self, enabled: bool) -> Result<(), LuminaFfiError> {
+        dispatch_control_message_for(&self.lease, ControlMessage::set_scroll_dir(enabled))
+    }
+
+    pub fn start_audio(&self) -> Result<(), LuminaFfiError> {
+        ENGINE
+            .lock()
+            .with_session_mut(&self.lease, |state| state.audio_enabled = true)
+            .ok_or(LuminaFfiError::NotInitialized)
+    }
+
+    pub fn stop_audio(&self) -> Result<(), LuminaFfiError> {
+        ENGINE
+            .lock()
+            .with_session_mut(&self.lease, |state| state.audio_enabled = false)
+            .ok_or(LuminaFfiError::NotInitialized)
+    }
+
+    pub fn send_audio(&self, samples: Vec<u8>) -> Result<(), LuminaFfiError> {
+        let enabled = ENGINE
+            .lock()
+            .with_session(&self.lease, |state| state.audio_enabled)
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        if !enabled {
+            return Ok(());
+        }
+        let timestamp_us = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_micros() as u64)
+            .unwrap_or(0);
+        dispatch_control_message_for(
+            &self.lease,
+            ControlMessage::audio_frame(&AudioFramePayload {
+                timestamp_us,
+                sample_rate: 48_000,
+                channels: 1,
+                samples,
+            }),
+        )
+    }
+
+    pub fn send_viewer_video(
+        &self,
+        width: u32,
+        height: u32,
+        timestamp_us: u64,
+        keyframe: bool,
+        payload: Vec<u8>,
+    ) -> Result<(), LuminaFfiError> {
+        dispatch_control_message_for(
+            &self.lease,
+            ControlMessage::viewer_video(&ViewerVideoPayload {
+                width,
+                height,
+                timestamp_us,
+                keyframe,
+                payload,
+            }),
+        )
     }
 
     /// Send a semantic desktop action through this session's control stream.
@@ -1148,6 +1274,31 @@ mod tests {
         ));
 
         assert!(second.is_active());
+        second.disconnect().unwrap();
+    }
+
+    #[test]
+    fn owned_audio_state_does_not_cross_session_boundaries() {
+        let _test_guard = lock_engine_tests();
+        let first = NativeViewerSession::open("audio-first".into(), None, "{}".into()).unwrap();
+        let second = NativeViewerSession::open("audio-second".into(), None, "{}".into()).unwrap();
+
+        first.start_audio().unwrap();
+        assert_eq!(
+            ENGINE
+                .lock()
+                .with_session(&first.lease, |state| state.audio_enabled),
+            Some(true)
+        );
+        assert_eq!(
+            ENGINE
+                .lock()
+                .with_session(&second.lease, |state| state.audio_enabled),
+            Some(false)
+        );
+
+        second.stop_audio().unwrap();
+        first.disconnect().unwrap();
         second.disconnect().unwrap();
     }
 
