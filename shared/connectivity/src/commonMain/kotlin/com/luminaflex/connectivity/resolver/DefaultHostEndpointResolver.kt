@@ -6,9 +6,11 @@ import com.luminaflex.connectivity.registry.HostRouteState
 import com.luminaflex.connectivity.registry.PresenceSource
 import com.luminaflex.connectivity.registry.PresenceState
 import com.luminaflex.connectivity.registry.RecoveryState
+import com.luminaflex.connectivity.registry.RegisteredHost
 import com.luminaflex.connectivity.relay.RelayDeviceRegistry
 import com.luminaflex.connectivity.relay.isRelayDeviceId
 import com.luminaflex.connectivity.tailscale.TailscaleProbe
+import com.luminaflex.connectivity.util.PreconnectEntry
 import com.luminaflex.connectivity.util.formatHostPort
 import com.luminaflex.connectivity.util.parseHostPort
 import com.luminaflex.connectivity.util.parsePreconnectEntry
@@ -35,6 +37,8 @@ class DefaultHostEndpointResolver(
     private val relayDeviceRegistry: RelayDeviceRegistry,
     private val tailscaleProbe: TailscaleProbe,
     private val wireguardProbe: WireGuardProbe,
+    /** Optional socket/probe boundary; null preserves the legacy resolve-only behavior. */
+    private val candidateConnector: EndpointCandidateConnector? = null,
 ) : HostEndpointResolver {
     override suspend fun resolve(hostId: String, profile: ConnectionProfile): Result<ResolvedEndpoint> = try {
         Result.success(resolveInternal(hostId, profile))
@@ -140,6 +144,41 @@ class DefaultHostEndpointResolver(
             )
         }
 
+        candidateConnector?.let { connector ->
+            when (
+                val selection = selectDirectCandidate(
+                    hostId = hostId,
+                    defaultPort = defaultPort,
+                    pairingCertificate = pairingCertificate,
+                    registered = registered,
+                    cachedPreconnect = cachedPreconnect,
+                    tailscaleWanted = tailscaleWanted,
+                    wireguardEnabled = connectivity.wireguardEnabled,
+                    manualAddress = config.viewer.hostAddress,
+                    connector = connector,
+                )
+            ) {
+                null -> Unit
+                is EndpointSelectionOutcome.Selected -> return selection.asResolvedEndpoint()
+                is EndpointSelectionOutcome.Rejected -> {
+                    if (selection.failure.kind == EndpointSelectionFailureKind.IDENTITY_MISMATCH ||
+                        selection.failure.kind == EndpointSelectionFailureKind.IDENTITY_NOT_VERIFIED
+                    ) {
+                        throw IllegalStateException("Endpoint identity verification failed for $hostId")
+                    }
+                    return relayFallbackOrThrow(
+                        hostId = hostId,
+                        relayUrl = relayUrl,
+                        relayFallback = connectivity.relayFallback,
+                        cachedEndpointAvailable = cachedEndpointAvailable,
+                        failure = RouteResolutionFailure.DIRECT_ENDPOINT_UNAVAILABLE,
+                        presenceSource = PresenceSource.NONE,
+                        routeKind = HostRouteKind.UNKNOWN,
+                    )
+                }
+            }
+        }
+
         registered?.takeIf { !it.address.isNullOrBlank() }?.let { registered ->
             return ResolvedEndpoint(
                 hostAddress = formatHostPort(registered.address, registered.port),
@@ -222,6 +261,90 @@ class DefaultHostEndpointResolver(
             )
         }
 
+    private suspend fun selectDirectCandidate(
+        hostId: String,
+        defaultPort: Int,
+        pairingCertificate: String?,
+        registered: RegisteredHost?,
+        cachedPreconnect: PreconnectEntry?,
+        tailscaleWanted: Boolean,
+        wireguardEnabled: Boolean,
+        manualAddress: String?,
+        connector: EndpointCandidateConnector,
+    ): EndpointSelectionOutcome? {
+        val candidates = buildList {
+            registered
+                ?.takeIf { it.address.isNotBlank() && it.path != ConnectivityPath.RELAY }
+                ?.let { known ->
+                    EndpointCandidate.parse(
+                        rawAddress = formatHostPort(known.address, known.port),
+                        defaultPort = defaultPort,
+                        route = known.path.toCandidateRoute(),
+                        path = known.path,
+                    )?.let(::add)
+                }
+            cachedPreconnect?.let { entry ->
+                EndpointCandidate.parse(
+                    rawAddress = formatHostPort(entry.host, entry.port),
+                    defaultPort = defaultPort,
+                    route = EndpointCandidateRoute.LAN,
+                    path = ConnectivityPath.PRECONNECT,
+                )?.let(::add)
+            }
+            if (wireguardEnabled) {
+                wireguardProbe.resolvePeer(hostId, config = null)?.let { ip ->
+                    EndpointCandidate.parse(
+                        rawAddress = formatHostPort(ip, defaultPort),
+                        defaultPort = defaultPort,
+                        route = EndpointCandidateRoute.LAN,
+                        path = ConnectivityPath.WIREGUARD,
+                    )?.let(::add)
+                }
+            }
+            if (tailscaleWanted) {
+                buildList {
+                    add(hostId)
+                    registered?.let {
+                        add(it.displayName)
+                        add(it.id)
+                    }
+                }.distinct().forEach { tailnetHostId ->
+                    tailscaleProbe.resolvePeer(tailnetHostId)?.let { ip ->
+                        EndpointCandidate.parse(
+                            rawAddress = formatHostPort(ip, registered?.port ?: defaultPort),
+                            defaultPort = defaultPort,
+                            route = EndpointCandidateRoute.TAILNET,
+                            path = ConnectivityPath.TAILSCALE,
+                        )?.let(::add)
+                    }
+                }
+            }
+            if (hostId in LOCAL_HOST_IDS) {
+                EndpointCandidate.parse(
+                    rawAddress = manualAddress.orEmpty(),
+                    defaultPort = defaultPort,
+                    route = EndpointCandidateRoute.LAN,
+                    path = ConnectivityPath.MANUAL,
+                )?.let(::add)
+            }
+            EndpointCandidate.parse(
+                rawAddress = hostId,
+                defaultPort = defaultPort,
+                route = EndpointCandidateRoute.DNS,
+                path = ConnectivityPath.DIRECT_P2P,
+            )?.let(::add)
+        }
+        if (candidates.isEmpty()) return null
+
+        return EndpointCandidateSelector(connector).select(
+            candidates = candidates,
+            pinnedIdentity = pairingCertificate?.let {
+                PinnedEndpointIdentity(hostId = hostId, certificateB64 = it)
+            },
+            budget = EndpointConnectionBudget(MAX_CANDIDATE_ATTEMPTS),
+        )
+    }
+
     private fun relayFallbackOrThrow(
         hostId: String,
         relayUrl: String?,
@@ -254,5 +377,17 @@ class DefaultHostEndpointResolver(
 
     companion object {
         private val LOCAL_HOST_IDS = setOf("local", "default", "manual", "localhost")
+        private const val MAX_CANDIDATE_ATTEMPTS = 3
     }
+}
+
+private fun ConnectivityPath.toCandidateRoute(): EndpointCandidateRoute = when (this) {
+    ConnectivityPath.TAILSCALE -> EndpointCandidateRoute.TAILNET
+    ConnectivityPath.MANUAL,
+    ConnectivityPath.MDNS,
+    ConnectivityPath.DIRECT_P2P,
+    ConnectivityPath.WIREGUARD,
+    ConnectivityPath.PRECONNECT,
+    -> EndpointCandidateRoute.LAN
+    ConnectivityPath.RELAY -> EndpointCandidateRoute.LAN
 }

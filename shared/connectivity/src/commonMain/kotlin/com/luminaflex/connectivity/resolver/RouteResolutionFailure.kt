@@ -5,6 +5,7 @@ import com.luminaflex.connectivity.registry.HostRouteState
 enum class RouteResolutionFailure {
     TAILSCALE_PEER_UNAVAILABLE,
     DIRECT_ROUTE_DISABLED,
+    DIRECT_ENDPOINT_UNAVAILABLE,
 }
 
 /**
