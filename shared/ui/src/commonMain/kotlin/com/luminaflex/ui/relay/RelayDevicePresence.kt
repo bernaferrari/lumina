@@ -4,6 +4,7 @@ import com.luminaflex.connectivity.relay.RelayDeviceRegistry
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.engine.host.HostStatusChecker
+import com.luminaflex.domain.model.HostOnlineStatus
 import com.luminaflex.ui.platform.interactionLogPlatformId
 import com.luminaflex.ui.platform.readHostCertBase64
 import com.luminaflex.ui.platform.supportsHostMode
@@ -46,6 +47,15 @@ class RelayDevicePresence(
     private var statusHostIds: List<String> = emptyList()
 
     private val _hostStatuses = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+
+    /**
+     * Authenticated reachability with the relay's last-seen metadata. An absent
+     * entry means the current status is unknown; it is deliberately different
+     * from a relay response that explicitly says a host is offline.
+     */
+    private val _hostReachability = MutableStateFlow<Map<String, HostOnlineStatus>>(emptyMap())
+
+    val hostReachability: StateFlow<Map<String, HostOnlineStatus>> = _hostReachability.asStateFlow()
 
     /** Relay-derived online state keyed by host id (only relay device ids are polled). */
     val hostStatuses: StateFlow<Map<String, Boolean>> = _hostStatuses.asStateFlow()
@@ -158,7 +168,7 @@ class RelayDevicePresence(
             statusJob?.cancel()
             statusJob = null
             statusCreds = null
-            if (_hostStatuses.value.isNotEmpty()) _hostStatuses.value = emptyMap()
+            clearHostStatus()
             return
         }
         val creds = StatusCreds(relayUrl, deviceId, token)
@@ -172,7 +182,14 @@ class RelayDevicePresence(
                     if (statusHostIds.isNotEmpty()) {
                         runCatching { checker.checkAll(statusHostIds) }
                             .onSuccess { result ->
-                                _hostStatuses.value = result.mapValues { it.value.online }
+                                val snapshot = relayPresenceSnapshot(Result.success(result))
+                                _hostReachability.value = snapshot.reachability
+                                _hostStatuses.value = snapshot.legacyOnline
+                            }.onFailure {
+                                // A failed authenticated probe must not leave the
+                                // previous online value looking current. Preserve
+                                // saved hosts, but make their reachability unknown.
+                                clearHostStatus()
                             }
                     }
                     delay(HOST_STATUS_POLL_MS)
@@ -183,6 +200,11 @@ class RelayDevicePresence(
     /** Supplies the current home-screen host ids to the status poll. */
     fun refreshStatusPollHostIds(hostIds: List<String>) {
         statusHostIds = hostIds
+    }
+
+    private fun clearHostStatus() {
+        _hostReachability.value = emptyMap()
+        _hostStatuses.value = emptyMap()
     }
 
     /** Stops heartbeat + watcher when the relay is cleared or host mode is off. */
@@ -217,3 +239,22 @@ private data class StatusCreds(val relayUrl: String, val deviceId: String, val t
 
 /** How often [RelayDevicePresence.hostStatuses] is refreshed from the relay. */
 private const val HOST_STATUS_POLL_MS: Long = 15_000L
+
+/** The legacy boolean map remains available while the richer state is adopted. */
+internal data class RelayPresenceSnapshot(
+    val reachability: Map<String, HostOnlineStatus>,
+    val legacyOnline: Map<String, Boolean>,
+)
+
+internal fun relayPresenceSnapshot(probe: Result<Map<String, HostOnlineStatus>>): RelayPresenceSnapshot =
+    probe.fold(
+        onSuccess = { result ->
+            RelayPresenceSnapshot(
+                reachability = result,
+                legacyOnline = result.mapValues { (_, status) -> status.online },
+            )
+        },
+        onFailure = {
+            RelayPresenceSnapshot(emptyMap(), emptyMap())
+        },
+    )

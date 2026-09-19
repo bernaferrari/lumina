@@ -16,6 +16,7 @@ import com.luminaflex.domain.model.FrameRateCap
 import com.luminaflex.domain.model.FrameRateOption
 import com.luminaflex.domain.model.HostPowerAction
 import com.luminaflex.domain.model.LuminaConfig
+import com.luminaflex.domain.model.HostOnlineStatus
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.RdpMachine
 import com.luminaflex.domain.model.ResolutionCap
@@ -1107,6 +1108,9 @@ class HomeViewModel(
 
     /** Relay device online status, owned by the process-wide [RelayDevicePresence] singleton. */
     val hostStatuses: StateFlow<Map<String, Boolean>> get() = relayPresence.hostStatuses
+
+    /** Authenticated relay reachability, including last-seen metadata. */
+    val hostReachability: StateFlow<Map<String, HostOnlineStatus>> get() = relayPresence.hostReachability
 
     /** Relay device ids currently shown on the home screen (saved + nearby). */
     private fun relayHostIds(): List<String> {
