@@ -8,14 +8,6 @@ import com.luminaflex.engine.runtime.RuntimeIdentityGate
 import com.luminaflex.engine.runtime.RuntimeIdentityProvider
 import com.luminaflex.engine.security.bindSecretCipherBackend
 import org.koin.core.annotation.Singleton
-import uniffi.lumina_ffi.AudioCallback
-import uniffi.lumina_ffi.ChatCallback
-import uniffi.lumina_ffi.ClipboardCallback
-import uniffi.lumina_ffi.CollabCallback
-import uniffi.lumina_ffi.FileTransferCallback
-import uniffi.lumina_ffi.FrameCallback
-import uniffi.lumina_ffi.MetricsCallback
-import uniffi.lumina_ffi.NativeViewerSession
 
 @Singleton
 actual class RustEngineBridge actual constructor(
@@ -30,7 +22,7 @@ actual class RustEngineBridge actual constructor(
      * exists.
      */
     @Volatile
-    private var viewerSession: NativeViewerSession? = null
+    private var viewerSession: NativeViewerSessionAdapter? = null
 
     init {
         // Register the Rust credential AEAD as the domain's preferred cipher
@@ -46,7 +38,7 @@ actual class RustEngineBridge actual constructor(
             provider = expectedRuntimeIdentityProvider,
             nativeIdentity = { runtimeIdentity() },
             initializeNative = {
-                val next = NativeViewerSession.open(sessionId, relayEndpoint, capabilitiesJson)
+                val next = NativeViewerSessionAdapter.open(sessionId, relayEndpoint, capabilitiesJson)
                 val previous = viewerSession
                 viewerSession = next
                 previous?.close()
@@ -69,31 +61,11 @@ actual class RustEngineBridge actual constructor(
     }
 
     actual fun startFramePump(callback: (RustVideoFrame) -> Unit) {
-        requireViewerSession().startFramePump(
-            object : FrameCallback {
-                override fun onFrame(frame: uniffi.lumina_ffi.LuminaVideoFrame) {
-                    callback(
-                        RustVideoFrame(
-                            width = frame.width.toInt(),
-                            height = frame.height.toInt(),
-                            timestampUs = frame.timestampUs.toLong(),
-                            data = frame.data,
-                            stride = frame.stride.toInt(),
-                        ),
-                    )
-                }
-            },
-        )
+        requireViewerSession().startFramePump(callback)
     }
 
     actual fun startMetricsPump(callback: (RustStreamMetrics) -> Unit) {
-        requireViewerSession().startMetricsPump(
-            object : MetricsCallback {
-                override fun onMetrics(metrics: uniffi.lumina_ffi.LuminaStreamMetrics) {
-                    callback(metrics.toRustStreamMetrics())
-                }
-            },
-        )
+        requireViewerSession().startMetricsPump(callback)
     }
 
     actual fun startControlPump(
@@ -106,44 +78,13 @@ actual class RustEngineBridge actual constructor(
         chatCallback: (String, Boolean, Long) -> Unit,
     ) {
         requireViewerSession().startControlPump(
-            clipboardCallback = object : ClipboardCallback {
-                override fun onClipboard(text: String) {
-                    clipboardTextCallback(text)
-                }
-
-                override fun onClipboardImage(mimeType: String, data: ByteArray) {
-                    clipboardImageCallback(mimeType, data)
-                }
-            },
-            fileCallback = object : FileTransferCallback {
-                override fun onProgress(transferId: String, bytesTransferred: ULong, totalBytes: ULong) {
-                    fileProgressCallback(transferId, bytesTransferred.toLong(), totalBytes.toLong())
-                }
-            },
-            collabCallback = object : CollabCallback {
-                override fun onCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean) {
-                    collabCursorCallback(participantId, name, x, y, active)
-                }
-
-                override fun onParticipant(participantId: String, name: String, joined: Boolean) {
-                    collabParticipantCallback(participantId, name, joined)
-                }
-            },
-            audioCallback = object : AudioCallback {
-                override fun onAudioFrame(
-                    timestampUs: ULong,
-                    sampleRate: UInt,
-                    channels: UByte,
-                    samples: ByteArray,
-                ) {
-                    audioCallback(timestampUs.toLong(), sampleRate.toInt(), channels.toInt(), samples)
-                }
-            },
-            chatCallback = object : ChatCallback {
-                override fun onChat(text: String, fromHost: Boolean, timestampUs: ULong) {
-                    chatCallback(text, fromHost, timestampUs.toLong())
-                }
-            },
+            clipboardTextCallback,
+            clipboardImageCallback,
+            fileProgressCallback,
+            collabCursorCallback,
+            collabParticipantCallback,
+            audioCallback,
+            chatCallback,
         )
     }
 
@@ -272,10 +213,10 @@ actual class RustEngineBridge actual constructor(
     actual fun requestRemoteFileDownload(path: String): String = UniffiBridgeCore.requestRemoteFileDownload(path)
 
     actual fun getDisplays(): List<RemoteDisplay> =
-        viewerSession?.displays()?.map(UniffiBridgeCore::toRemoteDisplay) ?: UniffiBridgeCore.getDisplays()
+        viewerSession?.displays() ?: UniffiBridgeCore.getDisplays()
 
     actual fun fetchDisplays(): List<RemoteDisplay> =
-        viewerSession?.displays()?.map(UniffiBridgeCore::toRemoteDisplay) ?: UniffiBridgeCore.fetchDisplays()
+        viewerSession?.displays() ?: UniffiBridgeCore.fetchDisplays()
 
     actual fun selectDisplay(index: Int) {
         UniffiBridgeCore.selectDisplay(index)
@@ -293,7 +234,7 @@ actual class RustEngineBridge actual constructor(
         UniffiBridgeCore.sendAudio(samples)
     }
 
-    private fun requireViewerSession(): NativeViewerSession =
+    private fun requireViewerSession(): NativeViewerSessionAdapter =
         checkNotNull(viewerSession) { "Desktop QUIC viewer session is not initialized" }
 
     internal fun sendTextInputForDesktop(text: String) {
@@ -344,22 +285,3 @@ actual class RustEngineBridge actual constructor(
 actual fun RustEngineBridge.sendTextInput(text: String) {
     sendTextInputForDesktop(text)
 }
-
-private fun uniffi.lumina_ffi.LuminaStreamMetrics.toRustStreamMetrics() = RustStreamMetrics(
-    latencyMs = latencyMs,
-    fps = fps,
-    bitrateKbps = bitrateKbps,
-    packetLoss = packetLoss,
-    jitterMs = jitterMs,
-    deliveredFrames = deliveredFrames.toLong(),
-    deliveredFps = deliveredFps,
-    decodedFrames = decodedFrames.toLong(),
-    decodedFps = decodedFps,
-    presentedFrames = presentedFrames.toLong(),
-    presentedFps = presentedFps,
-    frameAgeMs = frameAgeMs,
-    queueDepth = queueDepth.toInt(),
-    queueCapacity = queueCapacity.toInt(),
-    backpressureMs = backpressureMs,
-    backpressureEvents = backpressureEvents.toLong(),
-)
