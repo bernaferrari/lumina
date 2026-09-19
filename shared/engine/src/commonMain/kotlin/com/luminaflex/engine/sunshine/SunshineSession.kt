@@ -62,12 +62,22 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                 if (failedRequest.value === request) return@collectLatest
                 val output = current.surface
                 if (output == null) {
-                    mutableState.value = SunshineStreamState(SunshineStreamPhase.WAITING_FOR_SURFACE, width = request.config.width, height = request.config.height)
+                    mutableState.value = SunshineStreamState(
+                        phase = SunshineStreamPhase.WAITING_FOR_SURFACE,
+                        width = request.config.width,
+                        height = request.config.height,
+                        diagnosticReport = reportFor(request.config),
+                    )
                     return@collectLatest
                 }
                 var connection: SunshineSessionConnection? = null
                 try {
-                    mutableState.value = SunshineStreamState(SunshineStreamPhase.CONNECTING, width = request.config.width, height = request.config.height)
+                    mutableState.value = SunshineStreamState(
+                        phase = SunshineStreamPhase.CONNECTING,
+                        width = request.config.width,
+                        height = request.config.height,
+                        diagnosticReport = reportFor(request.config),
+                    )
                     connection = backend.open(request.config, output)
                     ensureActive()
                     val owner = Active(current, connection)
@@ -87,6 +97,11 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                                 decodedFrames = frames,
                                 width = frame.width,
                                 height = frame.height,
+                                diagnosticReport = reportFor(
+                                    request.config,
+                                    selected = true,
+                                    frameAgeMs = 0.0,
+                                ),
                                 lastFrame = frame.rgba?.let { rgba ->
                                     SunshineScreenshot(frame.width, frame.height, rgba, frame.stride)
                                 },
@@ -133,13 +148,31 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
     private fun fail(owner: Intent<S>, diagnostic: SunshineSessionDiagnostic) {
         if (intent.value !== owner) return
         failedRequest.value = owner.request
+        val request = owner.request?.config
         mutableState.value = SunshineStreamState(
             phase = SunshineStreamPhase.FAILED,
             error = diagnostic.userMessage,
             diagnostic = diagnostic,
+            diagnosticReport = request?.let { reportFor(it, diagnostic = diagnostic) },
             recoveryState = diagnostic.recoveryState,
         )
     }
+
+    private fun reportFor(
+        request: SunshineStreamRequest,
+        diagnostic: SunshineSessionDiagnostic? = null,
+        selected: Boolean = false,
+        frameAgeMs: Double? = null,
+    ) = sunshineDiagnosticReport(
+        SunshineDiagnosticReportInput(
+            requestedCodec = request.codec,
+            selectedCodec = request.codec.takeIf { selected },
+            availableCodecs = request.codec.takeIf { selected }?.let(::setOf).orEmpty(),
+            codecAvailabilityKnown = selected,
+            frameAgeMs = frameAgeMs,
+            diagnostic = diagnostic,
+        ),
+    )
     fun close() {
         intent.update { it.copy(request = null, surface = null, closed = true) }
         mutableState.value = SunshineStreamState()

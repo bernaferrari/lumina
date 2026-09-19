@@ -1,5 +1,6 @@
 package com.luminaflex.engine.sunshine
 
+import com.luminaflex.domain.model.SessionDiagnosticReport
 import kotlinx.coroutines.flow.StateFlow
 
 data class SunshineStreamRequest(
@@ -36,6 +37,8 @@ data class SunshineStreamState(
     val height: Int = 0,
     val error: String? = null,
     val diagnostic: SunshineSessionDiagnostic? = null,
+    /** Safe, structured route/codec/frame/recovery evidence for advanced UI. */
+    val diagnosticReport: SessionDiagnosticReport? = null,
     val recoveryState: SunshineSessionRecoveryState = SunshineSessionRecoveryState.NONE,
     val lastFrame: SunshineScreenshot? = null,
 )

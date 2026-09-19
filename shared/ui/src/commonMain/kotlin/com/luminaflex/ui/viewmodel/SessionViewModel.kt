@@ -15,6 +15,7 @@ import com.luminaflex.domain.model.StreamQualityProfile
 import com.luminaflex.domain.model.StreamQualityProfiles
 import com.luminaflex.domain.model.StreamingSettings
 import com.luminaflex.domain.model.TransportType
+import com.luminaflex.domain.model.VideoCodec
 import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.domain.model.VncAuthMode
 import com.luminaflex.domain.model.moveCompanionFavorite
@@ -413,6 +414,7 @@ class SessionViewModel(
                 sunshinePairing = false,
                 sunshinePairingPin = null,
                 sunshineErrorMessage = null,
+                sunshineSelectedCodec = null,
                 sunshineVideoEnabled = true,
             )
         }
@@ -1712,7 +1714,12 @@ class SessionViewModel(
         val hostId = state.hostId
         val endpoint = state.resolvedEndpoint
         if (host == null) {
-            reduce { state.copy(sunshineErrorMessage = "This connection has no direct Sunshine address yet.") }
+            reduce {
+                state.copy(
+                    sunshineSelectedCodec = null,
+                    sunshineErrorMessage = "This connection has no direct Sunshine address yet.",
+                )
+            }
             return@intent
         }
         probeSunshineHost(host).fold(
@@ -1722,7 +1729,12 @@ class SessionViewModel(
                     if (state.hostId == hostId &&
                         state.resolvedEndpoint == endpoint
                     ) {
-                        state.copy(sunshineServerInfo = info, sunshineIdentityAvailable = saved, sunshineErrorMessage = null)
+                        state.copy(
+                            sunshineServerInfo = info,
+                            sunshineIdentityAvailable = saved,
+                            sunshineSelectedCodec = null,
+                            sunshineErrorMessage = null,
+                        )
                     } else {
                         state
                     }
@@ -1733,7 +1745,10 @@ class SessionViewModel(
                     if (state.hostId == hostId &&
                         state.resolvedEndpoint == endpoint
                     ) {
-                        state.copy(sunshineErrorMessage = error.message ?: "Sunshine could not be reached.")
+                        state.copy(
+                            sunshineSelectedCodec = null,
+                            sunshineErrorMessage = error.message ?: "Sunshine could not be reached.",
+                        )
                     } else {
                         state
                     }
@@ -1747,7 +1762,12 @@ class SessionViewModel(
         if (state.sunshinePairing || sunshinePairingJob?.isCompleted == false) return@intent
         val host = sunshineHost(state.resolvedEndpoint)
         if (host == null) {
-            reduce { state.copy(sunshineErrorMessage = "This connection has no direct Sunshine address yet.") }
+            reduce {
+                state.copy(
+                    sunshineSelectedCodec = null,
+                    sunshineErrorMessage = "This connection has no direct Sunshine address yet.",
+                )
+            }
             return@intent
         }
         val hostId = state.hostId
@@ -1755,7 +1775,14 @@ class SessionViewModel(
         val displayName = state.hostDisplayName.ifBlank { "Lumina phone" }
         val pin = sunshineGeneratePairingPin()
         val sequence = ++sunshinePairingSequence
-        reduce { state.copy(sunshinePairing = true, sunshinePairingPin = pin, sunshineErrorMessage = null) }
+        reduce {
+            state.copy(
+                sunshinePairing = true,
+                sunshinePairingPin = pin,
+                sunshineSelectedCodec = null,
+                sunshineErrorMessage = null,
+            )
+        }
         sunshinePairingJob?.cancel()
         sunshinePairingJob = scope.launch {
             try {
@@ -1838,6 +1865,7 @@ class SessionViewModel(
                 sunshineAutoStartSession = null
                 startSunshineStream(autoStart = true)
             } else {
+                reduce { state.copy(sunshineSelectedCodec = null) }
                 sunshineStreamController.stop()
             }
         }
@@ -1864,14 +1892,24 @@ class SessionViewModel(
             sunshineAutoStartSession = sessionKey
         }
         if (host == null) {
-            reduce { state.copy(sunshineErrorMessage = "This connection has no direct Sunshine address yet.") }
+            reduce {
+                state.copy(
+                    sunshineSelectedCodec = null,
+                    sunshineErrorMessage = "This connection has no direct Sunshine address yet.",
+                )
+            }
             return@intent
         }
         val startGeneration = ++sunshineStartGeneration
         val identity = credentialVault.sunshineIdentity(state.hostId)
         if (sunshineStartGeneration != startGeneration || state.hostId != hostId || state.resolvedEndpoint != endpoint) return@intent
         if (identity.isNullOrBlank()) {
-            reduce { state.copy(sunshineErrorMessage = "Pair Sunshine before starting screen sharing.") }
+            reduce {
+                state.copy(
+                    sunshineSelectedCodec = null,
+                    sunshineErrorMessage = "Pair Sunshine before starting screen sharing.",
+                )
+            }
             return@intent
         }
         val probe = probeSunshineHost(host).getOrElse { error ->
@@ -1880,7 +1918,10 @@ class SessionViewModel(
                     state.hostId == hostId &&
                     state.resolvedEndpoint == endpoint
                 ) {
-                    state.copy(sunshineErrorMessage = error.message ?: "Sunshine could not be reached.")
+                    state.copy(
+                        sunshineSelectedCodec = null,
+                        sunshineErrorMessage = error.message ?: "Sunshine could not be reached.",
+                    )
                 } else {
                     state
                 }
@@ -1901,18 +1942,29 @@ class SessionViewModel(
                 state.copy(
                     sunshineServerInfo = probe,
                     sunshineIdentityAvailable = true,
+                    sunshineSelectedCodec = null,
                     sunshineErrorMessage = "This Sunshine host has no codec supported by this device (AV1, HEVC, or H264).",
                 )
             }
             return@intent
         }
-        reduce { state.copy(sunshineServerInfo = probe, sunshineIdentityAvailable = true, sunshineErrorMessage = null) }
+        reduce {
+            state.copy(
+                sunshineServerInfo = probe,
+                sunshineIdentityAvailable = true,
+                sunshineSelectedCodec = codec.toVideoCodec(),
+                sunshineErrorMessage = null,
+            )
+        }
         sunshineStreamController.start(SunshineStreamRequest(host = host, identityJson = identity, codec = codec))
     }
 
     fun stopSunshineStream() {
         sunshineStartGeneration++
-        intent { sunshineStreamController.stop() }
+        intent {
+            reduce { state.copy(sunshineSelectedCodec = null) }
+            sunshineStreamController.stop()
+        }
     }
 
     /** Resume once after app foregrounding; a failed stream gets one explicit lifecycle retry. */
@@ -2197,6 +2249,15 @@ internal fun sunshinePreferredCodec(serverFlags: UInt, decoderCodecs: Set<String
         if ((serverFlags and 0x0000_0001u) != 0u) add("h264")
     }
     return listOf("av1", "hevc", "h264").firstOrNull { it in advertised && it in decoderCodecs }
+}
+
+private fun String.toVideoCodec(): VideoCodec? = when (lowercase()) {
+    "av1" -> VideoCodec.AV1
+    "vp9" -> VideoCodec.VP9
+    "vp8" -> VideoCodec.VP8
+    "hevc", "h265" -> VideoCodec.H265
+    "h264" -> VideoCodec.H264
+    else -> null
 }
 
 internal object ConnectionErrorMessages {

@@ -50,6 +50,7 @@ import com.luminaflex.ui.components.session.SessionTopOverlay
 import com.luminaflex.ui.components.session.SessionTunnelSheet
 import com.luminaflex.ui.components.session.SessionVideoRegion
 import com.luminaflex.ui.components.session.companionTheme
+import com.luminaflex.ui.components.session.sessionDiagnosticReportFor
 import com.luminaflex.ui.components.session.sessionControlUnavailableReason
 import com.luminaflex.ui.platform.CompanionSystemBars
 import com.luminaflex.ui.platform.FILE_PICKER_UNAVAILABLE
@@ -94,6 +95,22 @@ fun SessionScreen(
         viewModel.sunshineStreamController.state.map { it.copy(decodedFrames = 0) }.distinctUntilChanged()
     }
     val sunshineState by sunshineUiState.collectAsState(initial = SunshineStreamState())
+    val diagnosticReport = remember(state, sunshineState) {
+        sessionDiagnosticReportFor(state, sunshineState)
+    }
+    val diagnosticRetry: () -> Unit = {
+        when {
+            state.sunshineErrorMessage != null && state.sunshineIdentityAvailable -> {
+                viewModel.startSunshineStream()
+            }
+            state.sunshineErrorMessage != null -> {
+                viewModel.probeSunshine()
+            }
+            else -> {
+                viewModel.retryConnect()
+            }
+        }
+    }
     ObserveAppBackground(
         onBackground = { viewModel.stopSunshineStream() },
         onForeground = { viewModel.resumeSunshineStream() },
@@ -348,6 +365,10 @@ fun SessionScreen(
                         actionStatus = state.companionFeedback?.message,
                         canUndo = !state.companionLoading && state.companionFeedback?.validUndo(state.companionSnapshot) != null,
                         onUndo = { viewModel.undoDesktopMove() },
+                        diagnosticReport = diagnosticReport,
+                        diagnosticsAdvanced = config.features.developerMode,
+                        onDiagnosticRetry = diagnosticRetry,
+                        onDiagnosticReconnect = { viewModel.retryConnect() },
                         modifier =
                         if (state.companionMode) {
                             Modifier
@@ -376,6 +397,9 @@ fun SessionScreen(
                             pathLabel = pathLabel,
                             showControlsHint = showControlsHint,
                             onDismissControlsHint = { showControlsHint = false },
+                            diagnosticReport = diagnosticReport,
+                            onDiagnosticRetry = diagnosticRetry,
+                            onDiagnosticReconnect = { viewModel.retryConnect() },
                             modifier =
                             Modifier
                                 .align(Alignment.TopCenter)
