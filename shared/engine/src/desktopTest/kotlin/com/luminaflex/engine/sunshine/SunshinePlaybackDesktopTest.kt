@@ -7,7 +7,9 @@ import kotlin.test.assertTrue
 class SunshinePlaybackDesktopTest {
     @Test
     fun desktopAdvertisesTheBoundedNativePlaybackPath() {
-        assertTrue("av1" in sunshineAvailableCodecs())
+        val codecs = sunshineAvailableCodecs()
+        assertTrue(codecs.isNotEmpty())
+        assertTrue(codecs.all { it in setOf("av1", "h264", "hevc") })
         assertEquals(
             setOf(SunshinePlaybackCapability.VIDEO, SunshinePlaybackCapability.AUDIO),
             sunshinePlaybackCapabilities(),

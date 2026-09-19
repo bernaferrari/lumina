@@ -168,6 +168,35 @@ fn read_identity(json: &str) -> Result<Identity, SunshineError> {
     serde_json::from_str(json).map_err(|_| SunshineError::Identity)
 }
 
+/// Return only Sunshine codecs whose native decoder can be constructed in this build.
+///
+/// This deliberately probes the same `VideoDecoder::try_new` path used by
+/// `SunshineConnection::poll_decoded_frame`. Platform names and compile-time
+/// assumptions are not sufficient here: hardware decoder availability can vary
+/// at runtime, and software decoder features can be disabled independently.
+#[uniffi::export]
+pub fn sunshine_available_codecs() -> Vec<String> {
+    #[cfg(feature = "software-decode")]
+    {
+        [
+            (lumina_core::capabilities::VideoCodec::Av1, "av1"),
+            (lumina_core::capabilities::VideoCodec::H264, "h264"),
+            (lumina_core::capabilities::VideoCodec::H265, "hevc"),
+        ]
+        .into_iter()
+        .filter_map(|(codec, name)| {
+            lumina_decode::VideoDecoder::try_new(codec)
+                .ok()
+                .map(|_| name.to_owned())
+        })
+        .collect()
+    }
+    #[cfg(not(feature = "software-decode"))]
+    {
+        Vec::new()
+    }
+}
+
 #[uniffi::export]
 pub fn sunshine_generate_identity(device_name: String) -> Result<String, SunshineError> {
     if device_name.is_empty() || device_name.len() > 64 || device_name.chars().any(char::is_control)
@@ -636,5 +665,25 @@ mod tests {
             sync_confidence(SyncConfidence::LocalArrivalOnly),
             SunshineSyncConfidence::LocalArrivalOnly
         ));
+    }
+
+    #[test]
+    fn advertised_codecs_are_constructible_decoder_backends() {
+        let advertised = sunshine_available_codecs();
+
+        #[cfg(feature = "software-decode")]
+        for (codec, name) in [
+            (lumina_core::capabilities::VideoCodec::Av1, "av1"),
+            (lumina_core::capabilities::VideoCodec::H264, "h264"),
+            (lumina_core::capabilities::VideoCodec::H265, "hevc"),
+        ] {
+            assert_eq!(
+                advertised.contains(&name.to_owned()),
+                lumina_decode::VideoDecoder::try_new(codec).is_ok()
+            );
+        }
+
+        #[cfg(not(feature = "software-decode"))]
+        assert!(advertised.is_empty());
     }
 }
