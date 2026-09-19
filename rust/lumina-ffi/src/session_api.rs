@@ -87,6 +87,10 @@ pub fn initialize(session_id: String, relay_endpoint: Option<String>, capabiliti
     // callers first, then invalidate every native worker/callback lease before
     // publishing the new session configuration.
     crate::companion_api::clear_pending_companion("viewer session replaced");
+    #[cfg(feature = "webrtc")]
+    if let Some(previous) = ENGINE.lock().current_session() {
+        crate::webrtc_transport::disconnect_for_session(&previous);
+    }
     let session = ENGINE.lock().replace_session();
     // The legacy API historically had no fallible initialization result. The
     // replacement is always registry-owned here, so configuration cannot fail
@@ -143,6 +147,8 @@ impl NativeViewerSession {
             self.lease.generation(),
             "session disconnected",
         );
+        #[cfg(feature = "webrtc")]
+        crate::webrtc_transport::disconnect_for_session(&self.lease);
         let mut registry = ENGINE.lock();
         if !registry.close_session(&self.lease) {
             return Err(LuminaFfiError::NotInitialized);
@@ -414,6 +420,8 @@ impl Drop for NativeViewerSession {
             self.lease.generation(),
             "session dropped",
         );
+        #[cfg(feature = "webrtc")]
+        crate::webrtc_transport::disconnect_for_session(&self.lease);
         let _ = ENGINE.lock().close_session(&self.lease);
     }
 }
@@ -955,6 +963,10 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
 pub fn disconnect() -> Result<(), LuminaFfiError> {
     crate::companion_api::clear_pending_companion("session disconnected");
     crate::moq_transport::clear_moq_flag();
+    #[cfg(feature = "webrtc")]
+    if let Some(session) = ENGINE.lock().current_session() {
+        crate::webrtc_transport::disconnect_for_session(&session);
+    }
     let mut state = ENGINE.lock();
     // Invalidate any handshake, decoder, callback, or control worker still in
     // flight before clearing the resources it may have retained.

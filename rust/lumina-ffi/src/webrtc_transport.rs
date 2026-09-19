@@ -21,6 +21,7 @@ const MAX_SCTP_MESSAGE_SIZE: usize = 64 * 1024;
 #[cfg(all(feature = "webrtc", not(feature = "str0m-webrtc")))]
 use lumina_transport::webrtc::{WebRtcConfig, WebRtcConnection};
 use parking_lot::Mutex;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::sync::Arc;
@@ -48,6 +49,7 @@ enum WebRtcRole {
 }
 
 struct WebRtcEngineState {
+    session: crate::engine::SessionLease,
     connection: Option<Arc<WebRtcConnection>>,
     runtime: Option<Arc<Runtime>>,
     decryptor: Option<Arc<Mutex<Decryptor>>>,
@@ -76,52 +78,221 @@ struct WebRtcEngineState {
     transport: Option<TransportLease>,
 }
 
+impl WebRtcEngineState {
+    fn for_session(session: crate::engine::SessionLease) -> Self {
+        Self {
+            session,
+            connection: None,
+            runtime: None,
+            decryptor: None,
+            encryptor: None,
+            role: None,
+            displays: Vec::new(),
+            pending_display_response: None,
+            pending_directory_response: None,
+            connecting: false,
+            disconnect_epoch: 0,
+            clipboard_callback: None,
+            file_callback: None,
+            collab_callback: None,
+            audio_callback: None,
+            chat_callback: None,
+            transport: None,
+        }
+    }
+
+    fn disconnect(&mut self) -> Option<TransportLease> {
+        self.disconnect_epoch = self.disconnect_epoch.wrapping_add(1);
+        self.connection = None;
+        self.runtime = None;
+        self.decryptor = None;
+        self.encryptor = None;
+        self.role = None;
+        self.displays.clear();
+        self.pending_display_response = None;
+        self.pending_directory_response = None;
+        self.clipboard_callback = None;
+        self.file_callback = None;
+        self.collab_callback = None;
+        self.audio_callback = None;
+        self.chat_callback = None;
+        self.connecting = false;
+        self.transport.take()
+    }
+}
+
+#[derive(Default)]
+struct WebRtcEngineRegistry {
+    sessions: HashMap<u64, WebRtcEngineState>,
+}
+
+impl WebRtcEngineRegistry {
+    fn state_for(&self, session: &crate::engine::SessionLease) -> Option<&WebRtcEngineState> {
+        if !session.is_active() {
+            return None;
+        }
+        self.sessions
+            .get(&session.generation())
+            .filter(|state| state.session.same_identity(session) && state.session.is_active())
+    }
+
+    fn state_for_mut(
+        &mut self,
+        session: &crate::engine::SessionLease,
+    ) -> Option<&mut WebRtcEngineState> {
+        if !session.is_active() {
+            return None;
+        }
+        self.sessions
+            .get_mut(&session.generation())
+            .filter(|state| state.session.same_identity(session) && state.session.is_active())
+    }
+
+    fn ensure_state(
+        &mut self,
+        session: crate::engine::SessionLease,
+    ) -> Option<&mut WebRtcEngineState> {
+        if !session.is_active() {
+            return None;
+        }
+        let state = self
+            .sessions
+            .entry(session.generation())
+            .or_insert_with(|| WebRtcEngineState::for_session(session.clone()));
+        state.session.same_identity(&session).then_some(state)
+    }
+
+    fn remove(&mut self, session: &crate::engine::SessionLease) -> Option<WebRtcEngineState> {
+        let state = self.state_for(session)?;
+        if !state.session.same_identity(session) {
+            return None;
+        }
+        self.sessions.remove(&session.generation())
+    }
+
+    fn disconnect(&mut self, session: &crate::engine::SessionLease) -> Option<TransportLease> {
+        self.state_for_mut(session)?.disconnect()
+    }
+
+    fn state_for_transport(&self, transport: &TransportLease) -> Option<&WebRtcEngineState> {
+        let session = transport.session();
+        self.state_for(&session).filter(|state| {
+            state.transport.as_ref().is_some_and(|current| {
+                current.generation() == transport.generation()
+                    && current.session().same_identity(&session)
+            })
+        })
+    }
+
+    fn state_for_transport_mut(
+        &mut self,
+        transport: &TransportLease,
+    ) -> Option<&mut WebRtcEngineState> {
+        let session = transport.session();
+        self.state_for_mut(&session).filter(|state| {
+            state.transport.as_ref().is_some_and(|current| {
+                current.generation() == transport.generation()
+                    && current.session().same_identity(&session)
+            })
+        })
+    }
+
+    #[cfg(test)]
+    fn insert(&mut self, session: crate::engine::SessionLease) {
+        self.sessions.insert(
+            session.generation(),
+            WebRtcEngineState::for_session(session),
+        );
+    }
+}
+
 /// RAII guard for the in-flight `connecting` flag: any early `?` failure
 /// between the connect gate and publish clears it instead of bricking future
 /// connects with `AlreadyConnected` (mirrors session_api::ConnectGuard).
 struct WebRtcConnectGuard {
+    session: crate::engine::SessionLease,
     disconnect_epoch: u64,
 }
 
 impl Drop for WebRtcConnectGuard {
     fn drop(&mut self) {
-        WEBRTC.lock().connecting = false;
+        if let Some(state) = WEBRTC.lock().state_for_mut(&self.session) {
+            if state.disconnect_epoch == self.disconnect_epoch {
+                state.connecting = false;
+            }
+        }
     }
 }
 
-static WEBRTC: Mutex<WebRtcEngineState> = Mutex::new(WebRtcEngineState {
-    connection: None,
-    runtime: None,
-    decryptor: None,
-    encryptor: None,
-    role: None,
-    displays: Vec::new(),
-    pending_display_response: None,
-    pending_directory_response: None,
-    connecting: false,
-    disconnect_epoch: 0,
-    clipboard_callback: None,
-    file_callback: None,
-    collab_callback: None,
-    audio_callback: None,
-    chat_callback: None,
-    transport: None,
-});
+/// Registry-owned WebRTC state. Exported functions resolve the active session
+/// for legacy API compatibility; workers retain their own session/transport
+/// lease and never resolve through whichever session is active later.
+static WEBRTC: std::sync::LazyLock<Mutex<WebRtcEngineRegistry>> =
+    std::sync::LazyLock::new(|| Mutex::new(WebRtcEngineRegistry::default()));
+
+fn active_session() -> Result<crate::engine::SessionLease, LuminaFfiError> {
+    crate::engine::ENGINE
+        .lock()
+        .current_session()
+        .ok_or(LuminaFfiError::NotInitialized)
+}
+
+fn begin_connect() -> Result<(crate::engine::SessionLease, u64), LuminaFfiError> {
+    let session = active_session()?;
+    let disconnect_epoch = {
+        let mut registry = WEBRTC.lock();
+        let state = registry
+            .ensure_state(session.clone())
+            .ok_or(LuminaFfiError::NotInitialized)?;
+        if state.connection.is_some() || state.connecting {
+            return Err(LuminaFfiError::AlreadyConnected);
+        }
+        state.connecting = true;
+        state.disconnect_epoch
+    };
+    Ok((session, disconnect_epoch))
+}
 
 pub(crate) fn is_connected() -> bool {
-    WEBRTC.lock().connection.is_some()
+    let Ok(session) = active_session() else {
+        return false;
+    };
+    let transport = WEBRTC
+        .lock()
+        .state_for(&session)
+        .and_then(|state| state.connection.as_ref().zip(state.transport.as_ref()))
+        .map(|(_, transport)| transport.clone());
+    transport.is_some_and(|transport| crate::engine::transport_is_current(&transport))
 }
 
 pub(crate) fn get_displays() -> Vec<LuminaDisplay> {
-    WEBRTC.lock().displays.clone()
+    let Ok(session) = active_session() else {
+        return Vec::new();
+    };
+    WEBRTC
+        .lock()
+        .state_for(&session)
+        .map(|state| state.displays.clone())
+        .unwrap_or_default()
 }
 
 pub(crate) fn send_control(message: ControlMessage) -> Result<(), LuminaFfiError> {
+    let session = active_session()?;
+    send_control_for(&session, message)
+}
+
+fn send_control_for(
+    session: &crate::engine::SessionLease,
+    message: ControlMessage,
+) -> Result<(), LuminaFfiError> {
     // Clone the Arcs out under a short lock: holding WEBRTC across block_on
     // serializes every input event and clipboard dispatch behind one send.
     let payload = message.encode();
     let (connection, runtime, transport) = {
-        let state = WEBRTC.lock();
+        let registry = WEBRTC.lock();
+        let state = registry
+            .state_for(session)
+            .ok_or(LuminaFfiError::NotInitialized)?;
         let connection = state
             .connection
             .clone()
@@ -148,8 +319,12 @@ pub(crate) fn send_control(message: ControlMessage) -> Result<(), LuminaFfiError
 /// reply slot it fills when the MSG_DISPLAY_LIST response arrives (mirrors
 /// the engine path's pending_display_response design in session_api.rs).
 pub(crate) fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
+    let session = active_session()?;
     let response = {
-        let mut state = WEBRTC.lock();
+        let mut registry = WEBRTC.lock();
+        let state = registry
+            .state_for_mut(&session)
+            .ok_or(LuminaFfiError::NotInitialized)?;
         if state.connection.is_none() {
             return Err(LuminaFfiError::NotInitialized);
         }
@@ -160,10 +335,14 @@ pub(crate) fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
     let displays = response
         .recv_timeout(std::time::Duration::from_secs(3))
         .map_err(|_| {
-            WEBRTC.lock().pending_display_response.take();
+            if let Some(state) = WEBRTC.lock().state_for_mut(&session) {
+                state.pending_display_response.take();
+            }
             LuminaFfiError::Transport
         })?;
-    WEBRTC.lock().displays = displays.clone();
+    if let Some(state) = WEBRTC.lock().state_for_mut(&session) {
+        state.displays = displays.clone();
+    }
     Ok(displays)
 }
 
@@ -173,8 +352,12 @@ pub(crate) fn fetch_displays() -> Result<Vec<LuminaDisplay>, LuminaFfiError> {
 pub(crate) fn fetch_remote_directory(
     path: String,
 ) -> Result<lumina_core::file_browser::DirListPayload, LuminaFfiError> {
+    let session = active_session()?;
     let response = {
-        let mut state = WEBRTC.lock();
+        let mut registry = WEBRTC.lock();
+        let state = registry
+            .state_for_mut(&session)
+            .ok_or(LuminaFfiError::NotInitialized)?;
         if state.connection.is_none() {
             return Err(LuminaFfiError::NotInitialized);
         }
@@ -182,14 +365,18 @@ pub(crate) fn fetch_remote_directory(
         state.pending_directory_response = Some(sender);
         response
     };
-    if let Err(error) = send_control(ControlMessage::list_dir(path)) {
-        WEBRTC.lock().pending_directory_response = None;
+    if let Err(error) = send_control_for(&session, ControlMessage::list_dir(path)) {
+        if let Some(state) = WEBRTC.lock().state_for_mut(&session) {
+            state.pending_directory_response = None;
+        }
         return Err(error);
     }
     response
         .recv_timeout(std::time::Duration::from_secs(3))
         .map_err(|_| {
-            WEBRTC.lock().pending_directory_response.take();
+            if let Some(state) = WEBRTC.lock().state_for_mut(&session) {
+                state.pending_directory_response.take();
+            }
             LuminaFfiError::Transport
         })
 }
@@ -202,29 +389,17 @@ pub fn webrtc_connect_viewer(
     cert_path: String,
     stun_url: Option<String>,
 ) -> Result<(), LuminaFfiError> {
-    // Capture the disconnect epoch under the same hold that raises
-    // `connecting`, mirroring session_api::begin_connect.
-    let gate_epoch = {
-        let mut state = WEBRTC.lock();
-        if state.connection.is_some() || state.connecting {
-            return Err(LuminaFfiError::AlreadyConnected);
-        }
-        state.connecting = true;
-        state.disconnect_epoch
-    };
+    let (session, gate_epoch) = begin_connect()?;
 
     let _ = cert_path; // host auth comes from the relay session; E2EE key is credential-derived
-    let session = crate::engine::ENGINE
-        .lock()
-        .current_session()
-        .ok_or(LuminaFfiError::NotInitialized)?;
     let credential = crate::engine::ENGINE
         .lock()
-        .viewer_credential
-        .clone()
+        .with_session(&session, |state| state.viewer_credential.clone())
+        .flatten()
         .unwrap_or_default();
 
     let guard = WebRtcConnectGuard {
+        session: session.clone(),
         disconnect_epoch: gate_epoch,
     };
     let runtime = Arc::new(Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
@@ -283,20 +458,31 @@ pub fn webrtc_connect_viewer(
         .lock()
         .install_transport(&session, NativeTransportKind::WebRtc)
         .ok_or(LuminaFfiError::ConnectionFailed)?;
-    let mut state = WEBRTC.lock();
-    // Final re-validation under the same hold that publishes: a disconnect
-    // that raced the handshake must win (mirrors session_api::connect).
-    if state.disconnect_epoch != guard.disconnect_epoch {
+    let published = {
+        let mut registry = WEBRTC.lock();
+        if let Some(state) = registry.state_for_mut(&session) {
+            // Final re-validation under the same hold that publishes: a disconnect
+            // that raced the handshake must win (mirrors session_api::connect).
+            if state.disconnect_epoch != guard.disconnect_epoch {
+                false
+            } else {
+                state.connection = Some(Arc::clone(&connection));
+                state.runtime = Some(runtime);
+                state.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&session_key))));
+                state.role = Some(WebRtcRole::Viewer);
+                state.transport = Some(transport.clone());
+                state.displays.clear();
+                state.connecting = false; // published: hand off to teardown
+                true
+            }
+        } else {
+            false
+        }
+    };
+    if !published {
         crate::engine::ENGINE.lock().close_transport(&transport);
         return Err(LuminaFfiError::ConnectionFailed);
     }
-    state.connection = Some(Arc::clone(&connection));
-    state.runtime = Some(runtime);
-    state.decryptor = Some(Arc::new(Mutex::new(Decryptor::new(&session_key))));
-    state.role = Some(WebRtcRole::Viewer);
-    state.transport = Some(transport);
-    state.displays.clear();
-    state.connecting = false; // published: hand off to teardown
     std::mem::forget(guard);
     Ok(())
 }
@@ -308,24 +494,12 @@ pub fn webrtc_connect_host(
     session_token: Option<String>,
     stun_url: Option<String>,
 ) -> Result<(), LuminaFfiError> {
-    // Capture the disconnect epoch under the same hold that raises
-    // `connecting`, mirroring session_api::begin_connect.
-    let gate_epoch = {
-        let mut state = WEBRTC.lock();
-        if state.connection.is_some() || state.connecting {
-            return Err(LuminaFfiError::AlreadyConnected);
-        }
-        state.connecting = true;
-        state.disconnect_epoch
-    };
+    let (session, gate_epoch) = begin_connect()?;
 
     let guard = WebRtcConnectGuard {
+        session: session.clone(),
         disconnect_epoch: gate_epoch,
     };
-    let session = crate::engine::ENGINE
-        .lock()
-        .current_session()
-        .ok_or(LuminaFfiError::NotInitialized)?;
     let runtime = Arc::new(Runtime::new().map_err(|_| LuminaFfiError::ConnectionFailed)?);
     let rtc_config = WebRtcConfig {
         signaling_url,
@@ -379,24 +553,33 @@ pub fn webrtc_connect_host(
         .lock()
         .install_transport(&session, NativeTransportKind::WebRtc)
         .ok_or(LuminaFfiError::ConnectionFailed)?;
-    {
-        let mut state = WEBRTC.lock();
-        // Final re-validation under the same hold that publishes: a disconnect
-        // that raced connect/handshake must win (mirrors session_api::connect).
-        if state.disconnect_epoch != guard.disconnect_epoch {
-            crate::engine::ENGINE.lock().close_transport(&transport);
-            return Err(LuminaFfiError::ConnectionFailed);
+    let published = {
+        let mut registry = WEBRTC.lock();
+        if let Some(state) = registry.state_for_mut(&session) {
+            // Final re-validation under the same hold that publishes: a disconnect
+            // that raced connect/handshake must win (mirrors session_api::connect).
+            if state.disconnect_epoch != guard.disconnect_epoch {
+                false
+            } else {
+                state.connection = Some(connection.clone());
+                state.runtime = Some(runtime.clone());
+                state.decryptor = None;
+                state.encryptor = Some(Arc::new(Mutex::new(Encryptor::new(&video_key))));
+                state.role = Some(WebRtcRole::Host);
+                state.transport = Some(transport.clone());
+                state.displays.clear();
+                state.connecting = false; // published: hand off to teardown
+                true
+            }
+        } else {
+            false
         }
-        state.connection = Some(connection.clone());
-        state.runtime = Some(runtime.clone());
-        state.decryptor = None;
-        state.encryptor = Some(Arc::new(Mutex::new(Encryptor::new(&video_key))));
-        state.role = Some(WebRtcRole::Host);
-        state.transport = Some(transport.clone());
-        state.displays.clear();
-        state.connecting = false; // published: hand off to teardown
-        std::mem::forget(guard);
+    };
+    if !published {
+        crate::engine::ENGINE.lock().close_transport(&transport);
+        return Err(LuminaFfiError::ConnectionFailed);
     }
+    std::mem::forget(guard);
 
     thread::spawn(move || {
         runtime.block_on(run_webrtc_host_control_loop(connection, transport));
@@ -416,15 +599,21 @@ async fn run_webrtc_host_control_loop(
     use lumina_core::file_transfer::{
         finish_transfer, register_incoming_transfer, transfer_written_bytes, write_incoming_chunk,
     };
-
     loop {
-        if !crate::engine::transport_is_current(&transport) {
+        if !crate::engine::transport_is_current(&transport)
+            || WEBRTC.lock().state_for_transport(&transport).is_none()
+        {
             break;
         }
         let payload = match connection.recv_control().await {
             Ok(bytes) => bytes,
             Err(_) => break,
         };
+        if !crate::engine::transport_is_current(&transport)
+            || WEBRTC.lock().state_for_transport(&transport).is_none()
+        {
+            break;
+        }
         let message = match ControlMessage::decode(&payload) {
             Ok(message) => message,
             Err(_) => continue,
@@ -432,7 +621,11 @@ async fn run_webrtc_host_control_loop(
 
         match message.kind {
             MSG_LIST_DISPLAYS => {
-                let displays = WEBRTC.lock().displays.clone();
+                let displays = WEBRTC
+                    .lock()
+                    .state_for_transport(&transport)
+                    .map(|state| state.displays.clone())
+                    .unwrap_or_default();
                 if !displays.is_empty() {
                     let converted = displays
                         .iter()
@@ -451,7 +644,11 @@ async fn run_webrtc_host_control_loop(
             }
             MSG_CLIPBOARD => {
                 if let Ok(payload) = message.parse_clipboard() {
-                    if let Some(callback) = WEBRTC.lock().clipboard_callback.clone() {
+                    if let Some(callback) = WEBRTC
+                        .lock()
+                        .state_for_transport(&transport)
+                        .and_then(|state| state.clipboard_callback.clone())
+                    {
                         crate::dispatch_clipboard_payload(&callback, payload);
                     }
                 }
@@ -646,8 +843,12 @@ pub(crate) fn host_send_video(encoded: &[u8]) -> Result<(), LuminaFfiError> {
         );
         return Ok(());
     }
+    let session = active_session()?;
     let (connection, runtime, transport) = {
-        let state = WEBRTC.lock();
+        let registry = WEBRTC.lock();
+        let state = registry
+            .state_for(&session)
+            .ok_or(LuminaFfiError::NotInitialized)?;
         if state.role != Some(WebRtcRole::Host) {
             return Err(LuminaFfiError::NotInitialized);
         }
@@ -675,24 +876,17 @@ pub(crate) fn host_send_video(encoded: &[u8]) -> Result<(), LuminaFfiError> {
 
 #[uniffi::export]
 pub fn webrtc_disconnect() {
-    let transport = {
-        let mut state = WEBRTC.lock();
-        // Invalidate any handshake still in flight so its late publish is refused.
-        state.disconnect_epoch += 1;
-        state.connection = None;
-        state.runtime = None;
-        state.decryptor = None;
-        state.encryptor = None;
-        state.role = None;
-        state.displays.clear();
-        state.pending_display_response = None;
-        state.pending_directory_response = None;
-        // A connect handshake racing this teardown fails its late publish via the
-        // epoch re-check above; the guard's Drop clears `connecting` on any other
-        // early failure path.
-        state.connecting = false;
-        state.transport.take()
+    let Ok(session) = active_session() else {
+        return;
     };
+    disconnect_for_session(&session);
+}
+
+/// Tear down only the WebRTC state owned by one native viewer session. This is
+/// called before the engine registry invalidates that lease; keeping the
+/// operation lease-specific prevents replacement sessions from being closed.
+pub(crate) fn disconnect_for_session(session: &crate::engine::SessionLease) {
+    let transport = WEBRTC.lock().disconnect(&session);
     if let Some(transport) = transport {
         crate::engine::ENGINE.lock().close_transport(&transport);
     }
@@ -713,8 +907,14 @@ pub fn webrtc_start_encoded_frame_pump(
     callback: Box<dyn EncodedPacketCallback>,
     metrics_callback: Box<dyn MetricsCallback>,
 ) {
+    let Ok(session) = active_session() else {
+        return;
+    };
     let (connection, runtime, decryptor, transport) = {
-        let state = WEBRTC.lock();
+        let registry = WEBRTC.lock();
+        let Some(state) = registry.state_for(&session) else {
+            return;
+        };
         (
             state.connection.clone(),
             state.runtime.clone(),
@@ -817,8 +1017,14 @@ pub fn webrtc_start_frame_pump(
     frame_callback: Box<dyn FrameCallback>,
     metrics_callback: Box<dyn MetricsCallback>,
 ) {
+    let Ok(session) = active_session() else {
+        return;
+    };
     let (connection, runtime, decryptor, transport) = {
-        let state = WEBRTC.lock();
+        let registry = WEBRTC.lock();
+        let Some(state) = registry.state_for(&session) else {
+            return;
+        };
         (
             state.connection.clone(),
             state.runtime.clone(),
@@ -848,7 +1054,12 @@ pub fn webrtc_start_frame_pump(
 
     #[cfg(feature = "software-decode")]
     thread::spawn(move || {
-        let negotiated_codec = crate::ENGINE.lock().negotiated_caps.video_codec;
+        let Some(negotiated_codec) = crate::ENGINE
+            .lock()
+            .with_session(&session, |state| state.negotiated_caps.video_codec)
+        else {
+            return;
+        };
         let Ok(mut decoder) = VideoDecoder::try_new(negotiated_codec) else {
             tracing::error!(
                 "failed to create webrtc software {:?} decoder",
@@ -895,17 +1106,24 @@ pub fn webrtc_start_control_pump(
     audio_callback: Box<dyn AudioCallback>,
     chat_callback: Box<dyn ChatCallback>,
 ) {
-    {
-        let mut state = WEBRTC.lock();
-        state.clipboard_callback = Some(Arc::from(clipboard_callback));
-        state.file_callback = Some(Arc::from(file_callback));
-        state.collab_callback = Some(Arc::from(collab_callback));
-        state.audio_callback = Some(Arc::from(audio_callback));
-        state.chat_callback = Some(Arc::from(chat_callback));
-    }
-
+    let Ok(session) = active_session() else {
+        return;
+    };
+    let clipboard_callback: Arc<dyn ClipboardCallback> = Arc::from(clipboard_callback);
+    let file_callback: Arc<dyn FileTransferCallback> = Arc::from(file_callback);
+    let collab_callback: Arc<dyn CollabCallback> = Arc::from(collab_callback);
+    let audio_callback: Arc<dyn AudioCallback> = Arc::from(audio_callback);
+    let chat_callback: Arc<dyn ChatCallback> = Arc::from(chat_callback);
     let (connection, runtime, transport) = {
-        let state = WEBRTC.lock();
+        let mut registry = WEBRTC.lock();
+        let Some(state) = registry.state_for_mut(&session) else {
+            return;
+        };
+        state.clipboard_callback = Some(clipboard_callback);
+        state.file_callback = Some(file_callback);
+        state.collab_callback = Some(collab_callback);
+        state.audio_callback = Some(audio_callback);
+        state.chat_callback = Some(chat_callback);
         (
             state.connection.clone(),
             state.runtime.clone(),
@@ -941,7 +1159,10 @@ pub fn webrtc_start_control_pump(
                 };
 
                 let (clipboard, file, collab, audio, chat) = {
-                    let state = WEBRTC.lock();
+                    let registry = WEBRTC.lock();
+                    let Some(state) = registry.state_for_transport(&transport) else {
+                        break;
+                    };
                     (
                         state.clipboard_callback.clone(),
                         state.file_callback.clone(),
@@ -962,7 +1183,10 @@ pub fn webrtc_start_control_pump(
                     MSG_DISPLAY_LIST => {
                         if let Ok(displays) = message.parse_display_list() {
                             let converted = displays.iter().map(crate::to_lumina_display).collect();
-                            let mut state = WEBRTC.lock();
+                            let mut registry = WEBRTC.lock();
+                            let Some(state) = registry.state_for_transport_mut(&transport) else {
+                                break;
+                            };
                             state.displays = converted;
                             // Complete a pending fetch_displays() request.
                             if let Some(sender) = state.pending_display_response.take() {
@@ -995,7 +1219,11 @@ pub fn webrtc_start_control_pump(
                         }
                     }
                     MSG_AUDIO_FRAME => {
-                        if crate::ENGINE.lock().audio_enabled {
+                        let audio_enabled = crate::ENGINE
+                            .lock()
+                            .with_session(&session, |state| state.audio_enabled)
+                            .unwrap_or(false);
+                        if audio_enabled {
                             if let (Some(callback), Ok(payload)) =
                                 (audio, message.parse_audio_frame())
                             {
@@ -1063,17 +1291,20 @@ pub fn webrtc_start_control_pump(
                         if let (Some(callback), Ok(ack)) = (&file, message.parse_file_ack()) {
                             let total = crate::engine::ENGINE
                                 .lock()
-                                .upload_totals
-                                .get(&ack.transfer_id)
-                                .copied()
+                                .with_session(&session, |state| {
+                                    state.upload_totals.get(&ack.transfer_id).copied()
+                                })
+                                .flatten()
                                 .unwrap_or(ack.bytes_received);
                             callback.on_progress(ack.transfer_id, ack.bytes_received, total);
                         }
                     }
                     MSG_DIR_LIST => {
                         if let Ok(listing) = message.parse_dir_list() {
-                            if let Some(sender) =
-                                WEBRTC.lock().pending_directory_response.take()
+                            if let Some(sender) = WEBRTC
+                                .lock()
+                                .state_for_transport_mut(&transport)
+                                .and_then(|state| state.pending_directory_response.take())
                             {
                                 let _ = sender.send(listing);
                             }
@@ -1086,4 +1317,70 @@ pub fn webrtc_start_control_pump(
             }
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session(generation: u64) -> crate::engine::SessionLease {
+        crate::engine::SessionLease::new(generation)
+    }
+
+    #[test]
+    fn stale_session_cannot_resolve_into_replacement_state() {
+        let old = session(101);
+        let replacement = session(102);
+        let mut registry = WebRtcEngineRegistry::default();
+        registry.insert(old.clone());
+        registry.insert(replacement.clone());
+
+        registry
+            .state_for_mut(&replacement)
+            .expect("replacement state")
+            .displays = vec![LuminaDisplay {
+            index: 7,
+            width: 1920,
+            height: 1080,
+            name: "replacement".into(),
+            primary: true,
+        }];
+        old.invalidate();
+
+        assert!(registry.state_for(&old).is_none());
+        assert!(registry.state_for_mut(&old).is_none());
+        assert_eq!(
+            registry
+                .state_for(&replacement)
+                .expect("replacement must remain isolated")
+                .displays[0]
+                .name,
+            "replacement"
+        );
+    }
+
+    #[test]
+    fn disconnecting_one_session_does_not_remove_another_session_state() {
+        let first = session(201);
+        let second = session(202);
+        let mut registry = WebRtcEngineRegistry::default();
+        registry.insert(first.clone());
+        registry.insert(second.clone());
+
+        assert!(registry.remove(&first).is_some());
+        assert!(registry.state_for(&first).is_none());
+        assert!(registry.state_for(&second).is_some());
+    }
+
+    #[test]
+    fn same_generation_with_a_foreign_lease_cannot_mutate_state() {
+        let owner = session(301);
+        let foreign = session(301);
+        let mut registry = WebRtcEngineRegistry::default();
+        registry.insert(owner.clone());
+
+        assert!(registry.state_for(&foreign).is_none());
+        assert!(registry.state_for_mut(&foreign).is_none());
+        assert!(registry.state_for(&owner).is_some());
+    }
 }

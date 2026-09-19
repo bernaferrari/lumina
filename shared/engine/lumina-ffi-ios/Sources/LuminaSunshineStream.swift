@@ -72,12 +72,18 @@ import VideoToolbox
         }
     }
     private func currentConnection() -> SunshineConnection? { lock.lock(); defer { lock.unlock() }; return connection }
-    @objc public func sendMouseMoveAbsolute(x: Float, y: Float) throws { try currentConnection()?.sendMouseMoveAbsolute(x: x, y: y) }
-    @objc public func sendMouseMoveRelative(dx: Float, dy: Float) throws { try currentConnection()?.sendMouseMoveRelative(dx: dx, dy: dy) }
-    @objc public func sendMouseButton(button: UInt8, pressed: Bool) throws { try currentConnection()?.sendMouseButton(button: button, pressed: pressed) }
-    @objc public func sendScroll(dx: Float, dy: Float) throws { try currentConnection()?.sendScroll(dx: dx, dy: dy) }
-    @objc public func sendKey(keyCode: UInt32, pressed: Bool) throws { try currentConnection()?.sendKey(keyCode: keyCode, pressed: pressed) }
-    @objc public func sendText(_ text: String) throws { try currentConnection()?.sendText(text: text) }
+    private func requireConnection() throws -> SunshineConnection {
+        guard let connection = currentConnection() else {
+            throw captureError("Sunshine stream is not connected.")
+        }
+        return connection
+    }
+    @objc public func sendMouseMoveAbsolute(x: Float, y: Float) throws { try requireConnection().sendMouseMoveAbsolute(x: x, y: y) }
+    @objc public func sendMouseMoveRelative(dx: Float, dy: Float) throws { try requireConnection().sendMouseMoveRelative(dx: dx, dy: dy) }
+    @objc public func sendMouseButton(button: UInt8, pressed: Bool) throws { try requireConnection().sendMouseButton(button: button, pressed: pressed) }
+    @objc public func sendScroll(dx: Float, dy: Float) throws { try requireConnection().sendScroll(dx: dx, dy: dy) }
+    @objc public func sendKey(keyCode: UInt32, pressed: Bool) throws { try requireConnection().sendKey(keyCode: keyCode, pressed: pressed) }
+    @objc public func sendText(_ text: String) throws { try requireConnection().sendText(text: text) }
     @objc public func stop() {
         lock.lock(); let connection = self.connection; self.connection = nil; lock.unlock()
         connection?.stop()
