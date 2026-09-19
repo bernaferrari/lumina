@@ -760,7 +760,11 @@ internal class NativeViewerSessionAdapter private constructor(
 
     fun sendTextInput(text: String) = native.sendTextInput(text)
 
+    fun desktopCompanionRequest(actionJson: String): String = native.desktopCompanionRequest(actionJson)
+
     fun displays(): List<RemoteDisplay> = native.displays().map(UniffiBridgeCore::toRemoteDisplay)
+
+    fun selectDisplay(index: Int) = native.selectDisplay(index.toUInt())
 
     fun startFramePump(callback: (RustVideoFrame) -> Unit) {
         native.startFramePump(

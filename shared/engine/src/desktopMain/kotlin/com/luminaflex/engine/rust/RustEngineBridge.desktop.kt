@@ -135,7 +135,7 @@ actual class RustEngineBridge actual constructor(
     }
 
     actual fun desktopCompanionRequest(actionJson: String): String =
-        UniffiBridgeCore.companionRequest(actionJson)
+        viewerSession?.desktopCompanionRequest(actionJson) ?: UniffiBridgeCore.companionRequest(actionJson)
 
     actual fun sendCurtain(enabled: Boolean) {
         UniffiBridgeCore.sendCurtain(enabled)
@@ -219,7 +219,7 @@ actual class RustEngineBridge actual constructor(
         viewerSession?.displays() ?: UniffiBridgeCore.fetchDisplays()
 
     actual fun selectDisplay(index: Int) {
-        UniffiBridgeCore.selectDisplay(index)
+        viewerSession?.selectDisplay(index) ?: UniffiBridgeCore.selectDisplay(index)
     }
 
     actual fun startAudio() {
