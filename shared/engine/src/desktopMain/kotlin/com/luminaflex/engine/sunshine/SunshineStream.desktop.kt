@@ -31,16 +31,13 @@ actual suspend fun sunshinePairClient(host: String, pin: String, identityJson: S
 }
 
 /**
- * The desktop fallback consumes Rust's bounded RGBA decoder. macOS also exposes
- * VideoToolbox-backed H.264/HEVC when the host offers those codecs; Linux and
- * Windows conservatively advertise AV1, the decoder guaranteed by this build.
+ * Ask the native decoder registry which Sunshine codecs can actually be
+ * constructed in this build and on this machine. An unavailable decoder is
+ * intentionally omitted rather than advertised optimistically.
  */
-actual fun sunshineAvailableCodecs(): Set<String> = buildSet {
-    add("av1")
-    if (isMacOs) {
-        add("h264")
-        add("hevc")
-    }
+actual fun sunshineAvailableCodecs(): Set<String> {
+    ensureSunshineNative()
+    return uniffi.lumina_ffi.sunshineAvailableCodecs().toSet()
 }
 
 actual fun sunshinePlaybackCapabilities(): Set<SunshinePlaybackCapability> = setOf(
@@ -132,9 +129,6 @@ private class DesktopSunshineSessionConnection(
         const val MAX_AUDIO_PACKETS_PER_POLL = 4
     }
 }
-
-private val isMacOs: Boolean
-    get() = System.getProperty("os.name").orEmpty().contains("Mac", ignoreCase = true)
 
 private val sunshineNativeReady by lazy {
     NativeLibraryLoader.ensureLoaded()
