@@ -112,6 +112,17 @@ class RuntimeIdentityTest {
     }
 
     @Test
+    fun generatedBuildProviderIsBoundedAndAvailableToTheDefaultBridge() {
+        val expected = GeneratedRuntimeIdentity.provider.expectedIdentity()
+
+        assertIs<RuntimeIdentity>(expected)
+        assertTrue(expected.sourceRevision.isNotBlank())
+        assertTrue(expected.buildId.isNotBlank())
+        assertTrue(expected.abiId.isNotBlank())
+        assertTrue(RuntimeIdentityContract.validateExpected(expected) == null)
+    }
+
+    @Test
     fun mismatchedIdentityFailsClosedBeforeNativeInitialization() {
         var initializeCalls = 0
 

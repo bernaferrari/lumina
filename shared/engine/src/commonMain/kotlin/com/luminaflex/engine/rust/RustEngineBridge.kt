@@ -2,9 +2,10 @@ package com.luminaflex.engine.rust
 
 import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.RemoteDisplay
-import com.luminaflex.engine.runtime.RuntimeIdentityProvider
 import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
+import com.luminaflex.engine.runtime.GeneratedRuntimeIdentity
+import com.luminaflex.engine.runtime.RuntimeIdentityProvider
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -18,7 +19,7 @@ import org.koin.core.annotation.Singleton
  */
 @Singleton
 expect class RustEngineBridge(
-    expectedRuntimeIdentityProvider: RuntimeIdentityProvider = RuntimeIdentityProvider.unavailable,
+    expectedRuntimeIdentityProvider: RuntimeIdentityProvider = GeneratedRuntimeIdentity.provider,
 ) {
     /** Serialized native identity; validate it before any ABI-dependent call. */
     fun runtimeIdentity(): String
