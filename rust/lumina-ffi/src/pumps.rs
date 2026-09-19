@@ -19,7 +19,8 @@ use lumina_transport::quic::VideoStream;
 use parking_lot::Mutex;
 
 use crate::control_api::dispatch_clipboard_payload;
-use crate::engine::{to_lumina_display, ENGINE};
+use crate::engine::{to_lumina_display, SessionLease, ENGINE};
+use crate::errors::LuminaFfiError;
 use crate::transport_registry::{NativeTransportKind, TransportLease};
 use crate::types::{
     AudioCallback, ChatCallback, ClipboardCallback, CollabCallback, EncodedPacketCallback,
@@ -135,7 +136,11 @@ fn spawn_packet_pump<F>(
                 continue;
             }
             last_timestamp = Some(packet.timestamp_us);
-            sampler.set_latency_ms(ENGINE.lock().latency_ms);
+            let current_latency = ENGINE
+                .lock()
+                .with_session(&transport.session(), |state| state.latency_ms)
+                .unwrap_or(latency_ms);
+            sampler.set_latency_ms(current_latency);
             sampler.record_frame(packet.timestamp_us, packet.payload.len());
             if !crate::engine::transport_is_current(&transport) {
                 break;
@@ -159,6 +164,16 @@ fn spawn_packet_pump<F>(
 
 #[uniffi::export]
 pub fn start_encoded_frame_pump(callback: Box<dyn EncodedPacketCallback>) {
+    let Some(session) = ENGINE.lock().current_session() else {
+        return;
+    };
+    let _ = start_encoded_frame_pump_for(session, callback);
+}
+
+pub(crate) fn start_encoded_frame_pump_for(
+    session: SessionLease,
+    callback: Box<dyn EncodedPacketCallback>,
+) -> Result<(), LuminaFfiError> {
     enum PumpSource {
         Moq {
             packet_rx: Arc<Mutex<tokio::sync::mpsc::Receiver<lumina_core::protocol::VideoPacket>>>,
@@ -173,39 +188,45 @@ pub fn start_encoded_frame_pump(callback: Box<dyn EncodedPacketCallback>) {
     }
 
     let (source, callback, metrics_callback, latency_ms) = {
-        let mut state = ENGINE.lock();
-        if !state.connected {
-            return;
-        }
-        let source = if state.moq_active {
-            let Some(packet_rx) = state.moq_packet_rx.clone() else {
-                return;
-            };
-            let Some(transport) = state.transport_lease(NativeTransportKind::Moq) else {
-                return;
-            };
-            PumpSource::Moq {
-                packet_rx,
-                transport,
-                decryptor: state.decryptor.clone(),
-            }
-        } else {
-            let Some(stream) = state.video_stream.take() else {
-                return;
-            };
-            let Some(transport) = state.transport_lease(NativeTransportKind::Quic) else {
-                return;
-            };
-            PumpSource::Quic {
-                stream,
-                decryptor: state.decryptor.clone(),
-                transport,
-            }
-        };
-        let callback: Arc<dyn EncodedPacketCallback> = Arc::from(callback);
-        let metrics_callback = state.metrics_callback.clone();
-        let latency_ms = state.latency_ms;
-        (source, callback, metrics_callback, latency_ms)
+        let mut registry = ENGINE.lock();
+        registry
+            .with_session_mut(&session, |state| {
+                if !state.connected {
+                    return Err(LuminaFfiError::NotInitialized);
+                }
+                let source = if state.moq_active {
+                    let packet_rx = state
+                        .moq_packet_rx
+                        .clone()
+                        .ok_or(LuminaFfiError::NotInitialized)?;
+                    let transport = state
+                        .transport_lease(NativeTransportKind::Moq)
+                        .ok_or(LuminaFfiError::NotInitialized)?;
+                    PumpSource::Moq {
+                        packet_rx,
+                        transport,
+                        decryptor: state.decryptor.clone(),
+                    }
+                } else {
+                    let stream = state
+                        .video_stream
+                        .take()
+                        .ok_or(LuminaFfiError::NotInitialized)?;
+                    let transport = state
+                        .transport_lease(NativeTransportKind::Quic)
+                        .ok_or(LuminaFfiError::NotInitialized)?;
+                    PumpSource::Quic {
+                        stream,
+                        decryptor: state.decryptor.clone(),
+                        transport,
+                    }
+                };
+                let callback: Arc<dyn EncodedPacketCallback> = Arc::from(callback);
+                let metrics_callback = state.metrics_callback.clone();
+                let latency_ms = state.latency_ms;
+                Ok((source, callback, metrics_callback, latency_ms))
+            })
+            .ok_or(LuminaFfiError::NotInitialized)??
     };
 
     match source {
@@ -240,69 +261,134 @@ pub fn start_encoded_frame_pump(callback: Box<dyn EncodedPacketCallback>) {
             );
         }
     }
+    Ok(())
 }
 
 #[uniffi::export]
 pub fn start_frame_pump(callback: Box<dyn FrameCallback>) {
-    let mut state = ENGINE.lock();
-    let transport_kind = if state.moq_active {
-        NativeTransportKind::Moq
-    } else {
-        NativeTransportKind::Quic
-    };
-    let Some(transport) = state.transport_lease(transport_kind) else {
+    let Some(session) = ENGINE.lock().current_session() else {
         return;
     };
-    state.frame_callback = Some(Arc::from(callback));
+    let _ = start_frame_pump_for(session, callback);
+}
 
-    if !state.connected {
-        return;
+pub(crate) fn start_frame_pump_for(
+    session: SessionLease,
+    callback: Box<dyn FrameCallback>,
+) -> Result<(), LuminaFfiError> {
+    enum PumpSource {
+        Moq {
+            packet_rx: Arc<Mutex<tokio::sync::mpsc::Receiver<lumina_core::protocol::VideoPacket>>>,
+            transport: TransportLease,
+            decryptor: Option<Arc<Mutex<Decryptor>>>,
+            negotiated_codec: lumina_core::capabilities::VideoCodec,
+        },
+        Quic {
+            stream: VideoStream,
+            transport: TransportLease,
+            decryptor: Option<Arc<Mutex<Decryptor>>>,
+            negotiated_codec: lumina_core::capabilities::VideoCodec,
+        },
     }
-    if state.moq_active {
-        let Some(packet_rx) = state.moq_packet_rx.clone() else {
-            return;
-        };
-        let Some(callback) = state.frame_callback.clone() else {
-            return;
-        };
-        let metrics_callback = state.metrics_callback.clone();
-        let latency_ms = state.latency_ms;
-        crate::moq_transport::spawn_moq_frame_pump(
+
+    let source = {
+        let mut registry = ENGINE.lock();
+        registry
+            .with_session_mut(&session, |state| {
+                state.frame_callback = Some(Arc::from(callback));
+                if !state.connected {
+                    return Err(LuminaFfiError::NotInitialized);
+                }
+                let negotiated_codec = state.negotiated_caps.video_codec;
+                if state.moq_active {
+                    let packet_rx = state
+                        .moq_packet_rx
+                        .clone()
+                        .ok_or(LuminaFfiError::NotInitialized)?;
+                    let transport = state
+                        .transport_lease(NativeTransportKind::Moq)
+                        .ok_or(LuminaFfiError::NotInitialized)?;
+                    Ok(PumpSource::Moq {
+                        packet_rx,
+                        transport,
+                        decryptor: state.decryptor.clone(),
+                        negotiated_codec,
+                    })
+                } else {
+                    let stream = state
+                        .video_stream
+                        .take()
+                        .ok_or(LuminaFfiError::NotInitialized)?;
+                    let transport = state
+                        .transport_lease(NativeTransportKind::Quic)
+                        .ok_or(LuminaFfiError::NotInitialized)?;
+                    Ok(PumpSource::Quic {
+                        stream,
+                        transport,
+                        decryptor: state.decryptor.clone(),
+                        negotiated_codec,
+                    })
+                }
+            })
+            .ok_or(LuminaFfiError::NotInitialized)??
+    };
+
+    let state = ENGINE.lock();
+    let (metrics_callback, latency_ms) = state
+        .with_session(&session, |state| {
+            (state.metrics_callback.clone(), state.latency_ms)
+        })
+        .ok_or(LuminaFfiError::NotInitialized)?;
+    drop(state);
+
+    let (stream, transport, callback, decryptor, negotiated_codec) = match source {
+        PumpSource::Moq {
             packet_rx,
             transport,
-            state.decryptor.clone(),
-            state.negotiated_caps.video_codec,
-            callback,
-            metrics_callback,
-            latency_ms,
-        );
-        return;
-    }
-    let Some(stream) = state.video_stream.take() else {
-        return;
+            decryptor,
+            negotiated_codec,
+        } => {
+            let Some(callback) = ENGINE
+                .lock()
+                .with_session(&session, |state| state.frame_callback.clone())
+                .flatten()
+            else {
+                return Err(LuminaFfiError::NotInitialized);
+            };
+            crate::moq_transport::spawn_moq_frame_pump(
+                packet_rx,
+                transport,
+                decryptor,
+                negotiated_codec,
+                callback,
+                metrics_callback,
+                latency_ms,
+            );
+            return Ok(());
+        }
+        PumpSource::Quic {
+            stream,
+            transport,
+            decryptor,
+            negotiated_codec,
+        } => {
+            let Some(callback) = ENGINE
+                .lock()
+                .with_session(&session, |state| state.frame_callback.clone())
+                .flatten()
+            else {
+                return Err(LuminaFfiError::NotInitialized);
+            };
+            (stream, transport, callback, decryptor, negotiated_codec)
+        }
     };
-    let Some(callback) = state.frame_callback.clone() else {
-        tracing::warn!("start_frame_pump invoked without a registered callback");
-        return;
-    };
-    let metrics_callback = state.metrics_callback.clone();
-    let latency_ms = state.latency_ms;
-    let decryptor = state.decryptor.clone();
 
     #[cfg(not(feature = "software-decode"))]
     {
-        let _ = (
-            stream,
-            transport,
-            callback,
-            metrics_callback,
-            latency_ms,
-            decryptor,
-        );
+        let _ = (stream, transport, callback, decryptor, negotiated_codec);
         tracing::warn!(
             "start_frame_pump requires software-decode feature; use start_encoded_frame_pump"
         );
-        return;
     }
 
     #[cfg(feature = "software-decode")]
@@ -312,7 +398,6 @@ pub fn start_frame_pump(callback: Box<dyn FrameCallback>) {
             return;
         };
         let mut stream = stream;
-        let negotiated_codec = ENGINE.lock().negotiated_caps.video_codec;
         let Ok(mut decoder) = VideoDecoder::try_new(negotiated_codec) else {
             tracing::error!("failed to create software {:?} decoder", negotiated_codec);
             return;
@@ -343,12 +428,27 @@ pub fn start_frame_pump(callback: Box<dyn FrameCallback>) {
             }
         });
     });
+    Ok(())
 }
 
 #[uniffi::export]
 pub fn start_metrics_pump(callback: Box<dyn MetricsCallback>) {
-    let mut state = ENGINE.lock();
-    state.metrics_callback = Some(Arc::from(callback));
+    let Some(session) = ENGINE.lock().current_session() else {
+        return;
+    };
+    let _ = start_metrics_pump_for(session, callback);
+}
+
+pub(crate) fn start_metrics_pump_for(
+    session: SessionLease,
+    callback: Box<dyn MetricsCallback>,
+) -> Result<(), LuminaFfiError> {
+    ENGINE
+        .lock()
+        .with_session_mut(&session, |state| {
+            state.metrics_callback = Some(Arc::from(callback));
+        })
+        .ok_or(LuminaFfiError::NotInitialized)
 }
 
 #[uniffi::export]
@@ -359,30 +459,67 @@ pub fn start_control_pump(
     audio_callback: Box<dyn AudioCallback>,
     chat_callback: Box<dyn ChatCallback>,
 ) {
-    let mut state = ENGINE.lock();
-    let transport_kind = if state.moq_active {
-        NativeTransportKind::Moq
-    } else {
-        NativeTransportKind::Quic
-    };
-    let Some(transport) = state.transport_lease(transport_kind) else {
+    let Some(session) = ENGINE.lock().current_session() else {
         return;
     };
-    let control_generation = state.control_generation;
-    state.clipboard_callback = Some(Arc::from(clipboard_callback));
-    state.file_callback = Some(Arc::from(file_callback));
-    state.collab_callback = Some(Arc::from(collab_callback));
-    state.audio_callback = Some(Arc::from(audio_callback));
-    state.chat_callback = Some(Arc::from(chat_callback));
+    let _ = start_control_pump_for(
+        session,
+        clipboard_callback,
+        file_callback,
+        collab_callback,
+        audio_callback,
+        chat_callback,
+    );
+}
 
-    let Some(mut control) = state.control_receiver.take() else {
-        return;
+pub(crate) fn start_control_pump_for(
+    session: SessionLease,
+    clipboard_callback: Box<dyn ClipboardCallback>,
+    file_callback: Box<dyn FileTransferCallback>,
+    collab_callback: Box<dyn CollabCallback>,
+    audio_callback: Box<dyn AudioCallback>,
+    chat_callback: Box<dyn ChatCallback>,
+) -> Result<(), LuminaFfiError> {
+    let (transport, control_generation, mut control, clipboard, file, collab, audio, chat) = {
+        let mut registry = ENGINE.lock();
+        registry
+            .with_session_mut(&session, |state| {
+                if !state.connected {
+                    return Err(LuminaFfiError::NotInitialized);
+                }
+                let transport_kind = if state.moq_active {
+                    NativeTransportKind::Moq
+                } else {
+                    NativeTransportKind::Quic
+                };
+                let transport = state
+                    .transport_lease(transport_kind)
+                    .ok_or(LuminaFfiError::NotInitialized)?;
+                let control_generation = state.control_generation;
+                state.clipboard_callback = Some(Arc::from(clipboard_callback));
+                state.file_callback = Some(Arc::from(file_callback));
+                state.collab_callback = Some(Arc::from(collab_callback));
+                state.audio_callback = Some(Arc::from(audio_callback));
+                state.chat_callback = Some(Arc::from(chat_callback));
+
+                let control = state
+                    .control_receiver
+                    .take()
+                    .ok_or(LuminaFfiError::NotInitialized)?;
+                Ok((
+                    transport,
+                    control_generation,
+                    control,
+                    state.clipboard_callback.clone(),
+                    state.file_callback.clone(),
+                    state.collab_callback.clone(),
+                    state.audio_callback.clone(),
+                    state.chat_callback.clone(),
+                ))
+            })
+            .ok_or(LuminaFfiError::NotInitialized)??
     };
-    let clipboard = state.clipboard_callback.clone();
-    let file = state.file_callback.clone();
-    let collab = state.collab_callback.clone();
-    let audio = state.audio_callback.clone();
-    let chat = state.chat_callback.clone();
+    let pump_session = session.clone();
 
     thread::spawn(move || {
         let Ok(runtime) = tokio::runtime::Runtime::new() else {
@@ -405,7 +542,8 @@ pub fn start_control_pump(
                         // until the request timeout keeps the Kotlin session
                         // falsely connected and delays reconnect recovery.
                         tracing::warn!("control channel closed: {error}");
-                        crate::companion_api::clear_pending_companion_for_generation(
+                        crate::companion_api::clear_pending_companion_for_session(
+                            &pump_session,
                             control_generation,
                             "control stream disconnected",
                         );
@@ -422,7 +560,10 @@ pub fn start_control_pump(
                 match message.kind {
                     MSG_COMPANION_RESPONSE => {
                         if let Ok(response) = message.parse_companion_response() {
-                            crate::companion_api::complete_companion_response(response);
+                            crate::companion_api::complete_companion_response_for(
+                                &pump_session,
+                                response,
+                            );
                         }
                     }
                     MSG_CLIPBOARD => {
@@ -446,9 +587,10 @@ pub fn start_control_pump(
                         {
                             let total = ENGINE
                                 .lock()
-                                .upload_totals
-                                .get(&ack.transfer_id)
-                                .copied()
+                                .with_session(&pump_session, |state| {
+                                    state.upload_totals.get(&ack.transfer_id).copied()
+                                })
+                                .flatten()
                                 .unwrap_or(ack.bytes_received);
                             callback.on_progress(
                                 ack.transfer_id,
@@ -459,20 +601,21 @@ pub fn start_control_pump(
                     }
                     MSG_DISPLAY_LIST => {
                         if let Ok(displays) = message.parse_display_list() {
-                            let mut state = ENGINE.lock();
-                            state.displays = displays.iter().map(to_lumina_display).collect();
-                            if let Some(response) = state.pending_display_response.take() {
-                                let _ = response.send(displays);
-                            }
+                            let _ = ENGINE.lock().with_session_mut(&pump_session, |state| {
+                                state.displays = displays.iter().map(to_lumina_display).collect();
+                                if let Some(response) = state.pending_display_response.take() {
+                                    let _ = response.send(displays);
+                                }
+                            });
                         }
                     }
                     MSG_DIR_LIST => {
                         if let Ok(listing) = message.parse_dir_list() {
-                            if let Some(response) =
-                                ENGINE.lock().pending_directory_response.take()
-                            {
-                                let _ = response.send(listing);
-                            }
+                            let _ = ENGINE.lock().with_session_mut(&pump_session, |state| {
+                                if let Some(response) = state.pending_directory_response.take() {
+                                    let _ = response.send(listing);
+                                }
+                            });
                         }
                     }
                     MSG_FILE_CHUNK => {
@@ -526,7 +669,11 @@ pub fn start_control_pump(
                         }
                     }
                     MSG_AUDIO_FRAME => {
-                        if ENGINE.lock().audio_enabled {
+                        let audio_enabled = ENGINE
+                            .lock()
+                            .with_session(&pump_session, |state| state.audio_enabled)
+                            .unwrap_or(false);
+                        if audio_enabled {
                             if let (Some(callback), Ok(payload)) =
                                 (audio.clone(), message.parse_audio_frame())
                             {
@@ -551,16 +698,26 @@ pub fn start_control_pump(
                     MSG_VIEWER_VIDEO => {}
                     MSG_SWITCH_SIDES => {
                         // Reverse control: flip this viewer's input-direction flag.
-                        let mut state = ENGINE.lock();
-                        state.switched_sides = !state.switched_sides;
-                        tracing::info!(
-                            "viewer switch-sides: input reversed ({}active)",
-                            if state.switched_sides { "" } else { "in" }
-                        );
+                        if let Some(switched_sides) = ENGINE
+                            .lock()
+                            .with_session_mut(&pump_session, |state| {
+                                state.switched_sides = !state.switched_sides;
+                                state.switched_sides
+                            })
+                        {
+                            tracing::info!(
+                                "viewer switch-sides: input reversed ({}active)",
+                                if switched_sides { "" } else { "in" }
+                            );
+                        }
                     }
                     MSG_INPUT => {
                         // Only apply remote input locally when reverse control is active.
-                        if ENGINE.lock().switched_sides {
+                        let switched_sides = ENGINE
+                            .lock()
+                            .with_session(&pump_session, |state| state.switched_sides)
+                            .unwrap_or(false);
+                        if switched_sides {
                             match message.parse_input_json() {
                                 Ok(json) => crate::host::host_forward_input(json),
                                 Err(error) => {
@@ -581,4 +738,5 @@ pub fn start_control_pump(
             }
         });
     });
+    Ok(())
 }
