@@ -8,13 +8,29 @@ import com.luminaflex.engine.runtime.RuntimeIdentityGate
 import com.luminaflex.engine.runtime.RuntimeIdentityProvider
 import com.luminaflex.engine.security.bindSecretCipherBackend
 import org.koin.core.annotation.Singleton
+import uniffi.lumina_ffi.AudioCallback
+import uniffi.lumina_ffi.ChatCallback
+import uniffi.lumina_ffi.ClipboardCallback
+import uniffi.lumina_ffi.CollabCallback
+import uniffi.lumina_ffi.FileTransferCallback
 import uniffi.lumina_ffi.FrameCallback
+import uniffi.lumina_ffi.MetricsCallback
+import uniffi.lumina_ffi.NativeViewerSession
 
 @Singleton
 actual class RustEngineBridge actual constructor(
     private val expectedRuntimeIdentityProvider: RuntimeIdentityProvider,
 ) {
     private val serializer = RustBridgeSerializer()
+
+    /**
+     * Desktop QUIC owns a native session handle for its entire initialized
+     * lifetime. The legacy free-function facade remains available below only
+     * for shared methods that are also used by WebRTC before a QUIC handle
+     * exists.
+     */
+    @Volatile
+    private var viewerSession: NativeViewerSession? = null
 
     init {
         // Register the Rust credential AEAD as the domain's preferred cipher
@@ -30,21 +46,30 @@ actual class RustEngineBridge actual constructor(
             provider = expectedRuntimeIdentityProvider,
             nativeIdentity = { runtimeIdentity() },
             initializeNative = {
-                UniffiBridgeCore.initialize(sessionId, relayEndpoint, capabilitiesJson)
+                val next = NativeViewerSession.open(sessionId, relayEndpoint, capabilitiesJson)
+                val previous = viewerSession
+                viewerSession = next
+                previous?.close()
             },
         )
     }
 
     actual fun connect() {
-        UniffiBridgeCore.connect()
+        requireViewerSession().connect()
     }
 
     actual fun disconnect() {
-        UniffiBridgeCore.disconnect()
+        val session = viewerSession ?: return
+        viewerSession = null
+        try {
+            session.disconnect()
+        } finally {
+            session.close()
+        }
     }
 
     actual fun startFramePump(callback: (RustVideoFrame) -> Unit) {
-        uniffi.lumina_ffi.startFramePump(
+        requireViewerSession().startFramePump(
             object : FrameCallback {
                 override fun onFrame(frame: uniffi.lumina_ffi.LuminaVideoFrame) {
                     callback(
@@ -62,7 +87,13 @@ actual class RustEngineBridge actual constructor(
     }
 
     actual fun startMetricsPump(callback: (RustStreamMetrics) -> Unit) {
-        UniffiBridgeCore.startMetricsPump(callback)
+        requireViewerSession().startMetricsPump(
+            object : MetricsCallback {
+                override fun onMetrics(metrics: uniffi.lumina_ffi.LuminaStreamMetrics) {
+                    callback(metrics.toRustStreamMetrics())
+                }
+            },
+        )
     }
 
     actual fun startControlPump(
@@ -74,14 +105,45 @@ actual class RustEngineBridge actual constructor(
         audioCallback: (Long, Int, Int, ByteArray) -> Unit,
         chatCallback: (String, Boolean, Long) -> Unit,
     ) {
-        UniffiBridgeCore.startControlPump(
-            clipboardTextCallback,
-            clipboardImageCallback,
-            fileProgressCallback,
-            collabCursorCallback,
-            collabParticipantCallback,
-            audioCallback,
-            chatCallback,
+        requireViewerSession().startControlPump(
+            clipboardCallback = object : ClipboardCallback {
+                override fun onClipboard(text: String) {
+                    clipboardTextCallback(text)
+                }
+
+                override fun onClipboardImage(mimeType: String, data: ByteArray) {
+                    clipboardImageCallback(mimeType, data)
+                }
+            },
+            fileCallback = object : FileTransferCallback {
+                override fun onProgress(transferId: String, bytesTransferred: ULong, totalBytes: ULong) {
+                    fileProgressCallback(transferId, bytesTransferred.toLong(), totalBytes.toLong())
+                }
+            },
+            collabCallback = object : CollabCallback {
+                override fun onCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean) {
+                    collabCursorCallback(participantId, name, x, y, active)
+                }
+
+                override fun onParticipant(participantId: String, name: String, joined: Boolean) {
+                    collabParticipantCallback(participantId, name, joined)
+                }
+            },
+            audioCallback = object : AudioCallback {
+                override fun onAudioFrame(
+                    timestampUs: ULong,
+                    sampleRate: UInt,
+                    channels: UByte,
+                    samples: ByteArray,
+                ) {
+                    audioCallback(timestampUs.toLong(), sampleRate.toInt(), channels.toInt(), samples)
+                }
+            },
+            chatCallback = object : ChatCallback {
+                override fun onChat(text: String, fromHost: Boolean, timestampUs: ULong) {
+                    chatCallback(text, fromHost, timestampUs.toLong())
+                }
+            },
         )
     }
 
@@ -94,7 +156,7 @@ actual class RustEngineBridge actual constructor(
     }
 
     actual fun setSessionCredential(credential: String?) {
-        UniffiBridgeCore.setSessionCredential(credential)
+        viewerSession?.setCredential(credential) ?: UniffiBridgeCore.setSessionCredential(credential)
     }
 
     actual fun startHost(bindAddr: String, certPath: String, fps: Int) {
@@ -128,7 +190,7 @@ actual class RustEngineBridge actual constructor(
     }
 
     actual fun sendInput(serialized: String) {
-        UniffiBridgeCore.sendInput(serialized)
+        viewerSession?.sendInput(serialized) ?: UniffiBridgeCore.sendInput(serialized)
     }
 
     actual fun desktopCompanionRequest(actionJson: String): String =
@@ -209,9 +271,11 @@ actual class RustEngineBridge actual constructor(
 
     actual fun requestRemoteFileDownload(path: String): String = UniffiBridgeCore.requestRemoteFileDownload(path)
 
-    actual fun getDisplays(): List<RemoteDisplay> = UniffiBridgeCore.getDisplays()
+    actual fun getDisplays(): List<RemoteDisplay> =
+        viewerSession?.displays()?.map(UniffiBridgeCore::toRemoteDisplay) ?: UniffiBridgeCore.getDisplays()
 
-    actual fun fetchDisplays(): List<RemoteDisplay> = UniffiBridgeCore.fetchDisplays()
+    actual fun fetchDisplays(): List<RemoteDisplay> =
+        viewerSession?.displays()?.map(UniffiBridgeCore::toRemoteDisplay) ?: UniffiBridgeCore.fetchDisplays()
 
     actual fun selectDisplay(index: Int) {
         UniffiBridgeCore.selectDisplay(index)
@@ -227,6 +291,13 @@ actual class RustEngineBridge actual constructor(
 
     actual fun sendAudio(samples: ByteArray) {
         UniffiBridgeCore.sendAudio(samples)
+    }
+
+    private fun requireViewerSession(): NativeViewerSession =
+        checkNotNull(viewerSession) { "Desktop QUIC viewer session is not initialized" }
+
+    internal fun sendTextInputForDesktop(text: String) {
+        viewerSession?.sendTextInput(text) ?: UniffiBridgeCore.sendTextInput(text)
     }
 
     actual fun serializeCapabilities(capability: Capability, hostAddress: String?, certPath: String?): String =
@@ -271,5 +342,24 @@ actual class RustEngineBridge actual constructor(
 }
 
 actual fun RustEngineBridge.sendTextInput(text: String) {
-    UniffiBridgeCore.sendTextInput(text)
+    sendTextInputForDesktop(text)
 }
+
+private fun uniffi.lumina_ffi.LuminaStreamMetrics.toRustStreamMetrics() = RustStreamMetrics(
+    latencyMs = latencyMs,
+    fps = fps,
+    bitrateKbps = bitrateKbps,
+    packetLoss = packetLoss,
+    jitterMs = jitterMs,
+    deliveredFrames = deliveredFrames.toLong(),
+    deliveredFps = deliveredFps,
+    decodedFrames = decodedFrames.toLong(),
+    decodedFps = decodedFps,
+    presentedFrames = presentedFrames.toLong(),
+    presentedFps = presentedFps,
+    frameAgeMs = frameAgeMs,
+    queueDepth = queueDepth.toInt(),
+    queueCapacity = queueCapacity.toInt(),
+    backpressureMs = backpressureMs,
+    backpressureEvents = backpressureEvents.toLong(),
+)
