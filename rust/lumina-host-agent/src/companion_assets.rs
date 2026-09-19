@@ -9,6 +9,7 @@ use lumina_core::companion::{CompanionAsset, CompanionPreview};
 use parking_lot::Mutex;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -17,8 +18,7 @@ const MAX_ICON_BYTES: u64 = 256 * 1024;
 const MAX_ICON_PX: u32 = 64;
 const MAX_SOURCE_PX: u32 = 512;
 const MAX_WALK_ENTRIES: usize = 4_000;
-const MAX_CACHE_ENTRIES: usize = 256;
-const MAX_CACHE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_NAMED_CACHE_ENTRIES: usize = 512;
 const MAX_CONTENT_CACHE_ENTRIES: usize = 256;
 const MAX_CONTENT_CACHE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_DESKTOP_ENTRIES: usize = 512;
@@ -33,11 +33,6 @@ const PREVIEW_MAX_PX: u32 = 512;
 const PREVIEW_MAX_OUTPUT_BYTES: usize = 192 * 1024;
 const PREVIEW_MAX_ENCODE_ATTEMPTS: usize = 24;
 
-struct CachedIcon {
-    created: Instant,
-    asset: Option<CompanionAsset>,
-}
-
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 struct AssetDigest {
     first: u64,
@@ -45,89 +40,251 @@ struct AssetDigest {
     length: u32,
 }
 
+impl AssetDigest {
+    fn hex(self) -> String {
+        format!("{:016x}{:016x}{:08x}", self.first, self.second, self.length)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum AssetVariant {
+    Icon,
+    Glyph,
+    Preview,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct ContentKey {
+    digest: AssetDigest,
+    variant: AssetVariant,
+}
+
+#[derive(Clone, Debug)]
+struct NamedAsset {
+    created: Instant,
+    last_used: Instant,
+    sequence: u64,
+    revision: String,
+    content: ContentKey,
+}
+
 #[derive(Clone)]
 struct CachedAsset {
     created: Instant,
+    last_used: Instant,
+    sequence: u64,
     asset: CompanionAsset,
+    resident_bytes: usize,
 }
 
 struct BoundedAssetCache {
-    entries: HashMap<AssetDigest, CachedAsset>,
+    content: HashMap<ContentKey, CachedAsset>,
+    named: HashMap<String, NamedAsset>,
     max_entries: usize,
     max_bytes: usize,
+    max_named_entries: usize,
+    next_sequence: u64,
 }
 
 impl BoundedAssetCache {
     fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self::with_named_limit(max_entries, max_bytes, max_entries.max(1))
+    }
+
+    fn with_named_limit(max_entries: usize, max_bytes: usize, max_named_entries: usize) -> Self {
         Self {
-            entries: HashMap::new(),
+            content: HashMap::new(),
+            named: HashMap::new(),
             max_entries,
             max_bytes,
+            max_named_entries,
+            next_sequence: 0,
         }
     }
 
+    fn next_sequence(&mut self) -> u64 {
+        let sequence = self.next_sequence;
+        self.next_sequence = self.next_sequence.wrapping_add(1);
+        sequence
+    }
+
     fn get(&mut self, key: AssetDigest) -> Option<CompanionAsset> {
-        let cached = self.entries.get(&key)?;
-        if cached.created.elapsed() >= CACHE_TTL {
-            self.entries.remove(&key);
+        self.get_content(ContentKey {
+            digest: key,
+            variant: AssetVariant::Icon,
+        })
+    }
+
+    fn get_content(&mut self, key: ContentKey) -> Option<CompanionAsset> {
+        let expired = self
+            .content
+            .get(&key)
+            .map(|cached| cached.created.elapsed() >= CACHE_TTL)?;
+        if expired {
+            self.remove_content(key);
             return None;
         }
+        let sequence = self.next_sequence();
+        let cached = self.content.get_mut(&key)?;
+        cached.last_used = Instant::now();
+        cached.sequence = sequence;
         Some(cached.asset.clone())
     }
 
     fn insert(&mut self, key: AssetDigest, asset: CompanionAsset) {
-        self.entries.remove(&key);
-        let bytes = asset.data_base64.len();
+        self.insert_content(
+            ContentKey {
+                digest: key,
+                variant: AssetVariant::Icon,
+            },
+            asset,
+        );
+    }
+
+    fn insert_content(&mut self, key: ContentKey, asset: CompanionAsset) -> bool {
+        let resident_bytes = asset_resident_bytes(&asset);
+        if self.max_entries == 0 || resident_bytes > self.max_bytes {
+            return false;
+        }
         self.evict_expired();
-        while !self.entries.is_empty()
-            && (self.entries.len() >= self.max_entries
-                || self.total_bytes().saturating_add(bytes) > self.max_bytes)
+        self.remove_content(key);
+        while !self.content.is_empty()
+            && (self.content.len() >= self.max_entries
+                || self.total_bytes().saturating_add(resident_bytes) > self.max_bytes)
         {
             let Some(oldest) = self
-                .entries
+                .content
                 .iter()
-                .min_by_key(|(_, value)| value.created)
+                .min_by_key(|(_, value)| (value.last_used, value.sequence))
                 .map(|(key, _)| *key)
             else {
                 break;
             };
-            self.entries.remove(&oldest);
+            self.remove_content(oldest);
         }
-        if self.max_entries > 0 && bytes <= self.max_bytes {
-            self.entries.insert(
-                key,
-                CachedAsset {
-                    created: Instant::now(),
-                    asset,
-                },
-            );
+        let now = Instant::now();
+        let sequence = self.next_sequence();
+        self.content.insert(
+            key,
+            CachedAsset {
+                created: now,
+                last_used: now,
+                sequence,
+                asset,
+                resident_bytes,
+            },
+        );
+        true
+    }
+
+    fn get_named(&mut self, identity: &str, revision: &str) -> Option<CompanionAsset> {
+        let Some((content, stale)) = self.named.get(identity).map(|entry| {
+            (
+                entry.content,
+                entry.created.elapsed() >= CACHE_TTL || entry.revision != revision,
+            )
+        }) else {
+            return None;
+        };
+        if stale {
+            self.named.remove(identity);
+            return None;
         }
+        let asset = self.get_content(content);
+        if asset.is_none() {
+            self.named.remove(identity);
+            return None;
+        }
+        let sequence = self.next_sequence();
+        if let Some(entry) = self.named.get_mut(identity) {
+            entry.last_used = Instant::now();
+            entry.sequence = sequence;
+        }
+        asset
+    }
+
+    fn bind_named(
+        &mut self,
+        identity: String,
+        revision: String,
+        content: ContentKey,
+        asset: CompanionAsset,
+    ) {
+        if !self.content.contains_key(&content) {
+            self.insert_content(content, asset);
+        }
+        if !self.content.contains_key(&content) {
+            return;
+        }
+        self.named.remove(&identity);
+        while self.named.len() >= self.max_named_entries {
+            let Some(oldest) = self
+                .named
+                .iter()
+                .min_by_key(|(_, value)| (value.last_used, value.sequence))
+                .map(|(key, _)| key.clone())
+            else {
+                break;
+            };
+            self.named.remove(&oldest);
+        }
+        let now = Instant::now();
+        let sequence = self.next_sequence();
+        self.named.insert(
+            identity,
+            NamedAsset {
+                created: now,
+                last_used: now,
+                sequence,
+                revision,
+                content,
+            },
+        );
+    }
+
+    fn invalidate_identity(&mut self, identity: &str) {
+        self.named.remove(identity);
+    }
+
+    fn invalidate_prefix(&mut self, prefix: &str) {
+        self.named
+            .retain(|identity, _| !identity.starts_with(prefix));
     }
 
     fn evict_expired(&mut self) {
-        self.entries
+        let expired = self
+            .content
+            .iter()
+            .filter(|(_, value)| value.created.elapsed() >= CACHE_TTL)
+            .map(|(key, _)| *key)
+            .collect::<Vec<_>>();
+        for key in expired {
+            self.remove_content(key);
+        }
+        self.named
             .retain(|_, value| value.created.elapsed() < CACHE_TTL);
     }
 
+    fn remove_content(&mut self, key: ContentKey) {
+        self.content.remove(&key);
+        self.named.retain(|_, value| value.content != key);
+    }
+
     fn total_bytes(&self) -> usize {
-        self.entries
+        self.content
             .values()
-            .map(|value| value.asset.data_base64.len())
+            .map(|value| value.resident_bytes)
             .sum()
     }
 }
 
-fn cache() -> &'static Mutex<HashMap<String, CachedIcon>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, CachedIcon>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn content_cache() -> &'static Mutex<BoundedAssetCache> {
+fn asset_cache() -> &'static Mutex<BoundedAssetCache> {
     static CACHE: OnceLock<Mutex<BoundedAssetCache>> = OnceLock::new();
     CACHE.get_or_init(|| {
-        Mutex::new(BoundedAssetCache::new(
+        Mutex::new(BoundedAssetCache::with_named_limit(
             MAX_CONTENT_CACHE_ENTRIES,
             MAX_CONTENT_CACHE_BYTES,
+            MAX_NAMED_CACHE_ENTRIES,
         ))
     })
 }
@@ -151,58 +308,39 @@ fn asset_digest(bytes: &[u8]) -> AssetDigest {
     }
 }
 
-fn cache_named(key: String, asset: Option<CompanionAsset>) {
-    let mut entries = cache().lock();
-    entries.remove(&key);
-    entries.retain(|_, value| value.created.elapsed() < CACHE_TTL);
-    let bytes = asset
-        .as_ref()
-        .map(|value| value.data_base64.len())
-        .unwrap_or_default();
-    while !entries.is_empty()
-        && (entries.len() >= MAX_CACHE_ENTRIES
-            || entries
-                .values()
-                .map(|value| {
-                    value
-                        .asset
-                        .as_ref()
-                        .map(|asset| asset.data_base64.len())
-                        .unwrap_or_default()
-                })
-                .sum::<usize>()
-                .saturating_add(bytes)
-                > MAX_CACHE_BYTES)
-    {
-        let Some(oldest) = entries
-            .iter()
-            .min_by_key(|(_, value)| value.created)
-            .map(|(key, _)| key.clone())
-        else {
-            break;
-        };
-        entries.remove(&oldest);
+fn content_key(bytes: &[u8], variant: AssetVariant) -> ContentKey {
+    ContentKey {
+        digest: asset_digest(bytes),
+        variant,
     }
-    entries.insert(
-        key,
-        CachedIcon {
-            created: Instant::now(),
-            asset,
-        },
-    );
+}
+
+fn asset_resident_bytes(asset: &CompanionAsset) -> usize {
+    let decoded = u64::from(asset.width)
+        .saturating_mul(u64::from(asset.height))
+        .saturating_mul(4);
+    asset
+        .data_base64
+        .len()
+        .saturating_add(decoded.min(usize::MAX as u64) as usize)
+}
+
+fn source_revision(path: &Path) -> Option<String> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let modified = metadata
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some(format!("{}:{modified}", metadata.len()))
 }
 
 pub(super) fn app_icon(app: &str) -> Option<CompanionAsset> {
     let name = safe_name(app)?;
-    if let Some(cached) = cache().lock().get(&name) {
-        if cached.created.elapsed() < CACHE_TTL {
-            return cached.asset.clone();
-        }
-    }
-    cache().lock().remove(&name);
-    let asset = icon_path(&name).and_then(|path| load_icon(&path));
-    cache_named(name, asset.clone());
-    asset
+    let path = icon_path(&name)?;
+    let revision = source_revision(&path)?;
+    load_icon(&path, &format!("app:{name}"), &revision)
 }
 
 /// Resolve a live compositor class through the host's installed desktop
@@ -420,12 +558,19 @@ pub(super) fn desktop_entry_icon(icon: &str) -> Option<CompanionAsset> {
     }
     if value.starts_with('/') {
         let path = trusted_icon_path(Path::new(value))?;
-        return load_icon(&path);
+        let revision = source_revision(&path)?;
+        return load_icon(
+            &path,
+            &format!("path:{}", path.to_string_lossy()),
+            &revision,
+        );
     }
     // Desktop-entry icon keys are case-sensitive, unlike normalized window classes.
     safe_name(value)?;
     if value != value.to_ascii_lowercase() {
-        return icon_path(value).and_then(|path| load_icon(&path));
+        let path = icon_path(value)?;
+        let revision = source_revision(&path)?;
+        return load_icon(&path, &format!("app:{value}"), &revision);
     }
     app_icon(value)
 }
@@ -451,11 +596,11 @@ pub(super) fn menu_icon(value: &str, icon_font: &str) -> Option<CompanionAsset> 
     if family.len() > 256 {
         return None;
     }
-    let key = format!("glyph:{family}:{value}");
-    if let Some(cached) = cache().lock().get(&key) {
-        if cached.created.elapsed() < CACHE_TTL {
-            return cached.asset.clone();
-        }
+    let identity = format!("glyph:{family}:{value}");
+    let revision = format!("glyph-v1:{family}");
+    if let Some(mut cached) = asset_cache().lock().get_named(&identity, &revision) {
+        cached.revision = Some(revision);
+        return Some(cached);
     }
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><text x="32" y="47" text-anchor="middle" font-family="{}" font-size="48" fill="white">{}</text></svg>"#,
@@ -482,16 +627,17 @@ pub(super) fn menu_icon(value: &str, icon_font: &str) -> Option<CompanionAsset> 
         .spawn()
         .ok()?;
     child.stdin.take()?.write_all(svg.as_bytes()).ok()?;
-    let output = child.wait_with_output().ok()?;
-    let asset = (output.status.success() && output.stdout.len() <= 32 * 1024)
-        .then(|| icon_from_bytes(&output.stdout))
-        .flatten()
-        .map(|mut asset| {
-            asset.kind = "menu_glyph".into();
-            asset
-        });
-    cache_named(key, asset.clone());
-    asset
+    let (status, output) = command_output_bounded(child, 32 * 1024)?;
+    if !status.success() {
+        return None;
+    }
+    let key = content_key(&output, AssetVariant::Glyph);
+    let mut asset = icon_from_bytes(&output, AssetVariant::Glyph, "menu_glyph")?;
+    asset.revision = Some(revision.clone());
+    asset_cache()
+        .lock()
+        .bind_named(identity, revision, key, asset.clone());
+    Some(asset)
 }
 
 fn xml_escape(value: &str) -> String {
@@ -524,7 +670,11 @@ fn trusted_icon_path(path: &Path) -> Option<PathBuf> {
         .map(|_| canonical)
 }
 
-fn load_icon(path: &Path) -> Option<CompanionAsset> {
+fn load_icon(path: &Path, identity: &str, revision: &str) -> Option<CompanionAsset> {
+    if let Some(mut asset) = asset_cache().lock().get_named(identity, revision) {
+        asset.revision = Some(revision.to_owned());
+        return Some(asset);
+    }
     let metadata = std::fs::metadata(&path).ok()?;
     if !metadata.is_file() || metadata.len() == 0 || metadata.len() > MAX_ICON_BYTES {
         return None;
@@ -532,17 +682,26 @@ fn load_icon(path: &Path) -> Option<CompanionAsset> {
     let bytes = if path.extension().and_then(|ext| ext.to_str()) == Some("svg") {
         rasterize_svg(path)?
     } else {
-        std::fs::read(path).ok()?
+        read_bounded_file(path, MAX_ICON_BYTES as usize)?
     };
-    icon_from_bytes(&bytes)
+    let key = content_key(&bytes, AssetVariant::Icon);
+    let mut asset = icon_from_bytes(&bytes, AssetVariant::Icon, "app_icon")?;
+    asset.revision = Some(revision.to_owned());
+    asset_cache()
+        .lock()
+        .bind_named(identity.to_owned(), revision.to_owned(), key, asset.clone());
+    Some(asset)
 }
 
-fn icon_from_bytes(bytes: &[u8]) -> Option<CompanionAsset> {
+fn icon_from_bytes(bytes: &[u8], variant: AssetVariant, kind: &str) -> Option<CompanionAsset> {
     // Inspect the PNG header before decoding so a tiny compressed payload
     // cannot allocate an unbounded image during decompression.
+    if bytes.is_empty() || bytes.len() > MAX_ICON_BYTES as usize {
+        return None;
+    }
     safe_source_dimensions(bytes)?;
-    let digest = asset_digest(bytes);
-    if let Some(asset) = content_cache().lock().get(digest) {
+    let key = content_key(bytes, variant);
+    if let Some(asset) = asset_cache().lock().get_content(key) {
         return Some(asset);
     }
     let decoded = image::load_from_memory(bytes).ok()?;
@@ -557,19 +716,59 @@ fn icon_from_bytes(bytes: &[u8]) -> Option<CompanionAsset> {
     if png.len() > 32 * 1024 {
         return None;
     }
+    let hash = asset_digest(&png).hex();
     let asset = CompanionAsset {
-        kind: "app_icon".into(),
+        kind: kind.into(),
         mime_type: "image/png".into(),
         data_base64: base64::engine::general_purpose::STANDARD.encode(png),
         width,
         height,
+        hash: Some(hash),
+        revision: None,
     };
-    content_cache().lock().insert(digest, asset.clone());
+    asset_cache().lock().insert_content(key, asset.clone());
     Some(asset)
 }
 
+fn read_bounded_file(path: &Path, max_bytes: usize) -> Option<Vec<u8>> {
+    let file = std::fs::File::open(path).ok()?;
+    read_bounded(file, max_bytes)
+}
+
+fn read_bounded<R: Read>(mut reader: R, max_bytes: usize) -> Option<Vec<u8>> {
+    let mut output = Vec::with_capacity(max_bytes.min(8 * 1024));
+    let mut buffer = [0u8; 8 * 1024];
+    loop {
+        let read = reader.read(&mut buffer).ok()?;
+        if read == 0 {
+            return Some(output);
+        }
+        if output.len().saturating_add(read) > max_bytes {
+            return None;
+        }
+        output.extend_from_slice(&buffer[..read]);
+    }
+}
+
+fn command_output_bounded(
+    mut child: std::process::Child,
+    max_bytes: usize,
+) -> Option<(std::process::ExitStatus, Vec<u8>)> {
+    let stdout = child.stdout.take()?;
+    let output = match read_bounded(stdout, max_bytes) {
+        Some(output) => output,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+    };
+    let status = child.wait().ok()?;
+    Some((status, output))
+}
+
 fn rasterize_svg(path: &Path) -> Option<Vec<u8>> {
-    let output = std::process::Command::new("timeout")
+    let child = std::process::Command::new("timeout")
         .args([
             "--kill-after=1",
             "2",
@@ -582,10 +781,12 @@ fn rasterize_svg(path: &Path) -> Option<Vec<u8>> {
             "png",
         ])
         .arg(path)
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
         .ok()?;
-    (output.status.success() && !output.stdout.is_empty() && output.stdout.len() <= 32 * 1024)
-        .then_some(output.stdout)
+    let (status, output) = command_output_bounded(child, 32 * 1024)?;
+    (status.success() && !output.is_empty()).then_some(output)
 }
 
 fn safe_source_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -1016,7 +1217,8 @@ fn load_preview(path: &Path, deadline: Instant) -> Result<CompanionAsset, Previe
     if metadata.len() == 0 || metadata.len() > PREVIEW_MAX_BYTES {
         return Err(PreviewFailure::InvalidSource);
     }
-    let bytes = std::fs::read(path).map_err(|_| PreviewFailure::InvalidSource)?;
+    let bytes =
+        read_bounded_file(path, PREVIEW_MAX_BYTES as usize).ok_or(PreviewFailure::InvalidSource)?;
     if Instant::now() >= deadline {
         return Err(PreviewFailure::DeadlineExceeded);
     }
@@ -1061,13 +1263,22 @@ fn encode_preview(
             )
             .map_err(|_| PreviewFailure::InvalidSource)?;
         if encoded.len() <= PREVIEW_MAX_OUTPUT_BYTES {
-            return Ok(CompanionAsset {
+            let hash = asset_digest(&encoded).hex();
+            let key = content_key(&encoded, AssetVariant::Preview);
+            if let Some(asset) = asset_cache().lock().get_content(key) {
+                return Ok(asset);
+            }
+            let asset = CompanionAsset {
                 kind: "visible_window_crop".into(),
                 mime_type: "image/png".into(),
                 data_base64: base64::engine::general_purpose::STANDARD.encode(encoded),
                 width,
                 height,
-            });
+                hash: Some(hash),
+                revision: None,
+            };
+            asset_cache().lock().insert_content(key, asset.clone());
+            return Ok(asset);
         }
         if max_dimension <= 1 {
             break;
@@ -1088,6 +1299,8 @@ mod tests {
             data_base64: data.into(),
             width: 1,
             height: 1,
+            hash: None,
+            revision: None,
         }
     }
 
@@ -1100,7 +1313,7 @@ mod tests {
 
     #[test]
     fn content_cache_reuses_entries_and_stays_within_count_and_byte_bounds() {
-        let mut cache = BoundedAssetCache::new(2, 8);
+        let mut cache = BoundedAssetCache::new(2, 16);
         let first = asset_digest(b"first");
         let second = asset_digest(b"second");
         let third = asset_digest(b"third");
@@ -1108,9 +1321,65 @@ mod tests {
         cache.insert(second, test_asset("5678"));
         assert_eq!(cache.get(first).unwrap().data_base64, "1234");
         cache.insert(third, test_asset("9"));
-        assert!(cache.entries.len() <= 2);
-        assert!(cache.total_bytes() <= 8);
+        assert!(cache.content.len() <= 2);
+        assert!(cache.total_bytes() <= 16);
         assert_eq!(cache.get(third).unwrap().data_base64, "9");
+    }
+
+    #[test]
+    fn named_cache_hits_are_revision_scoped_and_explicitly_invalidatable() {
+        let mut cache = BoundedAssetCache::with_named_limit(4, 128, 4);
+        let content = content_key(b"icon", AssetVariant::Icon);
+        let asset = test_asset("aWNvbg==");
+        cache.bind_named(
+            "app:terminal".into(),
+            "mtime:1".into(),
+            content,
+            asset.clone(),
+        );
+        assert_eq!(cache.get_named("app:terminal", "mtime:1"), Some(asset));
+        assert!(cache.get_named("app:terminal", "mtime:2").is_none());
+        cache.bind_named(
+            "app:terminal".into(),
+            "mtime:1".into(),
+            content,
+            test_asset("aWNvbg=="),
+        );
+        cache.invalidate_identity("app:terminal");
+        assert!(cache.get_named("app:terminal", "mtime:1").is_none());
+
+        cache.bind_named(
+            "glyph:font:power".into(),
+            "theme:light".into(),
+            content,
+            test_asset("aWNvbg=="),
+        );
+        cache.invalidate_prefix("glyph:");
+        assert!(cache.get_named("glyph:font:power", "theme:light").is_none());
+        assert!(cache.get_named("app:terminal", "mtime:1").is_none());
+    }
+
+    #[test]
+    fn cache_rejects_oversized_resident_assets_and_preserves_limits() {
+        let mut cache = BoundedAssetCache::with_named_limit(2, 16, 2);
+        let key = content_key(b"too-large", AssetVariant::Icon);
+        let oversized = test_asset("x".repeat(32).as_str());
+        assert!(!cache.insert_content(key, oversized));
+        assert!(cache.content.is_empty());
+        assert_eq!(cache.total_bytes(), 0);
+
+        cache.insert(asset_digest(b"one"), test_asset("1234"));
+        cache.insert(asset_digest(b"two"), test_asset("5678"));
+        assert!(cache.content.len() <= 2);
+        assert!(cache.total_bytes() <= 16);
+    }
+
+    #[test]
+    fn malformed_assets_are_rejected_before_image_decode() {
+        assert!(icon_from_bytes(b"not an image", AssetVariant::Icon, "app_icon").is_none());
+        let oversized = vec![0u8; MAX_ICON_BYTES as usize + 1];
+        assert!(icon_from_bytes(&oversized, AssetVariant::Icon, "app_icon").is_none());
+        assert!(read_bounded(std::io::Cursor::new([0u8; 9]), 8).is_none());
     }
 
     #[test]
