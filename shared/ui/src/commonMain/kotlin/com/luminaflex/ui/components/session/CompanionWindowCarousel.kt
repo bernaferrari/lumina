@@ -93,7 +93,8 @@ internal fun observeCarouselFocusRequest(
 
     val target = carouselWindows(snapshot).firstOrNull { it.address == request.targetAddress }
         ?: return CarouselFocusObservation.DISAPPEARED
-    if (requestedRevision != null && currentRevision != null &&
+    if (requestedRevision != null &&
+        currentRevision != null &&
         currentRevision.generation != requestedRevision.generation
     ) {
         return CarouselFocusObservation.REJECTED

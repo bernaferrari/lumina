@@ -250,12 +250,7 @@ private fun companionWindowUnavailable(
 internal fun isCompanionWindowAddress(address: String): Boolean = address.length <= 66 && Regex("0x[0-9a-fA-F]+").matches(address)
 
 /** The center drop target intentionally leaves a generous, forgiving zone. */
-internal fun companionWindowCenterDropContains(
-    width: Float,
-    height: Float,
-    position: Offset,
-    fraction: Float = 0.34f,
-): Boolean {
+internal fun companionWindowCenterDropContains(width: Float, height: Float, position: Offset, fraction: Float = 0.34f): Boolean {
     if (width <= 0f || height <= 0f || !fraction.isFinite()) return false
     val size = fraction.coerceIn(0.15f, 0.8f)
     val targetWidth = width * size

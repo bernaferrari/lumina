@@ -26,9 +26,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.LuminaConfig
+import com.luminaflex.domain.model.SessionDiagnosticReport
 import com.luminaflex.domain.model.VncAuthMode
 import com.luminaflex.domain.security.SessionPermissions
-import com.luminaflex.domain.model.SessionDiagnosticReport
 import com.luminaflex.ui.components.LuminaGlassMetricsPanel
 import com.luminaflex.ui.components.LuminaPathChip
 import com.luminaflex.ui.components.LuminaRdpPasswordDialog

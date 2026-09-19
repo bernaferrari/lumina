@@ -1,10 +1,10 @@
 package com.luminaflex.ui.relay
 
 import com.luminaflex.connectivity.relay.RelayDeviceRegistry
+import com.luminaflex.domain.model.HostOnlineStatus
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.engine.host.HostStatusChecker
-import com.luminaflex.domain.model.HostOnlineStatus
 import com.luminaflex.ui.platform.interactionLogPlatformId
 import com.luminaflex.ui.platform.readHostCertBase64
 import com.luminaflex.ui.platform.supportsHostMode
@@ -251,20 +251,16 @@ private data class StatusCreds(val relayUrl: String, val deviceId: String, val t
 private const val HOST_STATUS_POLL_MS: Long = 15_000L
 
 /** The legacy boolean map remains available while the richer state is adopted. */
-internal data class RelayPresenceSnapshot(
-    val reachability: Map<String, HostOnlineStatus>,
-    val legacyOnline: Map<String, Boolean>,
-)
+internal data class RelayPresenceSnapshot(val reachability: Map<String, HostOnlineStatus>, val legacyOnline: Map<String, Boolean>)
 
-internal fun relayPresenceSnapshot(probe: Result<Map<String, HostOnlineStatus>>): RelayPresenceSnapshot =
-    probe.fold(
-        onSuccess = { result ->
-            RelayPresenceSnapshot(
-                reachability = result,
-                legacyOnline = result.mapValues { (_, status) -> status.online },
-            )
-        },
-        onFailure = {
-            RelayPresenceSnapshot(emptyMap(), emptyMap())
-        },
-    )
+internal fun relayPresenceSnapshot(probe: Result<Map<String, HostOnlineStatus>>): RelayPresenceSnapshot = probe.fold(
+    onSuccess = { result ->
+        RelayPresenceSnapshot(
+            reachability = result,
+            legacyOnline = result.mapValues { (_, status) -> status.online },
+        )
+    },
+    onFailure = {
+        RelayPresenceSnapshot(emptyMap(), emptyMap())
+    },
+)

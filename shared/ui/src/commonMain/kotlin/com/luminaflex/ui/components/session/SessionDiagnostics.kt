@@ -25,8 +25,8 @@ import com.luminaflex.domain.model.DiagnosticFailureCode
 import com.luminaflex.domain.model.DiagnosticFrameAgeState
 import com.luminaflex.domain.model.DiagnosticRecoveryState
 import com.luminaflex.domain.model.DiagnosticRemedy
-import com.luminaflex.domain.model.HostRouteKind
 import com.luminaflex.domain.model.HostPresence
+import com.luminaflex.domain.model.HostRouteKind
 import com.luminaflex.domain.model.Resolution
 import com.luminaflex.domain.model.SessionDiagnosticReport
 import com.luminaflex.domain.model.VideoCodec
@@ -44,39 +44,39 @@ import com.luminaflex.ui.res.session_diagnostic_frame_age
 import com.luminaflex.ui.res.session_diagnostic_frame_fresh
 import com.luminaflex.ui.res.session_diagnostic_frame_stale
 import com.luminaflex.ui.res.session_diagnostic_frame_unknown
-import com.luminaflex.ui.res.session_diagnostic_recovery_none
-import com.luminaflex.ui.res.session_diagnostic_recovery_pairing
-import com.luminaflex.ui.res.session_diagnostic_recovery_permission
-import com.luminaflex.ui.res.session_diagnostic_recovery_reconnect
-import com.luminaflex.ui.res.session_diagnostic_recovery_retry
-import com.luminaflex.ui.res.session_diagnostic_recovery_remedy
-import com.luminaflex.ui.res.session_diagnostic_remedy_choose_codec
-import com.luminaflex.ui.res.session_diagnostic_remedy_grant_permission
-import com.luminaflex.ui.res.session_diagnostic_remedy_pairing
-import com.luminaflex.ui.res.session_diagnostic_remedy_reconnect
-import com.luminaflex.ui.res.session_diagnostic_remedy_retry
-import com.luminaflex.ui.res.session_diagnostic_remedy_update
-import com.luminaflex.ui.res.session_diagnostic_remedy_supported_platform
-import com.luminaflex.ui.res.session_diagnostic_route_lan
-import com.luminaflex.ui.res.session_diagnostic_route_manual
-import com.luminaflex.ui.res.session_diagnostic_route_relay
-import com.luminaflex.ui.res.session_diagnostic_route_tailnet
-import com.luminaflex.ui.res.session_diagnostic_route_wireguard
-import com.luminaflex.ui.res.session_diagnostic_route_unknown
-import com.luminaflex.ui.res.session_diagnostic_title
-import com.luminaflex.ui.res.session_diagnostic_resolution
-import com.luminaflex.ui.res.session_diagnostic_resolution_unknown
 import com.luminaflex.ui.res.session_diagnostic_implementation_unknown
 import com.luminaflex.ui.res.session_diagnostic_label_codec
 import com.luminaflex.ui.res.session_diagnostic_label_decoder
 import com.luminaflex.ui.res.session_diagnostic_label_encoder
 import com.luminaflex.ui.res.session_diagnostic_label_frame_age
-import com.luminaflex.ui.res.session_diagnostic_label_resolution
 import com.luminaflex.ui.res.session_diagnostic_label_recovery
 import com.luminaflex.ui.res.session_diagnostic_label_remedy
+import com.luminaflex.ui.res.session_diagnostic_label_resolution
 import com.luminaflex.ui.res.session_diagnostic_label_route
-import com.luminaflex.ui.res.session_diagnostic_retry
 import com.luminaflex.ui.res.session_diagnostic_reconnect
+import com.luminaflex.ui.res.session_diagnostic_recovery_none
+import com.luminaflex.ui.res.session_diagnostic_recovery_pairing
+import com.luminaflex.ui.res.session_diagnostic_recovery_permission
+import com.luminaflex.ui.res.session_diagnostic_recovery_reconnect
+import com.luminaflex.ui.res.session_diagnostic_recovery_remedy
+import com.luminaflex.ui.res.session_diagnostic_recovery_retry
+import com.luminaflex.ui.res.session_diagnostic_remedy_choose_codec
+import com.luminaflex.ui.res.session_diagnostic_remedy_grant_permission
+import com.luminaflex.ui.res.session_diagnostic_remedy_pairing
+import com.luminaflex.ui.res.session_diagnostic_remedy_reconnect
+import com.luminaflex.ui.res.session_diagnostic_remedy_retry
+import com.luminaflex.ui.res.session_diagnostic_remedy_supported_platform
+import com.luminaflex.ui.res.session_diagnostic_remedy_update
+import com.luminaflex.ui.res.session_diagnostic_resolution
+import com.luminaflex.ui.res.session_diagnostic_resolution_unknown
+import com.luminaflex.ui.res.session_diagnostic_retry
+import com.luminaflex.ui.res.session_diagnostic_route_lan
+import com.luminaflex.ui.res.session_diagnostic_route_manual
+import com.luminaflex.ui.res.session_diagnostic_route_relay
+import com.luminaflex.ui.res.session_diagnostic_route_tailnet
+import com.luminaflex.ui.res.session_diagnostic_route_unknown
+import com.luminaflex.ui.res.session_diagnostic_route_wireguard
+import com.luminaflex.ui.res.session_diagnostic_title
 import com.luminaflex.ui.viewmodel.SessionUiState
 import org.jetbrains.compose.resources.stringResource
 
@@ -84,16 +84,15 @@ import org.jetbrains.compose.resources.stringResource
  * Builds the customer-safe report from already typed session state. It never
  * consumes endpoint text, exception text, credentials, or stream payloads.
  */
-internal fun sessionDiagnosticReportFor(
-    state: SessionUiState,
-    sunshine: SunshineStreamState,
-): SessionDiagnosticReport {
+internal fun sessionDiagnosticReportFor(state: SessionUiState, sunshine: SunshineStreamState): SessionDiagnosticReport {
     val route = state.connectionPath.toHostRouteKind()
     val observedFrameAge = state.metrics.frameAgeMs.takeIf { it.isFinite() && it > 0.0 }
     sunshine.diagnosticReport?.let { report ->
         return report.copy(
             route = report.route.copy(kind = route),
-            frame = if (observedFrameAge == null) report.frame else {
+            frame = if (observedFrameAge == null) {
+                report.frame
+            } else {
                 sunshineDiagnosticReport(
                     SunshineDiagnosticReportInput(frameAgeMs = observedFrameAge),
                 ).frame
@@ -139,12 +138,11 @@ private fun sunshineObservedResolution(sunshine: SunshineStreamState): Resolutio
         null
     }
 
-internal fun SessionDiagnosticReport.isActionable(): Boolean =
-    recovery.code != DiagnosticFailureCode.NONE ||
-        recovery.remedies.isNotEmpty() ||
-        frame.state == DiagnosticFrameAgeState.STALE ||
-        codec.status == DiagnosticCodecStatus.FALLBACK ||
-        codec.status == DiagnosticCodecStatus.UNAVAILABLE
+internal fun SessionDiagnosticReport.isActionable(): Boolean = recovery.code != DiagnosticFailureCode.NONE ||
+    recovery.remedies.isNotEmpty() ||
+    frame.state == DiagnosticFrameAgeState.STALE ||
+    codec.status == DiagnosticCodecStatus.FALLBACK ||
+    codec.status == DiagnosticCodecStatus.UNAVAILABLE
 
 @Composable
 internal fun SessionDiagnosticsPanel(

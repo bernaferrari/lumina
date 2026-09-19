@@ -14,9 +14,9 @@ import com.luminaflex.domain.model.CodecPreference
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.FrameRateCap
 import com.luminaflex.domain.model.FrameRateOption
+import com.luminaflex.domain.model.HostOnlineStatus
 import com.luminaflex.domain.model.HostPowerAction
 import com.luminaflex.domain.model.LuminaConfig
-import com.luminaflex.domain.model.HostOnlineStatus
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.RdpMachine
 import com.luminaflex.domain.model.ResolutionCap

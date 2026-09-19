@@ -1,8 +1,8 @@
 package com.luminaflex.ui.viewmodel.session
 
 import com.luminaflex.engine.protocol.DesktopCompanionAction
-import com.luminaflex.engine.protocol.DesktopCompanionWindow
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
+import com.luminaflex.engine.protocol.DesktopCompanionWindow
 
 data class CompanionActionFeedback(val message: String, val undo: DesktopCompanionAction? = null)
 
@@ -53,7 +53,8 @@ private fun confirmedWorkspaceFeedback(
     val isDirectWorkspace = action.type == "workspace"
     val isAdjacentWorkspace = action.type == "workspace_next" ||
         action.type == "workspace_previous" ||
-        action.type == "shortcut" && semantic in setOf("workspace_next", "workspace_previous")
+        action.type == "shortcut" &&
+        semantic in setOf("workspace_next", "workspace_previous")
     if (!isDirectWorkspace && !isAdjacentWorkspace) return null
 
     val active = after.workspaces.firstOrNull { it.active } ?: return null
@@ -73,7 +74,8 @@ private fun confirmedFocusFeedback(
     val semantic = action.semanticTarget()
     val isDirectFocus = action.type == "focus_window"
     val isDirectionalFocus = action.type in setOf("focus_left", "focus_right", "focus_up", "focus_down") ||
-        action.type == "shortcut" && semantic in setOf("focus_left", "focus_right", "focus_up", "focus_down")
+        action.type == "shortcut" &&
+        semantic in setOf("focus_left", "focus_right", "focus_up", "focus_down")
     if (!isDirectFocus && !isDirectionalFocus) return null
 
     if (isDirectionalFocus) {
@@ -125,10 +127,7 @@ private fun confirmedWindowStateFeedback(
     )
 }
 
-private fun confirmedResizeFeedback(
-    action: DesktopCompanionAction,
-    after: DesktopCompanionSnapshot,
-): CompanionActionFeedback? {
+private fun confirmedResizeFeedback(action: DesktopCompanionAction, after: DesktopCompanionSnapshot): CompanionActionFeedback? {
     if (action.type != "resize_window") return null
     val parts = action.target.orEmpty().split('@')
     if (parts.size != 4 || parts[1] != "bottom_right") return null
@@ -136,7 +135,7 @@ private fun confirmedResizeFeedback(
     val height = parts[3].toIntOrNull()?.takeIf { it > 0 } ?: return null
     val window = after.windows.firstOrNull { it.address == parts[0] } ?: return null
     if (window.width != width || window.height != height) return null
-    return CompanionActionFeedback("Resized ${window.displayLabel()} to ${width}×$height")
+    return CompanionActionFeedback("Resized ${window.displayLabel()} to $width×$height")
 }
 
 private fun confirmedReorderFeedback(
@@ -156,14 +155,13 @@ private fun confirmedReorderFeedback(
     if (sourceGeometry == targetGeometry ||
         sourceAfter.geometry() != targetGeometry ||
         targetAfter.geometry() != sourceGeometry
-    ) return null
+    ) {
+        return null
+    }
     return CompanionActionFeedback("Reordered windows")
 }
 
-private fun confirmedOperationFeedback(
-    action: DesktopCompanionAction,
-    after: DesktopCompanionSnapshot,
-): CompanionActionFeedback? {
+private fun confirmedOperationFeedback(action: DesktopCompanionAction, after: DesktopCompanionSnapshot): CompanionActionFeedback? {
     if (action.type != "theme" && action.type != "menu_action") return null
     val operation = after.operation ?: return null
     val label = operation.label.trim().takeIf { it.isNotEmpty() } ?: return null

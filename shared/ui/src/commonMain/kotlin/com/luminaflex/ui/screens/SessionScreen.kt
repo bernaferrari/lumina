@@ -50,8 +50,8 @@ import com.luminaflex.ui.components.session.SessionTopOverlay
 import com.luminaflex.ui.components.session.SessionTunnelSheet
 import com.luminaflex.ui.components.session.SessionVideoRegion
 import com.luminaflex.ui.components.session.companionTheme
-import com.luminaflex.ui.components.session.sessionDiagnosticReportFor
 import com.luminaflex.ui.components.session.sessionControlUnavailableReason
+import com.luminaflex.ui.components.session.sessionDiagnosticReportFor
 import com.luminaflex.ui.platform.CompanionSystemBars
 import com.luminaflex.ui.platform.FILE_PICKER_UNAVAILABLE
 import com.luminaflex.ui.platform.FILE_STAGING_FAILED
