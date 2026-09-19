@@ -1356,11 +1356,42 @@ impl Session {
     }
 }
 
-fn resolve_host(endpoint: &SunshineEndpoint, port: u16) -> Result<SocketAddr, Error> {
-    endpoint
+fn resolve_host_candidates(
+    endpoint: &SunshineEndpoint,
+    port: u16,
+) -> Result<Vec<SocketAddr>, Error> {
+    let addresses = endpoint
         .address(port)
         .to_socket_addrs()
         .map_err(|error| Error::EndpointResolution(error.to_string()))?
+        .collect::<Vec<_>>();
+    order_host_candidates(endpoint.host(), addresses)
+}
+
+fn order_host_candidates(
+    host: &str,
+    mut addresses: Vec<SocketAddr>,
+) -> Result<Vec<SocketAddr>, Error> {
+    if addresses.is_empty() {
+        return Err(Error::EndpointResolution(
+            "no address was returned by DNS".into(),
+        ));
+    }
+
+    // The ENet control implementation used by this crate owns an IPv4 UDP
+    // socket. Prefer an IPv4 result for DNS names when one is available, but
+    // retain explicit IPv6 endpoints and IPv6-only DNS names. Media sockets
+    // use the same selected family, so control and RTP stay on one address
+    // family for a session.
+    if host.parse::<IpAddr>().is_err() {
+        addresses.sort_by_key(|address| !address.is_ipv4());
+    }
+    Ok(addresses)
+}
+
+fn resolve_host(endpoint: &SunshineEndpoint, port: u16) -> Result<SocketAddr, Error> {
+    resolve_host_candidates(endpoint, port)?
+        .into_iter()
         .next()
         .ok_or_else(|| Error::EndpointResolution("no address was returned by DNS".into()))
 }
@@ -1401,19 +1432,36 @@ fn connect_socket(
     port: u16,
     stream: &'static str,
 ) -> Result<(), Error> {
-    let address = resolve_host(endpoint, port)?;
-    socket
-        .connect(address)
+    let local = socket
+        .local_addr()
         .map_err(|error| Error::ReceiveSocketUnavailable {
             stream,
             reason: error.to_string(),
         })?;
-    socket
-        .set_nonblocking(true)
-        .map_err(|error| Error::ReceiveSocketUnavailable {
-            stream,
-            reason: error.to_string(),
-        })
+    let mut last_error = None;
+    for address in resolve_host_candidates(endpoint, port)? {
+        if address.is_ipv4() != local.is_ipv4() {
+            continue;
+        }
+        match socket.connect(address) {
+            Ok(()) => {
+                socket
+                    .set_nonblocking(true)
+                    .map_err(|error| Error::ReceiveSocketUnavailable {
+                        stream,
+                        reason: error.to_string(),
+                    })?;
+                return Ok(());
+            }
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(Error::ReceiveSocketUnavailable {
+        stream,
+        reason: last_error
+            .map(|error| error.to_string())
+            .unwrap_or_else(|| format!("no {stream} address matched the local socket family")),
+    })
 }
 
 pub fn encode_text_input(text: &str) -> Result<Vec<u8>, Error> {
@@ -1481,6 +1529,30 @@ mod tests {
         assert!(SunshineEndpoint::parse("2001:db8::10").is_err());
         assert!(SunshineEndpoint::parse("desktop:1028").is_err());
         assert!(SunshineEndpoint::parse("desktop:65515").is_err());
+    }
+
+    #[test]
+    fn dns_candidates_prefer_ipv4_but_explicit_ipv6_stays_ipv6() {
+        let mixed = order_host_candidates(
+            "sunshine.example",
+            vec![
+                "[2001:db8::10]:48010".parse().unwrap(),
+                "192.0.2.10:48010".parse().unwrap(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(mixed[0], "192.0.2.10:48010".parse().unwrap());
+
+        let ipv6 = order_host_candidates(
+            "2001:db8::10",
+            vec![
+                "[2001:db8::10]:48010".parse().unwrap(),
+                "192.0.2.10:48010".parse().unwrap(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(ipv6[0], "[2001:db8::10]:48010".parse().unwrap());
+        assert!(order_host_candidates("sunshine.example", Vec::new()).is_err());
     }
 
     #[test]
