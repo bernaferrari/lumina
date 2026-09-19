@@ -518,7 +518,14 @@ impl AudioPacket {
             if padding == 0 || padding > payload_end - payload_start {
                 return Err(AudioPacketError::InvalidPadding);
             }
-            payload_end -= padding;
+            let padding_start = payload_end - padding;
+            if datagram[padding_start..payload_end]
+                .iter()
+                .any(|byte| usize::from(*byte) != padding)
+            {
+                return Err(AudioPacketError::InvalidPadding);
+            }
+            payload_end = padding_start;
         }
         if payload_end <= payload_start {
             return Err(AudioPacketError::EmptyPayload);
@@ -1751,11 +1758,13 @@ mod tests {
             1,
             0xaa,
             0xde,
-            0x00,
+            0x01,
             0x02,
         ];
-        let parsed = AudioPacket::parse(&nonuniform_padding).unwrap();
-        assert_eq!(parsed.payload, vec![0xaa, 0xde]);
+        assert_eq!(
+            AudioPacket::parse(&nonuniform_padding),
+            Err(AudioPacketError::InvalidPadding)
+        );
         nonuniform_padding.resize(MAX_DATAGRAM + 1, 0);
         assert_eq!(
             AudioPacket::parse(&nonuniform_padding),
