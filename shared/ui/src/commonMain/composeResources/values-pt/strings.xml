@@ -259,6 +259,41 @@
     <string name="companion_send_text_cd">Enviar texto</string>
     <string name="companion_close_keyboard">Fechar teclado</string>
 
+    <!-- Companion action deck -->
+    <string name="companion_deck_title">Painel</string>
+    <string name="companion_deck_close_cd">Fechar painel</string>
+    <string name="companion_deck_no_actions_pinned">Não existem ações afixadas</string>
+    <string name="companion_deck_empty_description">Escolha atalhos e ações de menu deste computador para criar o seu painel.</string>
+    <string name="companion_deck_choose_buttons">Escolher botões</string>
+    <string name="companion_deck_action_not_advertised">Este computador já não anuncia esta ação.</string>
+    <string name="companion_deck_actions_disabled">As ações do ambiente de trabalho estão desativadas.</string>
+    <string name="companion_deck_try_again">Tentar novamente</string>
+    <string name="companion_deck_unavailable_state">Indisponível: %1$s</string>
+    <string name="companion_deck_another_host_operation">Outra operação do anfitrião</string>
+    <string name="companion_deck_operation_running">%1$s ainda está em execução.</string>
+    <string name="companion_deck_editor_title">Editar painel</string>
+    <string name="companion_deck_editor_intro">Escolha botões para este computador. As alterações são guardadas à medida que as faz.</string>
+    <string name="companion_deck_layout_title">Esquema dos botões</string>
+    <string name="companion_deck_layout_description">Guardado para este computador. Ecrãs estreitos limitam a escolha às colunas que cabem.</string>
+    <string name="companion_deck_layout_auto">Automático</string>
+    <string name="companion_deck_layout_one_column">1 coluna</string>
+    <string name="companion_deck_layout_two_columns">2 colunas</string>
+    <string name="companion_deck_layout_three_columns">3 colunas</string>
+    <string name="companion_deck_layout_content_description">Esquema do painel: %1$s</string>
+    <string name="companion_deck_layout_selected">Selecionado</string>
+    <string name="companion_deck_layout_not_selected">Não selecionado</string>
+    <string name="companion_deck_find_action">Procurar uma ação</string>
+    <string name="companion_deck_no_actions_found">Não foram encontradas ações.</string>
+    <string name="companion_deck_unavailable_remove">Indisponível · toque para remover</string>
+    <string name="companion_deck_menu_action">Ação de menu</string>
+    <string name="companion_deck_shortcut">Atalho</string>
+    <string name="companion_deck_move_earlier">Mover %1$s para cima</string>
+    <string name="companion_deck_move_later">Mover %1$s para baixo</string>
+    <string name="companion_favorites_title">Ações afixadas</string>
+    <string name="companion_favorites_unavailable">Indisponível neste computador</string>
+    <string name="companion_favorite_remove_cd">Remover %1$s dos favoritos</string>
+    <string name="companion_favorite_add_cd">Adicionar %1$s aos favoritos</string>
+
     <!-- Connection status -->
     <string name="status_connected">Ligado</string>
     <string name="status_connecting">A ligar…</string>

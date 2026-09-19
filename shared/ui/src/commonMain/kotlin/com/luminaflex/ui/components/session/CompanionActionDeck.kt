@@ -38,6 +38,8 @@ import com.luminaflex.engine.protocol.DesktopCompanionOperation
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.ui.platform.LuminaHapticType
 import com.luminaflex.ui.platform.rememberLuminaHaptics
+import com.luminaflex.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /** Catalog contains references to advertised actions, never client-provided commands. */
 internal fun deckCatalog(snapshot: DesktopCompanionSnapshot): List<CompanionFavorite> {
@@ -89,6 +91,13 @@ internal fun companionOperationUnavailableReason(operation: DesktopCompanionOper
     "${operation?.label?.takeIf { it.isNotBlank() } ?: "Another host operation"} is still running."
 
 @Composable
+private fun localizedCompanionOperationUnavailableReason(operation: DesktopCompanionOperation?): String =
+    stringResource(
+        Res.string.companion_deck_operation_running,
+        operation?.label?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.companion_deck_another_host_operation),
+    )
+
+@Composable
 internal fun CompanionActionDeck(
     snapshot: DesktopCompanionSnapshot,
     favorites: List<CompanionFavorite>,
@@ -114,25 +123,30 @@ internal fun CompanionActionDeck(
     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Deck", style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium)
+                Text(stringResource(Res.string.companion_deck_title), style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium)
             }
             TextButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Rounded.Tune, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Edit")
+                Text(stringResource(Res.string.edit))
             }
             if (onDismiss != null) {
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, "Close deck")
+                    Icon(Icons.Rounded.Close, stringResource(Res.string.companion_deck_close_cd))
                 }
             }
         }
         if (pads.isEmpty()) {
             Text(
-                if (compact) "No actions pinned" else "Choose shortcuts and menu actions from this computer to build your deck.",
+                stringResource(
+                    if (compact) Res.string.companion_deck_no_actions_pinned
+                    else Res.string.companion_deck_empty_description,
+                ),
                 style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
             )
-            OutlinedButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Choose buttons") }
+            OutlinedButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(Res.string.companion_deck_choose_buttons))
+            }
         } else {
             BoxWithConstraints {
                 val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -144,10 +158,10 @@ internal fun CompanionActionDeck(
                                 key(favorite.key) {
                                     val action = resolveFavoriteAction(favorite, snapshot)
                                     val disabledReason = when {
-                                        action == null -> "This action is no longer advertised by this computer."
-                                        !enabled -> unavailableReason ?: "Desktop actions are disabled."
+                                        action == null -> stringResource(Res.string.companion_deck_action_not_advertised)
+                                        !enabled -> unavailableReason ?: stringResource(Res.string.companion_deck_actions_disabled)
                                         companionOperationBlocksAction(action, snapshot.operation) ->
-                                            companionOperationUnavailableReason(snapshot.operation)
+                                            localizedCompanionOperationUnavailableReason(snapshot.operation)
                                         else -> null
                                     }
                                     DeckPad(
@@ -170,7 +184,9 @@ internal fun CompanionActionDeck(
             }
             if (!enabled && unavailableReason != null) {
                 Text(unavailableReason, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (onRetry != null) TextButton(onClick = onRetry) { Text("Try again") }
+                if (onRetry != null) {
+                    TextButton(onClick = onRetry) { Text(stringResource(Res.string.companion_deck_try_again)) }
+                }
             }
         }
     }
@@ -201,6 +217,7 @@ private fun DeckPad(
     val pressed by interaction.collectIsPressedAsState()
     val haptics = rememberLuminaHaptics()
     val colors = MaterialTheme.colorScheme
+    val unavailableState = status?.let { stringResource(Res.string.companion_deck_unavailable_state, it) }
     // Direct press feedback stays instantaneous for frequently repeated controls.
     Surface(
         onClick = {
@@ -213,7 +230,7 @@ private fun DeckPad(
             scaleX = if (pressed) 0.97f else 1f
             scaleY = if (pressed) 0.97f else 1f
         }.semantics {
-            status?.let { stateDescription = "Unavailable: $it" }
+            unavailableState?.let { stateDescription = it }
         },
         shape = RoundedCornerShape(if (compact) 4.dp else 8.dp),
         color = colors.primary.copy(
@@ -369,18 +386,20 @@ internal fun DeckEditorContent(
     LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "heading") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Edit deck", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") }
+                Text(stringResource(Res.string.companion_deck_editor_title), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(Res.string.done))
+                }
             }
         }
         item(key = "intro") {
-            Text("Choose buttons for this computer. Changes save as you go.", style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(Res.string.companion_deck_editor_intro), style = MaterialTheme.typography.bodyMedium)
         }
         item(key = "layout") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Button layout", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(Res.string.companion_deck_layout_title), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Saved for this computer. Narrow screens cap the choice to the columns that fit.",
+                    stringResource(Res.string.companion_deck_layout_description),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -389,14 +408,20 @@ internal fun DeckEditorContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     CompanionDeckLayout.choices.forEach { option ->
+                        val optionLabel = companionDeckLayoutLabel(option)
+                        val layoutContentDescription = stringResource(Res.string.companion_deck_layout_content_description, optionLabel)
+                        val layoutStateDescription = stringResource(
+                            if (layout == option) Res.string.companion_deck_layout_selected
+                            else Res.string.companion_deck_layout_not_selected,
+                        )
                         FilterChip(
                             selected = layout == option,
                             onClick = { onLayoutChange(option) },
-                            label = { Text(option.label) },
+                            label = { Text(optionLabel) },
                             modifier = Modifier.heightIn(min = 48.dp).semantics {
                                 role = Role.RadioButton
-                                contentDescription = "Deck layout ${option.label}"
-                                stateDescription = if (layout == option) "Selected" else "Not selected"
+                                contentDescription = layoutContentDescription
+                                stateDescription = layoutStateDescription
                             },
                         )
                     }
@@ -406,11 +431,17 @@ internal fun DeckEditorContent(
         item(key = "search") {
             OutlinedTextField(query, {
                 query = it
-            }, label = { Text("Find an action") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            }, label = { Text(stringResource(Res.string.companion_deck_find_action)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         }
-        if (choices.isEmpty()) item(key = "empty") { Text("No actions found.", modifier = Modifier.padding(vertical = 20.dp)) }
+        if (choices.isEmpty()) {
+            item(key = "empty") {
+                Text(stringResource(Res.string.companion_deck_no_actions_found), modifier = Modifier.padding(vertical = 20.dp))
+            }
+        }
         items(choices, key = { it.key }) { favorite ->
             val savedIndex = favorites.indexOfFirst { it.key == favorite.key }
+            val moveEarlierDescription = stringResource(Res.string.companion_deck_move_earlier, favorite.label)
+            val moveLaterDescription = stringResource(Res.string.companion_deck_move_later, favorite.label)
             Surface(
                 checked = favorite.key in selected,
                 onCheckedChange = { onToggle(favorite) },
@@ -429,13 +460,13 @@ internal fun DeckEditorContent(
                             if (favorite.key !in
                                 available
                             ) {
-                                "Unavailable · tap to remove"
+                                stringResource(Res.string.companion_deck_unavailable_remove)
                             } else if (favorite.source ==
                                 CompanionFavoriteSource.MENU
                             ) {
-                                "Menu action"
+                                stringResource(Res.string.companion_deck_menu_action)
                             } else {
-                                "Shortcut"
+                                stringResource(Res.string.companion_deck_shortcut)
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -447,14 +478,14 @@ internal fun DeckEditorContent(
                                 onClick = { onMove(favorite.key, -1) },
                                 enabled = savedIndex > 0,
                                 modifier = Modifier.size(48.dp).semantics {
-                                    contentDescription = "Move ${favorite.label} earlier"
+                                    contentDescription = moveEarlierDescription
                                 },
                             ) { Icon(Icons.Rounded.ArrowUpward, null) }
                             IconButton(
                                 onClick = { onMove(favorite.key, 1) },
                                 enabled = savedIndex < favorites.lastIndex,
                                 modifier = Modifier.size(48.dp).semantics {
-                                    contentDescription = "Move ${favorite.label} later"
+                                    contentDescription = moveLaterDescription
                                 },
                             ) { Icon(Icons.Rounded.ArrowDownward, null) }
                         }
@@ -465,3 +496,13 @@ internal fun DeckEditorContent(
         }
     }
 }
+
+@Composable
+private fun companionDeckLayoutLabel(layout: CompanionDeckLayout): String = stringResource(
+    when (layout) {
+        CompanionDeckLayout.AUTO -> Res.string.companion_deck_layout_auto
+        CompanionDeckLayout.ONE_COLUMN -> Res.string.companion_deck_layout_one_column
+        CompanionDeckLayout.TWO_COLUMNS -> Res.string.companion_deck_layout_two_columns
+        CompanionDeckLayout.THREE_COLUMNS -> Res.string.companion_deck_layout_three_columns
+    },
+)
