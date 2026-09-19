@@ -207,4 +207,57 @@ class EnrollmentLifecycleTest {
         assertNotNull(result.error.safeMessage)
         assertTrue(result.error.safeMessage.length < 100)
     }
+
+    @Test
+    fun snapshotRestorePreservesSingleUseAndRevocationState() {
+        val original = lifecycle().withDefaultScope()
+        original.issueInvitation(invitation())
+        original.consume(request())
+        original.revokeEnrollment("device-1", "scope-view")
+        val snapshot = original.snapshot()
+
+        val restored = lifecycle()
+        assertIs<EnrollmentResult.Accepted<Unit>>(restored.restore(snapshot))
+
+        assertEquals(EnrollmentInvitationStatus.CONSUMED, restored.invitationStatus("invite-1"))
+        assertEquals(EnrollmentDeviceStatus.REVOKED, restored.enrollmentStatus("device-1", "scope-view"))
+        val replay = assertIs<EnrollmentResult.Rejected>(restored.consume(request(deviceId = "device-2")))
+        assertEquals(EnrollmentErrorCode.INVITATION_ALREADY_CONSUMED, replay.error.code)
+    }
+
+    @Test
+    fun invalidSnapshotDoesNotPartiallyReplaceLiveState() {
+        val lifecycle = lifecycle().withDefaultScope()
+        lifecycle.issueInvitation(invitation())
+        val invalid = EnrollmentStateSnapshot(
+            scopes = listOf(scope()),
+            invitations = listOf(
+                EnrollmentInvitationSnapshot(
+                    invitation = invitation(id = "replacement"),
+                    status = EnrollmentInvitationStatus.CONSUMED,
+                ),
+            ),
+        )
+
+        val result = assertIs<EnrollmentResult.Rejected>(lifecycle.restore(invalid))
+
+        assertEquals(EnrollmentErrorCode.INVALID_SNAPSHOT, result.error.code)
+        assertEquals(EnrollmentInvitationStatus.ISSUED, lifecycle.invitationStatus("invite-1"))
+        assertEquals(null, lifecycle.invitationStatus("replacement"))
+    }
+
+    @Test
+    fun restoreReconcilesExpiredIssuedInvitationsBeforeTheyCanBeUsed() {
+        val lifecycle = lifecycle().withDefaultScope()
+        lifecycle.issueInvitation(invitation())
+        val snapshot = lifecycle.snapshot()
+        now += 10_000L
+
+        val restored = lifecycle()
+        assertIs<EnrollmentResult.Accepted<Unit>>(restored.restore(snapshot))
+
+        assertEquals(EnrollmentInvitationStatus.EXPIRED, restored.invitationStatus("invite-1"))
+        val result = assertIs<EnrollmentResult.Rejected>(restored.consume(request()))
+        assertEquals(EnrollmentErrorCode.INVITATION_EXPIRED, result.error.code)
+    }
 }
