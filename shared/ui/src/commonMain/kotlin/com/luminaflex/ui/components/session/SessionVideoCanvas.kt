@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -408,14 +409,11 @@ private fun VideoFrameCanvas(
     Canvas(
         modifier =
         modifier
-            .luminaSpringViewportGestures(
-                enabled = supportsTabletViewportGestures && remoteInputEnabled,
-                initialZoom = viewportZoom,
-                initialPanX = viewportPanX,
-                initialPanY = viewportPanY,
-                haptics = haptics,
-                onViewportTransform = onViewportTransform,
-            ).sessionVideoCanvasGestures(
+            // The native pointer arbiter must see one-finger movement before the
+            // viewport transform detector consumes it as a pan. It cancels
+            // without consuming when a second pointer arrives, leaving pinch
+            // and two-finger viewport gestures to the following modifier.
+            .sessionVideoCanvasGestures(
                 frameWidth,
                 frameHeight,
                 remoteInputEnabled,
@@ -432,6 +430,13 @@ private fun VideoFrameCanvas(
                 onTrackpadDrag = onTrackpadDrag,
                 onRightClick = onRightClick,
                 onMouseScroll = onMouseScroll,
+            ).luminaSpringViewportGestures(
+                enabled = supportsTabletViewportGestures && remoteInputEnabled,
+                initialZoom = viewportZoom,
+                initialPanX = viewportPanX,
+                initialPanY = viewportPanY,
+                haptics = haptics,
+                onViewportTransform = onViewportTransform,
             ),
     ) {
         val scale = minOf(size.width / frameWidth, size.height / frameHeight)
@@ -612,7 +617,13 @@ internal fun Modifier.sessionVideoCanvasGestures(
 
         try {
             awaitEachGesture {
-                val down = awaitFirstDown()
+                // This handler deliberately arbitrates against the viewport
+                // detector and should observe a contact even if another pointer
+                // modifier consumed its down event before this pass.
+                val down = awaitFirstDown(
+                    requireUnconsumed = false,
+                    pass = PointerEventPass.Initial,
+                )
                 down.consume()
 
                 var lastPosition = down.position
@@ -626,9 +637,11 @@ internal fun Modifier.sessionVideoCanvasGestures(
                             viewConfiguration.longPressTimeoutMillis - elapsedMillis
                         val event =
                             if (state == SessionCanvasGestureState.Pressed && remainingLongPressMillis > 0L) {
-                                withTimeoutOrNull(remainingLongPressMillis) { awaitPointerEvent() }
+                                withTimeoutOrNull(remainingLongPressMillis) {
+                                    awaitPointerEvent(PointerEventPass.Initial)
+                                }
                             } else {
-                                awaitPointerEvent()
+                                awaitPointerEvent(PointerEventPass.Initial)
                             }
 
                         if (event == null) {

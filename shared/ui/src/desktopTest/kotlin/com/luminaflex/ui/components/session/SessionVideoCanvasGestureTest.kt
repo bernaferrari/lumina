@@ -8,10 +8,13 @@ import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.scene.ComposeScenePointer
 import androidx.compose.ui.unit.Density
 import com.luminaflex.domain.model.RemotePointerMode
 import com.luminaflex.ui.platform.NoOpLuminaHaptics
+import com.luminaflex.ui.screens.luminaSpringViewportGestures
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -217,6 +220,110 @@ class SessionVideoCanvasGestureTest {
 
             assertEquals(1, events.count { it == Event.AbsoluteDragEnd })
             assertFalse(events.any { it is Event.AbsoluteTap })
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun nativeOneFingerDragWinsBeforeViewportTransformHandler() {
+        val events = mutableListOf<Event>()
+        val scene = ImageComposeScene(400, 400, Density(1f)) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .sessionVideoCanvasGestures(
+                        frameWidth = 800,
+                        frameHeight = 400,
+                        remoteInputEnabled = true,
+                        collaborationPointerEnabled = false,
+                        pointerMode = RemotePointerMode.ABSOLUTE,
+                        haptics = NoOpLuminaHaptics,
+                        supportsTabletGestures = true,
+                        onAbsoluteDragStart = { x, y -> events += Event.AbsoluteDragStart(x, y) },
+                        onAbsoluteMove = { x, y -> events += Event.AbsoluteMove(x, y) },
+                        onAbsoluteDragEnd = { events += Event.AbsoluteDragEnd },
+                    ).luminaSpringViewportGestures(
+                        enabled = true,
+                        initialZoom = 1f,
+                        initialPanX = 0f,
+                        initialPanY = 0f,
+                        haptics = NoOpLuminaHaptics,
+                        onViewportTransform = { _, _, _ -> },
+                    ),
+            )
+        }
+        try {
+            Snapshot.sendApplyNotifications()
+            scene.render()
+            scene.send(PointerEventType.Press, Offset(100f, 200f), 100)
+            scene.send(PointerEventType.Move, Offset(140f, 200f), 120)
+            scene.send(PointerEventType.Move, Offset(180f, 220f), 140)
+            scene.send(PointerEventType.Release, Offset(180f, 220f), 160)
+
+            assertTrue(events.first() is Event.AbsoluteDragStart)
+            assertTrue(events.any { it is Event.AbsoluteMove })
+            assertEquals(Event.AbsoluteDragEnd, events.last())
+        } finally {
+            scene.close()
+        }
+    }
+
+    @Test
+    fun secondPointerHandsViewportGestureBackWithoutNativeClickOrDrag() {
+        val events = mutableListOf<Event>()
+        val transforms = mutableListOf<Triple<Float, Float, Float>>()
+        val scene = ImageComposeScene(400, 400, Density(1f)) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .sessionVideoCanvasGestures(
+                        frameWidth = 800,
+                        frameHeight = 400,
+                        remoteInputEnabled = true,
+                        collaborationPointerEnabled = false,
+                        pointerMode = RemotePointerMode.TRACKPAD,
+                        haptics = NoOpLuminaHaptics,
+                        supportsTabletGestures = true,
+                        onTrackpadTap = { events += Event.TrackpadTap },
+                        onTrackpadDrag = { dx, dy, _, _ -> events += Event.TrackpadMove(dx, dy) },
+                    ).luminaSpringViewportGestures(
+                        enabled = true,
+                        initialZoom = 1f,
+                        initialPanX = 0f,
+                        initialPanY = 0f,
+                        haptics = NoOpLuminaHaptics,
+                        onViewportTransform = { zoom, panX, panY -> transforms += Triple(zoom, panX, panY) },
+                    ),
+            )
+        }
+        fun ImageComposeScene.sendPointers(type: PointerEventType, left: Offset, right: Offset, time: Long, pressed: Boolean) {
+            sendPointerEvent(
+                eventType = type,
+                pointers = listOf(
+                    ComposeScenePointer(PointerId(1), left, pressed, PointerType.Touch),
+                    ComposeScenePointer(PointerId(2), right, pressed, PointerType.Touch),
+                ),
+                timeMillis = time,
+            )
+            render(time * 1_000_000)
+        }
+        try {
+            Snapshot.sendApplyNotifications()
+            scene.render()
+            transforms.clear()
+            scene.sendPointerEvent(
+                eventType = PointerEventType.Press,
+                pointers = listOf(ComposeScenePointer(PointerId(1), Offset(100f, 200f), true, PointerType.Touch)),
+                timeMillis = 100,
+            )
+            scene.render(100_000_000)
+            scene.sendPointers(PointerEventType.Press, Offset(100f, 200f), Offset(300f, 200f), 120, true)
+            scene.sendPointers(PointerEventType.Move, Offset(70f, 200f), Offset(330f, 200f), 160, true)
+            scene.sendPointers(PointerEventType.Release, Offset(70f, 200f), Offset(330f, 200f), 200, false)
+
+            assertTrue(transforms.any { it.first > 1f }, "The viewport should receive the two-finger transform")
+            assertTrue(events.none { it is Event.TrackpadTap || it is Event.TrackpadMove })
         } finally {
             scene.close()
         }
