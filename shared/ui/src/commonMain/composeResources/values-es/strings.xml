@@ -149,6 +149,9 @@
     <string name="session_diagnostic_title">Diagnóstico de conexión</string>
     <string name="session_diagnostic_label_route">Ruta</string>
     <string name="session_diagnostic_label_codec">Códec</string>
+    <string name="session_diagnostic_label_resolution">Resolución</string>
+    <string name="session_diagnostic_resolution">%1$d×%2$d</string>
+    <string name="session_diagnostic_resolution_unknown">Desconocida</string>
     <string name="session_diagnostic_label_frame_age">Antigüedad del fotograma</string>
     <string name="session_diagnostic_label_recovery">Recuperación</string>
     <string name="session_diagnostic_label_remedy">Solución</string>

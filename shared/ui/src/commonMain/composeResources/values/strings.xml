@@ -152,6 +152,9 @@
     <string name="session_diagnostic_title">Connection diagnostics</string>
     <string name="session_diagnostic_label_route">Route</string>
     <string name="session_diagnostic_label_codec">Codec</string>
+    <string name="session_diagnostic_label_resolution">Resolution</string>
+    <string name="session_diagnostic_resolution">%1$d×%2$d</string>
+    <string name="session_diagnostic_resolution_unknown">Unknown</string>
     <string name="session_diagnostic_label_frame_age">Frame age</string>
     <string name="session_diagnostic_label_recovery">Recovery</string>
     <string name="session_diagnostic_label_remedy">Remedy</string>

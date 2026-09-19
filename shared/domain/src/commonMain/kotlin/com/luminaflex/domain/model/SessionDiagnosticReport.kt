@@ -84,6 +84,21 @@ data class DiagnosticFrameInfo(
     }
 }
 
+/** Requested and observed video dimensions, without exposing frame contents. */
+@Serializable
+data class DiagnosticResolutionInfo(
+    val requested: Resolution? = null,
+    val observed: Resolution? = null,
+) {
+    init {
+        listOfNotNull(requested, observed).forEach { resolution ->
+            require(resolution.width > 0 && resolution.height > 0) {
+                "diagnostic resolution must be positive"
+            }
+        }
+    }
+}
+
 @Serializable
 enum class DiagnosticFailureCode(val wireName: String) {
     @SerialName("none") NONE("none"),
@@ -149,6 +164,7 @@ data class SessionDiagnosticReport(
     val codec: DiagnosticCodecInfo = DiagnosticCodecInfo(),
     val route: DiagnosticRouteInfo = DiagnosticRouteInfo(),
     val frame: DiagnosticFrameInfo = DiagnosticFrameInfo(),
+    val resolution: DiagnosticResolutionInfo = DiagnosticResolutionInfo(),
     val recovery: DiagnosticRecoveryInfo = DiagnosticRecoveryInfo(),
     val capability: DiagnosticCapabilityInfo = DiagnosticCapabilityInfo(),
 ) {

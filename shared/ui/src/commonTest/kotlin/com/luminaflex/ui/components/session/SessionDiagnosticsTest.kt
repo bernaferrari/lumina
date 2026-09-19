@@ -55,4 +55,28 @@ class SessionDiagnosticsTest {
         assertTrue(stale.isActionable())
         assertFalse(fresh.isActionable())
     }
+
+    @Test
+    fun observedResolutionIsReportedOnlyAfterAFrameIsStreaming() {
+        val connecting = sessionDiagnosticReportFor(
+            SessionUiState(),
+            SunshineStreamState(
+                phase = SunshineStreamPhase.CONNECTING,
+                width = 1920,
+                height = 1080,
+            ),
+        )
+        val streaming = sessionDiagnosticReportFor(
+            SessionUiState(),
+            SunshineStreamState(
+                phase = SunshineStreamPhase.STREAMING,
+                width = 1280,
+                height = 720,
+            ),
+        )
+
+        assertEquals(null, connecting.resolution.observed)
+        assertEquals(1280, streaming.resolution.observed?.width)
+        assertEquals(720, streaming.resolution.observed?.height)
+    }
 }
