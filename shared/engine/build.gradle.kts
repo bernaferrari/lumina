@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.Sync
+
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
     alias(libs.plugins.kotlin.serialization)
@@ -7,6 +9,43 @@ plugins {
 }
 
 val iosDeploymentTarget = providers.gradleProperty("lumina.ios.deploymentTarget").get()
+
+val checkoutSourceRevision = providers.exec {
+    commandLine("git", "-C", rootProject.projectDir.absolutePath, "rev-parse", "HEAD")
+}.standardOutput.asText.map { it.trim().ifEmpty { "source-unknown" } }.orElse("source-unknown")
+val generatedRuntimeIdentityDir = layout.buildDirectory.dir("generated/lumina-runtime-identity/commonMain")
+val runtimeIdentitySourceRevision = providers.environmentVariable("LUMINA_SOURCE_REVISION")
+    .orElse(checkoutSourceRevision)
+val runtimeIdentityBuildId = providers.gradleProperty("lumina.version")
+    .map { it.removeSuffix("-SNAPSHOT") }
+    .orElse("source-build")
+val runtimeIdentityAbiId = providers.environmentVariable("LUMINA_ABI_ID").orElse("uniffi-0.31")
+
+fun String.asKotlinStringLiteral(): String =
+    replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
+
+val runtimeIdentitySourceRevisionLiteral = runtimeIdentitySourceRevision.map { it.asKotlinStringLiteral() }
+val runtimeIdentityBuildIdLiteral = runtimeIdentityBuildId.map { it.asKotlinStringLiteral() }
+val runtimeIdentityAbiIdLiteral = runtimeIdentityAbiId.map { it.asKotlinStringLiteral() }
+
+val generateRuntimeIdentity = tasks.register<Sync>("generateRuntimeIdentity") {
+    group = "build"
+    description = "Generate app-side identity metadata paired with the native runtime build"
+    from(layout.projectDirectory.file("runtime-identity/GeneratedRuntimeIdentity.kt.in")) {
+        rename { "GeneratedRuntimeIdentity.kt" }
+        expand(
+            mapOf(
+                "sourceRevision" to runtimeIdentitySourceRevisionLiteral.get(),
+                "buildId" to runtimeIdentityBuildIdLiteral.get(),
+                "abiId" to runtimeIdentityAbiIdLiteral.get(),
+            ),
+        )
+    }
+    into(generatedRuntimeIdentityDir)
+    inputs.property("sourceRevision", runtimeIdentitySourceRevisionLiteral)
+    inputs.property("buildId", runtimeIdentityBuildIdLiteral)
+    inputs.property("abiId", runtimeIdentityAbiIdLiteral)
+}
 
 kotlin {
     applyDefaultHierarchyTemplate()
@@ -116,9 +155,16 @@ kotlin {
 }
 
 kotlin.sourceSets {
+    named("commonMain") {
+        kotlin.srcDir(generatedRuntimeIdentityDir)
+    }
     named("jvmShared") {
         kotlin.srcDir("generated/uniffi/uniffi/lumina_ffi")
     }
+}
+
+tasks.matching { it.name.startsWith("compile") && it.name.contains("Kotlin") }.configureEach {
+    dependsOn(generateRuntimeIdentity)
 }
 
 tasks.named("cinteropLuminaFfiIosSimulatorArm64") {
