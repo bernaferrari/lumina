@@ -13,8 +13,8 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
-import com.luminaflex.domain.model.CompanionFavorite
 import com.luminaflex.domain.model.CompanionDeckLayout
+import com.luminaflex.domain.model.CompanionFavorite
 import com.luminaflex.engine.protocol.*
 import com.luminaflex.ui.theme.LuminaTheme
 import com.luminaflex.ui.theme.omarchyWebsiteThemes
@@ -66,7 +66,7 @@ class CompanionDeckLayoutTest {
             try {
                 scene.draw("initial-$width")
                 val tab = scene.nodes().single {
-                    it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Deck") == true &&
+                    it.hasText("Actions") &&
                         it.config.getOrNull(SemanticsActions.OnClick) != null
                 }
                 assertTrue(tab.config[SemanticsActions.OnClick].action!!.invoke())

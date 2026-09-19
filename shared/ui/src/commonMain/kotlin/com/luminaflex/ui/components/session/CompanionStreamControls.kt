@@ -82,16 +82,10 @@ internal fun CompanionStreamControls(
                         }
                     }
                 }
-                IconButton(onClick = { keyboard = true }, enabled = enabled) {
-                    Icon(Icons.Rounded.Keyboard, stringResource(Res.string.companion_keyboard_cd))
-                }
-                IconButton(onClick = onOmarchy) {
-                    Icon(Icons.Rounded.Gamepad, stringResource(Res.string.companion_omarchy_cd))
-                }
+                CompanionLabeledButton(Icons.Rounded.Keyboard, stringResource(Res.string.ux_keyboard), { keyboard = true }, enabled)
+                CompanionLabeledButton(Icons.Rounded.Window, stringResource(Res.string.ux_windows), onOmarchy)
                 Box {
-                    IconButton(onClick = { options = true }) {
-                        Icon(Icons.Rounded.MoreHoriz, stringResource(Res.string.companion_more_controls_cd))
-                    }
+                    CompanionLabeledButton(Icons.Rounded.MoreHoriz, stringResource(Res.string.ux_more), { options = true })
                     DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
                         DropdownMenuItem(
                             text = { Text(stringResource(Res.string.companion_fit_desktop)) },

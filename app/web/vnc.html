@@ -28,7 +28,7 @@
           </div>
         </div>
         <div class="top-actions">
-          <a class="btn ghost" href="/">Lumina host</a>
+          <a class="btn ghost" href="/">Back to computers</a>
           <button type="button" class="btn ghost" id="btn-disconnect" hidden>Disconnect</button>
         </div>
       </header>
@@ -36,25 +36,31 @@
       <main class="vnc-stage">
         <section class="connect-card" id="connect-card">
           <h1>Connect via VNC</h1>
-          <p class="lede">Reach Mac or PC Screen Sharing through the Lumina VNC gateway.</p>
+          <p class="lede">Use an existing VNC computer. You also need a browser gateway supplied by your administrator.</p>
           <form id="connect-form" class="connect-form">
+            <p class="connection-feedback" id="connection-feedback" role="alert" hidden></p>
             <label>
-              <span>Host</span>
-              <input type="text" id="host-input" placeholder="192.168.1.10 or my-mac.local" required />
+              <span>Computer address</span>
+              <input type="text" id="host-input" spellcheck="false" autocapitalize="off" placeholder="192.168.1.10 or my-mac.local" required />
             </label>
+            <details class="advanced">
+            <summary>Connection settings</summary>
             <label>
-              <span>Port</span>
+              <span>VNC port</span>
               <input type="number" id="port-input" value="5900" min="1" max="65535" />
             </label>
-            <label>
-              <span>Password</span>
-              <input type="password" id="password-input" placeholder="VNC or Mac password" />
-            </label>
+
             <label>
               <span>VNC gateway WebSocket</span>
-              <input type="text" id="gateway-input" value="ws://127.0.0.1:8091" />
+              <input type="text" id="gateway-input" placeholder="wss://gateway.example" spellcheck="false" autocapitalize="off" />
             </label>
-            <button type="submit" class="btn primary btn-large">Connect</button>
+            <p class="advanced-help">Ask your administrator for the gateway URL. The gateway must be able to reach this computer.</p>
+            </details>
+            <label>
+              <span>Computer password</span>
+              <input type="password" id="password-input" autocomplete="current-password" placeholder="Password for VNC access" />
+            </label>
+            <button type="submit" id="btn-connect" class="btn primary btn-large">Connect</button>
           </form>
         </section>
         <div id="vnc-container" hidden>

@@ -17,13 +17,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import com.luminaflex.domain.model.CompanionFavorite
 import com.luminaflex.domain.model.CompanionDeckLayout
+import com.luminaflex.domain.model.CompanionFavorite
+import com.luminaflex.domain.model.SessionDiagnosticReport
 import com.luminaflex.engine.protocol.*
 import com.luminaflex.engine.sunshine.SunshineStreamController
 import com.luminaflex.engine.sunshine.SunshineStreamState
-import com.luminaflex.domain.model.SessionDiagnosticReport
+import com.luminaflex.ui.res.*
 import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.stringResource
 import kotlin.math.max
 import kotlin.math.pow
 
@@ -183,16 +185,21 @@ internal fun SessionControlDeck(
                                 TextButton(onClick = onDismiss) { Text("Cancel") }
                             } else {
                                 if (snapshot?.supported == true) {
-                                    IconButton(onClick = {
-                                        toolPage = "deck"
-                                    }) { Icon(CompanionToolbarIcons.Deck, "Deck", tint = fg, modifier = Modifier.size(22.dp)) }
-                                    IconButton(onClick = {
-                                        toolPage = "menu"
-                                    }) { Icon(CompanionToolbarIcons.Menu, "Menu", tint = fg, modifier = Modifier.size(22.dp)) }
+                                    CompanionLabeledButton(CompanionToolbarIcons.Deck, stringResource(Res.string.ux_actions), {
+                                        toolPage =
+                                            "deck"
+                                    })
+                                    CompanionLabeledButton(CompanionToolbarIcons.Menu, stringResource(Res.string.ux_apps_menu), {
+                                        toolPage =
+                                            "menu"
+                                    })
                                 }
                                 var connectionMenu by remember { mutableStateOf(false) }
                                 Box {
-                                    IconButton(onClick = { connectionMenu = true }) { Icon(Icons.Rounded.Tune, "Session controls") }
+                                    CompanionLabeledButton(Icons.Rounded.MoreHoriz, stringResource(Res.string.ux_more), {
+                                        connectionMenu =
+                                            true
+                                    })
                                     DropdownMenu(connectionMenu, { connectionMenu = false }) {
                                         if (canUndo && enabled) {
                                             DropdownMenuItem(

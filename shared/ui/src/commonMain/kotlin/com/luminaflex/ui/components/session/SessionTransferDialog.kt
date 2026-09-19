@@ -16,6 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.luminaflex.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Collects the target device id (and an optional message) for handing the live
@@ -30,11 +32,11 @@ fun SessionTransferDialog(onDismiss: () -> Unit, onTransfer: (targetDeviceId: St
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Transfer session") },
+        title = { Text(stringResource(Res.string.ux_transfer_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "Hand this session off to another device by entering its device id below.",
+                    stringResource(Res.string.ux_transfer_body),
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(
@@ -42,8 +44,8 @@ fun SessionTransferDialog(onDismiss: () -> Unit, onTransfer: (targetDeviceId: St
                     onValueChange = { targetDeviceId = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("Target device id") },
-                    isError = targetDeviceId.isNotEmpty() && !targetValid,
+                    label = { Text(stringResource(Res.string.ux_transfer_device)) },
+                    supportingText = { Text(stringResource(Res.string.ux_transfer_helper)) },
                 )
                 OutlinedTextField(
                     value = message,
@@ -63,7 +65,7 @@ fun SessionTransferDialog(onDismiss: () -> Unit, onTransfer: (targetDeviceId: St
                 },
                 enabled = targetValid,
             ) {
-                Text("Transfer")
+                Text(stringResource(Res.string.ux_transfer_action))
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

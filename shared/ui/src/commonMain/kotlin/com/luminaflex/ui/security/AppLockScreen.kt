@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -24,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,18 +46,21 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.luminaflex.ui.res.*
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun AppLockScreen(
-    title: String = "Enter your PIN",
-    subtitle: String = "LuminaFlex is locked",
+    title: String = stringResource(Res.string.ux_app_pin),
+    subtitle: String = stringResource(Res.string.ux_app_pin_subtitle),
     biometricAvailable: Boolean,
     biometricEnabled: Boolean,
     onUnlock: (String) -> Boolean,
     onBiometricUnlock: (suspend () -> Boolean)?,
     onUnlocked: () -> Unit,
 ) {
+    var help by remember { mutableStateOf(false) }
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var biometricInProgress by remember { mutableStateOf(false) }
@@ -92,6 +97,14 @@ fun AppLockScreen(
         if (biometricAvailable && biometricEnabled) requestBiometrics(showFailure = false)
     }
 
+    if (help) {
+        AlertDialog(
+            onDismissRequest = { help = false },
+            title = { Text(stringResource(Res.string.ux_unlock_help)) },
+            text = { Text(stringResource(Res.string.ux_unlock_help_body)) },
+            confirmButton = { TextButton(onClick = { help = false }) { Text(stringResource(Res.string.done)) } },
+        )
+    }
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier =
@@ -173,6 +186,7 @@ fun AppLockScreen(
             ) {
                 Text("Unlock")
             }
+            TextButton(onClick = { help = true }) { Text(stringResource(Res.string.ux_unlock_help)) }
             if (biometricAvailable && biometricEnabled && onBiometricUnlock != null) {
                 Spacer(modifier = Modifier.height(12.dp))
                 FilledTonalButton(

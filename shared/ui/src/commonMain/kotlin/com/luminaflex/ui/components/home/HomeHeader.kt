@@ -42,7 +42,7 @@ internal fun HomeTopAppBar(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LuminaBrandMark(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                 Column(modifier = Modifier.padding(start = 10.dp)) {
-                    Text("Lumina", style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(Res.string.ux_computers), style = MaterialTheme.typography.titleMedium)
                     if (statusMessage.isNotBlank()) {
                         Text(statusMessage, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

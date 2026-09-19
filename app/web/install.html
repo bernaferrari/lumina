@@ -2,28 +2,35 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Install LuminaFlex — Chrome extension</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Set up a computer — LuminaFlex</title>
     <link rel="stylesheet" href="styles/main.css" />
   </head>
   <body>
     <main class="stage">
-      <section class="connect-card">
-        <h1>Install the Chrome extension</h1>
-        <p class="lede">
-          Pin LuminaFlex to your toolbar for one-click remote access — like Chrome Remote Desktop.
-        </p>
+      <article class="connect-card setup-guide">
+        <p class="eyebrow">LuminaFlex · Setup</p>
+        <h1>Connect with confidence</h1>
+        <p class="lede">Set up the computer you want to control first. Then return here with its address or connection code.</p>
+        <h2>Already using LuminaFlex?</h2>
         <ol class="install-steps">
-          <li>Install <strong>LuminaFlex</strong> on the computer you want to control and turn on sharing.</li>
-          <li>When the extension is available in the Chrome Web Store, click <strong>Add to Chrome</strong>.</li>
-          <li>Until then, developers can load the unpacked extension from this project (see <code>app/web/extension/README.md</code>).</li>
-          <li>Pin <strong>LuminaFlex Remote</strong> to the toolbar and click it to connect.</li>
+          <li>On the other computer, open <strong>LuminaFlex → Share this computer</strong>.</li>
+          <li>Complete the permission steps. Keep the computer awake and connected.</li>
+          <li>For browser access, use the viewer link supplied by your administrator or the computer’s browser gateway address.</li>
+          <li>Enter the address or 9-digit connection code in the viewer. A code also needs the computer’s password.</li>
         </ol>
-        <p class="hint">
-          Prefer no extension? On the <a href="/">viewer home page</a>, use <strong>Install app</strong> to add a shortcut.
-        </p>
-        <a class="btn primary" href="/">Back to viewer</a>
-      </section>
+        <a class="btn primary" href="/">Open viewer</a>
+        <h2>Setting up for the first time?</h2>
+        <p class="setup-note"><strong>Engineering beta.</strong> Public installers and the Chrome Web Store extension are not available yet. Host installation currently requires a source build or a matching host binary. Remote access outside your network also needs a configured relay or private network.</p>
+        <p><a href="https://github.com/bernaferrari/luminaflex/blob/main/README.md">Open the host setup guide</a></p>
+        <p>For an existing VNC computer, your administrator can supply a VNC gateway. <a href="/vnc.html">Connect with VNC</a>.</p>
+        <h2>Keep the viewer handy</h2>
+        <p>You can use this page without an extension. If your browser supports app installation, choose <strong>Install app</strong> on the viewer home screen. Otherwise, bookmark it.</p>
+        <details class="advanced">
+          <summary>Extension setup for developers</summary>
+          <p class="advanced-help">The extension is available as source only. <a href="https://github.com/bernaferrari/luminaflex/blob/main/app/web/extension/README.md">Follow the extension guide</a>, then set the viewer URL supplied by your administrator. It is not a host installer.</p>
+        </details>
+      </article>
     </main>
   </body>
 </html>

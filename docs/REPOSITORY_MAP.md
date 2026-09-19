@@ -91,12 +91,13 @@ The source extension contract is deliberately small and can be checked without
 Chrome:
 
 - `app/web/extension/manifest.json` is Manifest V3. Its action opens
-  `popup.html`, declares `background.js` as a service worker, requests
+  `popup.html`, declares `background.js` as a module service worker, requests
   `storage`, and allows `http://*/*` plus `https://*/*` viewer destinations.
 - `popup.js` owns the current connect flow. It reads and writes the
-  `chrome.storage.sync` keys `host` and `viewerUrl`, defaulting to
-  `127.0.0.1` and `http://127.0.0.1:8080`.
-- A connect target is the configured viewer URL with trailing `/` removed and
+  `chrome.storage.sync` keys `host` and `viewerUrl`. Both start empty; first use
+  opens viewer setup and requires an explicitly configured HTTP(S) viewer URL.
+- The shared `connection.js` validates a nonempty host and an HTTP(S) URL without
+  embedded credentials. A connect target preserves existing URL parameters with
   `host=<value>&connect=1` query parameters added. The popup opens it with
   `chrome.tabs.create`; the web viewer resolves those parameters in
   `app/web/src/connect.js`.

@@ -55,7 +55,7 @@
             </div>
           </div>
           <div class="top-actions">
-            <label class="toggle" title="Smooth scaling when resizing the stream">
+            <label class="toggle" id="scaling-control" hidden title="Smooth scaling when resizing the stream">
               <input type="checkbox" id="smooth-scaling" checked />
               <span>Smooth</span>
             </label>
@@ -67,27 +67,31 @@
 
       <main class="stage" id="stage">
         <section class="connect-card" id="connect-card">
-          <h1>Connect to your computer</h1>
+          <p class="eyebrow">Your computers, within reach</p>
+          <h1>Connect to a computer</h1>
           <p class="lede">
-            Enter a computer name, address, or the 9-digit code shown on the host.
+            Use the address or connection code from the computer you want to control.
           </p>
           <p class="lede lede-secondary">
-            On that computer, open Lumina and turn on <strong>Share this computer</strong> first.
+            Open LuminaFlex on that computer and choose <strong>Share this computer</strong>. New here? <a href="/install.html">Set up a computer</a>.
           </p>
-          <form id="connect-form" class="connect-form">
+          <form id="connect-form" class="connect-form" novalidate>
             <label>
-              <span>Computer or device ID</span>
+              <span>Computer address or code</span>
               <input
                 type="text"
                 id="host-input"
                 name="host"
-                placeholder="127.0.0.1, my-mac.local, or 9-digit relay ID"
+                spellcheck="false"
+                autocapitalize="off"
+                placeholder="office.local or 123456789"
                 autocomplete="off"
                 required
               />
             </label>
+            <p class="field-error" id="host-input-error" role="alert" hidden></p>
             <label id="relay-password-row" hidden>
-              <span>Relay password</span>
+              <span>Computer password</span>
               <input
                 type="password"
                 id="relay-password"
@@ -96,6 +100,8 @@
                 autocomplete="current-password"
               />
             </label>
+            <p class="field-error" id="relay-password-error" role="alert" hidden></p>
+            <p class="connection-feedback" id="connection-feedback" role="status" hidden></p>
             <ul class="recent-hosts" id="recent-hosts" hidden></ul>
             <ul class="recent-hosts" id="relay-devices" hidden></ul>
             <button type="submit" class="btn primary btn-large" id="btn-connect">Connect</button>
@@ -106,19 +112,23 @@
           <details class="advanced" id="advanced">
             <summary>Advanced connection</summary>
             <label>
-              <span>Gateway WebSocket</span>
+              <span>Custom gateway address</span>
               <input
                 type="url"
                 id="ws-url"
                 name="wsUrl"
+                spellcheck="false"
+                autocapitalize="off"
                 placeholder="ws://127.0.0.1:8090"
                 autocomplete="off"
               />
             </label>
+            <p class="field-error" id="ws-url-error" role="alert" hidden></p>
+            <p class="advanced-help">Only change this if your administrator gave you a separate browser gateway.</p>
           </details>
           <nav class="connect-links" id="connect-hint" aria-label="Other connection options">
-            <a href="/install.html" id="extension-link">Browser setup guide</a>
-            <a href="/vnc.html">Connect with VNC</a>
+            <a href="/install.html" id="extension-link">Setup help</a>
+            <a href="/vnc.html">Other computers (VNC)</a>
             <span class="hint-dev" id="connect-hint-dev" hidden>
               Developer setup: see the project README.
             </span>
@@ -169,11 +179,11 @@
 
       <footer class="bottom-bar" id="bottom-bar" hidden>
         <button type="button" class="tool-btn" id="btn-paste" title="Paste clipboard to remote">Paste</button>
-        <button type="button" class="tool-btn" id="btn-keyboard" title="Send text to remote">Type</button>
+        <button type="button" class="tool-btn" id="btn-keyboard" title="Send text to remote">Keyboard</button>
         <button type="button" class="tool-btn" id="btn-audio" title="Mute remote audio" aria-pressed="false">Audio</button>
         <button type="button" class="tool-btn" id="btn-display" title="Switch remote display" hidden>Display</button>
         <button type="button" class="tool-btn" id="btn-files" title="Send a file to the remote computer">Files</button>
-        <button type="button" class="tool-btn" id="btn-collab" title="Share your cursor with collaborators" aria-pressed="false">Collab</button>
+        <button type="button" class="tool-btn" id="btn-collab" title="Share your cursor with collaborators" aria-pressed="false">Shared cursor</button>
         <button type="button" class="tool-btn" id="btn-watch" title="Watch only — no input sent">Watch only</button>
         <input type="file" id="file-input" hidden />
         <span class="spacer"></span>

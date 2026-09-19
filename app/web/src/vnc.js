@@ -1,7 +1,6 @@
 /**
  * Browser VNC viewer via lumina-vnc-gateway WebSocket proxy + @novnc/novnc RFB client.
  */
-import RFB from "https://esm.sh/@novnc/novnc@1.5.0/core/rfb.js";
 
 const els = {
   connectCard: document.getElementById("connect-card"),
@@ -14,20 +13,29 @@ const els = {
   vncScreen: document.getElementById("vnc-screen"),
   statusLabel: document.getElementById("status-label"),
   btnDisconnect: document.getElementById("btn-disconnect"),
+  btnConnect: document.getElementById("btn-connect"),
+  feedback: document.getElementById("connection-feedback"),
 };
 
 let gatewaySocket = null;
 let rfb = null;
+let attemptId = 0;
 
-function setStatus(text) {
+function setStatus(text, error = false) {
   els.statusLabel.textContent = text;
+  els.feedback.textContent = text;
+  els.feedback.hidden = !error;
+}
+function setConnecting(value) {
+  els.btnConnect.disabled = value;
+  els.btnConnect.textContent = value ? "Connecting…" : "Connect";
 }
 
 function disconnect() {
-  if (rfb) {
-    rfb.disconnect();
-    rfb = null;
-  }
+  attemptId++;
+  const previous = rfb;
+  rfb = null;
+  previous?.disconnect();
   if (gatewaySocket) {
     gatewaySocket.close();
     gatewaySocket = null;
@@ -35,6 +43,7 @@ function disconnect() {
   els.vncContainer.hidden = true;
   els.connectCard.hidden = false;
   els.btnDisconnect.hidden = true;
+  setConnecting(false);
   setStatus("VNC · Screen Sharing");
 }
 
@@ -97,25 +106,64 @@ class GatewaySocket {
   }
 }
 
-els.connectForm.addEventListener("submit", (event) => {
+els.connectForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (els.btnConnect.disabled) return;
   const host = els.hostInput.value.trim();
   const port = Number(els.portInput.value) || 5900;
   const password = els.passwordInput.value;
-  const gateway = els.gatewayInput.value.trim() || "ws://127.0.0.1:8091";
+  const gateway = els.gatewayInput.value.trim();
+  try {
+    const url = new URL(gateway);
+    if (!["ws:", "wss:"].includes(url.protocol) || url.username || url.password) throw new Error();
+  } catch {
+    els.gatewayInput.closest("details").open = true;
+    els.gatewayInput.setAttribute("aria-invalid", "true");
+    els.gatewayInput.setAttribute("aria-describedby", "connection-feedback");
+    setStatus("Enter the ws:// or wss:// gateway address supplied by your administrator.", true);
+    els.gatewayInput.focus();
+    return;
+  }
+  els.gatewayInput.removeAttribute("aria-invalid");
 
   disconnect();
 
-  gatewaySocket = new GatewaySocket(gateway, host, port);
-  gatewaySocket.open();
-
-  rfb = new RFB(els.vncScreen, gatewaySocket, { credentials: { password } });
+  const attempt = attemptId;
+  setConnecting(true);
+  els.btnDisconnect.hidden = false;
+  setStatus("Starting screen viewer…");
+  let RFB;
+  try {
+    ({ default: RFB } = await import("https://esm.sh/@novnc/novnc@1.5.0/core/rfb.js"));
+  } catch {
+    if (attempt !== attemptId) return;
+    disconnect();
+    setStatus("Couldn’t load the screen viewer. Check your internet connection and try again.", true);
+    return;
+  }
+  if (attempt !== attemptId) return;
+  let connection;
+  try {
+    gatewaySocket = new GatewaySocket(gateway, host, port);
+    gatewaySocket.open();
+    connection = new RFB(els.vncScreen, gatewaySocket, { credentials: { password } });
+  } catch {
+    disconnect();
+    setStatus("Couldn’t start screen sharing. Check your gateway address and browser connection permissions.", true);
+    return;
+  }
+  rfb = connection;
+  setConnecting(true);
+  els.btnDisconnect.hidden = false;
+  setStatus(`Connecting to ${host}…`);
   rfb.scaleViewport = true;
   rfb.resizeSession = false;
   rfb.showDotCursor = true;
   rfb.background = "#111";
 
   rfb.addEventListener("connect", () => {
+    if (rfb !== connection) return;
+    setConnecting(false);
     els.connectCard.hidden = true;
     els.vncContainer.hidden = false;
     els.btnDisconnect.hidden = false;
@@ -123,20 +171,25 @@ els.connectForm.addEventListener("submit", (event) => {
   });
 
   rfb.addEventListener("disconnect", () => {
-    setStatus("Disconnected");
+    if (rfb !== connection) return;
     disconnect();
+    setStatus("Connection ended. Check that the computer is awake, VNC sharing is on, and your gateway is reachable.", true);
   });
 
   rfb.addEventListener("securityfailure", (e) => {
-    setStatus(`Auth failed: ${e.detail?.reason || "check password"}`);
+    if (rfb !== connection) return;
+    disconnect();
+    setStatus(`Access was refused. ${e.detail?.reason || "Check the computer password and try again."}`, true);
+    els.passwordInput.focus();
   });
 });
 
 els.btnDisconnect.addEventListener("click", disconnect);
 
 const params = new URLSearchParams(window.location.search);
+if (!params.get("gateway")) els.gatewayInput.closest("details").open = true;
 if (params.get("host")) {
   els.hostInput.value = params.get("host");
   if (params.get("port")) els.portInput.value = params.get("port");
-  if (params.get("gateway")) els.gatewayInput.value = params.get("gateway");
 }
+if (params.get("gateway")) els.gatewayInput.value = params.get("gateway");

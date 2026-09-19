@@ -258,6 +258,23 @@ fun HomeScreen(
             preview = state.pairingPreview,
             error = state.pairingError,
             busy = state.pairingBusy,
+            relayEnabled = !state.relayUrl.isNullOrBlank(),
+            onDiscover = {
+                showOmarchySetup = false
+                viewModel.discoverHosts()
+            },
+            onAddress = { address ->
+                showOmarchySetup = false
+                viewModel.connectToAddress(address)
+            },
+            onCode = { id, password ->
+                showOmarchySetup = false
+                viewModel.connectToRelayDevice(id, password)
+            },
+            onSupportCode = { code ->
+                showOmarchySetup = false
+                viewModel.connectToRelayWithSupportCode(code)
+            },
             onPreview = { viewModel.previewPairing(it) },
             onConfirm = {
                 showOmarchySetup = false
@@ -298,13 +315,7 @@ fun HomeScreen(
                 },
                 floatingActionButton = {
                     if (prefersSettingsDialog && !useDesktopEmptyHome) {
-                        HomeFloatingActions(
-                            onAddOmarchy = { showOmarchySetup = true },
-                            isDiscovering = state.isDiscovering,
-                            onAddRdp = { viewModel.openAddRdpMachineSheet() },
-                            onAddVnc = { viewModel.openAddVncMachineSheet() },
-                            onDiscover = { viewModel.discoverHosts() },
-                        )
+                        HomeFloatingActions(onAddComputer = { showOmarchySetup = true })
                     }
                 },
             ) { padding ->
@@ -329,6 +340,7 @@ fun HomeScreen(
                         OmarchyHome(
                             hosts = (state.hosts + state.savedHosts).distinctBy { it.id }.sortedByDescending { it.online },
                             discovering = state.isDiscovering,
+                            reachability = hostReachability,
                             error = state.error,
                             onAdd = { showOmarchySetup = true },
                             onDiscover = { viewModel.discoverHosts() },
@@ -382,14 +394,11 @@ fun HomeScreen(
                         )
                     } else if (useDesktopEmptyHome) {
                         DesktopEmptyHome(
-                            relayEnabled = !state.relayUrl.isNullOrBlank(),
-                            isDiscovering = state.isDiscovering,
-                            onDiscover = { viewModel.discoverHosts() },
-                            onConnectToAddress = { viewModel.connectToAddress(it) },
-                            onConnectWithCode = { id, password -> viewModel.connectToRelayDevice(id, password) },
+                            discovering = state.isDiscovering,
+                            statusMessage = state.statusMessage,
+                            error = state.error,
+                            onAddComputer = { showOmarchySetup = true },
                             onShareComputer = { requestHostOnboarding() },
-                            onAddWindowsPc = { viewModel.openAddRdpMachineSheet() },
-                            onAddVncComputer = { viewModel.openAddVncMachineSheet() },
                             modifier =
                             Modifier
                                 .fillMaxSize()
@@ -703,7 +712,7 @@ fun HomeScreen(
                 onDismiss = { viewModel.completeOnboarding() },
                 onConnectToComputer = {
                     viewModel.completeOnboarding()
-                    if (prefersSettingsDialog) viewModel.discoverHosts() else showOmarchySetup = true
+                    showOmarchySetup = true
                 },
                 onShareComputer = {
                     viewModel.completeOnboarding()

@@ -148,6 +148,10 @@ if set(manifest.get("host_permissions", [])) != {"http://*/*", "https://*/*"}:
 
 for relative in ("app/web/extension/popup.js", "app/web/extension/background.js"):
     source = (root / relative).read_text(encoding="utf-8")
+    if relative.endswith(("popup.js", "background.js")):
+        if 'from "./connection.js"' not in source or "buildConnectUrl(" not in source:
+            raise SystemExit("FAIL: extension no longer uses validated connection URL builder")
+        source += (root / "app/web/extension/connection.js").read_text(encoding="utf-8")
     for token in ("chrome.storage.sync", 'searchParams.set("connect", "1")', "viewerUrl", "host"):
         if token not in source:
             raise SystemExit(f"FAIL: extension source {relative} omits contract token: {token}")

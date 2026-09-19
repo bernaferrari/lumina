@@ -15,24 +15,24 @@
       </div>
     </header>
 
-    <form id="connect-form">
+    <form id="connect-form" novalidate>
       <label>
-        <span>Computer</span>
-        <input id="host" type="text" placeholder="127.0.0.1" autocomplete="off" required />
+        <span>Computer address or code</span>
+        <input id="host" type="text" placeholder="office.local or 123456789" spellcheck="false" autocapitalize="off" aria-describedby="status" autocomplete="off" required />
       </label>
-      <button type="submit" class="primary">Connect</button>
-    </form>
-
-    <details class="advanced">
-      <summary>Settings</summary>
+      <button type="submit" id="connect" class="primary">Open viewer</button>
+    <details class="advanced" id="settings">
+      <summary>Viewer setup</summary>
       <label>
         <span>Viewer URL</span>
-        <input id="viewer-url" type="url" placeholder="http://127.0.0.1:8080" />
+        <input id="viewer-url" type="url" placeholder="https://your-viewer.example" spellcheck="false" autocapitalize="off" aria-describedby="viewer-hint status" />
       </label>
+      <p id="viewer-hint">Use the viewer URL supplied by the person who set up your computer. This extension opens the viewer; it does not start sharing.</p>
     </details>
+    </form>
 
-    <p class="hint" id="status"></p>
+    <p class="hint" id="status" role="alert"></p>
 
-    <script src="popup.js"></script>
+    <script type="module" src="popup.js"></script>
   </body>
 </html>

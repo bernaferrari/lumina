@@ -29,11 +29,11 @@ published or signed Chrome Web Store extension.
 
 1. On the computer you want to control, install Lumina and turn on **Share this computer** (or use your organization's hosted relay).
 
-2. Click the LuminaFlex icon → enter computer name/IP → **Connect**.
+2. Click the LuminaFlex icon. On first use, enter the **Viewer URL** supplied by your administrator, then the **Computer address or code** → **Open viewer**.
 
    The extension opens the web viewer and connects automatically.
 
-3. Optional: expand **Settings** to change the viewer URL (default `http://127.0.0.1:8080`).
+3. Expand **Viewer setup** to change the viewer URL later. There is no default viewer deployment; opening the extension does not configure a host or gateway.
 
 The popup stores only `host` and `viewerUrl` in `chrome.storage.sync` and opens
 the configured viewer with `?host=<host>&connect=1`. The viewer must therefore
