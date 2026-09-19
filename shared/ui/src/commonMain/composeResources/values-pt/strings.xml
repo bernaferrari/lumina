@@ -322,4 +322,25 @@
     <string name="permission_action_clipboard">Sincronização da área de transferência</string>
     <string name="permission_action_tunnel">Túnel de rede</string>
     <string name="permission_action_chat">Chat</string>
+    <string name="companion_remote_pad_resize_cd">Redimensionar a pré-visualização e os controlos remotos. Toque para opções divididas.</string>
+    <string name="companion_remote_pad_switcher_cd">Seletor de ambientes de trabalho. Deslize para a esquerda ou direita para mudar.</string>
+    <string name="companion_remote_pad_previous_workspace_cd">Ambiente de trabalho anterior</string>
+    <string name="companion_remote_pad_next_workspace_cd">Ambiente de trabalho seguinte</string>
+    <string name="companion_remote_pad_no_active_workspace">Nenhum ambiente de trabalho ativo</string>
+    <string name="companion_remote_pad_workspace">Ambiente de trabalho %1$d</string>
+    <string name="companion_remote_pad_workspace_named">%1$d · %2$s</string>
+    <string name="companion_remote_pad_swipe_or_choose">Deslize ou escolha abaixo</string>
+    <string name="companion_remote_pad_workspace_choices_cd">Escolha de ambiente de trabalho</string>
+    <string name="companion_remote_pad_current_workspace">%1$s, ambiente de trabalho atual</string>
+    <string name="companion_remote_pad_switch_to_workspace">Mudar para %1$s</string>
+    <string name="companion_remote_pad_windows">Janelas</string>
+    <string name="companion_remote_pad_keyboard_cd">Teclado do ambiente de trabalho</string>
+    <string name="companion_remote_pad_video_controls_cd">Controlar diretamente no vídeo</string>
+    <string name="companion_remote_pad_more_controls_cd">Mais controlos</string>
+    <string name="companion_remote_pad_more_controls">Mais controlos</string>
+    <string name="companion_remote_pad_balanced_preview">Pré-visualização equilibrada</string>
+    <string name="companion_remote_pad_more_preview">Mais pré-visualização</string>
+    <string name="companion_remote_pad_fullscreen">Ecrã inteiro</string>
+    <string name="companion_remote_pad_tile_window">Dispor janela lado a lado</string>
+    <string name="companion_remote_pad_float_window">Janela flutuante</string>
 </resources>

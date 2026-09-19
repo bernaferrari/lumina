@@ -322,4 +322,25 @@
     <string name="permission_action_clipboard">Synchronisation du presse-papiers</string>
     <string name="permission_action_tunnel">Tunnel réseau</string>
     <string name="permission_action_chat">Chat</string>
+    <string name="companion_remote_pad_resize_cd">Redimensionner l’aperçu et les commandes distantes. Touchez pour les options de séparation.</string>
+    <string name="companion_remote_pad_switcher_cd">Sélecteur d’espaces de travail. Faites glisser à gauche ou à droite pour changer.</string>
+    <string name="companion_remote_pad_previous_workspace_cd">Espace de travail précédent</string>
+    <string name="companion_remote_pad_next_workspace_cd">Espace de travail suivant</string>
+    <string name="companion_remote_pad_no_active_workspace">Aucun espace de travail actif</string>
+    <string name="companion_remote_pad_workspace">Espace de travail %1$d</string>
+    <string name="companion_remote_pad_workspace_named">%1$d · %2$s</string>
+    <string name="companion_remote_pad_swipe_or_choose">Faites glisser ou choisissez ci-dessous</string>
+    <string name="companion_remote_pad_workspace_choices_cd">Choix de l’espace de travail</string>
+    <string name="companion_remote_pad_current_workspace">%1$s, espace de travail actuel</string>
+    <string name="companion_remote_pad_switch_to_workspace">Passer à %1$s</string>
+    <string name="companion_remote_pad_windows">Fenêtres</string>
+    <string name="companion_remote_pad_keyboard_cd">Clavier du bureau</string>
+    <string name="companion_remote_pad_video_controls_cd">Contrôler directement sur la vidéo</string>
+    <string name="companion_remote_pad_more_controls_cd">Plus de commandes</string>
+    <string name="companion_remote_pad_more_controls">Plus de commandes</string>
+    <string name="companion_remote_pad_balanced_preview">Aperçu équilibré</string>
+    <string name="companion_remote_pad_more_preview">Plus d’aperçu</string>
+    <string name="companion_remote_pad_fullscreen">Plein écran</string>
+    <string name="companion_remote_pad_tile_window">Juxtaposer la fenêtre</string>
+    <string name="companion_remote_pad_float_window">Fenêtre flottante</string>
 </resources>

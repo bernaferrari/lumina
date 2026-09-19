@@ -320,4 +320,25 @@
     <string name="permission_action_clipboard">Clipboard sync</string>
     <string name="permission_action_tunnel">Network tunnel</string>
     <string name="permission_action_chat">Chat</string>
+    <string name="companion_remote_pad_resize_cd">Resize preview and remote controls. Tap for split presets.</string>
+    <string name="companion_remote_pad_switcher_cd">Workspace switcher. Swipe left or right to change workspace.</string>
+    <string name="companion_remote_pad_previous_workspace_cd">Previous workspace</string>
+    <string name="companion_remote_pad_next_workspace_cd">Next workspace</string>
+    <string name="companion_remote_pad_no_active_workspace">No active workspace</string>
+    <string name="companion_remote_pad_workspace">Workspace %1$d</string>
+    <string name="companion_remote_pad_workspace_named">%1$d · %2$s</string>
+    <string name="companion_remote_pad_swipe_or_choose">Swipe or choose below</string>
+    <string name="companion_remote_pad_workspace_choices_cd">Workspace choices</string>
+    <string name="companion_remote_pad_current_workspace">%1$s, current workspace</string>
+    <string name="companion_remote_pad_switch_to_workspace">Switch to %1$s</string>
+    <string name="companion_remote_pad_windows">Windows</string>
+    <string name="companion_remote_pad_keyboard_cd">Desktop keyboard</string>
+    <string name="companion_remote_pad_video_controls_cd">Control directly on video</string>
+    <string name="companion_remote_pad_more_controls_cd">More controls</string>
+    <string name="companion_remote_pad_more_controls">More controls</string>
+    <string name="companion_remote_pad_balanced_preview">Balanced preview</string>
+    <string name="companion_remote_pad_more_preview">More preview</string>
+    <string name="companion_remote_pad_fullscreen">Fullscreen</string>
+    <string name="companion_remote_pad_tile_window">Tile window</string>
+    <string name="companion_remote_pad_float_window">Float window</string>
 </resources>

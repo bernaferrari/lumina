@@ -29,7 +29,9 @@ import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.engine.sunshine.SunshineStreamController
 import com.luminaflex.engine.sunshine.SunshineStreamPhase
 import com.luminaflex.engine.sunshine.SunshineStreamState
+import com.luminaflex.ui.res.*
 import kotlin.math.abs
+import org.jetbrains.compose.resources.stringResource
 
 /** Window browsing and workspace control; direct app input stays on the video. */
 @Composable
@@ -170,6 +172,7 @@ internal fun CompanionRemotePad(
                 },
             )
             if (splitLayout && hasPreview) {
+                val resizeDescription = stringResource(Res.string.companion_remote_pad_resize_cd)
                 Box(
                     Modifier.fillMaxWidth().height(48.dp).pointerInput(containerHeightPx, maxSplit) {
                         detectVerticalDragGestures { change, amount ->
@@ -177,8 +180,7 @@ internal fun CompanionRemotePad(
                             semanticSplit = (semanticSplit + amount / containerHeightPx.coerceAtLeast(1f)).coerceIn(0.2f, maxSplit)
                         }
                     }.clickable { moreMenuExpanded = true }.semantics {
-                        contentDescription =
-                            "Resize preview and remote controls. Tap for split presets."
+                        contentDescription = resizeDescription
                     },
                 ) {
                     Surface(
@@ -223,6 +225,7 @@ internal fun CompanionRemotePad(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.fillMaxWidth()) {
+                    val switcherDescription = stringResource(Res.string.companion_remote_pad_switcher_cd)
                     Row(
                         Modifier.fillMaxWidth().pointerInput(workspaces.map { it.id }, enabled, snapshot.supported, snapshot.shortcuts) {
                             var distance = 0f
@@ -244,7 +247,7 @@ internal fun CompanionRemotePad(
                                 },
                             )
                         }.semantics {
-                            contentDescription = "Workspace switcher. Swipe left or right to change workspace."
+                            contentDescription = switcherDescription
                         },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -255,22 +258,26 @@ internal fun CompanionRemotePad(
                         },
                         enabled = previousWorkspaceAction != null && workspaceIndex > 0,
                     ) {
-                        Icon(Icons.Rounded.ChevronLeft, "Previous workspace")
+                        Icon(Icons.Rounded.ChevronLeft, stringResource(Res.string.companion_remote_pad_previous_workspace_cd))
                     }
                     if (workspaces.isEmpty()) {
                         Text(
-                            "No active workspace",
+                            stringResource(Res.string.companion_remote_pad_no_active_workspace),
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f),
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         )
                     } else {
                         val label = activeWorkspace?.let {
-                            if (it.name == it.id.toString()) "Workspace ${it.id}" else "${it.id} · ${it.name}"
-                        } ?: "No active workspace"
+                            if (it.name == it.id.toString()) {
+                                stringResource(Res.string.companion_remote_pad_workspace, it.id)
+                            } else {
+                                stringResource(Res.string.companion_remote_pad_workspace_named, it.id, it.name)
+                            }
+                        } ?: stringResource(Res.string.companion_remote_pad_no_active_workspace)
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("Swipe or choose below", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            Text(stringResource(Res.string.companion_remote_pad_swipe_or_choose), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                         }
                     }
                     val nextWorkspaceAction = companionWorkspaceSemanticAction(snapshot, enabled, next = true)
@@ -280,16 +287,17 @@ internal fun CompanionRemotePad(
                         },
                         enabled = nextWorkspaceAction != null && workspaceIndex >= 0 && workspaceIndex < workspaces.lastIndex,
                     ) {
-                        Icon(Icons.Rounded.ChevronRight, "Next workspace")
+                        Icon(Icons.Rounded.ChevronRight, stringResource(Res.string.companion_remote_pad_next_workspace_cd))
                     }
                     }
                     if (workspaces.size > 1) {
+                        val workspaceChoicesDescription = stringResource(Res.string.companion_remote_pad_workspace_choices_cd)
                         // Keep every host-reported workspace independently reachable.
                         // The row scrolls horizontally while the header above retains
                         // the one-action swipe gesture.
                         LazyRow(
                             modifier = Modifier.fillMaxWidth().semantics {
-                                contentDescription = "Workspace choices"
+                                contentDescription = workspaceChoicesDescription
                             },
                             contentPadding = PaddingValues(horizontal = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -297,9 +305,14 @@ internal fun CompanionRemotePad(
                         ) {
                             items(workspaces, key = { it.id }) { item ->
                                 val label = if (item.name == item.id.toString()) {
-                                    "Workspace ${item.id}"
+                                    stringResource(Res.string.companion_remote_pad_workspace, item.id)
                                 } else {
-                                    "${item.id} · ${item.name}"
+                                    stringResource(Res.string.companion_remote_pad_workspace_named, item.id, item.name)
+                                }
+                                val itemDescription = if (item.active) {
+                                    stringResource(Res.string.companion_remote_pad_current_workspace, label)
+                                } else {
+                                    stringResource(Res.string.companion_remote_pad_switch_to_workspace, label)
                                 }
                                 FilterChip(
                                     selected = item.active,
@@ -309,7 +322,7 @@ internal fun CompanionRemotePad(
                                     enabled = enabled && snapshot.supported && !item.active,
                                     label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).semantics {
-                                        contentDescription = if (item.active) "$label, current workspace" else "Switch to $label"
+                                        contentDescription = itemDescription
                                     },
                                 )
                             }
@@ -321,7 +334,7 @@ internal fun CompanionRemotePad(
                 TextButton(onClick = onOverview, modifier = Modifier.heightIn(min = 48.dp)) {
                     Icon(Icons.Rounded.Dashboard, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Windows")
+                    Text(stringResource(Res.string.companion_remote_pad_windows))
                 }
                 IconButton(
                     onClick = { showKeyboard = true },
@@ -329,32 +342,32 @@ internal fun CompanionRemotePad(
                     modifier = Modifier.semantics {
                         if (!keyboardGate.enabled) stateDescription = keyboardStateDescription
                     },
-                ) { Icon(Icons.Rounded.Keyboard, "Desktop keyboard") }
+                ) { Icon(Icons.Rounded.Keyboard, stringResource(Res.string.companion_remote_pad_keyboard_cd)) }
                 if (live) {
-                    IconButton(onClick = { pointerControls = true }) { Icon(Icons.Rounded.TouchApp, "Control directly on video") }
+                    IconButton(onClick = { pointerControls = true }) { Icon(Icons.Rounded.TouchApp, stringResource(Res.string.companion_remote_pad_video_controls_cd)) }
                 }
                 Box {
                     TextButton(onClick = { moreMenuExpanded = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(Icons.Rounded.MoreHoriz, "More controls")
+                        Icon(Icons.Rounded.MoreHoriz, stringResource(Res.string.companion_remote_pad_more_controls_cd))
                     }
                     DropdownMenu(expanded = moreMenuExpanded, onDismissRequest = { moreMenuExpanded = false }) {
                         if (splitLayout && hasPreview) {
-                            DropdownMenuItem(text = { Text("More controls") }, onClick = {
+                            DropdownMenuItem(text = { Text(stringResource(Res.string.companion_remote_pad_more_controls)) }, onClick = {
                                 semanticSplit = .33f
                                 moreMenuExpanded = false
                             })
-                            DropdownMenuItem(text = { Text("Balanced preview") }, onClick = {
+                            DropdownMenuItem(text = { Text(stringResource(Res.string.companion_remote_pad_balanced_preview)) }, onClick = {
                                 semanticSplit = .5f
                                 moreMenuExpanded = false
                             })
-                            DropdownMenuItem(text = { Text("More preview") }, onClick = {
+                            DropdownMenuItem(text = { Text(stringResource(Res.string.companion_remote_pad_more_preview)) }, onClick = {
                                 semanticSplit = .67f
                                 moreMenuExpanded = false
                             })
                             HorizontalDivider()
                         }
                         DropdownMenuItem(
-                            text = { Text("Fullscreen") },
+                            text = { Text(stringResource(Res.string.companion_remote_pad_fullscreen)) },
                             enabled =
                             companionQuickAction(snapshot, enabled, "semantic:fullscreen") != null,
                             onClick = {
@@ -365,7 +378,17 @@ internal fun CompanionRemotePad(
                         )
                         val floatAction = companionQuickAction(snapshot, enabled, "semantic:floating")
                         DropdownMenuItem(
-                            text = { Text(if (focused?.floating == true) "Tile window" else "Float window") },
+                            text = {
+                                Text(
+                                    stringResource(
+                                        if (focused?.floating == true) {
+                                            Res.string.companion_remote_pad_tile_window
+                                        } else {
+                                            Res.string.companion_remote_pad_float_window
+                                        },
+                                    ),
+                                )
+                            },
                             enabled = floatAction != null,
                             onClick = {
                                 companionQuickAction(latestSnapshot, latestEnabled, "semantic:floating")?.let(latestInvoke)

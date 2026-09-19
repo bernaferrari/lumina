@@ -322,4 +322,25 @@
     <string name="permission_action_clipboard">Sincronización del portapapeles</string>
     <string name="permission_action_tunnel">Túnel de red</string>
     <string name="permission_action_chat">Chat</string>
+    <string name="companion_remote_pad_resize_cd">Redimensionar la vista previa y los controles remotos. Toca para ver opciones divididas.</string>
+    <string name="companion_remote_pad_switcher_cd">Selector de espacios de trabajo. Desliza a la izquierda o derecha para cambiar.</string>
+    <string name="companion_remote_pad_previous_workspace_cd">Espacio de trabajo anterior</string>
+    <string name="companion_remote_pad_next_workspace_cd">Espacio de trabajo siguiente</string>
+    <string name="companion_remote_pad_no_active_workspace">No hay ningún espacio de trabajo activo</string>
+    <string name="companion_remote_pad_workspace">Espacio de trabajo %1$d</string>
+    <string name="companion_remote_pad_workspace_named">%1$d · %2$s</string>
+    <string name="companion_remote_pad_swipe_or_choose">Desliza o elige abajo</string>
+    <string name="companion_remote_pad_workspace_choices_cd">Opciones de espacios de trabajo</string>
+    <string name="companion_remote_pad_current_workspace">%1$s, espacio de trabajo actual</string>
+    <string name="companion_remote_pad_switch_to_workspace">Cambiar a %1$s</string>
+    <string name="companion_remote_pad_windows">Ventanas</string>
+    <string name="companion_remote_pad_keyboard_cd">Teclado del escritorio</string>
+    <string name="companion_remote_pad_video_controls_cd">Controlar directamente en el vídeo</string>
+    <string name="companion_remote_pad_more_controls_cd">Más controles</string>
+    <string name="companion_remote_pad_more_controls">Más controles</string>
+    <string name="companion_remote_pad_balanced_preview">Vista previa equilibrada</string>
+    <string name="companion_remote_pad_more_preview">Más vista previa</string>
+    <string name="companion_remote_pad_fullscreen">Pantalla completa</string>
+    <string name="companion_remote_pad_tile_window">Mosaico de ventana</string>
+    <string name="companion_remote_pad_float_window">Ventana flotante</string>
 </resources>
