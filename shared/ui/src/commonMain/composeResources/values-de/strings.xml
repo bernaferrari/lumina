@@ -38,6 +38,14 @@
     <string name="home_windows_pcs">Windows-PCs</string>
     <string name="home_no_devices">Noch keine Geräte</string>
     <string name="home_no_devices_desc">Aktivieren Sie die Freigabe auf einem Computer und durchsuchen Sie dann Ihr Netzwerk.</string>
+    <string name="home_status_available">Jetzt verfügbar</string>
+    <string name="home_status_offline">Offline</string>
+    <string name="home_status_last_seen">Zuletzt gesehen %1$s</string>
+    <string name="home_status_just_now">gerade eben</string>
+    <string name="home_status_minutes">vor %1$d Min.</string>
+    <string name="home_status_hours">vor %1$d Std.</string>
+    <string name="home_status_days">vor %1$d T.</string>
+    <string name="home_status_weeks">vor %1$d Wo.</string>
     <!-- Quick start guide -->
     <string name="quick_title">Drei Schritte zu Ihrem Desktop</string>
     <string name="quick_intro">Öffnen Sie auf dem Computer, den Sie erreichen möchten, Lumina und aktivieren Sie Diesen Computer freigeben — kommen Sie dann hierher zurück.</string>

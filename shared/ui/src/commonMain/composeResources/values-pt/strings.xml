@@ -38,6 +38,14 @@
     <string name="home_windows_pcs">PCs Windows</string>
     <string name="home_no_devices">Ainda não há dispositivos</string>
     <string name="home_no_devices_desc">Ative a partilha num computador e depois procure na sua rede.</string>
+    <string name="home_status_available">Disponível agora</string>
+    <string name="home_status_offline">Offline</string>
+    <string name="home_status_last_seen">Visto pela última vez %1$s</string>
+    <string name="home_status_just_now">agora mesmo</string>
+    <string name="home_status_minutes">há %1$d min</string>
+    <string name="home_status_hours">há %1$d h</string>
+    <string name="home_status_days">há %1$d d</string>
+    <string name="home_status_weeks">há %1$d sem.</string>
     <!-- Quick start guide -->
     <string name="quick_title">Três passos para o seu ambiente de trabalho</string>
     <string name="quick_intro">No computador a que se quer ligar, abra o Lumina e ative Partilhar este computador — depois volte aqui.</string>
