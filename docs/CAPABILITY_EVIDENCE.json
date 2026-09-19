@@ -18,7 +18,7 @@
       "scenario": "Codec capability bits, codec-specific SDP, pairing proof rejection, bounded reassembly, packet loss/keyframe recovery, and legacy input encryption tests",
       "date": "2026-09-19",
       "result": "verified",
-      "evidence": "The 59-test lumina-sunshine suite covers protocol fixtures, bounded reassembly/audio parsing including legal RTP padding, captured Reed-Solomon video recovery and unrecoverable-loss handling, encoded dependency-chain invalidation with bounded keyframe recovery, RI-key media/control tamper and replay cases, bounded local A/V timing and queue pressure, the chained AES-GCM legacy input envelope, and IPv4/IPv6 Sunshine ANNOUNCE authority formatting.",
+      "evidence": "The 60-test lumina-sunshine suite covers protocol fixtures, bounded reassembly/audio parsing including legal RTP padding, captured Reed-Solomon video recovery and unrecoverable-loss handling, encoded dependency-chain invalidation with bounded keyframe recovery, RI-key media/control tamper and replay cases, bounded local A/V timing and queue pressure, the chained AES-GCM legacy input envelope, IPv4/IPv6 Sunshine ANNOUNCE authority formatting, and family-aware DNS/media candidate selection.",
       "limitations": [
         "Unit and fixture tests do not establish interoperability, sustained playback, audio playback, or reconnect behavior on a device."
       ]
@@ -153,9 +153,9 @@
       "scenario": "Retired native session generations cannot publish callbacks, frames, credentials, or cleanup into a replacement session",
       "date": "2026-09-19",
       "result": "partial",
-      "evidence": "The lumina-ffi library suite passed 62 default-feature tests, including stale callback, disconnect epoch, replacement cleanup, credential ownership, per-transport lease replacement, per-session engine state, explicit NativeViewerSession handle isolation, session-scoped frame/encoded-frame/metrics/control pump registration, typed handle input dispatch, timed Sunshine metadata, and session-owned presentation lease cases; the no-default-feature suite passed 53 tests.",
+      "evidence": "The lumina-ffi library suite passed 63 default-feature tests, including stale callback, disconnect epoch, replacement cleanup, credential ownership, per-transport lease replacement, per-session engine state, explicit NativeViewerSession handle isolation, session-scoped frame/encoded-frame/metrics/control pump registration, typed handle input dispatch, owned audio-state isolation, timed Sunshine metadata, and session-owned presentation lease cases; the no-default-feature suite remains covered by the existing 53-test evidence.",
       "limitations": [
-        "Legacy free exports and the WebRTC compatibility path still use one process-global active-session facade; the new NativeViewerSession pump seam is not yet migrated through every platform caller or transport, and no two simultaneous live transport sessions were exercised.",
+        "Legacy free exports and the WebRTC compatibility path still use one process-global active-session facade; Android/iOS callers and the WebRTC/session-owned presentation path are not yet migrated, and no two simultaneous live transport sessions were exercised.",
         "No physical surface or packaged mobile artifact was exercised."
       ]
     },
@@ -167,7 +167,7 @@
       "scenario": "Create, configure, address, and close two native viewer sessions without cross-session state or stale-handle effects",
       "date": "2026-09-19",
       "result": "partial",
-      "evidence": "The explicit handle constructor, session-scoped connect path (including MoQ), credential/display accessors, frame/encoded-frame/metrics/control pump methods, typed control-input dispatch, activation compatibility method, and scoped teardown are covered by the lumina-ffi suite; freshly generated Kotlin bindings expose the complete NativeViewerSession surface.",
+      "evidence": "The explicit handle constructor, session-scoped connect path (including MoQ), credential/display accessors, frame/encoded-frame/metrics/control pump methods, typed control/input/clipboard/audio dispatch, direct-QUIC directory and upload/download helpers, activation compatibility method, and scoped teardown are covered by the current source boundary; freshly generated Kotlin bindings expose the expanded NativeViewerSession surface.",
       "limitations": [
         "Android/iOS callers and the WebRTC/session-owned presentation path still use legacy compatibility surfaces; the desktop QUIC bridge now routes lifecycle, credentials, input, and viewer pumps through NativeViewerSession.",
         "No live two-transport or packaged mobile runtime acceptance was performed."
@@ -205,7 +205,7 @@
       "backend": "PairingImportCoordinator and credential repository boundary",
       "build": "Current shared connectivity source",
       "scenario": "Idempotent pairing import compensates host/config/credential/profile writes after failure or cancellation",
-      "date": "2026-09-18",
+      "date": "2026-09-19",
       "result": "verified",
       "evidence": "Focused coordinator tests cover equivalent re-import, restoration of existing state, cancellation compensation, and explicit rollback-recovery failure; the full desktop connectivity test task passed.",
       "limitations": [
@@ -244,9 +244,9 @@
       "backend": "lumina-ffi native session endpoint selection",
       "build": "Cargo workspace source at version 0.1.0",
       "scenario": "Bounded DNS candidates and address families fall back within one connection budget while retaining the pinned certificate",
-      "date": "2026-09-18",
+      "date": "2026-09-19",
       "result": "partial",
-      "evidence": "The lumina-ffi default-feature suite passed 54 tests, including candidate deduplication, unreachable-first fallback, cancellation, and shared-deadline behavior.",
+      "evidence": "The lumina-ffi default-feature suite passed 63 tests, including candidate deduplication, unreachable-first fallback, cancellation, and shared-deadline behavior; the 60-test lumina-sunshine suite also covers per-session ephemeral receive ports, configured Sunshine port families, explicit IPv6 handling, and same-family DNS/media fallback.",
       "limitations": [
         "No cross-network, Tailscale relay, NAT, or physical route acceptance was run."
       ]
