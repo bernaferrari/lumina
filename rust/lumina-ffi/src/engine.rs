@@ -522,10 +522,6 @@ impl EngineRegistry {
             .and_then(|state| state.install_transport(session, kind))
     }
 
-    pub(crate) fn transport_lease(&self, kind: NativeTransportKind) -> Option<TransportLease> {
-        self.active_state().transport_lease(kind)
-    }
-
     pub(crate) fn owns_transport(&self, lease: &TransportLease) -> bool {
         self.sessions
             .get(&lease.session().generation())

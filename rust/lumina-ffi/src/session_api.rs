@@ -16,7 +16,10 @@ use serde::Deserialize;
 
 use crate::errors::LuminaFfiError;
 use crate::transport_registry::NativeTransportKind;
-use crate::types::LuminaDisplay;
+use crate::types::{
+    AudioCallback, ChatCallback, ClipboardCallback, CollabCallback, EncodedPacketCallback,
+    FileTransferCallback, FrameCallback, LuminaDisplay, MetricsCallback,
+};
 use crate::{
     client_handshake,
     engine::{
@@ -131,6 +134,11 @@ impl NativeViewerSession {
     /// Close only this session. A stale handle returns the normal typed
     /// NotInitialized error rather than affecting a replacement session.
     pub fn disconnect(&self) -> Result<(), LuminaFfiError> {
+        crate::companion_api::clear_pending_companion_for_session(
+            &self.lease,
+            self.lease.generation(),
+            "session disconnected",
+        );
         let mut registry = ENGINE.lock();
         if !registry.close_session(&self.lease) {
             return Err(LuminaFfiError::NotInitialized);
@@ -191,10 +199,59 @@ impl NativeViewerSession {
         let payload = serde_json::json!({ "type": "text", "text": text }).to_string();
         self.send_input(payload)
     }
+
+    /// Register and start the decoded frame pump for this exact session.
+    ///
+    /// The callback is retained by the owning session state and every worker
+    /// admission check uses this handle's lease, never the legacy active
+    /// session facade.
+    pub fn start_frame_pump(&self, callback: Box<dyn FrameCallback>) -> Result<(), LuminaFfiError> {
+        crate::pumps::start_frame_pump_for(self.lease.clone(), callback)
+    }
+
+    /// Register and start the encoded frame pump for this exact session.
+    pub fn start_encoded_frame_pump(
+        &self,
+        callback: Box<dyn EncodedPacketCallback>,
+    ) -> Result<(), LuminaFfiError> {
+        crate::pumps::start_encoded_frame_pump_for(self.lease.clone(), callback)
+    }
+
+    /// Register metrics delivery for this exact session.
+    pub fn start_metrics_pump(
+        &self,
+        callback: Box<dyn MetricsCallback>,
+    ) -> Result<(), LuminaFfiError> {
+        crate::pumps::start_metrics_pump_for(self.lease.clone(), callback)
+    }
+
+    /// Register and start control delivery for this exact session.
+    pub fn start_control_pump(
+        &self,
+        clipboard_callback: Box<dyn ClipboardCallback>,
+        file_callback: Box<dyn FileTransferCallback>,
+        collab_callback: Box<dyn CollabCallback>,
+        audio_callback: Box<dyn AudioCallback>,
+        chat_callback: Box<dyn ChatCallback>,
+    ) -> Result<(), LuminaFfiError> {
+        crate::pumps::start_control_pump_for(
+            self.lease.clone(),
+            clipboard_callback,
+            file_callback,
+            collab_callback,
+            audio_callback,
+            chat_callback,
+        )
+    }
 }
 
 impl Drop for NativeViewerSession {
     fn drop(&mut self) {
+        crate::companion_api::clear_pending_companion_for_session(
+            &self.lease,
+            self.lease.generation(),
+            "session dropped",
+        );
         let _ = ENGINE.lock().close_session(&self.lease);
     }
 }
@@ -919,6 +976,164 @@ mod tests {
 
     use super::*;
     use crate::engine::lock_engine_tests;
+    use crate::types::{LuminaEncodedPacket, LuminaStreamMetrics, LuminaVideoFrame};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct RecordingMetricsCallback(Arc<AtomicUsize>);
+
+    impl MetricsCallback for RecordingMetricsCallback {
+        fn on_metrics(&self, _metrics: LuminaStreamMetrics) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    struct NoopFrameCallback;
+
+    impl FrameCallback for NoopFrameCallback {
+        fn on_frame(&self, _frame: LuminaVideoFrame) {}
+    }
+
+    struct NoopEncodedPacketCallback;
+
+    impl EncodedPacketCallback for NoopEncodedPacketCallback {
+        fn on_packet(&self, _packet: LuminaEncodedPacket) {}
+    }
+
+    struct NoopClipboardCallback;
+
+    impl ClipboardCallback for NoopClipboardCallback {
+        fn on_clipboard(&self, _text: String) {}
+        fn on_clipboard_image(&self, _mime_type: String, _data: Vec<u8>) {}
+    }
+
+    struct NoopFileTransferCallback;
+
+    impl FileTransferCallback for NoopFileTransferCallback {
+        fn on_progress(&self, _transfer_id: String, _bytes_transferred: u64, _total_bytes: u64) {}
+    }
+
+    struct NoopCollabCallback;
+
+    impl CollabCallback for NoopCollabCallback {
+        fn on_cursor(
+            &self,
+            _participant_id: String,
+            _name: String,
+            _x: f32,
+            _y: f32,
+            _active: bool,
+        ) {
+        }
+
+        fn on_participant(&self, _participant_id: String, _name: String, _joined: bool) {}
+    }
+
+    struct NoopAudioCallback;
+
+    impl AudioCallback for NoopAudioCallback {
+        fn on_audio_frame(
+            &self,
+            _timestamp_us: u64,
+            _sample_rate: u32,
+            _channels: u8,
+            _samples: Vec<u8>,
+        ) {
+        }
+    }
+
+    struct NoopChatCallback;
+
+    impl ChatCallback for NoopChatCallback {
+        fn on_chat(&self, _text: String, _from_host: bool, _timestamp_us: u64) {}
+    }
+
+    fn empty_metrics() -> LuminaStreamMetrics {
+        LuminaStreamMetrics {
+            latency_ms: 0.0,
+            fps: 0.0,
+            bitrate_kbps: 0.0,
+            packet_loss: 0.0,
+            jitter_ms: 0.0,
+            delivered_frames: 0,
+            delivered_fps: 0.0,
+            decoded_frames: 0,
+            decoded_fps: 0.0,
+            presented_frames: 0,
+            presented_fps: 0.0,
+            frame_age_ms: 0.0,
+            queue_depth: 0,
+            queue_capacity: 0,
+            backpressure_ms: 0.0,
+            backpressure_events: 0,
+        }
+    }
+
+    #[test]
+    fn explicit_pump_registration_is_lease_scoped_and_rejects_closed_sessions() {
+        let _test_guard = lock_engine_tests();
+        let first = NativeViewerSession::open("pump-first".into(), None, "{}".into()).unwrap();
+        let second = NativeViewerSession::open("pump-second".into(), None, "{}".into()).unwrap();
+        let first_hits = Arc::new(AtomicUsize::new(0));
+        let second_hits = Arc::new(AtomicUsize::new(0));
+
+        first
+            .start_metrics_pump(Box::new(RecordingMetricsCallback(first_hits.clone())))
+            .unwrap();
+        second
+            .start_metrics_pump(Box::new(RecordingMetricsCallback(second_hits.clone())))
+            .unwrap();
+
+        let callbacks = ENGINE.lock();
+        callbacks
+            .with_session(&first.lease, |state| {
+                state
+                    .metrics_callback
+                    .as_ref()
+                    .unwrap()
+                    .on_metrics(empty_metrics());
+            })
+            .unwrap();
+        callbacks
+            .with_session(&second.lease, |state| {
+                state
+                    .metrics_callback
+                    .as_ref()
+                    .unwrap()
+                    .on_metrics(empty_metrics());
+            })
+            .unwrap();
+        drop(callbacks);
+
+        assert_eq!(first_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(second_hits.load(Ordering::SeqCst), 1);
+
+        first.disconnect().unwrap();
+        assert!(matches!(
+            first.start_frame_pump(Box::new(NoopFrameCallback)),
+            Err(LuminaFfiError::NotInitialized)
+        ));
+        assert!(matches!(
+            first.start_encoded_frame_pump(Box::new(NoopEncodedPacketCallback)),
+            Err(LuminaFfiError::NotInitialized)
+        ));
+        assert!(matches!(
+            first.start_metrics_pump(Box::new(RecordingMetricsCallback(first_hits.clone()))),
+            Err(LuminaFfiError::NotInitialized)
+        ));
+        assert!(matches!(
+            first.start_control_pump(
+                Box::new(NoopClipboardCallback),
+                Box::new(NoopFileTransferCallback),
+                Box::new(NoopCollabCallback),
+                Box::new(NoopAudioCallback),
+                Box::new(NoopChatCallback),
+            ),
+            Err(LuminaFfiError::NotInitialized)
+        ));
+
+        assert!(second.is_active());
+        second.disconnect().unwrap();
+    }
 
     #[test]
     fn failed_attempt_does_not_wait_for_blocking_dns_worker() {

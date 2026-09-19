@@ -6,7 +6,7 @@ use lumina_core::companion::{
 };
 use lumina_core::control::ControlMessage;
 
-use crate::engine::{dispatch_control_message, ENGINE};
+use crate::engine::{dispatch_control_message, SessionLease, ENGINE};
 
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -91,6 +91,24 @@ pub(crate) fn complete_companion_response(response: CompanionResponse) {
     }
 }
 
+/// Complete a response against the control pump's captured session rather
+/// than whichever session is currently selected by the compatibility facade.
+pub(crate) fn complete_companion_response_for(session: &SessionLease, response: CompanionResponse) {
+    let payload = match serde_json::to_string(&response) {
+        Ok(payload) => payload,
+        Err(error) => error_response(response.request_id.clone(), error.to_string()),
+    };
+    if let Some(sender) = ENGINE
+        .lock()
+        .with_session_mut(session, |state| {
+            state.pending_companion.remove(&response.request_id)
+        })
+        .flatten()
+    {
+        let _ = sender.send(payload);
+    }
+}
+
 /// Wake all blocked callers when the transport disconnects.
 pub(crate) fn clear_pending_companion(reason: &str) {
     let pending = std::mem::take(&mut ENGINE.lock().pending_companion);
@@ -99,19 +117,27 @@ pub(crate) fn clear_pending_companion(reason: &str) {
     }
 }
 
-/// Clear requests only if they belong to the receive pump's still-current
-/// connection. An old pump can observe its stream closing after a reconnect;
-/// it must not wake or remove requests from the replacement session.
-pub(crate) fn clear_pending_companion_for_generation(generation: u64, reason: &str) {
+/// Wake only requests owned by the control pump's captured session.
+pub(crate) fn clear_pending_companion_for_session(
+    session: &SessionLease,
+    generation: u64,
+    reason: &str,
+) {
     let pending = {
-        let mut state = ENGINE.lock();
-        if state.control_generation != generation {
-            return;
-        }
-        std::mem::take(&mut state.pending_companion)
+        let mut registry = ENGINE.lock();
+        registry
+            .with_session_mut(session, |state| {
+                if state.control_generation != generation {
+                    return None;
+                }
+                Some(std::mem::take(&mut state.pending_companion))
+            })
+            .flatten()
     };
-    for (request_id, sender) in pending {
-        let _ = sender.send(error_response(request_id, reason));
+    if let Some(pending) = pending {
+        for (request_id, sender) in pending {
+            let _ = sender.send(error_response(request_id, reason));
+        }
     }
 }
 

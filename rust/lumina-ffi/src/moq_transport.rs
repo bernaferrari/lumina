@@ -301,7 +301,11 @@ pub(crate) fn spawn_moq_encoded_packet_pump(
                 continue;
             }
             last_timestamp = Some(packet.timestamp_us);
-            sampler.set_latency_ms(ENGINE.lock().latency_ms);
+            let current_latency = ENGINE
+                .lock()
+                .with_session(&transport.session(), |state| state.latency_ms)
+                .unwrap_or(latency_ms);
+            sampler.set_latency_ms(current_latency);
             sampler.record_frame(packet.timestamp_us, packet.payload.len());
             if !crate::engine::transport_is_current(&transport) {
                 break;
