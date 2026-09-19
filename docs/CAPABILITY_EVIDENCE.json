@@ -268,10 +268,10 @@
       "platform": "Kotlin desktop test target",
       "backend": "shared engine runtime identity contract",
       "build": "Current shared engine source",
-      "scenario": "A viewer rejects malformed, stale, or ABI-incompatible native runtime identities before ABI-dependent calls",
+      "scenario": "The shared runtime identity contract rejects malformed, stale, or ABI-incompatible native identities without exposing identity values in remediation text",
       "date": "2026-09-18",
-      "result": "verified",
-      "evidence": "The shared-engine desktop test task passed runtime identity round-trip, schema/size validation, source/build staleness, ABI mismatch, and redacted remediation tests.",
+      "result": "partial",
+      "evidence": "The shared-engine desktop test task passed runtime identity round-trip, schema/size validation, source/build staleness, ABI mismatch, and redacted remediation tests; native probe production is now wired through the Rust bridge but caller-side expected-identity validation is not yet exercised in a packaged runtime.",
       "limitations": [
         "Platform build metadata production, cross-language handshake wiring, packaged artifacts, and physical-device acceptance remain unexercised."
       ]

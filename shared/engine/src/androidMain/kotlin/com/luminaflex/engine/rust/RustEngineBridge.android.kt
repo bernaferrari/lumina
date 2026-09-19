@@ -8,12 +8,16 @@ import com.luminaflex.engine.decode.PlatformVideoDecoder
 import com.luminaflex.engine.decode.createPlatformVideoDecoder
 import com.luminaflex.engine.host.HostStreamRuntimeConfig
 import com.luminaflex.engine.protocol.InputEvent
+import com.luminaflex.engine.runtime.RuntimeIdentityGate
+import com.luminaflex.engine.runtime.RuntimeIdentityProvider
 import com.luminaflex.engine.security.bindSecretCipherBackend
 import org.koin.core.annotation.Singleton
 import uniffi.lumina_ffi.EncodedPacketCallback
 
 @Singleton
-actual class RustEngineBridge actual constructor() {
+actual class RustEngineBridge actual constructor(
+    private val expectedRuntimeIdentityProvider: RuntimeIdentityProvider,
+) {
     private val serializer = RustBridgeSerializer()
     private var decoder: PlatformVideoDecoder? = null
     private var videoCodec = VideoCodec.AV1
@@ -33,7 +37,13 @@ actual class RustEngineBridge actual constructor() {
     actual fun runtimeIdentity(): String = UniffiBridgeCore.runtimeIdentity()
 
     actual fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) {
-        UniffiBridgeCore.initialize(sessionId, relayEndpoint, capabilitiesJson)
+        RuntimeIdentityGate.initialize(
+            provider = expectedRuntimeIdentityProvider,
+            nativeIdentity = { runtimeIdentity() },
+            initializeNative = {
+                UniffiBridgeCore.initialize(sessionId, relayEndpoint, capabilitiesJson)
+            },
+        )
         decoder?.release()
         decoder = null
         videoCodec = parseVideoCodec(capabilitiesJson)

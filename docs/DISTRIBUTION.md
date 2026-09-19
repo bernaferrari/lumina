@@ -167,8 +167,9 @@ prerequisites were found; it is not a remote-session acceptance result.
 
 The current known release limits are deliberately explicit: desktop Sunshine
 playback is implemented as a source-level bounded decoder/presenter path but
-has no live macOS/Windows/Linux acceptance evidence, iOS Sunshine audio remains
-unwired, the iOS XCFramework is not a distributable signed app, and the
-host/relay workflows are source/development paths. Use `CAPABILITY_EVIDENCE.md` and its JSON companion
+has no live macOS/Windows/Linux acceptance evidence, iOS Sunshine audio has a
+bounded source-level PCM queue but no packaged or physical-device acceptance,
+the iOS XCFramework is not a distributable signed app, and the host/relay
+workflows are source/development paths. Use `CAPABILITY_EVIDENCE.md` and its JSON companion
 for the per-capability result vocabulary (`verified`, `partial`, `unsupported`,
 `unknown`).

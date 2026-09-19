@@ -31,9 +31,24 @@ data class RuntimeIdentityWire(
 enum class RuntimeIdentityMismatchReason {
     MALFORMED_IDENTITY,
     UNSUPPORTED_SCHEMA,
+    EXPECTED_IDENTITY_UNAVAILABLE,
+    IDENTITY_PROBE_FAILED,
     STALE_SOURCE,
     STALE_BUILD,
     ABI_MISMATCH,
+}
+
+/**
+ * Supplies the app-side identity produced by the same build as the native
+ * library. Returning null is intentional: until build metadata is wired into
+ * the app, native initialization must fail closed instead of self-comparing.
+ */
+fun interface RuntimeIdentityProvider {
+    fun expectedIdentity(): RuntimeIdentity?
+
+    companion object {
+        val unavailable: RuntimeIdentityProvider = RuntimeIdentityProvider { null }
+    }
 }
 
 sealed interface RuntimeIdentityParseResult {
@@ -159,6 +174,22 @@ object RuntimeIdentityContract {
             is RuntimeIdentityParseResult.Invalid -> incompatible(parsed.reason, parsed.message)
         }
     }
+
+    fun unavailable(): RuntimeCompatibilityResult.Incompatible = incompatible(
+        reason = RuntimeIdentityMismatchReason.EXPECTED_IDENTITY_UNAVAILABLE,
+        message = "The app could not verify the native runtime identity. Update the app or install a matching native runtime, then retry.",
+    )
+
+    fun validateExpected(expected: RuntimeIdentity?): RuntimeCompatibilityResult.Incompatible? {
+        if (expected == null) return unavailable()
+        val validation = validationError(expected) ?: return null
+        return incompatible(validation.reason, validation.message)
+    }
+
+    fun probeFailed(): RuntimeCompatibilityResult.Incompatible = incompatible(
+        reason = RuntimeIdentityMismatchReason.IDENTITY_PROBE_FAILED,
+        message = "The native runtime identity could not be read. Reinstall or update the app, then retry.",
+    )
 
     private fun invalid(reason: RuntimeIdentityMismatchReason): RuntimeIdentityParseResult.Invalid =
         RuntimeIdentityParseResult.Invalid(

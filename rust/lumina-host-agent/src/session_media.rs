@@ -3,7 +3,8 @@
 pub(crate) mod companion_lease;
 
 use lumina_core::companion::{
-    CompanionActionKind, CompanionLeaseCommand, CompanionRequest, CompanionResponse,
+    CompanionActionKind, CompanionActionOutcome, CompanionLeaseCommand, CompanionRequest,
+    CompanionResponse,
 };
 use lumina_core::control::ControlMessage;
 use tokio::sync::watch;
@@ -27,18 +28,18 @@ pub(crate) async fn handle_companion(
     }
     let mut request: CompanionRequest = serde_json::from_slice(&message.payload).ok()?;
     if request.correlation_id().is_err() {
-        return Some(CompanionResponse::error(
+        return Some(CompanionResponse::rejected(
             request.request_id,
             "invalid companion request correlation id",
         ));
     }
     let lease_command = match request.control_lease_command() {
         Ok(command) => command,
-        Err(error) => return Some(CompanionResponse::error(request.request_id, error)),
+        Err(error) => return Some(CompanionResponse::rejected(request.request_id, error)),
     };
     if let Some(command) = lease_command {
         if !permissions.input {
-            return Some(CompanionResponse::error(
+            return Some(CompanionResponse::rejected(
                 request.request_id,
                 "companion actions are disabled",
             ));
@@ -71,30 +72,31 @@ pub(crate) async fn handle_companion(
         && companion_mutation_requires_control_lease(&request)
         && !leases.can_mutate(session_id, crate::now_millis())
     {
-        return Some(CompanionResponse::error(
+        return Some(CompanionResponse::rejected(
             request.request_id,
             "companion control lease is required for input mutations",
         ));
     }
-    if request.action.kind() == CompanionActionKind::Video {
+    let is_video_action = request.action.kind() == CompanionActionKind::Video;
+    if is_video_action {
         let enabled = match request.action.target.as_deref() {
             Some("true") => true,
             Some("false") => false,
             _ => {
-                return Some(CompanionResponse::error(
+                return Some(CompanionResponse::rejected(
                     request.request_id,
                     "video target must be true or false",
                 ))
             }
         };
         if enabled && !permissions.view {
-            return Some(CompanionResponse::error(
+            return Some(CompanionResponse::rejected(
                 request.request_id,
                 "companion viewing permission is disabled",
             ));
         }
         if enabled && !video_available {
-            return Some(CompanionResponse::error(
+            return Some(CompanionResponse::rejected(
                 request.request_id,
                 "Screen sharing is provided by Sunshine on this host",
             ));
@@ -124,11 +126,31 @@ pub(crate) async fn handle_companion(
     if let Some(snapshot) = response.snapshot.as_mut() {
         snapshot.video_enabled = *media.borrow();
     }
+    mark_verified_video_outcome(&mut response, is_video_action, *media.borrow());
     // Cache the complete response after adding the session's current media
     // state, so an exact retry is a truthful response replay as well as a
     // no-double-dispatch guarantee.
     replay_cache.record(session_id, &replay_request, &response, crate::now_millis());
     Some(response)
+}
+
+fn mark_verified_video_outcome(
+    response: &mut CompanionResponse,
+    is_video_action: bool,
+    enabled: bool,
+) {
+    if is_video_action
+        && response.error.is_none()
+        && response
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.video_enabled == enabled)
+    {
+        // This is the one action in this path whose local session state is
+        // synchronously observable. Semantic compositor commands remain
+        // `accepted` until a later authoritative snapshot can prove more.
+        response.outcome = Some(CompanionActionOutcome::Applied);
+    }
 }
 
 pub(crate) fn companion_mutation_requires_control_lease(request: &CompanionRequest) -> bool {
@@ -156,8 +178,9 @@ fn handle_lease_command(
             request_id,
             snapshot: None,
             error: None,
+            outcome: Some(CompanionActionOutcome::Applied),
         },
-        Err(error) => CompanionResponse::error(request_id, error.message()),
+        Err(error) => CompanionResponse::rejected(request_id, error.message()),
     }
 }
 
@@ -285,6 +308,7 @@ mod tests {
             first.error.as_deref(),
             Some("desktop state is stale; host generation changed")
         );
+        assert_eq!(first.outcome, Some(CompanionActionOutcome::Rejected));
 
         let second = handle_companion(
             &message,
@@ -299,5 +323,27 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(second, first);
+    }
+
+    #[test]
+    fn video_is_applied_only_when_the_returned_snapshot_matches_the_request() {
+        let snapshot = || {
+            serde_json::from_value(serde_json::json!({
+                "schema": 1,
+                "supported": true,
+                "workspaces": [],
+                "windows": [],
+                "shortcuts": [],
+                "video_enabled": true
+            }))
+            .unwrap()
+        };
+        let mut response = CompanionResponse::with_snapshot("video", snapshot(), None);
+        mark_verified_video_outcome(&mut response, true, true);
+        assert_eq!(response.outcome, Some(CompanionActionOutcome::Applied));
+
+        let mut unverified = CompanionResponse::with_snapshot("video-2", snapshot(), None);
+        mark_verified_video_outcome(&mut unverified, true, false);
+        assert_eq!(unverified.outcome, None);
     }
 }

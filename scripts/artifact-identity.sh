@@ -232,7 +232,9 @@ generation_files = tree_records(generation_root)
 generation_inputs = []
 for path in (
     root / "scripts/build-rust.sh",
+    root / "scripts/build-rust-mobile.sh",
     root / "scripts/bindgen-kotlin.sh",
+    root / "scripts/release-metadata.sh",
     root / "rust/Cargo.toml",
     root / "rust/Cargo.lock",
 ):

@@ -23,6 +23,21 @@ class CompanionSnapshotWireTest {
         assertEquals(0L, snapshot.revision)
     }
 
+    @Test fun actionOutcomeIsOptionalAndUsesTypedSnakeCaseWireValues() {
+        val legacy = Json.decodeFromString<CompanionWireResponse>(
+            """{"request_id":"legacy","error":"old response"}""",
+        )
+        assertNull(legacy.outcome)
+
+        val accepted = Json.decodeFromString<CompanionWireResponse>(
+            """{"request_id":"action-1","outcome":"accepted"}""",
+        )
+        assertEquals(DesktopCompanionActionOutcome.ACCEPTED, accepted.outcome)
+
+        val encoded = Json.encodeToString(CompanionWireResponse.serializer(), accepted)
+        assert(encoded.contains("\"outcome\":\"accepted\""))
+    }
+
     @Test fun actionKindAndSnapshotTokenRemainTypedWithoutChangingOldWireDefaults() {
         val old = Json.decodeFromString<DesktopCompanionAction>("""{"type":"workspace","target":"2"}""")
         assertEquals(DesktopCompanionActionKind.WORKSPACE, old.kind)

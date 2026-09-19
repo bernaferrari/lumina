@@ -4,12 +4,16 @@ import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.RemoteDisplay
 import com.luminaflex.engine.host.HostStreamRuntimeConfig
 import com.luminaflex.engine.protocol.InputEvent
+import com.luminaflex.engine.runtime.RuntimeIdentityGate
+import com.luminaflex.engine.runtime.RuntimeIdentityProvider
 import com.luminaflex.engine.security.bindSecretCipherBackend
 import org.koin.core.annotation.Singleton
 import uniffi.lumina_ffi.FrameCallback
 
 @Singleton
-actual class RustEngineBridge actual constructor() {
+actual class RustEngineBridge actual constructor(
+    private val expectedRuntimeIdentityProvider: RuntimeIdentityProvider,
+) {
     private val serializer = RustBridgeSerializer()
 
     init {
@@ -22,7 +26,13 @@ actual class RustEngineBridge actual constructor() {
     actual fun runtimeIdentity(): String = UniffiBridgeCore.runtimeIdentity()
 
     actual fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) {
-        UniffiBridgeCore.initialize(sessionId, relayEndpoint, capabilitiesJson)
+        RuntimeIdentityGate.initialize(
+            provider = expectedRuntimeIdentityProvider,
+            nativeIdentity = { runtimeIdentity() },
+            initializeNative = {
+                UniffiBridgeCore.initialize(sessionId, relayEndpoint, capabilitiesJson)
+            },
+        )
     }
 
     actual fun connect() {

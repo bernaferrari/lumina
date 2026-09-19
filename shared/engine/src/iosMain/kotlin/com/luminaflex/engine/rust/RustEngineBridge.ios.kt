@@ -9,6 +9,8 @@ import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.RemoteDirShortcut
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
 import com.luminaflex.engine.protocol.RemoteFileEntry
+import com.luminaflex.engine.runtime.RuntimeIdentityGate
+import com.luminaflex.engine.runtime.RuntimeIdentityProvider
 import com.luminaflex.engine.security.bindSecretCipherBackend
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
@@ -30,7 +32,9 @@ import platform.posix.memcpy
 
 @OptIn(ExperimentalForeignApi::class)
 @Singleton
-actual class RustEngineBridge actual constructor() {
+actual class RustEngineBridge actual constructor(
+    private val expectedRuntimeIdentityProvider: RuntimeIdentityProvider,
+) {
     private val serializer = RustBridgeSerializer()
     private val bridge = LuminaFfiBridge.shared()
 
@@ -44,7 +48,13 @@ actual class RustEngineBridge actual constructor() {
     actual fun runtimeIdentity(): String = bridge.runtimeIdentity()
 
     actual fun initialize(sessionId: String, relayEndpoint: String?, capabilitiesJson: String) {
-        bridge.initializeWithSessionId(sessionId, relayEndpoint, capabilitiesJson)
+        RuntimeIdentityGate.initialize(
+            provider = expectedRuntimeIdentityProvider,
+            nativeIdentity = { runtimeIdentity() },
+            initializeNative = {
+                bridge.initializeWithSessionId(sessionId, relayEndpoint, capabilitiesJson)
+            },
+        )
     }
 
     actual fun connect() {

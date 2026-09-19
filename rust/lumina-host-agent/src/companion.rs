@@ -6,8 +6,9 @@
 //! operations.
 
 use lumina_core::companion::{
-    CompanionActionKind, CompanionCapability, CompanionPermission, CompanionRequest,
-    CompanionResponse, CompanionShortcut, CompanionTheme, DesktopCompanionSnapshot,
+    CompanionActionKind, CompanionActionOutcome, CompanionCapability, CompanionPermission,
+    CompanionRequest, CompanionResponse, CompanionShortcut, CompanionTheme,
+    DesktopCompanionSnapshot,
 };
 #[cfg(target_os = "linux")]
 use lumina_core::companion::{CompanionWindow, CompanionWorkspace};
@@ -329,7 +330,7 @@ fn worker_failure_response(
     error: impl std::fmt::Display,
 ) -> (CompanionResponse, InputInjector) {
     (
-        CompanionResponse::error(request_id, format!("companion worker failed: {error}")),
+        CompanionResponse::failed(request_id, format!("companion worker failed: {error}")),
         InputInjector::failed(InputFailureReason::BackendStopped),
     )
 }
@@ -339,7 +340,11 @@ fn handle_sync(
     permissions: CompanionPermissions,
     input: &mut InputInjector,
 ) -> CompanionResponse {
-    let result = authorize(request, permissions).and_then(|kind| match kind {
+    let kind = match authorize(request, permissions) {
+        Ok(kind) => kind,
+        Err(error) => return CompanionResponse::rejected(&request.request_id, error),
+    };
+    let result = match kind {
         CompanionActionKind::Snapshot => snapshot(),
         // The current capture pipeline is intentionally isolated from the
         // companion worker. Keep the request explicit and truthful until a
@@ -383,14 +388,32 @@ fn handle_sync(
         CompanionActionKind::Theme => dispatch_theme(request.action.target.as_deref()),
         CompanionActionKind::MenuAction => dispatch_menu_action(request.action.target.as_deref()),
         CompanionActionKind::Unknown => Err("unsupported companion action".to_owned()),
-    });
+    };
     match result {
-        Ok(snapshot) => CompanionResponse {
-            request_id: request.request_id.clone(),
-            snapshot: Some(snapshot),
-            error: None,
-        },
-        Err(error) => CompanionResponse::error(&request.request_id, error),
+        Ok(snapshot) => {
+            let outcome = semantic_action_outcome(kind, &snapshot);
+            CompanionResponse::with_snapshot(request.request_id.clone(), snapshot, outcome)
+        }
+        Err(error) => CompanionResponse::failed(&request.request_id, error),
+    }
+}
+
+fn semantic_action_outcome(
+    kind: CompanionActionKind,
+    snapshot: &DesktopCompanionSnapshot,
+) -> Option<CompanionActionOutcome> {
+    match kind {
+        CompanionActionKind::Snapshot
+        | CompanionActionKind::FocusedPreview
+        | CompanionActionKind::Video => None,
+        _ if snapshot
+            .operation
+            .as_ref()
+            .is_some_and(|operation| operation.status == "running") =>
+        {
+            Some(CompanionActionOutcome::Running)
+        }
+        _ => Some(CompanionActionOutcome::Accepted),
     }
 }
 
@@ -1758,6 +1781,56 @@ mod tests {
         assert_eq!(focus_direction("focus_left;exec"), None);
     }
 
+    #[test]
+    fn semantic_success_is_accepted_until_a_snapshot_proves_application() {
+        let snapshot = DesktopCompanionSnapshot {
+            schema: 1,
+            supported: true,
+            message: None,
+            theme: None,
+            workspaces: vec![],
+            windows: vec![],
+            shortcuts: vec![],
+            menu: vec![],
+            operation: None,
+            capabilities: vec![],
+            video_enabled: false,
+            focused_preview: None,
+            workspace_viewport: None,
+            generation: 0,
+            revision: 0,
+        };
+        assert_eq!(
+            semantic_action_outcome(CompanionActionKind::Workspace, &snapshot),
+            Some(CompanionActionOutcome::Accepted)
+        );
+        assert_eq!(
+            semantic_action_outcome(CompanionActionKind::Theme, &snapshot),
+            Some(CompanionActionOutcome::Accepted)
+        );
+        assert_eq!(
+            semantic_action_outcome(CompanionActionKind::Snapshot, &snapshot),
+            None
+        );
+        assert_eq!(
+            semantic_action_outcome(CompanionActionKind::FocusedPreview, &snapshot),
+            None
+        );
+
+        let running = DesktopCompanionSnapshot {
+            operation: Some(lumina_core::companion::CompanionOperation {
+                label: "Theme".into(),
+                status: "running".into(),
+                message: None,
+            }),
+            ..snapshot
+        };
+        assert_eq!(
+            semantic_action_outcome(CompanionActionKind::Theme, &running),
+            Some(CompanionActionOutcome::Running)
+        );
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn workspace_dispatch_requires_integer_target() {
@@ -1804,6 +1877,7 @@ mod tests {
             response.error.as_deref(),
             Some("companion actions are disabled")
         );
+        assert_eq!(response.outcome, Some(CompanionActionOutcome::Rejected));
         assert!(response.snapshot.is_none());
     }
 
@@ -1828,6 +1902,7 @@ mod tests {
             response.error.as_deref(),
             Some("companion actions are disabled")
         );
+        assert_eq!(response.outcome, Some(CompanionActionOutcome::Rejected));
     }
 
     #[test]
@@ -1851,6 +1926,7 @@ mod tests {
             response.error.as_deref(),
             Some("companion actions are disabled")
         );
+        assert_eq!(response.outcome, Some(CompanionActionOutcome::Rejected));
     }
 
     #[test]
