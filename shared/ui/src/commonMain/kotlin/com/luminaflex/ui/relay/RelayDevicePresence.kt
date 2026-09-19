@@ -199,7 +199,13 @@ class RelayDevicePresence(
 
     /** Supplies the current home-screen host ids to the status poll. */
     fun refreshStatusPollHostIds(hostIds: List<String>) {
-        statusHostIds = hostIds
+        statusHostIds = hostIds.distinct()
+        if (statusHostIds.isEmpty()) {
+            clearHostStatus()
+        } else {
+            _hostReachability.value = _hostReachability.value.filterKeys(statusHostIds::contains)
+            _hostStatuses.value = _hostStatuses.value.filterKeys(statusHostIds::contains)
+        }
     }
 
     private fun clearHostStatus() {
@@ -210,6 +216,10 @@ class RelayDevicePresence(
     /** Stops heartbeat + watcher when the relay is cleared or host mode is off. */
     fun clearPresence() {
         stopHeartbeat()
+        statusJob?.cancel()
+        statusJob = null
+        statusCreds = null
+        clearHostStatus()
     }
 
     private fun stopHeartbeat() {
