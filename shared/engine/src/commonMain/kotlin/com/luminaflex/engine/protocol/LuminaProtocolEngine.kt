@@ -7,6 +7,7 @@ import com.luminaflex.domain.model.TransportType
 import com.luminaflex.engine.file.configureFileTransfer
 import com.luminaflex.engine.platform.resolveHostCertPath
 import com.luminaflex.engine.platform.stageRelayHostCert
+import com.luminaflex.engine.quality.QualityLock
 import com.luminaflex.engine.rust.RustEngineBridge
 import com.luminaflex.engine.rust.sendTextInput
 import kotlinx.coroutines.CancellationException
@@ -38,6 +39,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     private val _collabParticipants = MutableSharedFlow<CollaboratorParticipant>(extraBufferCapacity = 8)
     private val _remoteAudio = MutableSharedFlow<AudioFrame>(extraBufferCapacity = 8)
     private val _chat = MutableSharedFlow<ChatMessage>(extraBufferCapacity = 16)
+    private val connectionGeneration = ConnectionGenerationGuard()
 
     override fun observeVideoFrames(): Flow<VideoFrame> = _videoFrames.asSharedFlow()
 
@@ -67,6 +69,8 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     private suspend fun connectInternal(session: NegotiatedSession, companionMode: Boolean): Result<Unit> = runCatching {
+        val generation = connectionGeneration.begin()
+        isConnected = false
         latestDesktopSnapshot = null
         bridge.configureFileTransfer()
         // The certificate supplied by pairing must be the same certificate the
@@ -94,102 +98,126 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         }
         try {
             bridge.startControlPump(
-                clipboardTextCallback = { text -> _clipboard.tryEmit(ClipboardPayload(text = text)) },
+                clipboardTextCallback = { text ->
+                    connectionGeneration.publishIfCurrent(generation) {
+                        _clipboard.tryEmit(ClipboardPayload(text = text))
+                    }
+                },
                 clipboardImageCallback = { mimeType, data ->
-                    _clipboard.tryEmit(ClipboardPayload(imageBytes = data, imageMimeType = mimeType))
+                    connectionGeneration.publishIfCurrent(generation) {
+                        _clipboard.tryEmit(ClipboardPayload(imageBytes = data, imageMimeType = mimeType))
+                    }
                 },
                 fileProgressCallback = { id, transferred, total ->
-                    _fileProgress.tryEmit(
-                        FileTransferProgress(
-                            transferId = id,
-                            bytesTransferred = transferred,
-                            totalBytes = total,
-                        ),
-                    )
+                    connectionGeneration.publishIfCurrent(generation) {
+                        _fileProgress.tryEmit(
+                            FileTransferProgress(
+                                transferId = id,
+                                bytesTransferred = transferred,
+                                totalBytes = total,
+                            ),
+                        )
+                    }
                 },
                 collabCursorCallback = { id, name, x, y, active ->
-                    _collabCursors.tryEmit(
-                        CollaboratorCursor(
-                            participantId = id,
-                            name = name,
-                            x = x,
-                            y = y,
-                            active = active,
-                        ),
-                    )
+                    connectionGeneration.publishIfCurrent(generation) {
+                        _collabCursors.tryEmit(
+                            CollaboratorCursor(
+                                participantId = id,
+                                name = name,
+                                x = x,
+                                y = y,
+                                active = active,
+                            ),
+                        )
+                    }
                 },
                 collabParticipantCallback = { id, name, joined ->
-                    _collabParticipants.tryEmit(
-                        CollaboratorParticipant(
-                            participantId = id,
-                            name = name,
-                            joined = joined,
-                        ),
-                    )
+                    connectionGeneration.publishIfCurrent(generation) {
+                        _collabParticipants.tryEmit(
+                            CollaboratorParticipant(
+                                participantId = id,
+                                name = name,
+                                joined = joined,
+                            ),
+                        )
+                    }
                 },
                 audioCallback = { timestampUs, sampleRate, channels, samples ->
-                    _remoteAudio.tryEmit(
-                        AudioFrame(
-                            samples = samples,
-                            sampleRate = sampleRate,
-                            channels = channels,
-                            timestampUs = timestampUs,
-                        ),
-                    )
+                    connectionGeneration.publishIfCurrent(generation) {
+                        _remoteAudio.tryEmit(
+                            AudioFrame(
+                                samples = samples,
+                                sampleRate = sampleRate,
+                                channels = channels,
+                                timestampUs = timestampUs,
+                            ),
+                        )
+                    }
                 },
                 chatCallback = { text, fromHost, timestampUs ->
-                    _chat.tryEmit(
-                        ChatMessage(
-                            text = text,
-                            fromHost = fromHost,
-                            timestampMs = timestampUs / 1_000L,
-                        ),
-                    )
+                    connectionGeneration.publishIfCurrent(generation) {
+                        _chat.tryEmit(
+                            ChatMessage(
+                                text = text,
+                                fromHost = fromHost,
+                                timestampMs = timestampUs / 1_000L,
+                            ),
+                        )
+                    }
                 },
             )
 
             if (!companionMode) bridge.startFramePump { frame ->
-                _videoFrames.tryEmit(
-                    VideoFrame(
-                        width = frame.width,
-                        height = frame.height,
-                        timestampUs = frame.timestampUs,
-                        data = frame.data,
-                        stride = frame.stride,
-                    ),
-                )
+                connectionGeneration.publishIfCurrent(generation) {
+                    _videoFrames.tryEmit(
+                        VideoFrame(
+                            width = frame.width,
+                            height = frame.height,
+                            timestampUs = frame.timestampUs,
+                            data = frame.data,
+                            stride = frame.stride,
+                        ),
+                    )
+                }
             }
             bridge.startMetricsPump { metrics ->
-                _metrics.value =
-                    StreamMetrics(
-                        latencyMs = metrics.latencyMs,
-                        fps = metrics.fps,
-                        bitrateKbps = metrics.bitrateKbps,
-                        packetLoss = metrics.packetLoss,
-                        jitterMs = metrics.jitterMs,
-                        deliveredFps = metrics.deliveredFps,
-                        decodedFps = metrics.decodedFps,
-                        presentedFps = metrics.presentedFps,
-                        frameAgeMs = metrics.frameAgeMs,
-                        queueDepth = metrics.queueDepth,
-                        queueCapacity = metrics.queueCapacity,
-                        backpressureMs = metrics.backpressureMs,
-                        backpressureEvents = metrics.backpressureEvents,
-                    )
+                connectionGeneration.publishIfCurrent(generation) {
+                    _metrics.value =
+                        StreamMetrics(
+                            latencyMs = metrics.latencyMs,
+                            fps = metrics.fps,
+                            bitrateKbps = metrics.bitrateKbps,
+                            packetLoss = metrics.packetLoss,
+                            jitterMs = metrics.jitterMs,
+                            deliveredFps = metrics.deliveredFps,
+                            decodedFps = metrics.decodedFps,
+                            presentedFps = metrics.presentedFps,
+                            frameAgeMs = metrics.frameAgeMs,
+                            queueDepth = metrics.queueDepth,
+                            queueCapacity = metrics.queueCapacity,
+                            backpressureMs = metrics.backpressureMs,
+                            backpressureEvents = metrics.backpressureEvents,
+                        )
+                }
             }
 
             val displays =
                 runCatching { bridge.fetchDisplays() }
                     .getOrElse { bridge.getDisplays() }
-            _displays.value = displays
-            // Connected only once every pump has registered.
-            isConnected = true
+            connectionGeneration.publishIfCurrent(generation) {
+                _displays.value = displays
+                // Connected only once every pump has registered.
+                isConnected = true
+            }
         } catch (cause: Throwable) {
             // A pump failed to register: tear down the half-open session and stay disconnected.
-            runCatching { disconnect() }
-            isConnected = false
+            if (connectionGeneration.isCurrent(generation)) {
+                runCatching { disconnect() }
+            }
             throw cause
         }
+        Unit
     }.onFailure { error ->
         // Closing the screen cancels its coroutine; never turn that cancellation
         // into a connection failure that triggers automatic retry.
@@ -197,6 +225,9 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     override suspend fun disconnect(): Result<Unit> = runCatching {
+        // Retire the token before touching the native bridge. Native callbacks
+        // may race with teardown, and must not publish into the next session.
+        connectionGeneration.retire()
         bridge.stopAudio()
         bridge.disconnect()
         isConnected = false
@@ -314,6 +345,36 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     override suspend fun stopAudio(): Result<Unit> = runCatching { bridge.stopAudio() }
 
     override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = runCatching { bridge.sendAudio(frame.samples) }
+}
+
+/**
+ * Serializes connection-token checks with event publication so a callback that
+ * races disconnect either publishes before retirement or is rejected entirely.
+ */
+internal class ConnectionGenerationGuard {
+    private val lock = QualityLock()
+    private var currentGeneration = 0L
+
+    fun begin(): Long = lock.withLock {
+        ++currentGeneration
+    }
+
+    fun retire(): Long = lock.withLock {
+        ++currentGeneration
+    }
+
+    fun isCurrent(generation: Long): Boolean = lock.withLock {
+        currentGeneration == generation
+    }
+
+    fun publishIfCurrent(generation: Long, publish: () -> Unit): Boolean = lock.withLock {
+        if (currentGeneration != generation) {
+            false
+        } else {
+            publish()
+            true
+        }
+    }
 }
 
 /** Never fall back to another identity when a supplied pairing certificate is invalid. */
