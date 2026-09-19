@@ -109,10 +109,20 @@ enum class DesktopCompanionPermission {
 }
 
 @Serializable
+enum class DesktopCompanionActionOutcome {
+    @SerialName("accepted") ACCEPTED,
+    @SerialName("running") RUNNING,
+    @SerialName("applied") APPLIED,
+    @SerialName("rejected") REJECTED,
+    @SerialName("failed") FAILED,
+}
+
+@Serializable
 internal data class CompanionWireResponse(
     @SerialName("request_id") val requestId: String,
     val snapshot: DesktopCompanionSnapshot? = null,
     val error: String? = null,
+    val outcome: DesktopCompanionActionOutcome? = null,
 )
 
 @Serializable

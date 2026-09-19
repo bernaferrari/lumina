@@ -2,6 +2,7 @@ package com.luminaflex.engine.rust
 
 import com.luminaflex.domain.model.Capability
 import com.luminaflex.domain.model.RemoteDisplay
+import com.luminaflex.engine.runtime.RuntimeIdentityProvider
 import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
 import kotlinx.serialization.encodeToString
@@ -16,7 +17,9 @@ import org.koin.core.annotation.Singleton
  * Platform actuals load the native .so/.dylib/.dll.
  */
 @Singleton
-expect class RustEngineBridge() {
+expect class RustEngineBridge(
+    expectedRuntimeIdentityProvider: RuntimeIdentityProvider = RuntimeIdentityProvider.unavailable,
+) {
     /** Serialized native identity; validate it before any ABI-dependent call. */
     fun runtimeIdentity(): String
 

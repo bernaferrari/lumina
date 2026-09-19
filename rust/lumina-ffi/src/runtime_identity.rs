@@ -6,6 +6,7 @@ const MAX_BUILD_ID_LENGTH: usize = 128;
 const MAX_ABI_ID_LENGTH: usize = 64;
 
 const DEFAULT_SOURCE_REVISION: &str = "source-unknown";
+const DEFAULT_BUILD_ID: &str = "source-build";
 const DEFAULT_ABI_ID: &str = "uniffi-0.31";
 
 fn bounded_token<'a>(value: &'a str, max_length: usize, fallback: &'static str) -> &'a str {
@@ -38,7 +39,7 @@ pub fn runtime_identity() -> String {
     let build_id = bounded_token(
         option_env!("LUMINA_BUILD_ID").unwrap_or(env!("CARGO_PKG_VERSION")),
         MAX_BUILD_ID_LENGTH,
-        env!("CARGO_PKG_VERSION"),
+        DEFAULT_BUILD_ID,
     );
     let abi_id = bounded_token(
         option_env!("LUMINA_ABI_ID").unwrap_or(DEFAULT_ABI_ID),

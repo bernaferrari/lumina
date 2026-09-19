@@ -34,6 +34,10 @@ PASSWORD_FILE="$DATA_DIR/host-password"
 TRUST_STORE="$IDENTITY_DIR/device-trust.json"
 INSTALL_METADATA="$DATA_DIR/install-metadata.json"
 SERVICE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+ACTIVE_BINARY="$BIN_DIR/lumina-host-agent"
+PREVIOUS_BINARY="$BIN_DIR/lumina-host-agent.previous"
+BINARY_REPLACED=0
+PREVIOUS_BINARY_SAVED=0
 run() { if ((DRY_RUN)); then printf '+ %q' "$@"; printf '\n'; else "$@"; fi; }
 run_optional() { if ((DRY_RUN)); then printf '+ %q' "$@"; printf '\n'; else "$@" || true; fi; }
 
@@ -142,6 +146,50 @@ validate_binary_version() {
     exit 1
   fi
 }
+
+service_diagnostics() {
+  echo "Inspect the failure with: systemctl --user status lumina-host-agent.service" >&2
+  echo "Then review logs with: journalctl --user -u lumina-host-agent.service -n 50 --no-pager" >&2
+}
+
+rollback_binary() {
+  local reason="$1"
+  echo "FAIL: $reason." >&2
+  if (( ! BINARY_REPLACED )); then
+    if (( PREVIOUS_BINARY_SAVED )); then
+      rm -f "$PREVIOUS_BINARY"
+    fi
+    echo "The existing host binary was not replaced; no binary rollback was needed." >&2
+    service_diagnostics
+    return 0
+  fi
+
+  echo "Attempting to restore the previous host binary." >&2
+  if (( PREVIOUS_BINARY_SAVED )); then
+    if ! mv -f "$PREVIOUS_BINARY" "$ACTIVE_BINARY"; then
+      echo "FAIL: rollback could not restore $ACTIVE_BINARY." >&2
+      service_diagnostics
+      return 1
+    fi
+    if ! systemctl --user restart lumina-host-agent.service || \
+       ! systemctl --user is-active --quiet lumina-host-agent.service; then
+      echo "FAIL: the previous binary was restored, but the service did not recover." >&2
+      service_diagnostics
+      return 1
+    fi
+    echo "Rollback restored the previous host binary and service." >&2
+  else
+    if ! rm -f "$ACTIVE_BINARY"; then
+      echo "FAIL: rollback could not remove the failed first installation at $ACTIVE_BINARY." >&2
+      service_diagnostics
+      return 1
+    fi
+    echo "Rollback removed the failed first installation; no previous binary existed." >&2
+  fi
+  service_diagnostics
+  return 0
+}
+
 PREVIOUS_VERSION=""
 if [[ -f "$INSTALL_METADATA" ]]; then
   PREVIOUS_VERSION="$(python3 - "$INSTALL_METADATA" <<'PY'
@@ -164,11 +212,13 @@ if (( ! DRY_RUN )); then
   fi
   validate_binary_version "$HOST_BINARY"
   # Replace the inode atomically so upgrading a running host cannot truncate it.
-  if [[ -x "$BIN_DIR/lumina-host-agent" ]]; then
-    cp -f "$BIN_DIR/lumina-host-agent" "$BIN_DIR/lumina-host-agent.previous"
+  if [[ -x "$ACTIVE_BINARY" ]]; then
+    cp -f "$ACTIVE_BINARY" "$PREVIOUS_BINARY"
+    PREVIOUS_BINARY_SAVED=1
   fi
   install -m 0755 "$HOST_BINARY" "$BIN_DIR/lumina-host-agent.next"
-  mv -f "$BIN_DIR/lumina-host-agent.next" "$BIN_DIR/lumina-host-agent"
+  mv -f "$BIN_DIR/lumina-host-agent.next" "$ACTIVE_BINARY"
+  BINARY_REPLACED=1
   if [[ ! -s "$PASSWORD_FILE" ]]; then
     umask 077
     head -c 32 /dev/urandom | base64 | tr -d '\n' > "$PASSWORD_FILE"
@@ -221,31 +271,42 @@ WantedBy=graphical-session.target
 UNIT
 fi
 if [[ -n "$PAIRING" && -n "$ADDRESS" ]]; then
-  run "$BIN_DIR/lumina-host-agent" --identity-dir "$IDENTITY_DIR" --trust-store "$TRUST_STORE" --device-password-file "$PASSWORD_FILE" --advertise-address "$ADDRESS" --host-name "$HOST_LABEL" --export-pairing "$PAIRING"
+  if ! run "$ACTIVE_BINARY" --identity-dir "$IDENTITY_DIR" --trust-store "$TRUST_STORE" --device-password-file "$PASSWORD_FILE" --advertise-address "$ADDRESS" --host-name "$HOST_LABEL" --export-pairing "$PAIRING"; then
+    rollback_binary "pairing export failed"
+    exit 1
+  fi
 fi
-run systemctl --user daemon-reload
+if ! run systemctl --user daemon-reload; then
+  rollback_binary "the user service manager could not reload the unit"
+  exit 1
+fi
 session_vars=()
 for session_var in DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR HYPRLAND_INSTANCE_SIGNATURE DBUS_SESSION_BUS_ADDRESS; do
   [[ -z "${!session_var:-}" ]] || session_vars+=("$session_var")
 done
 if ((${#session_vars[@]})); then
-  run systemctl --user import-environment "${session_vars[@]}"
-fi
-run systemctl --user enable lumina-host-agent.service
-run systemctl --user restart lumina-host-agent.service
-if (( ! DRY_RUN )); then
-  if ! systemctl --user is-active --quiet lumina-host-agent.service; then
-    echo "Host service failed its post-update health check; attempting rollback." >&2
-    if [[ -x "$BIN_DIR/lumina-host-agent.previous" ]]; then
-      mv -f "$BIN_DIR/lumina-host-agent.previous" "$BIN_DIR/lumina-host-agent"
-      systemctl --user restart lumina-host-agent.service || true
-    fi
+  if ! run systemctl --user import-environment "${session_vars[@]}"; then
+    rollback_binary "the graphical-session environment could not be imported into the user service manager"
     exit 1
   fi
-  rm -f "$BIN_DIR/lumina-host-agent.previous"
+fi
+if ! run systemctl --user enable lumina-host-agent.service; then
+  rollback_binary "the user service could not be enabled"
+  exit 1
+fi
+if ! run systemctl --user restart lumina-host-agent.service; then
+  rollback_binary "the new host service could not be restarted"
+  exit 1
+fi
+if (( ! DRY_RUN )); then
+  if ! systemctl --user is-active --quiet lumina-host-agent.service; then
+    rollback_binary "the new host service failed its post-update health check"
+    exit 1
+  fi
+  rm -f "$PREVIOUS_BINARY"
 else
   run systemctl --user is-active --quiet lumina-host-agent.service
-  run rm -f "$BIN_DIR/lumina-host-agent.previous"
+  run rm -f "$PREVIOUS_BINARY"
   echo "Would write install metadata: $INSTALL_METADATA (release $INSTALL_VERSION)"
 fi
 if (( ! DRY_RUN )); then

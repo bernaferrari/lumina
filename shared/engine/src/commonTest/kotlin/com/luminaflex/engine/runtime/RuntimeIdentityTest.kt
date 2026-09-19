@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class RuntimeIdentityTest {
@@ -87,6 +88,79 @@ class RuntimeIdentityTest {
 
         val result = assertIs<RuntimeIdentityParseResult.Invalid>(RuntimeIdentityContract.parse(tooLong))
         assertEquals(RuntimeIdentityMismatchReason.MALFORMED_IDENTITY, result.reason)
+    }
+
+    @Test
+    fun unavailableExpectedIdentityFailsClosedBeforeNativeProbe() {
+        var probeCalls = 0
+        var initializeCalls = 0
+
+        val exception = assertFailsWith<RuntimeIdentityGateException> {
+            RuntimeIdentityGate.initialize(
+                provider = RuntimeIdentityProvider.unavailable,
+                nativeIdentity = {
+                    probeCalls += 1
+                    RuntimeIdentityContract.encode(identity())
+                },
+                initializeNative = { initializeCalls += 1 },
+            )
+        }
+
+        assertEquals(RuntimeIdentityMismatchReason.EXPECTED_IDENTITY_UNAVAILABLE, exception.reason)
+        assertEquals(0, probeCalls)
+        assertEquals(0, initializeCalls)
+    }
+
+    @Test
+    fun mismatchedIdentityFailsClosedBeforeNativeInitialization() {
+        var initializeCalls = 0
+
+        val exception = assertFailsWith<RuntimeIdentityGateException> {
+            RuntimeIdentityGate.initialize(
+                provider = RuntimeIdentityProvider { identity(abiId = "abi-v2") },
+                nativeIdentity = { RuntimeIdentityContract.encode(identity(abiId = "abi-v1")) },
+                initializeNative = { initializeCalls += 1 },
+            )
+        }
+
+        assertEquals(RuntimeIdentityMismatchReason.ABI_MISMATCH, exception.reason)
+        assertEquals(0, initializeCalls)
+    }
+
+    @Test
+    fun invalidExpectedIdentityFailsClosedBeforeNativeProbe() {
+        var probeCalls = 0
+        val exception = assertFailsWith<RuntimeIdentityGateException> {
+            RuntimeIdentityGate.initialize(
+                provider = RuntimeIdentityProvider { identity(abiId = "abi value") },
+                nativeIdentity = {
+                    probeCalls += 1
+                    RuntimeIdentityContract.encode(identity())
+                },
+                initializeNative = {},
+            )
+        }
+
+        assertEquals(RuntimeIdentityMismatchReason.MALFORMED_IDENTITY, exception.reason)
+        assertEquals(0, probeCalls)
+    }
+
+    @Test
+    fun matchingIdentityAllowsInitializationAfterProbe() {
+        val events = mutableListOf<String>()
+
+        RuntimeIdentityGate.initialize(
+            provider = RuntimeIdentityProvider { identity() },
+            nativeIdentity = {
+                events += "probe"
+                RuntimeIdentityContract.encode(identity())
+            },
+            initializeNative = {
+                events += "initialize"
+            },
+        )
+
+        assertEquals(listOf("probe", "initialize"), events)
     }
 
     @Test

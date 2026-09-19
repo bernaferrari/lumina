@@ -454,6 +454,29 @@ pub struct CompanionResponse {
     pub snapshot: Option<DesktopCompanionSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Optional outcome for a semantic action. Older hosts and read-only
+    /// snapshot responses omit this field so the existing wire contract is
+    /// unchanged for legacy peers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<CompanionActionOutcome>,
+}
+
+/// Bounded result vocabulary for one authenticated companion action.
+///
+/// `accepted` means the host dispatched the request and returned a current
+/// snapshot, not that the compositor has necessarily settled the mutation.
+/// `applied` is reserved for paths that can verify the requested state before
+/// responding. `running` is available for asynchronous operations whose final
+/// state is reported by a later snapshot; this slice does not invent such a
+/// claim for synchronous dispatches.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CompanionActionOutcome {
+    Accepted,
+    Running,
+    Applied,
+    Rejected,
+    Failed,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -604,6 +627,38 @@ impl CompanionResponse {
             request_id: request_id.into(),
             snapshot: None,
             error: Some(error.into()),
+            outcome: None,
+        }
+    }
+
+    pub fn rejected(request_id: impl Into<String>, error: impl Into<String>) -> Self {
+        Self {
+            request_id: request_id.into(),
+            snapshot: None,
+            error: Some(error.into()),
+            outcome: Some(CompanionActionOutcome::Rejected),
+        }
+    }
+
+    pub fn failed(request_id: impl Into<String>, error: impl Into<String>) -> Self {
+        Self {
+            request_id: request_id.into(),
+            snapshot: None,
+            error: Some(error.into()),
+            outcome: Some(CompanionActionOutcome::Failed),
+        }
+    }
+
+    pub fn with_snapshot(
+        request_id: impl Into<String>,
+        snapshot: DesktopCompanionSnapshot,
+        outcome: Option<CompanionActionOutcome>,
+    ) -> Self {
+        Self {
+            request_id: request_id.into(),
+            snapshot: Some(snapshot),
+            error: None,
+            outcome,
         }
     }
 
@@ -871,6 +926,7 @@ mod tests {
                 revision: 0,
             }),
             error: None,
+            outcome: None,
         };
         let decoded: CompanionResponse =
             serde_json::from_slice(&serde_json::to_vec(&response).unwrap()).unwrap();
@@ -926,8 +982,41 @@ mod tests {
                 revision: 0,
             }),
             error: None,
+            outcome: None,
         };
         assert!(oversized_asset.validate().is_err());
+    }
+
+    #[test]
+    fn action_outcome_is_optional_and_uses_stable_snake_case_values() {
+        let legacy: CompanionResponse = serde_json::from_value(serde_json::json!({
+            "request_id": "legacy",
+            "snapshot": null,
+            "error": "old response"
+        }))
+        .unwrap();
+        assert_eq!(legacy.outcome, None);
+
+        let response = CompanionResponse::with_snapshot(
+            "accepted",
+            serde_json::from_value(serde_json::json!({
+                "schema": 1, "supported": true, "workspaces": [], "windows": [],
+                "shortcuts": [], "video_enabled": false
+            }))
+            .unwrap(),
+            Some(CompanionActionOutcome::Accepted),
+        );
+        let encoded = serde_json::to_value(response).unwrap();
+        assert_eq!(encoded["outcome"], "accepted");
+        assert!(
+            serde_json::from_value::<CompanionResponse>(serde_json::json!({
+                "request_id": "running",
+                "outcome": "running"
+            }))
+            .unwrap()
+            .outcome
+                == Some(CompanionActionOutcome::Running)
+        );
     }
 
     #[test]

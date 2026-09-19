@@ -18,7 +18,14 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     fake.write_text('#!/bin/bash\nif [[ "${1:-}" == "--version" ]]; then\n  printf "lumina-host-agent 0.1.0\\n"\n  exit 0\nfi\nprintf "host-export\\n" >> "$TEST_LOG"\n')
     fake.chmod(0o755)
     systemctl = commands / "systemctl"
-    systemctl.write_text('#!/bin/bash\nprintf "systemctl %s\\n" "$*" >> "$TEST_LOG"\n')
+    systemctl.write_text(
+        '#!/bin/bash\n'
+        'printf "systemctl %s\\n" "$*" >> "$TEST_LOG"\n'
+        'if [[ "${1:-}" == "--user" && "${2:-}" == "restart" && "${FAIL_RESTART_ONCE:-0}" == "1" && ! -e "${RESTART_STATE:?}" ]]; then\n'
+        '  touch "$RESTART_STATE"\n'
+        '  exit 1\n'
+        'fi\n'
+    )
     systemctl.chmod(0o755)
     env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"),
                XDG_BIN_HOME=str(home / ".local/bin"), TEST_LOG=str(log),
@@ -50,6 +57,31 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
     assert credential.read_bytes() == before, "Reinstall must preserve paired credentials"
     updated_metadata = json.loads(metadata_path.read_text())
     assert updated_metadata["previous_release_version"] == metadata["release_version"]
+    active_binary = home / ".local/bin/lumina-host-agent"
+    previous_binary = active_binary.with_name("lumina-host-agent.previous")
+    previous_bytes = active_binary.read_bytes()
+    replacement = commands / "replacement-host"
+    replacement.write_text(
+        '#!/bin/bash\n'
+        'if [[ "${1:-}" == "--version" ]]; then\n'
+        '  printf "lumina-host-agent 0.1.0\\n"\n'
+        '  exit 0\n'
+        'fi\n'
+        'printf "replacement-host\\n" >> "$TEST_LOG"\n'
+    )
+    replacement.chmod(0o755)
+    restart_state = root / "restart-failed-once"
+    failed_upgrade = subprocess.run(
+        ["bash", str(script), f"--binary={replacement}"],
+        env=dict(env, FAIL_RESTART_ONCE="1", RESTART_STATE=str(restart_state)),
+        capture_output=True,
+        text=True,
+    )
+    assert failed_upgrade.returncode == 1, "failed service restart must fail the install"
+    assert active_binary.read_bytes() == previous_bytes, "failed upgrade must restore the previous binary"
+    assert not previous_binary.exists(), "successful rollback must consume the previous-binary snapshot"
+    assert "systemctl --user status lumina-host-agent.service" in failed_upgrade.stderr
+    assert "journalctl --user -u lumina-host-agent.service" in failed_upgrade.stderr
     subprocess.run(["bash", str(script), "--uninstall"], env=env, check=True, capture_output=True)
     assert not (home / ".local/bin/lumina-host-agent").exists()
     assert not metadata_path.exists()
@@ -73,4 +105,4 @@ with tempfile.TemporaryDirectory(prefix="lumina-setup-") as directory:
         ["bash", str(script), f"--binary={bad}"], env=env, capture_output=True
     )
     assert mismatched.returncode == 1, "installer must reject a mismatched host binary"
-print("Installer checks passed: private credentials, literal paths, export ordering, reinstall stability.")
+print("Installer checks passed: private credentials, literal paths, export ordering, reinstall stability, and rollback diagnostics.")

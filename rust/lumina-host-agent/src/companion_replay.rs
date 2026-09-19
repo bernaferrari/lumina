@@ -10,7 +10,8 @@
 use std::collections::VecDeque;
 
 use lumina_core::companion::{
-    CompanionActionFingerprint, CompanionCorrelationId, CompanionRequest, CompanionResponse,
+    CompanionActionFingerprint, CompanionActionOutcome, CompanionCorrelationId, CompanionRequest,
+    CompanionResponse,
 };
 
 /// Keep the replay window small enough that a long-lived viewer cannot grow
@@ -76,7 +77,7 @@ impl CompanionReplayCache {
             return ReplayDecision::Execute;
         }
         if self.session_id != session_id {
-            return ReplayDecision::Reject(CompanionResponse::error(
+            return ReplayDecision::Reject(CompanionResponse::rejected(
                 request.request_id.clone(),
                 CACHE_SESSION_MISMATCH_ERROR,
             ));
@@ -100,7 +101,7 @@ impl CompanionReplayCache {
         if entry.key.action == action {
             ReplayDecision::Replay(entry.response.clone())
         } else {
-            ReplayDecision::Reject(CompanionResponse::error(
+            ReplayDecision::Reject(CompanionResponse::rejected(
                 request.request_id.clone(),
                 REQUEST_ID_REUSE_ERROR,
             ))
@@ -194,6 +195,7 @@ mod tests {
             request_id: request_id.into(),
             snapshot: None,
             error: None,
+            outcome: Some(CompanionActionOutcome::Accepted),
         }
     }
 
@@ -226,6 +228,7 @@ mod tests {
         };
         assert_eq!(response.request_id, "request-1");
         assert_eq!(response.error.as_deref(), Some(REQUEST_ID_REUSE_ERROR));
+        assert_eq!(response.outcome, Some(CompanionActionOutcome::Rejected));
     }
 
     #[test]
@@ -259,7 +262,7 @@ mod tests {
     fn stale_snapshot_token_is_cached_as_a_non_replayable_result() {
         let mut cache = CompanionReplayCache::new("session-a");
         let stale = request("stale", "workspace", Some("1"));
-        let rejected = CompanionResponse::error(
+        let rejected = CompanionResponse::rejected(
             "stale",
             "desktop state is stale; refresh the companion snapshot",
         );
