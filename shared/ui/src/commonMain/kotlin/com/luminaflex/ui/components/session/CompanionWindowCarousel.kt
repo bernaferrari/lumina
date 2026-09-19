@@ -19,9 +19,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.DesktopCompanionAction
+import com.luminaflex.engine.protocol.DesktopCompanionRevision
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.engine.protocol.DesktopCompanionWindow
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -39,29 +39,77 @@ internal fun carouselDirection(snapshot: DesktopCompanionSnapshot, enabled: Bool
     return snapshot.shortcuts.firstOrNull { it.id == id }?.let { DesktopCompanionAction("shortcut", it.id) }
 }
 
-internal fun confirmedCarouselRequest(
-    requestedAddress: String?,
-    requestedRevision: Long?,
-    snapshotRevision: Long,
-    focusedAddress: String?,
-): String? = requestedAddress?.takeUnless { address ->
-    address == focusedAddress ||
-        (requestedRevision != null && snapshotRevision > requestedRevision)
+/** The identity of one user focus intent, independent of later window ordering. */
+internal data class CarouselFocusRequest(
+    val actionId: String,
+    val targetAddress: String,
+    val focusedAddressAtRequest: String?,
+    val revisionAtRequest: DesktopCompanionRevision?,
+) {
+    fun action(): DesktopCompanionAction = DesktopCompanionAction(
+        type = "focus_window",
+        target = targetAddress,
+        actionId = actionId,
+    ).let { action -> revisionAtRequest?.let(action::scopedTo) ?: action }
 }
 
-internal const val carouselRequestFallbackDelayMillis = 2_000L
+internal enum class CarouselFocusObservation {
+    /** The request is still waiting for a matching host observation. */
+    WAITING,
 
-internal fun shouldExpireCarouselRequest(
-    currentAddress: String?,
-    currentRevision: Long?,
-    requestAddress: String?,
-    requestRevision: Long?,
-    elapsedMillis: Long,
-    timeoutMillis: Long = carouselRequestFallbackDelayMillis,
-): Boolean = currentAddress != null &&
-    currentAddress == requestAddress &&
-    currentRevision == requestRevision &&
-    elapsedMillis >= timeoutMillis
+    /** The host now reports the requested window as focused. */
+    CONFIRMED,
+
+    /** The host reports a different focus or the action is no longer accepted. */
+    REJECTED,
+
+    /** The requested stable identity is no longer present in this carousel. */
+    DISAPPEARED,
+}
+
+/**
+ * Reconcile one request with an authoritative host snapshot.
+ *
+ * Revisions are ordering evidence, not acknowledgement by themselves: a
+ * reorder, geometry update, or unrelated desktop event must not reject a
+ * still-live request. A complete revision from a different host generation is
+ * rejected because an address can be reused after a compositor restart.
+ */
+internal fun observeCarouselFocusRequest(
+    request: CarouselFocusRequest,
+    snapshot: DesktopCompanionSnapshot,
+    enabled: Boolean,
+): CarouselFocusObservation {
+    val currentRevision = snapshot.revisionToken
+    val requestedRevision = request.revisionAtRequest
+    if (requestedRevision != null && currentRevision != null) {
+        // Ignore an out-of-order snapshot from before the action was sent.
+        if (currentRevision.generation == requestedRevision.generation &&
+            currentRevision.revision < requestedRevision.revision
+        ) {
+            return CarouselFocusObservation.WAITING
+        }
+    }
+
+    val target = carouselWindows(snapshot).firstOrNull { it.address == request.targetAddress }
+        ?: return CarouselFocusObservation.DISAPPEARED
+    if (requestedRevision != null && currentRevision != null &&
+        currentRevision.generation != requestedRevision.generation
+    ) {
+        return CarouselFocusObservation.REJECTED
+    }
+    if (target.focused) return CarouselFocusObservation.CONFIRMED
+    if (!enabled) return CarouselFocusObservation.REJECTED
+
+    // A different focused window is an explicit host-side decision (or a
+    // rejection observed through a refreshed snapshot), never an invitation to
+    // send the original action again.
+    val focusedAddress = snapshot.windows.firstOrNull { it.focused }?.address
+    if (focusedAddress != request.focusedAddressAtRequest) {
+        return CarouselFocusObservation.REJECTED
+    }
+    return CarouselFocusObservation.WAITING
+}
 
 /** Square window tiles; a user fling focuses once, host updates never echo input. */
 @Composable
@@ -99,47 +147,45 @@ internal fun CompanionWindowCarousel(
             val latestWindows by rememberUpdatedState(windows)
             val latestEnabled by rememberUpdatedState(enabled)
             val latestInvoke by rememberUpdatedState(invoke)
-            val latestSnapshotRevision by rememberUpdatedState(snapshot.revision)
-            var requestedAddress by remember { mutableStateOf<String?>(null) }
-            var requestedRevision by remember { mutableStateOf<Long?>(null) }
+            val latestSnapshot by rememberUpdatedState(snapshot)
+            var requestSequence by remember { mutableStateOf(0L) }
+            var pendingRequest by remember { mutableStateOf<CarouselFocusRequest?>(null) }
             var userScroll by remember { mutableStateOf(false) }
-            val focusedAddress = windows.firstOrNull { it.focused }?.address
-            LaunchedEffect(requestedAddress, requestedRevision) {
-                val requestAddress = requestedAddress ?: return@LaunchedEffect
-                val requestRevision = requestedRevision
-                delay(carouselRequestFallbackDelayMillis)
-                if (shouldExpireCarouselRequest(
-                        currentAddress = requestedAddress,
-                        currentRevision = requestedRevision,
-                        requestAddress = requestAddress,
-                        requestRevision = requestRevision,
-                        elapsedMillis = carouselRequestFallbackDelayMillis,
-                    )
-                ) {
-                    requestedAddress = null
-                    requestedRevision = null
-                }
+            val confirmedFocusedAddress = windows.firstOrNull { it.focused }?.address
+
+            fun beginFocusRequest(address: String) {
+                if (!latestEnabled) return
+                if (pendingRequest?.targetAddress == address) return
+                requestSequence += 1L
+                val request = CarouselFocusRequest(
+                    actionId = "carousel-focus-$requestSequence",
+                    targetAddress = address,
+                    focusedAddressAtRequest = latestSnapshot.windows.firstOrNull { it.focused }?.address,
+                    revisionAtRequest = latestSnapshot.revisionToken,
+                )
+                pendingRequest = request
+                latestInvoke(request.action())
             }
+
             // Geometry changes must not retarget a gesture or trigger a second snap.
-            // Wait for a real host focus change (or request timeout), then follow it.
+            // Wait for a matching host observation, rejection, or disappearance,
+            // then follow the host's confirmed focus.
             LaunchedEffect(
-                focusedAddress,
+                confirmedFocusedAddress,
                 snapshot.revision,
-                requestedAddress,
-                requestedRevision,
+                snapshot.generation,
+                enabled,
+                pendingRequest?.actionId,
                 windows.map { it.address },
             ) {
-                val remaining = confirmedCarouselRequest(
-                    requestedAddress = requestedAddress,
-                    requestedRevision = requestedRevision,
-                    snapshotRevision = snapshot.revision,
-                    focusedAddress = focusedAddress,
-                )
-                if (remaining == null) {
-                    requestedAddress = null
-                    requestedRevision = null
+                val request = pendingRequest
+                val observation = request?.let { observeCarouselFocusRequest(it, snapshot, enabled) }
+                if (request != null && observation != CarouselFocusObservation.WAITING) {
+                    // Match by action identity so an old effect cannot clear a
+                    // newer gesture aimed at another window.
+                    if (pendingRequest?.actionId == request.actionId) pendingRequest = null
                 }
-                if (requestedAddress == null) {
+                if (request == null || observation != CarouselFocusObservation.WAITING) {
                     snapshotFlow { !pager.isScrollInProgress && !userScroll }.first { it }
                     val target = latestWindows.indexOfFirst { it.focused }.coerceAtLeast(0)
                     if (pager.currentPage != target || abs(pager.currentPageOffsetFraction) > .02f) {
@@ -153,11 +199,7 @@ internal fun CompanionWindowCarousel(
                     if (!dragged && !scrolling && userScroll) {
                         userScroll = false
                         latestWindows.getOrNull(page)?.let { window ->
-                            if (latestEnabled && !window.focused) {
-                                requestedAddress = window.address
-                                requestedRevision = latestSnapshotRevision.takeIf { it > 0L }
-                                latestInvoke(DesktopCompanionAction("focus_window", window.address))
-                            }
+                            if (!window.focused) beginFocusRequest(window.address)
                         }
                     }
                 }
@@ -174,14 +216,10 @@ internal fun CompanionWindowCarousel(
                     modifier = Modifier.fillMaxWidth().height(64.dp),
                 ) { page ->
                     val window = windows[page]
-                    val centered = window.address == (requestedAddress ?: focusedAddress)
+                    val centered = window.address == (pendingRequest?.targetAddress ?: confirmedFocusedAddress)
                     Surface(
                         onClick = {
-                            if (!window.focused) {
-                                requestedAddress = window.address
-                                requestedRevision = latestSnapshotRevision.takeIf { it > 0L }
-                                invoke(DesktopCompanionAction("focus_window", window.address))
-                            }
+                            if (!window.focused) beginFocusRequest(window.address)
                             scope.launch { pager.animateScrollToPage(page) }
                         },
                         enabled = enabled,
