@@ -403,7 +403,9 @@ class RdpProtocolEngine(
                 ?: throw UnsupportedProtocolOperation("Windows RDP directories require an OpenSSH tunnel")
             openSftp(tunnel)
         }
-        check(PlatformRust.rdpSftpIsOpen()) { "SFTP session is not open" }
+        check(PlatformRust.rdpSftpIsOpen()) {
+            throw FailedProtocolOperation("Windows RDP SFTP session could not be opened")
+        }
     }
 
     private fun mapShareListing(listing: RustSftpListing, prefix: String): RemoteDirectoryListing {

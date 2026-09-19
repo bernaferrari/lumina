@@ -422,10 +422,13 @@ class VncProtocolEngine(
 
     private fun ensureSftpOpen() {
         if (!PlatformRust.vncSftpIsOpen()) {
-            val tunnel = sshTunnel ?: error("SFTP requires an SSH tunnel")
+            val tunnel = sshTunnel
+                ?: throw UnsupportedProtocolOperation("VNC SFTP operations require an SSH tunnel")
             openSftp(tunnel)
         }
-        check(PlatformRust.vncSftpIsOpen()) { "SFTP session is not open" }
+        check(PlatformRust.vncSftpIsOpen()) {
+            throw FailedProtocolOperation("VNC SFTP session could not be opened")
+        }
     }
 
     private fun pollRemoteClipboardImage() {
