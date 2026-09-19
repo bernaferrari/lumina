@@ -6,7 +6,7 @@ use lumina_core::companion::{
 };
 use lumina_core::control::ControlMessage;
 
-use crate::engine::{dispatch_control_message, SessionLease, ENGINE};
+use crate::engine::{dispatch_control_message, dispatch_control_message_for, SessionLease, ENGINE};
 
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -20,6 +20,20 @@ fn error_response(request_id: impl Into<String>, error: impl Into<String>) -> St
 /// correlated response. The control pump completes the pending sender.
 #[uniffi::export]
 pub fn companion_request(action_json: String) -> String {
+    companion_request_inner(action_json, None)
+}
+
+/// Send a companion request through the exact session that owns the caller.
+///
+/// The legacy export above intentionally remains active-session based for old
+/// bindings. New handle-based callers must use this path so a response cannot
+/// be inserted into (or sent through) a different viewer that became active
+/// while the request was waiting.
+pub(crate) fn companion_request_for(session: &SessionLease, action_json: String) -> String {
+    companion_request_inner(action_json, Some(session))
+}
+
+fn companion_request_inner(action_json: String, session: Option<&SessionLease>) -> String {
     let action = match serde_json::from_str::<CompanionAction>(&action_json) {
         Ok(action) => action,
         Err(error) => return error_response("", format!("invalid companion action: {error}")),
@@ -38,45 +52,79 @@ pub fn companion_request(action_json: String) -> String {
         action,
     };
     #[cfg(feature = "webrtc")]
-    if crate::webrtc_transport::is_connected() {
+    if session.is_none() && crate::webrtc_transport::is_connected() {
         return error_response(
             request_id,
             "desktop companion is supported only over direct QUIC",
         );
     }
     let (sender, receiver) = std::sync::mpsc::channel();
-    {
-        let mut state = ENGINE.lock();
-        if !state.connected || state.control_stream.is_none() {
-            return error_response(request_id, "companion session is not connected");
+    let validation = {
+        let mut registry = ENGINE.lock();
+        if let Some(session) = session {
+            registry
+                .with_session_mut(session, |state| {
+                    validate_and_queue_request(state, is_video_action, &request_id, sender)
+                })
+                .unwrap_or_else(|| Err("companion session is not initialized".into()))
+        } else {
+            validate_and_queue_request(&mut registry, is_video_action, &request_id, sender)
         }
-        if state.moq_active {
-            return error_response(
-                request_id,
-                "desktop companion is supported only over direct QUIC",
-            );
-        }
-        if state.companion_mode && is_video_action {
-            return error_response(
-                request_id,
-                "video control is unavailable on a video-free companion session",
-            );
-        }
-        if state.pending_companion.len() >= 64 {
-            return error_response(request_id, "too many companion requests in flight");
-        }
-        state.pending_companion.insert(request_id.clone(), sender);
+    };
+    if let Err(error) = validation {
+        return error_response(request_id, error);
     }
-    if let Err(error) = dispatch_control_message(ControlMessage::companion_request(&request)) {
-        ENGINE.lock().pending_companion.remove(&request_id);
+    let dispatch = match session {
+        Some(session) => {
+            dispatch_control_message_for(session, ControlMessage::companion_request(&request))
+        }
+        None => dispatch_control_message(ControlMessage::companion_request(&request)),
+    };
+    if let Err(error) = dispatch {
+        remove_pending_request(session, &request_id);
         return error_response(request_id, error.to_string());
     }
     match receiver.recv_timeout(REQUEST_TIMEOUT) {
         Ok(response) => response,
         Err(error) => {
-            ENGINE.lock().pending_companion.remove(&request_id);
+            remove_pending_request(session, &request_id);
             error_response(request_id, format!("companion request timed out: {error}"))
         }
+    }
+}
+
+fn validate_and_queue_request(
+    state: &mut crate::engine::EngineState,
+    is_video_action: bool,
+    request_id: &str,
+    sender: std::sync::mpsc::Sender<String>,
+) -> Result<(), String> {
+    if !state.connected || state.control_stream.is_none() {
+        return Err("companion session is not connected".into());
+    }
+    if state.moq_active {
+        return Err("desktop companion is supported only over direct QUIC".into());
+    }
+    if state.companion_mode && is_video_action {
+        return Err("video control is unavailable on a video-free companion session".into());
+    }
+    if state.pending_companion.len() >= 64 {
+        return Err("too many companion requests in flight".into());
+    }
+    state
+        .pending_companion
+        .insert(request_id.to_owned(), sender);
+    Ok(())
+}
+
+fn remove_pending_request(session: Option<&SessionLease>, request_id: &str) {
+    let mut registry = ENGINE.lock();
+    if let Some(session) = session {
+        let _ = registry.with_session_mut(session, |state| {
+            state.pending_companion.remove(request_id);
+        });
+    } else {
+        registry.pending_companion.remove(request_id);
     }
 }
 

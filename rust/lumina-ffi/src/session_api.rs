@@ -23,7 +23,8 @@ use crate::types::{
 use crate::{
     client_handshake,
     engine::{
-        dispatch_control_message, send_control_message, to_lumina_display, DEFAULT_HOST, ENGINE,
+        dispatch_control_message, dispatch_control_message_for, send_control_message,
+        to_lumina_display, DEFAULT_HOST, ENGINE,
     },
 };
 
@@ -198,6 +199,21 @@ impl NativeViewerSession {
     pub fn send_text_input(&self, text: String) -> Result<(), LuminaFfiError> {
         let payload = serde_json::json!({ "type": "text", "text": text }).to_string();
         self.send_input(payload)
+    }
+
+    /// Send a semantic desktop action through this session's control stream.
+    /// The legacy companion export remains active-session based for old
+    /// bindings; handle callers must retain the session lease while waiting
+    /// for the correlated response.
+    pub fn desktop_companion_request(&self, action_json: String) -> String {
+        crate::companion_api::companion_request_for(&self.lease, action_json)
+    }
+
+    /// Select a display through this session rather than the process-wide
+    /// compatibility facade.
+    pub fn select_display(&self, index: u32) -> Result<(), LuminaFfiError> {
+        let display_index = usize::try_from(index).map_err(|_| LuminaFfiError::Transport)?;
+        dispatch_control_message_for(&self.lease, ControlMessage::select_display(display_index))
     }
 
     /// Register and start the decoded frame pump for this exact session.
