@@ -664,6 +664,14 @@ public protocol NativeViewerSessionProtocol: AnyObject, Sendable {
     func connect() throws
 
     /**
+     * Send a semantic desktop action through this session's control stream.
+     * The legacy companion export remains active-session based for old
+     * bindings; handle callers must retain the session lease while waiting
+     * for the correlated response.
+     */
+    func desktopCompanionRequest(actionJson: String)  -> String
+
+    /**
      * Close only this session. A stale handle returns the normal typed
      * NotInitialized error rather than affecting a replacement session.
      */
@@ -671,11 +679,31 @@ public protocol NativeViewerSessionProtocol: AnyObject, Sendable {
 
     func displays() throws  -> [LuminaDisplay]
 
+    func fetchRemoteDirectory(path: String) throws  -> LuminaRemoteDirListing
+
     func generation()  -> UInt64
 
     func isActive()  -> Bool
 
     func isConnected()  -> Bool
+
+    func requestRemoteFileDownload(path: String) throws  -> String
+
+    /**
+     * Select a display through this session rather than the process-wide
+     * compatibility facade.
+     */
+    func selectDisplay(index: UInt32) throws
+
+    func sendAudio(samples: Data) throws
+
+    func sendClipboard(text: String) throws
+
+    func sendClipboardPayload(text: String?, mimeType: String?, imageData: Data?) throws
+
+    func sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Bool) throws
+
+    func sendCurtain(enabled: Bool) throws
 
     /**
      * Send serialized semantic input through this handle's control stream.
@@ -684,9 +712,47 @@ public protocol NativeViewerSessionProtocol: AnyObject, Sendable {
      */
     func sendInput(serialized: String) throws
 
+    func sendPowerAction(action: String) throws
+
+    func sendStreamConfig(maxWidth: UInt32, maxHeight: UInt32, bitrateKbps: UInt32, maxFps: UInt32, colorSpace: String) throws
+
     func sendTextInput(text: String) throws
 
+    func sendViewerVideo(width: UInt32, height: UInt32, timestampUs: UInt64, keyframe: Bool, payload: Data) throws
+
     func setCredential(credential: String?) throws
+
+    func setReverseScroll(enabled: Bool) throws
+
+    func startAudio() throws
+
+    /**
+     * Register and start control delivery for this exact session.
+     */
+    func startControlPump(clipboardCallback: ClipboardCallback, fileCallback: FileTransferCallback, collabCallback: CollabCallback, audioCallback: AudioCallback, chatCallback: ChatCallback) throws
+
+    /**
+     * Register and start the encoded frame pump for this exact session.
+     */
+    func startEncodedFramePump(callback: EncodedPacketCallback) throws
+
+    func startFileTransfer(path: String, direction: String, remotePath: String?) throws  -> String
+
+    /**
+     * Register and start the decoded frame pump for this exact session.
+     *
+     * The callback is retained by the owning session state and every worker
+     * admission check uses this handle's lease, never the legacy active
+     * session facade.
+     */
+    func startFramePump(callback: FrameCallback) throws
+
+    /**
+     * Register metrics delivery for this exact session.
+     */
+    func startMetricsPump(callback: MetricsCallback) throws
+
+    func stopAudio() throws
 
 }
 /**
@@ -783,6 +849,21 @@ open func connect()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiErro
 }
 
     /**
+     * Send a semantic desktop action through this session's control stream.
+     * The legacy companion export remains active-session based for old
+     * bindings; handle callers must retain the session lease while waiting
+     * for the correlated response.
+     */
+open func desktopCompanionRequest(actionJson: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_desktop_companion_request(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(actionJson),$0
+    )
+})
+}
+
+    /**
      * Close only this session. A stale handle returns the normal typed
      * NotInitialized error rather than affecting a replacement session.
      */
@@ -797,6 +878,15 @@ open func displays()throws  -> [LuminaDisplay]  {
     return try  FfiConverterSequenceTypeLuminaDisplay.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_method_nativeviewersession_displays(
             self.uniffiCloneHandle(),$0
+    )
+})
+}
+
+open func fetchRemoteDirectory(path: String)throws  -> LuminaRemoteDirListing  {
+    return try  FfiConverterTypeLuminaRemoteDirListing_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_fetch_remote_directory(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(path),$0
     )
 })
 }
@@ -825,6 +915,73 @@ open func isConnected() -> Bool  {
 })
 }
 
+open func requestRemoteFileDownload(path: String)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_request_remote_file_download(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(path),$0
+    )
+})
+}
+
+    /**
+     * Select a display through this session rather than the process-wide
+     * compatibility facade.
+     */
+open func selectDisplay(index: UInt32)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_select_display(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(index),$0
+    )
+}
+}
+
+open func sendAudio(samples: Data)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_send_audio(
+            self.uniffiCloneHandle(),
+        FfiConverterData.lower(samples),$0
+    )
+}
+}
+
+open func sendClipboard(text: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_send_clipboard(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(text),$0
+    )
+}
+}
+
+open func sendClipboardPayload(text: String?, mimeType: String?, imageData: Data?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_send_clipboard_payload(
+            self.uniffiCloneHandle(),
+        FfiConverterOptionString.lower(text),
+        FfiConverterOptionString.lower(mimeType),
+        FfiConverterOptionData.lower(imageData),$0
+    )
+}
+}
+
+open func sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Bool)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_send_collab_cursor(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(participantId),
+        FfiConverterString.lower(name),
+        FfiConverterFloat.lower(x),
+        FfiConverterFloat.lower(y),
+        FfiConverterBool.lower(active),$0
+    )
+}
+}
+
+open func sendCurtain(enabled: Bool)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_send_curtain(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(enabled),$0
+    )
+}
+}
+
     /**
      * Send serialized semantic input through this handle's control stream.
      * The legacy free function remains available, but cannot accidentally be
@@ -838,6 +995,26 @@ open func sendInput(serialized: String)throws   {try rustCallWithError(FfiConver
 }
 }
 
+open func sendPowerAction(action: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_send_power_action(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(action),$0
+    )
+}
+}
+
+open func sendStreamConfig(maxWidth: UInt32, maxHeight: UInt32, bitrateKbps: UInt32, maxFps: UInt32, colorSpace: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_send_stream_config(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(maxWidth),
+        FfiConverterUInt32.lower(maxHeight),
+        FfiConverterUInt32.lower(bitrateKbps),
+        FfiConverterUInt32.lower(maxFps),
+        FfiConverterString.lower(colorSpace),$0
+    )
+}
+}
+
 open func sendTextInput(text: String)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_method_nativeviewersession_send_text_input(
             self.uniffiCloneHandle(),
@@ -846,10 +1023,107 @@ open func sendTextInput(text: String)throws   {try rustCallWithError(FfiConverte
 }
 }
 
+open func sendViewerVideo(width: UInt32, height: UInt32, timestampUs: UInt64, keyframe: Bool, payload: Data)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_send_viewer_video(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(width),
+        FfiConverterUInt32.lower(height),
+        FfiConverterUInt64.lower(timestampUs),
+        FfiConverterBool.lower(keyframe),
+        FfiConverterData.lower(payload),$0
+    )
+}
+}
+
 open func setCredential(credential: String?)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_method_nativeviewersession_set_credential(
             self.uniffiCloneHandle(),
         FfiConverterOptionString.lower(credential),$0
+    )
+}
+}
+
+open func setReverseScroll(enabled: Bool)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_set_reverse_scroll(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(enabled),$0
+    )
+}
+}
+
+open func startAudio()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_start_audio(
+            self.uniffiCloneHandle(),$0
+    )
+}
+}
+
+    /**
+     * Register and start control delivery for this exact session.
+     */
+open func startControlPump(clipboardCallback: ClipboardCallback, fileCallback: FileTransferCallback, collabCallback: CollabCallback, audioCallback: AudioCallback, chatCallback: ChatCallback)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_start_control_pump(
+            self.uniffiCloneHandle(),
+        FfiConverterCallbackInterfaceClipboardCallback_lower(clipboardCallback),
+        FfiConverterCallbackInterfaceFileTransferCallback_lower(fileCallback),
+        FfiConverterCallbackInterfaceCollabCallback_lower(collabCallback),
+        FfiConverterCallbackInterfaceAudioCallback_lower(audioCallback),
+        FfiConverterCallbackInterfaceChatCallback_lower(chatCallback),$0
+    )
+}
+}
+
+    /**
+     * Register and start the encoded frame pump for this exact session.
+     */
+open func startEncodedFramePump(callback: EncodedPacketCallback)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_start_encoded_frame_pump(
+            self.uniffiCloneHandle(),
+        FfiConverterCallbackInterfaceEncodedPacketCallback_lower(callback),$0
+    )
+}
+}
+
+open func startFileTransfer(path: String, direction: String, remotePath: String?)throws  -> String  {
+    return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_start_file_transfer(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(path),
+        FfiConverterString.lower(direction),
+        FfiConverterOptionString.lower(remotePath),$0
+    )
+})
+}
+
+    /**
+     * Register and start the decoded frame pump for this exact session.
+     *
+     * The callback is retained by the owning session state and every worker
+     * admission check uses this handle's lease, never the legacy active
+     * session facade.
+     */
+open func startFramePump(callback: FrameCallback)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_start_frame_pump(
+            self.uniffiCloneHandle(),
+        FfiConverterCallbackInterfaceFrameCallback_lower(callback),$0
+    )
+}
+}
+
+    /**
+     * Register metrics delivery for this exact session.
+     */
+open func startMetricsPump(callback: MetricsCallback)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_start_metrics_pump(
+            self.uniffiCloneHandle(),
+        FfiConverterCallbackInterfaceMetricsCallback_lower(callback),$0
+    )
+}
+}
+
+open func stopAudio()throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_method_nativeviewersession_stop_audio(
+            self.uniffiCloneHandle(),$0
     )
 }
 }
@@ -1618,6 +1892,56 @@ public func FfiConverterTypeLuminaRdpDisplay_lift(_ buf: RustBuffer) throws -> L
 #endif
 public func FfiConverterTypeLuminaRdpDisplay_lower(_ value: LuminaRdpDisplay) -> RustBuffer {
     return FfiConverterTypeLuminaRdpDisplay.lower(value)
+}
+
+
+public struct LuminaRdpSessionToken: Equatable, Hashable {
+    public var generation: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(generation: UInt64) {
+        self.generation = generation
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaRdpSessionToken: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaRdpSessionToken: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaRdpSessionToken {
+        return
+            try LuminaRdpSessionToken(
+                generation: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LuminaRdpSessionToken, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.generation, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaRdpSessionToken_lift(_ buf: RustBuffer) throws -> LuminaRdpSessionToken {
+    return try FfiConverterTypeLuminaRdpSessionToken.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaRdpSessionToken_lower(_ value: LuminaRdpSessionToken) -> RustBuffer {
+    return FfiConverterTypeLuminaRdpSessionToken.lower(value)
 }
 
 
@@ -2428,6 +2752,56 @@ public func FfiConverterTypeLuminaVncCursor_lift(_ buf: RustBuffer) throws -> Lu
 #endif
 public func FfiConverterTypeLuminaVncCursor_lower(_ value: LuminaVncCursor) -> RustBuffer {
     return FfiConverterTypeLuminaVncCursor.lower(value)
+}
+
+
+public struct LuminaVncSessionToken: Equatable, Hashable {
+    public var generation: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(generation: UInt64) {
+        self.generation = generation
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension LuminaVncSessionToken: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLuminaVncSessionToken: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LuminaVncSessionToken {
+        return
+            try LuminaVncSessionToken(
+                generation: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LuminaVncSessionToken, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.generation, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaVncSessionToken_lift(_ buf: RustBuffer) throws -> LuminaVncSessionToken {
+    return try FfiConverterTypeLuminaVncSessionToken.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLuminaVncSessionToken_lower(_ value: LuminaVncSessionToken) -> RustBuffer {
+    return FfiConverterTypeLuminaVncSessionToken.lower(value)
 }
 
 
@@ -5595,6 +5969,19 @@ public func rdpDisconnect()  {try! rustCall() {
     )
 }
 }
+/**
+ * Disconnect only the RDP session identified by `token`.
+ *
+ * A stale token is deliberately reported as `NotInitialized` and leaves the
+ * current session untouched.  This is the only safe close operation available
+ * without changing every legacy RDP operation to accept an owned handle.
+ */
+public func rdpDisconnectForSession(token: LuminaRdpSessionToken)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_rdp_disconnect_for_session(
+        FfiConverterTypeLuminaRdpSessionToken_lower(token),$0
+    )
+}
+}
 public func rdpHeight()throws  -> UInt32  {
     return try  FfiConverterUInt32.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_rdp_height($0
@@ -5689,6 +6076,19 @@ public func rdpSendWheel(x: UInt16, y: UInt16, deltaX: Int32, deltaY: Int32)thro
         FfiConverterInt32.lower(deltaY),$0
     )
 }
+}
+/**
+ * Return the generation of the current legacy RDP session.
+ *
+ * This is an additive ownership seam for callers that may reconnect
+ * concurrently.  A token is only valid for the exact active generation and
+ * is rejected after replacement or disconnect.
+ */
+public func rdpSessionToken()throws  -> LuminaRdpSessionToken  {
+    return try  FfiConverterTypeLuminaRdpSessionToken_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_rdp_session_token($0
+    )
+})
 }
 public func rdpShareDownload(remotePath: String, localPath: String)throws  -> UInt64  {
     return try  FfiConverterUInt64.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
@@ -5939,6 +6339,20 @@ public func setSessionCredential(credential: String?)  {try! rustCall() {
     )
 }
 }
+/**
+ * Return only Sunshine codecs whose native decoder can be constructed in this build.
+ *
+ * This deliberately probes the same `VideoDecoder::try_new` path used by
+ * `SunshineConnection::poll_decoded_frame`. Platform names and compile-time
+ * assumptions are not sufficient here: hardware decoder availability can vary
+ * at runtime, and software decoder features can be disabled independently.
+ */
+public func sunshineAvailableCodecs() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_lumina_ffi_fn_func_sunshine_available_codecs($0
+    )
+})
+}
 public func sunshineGenerateIdentity(deviceName: String)throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeSunshineError_lift) {
     uniffi_lumina_ffi_fn_func_sunshine_generate_identity(
@@ -6057,6 +6471,19 @@ public func vncDisconnect()  {try! rustCall() {
     )
 }
 }
+/**
+ * Disconnect only the VNC session identified by `token`.
+ *
+ * A stale token is deliberately reported as `NotInitialized` and leaves the
+ * current session untouched.  This is the only safe close operation available
+ * without changing every legacy VNC operation to accept an owned handle.
+ */
+public func vncDisconnectForSession(token: LuminaVncSessionToken)throws   {try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_vnc_disconnect_for_session(
+        FfiConverterTypeLuminaVncSessionToken_lower(token),$0
+    )
+}
+}
 public func vncHeight()throws  -> UInt32  {
     return try  FfiConverterUInt32.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
     uniffi_lumina_ffi_fn_func_vnc_height($0
@@ -6120,6 +6547,19 @@ public func vncSendPointer(x: UInt16, y: UInt16, buttonMask: UInt8)throws   {try
         FfiConverterUInt8.lower(buttonMask),$0
     )
 }
+}
+/**
+ * Return the generation of the current legacy VNC session.
+ *
+ * This is an additive ownership seam for callers that may reconnect
+ * concurrently.  A token is only valid for the exact active generation and
+ * is rejected after replacement or disconnect.
+ */
+public func vncSessionToken()throws  -> LuminaVncSessionToken  {
+    return try  FfiConverterTypeLuminaVncSessionToken_lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
+    uniffi_lumina_ffi_fn_func_vnc_session_token($0
+    )
+})
 }
 public func vncWidth()throws  -> UInt32  {
     return try  FfiConverterUInt32.lift(try rustCallWithError(FfiConverterTypeLuminaFfiError_lift) {
@@ -6460,6 +6900,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_rdp_disconnect() != 5671) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_rdp_disconnect_for_session() != 44411) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_rdp_height() != 18388) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6503,6 +6946,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_rdp_send_wheel() != 60351) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_rdp_session_token() != 38833) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_rdp_share_download() != 63193) {
@@ -6604,6 +7050,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_set_session_credential() != 18521) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_sunshine_available_codecs() != 53778) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_sunshine_generate_identity() != 39498) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6643,6 +7092,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_func_vnc_disconnect() != 2284) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_func_vnc_disconnect_for_session() != 38429) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_func_vnc_height() != 25464) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -6671,6 +7123,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_send_pointer() != 30243) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_func_vnc_session_token() != 971) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_func_vnc_width() != 20915) {
@@ -6745,10 +7200,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_connect() != 53359) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_desktop_companion_request() != 57297) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_disconnect() != 18433) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_displays() != 1970) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_fetch_remote_directory() != 12742) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_generation() != 5988) {
@@ -6760,13 +7221,67 @@ private let initializationResult: InitializationResult = {
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_is_connected() != 42161) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_request_remote_file_download() != 45841) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_select_display() != 16596) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_audio() != 16825) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_clipboard() != 5116) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_clipboard_payload() != 22163) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_collab_cursor() != 4470) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_curtain() != 52143) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_input() != 40528) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_power_action() != 58245) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_stream_config() != 6295) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_text_input() != 31953) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_send_viewer_video() != 45814) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_lumina_ffi_checksum_method_nativeviewersession_set_credential() != 48765) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_set_reverse_scroll() != 28948) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_start_audio() != 65289) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_start_control_pump() != 47712) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_start_encoded_frame_pump() != 42100) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_start_file_transfer() != 38274) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_start_frame_pump() != 14163) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_start_metrics_pump() != 54730) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_lumina_ffi_checksum_method_nativeviewersession_stop_audio() != 54739) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_lumina_ffi_checksum_method_sunshineconnection_media_queue_stats() != 51723) {
