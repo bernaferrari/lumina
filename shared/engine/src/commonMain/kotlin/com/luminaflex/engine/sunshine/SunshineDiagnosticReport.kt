@@ -38,6 +38,8 @@ data class SunshineDiagnosticReportInput(
     val requestedHeight: Int? = null,
     val observedWidth: Int? = null,
     val observedHeight: Int? = null,
+    val encoderName: String? = null,
+    val decoderName: String? = null,
     val diagnostic: SunshineSessionDiagnostic? = null,
     val failure: Throwable? = null,
     val requestedCapability: SunshinePlaybackCapability? = null,
@@ -101,6 +103,8 @@ fun sunshineDiagnosticReport(input: SunshineDiagnosticReportInput): SessionDiagn
             selected = selected,
             available = available,
             status = codecStatus,
+            encoder = input.encoderName.toSafeImplementationName(),
+            decoder = input.decoderName.toSafeImplementationName(),
         ),
         route = DiagnosticRouteInfo(
             kind = input.presence.routeKind,
@@ -132,6 +136,9 @@ private fun safeResolution(width: Int?, height: Int?): Resolution? =
     } else {
         null
     }
+
+private fun String?.toSafeImplementationName(): String? = this
+    ?.takeIf { it.length in 1..128 && it.all { character -> character.isLetterOrDigit() || character in ".-_" } }
 
 /** Serialize only the safe typed report; exception and transport payloads are never consulted here. */
 fun SessionDiagnosticReport.toSafeDiagnosticJson(): String = SAFE_JSON.encodeToString(this)

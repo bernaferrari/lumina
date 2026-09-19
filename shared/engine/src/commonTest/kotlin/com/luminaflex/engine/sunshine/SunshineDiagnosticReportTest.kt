@@ -31,6 +31,8 @@ class SunshineDiagnosticReportTest {
                 requestedHeight = 1080,
                 observedWidth = 1280,
                 observedHeight = 720,
+                decoderName = "c2.android.avc.decoder",
+                encoderName = "host/encoder",
                 failure = IllegalStateException(
                     "credential=top-secret endpoint=https://user:password@example.invalid content=private clipboard",
                 ),
@@ -42,6 +44,8 @@ class SunshineDiagnosticReportTest {
         assertEquals(DiagnosticFrameAgeState.FRESH, report.frame.state)
         assertEquals(1920, report.resolution.requested?.width)
         assertEquals(720, report.resolution.observed?.height)
+        assertEquals("c2.android.avc.decoder", report.codec.decoder)
+        assertEquals(null, report.codec.encoder)
         assertTrue(exported.contains("TAILNET_UNKNOWN"))
         assertTrue(exported.contains("fallback"))
         assertFalse(exported.contains("top-secret"))

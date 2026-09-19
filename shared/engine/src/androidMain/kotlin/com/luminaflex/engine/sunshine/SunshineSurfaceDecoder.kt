@@ -51,6 +51,8 @@ internal class SunshineSurfaceDecoder(codec: VideoCodec, private val surface: Su
 
     fun drainPending(): Int = decoder?.let(::drain) ?: 0
 
+    fun implementationName(): String? = decoder?.name
+
     private fun drain(active: MediaCodec): Int {
         val info = MediaCodec.BufferInfo()
         var frames = 0

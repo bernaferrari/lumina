@@ -66,7 +66,10 @@ import com.luminaflex.ui.res.session_diagnostic_route_unknown
 import com.luminaflex.ui.res.session_diagnostic_title
 import com.luminaflex.ui.res.session_diagnostic_resolution
 import com.luminaflex.ui.res.session_diagnostic_resolution_unknown
+import com.luminaflex.ui.res.session_diagnostic_implementation_unknown
 import com.luminaflex.ui.res.session_diagnostic_label_codec
+import com.luminaflex.ui.res.session_diagnostic_label_decoder
+import com.luminaflex.ui.res.session_diagnostic_label_encoder
 import com.luminaflex.ui.res.session_diagnostic_label_frame_age
 import com.luminaflex.ui.res.session_diagnostic_label_resolution
 import com.luminaflex.ui.res.session_diagnostic_label_recovery
@@ -184,6 +187,14 @@ internal fun SessionDiagnosticsPanel(
                 diagnosticCodecLabel(report),
             )
             DiagnosticRow(
+                stringResource(Res.string.session_diagnostic_label_decoder),
+                diagnosticImplementationLabel(report.codec.decoder),
+            )
+            DiagnosticRow(
+                stringResource(Res.string.session_diagnostic_label_encoder),
+                diagnosticImplementationLabel(report.codec.encoder),
+            )
+            DiagnosticRow(
                 stringResource(Res.string.session_diagnostic_label_resolution),
                 diagnosticResolutionLabel(report),
             )
@@ -274,6 +285,10 @@ private fun diagnosticResolutionLabel(report: SessionDiagnosticReport): String {
         resolution.height,
     )
 }
+
+@Composable
+private fun diagnosticImplementationLabel(name: String?): String =
+    name ?: stringResource(Res.string.session_diagnostic_implementation_unknown)
 
 @Composable
 private fun diagnosticRecoveryLabel(state: DiagnosticRecoveryState): String = when (state) {

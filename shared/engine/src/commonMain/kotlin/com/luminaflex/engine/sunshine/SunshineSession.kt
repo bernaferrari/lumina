@@ -15,6 +15,8 @@ data class SunshineDecodedFrame(
     val stride: Int = width * 4,
 )
 interface SunshineSessionConnection {
+    val encoderName: String? get() = null
+    val decoderName: String? get() = null
     suspend fun poll(): SunshineDecodedFrame?
     suspend fun sendInput(event: SunshineInputEvent)
     suspend fun close()
@@ -103,6 +105,8 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
                                     frameAgeMs = 0.0,
                                     observedWidth = frame.width,
                                     observedHeight = frame.height,
+                                    encoderName = connection.encoderName,
+                                    decoderName = connection.decoderName,
                                 ),
                                 lastFrame = frame.rgba?.let { rgba ->
                                     SunshineScreenshot(frame.width, frame.height, rgba, frame.stride)
@@ -167,6 +171,8 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
         frameAgeMs: Double? = null,
         observedWidth: Int? = null,
         observedHeight: Int? = null,
+        encoderName: String? = null,
+        decoderName: String? = null,
     ) = sunshineDiagnosticReport(
         SunshineDiagnosticReportInput(
             requestedCodec = request.codec,
@@ -178,6 +184,8 @@ class SunshineSession<S>(private val backend: SunshineSessionBackend<S>) {
             requestedHeight = request.height,
             observedWidth = observedWidth,
             observedHeight = observedHeight,
+            encoderName = encoderName,
+            decoderName = decoderName,
             diagnostic = diagnostic,
         ),
     )

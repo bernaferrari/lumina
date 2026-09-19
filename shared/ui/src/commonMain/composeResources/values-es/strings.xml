@@ -149,6 +149,9 @@
     <string name="session_diagnostic_title">Diagnóstico de conexión</string>
     <string name="session_diagnostic_label_route">Ruta</string>
     <string name="session_diagnostic_label_codec">Códec</string>
+    <string name="session_diagnostic_label_decoder">Decodificador</string>
+    <string name="session_diagnostic_label_encoder">Codificador</string>
+    <string name="session_diagnostic_implementation_unknown">Desconocido</string>
     <string name="session_diagnostic_label_resolution">Resolución</string>
     <string name="session_diagnostic_resolution">%1$d×%2$d</string>
     <string name="session_diagnostic_resolution_unknown">Desconocida</string>

@@ -77,6 +77,7 @@ private class AndroidSunshineSessionConnection(
     private val decoder: SunshineSurfaceDecoder,
     private val request: SunshineStreamRequest,
 ) : SunshineSessionConnection {
+    override val decoderName: String? get() = decoder.implementationName()
     private var closed = false
     private val audioPlayer = RemoteAudioPlayer()
     private val audioBuffer = SunshineAudioJitterBuffer()
