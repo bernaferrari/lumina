@@ -151,11 +151,11 @@
       "backend": "lumina-ffi session leases and viewer callback pump",
       "build": "Cargo workspace source at version 0.1.0",
       "scenario": "Retired native session generations cannot publish callbacks, frames, credentials, or cleanup into a replacement session",
-      "date": "2026-09-18",
+      "date": "2026-09-19",
       "result": "partial",
-      "evidence": "The lumina-ffi library suite passed 61 default-feature tests, including stale callback, disconnect epoch, replacement cleanup, credential ownership, per-transport lease replacement, per-session engine state, explicit NativeViewerSession handle isolation, typed handle input dispatch, timed Sunshine metadata, and session-owned presentation lease cases; the no-default-feature suite passed 52 tests.",
+      "evidence": "The lumina-ffi library suite passed 62 default-feature tests, including stale callback, disconnect epoch, replacement cleanup, credential ownership, per-transport lease replacement, per-session engine state, explicit NativeViewerSession handle isolation, session-scoped frame/encoded-frame/metrics/control pump registration, typed handle input dispatch, timed Sunshine metadata, and session-owned presentation lease cases; the no-default-feature suite passed 53 tests.",
       "limitations": [
-        "Legacy free exports and the WebRTC compatibility path still use one process-global active-session facade; the new NativeViewerSession seam is not yet migrated through every platform caller or transport, and no two simultaneous live transport sessions were exercised.",
+        "Legacy free exports and the WebRTC compatibility path still use one process-global active-session facade; the new NativeViewerSession pump seam is not yet migrated through every platform caller or transport, and no two simultaneous live transport sessions were exercised.",
         "No physical surface or packaged mobile artifact was exercised."
       ]
     },
@@ -167,9 +167,9 @@
       "scenario": "Create, configure, address, and close two native viewer sessions without cross-session state or stale-handle effects",
       "date": "2026-09-19",
       "result": "partial",
-      "evidence": "The explicit handle constructor, session-scoped connect path (including MoQ), credential/display accessors, typed control-input dispatch, activation compatibility method, and scoped teardown are covered by the lumina-ffi suite; the generated Kotlin binding exposes NativeViewerSession.",
+      "evidence": "The explicit handle constructor, session-scoped connect path (including MoQ), credential/display accessors, frame/encoded-frame/metrics/control pump methods, typed control-input dispatch, activation compatibility method, and scoped teardown are covered by the lumina-ffi suite; freshly generated Kotlin bindings expose the complete NativeViewerSession surface.",
       "limitations": [
-        "The existing application still uses legacy bridge functions, and WebRTC/session-owned presentation migration remains open.",
+        "Android/iOS callers and the WebRTC/session-owned presentation path still use legacy compatibility surfaces; the desktop QUIC bridge now routes lifecycle, credentials, input, and viewer pumps through NativeViewerSession.",
         "No live two-transport or packaged mobile runtime acceptance was performed."
       ]
     },
