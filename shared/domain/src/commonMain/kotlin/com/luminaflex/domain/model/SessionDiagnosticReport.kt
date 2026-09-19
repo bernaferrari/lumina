@@ -41,6 +41,9 @@ data class DiagnosticCodecInfo(
     val selected: VideoCodec? = null,
     val available: List<VideoCodec> = emptyList(),
     val status: DiagnosticCodecStatus = DiagnosticCodecStatus.UNKNOWN,
+    /** Platform implementation names are optional and are bounded before export. */
+    val encoder: String? = null,
+    val decoder: String? = null,
 )
 
 @Serializable
