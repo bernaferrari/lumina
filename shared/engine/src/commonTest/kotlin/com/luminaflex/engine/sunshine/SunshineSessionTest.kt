@@ -171,4 +171,37 @@ class SunshineSessionTest {
         assertContentEquals(pixels, screenshot.rgba)
         session.close()
     }
+
+    @Test fun nativeInputFailureBecomesAnActionableSessionFailure() = runBlocking {
+        val session = SunshineSession(object : SunshineSessionBackend<String> {
+            override suspend fun open(request: SunshineStreamRequest, surface: String): SunshineSessionConnection =
+                object : SunshineSessionConnection {
+                    var first = true
+
+                    override suspend fun poll(): SunshineDecodedFrame? {
+                        if (first) {
+                            first = false
+                            return SunshineDecodedFrame(100, 50)
+                        }
+                        delay(1_000)
+                        return null
+                    }
+
+                    override suspend fun sendInput(event: SunshineInputEvent): Unit =
+                        error("native input queue is unavailable")
+
+                    override suspend fun close() = Unit
+                }
+        })
+        session.attachSurface("desktop")
+        session.start(request())
+        waitFor { session.state.value.phase == SunshineStreamPhase.STREAMING }
+
+        session.sendInput(SunshineInputEvent.Button(button = 1, pressed = true))
+        waitFor { session.state.value.phase == SunshineStreamPhase.FAILED }
+        assertEquals(SunshineSessionDiagnosticCode.INPUT_FAILURE, session.state.value.diagnostic?.code)
+        assertEquals(SunshineSessionRecoveryState.RECONNECT_REQUIRED, session.state.value.recoveryState)
+        assertEquals("Remote input stopped. Reconnect to try again.", session.state.value.error)
+        session.close()
+    }
 }
