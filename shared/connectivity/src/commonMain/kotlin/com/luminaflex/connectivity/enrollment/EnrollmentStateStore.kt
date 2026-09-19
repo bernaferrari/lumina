@@ -15,7 +15,9 @@ interface EnrollmentStateStorage {
     suspend fun writeAtomic(content: String)
 }
 
-class EnrollmentStatePersistenceException(message: String) : IllegalStateException(message)
+open class EnrollmentStatePersistenceException(message: String) : IllegalStateException(message)
+
+class EnrollmentStateCorruptionException(message: String) : EnrollmentStatePersistenceException(message)
 
 /**
  * The only serializer used for persisted enrollment state.
@@ -75,7 +77,7 @@ class PersistentEnrollmentStateStore(
                 recovery
             }
             primaryRaw == null && recoveryRaw == null -> null
-            else -> throw EnrollmentStatePersistenceException(
+            else -> throw EnrollmentStateCorruptionException(
                 "enrollment state storage is corrupt",
             )
         }
