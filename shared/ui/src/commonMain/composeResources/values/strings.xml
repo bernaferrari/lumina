@@ -38,6 +38,14 @@
     <string name="home_windows_pcs">Windows PCs</string>
     <string name="home_no_devices">No devices yet</string>
     <string name="home_no_devices_desc">Turn on sharing on a computer, then search your network.</string>
+    <string name="home_status_available">Available now</string>
+    <string name="home_status_offline">Offline</string>
+    <string name="home_status_last_seen">Last seen %1$s</string>
+    <string name="home_status_just_now">just now</string>
+    <string name="home_status_minutes">%1$d min ago</string>
+    <string name="home_status_hours">%1$d hr ago</string>
+    <string name="home_status_days">%1$d d ago</string>
+    <string name="home_status_weeks">%1$d wk ago</string>
     <!-- Quick start guide -->
     <string name="quick_title">Three steps to your desktop</string>
     <string name="quick_intro">On the computer you want to reach, open Lumina and turn on Share this computer — then come back here.</string>

@@ -114,7 +114,7 @@ fun HomeScreen(
     previewStore: com.luminaflex.ui.preview.HostPreviewStore = koinInject(),
 ) {
     val state by viewModel.container.stateFlow.collectAsState()
-    val hostStatuses by viewModel.hostStatuses.collectAsState()
+    val hostReachability by viewModel.hostReachability.collectAsState()
     TrackInteractionSurface(surface = "screen.home")
     val scope = rememberCoroutineScope()
     var renameHostId by remember { mutableStateOf<String?>(null) }
@@ -461,7 +461,7 @@ fun HomeScreen(
                                     },
                                     onRemove = { pendingDeleteHost = host },
                                     onSetTransport = { viewModel.setSavedHostTransport(host.id, it) },
-                                    online = hostStatuses[host.id],
+                                    reachability = hostReachability[host.id],
                                 )
                             }
 
@@ -499,7 +499,7 @@ fun HomeScreen(
                                     previewStore = previewStore,
                                     onConnect = { viewModel.connectToHost(host.id) },
                                     onOpenCompanion = { viewModel.connectToHost(host.id, companionMode = true) },
-                                    online = hostStatuses[host.id],
+                                    reachability = hostReachability[host.id],
                                 )
                             }
 
@@ -633,7 +633,7 @@ fun HomeScreen(
                                         },
                                         onRemove = { pendingDeleteHost = host },
                                         onSetTransport = { viewModel.setSavedHostTransport(host.id, it) },
-                                        online = hostStatuses[host.id],
+                                        reachability = hostReachability[host.id],
                                     )
                                 }
                                 item {
@@ -672,7 +672,7 @@ fun HomeScreen(
                                         previewStore = previewStore,
                                         onConnect = { viewModel.connectToHost(host.id) },
                                         onOpenCompanion = { viewModel.connectToHost(host.id, companionMode = true) },
-                                        online = hostStatuses[host.id],
+                                        reachability = hostReachability[host.id],
                                     )
                                 }
                             }

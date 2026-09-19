@@ -38,6 +38,14 @@
     <string name="home_windows_pcs">PC Windows</string>
     <string name="home_no_devices">Aún no hay dispositivos</string>
     <string name="home_no_devices_desc">Activa el uso compartido en un equipo y luego busca en tu red.</string>
+    <string name="home_status_available">Disponible ahora</string>
+    <string name="home_status_offline">Sin conexión</string>
+    <string name="home_status_last_seen">Visto por última vez %1$s</string>
+    <string name="home_status_just_now">ahora mismo</string>
+    <string name="home_status_minutes">hace %1$d min</string>
+    <string name="home_status_hours">hace %1$d h</string>
+    <string name="home_status_days">hace %1$d d</string>
+    <string name="home_status_weeks">hace %1$d sem.</string>
     <!-- Quick start guide -->
     <string name="quick_title">Tres pasos para tu escritorio</string>
     <string name="quick_intro">En el equipo al que quieres acceder, abre Lumina y activa Compartir este equipo; luego vuelve aquí.</string>

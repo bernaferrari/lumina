@@ -16,11 +16,14 @@ import com.luminaflex.domain.model.RdpMachine
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.model.TransportPreference
 import com.luminaflex.domain.model.VncMachine
+import com.luminaflex.domain.model.AuthenticatedReachability
+import com.luminaflex.domain.model.HostOnlineStatus
 import com.luminaflex.ui.components.LuminaHostPreviewCard
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.ui.res.*
 import com.luminaflex.ui.viewmodel.connectivityPathLabel
 import com.luminaflex.ui.viewmodel.friendlyPlatformLabel
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -38,12 +41,18 @@ internal fun HostPreviewItem(
     onRename: (() -> Unit)? = null,
     onRemove: (() -> Unit)? = null,
     onSetTransport: ((TransportPreference) -> Unit)? = null,
+    reachability: HostOnlineStatus? = null,
     online: Boolean? = null,
 ) {
+    val effectiveOnline = online ?: reachability?.online ?: when (host.presence.authenticatedReachability) {
+        AuthenticatedReachability.REACHABLE -> true
+        AuthenticatedReachability.OFFLINE -> false
+        AuthenticatedReachability.UNKNOWN -> null
+    }
     LuminaHostPreviewCard(
         hostId = host.id,
         displayName = host.displayName,
-        statusLine = friendlyHostStatus(host),
+        statusLine = friendlyHostStatus(host, reachability),
         pathLabel = connectivityPathLabel(host.path),
         platform = host.platform,
         previewStore = previewStore,
@@ -52,7 +61,7 @@ internal fun HostPreviewItem(
         onRename = onRename,
         onRemove = onRemove,
         onSetTransport = onSetTransport,
-        online = online,
+        online = effectiveOnline,
     )
 }
 
@@ -65,6 +74,7 @@ internal fun HomeSavedHostPreviewItem(
     onRename: () -> Unit,
     onRemove: () -> Unit,
     onSetTransport: (TransportPreference) -> Unit,
+    reachability: HostOnlineStatus? = null,
     online: Boolean? = null,
 ) {
     HostPreviewItem(
@@ -76,33 +86,84 @@ internal fun HomeSavedHostPreviewItem(
         onRename = onRename,
         onRemove = onRemove,
         onSetTransport = onSetTransport,
+        reachability = reachability,
         online = online,
     )
 }
 
-internal fun friendlyHostStatus(host: RemoteHost): String {
+@Composable
+internal fun friendlyHostStatus(host: RemoteHost, reachability: HostOnlineStatus? = null): String {
     val platform = friendlyPlatformLabel(host.platform)
-    return if (host.online) {
-        "$platform · Available now"
+    val authenticatedReachability = when {
+        reachability?.online == true -> AuthenticatedReachability.REACHABLE
+        reachability != null -> AuthenticatedReachability.OFFLINE
+        else -> host.presence.authenticatedReachability
+    }
+    return if (authenticatedReachability == AuthenticatedReachability.REACHABLE || host.online) {
+        "$platform · ${stringResource(Res.string.home_status_available)}"
     } else {
-        val lastSeen = formatLastSeenLabel(host.lastSeen)
-        if (lastSeen != null) "$platform · Last seen $lastSeen" else platform
+        val lastSeenEpochMs =
+            reachability?.lastSeenEpochMs
+                ?: host.presence.lastVerifiedEpochMs
+                ?: parseLastSeenEpochMs(host.lastSeen)
+        val lastSeen = lastSeenEpochMs?.let { localizedLastSeenLabel(it) }
+        if (lastSeen != null) {
+            "$platform · ${stringResource(Res.string.home_status_last_seen, lastSeen)}"
+        } else if (authenticatedReachability == AuthenticatedReachability.OFFLINE) {
+            "$platform · ${stringResource(Res.string.home_status_offline)}"
+        } else {
+            platform
+        }
     }
 }
 
-internal fun formatLastSeenLabel(lastSeen: String?): String? {
+private fun parseLastSeenEpochMs(lastSeen: String?): Long? {
     if (lastSeen.isNullOrBlank()) return null
-    val instant = runCatching { kotlin.time.Instant.parse(lastSeen) }.getOrNull() ?: return null
+    return runCatching { kotlin.time.Instant.parse(lastSeen).toEpochMilliseconds() }.getOrNull()
+}
+
+@Composable
+private fun localizedLastSeenLabel(lastSeenEpochMs: Long): String {
     val elapsedMs =
-        kotlin.time.Clock.System
-            .now()
-            .toEpochMilliseconds() - instant.toEpochMilliseconds()
-    return when {
-        elapsedMs < 60_000 -> "just now"
-        elapsedMs < 3_600_000 -> "${elapsedMs / 60_000}m ago"
-        elapsedMs < 86_400_000 -> "${elapsedMs / 3_600_000}h ago"
-        elapsedMs < 604_800_000 -> "${elapsedMs / 86_400_000}d ago"
-        else -> "${elapsedMs / 604_800_000}w ago"
+        (kotlin.time.Clock.System.now().toEpochMilliseconds() - lastSeenEpochMs)
+            .coerceAtLeast(0)
+    return when (val relative = relativeTime(elapsedMs)) {
+        RelativeTime.JustNow -> stringResource(Res.string.home_status_just_now)
+        is RelativeTime.Counted -> stringResource(relative.resource, relative.count)
+    }
+}
+
+internal fun formatLastSeenLabel(lastSeenEpochMs: Long, nowEpochMs: Long): String {
+    val elapsedMs = (nowEpochMs - lastSeenEpochMs).coerceAtLeast(0)
+    return formatRelativeTimeForTest(elapsedMs)
+}
+
+internal fun formatLastSeenLabel(lastSeen: String?): String? {
+    return parseLastSeenEpochMs(lastSeen)?.let { formatLastSeenLabel(it, kotlin.time.Clock.System.now().toEpochMilliseconds()) }
+}
+
+private sealed interface RelativeTime {
+    data object JustNow : RelativeTime
+
+    data class Counted(val resource: StringResource, val count: Long) : RelativeTime
+}
+
+private fun relativeTime(elapsedMs: Long): RelativeTime = when {
+    elapsedMs < 60_000 -> RelativeTime.JustNow
+    elapsedMs < 3_600_000 -> RelativeTime.Counted(Res.string.home_status_minutes, elapsedMs / 60_000)
+    elapsedMs < 86_400_000 -> RelativeTime.Counted(Res.string.home_status_hours, elapsedMs / 3_600_000)
+    elapsedMs < 604_800_000 -> RelativeTime.Counted(Res.string.home_status_days, elapsedMs / 86_400_000)
+    else -> RelativeTime.Counted(Res.string.home_status_weeks, elapsedMs / 604_800_000)
+}
+
+private fun formatRelativeTimeForTest(elapsedMs: Long): String = when (val relative = relativeTime(elapsedMs)) {
+    RelativeTime.JustNow -> "just now"
+    is RelativeTime.Counted -> when (relative.resource) {
+        Res.string.home_status_minutes -> "${relative.count}m ago"
+        Res.string.home_status_hours -> "${relative.count}h ago"
+        Res.string.home_status_days -> "${relative.count}d ago"
+        Res.string.home_status_weeks -> "${relative.count}w ago"
+        else -> error("unexpected relative time resource")
     }
 }
 

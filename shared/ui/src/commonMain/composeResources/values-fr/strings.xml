@@ -38,6 +38,14 @@
     <string name="home_windows_pcs">PC Windows</string>
     <string name="home_no_devices">Aucun appareil pour l\'instant</string>
     <string name="home_no_devices_desc">Activez le partage sur un ordinateur, puis recherchez sur votre réseau.</string>
+    <string name="home_status_available">Disponible maintenant</string>
+    <string name="home_status_offline">Hors ligne</string>
+    <string name="home_status_last_seen">Vu pour la dernière fois %1$s</string>
+    <string name="home_status_just_now">à l\'instant</string>
+    <string name="home_status_minutes">il y a %1$d min</string>
+    <string name="home_status_hours">il y a %1$d h</string>
+    <string name="home_status_days">il y a %1$d j</string>
+    <string name="home_status_weeks">il y a %1$d sem.</string>
     <!-- Quick start guide -->
     <string name="quick_title">Trois étapes vers votre bureau</string>
     <string name="quick_intro">Sur l\'ordinateur que vous souhaitez atteindre, ouvrez Lumina et activez Partager cet ordinateur, puis revenez ici.</string>
