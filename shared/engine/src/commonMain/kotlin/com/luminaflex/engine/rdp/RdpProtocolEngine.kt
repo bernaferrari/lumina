@@ -17,14 +17,17 @@ import com.luminaflex.engine.protocol.ConnectionEvent
 import com.luminaflex.engine.protocol.FileTransferHandle
 import com.luminaflex.engine.protocol.FileTransferProgress
 import com.luminaflex.engine.protocol.FileTransferRequest
+import com.luminaflex.engine.protocol.FailedProtocolOperation
 import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.ProtocolEngine
 import com.luminaflex.engine.protocol.RemoteDirShortcut
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
 import com.luminaflex.engine.protocol.RemoteFileEntry
 import com.luminaflex.engine.protocol.TransferDirection
+import com.luminaflex.engine.protocol.UnavailableProtocolOperation
 import com.luminaflex.engine.protocol.UnsupportedProtocolOperation
 import com.luminaflex.engine.protocol.VideoFrame
+import com.luminaflex.engine.protocol.requireConnected
 import com.luminaflex.engine.protocol.unsupportedProtocolOperation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -136,13 +139,13 @@ class RdpProtocolEngine(
     }
 
     override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
-        check(isConnected) { "RDP not connected" }
+        requireConnected("Display selection")
         PlatformRust.rdpSelectDisplay(index)
         refreshDisplays()
     }
 
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
-        check(isConnected) { "RDP not connected" }
+        requireConnected("Input")
         when (event) {
             is InputEvent.MouseMove -> {
                 pointerX = event.x
@@ -207,9 +210,12 @@ class RdpProtocolEngine(
     }
 
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
-        check(isConnected) { "RDP not connected" }
+        requireConnected("Clipboard")
         val text = data.text?.trim().orEmpty()
         val imageBytes = data.imageBytes
+        if (text.isEmpty() && (imageBytes == null || imageBytes.isEmpty())) {
+            throw FailedProtocolOperation("Clipboard payload is empty")
+        }
         when {
             imageBytes != null && imageBytes.isNotEmpty() ->
                 PlatformRust.rdpSendClipboardImage(imageBytes, data.imageMimeType)
@@ -222,6 +228,7 @@ class RdpProtocolEngine(
         unsupportedProtocolOperation("Curtain mode is not available over RDP")
 
     override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = runCatching {
+        requireConnected("Remote directory listing")
         when {
             path.isEmpty() ->
                 RemoteDirectoryListing(
@@ -270,6 +277,7 @@ class RdpProtocolEngine(
                 "RDP generic transfer does not support downloads; use downloadRemoteFile",
             )
         }
+        requireConnected("File transfer")
         val fileName = request.path.substringAfterLast('/').substringAfterLast('\\')
         val bytes =
             if (sshTunnel != null) {
@@ -282,6 +290,7 @@ class RdpProtocolEngine(
     }
 
     override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = runCatching {
+        requireConnected("Remote file download")
         val fileName = remotePath.substringAfterLast('/').substringAfterLast('\\')
         val localPath = "${resolveIncomingDirectory()}/$fileName"
         val bytes =
@@ -291,9 +300,14 @@ class RdpProtocolEngine(
                     val windowsPath = remotePath.removePrefix(WINDOWS_ROOT).trimStart('/')
                     PlatformRust.rdpSftpDownload(windowsPath, localPath)
                 }
-                else -> {
+                remotePath == SHARE_ROOT || remotePath.startsWith("$SHARE_ROOT/") -> {
                     val sharePath = remotePath.removePrefix(SHARE_ROOT).trimStart('/')
                     PlatformRust.rdpShareDownload(sharePath, localPath)
+                }
+                else -> {
+                    throw UnsupportedProtocolOperation(
+                        "RDP download path must be a listed share: or windows: path",
+                    )
                 }
             }
         FileTransferHandle(id = "rdp-download-$remotePath", totalBytes = bytes)
@@ -305,6 +319,13 @@ class RdpProtocolEngine(
                 ?: return unsupportedProtocolOperation(
                     "RDP upload target must be a listed share: or windows: directory",
                 )
+        if (!isConnected) {
+            return Result.failure(
+                UnavailableProtocolOperation(
+                    "File upload requires an active ${transport.name} connection",
+                ),
+            )
+        }
         return runCatching {
             val fileName = localPath.substringAfterLast('/').substringAfterLast('\\')
             val bytes =
@@ -378,7 +399,8 @@ class RdpProtocolEngine(
 
     private fun ensureSftpOpen() {
         if (!PlatformRust.rdpSftpIsOpen()) {
-            val tunnel = sshTunnel ?: error("SFTP requires an OpenSSH tunnel on the Windows PC")
+            val tunnel = sshTunnel
+                ?: throw UnsupportedProtocolOperation("Windows RDP directories require an OpenSSH tunnel")
             openSftp(tunnel)
         }
         check(PlatformRust.rdpSftpIsOpen()) { "SFTP session is not open" }

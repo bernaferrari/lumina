@@ -73,10 +73,16 @@ class ProtocolEngineContractTest {
         try {
             // Display selection is implemented by both adapters, so a disconnected
             // engine must report unavailable state rather than claim success.
-            assertFailure(vnc.selectDisplay(0))
-            assertFailure(rdp.selectDisplay(0))
+            assertUnavailable(vnc.selectDisplay(0))
+            assertUnavailable(rdp.selectDisplay(0))
+            assertUnavailable(vnc.sendClipboard(ClipboardPayload(text = "clipboard")))
+            assertUnavailable(rdp.sendClipboard(ClipboardPayload(text = "clipboard")))
+            assertUnavailable(vnc.listRemoteDirectory())
+            assertUnavailable(rdp.listRemoteDirectory())
+            assertUnavailable(vnc.downloadRemoteFile("remote.txt"))
+            assertUnavailable(rdp.downloadRemoteFile("remote.txt"))
 
-            assertUnsupported(vnc.sendCurtain(true))
+            assertUnavailable(vnc.sendCurtain(true))
             assertUnsupported(rdp.sendCurtain(true))
             assertUnsupported(vnc.sendStreamConfig(1920, 1080, 4_000, 60, "srgb"))
             assertUnsupported(rdp.sendStreamConfig(1920, 1080, 4_000, 60, "srgb"))
@@ -91,6 +97,7 @@ class ProtocolEngineContractTest {
             // RDP accepts only directory identities it advertises in listings.
             assertUnsupported(rdp.uploadFileToRemote("local.txt", "unqualified-target"))
             assertUnsupported(rdp.requestFileTransfer(FileTransferRequest("remote.txt", TransferDirection.DOWNLOAD)))
+            assertUnavailable(rdp.uploadFileToRemote("local.txt", "share:"))
         } finally {
             scope.cancel()
         }
@@ -124,9 +131,26 @@ class ProtocolEngineContractTest {
                 engine.sendCurtain(true),
                 engine.sendStreamConfig(1920, 1080, 4_000, 60, "srgb"),
                 engine.requestFileTransfer(FileTransferRequest("local.txt", TransferDirection.UPLOAD)),
+                engine.sendCollaboratorCursor("participant", "name", 0.5f, 0.5f, true),
+                engine.sendInputEvent(InputEvent.MouseMove(1, 1)),
+                engine.sendTextInput("text"),
+                engine.sendPasteText("text"),
+                engine.sendClipboard(ClipboardPayload(text = "text")),
+                engine.sendPowerAction(PowerAction.LOCK),
+                engine.startAudio(),
+                engine.stopAudio(),
+                engine.sendAudioFrame(AudioFrame(ByteArray(0), 48_000, 2, 0)),
             ).forEach { result ->
-                assertTrue(result.isFailure)
-                assertIs<IllegalStateException>(result.exceptionOrNull())
+                assertUnavailable(result)
+            }
+            if (engine is WebRtcProtocolEngine) {
+                assertUnsupported(engine.listRemoteDirectory())
+                assertUnsupported(engine.downloadRemoteFile("remote.txt"))
+                assertUnsupported(engine.uploadFileToRemote("local.txt", "remote"))
+            } else {
+                assertUnavailable(engine.listRemoteDirectory())
+                assertUnavailable(engine.downloadRemoteFile("remote.txt"))
+                assertUnavailable(engine.uploadFileToRemote("local.txt", "remote"))
             }
         }
     }
@@ -177,12 +201,12 @@ class ProtocolEngineContractTest {
         }
     }
 
-    private fun assertFailure(result: Result<*>) {
-        assertTrue(result.isFailure)
-    }
-
     private fun assertUnsupported(result: Result<*>) {
         assertIs<UnsupportedProtocolOperation>(result.exceptionOrNull())
+    }
+
+    private fun assertUnavailable(result: Result<*>) {
+        assertIs<UnavailableProtocolOperation>(result.exceptionOrNull())
     }
 
     private class MinimalEngine : ProtocolEngine {

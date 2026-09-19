@@ -11,6 +11,7 @@ enum class ProtocolAdapterKind(val wireName: String) {
     RDP("rdp"),
     VNC("vnc"),
     NATIVE("native"),
+    WEBRTC("webrtc"),
 }
 
 /**
@@ -28,9 +29,26 @@ enum class ProtocolAdapterOperation(val wireName: String) {
     AUDIO_RECEIVE("audio_receive"),
     MONITOR_LIST("monitor_list"),
     MONITOR_SELECT("monitor_select"),
+    CURTAIN("curtain"),
+    POWER_ACTION("power_action"),
+    STREAM_CONFIGURATION("stream_configuration"),
+    PERMISSION_REQUEST("permission_request"),
+    PERMISSION_RESPONSE("permission_response"),
+    REMOTE_DIRECTORY_LIST("remote_directory_list"),
+    REMOTE_FILE_DOWNLOAD("remote_file_download"),
+    REMOTE_DIRECTORY_UPLOAD("remote_directory_upload"),
+    COLLABORATOR_CURSOR("collaborator_cursor"),
     POINTER_INPUT("pointer_input"),
     KEYBOARD_INPUT("keyboard_input"),
     TOUCH_INPUT("touch_input"),
+}
+
+/** State visible to a caller before it attempts a protocol operation. */
+enum class ProtocolOperationState {
+    AVAILABLE,
+    UNSUPPORTED,
+    DENIED,
+    UNAVAILABLE,
 }
 
 /**
@@ -46,6 +64,22 @@ data class ProtocolAdapterContract(
     val supportedOperations: Set<ProtocolAdapterOperation>,
 ) {
     fun supports(operation: ProtocolAdapterOperation): Boolean = operation in supportedOperations
+
+    /**
+     * Resolve capability separately from session state and permission policy.
+     * This keeps an unsupported operation distinct from a supported operation
+     * that is currently disconnected or denied.
+     */
+    fun state(
+        operation: ProtocolAdapterOperation,
+        connected: Boolean = true,
+        permissionGranted: Boolean = true,
+    ): ProtocolOperationState = when {
+        !supports(operation) -> ProtocolOperationState.UNSUPPORTED
+        !connected -> ProtocolOperationState.UNAVAILABLE
+        !permissionGranted -> ProtocolOperationState.DENIED
+        else -> ProtocolOperationState.AVAILABLE
+    }
 
     /** Validate before invoking an adapter operation. */
     fun validate(operation: ProtocolAdapterOperation): Result<Unit> =
@@ -134,6 +168,42 @@ data class ProtocolAdapterContract(
                 ProtocolAdapterOperation.TOUCH_INPUT,
             ),
         )
+
+        /** Direct Lumina QUIC/MoQ viewer capabilities. Permission messages are not negotiated yet. */
+        fun native(): ProtocolAdapterContract = ProtocolAdapterContract(
+            adapter = ProtocolAdapterKind.NATIVE,
+            supportedOperations = setOf(
+                ProtocolAdapterOperation.TEXT_INPUT,
+                ProtocolAdapterOperation.CLIPBOARD_TEXT,
+                ProtocolAdapterOperation.CLIPBOARD_IMAGE,
+                ProtocolAdapterOperation.FILE_UPLOAD,
+                ProtocolAdapterOperation.FILE_DOWNLOAD,
+                ProtocolAdapterOperation.AUDIO_SEND,
+                ProtocolAdapterOperation.AUDIO_RECEIVE,
+                ProtocolAdapterOperation.MONITOR_LIST,
+                ProtocolAdapterOperation.MONITOR_SELECT,
+                ProtocolAdapterOperation.CURTAIN,
+                ProtocolAdapterOperation.POWER_ACTION,
+                ProtocolAdapterOperation.STREAM_CONFIGURATION,
+                ProtocolAdapterOperation.REMOTE_DIRECTORY_LIST,
+                ProtocolAdapterOperation.REMOTE_FILE_DOWNLOAD,
+                ProtocolAdapterOperation.REMOTE_DIRECTORY_UPLOAD,
+                ProtocolAdapterOperation.COLLABORATOR_CURSOR,
+                ProtocolAdapterOperation.POINTER_INPUT,
+                ProtocolAdapterOperation.KEYBOARD_INPUT,
+                ProtocolAdapterOperation.TOUCH_INPUT,
+            ),
+        )
+
+        /** WebRTC exposes native control operations but not the native remote-finder extensions. */
+        fun webrtc(): ProtocolAdapterContract = ProtocolAdapterContract(
+            adapter = ProtocolAdapterKind.WEBRTC,
+            supportedOperations = native().supportedOperations - setOf(
+                ProtocolAdapterOperation.REMOTE_DIRECTORY_LIST,
+                ProtocolAdapterOperation.REMOTE_FILE_DOWNLOAD,
+                ProtocolAdapterOperation.REMOTE_DIRECTORY_UPLOAD,
+            ),
+        )
     }
 }
 
@@ -141,6 +211,8 @@ data class ProtocolAdapterContract(
 enum class SafeProtocolAdapterDiagnosticCode(val wireName: String) {
     AUTHENTICATION_FAILED("authentication_failed"),
     UNSUPPORTED_OPERATION("unsupported_operation"),
+    DENIED("denied"),
+    UNAVAILABLE("unavailable"),
     CONNECTION_FAILED("connection_failed"),
     OPERATION_FAILED("operation_failed"),
 }
@@ -161,6 +233,10 @@ data class SafeProtocolAdapterDiagnostic(
                 "The ${adapter.wireName} credentials were rejected. Check the saved credentials and try again."
             SafeProtocolAdapterDiagnosticCode.UNSUPPORTED_OPERATION ->
                 "This ${adapter.wireName} operation is not supported."
+            SafeProtocolAdapterDiagnosticCode.DENIED ->
+                "The ${adapter.wireName} operation was denied."
+            SafeProtocolAdapterDiagnosticCode.UNAVAILABLE ->
+                "The ${adapter.wireName} operation is unavailable right now."
             SafeProtocolAdapterDiagnosticCode.CONNECTION_FAILED ->
                 "The ${adapter.wireName} connection failed. Try again."
             SafeProtocolAdapterDiagnosticCode.OPERATION_FAILED ->
@@ -182,6 +258,20 @@ fun safeProtocolAdapterDiagnostic(
         return SafeProtocolAdapterDiagnostic(
             adapter = adapter,
             code = SafeProtocolAdapterDiagnosticCode.UNSUPPORTED_OPERATION,
+            operation = operation,
+        )
+    }
+    if (error is DeniedProtocolOperation) {
+        return SafeProtocolAdapterDiagnostic(
+            adapter = adapter,
+            code = SafeProtocolAdapterDiagnosticCode.DENIED,
+            operation = operation,
+        )
+    }
+    if (error is UnavailableProtocolOperation) {
+        return SafeProtocolAdapterDiagnostic(
+            adapter = adapter,
+            code = SafeProtocolAdapterDiagnosticCode.UNAVAILABLE,
             operation = operation,
         )
     }

@@ -18,6 +18,7 @@ import com.luminaflex.engine.protocol.ConnectionEvent
 import com.luminaflex.engine.protocol.FileTransferHandle
 import com.luminaflex.engine.protocol.FileTransferProgress
 import com.luminaflex.engine.protocol.FileTransferRequest
+import com.luminaflex.engine.protocol.FailedProtocolOperation
 import com.luminaflex.engine.protocol.InputEvent
 import com.luminaflex.engine.protocol.ProtocolEngine
 import com.luminaflex.engine.protocol.RemoteDirectoryListing
@@ -25,6 +26,7 @@ import com.luminaflex.engine.protocol.RemoteFileEntry
 import com.luminaflex.engine.protocol.TransferDirection
 import com.luminaflex.engine.protocol.UnsupportedProtocolOperation
 import com.luminaflex.engine.protocol.VideoFrame
+import com.luminaflex.engine.protocol.requireConnected
 import com.luminaflex.engine.protocol.unsupportedProtocolOperation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -158,13 +160,13 @@ class VncProtocolEngine(
     }
 
     override suspend fun selectDisplay(index: Int): Result<Unit> = runCatching {
-        check(isConnected) { "VNC not connected" }
+        requireConnected("Display selection")
         PlatformRust.vncSelectDisplay(index)
         refreshDisplays()
     }
 
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
-        check(isConnected) { "VNC not connected" }
+        requireConnected("Input")
         when (event) {
             is InputEvent.MouseMove -> {
                 pointerX = event.x
@@ -228,7 +230,11 @@ class VncProtocolEngine(
     }
 
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
+        requireConnected("Clipboard")
         val text = data.text?.trim().orEmpty()
+        if (text.isEmpty() && !data.hasImage) {
+            throw FailedProtocolOperation("Clipboard payload is empty")
+        }
         if (text.isNotEmpty()) {
             PlatformRust.vncSendClipboard(text)
         }
@@ -273,6 +279,7 @@ class VncProtocolEngine(
     }
 
     override suspend fun sendCurtain(enabled: Boolean): Result<Unit> = runCatching {
+        requireConnected("Curtain")
         if (sshTunnel == null) {
             throw UnsupportedProtocolOperation("VNC privacy curtain requires an SSH tunnel")
         }
@@ -284,18 +291,24 @@ class VncProtocolEngine(
             PlatformRust.vncSshExec(
                 VncSshCurtain.script(enabled = enabled, displaySleep = curtainDisplaySleep),
             )
-        check(result.exitCode == 0) {
-            result.output.ifBlank {
-                if (enabled) {
-                    "Failed to enable privacy curtain on remote Mac"
-                } else {
-                    VncSshCurtain.RESTORE_NOTE
-                }
-            }
+        if (result.exitCode != 0) {
+            throw FailedProtocolOperation(
+                result.output.ifBlank {
+                    if (enabled) {
+                        "Failed to enable privacy curtain on remote Mac"
+                    } else {
+                        VncSshCurtain.RESTORE_NOTE
+                    }
+                },
+            )
         }
     }
 
     override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = runCatching {
+        requireConnected("Remote directory listing")
+        if (sshTunnel == null) {
+            throw UnsupportedProtocolOperation("VNC remote directories require an SSH tunnel")
+        }
         ensureSftpOpen()
         val listing = PlatformRust.vncSftpList(path)
         RemoteDirectoryListing(
@@ -314,6 +327,7 @@ class VncProtocolEngine(
     }
 
     override suspend fun requestFileTransfer(request: FileTransferRequest): Result<FileTransferHandle> = runCatching {
+        requireConnected("File transfer")
         if (sshTunnel != null) {
             if (request.direction != TransferDirection.UPLOAD) {
                 throw UnsupportedProtocolOperation(
@@ -329,13 +343,16 @@ class VncProtocolEngine(
             fileChannel.open(vncHostAddress, fileChannelCredential)
         }
         check(fileChannel.isOpen()) {
-            "File transfer requires a Lumina QUIC service on the same host (port $LUMINA_DEFAULT_PORT)."
+            throw FailedProtocolOperation(
+                "File transfer requires a Lumina QUIC service on the same host (port $LUMINA_DEFAULT_PORT).",
+            )
         }
         val id = fileChannel.startTransfer(request.path, request.direction)
         FileTransferHandle(id = id, totalBytes = 0)
     }
 
     override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = runCatching {
+        requireConnected("Remote file download")
         if (sshTunnel != null) {
             val fileName = remotePath.substringAfterLast('/')
             val localPath = "${resolveIncomingDirectory()}/$fileName"
@@ -345,11 +362,22 @@ class VncProtocolEngine(
         if (!fileChannel.isOpen()) {
             fileChannel.open(vncHostAddress, fileChannelCredential)
         }
+        check(fileChannel.isOpen()) {
+            throw FailedProtocolOperation(
+                "File download requires a Lumina QUIC service on the same host (port $LUMINA_DEFAULT_PORT).",
+            )
+        }
         val id = fileChannel.requestDownload(remotePath)
         FileTransferHandle(id = id, totalBytes = 0)
     }
 
     override suspend fun uploadFileToRemote(localPath: String, remoteDirectory: String): Result<FileTransferHandle> = runCatching {
+        if (sshTunnel == null && remoteDirectory.isNotBlank()) {
+            throw UnsupportedProtocolOperation(
+                "VNC file-channel uploads cannot select a remote directory",
+            )
+        }
+        requireConnected("File upload")
         if (sshTunnel != null) {
             ensureSftpOpen()
             val fileName = localPath.substringAfterLast('/').substringAfterLast('\\')
@@ -362,11 +390,6 @@ class VncProtocolEngine(
             val bytes = PlatformRust.vncSftpUpload(localPath, remotePath)
             FileTransferHandle(id = "sftp-upload-$remotePath", totalBytes = bytes)
         } else {
-            if (remoteDirectory.isNotBlank()) {
-                throw UnsupportedProtocolOperation(
-                    "VNC file-channel uploads cannot select a remote directory",
-                )
-            }
             requestFileTransfer(
                 FileTransferRequest(localPath, TransferDirection.UPLOAD),
             ).getOrThrow()

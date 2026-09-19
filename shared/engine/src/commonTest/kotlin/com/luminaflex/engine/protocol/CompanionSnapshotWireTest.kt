@@ -3,6 +3,7 @@ package com.luminaflex.engine.protocol
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class CompanionSnapshotWireTest {
@@ -48,6 +49,31 @@ class CompanionSnapshotWireTest {
 
         val encoded = Json.encodeToString(CompanionWireResponse.serializer(), accepted)
         assert(encoded.contains("\"outcome\":\"accepted\""))
+    }
+
+    @Test fun hostRejectionAndFailureNeverLookLikeSuccessfulActions() {
+        val snapshot = DesktopCompanionSnapshot(schema = 1, supported = true, videoEnabled = false)
+        assertFailsWith<DeniedProtocolOperation> {
+            CompanionWireResponse(
+                requestId = "rejected",
+                snapshot = snapshot,
+                outcome = DesktopCompanionActionOutcome.REJECTED,
+            ).requireSupportedSnapshot()
+        }
+        assertFailsWith<FailedProtocolOperation> {
+            CompanionWireResponse(
+                requestId = "failed",
+                snapshot = snapshot,
+                outcome = DesktopCompanionActionOutcome.FAILED,
+            ).requireSupportedSnapshot()
+        }
+        assertFailsWith<UnsupportedProtocolOperation> {
+            CompanionWireResponse(
+                requestId = "unsupported",
+                snapshot = snapshot.copy(supported = false, message = "host does not support companion"),
+                outcome = DesktopCompanionActionOutcome.APPLIED,
+            ).requireSupportedSnapshot()
+        }
     }
 
     @Test fun actionKindAndSnapshotTokenRemainTypedWithoutChangingOldWireDefaults() {

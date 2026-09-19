@@ -125,6 +125,25 @@ internal data class CompanionWireResponse(
     val outcome: DesktopCompanionActionOutcome? = null,
 )
 
+/** Reject host responses that would otherwise look like a successful snapshot. */
+internal fun CompanionWireResponse.requireSupportedSnapshot(): DesktopCompanionSnapshot {
+    error?.let { throw FailedProtocolOperation(it) }
+    when (outcome) {
+        DesktopCompanionActionOutcome.REJECTED ->
+            throw DeniedProtocolOperation("Desktop companion action was rejected")
+        DesktopCompanionActionOutcome.FAILED ->
+            throw FailedProtocolOperation("Desktop companion action failed")
+        else -> Unit
+    }
+    val snapshot = snapshot ?: throw FailedProtocolOperation("Desktop companion returned no snapshot")
+    if (!snapshot.supported) {
+        throw UnsupportedProtocolOperation(
+            snapshot.message ?: "Desktop companion is unsupported by the host",
+        )
+    }
+    return snapshot
+}
+
 @Serializable
 data class DesktopCompanionSnapshot(
     val schema: Int,

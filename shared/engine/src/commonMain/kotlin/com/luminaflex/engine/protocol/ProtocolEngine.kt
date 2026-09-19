@@ -122,8 +122,38 @@ interface ProtocolEngine {
     suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit>
 }
 
+/** Stable categories for an operation result without changing the Result<T> API. */
+enum class ProtocolOperationFailureKind {
+    UNSUPPORTED,
+    DENIED,
+    UNAVAILABLE,
+    FAILED,
+}
+
+/** Marker carried by typed protocol operation failures. */
+interface ProtocolOperationFailure {
+    val kind: ProtocolOperationFailureKind
+}
+
 /** A capability was requested from an adapter that does not implement it. */
-class UnsupportedProtocolOperation(message: String) : UnsupportedOperationException(message)
+class UnsupportedProtocolOperation(message: String) : UnsupportedOperationException(message), ProtocolOperationFailure {
+    override val kind: ProtocolOperationFailureKind = ProtocolOperationFailureKind.UNSUPPORTED
+}
+
+/** The peer or local permission policy explicitly rejected the operation. */
+class DeniedProtocolOperation(message: String) : IllegalStateException(message), ProtocolOperationFailure {
+    override val kind: ProtocolOperationFailureKind = ProtocolOperationFailureKind.DENIED
+}
+
+/** The operation is implemented, but the adapter is not currently usable. */
+class UnavailableProtocolOperation(message: String) : IllegalStateException(message), ProtocolOperationFailure {
+    override val kind: ProtocolOperationFailureKind = ProtocolOperationFailureKind.UNAVAILABLE
+}
+
+/** The adapter attempted the operation, but the peer or backend reported failure. */
+class FailedProtocolOperation(message: String, cause: Throwable? = null) : IllegalStateException(message, cause), ProtocolOperationFailure {
+    override val kind: ProtocolOperationFailureKind = ProtocolOperationFailureKind.FAILED
+}
 
 /** Keep unsupported capabilities distinguishable from transport, permission, and timeout errors. */
 internal fun <T> unsupportedProtocolOperation(message: String): Result<T> =
@@ -136,8 +166,10 @@ internal fun <T> unsupportedProtocolOperation(message: String): Result<T> =
  * sent command, so the adapter owns this truthfulness check.
  */
 internal fun ProtocolEngine.requireConnected(operation: String) {
-    check(isConnected) {
-        "$operation requires an active ${transport.name} connection"
+    if (!isConnected) {
+        throw UnavailableProtocolOperation(
+            "$operation requires an active ${transport.name} connection",
+        )
     }
 }
 
