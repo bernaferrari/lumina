@@ -63,7 +63,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
 
     override suspend fun connectDesktopCompanion(session: NegotiatedSession): Result<Unit> {
         if (transport != TransportType.QUIC || session.relayEndpoint != null) {
-            return Result.failure(UnsupportedOperationException("Companion mode currently requires direct QUIC"))
+            return unsupportedProtocolOperation("Companion mode currently requires direct QUIC")
         }
         return connectInternal(session, true)
     }
@@ -237,10 +237,12 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
 
     override suspend fun sendCollaboratorCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean): Result<Unit> =
         runCatching {
+            requireConnected("Collaborator cursor")
             bridge.sendCollabCursor(participantId, name, x, y, active)
         }
 
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
+        requireConnected("Input")
         bridge.sendInput(bridge.serializeInput(event))
     }
 
@@ -258,24 +260,28 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     private suspend fun invokeDesktopCompanion(action: DesktopCompanionAction): Result<DesktopCompanionSnapshot> = runCatching {
-        check(transport == TransportType.QUIC) { "Desktop companion requires direct QUIC" }
+        if (transport != TransportType.QUIC) {
+            throw UnsupportedProtocolOperation("Desktop companion requires direct QUIC")
+        }
+        requireConnected("Desktop companion")
         val response = companionJson.decodeFromString<CompanionWireResponse>(
             withContext(Dispatchers.IO) {
                 bridge.desktopCompanionRequest(companionJson.encodeToString(action))
             },
         )
-        response.error?.let { error -> error(error) }
-        response.snapshot?.also { latestDesktopSnapshot = it }
-            ?: error("Desktop companion returned no snapshot")
+        val snapshot = response.requireSupportedSnapshot()
+        snapshot.also { latestDesktopSnapshot = it }
     }.onFailure { error ->
         if (error is CancellationException) throw error
     }
 
     override suspend fun sendTextInput(text: String): Result<Unit> = runCatching {
+        requireConnected("Text input")
         bridge.sendTextInput(text)
     }
 
     override suspend fun sendPasteText(text: String): Result<Unit> = runCatching {
+        requireConnected("Paste input")
         bridge.sendInput(bridge.serializeInput(InputEvent.PasteText(text)))
     }
 
@@ -285,6 +291,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     override suspend fun sendPowerAction(action: PowerAction): Result<Unit> = runCatching {
+        requireConnected("Power action")
         bridge.sendPowerAction(action.wireName)
     }
 
@@ -295,6 +302,7 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         }
 
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
+        requireConnected("Clipboard")
         bridge.sendClipboardPayload(
             text = data.text,
             mimeType = data.imageMimeType,
@@ -312,12 +320,14 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
     }
 
     override suspend fun listRemoteDirectory(path: String): Result<RemoteDirectoryListing> = runCatching {
+        requireConnected("Remote directory listing")
         withContext(Dispatchers.Default) {
             bridge.fetchRemoteDirectory(path)
         }
     }
 
     override suspend fun downloadRemoteFile(remotePath: String): Result<FileTransferHandle> = runCatching {
+        requireConnected("Remote file download")
         val id =
             withContext(Dispatchers.Default) {
                 bridge.requestRemoteFileDownload(remotePath)
@@ -340,11 +350,20 @@ class LuminaProtocolEngine(private val bridge: RustEngineBridge, override val tr
         _displays.value = bridge.getDisplays()
     }
 
-    override suspend fun startAudio(): Result<Unit> = runCatching { bridge.startAudio() }
+    override suspend fun startAudio(): Result<Unit> = runCatching {
+        requireConnected("Audio")
+        bridge.startAudio()
+    }
 
-    override suspend fun stopAudio(): Result<Unit> = runCatching { bridge.stopAudio() }
+    override suspend fun stopAudio(): Result<Unit> = runCatching {
+        requireConnected("Audio")
+        bridge.stopAudio()
+    }
 
-    override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = runCatching { bridge.sendAudio(frame.samples) }
+    override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = runCatching {
+        requireConnected("Audio")
+        bridge.sendAudio(frame.samples)
+    }
 }
 
 /**

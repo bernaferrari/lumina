@@ -70,6 +70,38 @@ class ProtocolAdapterContractTest {
     }
 
     @Test
+    fun operation_state_keeps_support_connection_and_permission_distinct() {
+        val contract = ProtocolAdapterContract.native()
+
+        assertEquals(
+            ProtocolOperationState.AVAILABLE,
+            contract.state(ProtocolAdapterOperation.CURTAIN),
+        )
+        assertEquals(
+            ProtocolOperationState.UNAVAILABLE,
+            contract.state(ProtocolAdapterOperation.CURTAIN, connected = false),
+        )
+        assertEquals(
+            ProtocolOperationState.DENIED,
+            contract.state(ProtocolAdapterOperation.CURTAIN, permissionGranted = false),
+        )
+        assertEquals(
+            ProtocolOperationState.UNSUPPORTED,
+            contract.state(ProtocolAdapterOperation.PERMISSION_REQUEST),
+        )
+    }
+
+    @Test
+    fun native_and_webrtc_contracts_do_not_advertise_permission_messages() {
+        assertTrue(ProtocolAdapterContract.native().supports(ProtocolAdapterOperation.REMOTE_DIRECTORY_UPLOAD))
+        assertFalse(ProtocolAdapterContract.webrtc().supports(ProtocolAdapterOperation.REMOTE_DIRECTORY_UPLOAD))
+        listOf(ProtocolAdapterContract.native(), ProtocolAdapterContract.webrtc()).forEach { contract ->
+            assertFalse(contract.supports(ProtocolAdapterOperation.PERMISSION_REQUEST))
+            assertFalse(contract.supports(ProtocolAdapterOperation.PERMISSION_RESPONSE))
+        }
+    }
+
+    @Test
     fun authentication_diagnostic_redacts_credentials_and_endpoint_data() {
         val raw =
             "RDP authentication failed endpoint=rdp://alice:super-secret@example.invalid:3389 " +
@@ -101,5 +133,22 @@ class ProtocolAdapterContractTest {
         assertEquals(SafeProtocolAdapterDiagnosticCode.UNSUPPORTED_OPERATION, diagnostic.code)
         assertFalse(diagnostic.toString().contains("example.invalid"))
         assertFalse(diagnostic.userMessage.contains("https"))
+    }
+
+    @Test
+    fun typed_denied_and_unavailable_failures_keep_diagnostics_typed() {
+        val denied = safeProtocolAdapterDiagnostic(
+            adapter = ProtocolAdapterKind.NATIVE,
+            operation = ProtocolAdapterOperation.CURTAIN,
+            error = DeniedProtocolOperation("host rejected curtain"),
+        )
+        val unavailable = safeProtocolAdapterDiagnostic(
+            adapter = ProtocolAdapterKind.NATIVE,
+            operation = ProtocolAdapterOperation.CURTAIN,
+            error = UnavailableProtocolOperation("not connected"),
+        )
+
+        assertEquals(SafeProtocolAdapterDiagnosticCode.DENIED, denied.code)
+        assertEquals(SafeProtocolAdapterDiagnosticCode.UNAVAILABLE, unavailable.code)
     }
 }

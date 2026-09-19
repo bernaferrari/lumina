@@ -151,19 +151,22 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
 
     override suspend fun sendCollaboratorCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean): Result<Unit> =
         runCatching {
+            requireConnected("Collaborator cursor")
             bridge.sendCollabCursor(participantId, name, x, y, active)
         }
 
     override suspend fun sendInputEvent(event: InputEvent): Result<Unit> = runCatching {
-        check(isConnected) { "WebRTC not connected" }
+        requireConnected("Input")
         bridge.sendInput(bridge.serializeInput(event))
     }
 
     override suspend fun sendTextInput(text: String): Result<Unit> = runCatching {
+        requireConnected("Text input")
         bridge.sendTextInput(text)
     }
 
     override suspend fun sendPasteText(text: String): Result<Unit> = runCatching {
+        requireConnected("Paste input")
         bridge.sendInput(bridge.serializeInput(InputEvent.PasteText(text)))
     }
 
@@ -173,6 +176,7 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
     }
 
     override suspend fun sendPowerAction(action: PowerAction): Result<Unit> = runCatching {
+        requireConnected("Power action")
         bridge.sendPowerAction(action.wireName)
     }
 
@@ -183,6 +187,7 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
         }
 
     override suspend fun sendClipboard(data: ClipboardPayload): Result<Unit> = runCatching {
+        requireConnected("Clipboard")
         bridge.sendClipboardPayload(
             text = data.text,
             mimeType = data.imageMimeType,
@@ -202,11 +207,20 @@ class WebRtcProtocolEngine(private val bridge: RustEngineBridge) : ProtocolEngin
         _displays.value = bridge.getDisplays()
     }
 
-    override suspend fun startAudio(): Result<Unit> = runCatching { bridge.startAudio() }
+    override suspend fun startAudio(): Result<Unit> = runCatching {
+        requireConnected("Audio")
+        bridge.startAudio()
+    }
 
-    override suspend fun stopAudio(): Result<Unit> = runCatching { bridge.stopAudio() }
+    override suspend fun stopAudio(): Result<Unit> = runCatching {
+        requireConnected("Audio")
+        bridge.stopAudio()
+    }
 
-    override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = runCatching { bridge.sendAudio(frame.samples) }
+    override suspend fun sendAudioFrame(frame: AudioFrame): Result<Unit> = runCatching {
+        requireConnected("Audio")
+        bridge.sendAudio(frame.samples)
+    }
 }
 
 fun RustEngineBridge.sendWebrtcTextInput(text: String) {
