@@ -4,6 +4,7 @@
 //! dispatch strings.  The host adapter translates the small action vocabulary
 //! into allowlisted native operations.
 
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 
 /// Stable semantic identity for a companion action. The wire format remains a
@@ -546,6 +547,15 @@ pub struct CompanionAsset {
     pub data_base64: String,
     pub width: u32,
     pub height: u32,
+    /// Stable content address for clients that keep decoded assets between
+    /// snapshots. Older hosts omit this field and continue to carry the
+    /// complete legacy payload above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hash: Option<String>,
+    /// Host-local source revision used to invalidate an identity without
+    /// changing the legacy asset payload contract.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -805,12 +815,27 @@ fn validate_optional_asset(asset: Option<&CompanionAsset>) -> Result<(), String>
     };
     validate_text("companion asset kind", &asset.kind, 64)?;
     validate_text("companion asset mime type", &asset.mime_type, 128)?;
-    if asset.data_base64.len() > MAX_COMPANION_ASSET_BASE64_BYTES
+    if asset.data_base64.is_empty()
+        || asset.data_base64.len() > MAX_COMPANION_ASSET_BASE64_BYTES
         || asset.width > MAX_COMPANION_ASSET_DIMENSION
         || asset.height > MAX_COMPANION_ASSET_DIMENSION
+        || asset.width == 0
+        || asset.height == 0
     {
         return Err("companion asset exceeds the bounded limit".to_owned());
     }
+    if let Some(hash) = asset.hash.as_deref() {
+        if hash.len() > 128 || hash.is_empty() || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err("companion asset hash is malformed".to_owned());
+        }
+    }
+    if let Some(revision) = asset.revision.as_deref() {
+        validate_text("companion asset revision", revision, 256)?;
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(&asset.data_base64)
+        .map_err(|_| "companion asset data is malformed".to_owned())?;
     Ok(())
 }
 
@@ -836,6 +861,68 @@ mod tests {
         assert_eq!(
             encoded["snapshot"]["menu"][0]["icon"],
             wire["snapshot"]["menu"][0]["icon"]
+        );
+    }
+
+    #[test]
+    fn asset_hash_and_revision_are_optional_wire_metadata() {
+        let legacy: CompanionAsset = serde_json::from_value(serde_json::json!({
+            "kind": "app_icon",
+            "mime_type": "image/png",
+            "data_base64": "AQID",
+            "width": 1,
+            "height": 1
+        }))
+        .unwrap();
+        assert_eq!(legacy.hash, None);
+        assert_eq!(legacy.revision, None);
+
+        let response = CompanionResponse {
+            request_id: "asset-metadata".into(),
+            snapshot: Some(DesktopCompanionSnapshot {
+                schema: 1,
+                supported: true,
+                message: None,
+                theme: None,
+                workspaces: vec![],
+                windows: vec![],
+                shortcuts: vec![],
+                menu: vec![CompanionMenuItem {
+                    id: "app".into(),
+                    parent_id: None,
+                    label: "App".into(),
+                    description: None,
+                    icon: Some(CompanionAsset {
+                        kind: "app_icon".into(),
+                        mime_type: "image/png".into(),
+                        data_base64: "AQID".into(),
+                        width: 1,
+                        height: 1,
+                        hash: Some("0123456789abcdef".into()),
+                        revision: Some("mtime:1".into()),
+                    }),
+                    action: None,
+                }],
+                operation: None,
+                capabilities: vec![],
+                video_enabled: false,
+                focused_preview: None,
+                workspace_viewport: None,
+                generation: 0,
+                revision: 0,
+            }),
+            error: None,
+            outcome: None,
+        };
+        response.validate().unwrap();
+        let encoded = serde_json::to_value(&response).unwrap();
+        assert_eq!(
+            encoded["snapshot"]["menu"][0]["icon"]["hash"],
+            "0123456789abcdef"
+        );
+        assert_eq!(
+            encoded["snapshot"]["menu"][0]["icon"]["revision"],
+            "mtime:1"
         );
     }
 
@@ -975,6 +1062,8 @@ mod tests {
                         data_base64: "A".repeat(MAX_COMPANION_ASSET_BASE64_BYTES + 1),
                         width: 1,
                         height: 1,
+                        hash: None,
+                        revision: None,
                     }),
                 }),
                 workspace_viewport: None,
