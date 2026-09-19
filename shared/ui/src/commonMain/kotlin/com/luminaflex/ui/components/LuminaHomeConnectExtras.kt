@@ -12,7 +12,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.RemoteHost
+import com.luminaflex.ui.res.Res
+import com.luminaflex.ui.res.home_my_computers
 import com.luminaflex.ui.viewmodel.HomeState
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Saved / pinned hosts — shared between home list and grid layouts.
@@ -26,7 +29,7 @@ fun LazyListScope.homeSavedHostsItems(
     if (isAutoConnecting || savedHosts.isEmpty()) return
     item {
         Text(
-            text = "My computers",
+            text = stringResource(Res.string.home_my_computers),
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
@@ -47,7 +50,7 @@ fun LazyGridScope.homeSavedHostsItems(
     if (isAutoConnecting || savedHosts.isEmpty()) return
     item(span = { GridItemSpan(2) }) {
         Text(
-            text = "My computers",
+            text = stringResource(Res.string.home_my_computers),
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
