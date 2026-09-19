@@ -66,6 +66,7 @@ enum class EnrollmentErrorCode(val safeMessage: String) {
     ENROLLMENT_REVOKED("The device enrollment has been revoked."),
     INVALID_SNAPSHOT("The enrollment recovery state is invalid."),
     SNAPSHOT_VERSION_UNSUPPORTED("The enrollment recovery state is unsupported."),
+    PERSISTENCE_UNAVAILABLE("The enrollment state could not be persisted."),
     PROOF_INVALID("The enrollment proof could not be accepted."),
     PROOF_UNAVAILABLE("Enrollment verification is temporarily unavailable."),
 }
@@ -399,6 +400,22 @@ class EnrollmentLifecycle(
      * inconsistent record rejects the whole snapshot without mutation.
      */
     fun restore(snapshot: EnrollmentStateSnapshot): EnrollmentResult<Unit> {
+        return restoreInternal(snapshot, reconcileExpiredInvitations = true)
+    }
+
+    /**
+     * Restores a snapshot without applying time-based reconciliation.
+     *
+     * This is intentionally internal: the coordinator uses it only to return
+     * the in-memory lifecycle to the exact state it had before a failed save.
+     */
+    internal fun restoreExact(snapshot: EnrollmentStateSnapshot): EnrollmentResult<Unit> =
+        restoreInternal(snapshot, reconcileExpiredInvitations = false)
+
+    private fun restoreInternal(
+        snapshot: EnrollmentStateSnapshot,
+        reconcileExpiredInvitations: Boolean,
+    ): EnrollmentResult<Unit> {
         if (snapshot.schemaVersion != EnrollmentSnapshotVersions.CURRENT) {
             return EnrollmentResult.Rejected(
                 EnrollmentError(EnrollmentErrorCode.SNAPSHOT_VERSION_UNSUPPORTED),
@@ -429,7 +446,8 @@ class EnrollmentLifecycle(
             ) {
                 return EnrollmentResult.Rejected(EnrollmentError(EnrollmentErrorCode.INVALID_SNAPSHOT))
             }
-            val status = if (entry.status == EnrollmentInvitationStatus.ISSUED &&
+            val status = if (reconcileExpiredInvitations &&
+                entry.status == EnrollmentInvitationStatus.ISSUED &&
                 now >= invitation.expiresAtEpochMs
             ) {
                 EnrollmentInvitationStatus.EXPIRED
