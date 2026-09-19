@@ -374,7 +374,8 @@ internal fun CompanionWindowOverview(snapshot: DesktopCompanionSnapshot, enabled
                     !enabled -> "View only"
                     arrangementMode == "reorder" && canReorder -> "Tap to focus · hold a tile to reorder"
                     arrangementMode == "resize" && canResize -> "Tap to focus · hold the corner handle to resize"
-                    arrangementMode == "fullscreen" && canWindowState -> "Tap to focus · hold a tile and drop it in the center to fullscreen"
+                    arrangementMode == "fullscreen" && canWindowState ->
+                        "Tap to focus · hold a tile and drop it in the center to fullscreen"
                     canMove -> "Tap to focus · hold to move"
                     else -> "Tap a window to focus"
                 },

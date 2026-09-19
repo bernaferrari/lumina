@@ -30,8 +30,8 @@ import com.luminaflex.engine.sunshine.SunshineStreamController
 import com.luminaflex.engine.sunshine.SunshineStreamPhase
 import com.luminaflex.engine.sunshine.SunshineStreamState
 import com.luminaflex.ui.res.*
-import kotlin.math.abs
 import org.jetbrains.compose.resources.stringResource
+import kotlin.math.abs
 
 /** Window browsing and workspace control; direct app input stays on the video. */
 @Composable
@@ -251,44 +251,48 @@ internal fun CompanionRemotePad(
                         },
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                    val previousWorkspaceAction = companionWorkspaceSemanticAction(snapshot, enabled, next = false)
-                    IconButton(
-                        onClick = {
-                            companionWorkspaceSemanticAction(latestSnapshot, latestEnabled, next = false)?.let(latestInvoke)
-                        },
-                        enabled = previousWorkspaceAction != null && workspaceIndex > 0,
-                    ) {
-                        Icon(Icons.Rounded.ChevronLeft, stringResource(Res.string.companion_remote_pad_previous_workspace_cd))
-                    }
-                    if (workspaces.isEmpty()) {
-                        Text(
-                            stringResource(Res.string.companion_remote_pad_no_active_workspace),
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        )
-                    } else {
-                        val label = activeWorkspace?.let {
-                            if (it.name == it.id.toString()) {
-                                stringResource(Res.string.companion_remote_pad_workspace, it.id)
-                            } else {
-                                stringResource(Res.string.companion_remote_pad_workspace_named, it.id, it.name)
-                            }
-                        } ?: stringResource(Res.string.companion_remote_pad_no_active_workspace)
-                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(stringResource(Res.string.companion_remote_pad_swipe_or_choose), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        val previousWorkspaceAction = companionWorkspaceSemanticAction(snapshot, enabled, next = false)
+                        IconButton(
+                            onClick = {
+                                companionWorkspaceSemanticAction(latestSnapshot, latestEnabled, next = false)?.let(latestInvoke)
+                            },
+                            enabled = previousWorkspaceAction != null && workspaceIndex > 0,
+                        ) {
+                            Icon(Icons.Rounded.ChevronLeft, stringResource(Res.string.companion_remote_pad_previous_workspace_cd))
                         }
-                    }
-                    val nextWorkspaceAction = companionWorkspaceSemanticAction(snapshot, enabled, next = true)
-                    IconButton(
-                        onClick = {
-                            companionWorkspaceSemanticAction(latestSnapshot, latestEnabled, next = true)?.let(latestInvoke)
-                        },
-                        enabled = nextWorkspaceAction != null && workspaceIndex >= 0 && workspaceIndex < workspaces.lastIndex,
-                    ) {
-                        Icon(Icons.Rounded.ChevronRight, stringResource(Res.string.companion_remote_pad_next_workspace_cd))
-                    }
+                        if (workspaces.isEmpty()) {
+                            Text(
+                                stringResource(Res.string.companion_remote_pad_no_active_workspace),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                        } else {
+                            val label = activeWorkspace?.let {
+                                if (it.name == it.id.toString()) {
+                                    stringResource(Res.string.companion_remote_pad_workspace, it.id)
+                                } else {
+                                    stringResource(Res.string.companion_remote_pad_workspace_named, it.id, it.name)
+                                }
+                            } ?: stringResource(Res.string.companion_remote_pad_no_active_workspace)
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    stringResource(Res.string.companion_remote_pad_swipe_or_choose),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        val nextWorkspaceAction = companionWorkspaceSemanticAction(snapshot, enabled, next = true)
+                        IconButton(
+                            onClick = {
+                                companionWorkspaceSemanticAction(latestSnapshot, latestEnabled, next = true)?.let(latestInvoke)
+                            },
+                            enabled = nextWorkspaceAction != null && workspaceIndex >= 0 && workspaceIndex < workspaces.lastIndex,
+                        ) {
+                            Icon(Icons.Rounded.ChevronRight, stringResource(Res.string.companion_remote_pad_next_workspace_cd))
+                        }
                     }
                     if (workspaces.size > 1) {
                         val workspaceChoicesDescription = stringResource(Res.string.companion_remote_pad_workspace_choices_cd)
@@ -344,7 +348,9 @@ internal fun CompanionRemotePad(
                     },
                 ) { Icon(Icons.Rounded.Keyboard, stringResource(Res.string.companion_remote_pad_keyboard_cd)) }
                 if (live) {
-                    IconButton(onClick = { pointerControls = true }) { Icon(Icons.Rounded.TouchApp, stringResource(Res.string.companion_remote_pad_video_controls_cd)) }
+                    IconButton(onClick = {
+                        pointerControls = true
+                    }) { Icon(Icons.Rounded.TouchApp, stringResource(Res.string.companion_remote_pad_video_controls_cd)) }
                 }
                 Box {
                     TextButton(onClick = { moreMenuExpanded = true }, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -429,8 +435,9 @@ private const val WORKSPACE_NEXT_SEMANTIC_ID = "semantic:workspace_next"
 private const val WORKSPACE_PREVIOUS_SEMANTIC_ID = "semantic:workspace_previous"
 
 /** Workspace gestures are available only when the host advertised both input and the semantic action. */
-internal fun companionWorkspaceGestureEnabled(snapshot: DesktopCompanionSnapshot, enabled: Boolean): Boolean =
-    enabled && snapshot.supported && snapshot.shortcuts.any { it.id == WORKSPACE_NEXT_SEMANTIC_ID || it.id == WORKSPACE_PREVIOUS_SEMANTIC_ID }
+internal fun companionWorkspaceGestureEnabled(snapshot: DesktopCompanionSnapshot, enabled: Boolean): Boolean = enabled &&
+    snapshot.supported &&
+    snapshot.shortcuts.any { it.id == WORKSPACE_NEXT_SEMANTIC_ID || it.id == WORKSPACE_PREVIOUS_SEMANTIC_ID }
 
 /** Resolve the host-owned semantic action; never synthesize a compositor shortcut locally. */
 internal fun companionWorkspaceSemanticAction(
@@ -448,12 +455,11 @@ internal fun companionWorkspaceTargetAction(
     snapshot: DesktopCompanionSnapshot,
     enabled: Boolean,
     workspaceId: Int,
-): DesktopCompanionAction? =
-    if (enabled && snapshot.supported && workspaceId > 0) {
-        DesktopCompanionAction("workspace", workspaceId.toString())
-    } else {
-        null
-    }
+): DesktopCompanionAction? = if (enabled && snapshot.supported && workspaceId > 0) {
+    DesktopCompanionAction("workspace", workspaceId.toString())
+} else {
+    null
+}
 
 /** Commit one adjacent semantic workspace action after an intentional horizontal fling. */
 internal fun companionWorkspaceFlingAction(
@@ -462,7 +468,12 @@ internal fun companionWorkspaceFlingAction(
     dragDistance: Float,
     thresholdPx: Float = 48f,
 ): DesktopCompanionAction? {
-    if (!companionWorkspaceGestureEnabled(snapshot, enabled) || !dragDistance.isFinite() || !thresholdPx.isFinite() || thresholdPx <= 0f || abs(dragDistance) < thresholdPx) {
+    if (!companionWorkspaceGestureEnabled(snapshot, enabled) ||
+        !dragDistance.isFinite() ||
+        !thresholdPx.isFinite() ||
+        thresholdPx <= 0f ||
+        abs(dragDistance) < thresholdPx
+    ) {
         return null
     }
     val workspaces = snapshot.workspaces.distinctBy { it.id }.sortedBy { it.id }

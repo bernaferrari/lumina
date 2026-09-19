@@ -1,8 +1,8 @@
 package com.luminaflex.ui.components.session
 
-import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.engine.protocol.DesktopCompanionAction
 import com.luminaflex.engine.protocol.DesktopCompanionShortcut
+import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
 import com.luminaflex.engine.protocol.DesktopCompanionWorkspace
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -93,6 +93,19 @@ class CompanionRemotePadTest {
         assertNull(companionWorkspaceSemanticAction(workspaceSnapshot.copy(shortcuts = emptyList()), true, next = true))
         assertNull(companionWorkspaceSemanticAction(workspaceSnapshot, false, next = true))
         assertNull(companionWorkspaceFlingAction(workspaceSnapshot.copy(supported = false), true, -60f))
-        assertNull(companionWorkspaceFlingAction(workspaceSnapshot.copy(workspaces = workspaceSnapshot.workspaces.map { it.copy(active = it.id == 1) }), true, 60f))
+        assertNull(
+            companionWorkspaceFlingAction(
+                workspaceSnapshot.copy(
+                    workspaces = workspaceSnapshot.workspaces.map {
+                        it.copy(
+                            active =
+                            it.id == 1,
+                        )
+                    },
+                ),
+                true,
+                60f,
+            ),
+        )
     }
 }

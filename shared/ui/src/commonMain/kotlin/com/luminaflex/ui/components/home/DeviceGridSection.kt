@@ -11,13 +11,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.luminaflex.domain.model.AuthenticatedReachability
+import com.luminaflex.domain.model.HostOnlineStatus
 import com.luminaflex.domain.model.Platform
 import com.luminaflex.domain.model.RdpMachine
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.model.TransportPreference
 import com.luminaflex.domain.model.VncMachine
-import com.luminaflex.domain.model.AuthenticatedReachability
-import com.luminaflex.domain.model.HostOnlineStatus
 import com.luminaflex.ui.components.LuminaHostPreviewCard
 import com.luminaflex.ui.preview.HostPreviewStore
 import com.luminaflex.ui.res.*
@@ -138,8 +138,8 @@ internal fun formatLastSeenLabel(lastSeenEpochMs: Long, nowEpochMs: Long): Strin
     return formatRelativeTimeForTest(elapsedMs)
 }
 
-internal fun formatLastSeenLabel(lastSeen: String?): String? {
-    return parseLastSeenEpochMs(lastSeen)?.let { formatLastSeenLabel(it, kotlin.time.Clock.System.now().toEpochMilliseconds()) }
+internal fun formatLastSeenLabel(lastSeen: String?): String? = parseLastSeenEpochMs(lastSeen)?.let {
+    formatLastSeenLabel(it, kotlin.time.Clock.System.now().toEpochMilliseconds())
 }
 
 private sealed interface RelativeTime {

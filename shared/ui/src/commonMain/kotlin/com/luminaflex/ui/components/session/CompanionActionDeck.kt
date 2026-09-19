@@ -71,10 +71,7 @@ internal fun companionDeckColumnCount(layout: CompanionDeckLayout, maxWidth: Flo
 }
 
 /** Only actions that start another host operation conflict with a running one. */
-internal fun companionOperationBlocksAction(
-    action: DesktopCompanionAction,
-    operation: DesktopCompanionOperation?,
-): Boolean {
+internal fun companionOperationBlocksAction(action: DesktopCompanionAction, operation: DesktopCompanionOperation?): Boolean {
     if (operation?.status != "running") return false
     // The host serializes this entire operation family, so mirror that lock
     // for every action that could start another fixed operation.
@@ -91,11 +88,10 @@ internal fun companionOperationUnavailableReason(operation: DesktopCompanionOper
     "${operation?.label?.takeIf { it.isNotBlank() } ?: "Another host operation"} is still running."
 
 @Composable
-private fun localizedCompanionOperationUnavailableReason(operation: DesktopCompanionOperation?): String =
-    stringResource(
-        Res.string.companion_deck_operation_running,
-        operation?.label?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.companion_deck_another_host_operation),
-    )
+private fun localizedCompanionOperationUnavailableReason(operation: DesktopCompanionOperation?): String = stringResource(
+    Res.string.companion_deck_operation_running,
+    operation?.label?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.companion_deck_another_host_operation),
+)
 
 @Composable
 internal fun CompanionActionDeck(
@@ -123,7 +119,10 @@ internal fun CompanionActionDeck(
     Column(verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(stringResource(Res.string.companion_deck_title), style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium)
+                Text(
+                    stringResource(Res.string.companion_deck_title),
+                    style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineMedium,
+                )
             }
             TextButton(onClick = { editing = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Rounded.Tune, null, Modifier.size(18.dp))
@@ -139,8 +138,11 @@ internal fun CompanionActionDeck(
         if (pads.isEmpty()) {
             Text(
                 stringResource(
-                    if (compact) Res.string.companion_deck_no_actions_pinned
-                    else Res.string.companion_deck_empty_description,
+                    if (compact) {
+                        Res.string.companion_deck_no_actions_pinned
+                    } else {
+                        Res.string.companion_deck_empty_description
+                    },
                 ),
                 style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
             )
@@ -386,7 +388,11 @@ internal fun DeckEditorContent(
     LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "heading") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(Res.string.companion_deck_editor_title), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                Text(
+                    stringResource(Res.string.companion_deck_editor_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.weight(1f),
+                )
                 TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(stringResource(Res.string.done))
                 }
@@ -411,8 +417,11 @@ internal fun DeckEditorContent(
                         val optionLabel = companionDeckLayoutLabel(option)
                         val layoutContentDescription = stringResource(Res.string.companion_deck_layout_content_description, optionLabel)
                         val layoutStateDescription = stringResource(
-                            if (layout == option) Res.string.companion_deck_layout_selected
-                            else Res.string.companion_deck_layout_not_selected,
+                            if (layout == option) {
+                                Res.string.companion_deck_layout_selected
+                            } else {
+                                Res.string.companion_deck_layout_not_selected
+                            },
                         )
                         FilterChip(
                             selected = layout == option,
@@ -431,7 +440,9 @@ internal fun DeckEditorContent(
         item(key = "search") {
             OutlinedTextField(query, {
                 query = it
-            }, label = { Text(stringResource(Res.string.companion_deck_find_action)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            }, label = {
+                Text(stringResource(Res.string.companion_deck_find_action))
+            }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         }
         if (choices.isEmpty()) {
             item(key = "empty") {

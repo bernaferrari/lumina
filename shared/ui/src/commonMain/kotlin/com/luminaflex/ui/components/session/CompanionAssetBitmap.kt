@@ -43,7 +43,8 @@ private class CompanionAssetBitmapCache {
     }
 
     fun put(key: CompanionAssetCacheKey, bitmap: ImageBitmap, inputBytes: Long, decodedBytes: Long) {
-        if (inputBytes <= 0L || decodedBytes <= 0L ||
+        if (inputBytes <= 0L ||
+            decodedBytes <= 0L ||
             inputBytes > COMPANION_ASSET_CACHE_MAX_INPUT_BYTES ||
             decodedBytes > COMPANION_ASSET_CACHE_MAX_DECODED_BYTES
         ) {
@@ -58,9 +59,11 @@ private class CompanionAssetBitmapCache {
         }
 
         while (entries.isNotEmpty() &&
-            (entries.size >= COMPANION_ASSET_CACHE_MAX_ENTRIES ||
-                this.inputBytes + inputBytes > COMPANION_ASSET_CACHE_MAX_INPUT_BYTES ||
-                this.decodedBytes + decodedBytes > COMPANION_ASSET_CACHE_MAX_DECODED_BYTES)
+            (
+                entries.size >= COMPANION_ASSET_CACHE_MAX_ENTRIES ||
+                    this.inputBytes + inputBytes > COMPANION_ASSET_CACHE_MAX_INPUT_BYTES ||
+                    this.decodedBytes + decodedBytes > COMPANION_ASSET_CACHE_MAX_DECODED_BYTES
+                )
         ) {
             val oldest = entries.removeAt(0)
             this.inputBytes -= oldest.inputBytes

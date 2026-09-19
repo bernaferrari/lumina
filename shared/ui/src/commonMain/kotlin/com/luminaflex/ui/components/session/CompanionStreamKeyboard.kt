@@ -142,8 +142,11 @@ internal fun CompanionStreamKeyboard(
         if (onPaste != null) Res.string.companion_text_paste_focused else Res.string.companion_text_input_focused,
     )
     val textInputNotFocused = stringResource(
-        if (onPaste != null) Res.string.companion_keyboard_text_paste_not_focused
-        else Res.string.companion_keyboard_text_input_not_focused,
+        if (onPaste != null) {
+            Res.string.companion_keyboard_text_paste_not_focused
+        } else {
+            Res.string.companion_keyboard_text_input_not_focused
+        },
     )
     val textInputLabel = stringResource(
         if (onPaste != null) Res.string.companion_text_paste_label else Res.string.companion_text_input_label,

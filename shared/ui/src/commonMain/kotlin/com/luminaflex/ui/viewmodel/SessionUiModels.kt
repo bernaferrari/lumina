@@ -1,7 +1,7 @@
 package com.luminaflex.ui.viewmodel
 
-import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.CompanionDeckLayout
+import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.ConnectivityPath
 import com.luminaflex.domain.model.RemoteDisplay
 import com.luminaflex.domain.model.RemotePointerMode
