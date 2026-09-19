@@ -18,6 +18,11 @@ object EnrollmentLimits {
     const val MAX_PERMISSIONS = 8
     const val MAX_ACTIVE_INVITATIONS = 64
     const val MAX_INVITATION_TTL_MILLIS = 15 * 60 * 1_000L
+    const val MAX_SNAPSHOT_RECORDS = 4_096
+}
+
+object EnrollmentSnapshotVersions {
+    const val CURRENT = 1
 }
 
 @Serializable
@@ -59,6 +64,8 @@ enum class EnrollmentErrorCode(val safeMessage: String) {
     DEVICE_ALREADY_ENROLLED("The device is already enrolled for this scope."),
     ENROLLMENT_NOT_FOUND("The device enrollment is no longer available."),
     ENROLLMENT_REVOKED("The device enrollment has been revoked."),
+    INVALID_SNAPSHOT("The enrollment recovery state is invalid."),
+    SNAPSHOT_VERSION_UNSUPPORTED("The enrollment recovery state is unsupported."),
     PROOF_INVALID("The enrollment proof could not be accepted."),
     PROOF_UNAVAILABLE("Enrollment verification is temporarily unavailable."),
 }
@@ -115,6 +122,30 @@ data class EnrollmentDeviceRecord(
     val scope: EnrollmentScopeRecord,
     val enrolledAtEpochMs: Long,
     val status: EnrollmentDeviceStatus = EnrollmentDeviceStatus.ACTIVE,
+    /** Empty only for pre-snapshot callers; restore rejects records without provenance. */
+    val invitationId: String = "",
+)
+
+@Serializable
+data class EnrollmentInvitationSnapshot(
+    val invitation: EnrollmentInvitation,
+    val status: EnrollmentInvitationStatus,
+)
+
+/**
+ * Versioned recovery boundary for the lifecycle state.
+ *
+ * Persistence is deliberately outside this module. A persistence adapter can
+ * serialize this value, write it atomically, and restore it after a restart;
+ * [EnrollmentLifecycle.restore] validates the complete graph before changing
+ * live state.
+ */
+@Serializable
+data class EnrollmentStateSnapshot(
+    val schemaVersion: Int = EnrollmentSnapshotVersions.CURRENT,
+    val scopes: List<EnrollmentScopeRecord> = emptyList(),
+    val invitations: List<EnrollmentInvitationSnapshot> = emptyList(),
+    val enrollments: List<EnrollmentDeviceRecord> = emptyList(),
 )
 
 @Serializable
@@ -285,6 +316,7 @@ class EnrollmentLifecycle(
         val record = EnrollmentDeviceRecord(
             identity = request.device,
             scope = scope,
+            invitationId = state.invitation.invitationId,
             enrolledAtEpochMs = now,
         )
         state.status = EnrollmentInvitationStatus.CONSUMED
@@ -353,6 +385,106 @@ class EnrollmentLifecycle(
     /** Marks all invitations whose deadline has passed and returns the count changed. */
     fun expireInvitations(): Int = expireInvitationsAt(nowEpochMs())
 
+    fun snapshot(): EnrollmentStateSnapshot = EnrollmentStateSnapshot(
+        scopes = scopes.values.toList(),
+        invitations = invitations.values.map { state ->
+            EnrollmentInvitationSnapshot(state.invitation, state.status)
+        },
+        enrollments = enrollments.values.toList(),
+    )
+
+    /**
+     * Restores a previously captured state atomically. Expired issued
+     * invitations are reconciled during restore; every other invalid or
+     * inconsistent record rejects the whole snapshot without mutation.
+     */
+    fun restore(snapshot: EnrollmentStateSnapshot): EnrollmentResult<Unit> {
+        if (snapshot.schemaVersion != EnrollmentSnapshotVersions.CURRENT) {
+            return EnrollmentResult.Rejected(
+                EnrollmentError(EnrollmentErrorCode.SNAPSHOT_VERSION_UNSUPPORTED),
+            )
+        }
+        if (snapshot.scopes.size > EnrollmentLimits.MAX_SNAPSHOT_RECORDS ||
+            snapshot.invitations.size > EnrollmentLimits.MAX_SNAPSHOT_RECORDS ||
+            snapshot.enrollments.size > EnrollmentLimits.MAX_SNAPSHOT_RECORDS
+        ) {
+            return EnrollmentResult.Rejected(EnrollmentError(EnrollmentErrorCode.INVALID_SNAPSHOT))
+        }
+
+        val now = nowEpochMs()
+        val restoredScopes = linkedMapOf<String, EnrollmentScopeRecord>()
+        for (scope in snapshot.scopes) {
+            if (validateScope(scope) != null || restoredScopes.put(scope.scopeId, scope) != null) {
+                return EnrollmentResult.Rejected(EnrollmentError(EnrollmentErrorCode.INVALID_SNAPSHOT))
+            }
+        }
+
+        val restoredInvitations = linkedMapOf<String, InvitationState>()
+        for (entry in snapshot.invitations) {
+            val invitation = entry.invitation
+            if (validateInvitation(invitation) != null ||
+                invitation.issuedAtEpochMs > now ||
+                !restoredScopes.containsKey(invitation.scopeId) ||
+                restoredInvitations.containsKey(invitation.invitationId)
+            ) {
+                return EnrollmentResult.Rejected(EnrollmentError(EnrollmentErrorCode.INVALID_SNAPSHOT))
+            }
+            val status = if (entry.status == EnrollmentInvitationStatus.ISSUED &&
+                now >= invitation.expiresAtEpochMs
+            ) {
+                EnrollmentInvitationStatus.EXPIRED
+            } else {
+                entry.status
+            }
+            restoredInvitations[invitation.invitationId] = InvitationState(invitation, status)
+        }
+
+        if (restoredInvitations.values.count { it.status == EnrollmentInvitationStatus.ISSUED } >
+            EnrollmentLimits.MAX_ACTIVE_INVITATIONS
+        ) {
+            return EnrollmentResult.Rejected(EnrollmentError(EnrollmentErrorCode.INVALID_SNAPSHOT))
+        }
+
+        val enrollmentCountsByInvitation = mutableMapOf<String, Int>()
+        val restoredEnrollments = linkedMapOf<EnrollmentKey, EnrollmentDeviceRecord>()
+        for (record in snapshot.enrollments) {
+            val identityError = validateDevice(record.identity)
+            val invitation = restoredInvitations[record.invitationId]
+            val scope = restoredScopes[record.scope.scopeId]
+            val key = EnrollmentKey(record.identity.deviceId, record.scope.scopeId)
+            if (identityError != null ||
+                !isIdentifier(record.invitationId) ||
+                record.enrolledAtEpochMs < 0L ||
+                scope == null ||
+                record.scope != scope ||
+                invitation == null ||
+                invitation.invitation.scopeId != record.scope.scopeId ||
+                invitation.status != EnrollmentInvitationStatus.CONSUMED ||
+                restoredEnrollments.put(key, record) != null
+            ) {
+                return EnrollmentResult.Rejected(EnrollmentError(EnrollmentErrorCode.INVALID_SNAPSHOT))
+            }
+            enrollmentCountsByInvitation[record.invitationId] =
+                (enrollmentCountsByInvitation[record.invitationId] ?: 0) + 1
+        }
+
+        if (restoredInvitations.values.any { state ->
+                state.status == EnrollmentInvitationStatus.CONSUMED &&
+                    enrollmentCountsByInvitation[state.invitation.invitationId] != 1
+            }
+        ) {
+            return EnrollmentResult.Rejected(EnrollmentError(EnrollmentErrorCode.INVALID_SNAPSHOT))
+        }
+
+        scopes.clear()
+        scopes.putAll(restoredScopes)
+        invitations.clear()
+        invitations.putAll(restoredInvitations)
+        enrollments.clear()
+        enrollments.putAll(restoredEnrollments)
+        return EnrollmentResult.Accepted(Unit)
+    }
+
     fun invitationStatus(invitationId: String): EnrollmentInvitationStatus? =
         invitations[invitationId]?.status
 
@@ -400,16 +532,22 @@ class EnrollmentLifecycle(
         if (!isIdentifier(request.invitationId) || !isIdentifier(request.requestedScopeId)) {
             return EnrollmentError(EnrollmentErrorCode.INVALID_INVITATION)
         }
-        val device = request.device
+        if (validateDevice(request.device) != null) {
+            return EnrollmentError(EnrollmentErrorCode.INVALID_DEVICE_IDENTITY)
+        }
+        if (!isOpaque(request.proof)) {
+            return EnrollmentError(EnrollmentErrorCode.PROOF_INVALID)
+        }
+        return null
+    }
+
+    private fun validateDevice(device: EnrollmentDeviceIdentity): EnrollmentError? {
         if (!isIdentifier(device.deviceId) ||
             !isIdentifier(device.keyId) ||
             !isOpaque(device.publicKey, EnrollmentLimits.MAX_PUBLIC_KEY_LENGTH) ||
             !isDisplayName(device.displayName)
         ) {
             return EnrollmentError(EnrollmentErrorCode.INVALID_DEVICE_IDENTITY)
-        }
-        if (!isOpaque(request.proof)) {
-            return EnrollmentError(EnrollmentErrorCode.PROOF_INVALID)
         }
         return null
     }
