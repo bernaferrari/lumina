@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 #[cfg(feature = "vnc-sftp")]
@@ -15,7 +16,26 @@ struct VncSessionState {
     desktop_name: String,
 }
 
-static VNC: Mutex<Option<VncSessionState>> = Mutex::new(None);
+/// The legacy VNC surface predates native session handles and therefore still
+/// exposes one active session.  Keep a monotonically increasing generation
+/// beside it so a caller that captures a token cannot later tear down a
+/// replacement session.  The old `vnc_disconnect` remains an intentionally
+/// unguarded compatibility facade; new callers should use the tokenized pair
+/// below until the whole VNC API can accept an owned handle.
+struct SessionSlot<T> {
+    generation: u64,
+    state: T,
+}
+
+type VncSessionSlot = SessionSlot<VncSessionState>;
+
+static VNC: Mutex<Option<VncSessionSlot>> = Mutex::new(None);
+static VNC_NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+#[derive(uniffi::Record, Clone)]
+pub struct LuminaVncSessionToken {
+    pub generation: u64,
+}
 /// Open SSH local forwards (`ssh -L`) keyed by id. Gated behind `vnc-sftp`
 /// (same feature as SFTP — both pull in `ssh2`).
 #[cfg(feature = "vnc-sftp")]
@@ -80,8 +100,24 @@ pub fn vnc_connect_config(config: LuminaVncConnectConfig) -> Result<(), LuminaFf
         desktop_name: client.desktop_name().to_string(),
         client,
     };
-    *VNC.lock().map_err(|_| LuminaFfiError::Transport)? = Some(state);
+    let generation = next_vnc_generation();
+    *VNC.lock().map_err(|_| LuminaFfiError::Transport)? =
+        Some(VncSessionSlot { generation, state });
     Ok(())
+}
+
+/// Return the generation of the current legacy VNC session.
+///
+/// This is an additive ownership seam for callers that may reconnect
+/// concurrently.  A token is only valid for the exact active generation and
+/// is rejected after replacement or disconnect.
+#[uniffi::export]
+pub fn vnc_session_token() -> Result<LuminaVncSessionToken, LuminaFfiError> {
+    let guard = VNC.lock().map_err(|_| LuminaFfiError::Transport)?;
+    let slot = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
+    Ok(LuminaVncSessionToken {
+        generation: slot.generation,
+    })
 }
 
 #[uniffi::export]
@@ -89,6 +125,19 @@ pub fn vnc_disconnect() {
     if let Ok(mut guard) = VNC.lock() {
         *guard = None;
     }
+}
+
+/// Disconnect only the VNC session identified by `token`.
+///
+/// A stale token is deliberately reported as `NotInitialized` and leaves the
+/// current session untouched.  This is the only safe close operation available
+/// without changing every legacy VNC operation to accept an owned handle.
+#[uniffi::export]
+pub fn vnc_disconnect_for_session(token: LuminaVncSessionToken) -> Result<(), LuminaFfiError> {
+    let mut guard = VNC.lock().map_err(|_| LuminaFfiError::Transport)?;
+    take_if_generation(&mut guard, token.generation)
+        .map(|_| ())
+        .ok_or(LuminaFfiError::NotInitialized)
 }
 
 #[uniffi::export]
@@ -174,9 +223,9 @@ pub fn vnc_poll(
     clipboard_callback: Box<dyn LuminaVncClipboardCallback>,
 ) -> Result<Option<LuminaVideoFrame>, LuminaFfiError> {
     let mut guard = VNC.lock().map_err(|_| LuminaFfiError::Transport)?;
-    let state = guard.as_mut().ok_or(LuminaFfiError::NotInitialized)?;
+    let slot = guard.as_mut().ok_or(LuminaFfiError::NotInitialized)?;
     let mut frame_size: Option<(u16, u16)> = None;
-    state
+    slot.state
         .client
         .read_server_message(
             &mut |_, width, height| {
@@ -196,7 +245,7 @@ pub fn vnc_poll(
         )
         .map_err(|_| LuminaFfiError::Transport)?;
     Ok(frame_size.map(|(width, height)| {
-        let rgba = state.client.copy_framebuffer_rgba();
+        let rgba = slot.state.client.copy_framebuffer_rgba();
         LuminaVideoFrame {
             width: width as u32,
             height: height as u32,
@@ -352,14 +401,52 @@ fn with_vnc<T>(
     operation: impl FnOnce(&VncSessionState) -> Result<T, LuminaFfiError>,
 ) -> Result<T, LuminaFfiError> {
     let guard = VNC.lock().map_err(|_| LuminaFfiError::Transport)?;
-    let state = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
-    operation(state)
+    let slot = guard.as_ref().ok_or(LuminaFfiError::NotInitialized)?;
+    operation(&slot.state)
 }
 
 fn with_vnc_mut<T>(
     operation: impl FnOnce(&mut VncSessionState) -> Result<T, LuminaFfiError>,
 ) -> Result<T, LuminaFfiError> {
     let mut guard = VNC.lock().map_err(|_| LuminaFfiError::Transport)?;
-    let state = guard.as_mut().ok_or(LuminaFfiError::NotInitialized)?;
-    operation(state)
+    let slot = guard.as_mut().ok_or(LuminaFfiError::NotInitialized)?;
+    operation(&mut slot.state)
+}
+
+fn next_vnc_generation() -> u64 {
+    VNC_NEXT_GENERATION
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |generation| {
+            Some(generation.wrapping_add(1).max(1))
+        })
+        .expect("generation update always returns a value")
+}
+
+fn take_if_generation<T>(slot: &mut Option<SessionSlot<T>>, generation: u64) -> Option<T> {
+    if slot
+        .as_ref()
+        .is_some_and(|current| current.generation == generation)
+    {
+        slot.take().map(|current| current.state)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn stale_generation_cannot_clear_replacement() {
+        let mut slot = Some(super::SessionSlot {
+            generation: 2,
+            state: "replacement",
+        });
+
+        assert_eq!(super::take_if_generation(&mut slot, 1), None);
+        assert_eq!(
+            slot.as_ref().map(|current| current.state),
+            Some("replacement")
+        );
+        assert_eq!(super::take_if_generation(&mut slot, 2), Some("replacement"));
+        assert!(slot.is_none());
+    }
 }
