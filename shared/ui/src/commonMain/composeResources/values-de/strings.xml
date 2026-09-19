@@ -322,4 +322,25 @@
     <string name="permission_action_clipboard">Zwischenablagesynchronisierung</string>
     <string name="permission_action_tunnel">Netzwerktunnel</string>
     <string name="permission_action_chat">Chat</string>
+    <string name="companion_remote_pad_resize_cd">Vorschau und Fernsteuerung anpassen. Für Teilungsoptionen tippen.</string>
+    <string name="companion_remote_pad_switcher_cd">Arbeitsbereichswechsler. Nach links oder rechts wischen, um den Arbeitsbereich zu wechseln.</string>
+    <string name="companion_remote_pad_previous_workspace_cd">Vorheriger Arbeitsbereich</string>
+    <string name="companion_remote_pad_next_workspace_cd">Nächster Arbeitsbereich</string>
+    <string name="companion_remote_pad_no_active_workspace">Kein aktiver Arbeitsbereich</string>
+    <string name="companion_remote_pad_workspace">Arbeitsbereich %1$d</string>
+    <string name="companion_remote_pad_workspace_named">%1$d · %2$s</string>
+    <string name="companion_remote_pad_swipe_or_choose">Wischen oder unten auswählen</string>
+    <string name="companion_remote_pad_workspace_choices_cd">Arbeitsbereichsauswahl</string>
+    <string name="companion_remote_pad_current_workspace">%1$s, aktueller Arbeitsbereich</string>
+    <string name="companion_remote_pad_switch_to_workspace">Zu %1$s wechseln</string>
+    <string name="companion_remote_pad_windows">Fenster</string>
+    <string name="companion_remote_pad_keyboard_cd">Desktop-Tastatur</string>
+    <string name="companion_remote_pad_video_controls_cd">Direkt im Video steuern</string>
+    <string name="companion_remote_pad_more_controls_cd">Weitere Steuerelemente</string>
+    <string name="companion_remote_pad_more_controls">Weitere Steuerelemente</string>
+    <string name="companion_remote_pad_balanced_preview">Ausgewogene Vorschau</string>
+    <string name="companion_remote_pad_more_preview">Mehr Vorschau</string>
+    <string name="companion_remote_pad_fullscreen">Vollbild</string>
+    <string name="companion_remote_pad_tile_window">Fenster anordnen</string>
+    <string name="companion_remote_pad_float_window">Fenster schweben lassen</string>
 </resources>
