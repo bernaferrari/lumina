@@ -21,7 +21,7 @@ use crate::errors::LuminaFfiError;
 use crate::transport_registry::NativeTransportKind;
 use crate::types::{
     AudioCallback, ChatCallback, ClipboardCallback, CollabCallback, EncodedPacketCallback,
-    FileTransferCallback, FrameCallback, LuminaDisplay, MetricsCallback,
+    FileTransferCallback, FrameCallback, LuminaDisplay, LuminaRemoteDirListing, MetricsCallback,
 };
 use crate::{
     client_handshake,
@@ -325,6 +325,26 @@ impl NativeViewerSession {
                 payload,
             }),
         )
+    }
+
+    pub fn fetch_remote_directory(
+        &self,
+        path: String,
+    ) -> Result<LuminaRemoteDirListing, LuminaFfiError> {
+        crate::file_api::fetch_remote_directory_for(&self.lease, path)
+    }
+
+    pub fn request_remote_file_download(&self, path: String) -> Result<String, LuminaFfiError> {
+        crate::file_api::request_remote_file_download_for(&self.lease, path)
+    }
+
+    pub fn start_file_transfer(
+        &self,
+        path: String,
+        direction: String,
+        remote_path: Option<String>,
+    ) -> Result<String, LuminaFfiError> {
+        crate::file_api::start_file_transfer_for(&self.lease, path, direction, remote_path)
     }
 
     /// Send a semantic desktop action through this session's control stream.

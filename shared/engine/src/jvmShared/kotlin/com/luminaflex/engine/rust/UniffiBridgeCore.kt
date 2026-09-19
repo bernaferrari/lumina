@@ -710,7 +710,7 @@ internal object UniffiBridgeCore {
         stride = frame.stride.toInt(),
     )
 
-    private fun toRemoteDirectoryListing(listing: uniffi.lumina_ffi.LuminaRemoteDirListing): RemoteDirectoryListing =
+    internal fun toRemoteDirectoryListing(listing: uniffi.lumina_ffi.LuminaRemoteDirListing): RemoteDirectoryListing =
         RemoteDirectoryListing(
             currentPath = listing.currentPath,
             parentPath = listing.parentPath,
@@ -788,6 +788,14 @@ internal class NativeViewerSessionAdapter private constructor(
     fun stopAudio() = native.stopAudio()
 
     fun sendAudio(samples: ByteArray) = native.sendAudio(samples)
+
+    fun startFileTransfer(path: String, direction: String, remotePath: String?): String =
+        native.startFileTransfer(path, direction, remotePath)
+
+    fun fetchRemoteDirectory(path: String): RemoteDirectoryListing =
+        UniffiBridgeCore.toRemoteDirectoryListing(native.fetchRemoteDirectory(path))
+
+    fun requestRemoteFileDownload(path: String): String = native.requestRemoteFileDownload(path)
 
     fun desktopCompanionRequest(actionJson: String): String = native.desktopCompanionRequest(actionJson)
 

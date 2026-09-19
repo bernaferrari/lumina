@@ -206,14 +206,18 @@ actual class RustEngineBridge actual constructor(
         UniffiBridgeCore.setIncomingDirectory(path)
     }
 
-    actual fun startFileTransfer(path: String, direction: String): String = UniffiBridgeCore.startFileTransfer(path, direction)
+    actual fun startFileTransfer(path: String, direction: String): String =
+        viewerSession?.startFileTransfer(path, direction, null) ?: UniffiBridgeCore.startFileTransfer(path, direction)
 
     actual fun startFileTransferTo(path: String, direction: String, remotePath: String?): String =
-        UniffiBridgeCore.startFileTransferTo(path, direction, remotePath)
+        viewerSession?.startFileTransfer(path, direction, remotePath)
+            ?: UniffiBridgeCore.startFileTransferTo(path, direction, remotePath)
 
-    actual fun fetchRemoteDirectory(path: String) = UniffiBridgeCore.fetchRemoteDirectory(path)
+    actual fun fetchRemoteDirectory(path: String) =
+        viewerSession?.fetchRemoteDirectory(path) ?: UniffiBridgeCore.fetchRemoteDirectory(path)
 
-    actual fun requestRemoteFileDownload(path: String): String = UniffiBridgeCore.requestRemoteFileDownload(path)
+    actual fun requestRemoteFileDownload(path: String): String =
+        viewerSession?.requestRemoteFileDownload(path) ?: UniffiBridgeCore.requestRemoteFileDownload(path)
 
     actual fun getDisplays(): List<RemoteDisplay> =
         viewerSession?.displays() ?: UniffiBridgeCore.getDisplays()
