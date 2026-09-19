@@ -6,6 +6,7 @@ import com.luminaflex.domain.model.ConnectivityPath
 import com.luminaflex.domain.model.RemoteDisplay
 import com.luminaflex.domain.model.RemotePointerMode
 import com.luminaflex.domain.model.StreamMetrics
+import com.luminaflex.domain.model.VideoCodec
 import com.luminaflex.domain.model.ViewportPreset
 import com.luminaflex.domain.model.VncAuthMode
 import com.luminaflex.domain.security.SessionPermissions
@@ -113,6 +114,8 @@ data class SessionUiState(
     val sunshinePairing: Boolean = false,
     val sunshinePairingPin: String? = null,
     val sunshineErrorMessage: String? = null,
+    /** The codec selected by the owned Sunshine stream, retained for safe diagnostics only. */
+    val sunshineSelectedCodec: VideoCodec? = null,
     /** Video is enabled for each newly opened session; the Deck can opt out explicitly. */
     val sunshineVideoEnabled: Boolean = true,
 )

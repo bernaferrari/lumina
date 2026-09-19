@@ -22,6 +22,7 @@ import com.luminaflex.domain.model.CompanionDeckLayout
 import com.luminaflex.engine.protocol.*
 import com.luminaflex.engine.sunshine.SunshineStreamController
 import com.luminaflex.engine.sunshine.SunshineStreamState
+import com.luminaflex.domain.model.SessionDiagnosticReport
 import kotlinx.coroutines.delay
 import kotlin.math.max
 import kotlin.math.pow
@@ -72,6 +73,10 @@ internal fun SessionControlDeck(
     onMoveFavorite: (String, Int) -> Unit = { _, _ -> },
     deckLayout: CompanionDeckLayout = CompanionDeckLayout.AUTO,
     onDeckLayoutChange: (CompanionDeckLayout) -> Unit = {},
+    diagnosticReport: SessionDiagnosticReport? = null,
+    diagnosticsAdvanced: Boolean = false,
+    onDiagnosticRetry: (() -> Unit)? = null,
+    onDiagnosticReconnect: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     if (!visible) return
@@ -351,6 +356,15 @@ internal fun SessionControlDeck(
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
+                            )
+                        }
+                        diagnosticReport?.let { report ->
+                            SessionDiagnosticsPanel(
+                                report = report,
+                                advanced = diagnosticsAdvanced,
+                                onRetry = onDiagnosticRetry,
+                                onReconnect = onDiagnosticReconnect,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             )
                         }
                         if (snapshot?.supported == true) {

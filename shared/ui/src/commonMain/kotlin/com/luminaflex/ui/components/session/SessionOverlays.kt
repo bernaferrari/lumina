@@ -28,6 +28,7 @@ import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.model.VncAuthMode
 import com.luminaflex.domain.security.SessionPermissions
+import com.luminaflex.domain.model.SessionDiagnosticReport
 import com.luminaflex.ui.components.LuminaGlassMetricsPanel
 import com.luminaflex.ui.components.LuminaPathChip
 import com.luminaflex.ui.components.LuminaRdpPasswordDialog
@@ -240,6 +241,9 @@ internal fun SessionTopOverlay(
     pathLabel: String?,
     showControlsHint: Boolean,
     onDismissControlsHint: () -> Unit,
+    diagnosticReport: SessionDiagnosticReport? = null,
+    onDiagnosticRetry: (() -> Unit)? = null,
+    onDiagnosticReconnect: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -254,6 +258,15 @@ internal fun SessionTopOverlay(
             companionDeckVisible = state.companionDeckVisible,
             onToggleCompanionDeck = { viewModel.toggleCompanionDeck() },
         )
+
+        diagnosticReport?.let { report ->
+            SessionDiagnosticsPanel(
+                report = report,
+                advanced = config.features.developerMode,
+                onRetry = onDiagnosticRetry,
+                onReconnect = onDiagnosticReconnect,
+            )
+        }
 
         if (showControlsHint && state.connectionStatus == ConnectionStatus.CONNECTED) {
             SessionControlsHint(

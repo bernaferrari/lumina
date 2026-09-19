@@ -1,5 +1,9 @@
 package com.luminaflex.engine.sunshine
 
+import com.luminaflex.domain.model.DiagnosticCodecStatus
+import com.luminaflex.domain.model.DiagnosticFailureCode
+import com.luminaflex.domain.model.DiagnosticFrameAgeState
+import com.luminaflex.domain.model.DiagnosticRemedy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
@@ -50,6 +54,8 @@ class SunshineSessionTest {
         )
         assertEquals(SunshineSessionDiagnosticCode.HOST_BUSY, session.state.value.diagnostic?.code)
         assertEquals(SunshineSessionRecoveryState.RECONNECT_REQUIRED, session.state.value.recoveryState)
+        assertEquals(DiagnosticFailureCode.HOST_BUSY, session.state.value.diagnosticReport?.recovery?.code)
+        assertEquals(listOf(DiagnosticRemedy.RECONNECT), session.state.value.diagnosticReport?.recovery?.remedies)
         session.close()
     }
 
@@ -65,6 +71,7 @@ class SunshineSessionTest {
         waitFor { session.state.value.phase == SunshineStreamPhase.FAILED }
         assertEquals(SunshineSessionDiagnosticCode.PERMISSION_REQUIRED, session.state.value.diagnostic?.code)
         assertEquals(SunshineSessionRecoveryState.PERMISSION_REQUIRED, session.state.value.recoveryState)
+        assertEquals(DiagnosticFailureCode.PERMISSION_REQUIRED, session.state.value.diagnosticReport?.recovery?.code)
         assertEquals("Permission is required to use this session.", session.state.value.error)
         assertFalse(session.state.value.error.orEmpty().contains("top-secret"))
         assertFalse(session.state.value.error.orEmpty().contains("example.invalid"))
@@ -155,6 +162,8 @@ class SunshineSessionTest {
         session.start(request())
         waitFor { session.state.value.phase == SunshineStreamPhase.STREAMING }
 
+        assertEquals(DiagnosticCodecStatus.AVAILABLE, session.state.value.diagnosticReport?.codec?.status)
+        assertEquals(DiagnosticFrameAgeState.FRESH, session.state.value.diagnosticReport?.frame?.state)
         val screenshot = assertNotNull(session.state.value.lastFrame)
         assertEquals(2, screenshot.width)
         assertEquals(1, screenshot.height)
