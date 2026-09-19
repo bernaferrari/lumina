@@ -156,15 +156,11 @@ kotlin {
 
 kotlin.sourceSets {
     named("commonMain") {
-        kotlin.srcDir(generatedRuntimeIdentityDir)
+        kotlin.srcDir(generateRuntimeIdentity)
     }
     named("jvmShared") {
         kotlin.srcDir("generated/uniffi/uniffi/lumina_ffi")
     }
-}
-
-tasks.matching { it.name.startsWith("compile") && it.name.contains("Kotlin") }.configureEach {
-    dependsOn(generateRuntimeIdentity)
 }
 
 tasks.named("cinteropLuminaFfiIosSimulatorArm64") {
