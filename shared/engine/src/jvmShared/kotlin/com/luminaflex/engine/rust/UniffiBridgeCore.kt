@@ -12,6 +12,7 @@ import uniffi.lumina_ffi.ChatCallback
 import uniffi.lumina_ffi.ClipboardCallback
 import uniffi.lumina_ffi.CollabCallback
 import uniffi.lumina_ffi.FileTransferCallback
+import uniffi.lumina_ffi.FrameCallback
 import uniffi.lumina_ffi.LuminaDiscoveredHost
 import uniffi.lumina_ffi.LuminaDisplay
 import uniffi.lumina_ffi.LuminaEncodedPacket
@@ -20,6 +21,7 @@ import uniffi.lumina_ffi.LuminaVncClipboardCallback
 import uniffi.lumina_ffi.LuminaVncConnectConfig
 import uniffi.lumina_ffi.LuminaVncSshConfig
 import uniffi.lumina_ffi.MetricsCallback
+import uniffi.lumina_ffi.NativeViewerSession
 
 internal object UniffiBridgeCore {
     fun runtimeIdentity(): String = uniffi.lumina_ffi.runtimeIdentity()
@@ -731,4 +733,130 @@ internal object UniffiBridgeCore {
             },
             error = listing.error,
         )
+}
+
+/**
+ * Small JVM-side adapter for the generated explicit viewer handle. Keeping
+ * callback conversion here lets platform bridges own only session lifecycle
+ * and routing, while legacy free-function helpers remain unchanged.
+ */
+internal class NativeViewerSessionAdapter private constructor(
+    private val native: NativeViewerSession,
+) {
+    companion object {
+        fun open(sessionId: String, relayEndpoint: String?, capabilitiesJson: String): NativeViewerSessionAdapter =
+            NativeViewerSessionAdapter(NativeViewerSession.open(sessionId, relayEndpoint, capabilitiesJson))
+    }
+
+    fun connect() = native.connect()
+
+    fun disconnect() = native.disconnect()
+
+    fun close() = native.close()
+
+    fun setCredential(credential: String?) = native.setCredential(credential)
+
+    fun sendInput(serialized: String) = native.sendInput(serialized)
+
+    fun sendTextInput(text: String) = native.sendTextInput(text)
+
+    fun displays(): List<RemoteDisplay> = native.displays().map(UniffiBridgeCore::toRemoteDisplay)
+
+    fun startFramePump(callback: (RustVideoFrame) -> Unit) {
+        native.startFramePump(
+            object : FrameCallback {
+                override fun onFrame(frame: LuminaVideoFrame) {
+                    callback(
+                        RustVideoFrame(
+                            width = frame.width.toInt(),
+                            height = frame.height.toInt(),
+                            timestampUs = frame.timestampUs.toLong(),
+                            data = frame.data,
+                            stride = frame.stride.toInt(),
+                        ),
+                    )
+                }
+            },
+        )
+    }
+
+    fun startMetricsPump(callback: (RustStreamMetrics) -> Unit) {
+        native.startMetricsPump(
+            object : MetricsCallback {
+                override fun onMetrics(metrics: uniffi.lumina_ffi.LuminaStreamMetrics) {
+                    callback(
+                        RustStreamMetrics(
+                            latencyMs = metrics.latencyMs,
+                            fps = metrics.fps,
+                            bitrateKbps = metrics.bitrateKbps,
+                            packetLoss = metrics.packetLoss,
+                            jitterMs = metrics.jitterMs,
+                            deliveredFrames = metrics.deliveredFrames.toLong(),
+                            deliveredFps = metrics.deliveredFps,
+                            decodedFrames = metrics.decodedFrames.toLong(),
+                            decodedFps = metrics.decodedFps,
+                            presentedFrames = metrics.presentedFrames.toLong(),
+                            presentedFps = metrics.presentedFps,
+                            frameAgeMs = metrics.frameAgeMs,
+                            queueDepth = metrics.queueDepth.toInt(),
+                            queueCapacity = metrics.queueCapacity.toInt(),
+                            backpressureMs = metrics.backpressureMs,
+                            backpressureEvents = metrics.backpressureEvents.toLong(),
+                        ),
+                    )
+                }
+            },
+        )
+    }
+
+    fun startControlPump(
+        clipboardTextCallback: (String) -> Unit,
+        clipboardImageCallback: (String, ByteArray) -> Unit,
+        fileProgressCallback: (String, Long, Long) -> Unit,
+        collabCursorCallback: (String, String, Float, Float, Boolean) -> Unit,
+        collabParticipantCallback: (String, String, Boolean) -> Unit,
+        audioCallback: (Long, Int, Int, ByteArray) -> Unit,
+        chatCallback: (String, Boolean, Long) -> Unit,
+    ) {
+        native.startControlPump(
+            clipboardCallback = object : ClipboardCallback {
+                override fun onClipboard(text: String) {
+                    clipboardTextCallback(text)
+                }
+
+                override fun onClipboardImage(mimeType: String, data: ByteArray) {
+                    clipboardImageCallback(mimeType, data)
+                }
+            },
+            fileCallback = object : FileTransferCallback {
+                override fun onProgress(transferId: String, bytesTransferred: ULong, totalBytes: ULong) {
+                    fileProgressCallback(transferId, bytesTransferred.toLong(), totalBytes.toLong())
+                }
+            },
+            collabCallback = object : CollabCallback {
+                override fun onCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean) {
+                    collabCursorCallback(participantId, name, x, y, active)
+                }
+
+                override fun onParticipant(participantId: String, name: String, joined: Boolean) {
+                    collabParticipantCallback(participantId, name, joined)
+                }
+            },
+            audioCallback = object : AudioCallback {
+                override fun onAudioFrame(
+                    timestampUs: ULong,
+                    sampleRate: UInt,
+                    channels: UByte,
+                    samples: ByteArray,
+                ) {
+                    audioCallback(timestampUs.toLong(), sampleRate.toInt(), channels.toInt(), samples)
+                }
+            },
+            chatCallback = object : ChatCallback {
+                override fun onChat(text: String, fromHost: Boolean, timestampUs: ULong) {
+                    chatCallback(text, fromHost, timestampUs.toLong())
+                }
+            },
+        )
+    }
 }
