@@ -17,6 +17,8 @@ import com.luminaflex.domain.model.CompanionFavorite
 import com.luminaflex.domain.model.CompanionFavoriteSource
 import com.luminaflex.engine.protocol.DesktopCompanionAction
 import com.luminaflex.engine.protocol.DesktopCompanionSnapshot
+import com.luminaflex.ui.res.*
+import org.jetbrains.compose.resources.stringResource
 
 /** Resolve against the latest snapshot; a removed command must never remain executable. */
 internal fun resolveFavoriteAction(favorite: CompanionFavorite, snapshot: DesktopCompanionSnapshot): DesktopCompanionAction? {
@@ -34,7 +36,10 @@ internal fun FavoriteToggle(favorite: CompanionFavorite, favorites: List<Compani
     IconToggleButton(checked = selected, onCheckedChange = { onToggle(favorite) }, modifier = Modifier.size(48.dp)) {
         Icon(
             if (selected) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-            contentDescription = if (selected) "Remove ${favorite.label} from favorites" else "Favorite ${favorite.label}",
+            contentDescription = stringResource(
+                if (selected) Res.string.companion_favorite_remove_cd else Res.string.companion_favorite_add_cd,
+                favorite.label,
+            ),
             tint = MaterialTheme.colorScheme.primary,
         )
     }
@@ -50,7 +55,7 @@ internal fun CompanionFavorites(
     onToggle: (CompanionFavorite) -> Unit,
 ) {
     if (favorites.isEmpty()) return
-    CompanionSection("Pinned actions")
+    CompanionSection(stringResource(Res.string.companion_favorites_title))
     Column {
         favorites.distinctBy { it.key }.forEach { favorite ->
             val action = resolveFavoriteAction(favorite, snapshot)
@@ -63,7 +68,7 @@ internal fun CompanionFavorites(
                 ) {
                     Text(favorite.label, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (action == null) {
-                        Text("Unavailable on this computer", style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(Res.string.companion_favorites_unavailable), style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 FavoriteToggle(favorite, favorites, onToggle)

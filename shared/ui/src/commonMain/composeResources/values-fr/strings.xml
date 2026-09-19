@@ -259,6 +259,41 @@
     <string name="companion_send_text_cd">Envoyer le texte</string>
     <string name="companion_close_keyboard">Fermer le clavier</string>
 
+    <!-- Companion action deck -->
+    <string name="companion_deck_title">Panneau</string>
+    <string name="companion_deck_close_cd">Fermer le panneau</string>
+    <string name="companion_deck_no_actions_pinned">Aucune action épinglée</string>
+    <string name="companion_deck_empty_description">Choisissez des raccourcis et des actions de menu de cet ordinateur pour créer votre panneau.</string>
+    <string name="companion_deck_choose_buttons">Choisir des boutons</string>
+    <string name="companion_deck_action_not_advertised">Cette action n’est plus annoncée par cet ordinateur.</string>
+    <string name="companion_deck_actions_disabled">Les actions du bureau sont désactivées.</string>
+    <string name="companion_deck_try_again">Réessayer</string>
+    <string name="companion_deck_unavailable_state">Indisponible : %1$s</string>
+    <string name="companion_deck_another_host_operation">Autre opération de l’hôte</string>
+    <string name="companion_deck_operation_running">%1$s est toujours en cours.</string>
+    <string name="companion_deck_editor_title">Modifier le panneau</string>
+    <string name="companion_deck_editor_intro">Choisissez des boutons pour cet ordinateur. Les modifications sont enregistrées au fur et à mesure.</string>
+    <string name="companion_deck_layout_title">Disposition des boutons</string>
+    <string name="companion_deck_layout_description">Enregistrée pour cet ordinateur. Les écrans étroits limitent le choix aux colonnes qui tiennent.</string>
+    <string name="companion_deck_layout_auto">Automatique</string>
+    <string name="companion_deck_layout_one_column">1 colonne</string>
+    <string name="companion_deck_layout_two_columns">2 colonnes</string>
+    <string name="companion_deck_layout_three_columns">3 colonnes</string>
+    <string name="companion_deck_layout_content_description">Disposition du panneau : %1$s</string>
+    <string name="companion_deck_layout_selected">Sélectionnée</string>
+    <string name="companion_deck_layout_not_selected">Non sélectionnée</string>
+    <string name="companion_deck_find_action">Rechercher une action</string>
+    <string name="companion_deck_no_actions_found">Aucune action trouvée.</string>
+    <string name="companion_deck_unavailable_remove">Indisponible · touchez pour supprimer</string>
+    <string name="companion_deck_menu_action">Action de menu</string>
+    <string name="companion_deck_shortcut">Raccourci</string>
+    <string name="companion_deck_move_earlier">Déplacer %1$s vers le haut</string>
+    <string name="companion_deck_move_later">Déplacer %1$s vers le bas</string>
+    <string name="companion_favorites_title">Actions épinglées</string>
+    <string name="companion_favorites_unavailable">Indisponible sur cet ordinateur</string>
+    <string name="companion_favorite_remove_cd">Retirer %1$s des favoris</string>
+    <string name="companion_favorite_add_cd">Ajouter %1$s aux favoris</string>
+
     <!-- Connection status -->
     <string name="status_connected">Connecté</string>
     <string name="status_connecting">Connexion…</string>
