@@ -10,6 +10,49 @@ import com.luminaflex.ui.components.RemoteTextDeliveryMode
 import com.luminaflex.ui.components.resolvedKeyCode
 import org.koin.core.annotation.Factory
 
+/** Keep semantic text input bounded to the host input injector's wire limit. */
+internal const val MAX_SESSION_TEXT_BYTES = 16 * 1024
+
+/**
+ * Validate the semantic text payload before it reaches a platform transport.
+ * This mirrors the host's non-empty, NUL-free, 16 KiB UTF-8 boundary while
+ * rejecting unpaired UTF-16 surrogates that cannot be serialized faithfully.
+ */
+internal fun isValidSessionText(text: String): Boolean {
+    if (text.isEmpty()) return false
+
+    var utf8Bytes = 0
+    var index = 0
+    while (index < text.length) {
+        val codeUnit = text[index].code
+        when {
+            codeUnit == 0 -> return false
+            codeUnit in 0xD800..0xDBFF -> {
+                if (index + 1 >= text.length) return false
+                val low = text[index + 1].code
+                if (low !in 0xDC00..0xDFFF) return false
+                utf8Bytes += 4
+                index += 2
+            }
+            codeUnit in 0xDC00..0xDFFF -> return false
+            codeUnit <= 0x7F -> {
+                utf8Bytes += 1
+                index++
+            }
+            codeUnit <= 0x7FF -> {
+                utf8Bytes += 2
+                index++
+            }
+            else -> {
+                utf8Bytes += 3
+                index++
+            }
+        }
+        if (utf8Bytes > MAX_SESSION_TEXT_BYTES) return false
+    }
+    return utf8Bytes > 0
+}
+
 /**
  * Session input dispatch helpers (engine sends only; VM owns Orbit). Each helper
  * consults the viewer-side [SessionPermissions] profile via [allowsInput] before
@@ -71,7 +114,7 @@ class SessionInputActions {
     }
 
     suspend fun sendImeCommit(engine: ProtocolEngine?, text: String, permissions: SessionPermissions): Result<Unit>? {
-        if (text.isEmpty() || !permissions.allowsInput()) return null
+        if (!isValidSessionText(text) || !permissions.allowsInput()) return null
         return engine?.sendTextInput(text)
     }
 
@@ -85,7 +128,7 @@ class SessionInputActions {
     }
 
     suspend fun sendEvent(engine: ProtocolEngine?, event: InputEvent, permissions: SessionPermissions) {
-        if (!permissions.allowsInput()) return
+        if (!permissions.allowsInput() || !event.isValidTextInput()) return
         engine?.sendInputEvent(event)
     }
 
@@ -169,7 +212,7 @@ class SessionInputActions {
         mode: RemoteTextDeliveryMode,
         permissions: SessionPermissions,
     ): Result<Unit>? {
-        if (text.isEmpty() || !permissions.allowsInput()) return null
+        if (!isValidSessionText(text) || !permissions.allowsInput()) return null
         return when (mode) {
             RemoteTextDeliveryMode.PASTE -> engine?.sendPasteText(text)
             RemoteTextDeliveryMode.TYPE -> sendImeCommit(engine, text, permissions)
@@ -194,4 +237,10 @@ class SessionInputActions {
         frameWidth = frame.width,
         frameHeight = frame.height,
     )
+}
+
+private fun InputEvent.isValidTextInput(): Boolean = when (this) {
+    is InputEvent.Text -> isValidSessionText(text)
+    is InputEvent.PasteText -> isValidSessionText(text)
+    else -> true
 }
