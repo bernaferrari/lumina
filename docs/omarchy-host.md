@@ -53,8 +53,8 @@ than changing a distro check.
 Sunshine compatibility is the primary streaming integration direction. Lumina owns
 its phone interface and semantic desktop controls; Sunshine supplies capture,
 encoding, and virtual input for the current viewer path. Sunshine audio is
-validated and bounded in the native session for continuity but is not played by
-this integration. A future native
+validated and bounded in the native session, decoded through a bounded PCM
+pipeline, and played by the Android, iOS, and desktop source adapters. A future native
 Lumina host remains an optional backend. The companion does not embed Moonlight or
 require launching its app.
 
