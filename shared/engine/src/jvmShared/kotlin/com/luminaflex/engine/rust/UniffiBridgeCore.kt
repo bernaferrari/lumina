@@ -760,6 +760,35 @@ internal class NativeViewerSessionAdapter private constructor(
 
     fun sendTextInput(text: String) = native.sendTextInput(text)
 
+    fun sendCurtain(enabled: Boolean) = native.sendCurtain(enabled)
+
+    fun sendPowerAction(action: String) = native.sendPowerAction(action)
+
+    fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String) =
+        native.sendStreamConfig(
+            maxWidth.toUInt(),
+            maxHeight.toUInt(),
+            bitrateKbps.toUInt(),
+            maxFps.toUInt(),
+            colorSpace,
+        )
+
+    fun sendClipboard(text: String) = native.sendClipboard(text)
+
+    fun sendClipboardPayload(text: String?, mimeType: String?, imageData: ByteArray?) =
+        native.sendClipboardPayload(text, mimeType, imageData)
+
+    fun sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean) =
+        native.sendCollabCursor(participantId, name, x, y, active)
+
+    fun setReverseScroll(enabled: Boolean) = native.setReverseScroll(enabled)
+
+    fun startAudio() = native.startAudio()
+
+    fun stopAudio() = native.stopAudio()
+
+    fun sendAudio(samples: ByteArray) = native.sendAudio(samples)
+
     fun desktopCompanionRequest(actionJson: String): String = native.desktopCompanionRequest(actionJson)
 
     fun displays(): List<RemoteDisplay> = native.displays().map(UniffiBridgeCore::toRemoteDisplay)

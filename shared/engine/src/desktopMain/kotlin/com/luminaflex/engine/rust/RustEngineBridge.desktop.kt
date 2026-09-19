@@ -89,7 +89,8 @@ actual class RustEngineBridge actual constructor(
     }
 
     actual fun sendCollabCursor(participantId: String, name: String, x: Float, y: Float, active: Boolean) {
-        UniffiBridgeCore.sendCollabCursor(participantId, name, x, y, active)
+        viewerSession?.sendCollabCursor(participantId, name, x, y, active)
+            ?: UniffiBridgeCore.sendCollabCursor(participantId, name, x, y, active)
     }
 
     actual fun setHostCredential(credential: String?) {
@@ -138,23 +139,25 @@ actual class RustEngineBridge actual constructor(
         viewerSession?.desktopCompanionRequest(actionJson) ?: UniffiBridgeCore.companionRequest(actionJson)
 
     actual fun sendCurtain(enabled: Boolean) {
-        UniffiBridgeCore.sendCurtain(enabled)
+        viewerSession?.sendCurtain(enabled) ?: UniffiBridgeCore.sendCurtain(enabled)
     }
 
     actual fun sendPowerAction(action: String) {
-        UniffiBridgeCore.sendPowerAction(action)
+        viewerSession?.sendPowerAction(action) ?: UniffiBridgeCore.sendPowerAction(action)
     }
 
     actual fun sendStreamConfig(maxWidth: Int, maxHeight: Int, bitrateKbps: Int, maxFps: Int, colorSpace: String) {
-        UniffiBridgeCore.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
+        viewerSession?.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
+            ?: UniffiBridgeCore.sendStreamConfig(maxWidth, maxHeight, bitrateKbps, maxFps, colorSpace)
     }
 
     actual fun sendClipboard(text: String) {
-        UniffiBridgeCore.sendClipboard(text)
+        viewerSession?.sendClipboard(text) ?: UniffiBridgeCore.sendClipboard(text)
     }
 
     actual fun sendClipboardPayload(text: String?, mimeType: String?, imageData: ByteArray?) {
-        UniffiBridgeCore.sendClipboardPayload(text, mimeType, imageData)
+        viewerSession?.sendClipboardPayload(text, mimeType, imageData)
+            ?: UniffiBridgeCore.sendClipboardPayload(text, mimeType, imageData)
     }
 
     actual fun sendWhiteboard(pathsJson: String) {
@@ -184,7 +187,7 @@ actual class RustEngineBridge actual constructor(
     }
 
     actual fun setReverseScroll(enabled: Boolean) {
-        UniffiBridgeCore.setReverseScroll(enabled)
+        viewerSession?.setReverseScroll(enabled) ?: UniffiBridgeCore.setReverseScroll(enabled)
     }
 
     actual fun tcpTunnelOpen(localPort: Int): String = UniffiBridgeCore.tcpTunnelOpen(localPort)
@@ -223,15 +226,15 @@ actual class RustEngineBridge actual constructor(
     }
 
     actual fun startAudio() {
-        UniffiBridgeCore.startAudio()
+        viewerSession?.startAudio() ?: UniffiBridgeCore.startAudio()
     }
 
     actual fun stopAudio() {
-        UniffiBridgeCore.stopAudio()
+        viewerSession?.stopAudio() ?: UniffiBridgeCore.stopAudio()
     }
 
     actual fun sendAudio(samples: ByteArray) {
-        UniffiBridgeCore.sendAudio(samples)
+        viewerSession?.sendAudio(samples) ?: UniffiBridgeCore.sendAudio(samples)
     }
 
     private fun requireViewerSession(): NativeViewerSessionAdapter =
