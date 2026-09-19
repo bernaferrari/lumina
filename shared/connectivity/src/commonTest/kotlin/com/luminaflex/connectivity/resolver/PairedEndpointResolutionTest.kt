@@ -66,6 +66,58 @@ class PairedEndpointResolutionTest {
         assertEquals(EndpointAvailability.NONE, error.state.endpointAvailability)
         assertTrue(result.isFailure)
     }
+
+    @Test
+    fun injectedCandidateConnectorFallsBackInOrderAndKeepsPinnedIdentity() = runBlocking {
+        val initial = LuminaConfig()
+        val repository = PairingConfig(
+            initial.copy(
+                security = initial.security.copy(pairingCertificates = mapOf("host.example" to "pinned-der")),
+                connectivity = initial.connectivity.copy(preferTailscaleOverLan = false),
+            ),
+        )
+        val registry = HostRegistry()
+        registry.upsert(
+            RegisteredHost(
+                id = "host.example",
+                displayName = "Host",
+                address = "192.168.1.20",
+                port = 4433,
+                platform = Platform.LINUX,
+                path = ConnectivityPath.DIRECT_P2P,
+            ),
+        )
+        val attempts = mutableListOf<String>()
+        val connector = EndpointCandidateConnector { candidate, identity ->
+            attempts += candidate.hostAddress
+            assertEquals(PinnedEndpointIdentity("host.example", "pinned-der"), identity)
+            if (candidate.host == "192.168.1.20") {
+                EndpointAttemptResult.Failed(
+                    EndpointAttemptFailure(EndpointAttemptFailureKind.CONNECTION_REFUSED),
+                )
+            } else {
+                EndpointAttemptResult.Connected(identityVerified = true)
+            }
+        }
+        val resolver = DefaultHostEndpointResolver(
+            repository,
+            registry,
+            KtorRelayDeviceRegistry(repository),
+            TailscaleProbe(),
+            WireGuardProbe(),
+            connector,
+        )
+
+        val endpoint = resolver.resolve(
+            "host.example",
+            ConnectionProfile(id = "test", name = "Test", hostId = "host.example"),
+        ).getOrThrow()
+
+        assertEquals(listOf("192.168.1.20:4433", "host.example:4433"), attempts)
+        assertEquals("host.example:4433", endpoint.hostAddress)
+        assertEquals("pinned-der", endpoint.hostCertB64)
+        assertEquals(ConnectivityPath.DIRECT_P2P, endpoint.path)
+    }
 }
 
 private class PairingConfig(initial: LuminaConfig) : ConfigRepository {
