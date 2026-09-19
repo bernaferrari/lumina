@@ -5,7 +5,7 @@
 use crate::{Codec, Error};
 use starfire_core::rtsp::{AnnounceConfig, RtspSession, SdpInfo, StreamSetup};
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{IpAddr, TcpStream};
 use std::time::Duration;
 
 const MAX_RTSP_URL_BYTES: usize = 512;
@@ -274,7 +274,11 @@ pub fn handshake(
     if session_id.is_empty() {
         return Err(Error::Protocol("SETUP returned no Session header".into()));
     }
-    let body = announce(&announced, codec, &target);
+    // ANNOUNCE's SDP fields carry the server authority, not the RTSP request
+    // URI. Passing `target` here used to emit values such as
+    // `IN IPv4 rtsp://host:48010`, which is not a valid Sunshine server
+    // address and is especially broken for bracketed IPv6 targets.
+    let body = announce_for_client(&announced, codec, &c);
     let r = c.request(
         "ANNOUNCE",
         None,
@@ -410,9 +414,14 @@ fn announce(c: &AnnounceConfig, codec: Codec, host: &str) -> String {
         Codec::Av1 => 2,
         Codec::H264 => 0,
     };
+    let address_family = host
+        .parse::<IpAddr>()
+        .ok()
+        .filter(IpAddr::is_ipv6)
+        .map_or("IPv4", |_| "IPv6");
     [
         "v=0".into(),
-        format!("o=android 0 14 IN IPv4 {host}"),
+        format!("o=android 0 14 IN {address_family} {host}"),
         "s=NVIDIA Streaming Client".into(),
         "t=0 0".into(),
         format!("a=x-nv-video[0].clientViewportWd:{}", c.width),
@@ -471,6 +480,10 @@ fn announce(c: &AnnounceConfig, codec: Codec, host: &str) -> String {
         String::new(),
     ]
     .join("\r\n")
+}
+
+fn announce_for_client(c: &AnnounceConfig, codec: Codec, client: &BoundedRtspClient) -> String {
+    announce(c, codec, &client.host)
 }
 
 fn read_response(stream: &mut impl Read) -> Result<RtspResponse, Error> {
@@ -595,6 +608,19 @@ mod tests {
         assert!(announce(&c, Codec::Av1, "h").contains("bitStreamFormat:2"));
         assert!(announce(&c, Codec::Hevc, "h").contains("bitStreamFormat:1"));
         assert!(announce(&c, Codec::H264, "h").contains("bitStreamFormat:0"));
+    }
+
+    #[test]
+    fn announce_uses_server_authority_not_rtsp_request_uri() {
+        let c = AnnounceConfig::default();
+        let client =
+            BoundedRtspClient::new("rtsp://[2001:db8::10]:48010", Duration::from_secs(1)).unwrap();
+        let body = announce_for_client(&c, Codec::Hevc, &client);
+
+        assert!(body.contains("o=android 0 14 IN IPv6 2001:db8::10"));
+        assert!(body.contains("a=x-nv-general.serverAddress:2001:db8::10"));
+        assert!(!body.contains("rtsp://"));
+        assert!(!body.contains("[2001:db8::10]"));
     }
 
     #[test]
