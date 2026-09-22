@@ -1,4 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.reload.gradle.ComposeHotRun
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -8,6 +9,7 @@ plugins {
 }
 
 kotlin {
+    jvmToolchain(17)
     jvm("desktop")
 
     sourceSets {
@@ -118,4 +120,11 @@ tasks.matching { it.name.startsWith("package") }.configureEach {
 tasks.matching { it.name == "prepareAppResources" }.configureEach {
     dependsOn(stageLuminaBinaries)
     inputs.dir(luminaStagingDir).withPropertyName("luminaNativeResources")
+}
+
+// Compose Multiplatform bundles Hot Reload. Run the real app with its native backend.
+tasks.withType<ComposeHotRun>().configureEach {
+    dependsOn(verifyLuminaBinaries)
+    workingDir(luminaProjectRoot)
+    mainClass.set("com.luminaflex.desktop.MainKt")
 }

@@ -32,7 +32,7 @@ val generateRuntimeIdentity = tasks.register<Sync>("generateRuntimeIdentity") {
     group = "build"
     description = "Generate app-side identity metadata paired with the native runtime build"
     from(layout.projectDirectory.file("runtime-identity/GeneratedRuntimeIdentity.kt.in")) {
-        rename { "GeneratedRuntimeIdentity.kt" }
+        rename("GeneratedRuntimeIdentity.kt.in", "GeneratedRuntimeIdentity.kt")
         expand(
             mapOf(
                 "sourceRevision" to runtimeIdentitySourceRevisionLiteral.get(),

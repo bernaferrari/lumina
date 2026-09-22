@@ -9,6 +9,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.koin.core.annotation.Singleton
+import java.io.File
 import java.io.ByteArrayOutputStream
 import java.net.NetworkInterface
 import java.util.concurrent.TimeUnit
@@ -22,9 +23,15 @@ actual class TailscaleProbe actual constructor() {
         if (cliStatus != null) {
             return@withContext cliStatus
         }
+        val connected = detectTailscaleInterface()
         TailscaleStatus(
-            available = detectTailscaleInterface(),
+            available = connected,
             localIp = findTailscaleIpv4(),
+            setupState = when {
+                connected -> TailscaleSetupState.CONNECTED
+                !tailscaleInstalled() -> TailscaleSetupState.NOT_INSTALLED
+                else -> TailscaleSetupState.UNKNOWN
+            },
         )
     }
 
@@ -68,10 +75,12 @@ actual class TailscaleProbe actual constructor() {
                     )
                 }.filter { it.tailscaleIp.isNotBlank() }
 
-        val backendRunning = root["BackendState"]?.jsonPrimitive?.content?.let { it == "Running" }
-            ?: detectTailscaleInterface()
+        val backendState = root["BackendState"]?.jsonPrimitive?.content
+        val backendRunning = backendState?.let { it == "Running" } ?: detectTailscaleInterface()
+        val connected = backendRunning && (localIp != null || detectTailscaleInterface())
         TailscaleStatus(
-            available = backendRunning && (localIp != null || detectTailscaleInterface()),
+            available = connected,
+            setupState = tailscaleSetupState(backendState, connected),
             localIp = localIp,
             peers = peers,
         )
@@ -96,6 +105,15 @@ actual class TailscaleProbe actual constructor() {
         .flatMap { it.inetAddresses.toList() }
         .mapNotNull { it.hostAddress }
     )
+
+    private fun tailscaleInstalled(): Boolean {
+        val executablePaths = System.getenv("PATH").orEmpty().split(File.pathSeparator)
+            .filter { it.isNotBlank() }.map { File(it, "tailscale") }
+        return executablePaths.any { it.isFile && it.canExecute() } ||
+            File("/Applications/Tailscale.app").isDirectory ||
+            File(System.getProperty("user.home"), "Applications/Tailscale.app").isDirectory ||
+            listOf("/usr/bin/tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale").any { File(it).isFile }
+    }
 
     private fun runCommand(vararg args: String): String? = runCatching {
         val process =
