@@ -1,7 +1,9 @@
 package com.luminaflex.ui.components.session
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -155,6 +157,8 @@ internal fun CompanionStreamKeyboard(
     }
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(4.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.semantics { contentDescription = fineRemoteKeyboard },
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {

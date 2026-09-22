@@ -15,6 +15,8 @@ class SessionHardwareInputTest {
     fun keepsAccentedTextAndRejectsInvalidOrControlCodePoints() {
         assertEquals("ã", typedCodePointText('ã'.code))
         assertNull(typedCodePointText(0))
+        assertNull(typedCodePointText(0xFFFF))
+        assertNull(typedCodePointText(0xD800))
         assertNull(typedCodePointText('\n'.code))
         assertNull(typedCodePointText(0x11_0000))
     }

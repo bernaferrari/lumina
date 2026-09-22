@@ -126,30 +126,11 @@ internal fun SessionControlDeck(
     var immersive by rememberSaveable { mutableStateOf(false) }
     var workspaceMenu by remember { mutableStateOf(false) }
     val pages = rememberSaveableStateHolder()
-    val contentScrollState = rememberScrollState()
-    val scope = rememberCoroutineScope()
     val theme = companionTheme(snapshot?.theme)
-    val fg = theme.foreground
-    val accent = theme.accent
-    val bg = theme.background
-    val scheme = (
-        if (companionContrastRatio(bg, Color.White) >
-            companionContrastRatio(bg, Color.Black)
-        ) {
-            darkColorScheme()
-        } else {
-            lightColorScheme()
-        }
-        ).copy(
-        primary = accent, onPrimary = bg, primaryContainer = bg, onPrimaryContainer = accent,
-        secondary = accent, onSecondary = bg, secondaryContainer = bg, onSecondaryContainer = fg,
-        tertiary = accent, onTertiary = bg, tertiaryContainer = bg, onTertiaryContainer = fg,
-        background = bg, onBackground = fg, surface = bg, onSurface = fg, onSurfaceVariant = fg.copy(alpha = 0.8f),
-        surfaceContainerLowest = bg, surfaceContainerLow = bg, surfaceContainer = bg,
-        surfaceContainerHigh = bg, surfaceContainerHighest = bg, surfaceTint = accent,
-        outline = fg.copy(alpha = 0.45f), outlineVariant = fg.copy(alpha = 0.2f),
-        error = fg, onError = bg, errorContainer = bg, onErrorContainer = fg,
-    )
+    val scheme = fineControlColorScheme(theme)
+    val fg = scheme.onSurface
+    val accent = scheme.primary
+    val bg = scheme.background
     val enabled = snapshot?.supported == true && !watchOnly && errorMessage == null
     val controlsUnavailableReason = companionControlsUnavailableReason(snapshot, watchOnly, errorMessage)
     val screenshotUnavailableReason = when {
@@ -183,13 +164,14 @@ internal fun SessionControlDeck(
         ) {
             BoxWithConstraints {
                 val toolHeight = maxHeight
+                val toolWidth = maxWidth
                 val wideWindows = maxWidth >= 900.dp && maxHeight >= 480.dp
-                val showSidebar = wideWindows && sidebarShown && !immersive && toolPage != "overview" && snapshot?.supported == true
+                val showSidebar = wideWindows && sidebarShown && !immersive && snapshot?.supported == true
                 Box(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
                         if (!immersive) {
                             Row(
-                                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
+                                Modifier.fillMaxWidth().background(scheme.surface).heightIn(min = 56.dp).padding(horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Box(Modifier.weight(1f)) {
@@ -415,6 +397,7 @@ internal fun SessionControlDeck(
                                 }
                             }
                         }
+                        if (!immersive) HorizontalDivider(color = scheme.outlineVariant)
                         if (watchOnly ||
                             errorMessage != null
                         ) {
@@ -467,6 +450,7 @@ internal fun SessionControlDeck(
                                         )
                                     }
                                 }
+                                if (showSidebar) VerticalDivider(color = scheme.outlineVariant)
                                 key("live-remote") {
                                     CompanionLiveRemote(
                                         snapshot, enabled, onInvokeAction, sunshineController, sunshineState,
@@ -484,9 +468,10 @@ internal fun SessionControlDeck(
                                         unavailableReason = controlsUnavailableReason,
                                         onOverview = { if (wideWindows) sidebarShown = !sidebarShown else toolPage = "overview" },
                                         hideWindowStrip = showSidebar,
+                                        onTools = { toolPage = "deck" },
+                                        onMenu = { toolPage = "menu" },
                                         immersive = immersive,
                                         onExitImmersive = { immersive = false },
-                                        onEnterImmersive = { immersive = true },
                                         interactionsBlocked = toolPage != null || windowChanging,
                                         modifier = Modifier.weight(1f).fillMaxHeight(),
                                     )
@@ -511,7 +496,7 @@ internal fun SessionControlDeck(
                     }
                     // Tools cover the remote but keep its native video surface mounted.
                     if (toolPage == "menu" && snapshot != null) {
-                        Surface(Modifier.fillMaxSize(), color = bg) {
+                        FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
                             pages.SaveableStateProvider("menu") {
                                 CompanionMenu(
                                     snapshot.menu,
@@ -530,7 +515,7 @@ internal fun SessionControlDeck(
                         }
                     }
                     if (toolPage == "overview" && snapshot != null) {
-                        Surface(Modifier.fillMaxSize(), color = bg) {
+                        FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
                             pages.SaveableStateProvider("windows") {
                                 CompanionWindowPicker(
                                     snapshot,
@@ -545,7 +530,7 @@ internal fun SessionControlDeck(
                         }
                     }
                     if (toolPage == "arrange" && snapshot != null) {
-                        Surface(Modifier.fillMaxSize(), color = bg) {
+                        FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Text("Arrange windows", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
@@ -556,12 +541,7 @@ internal fun SessionControlDeck(
                         }
                     }
                     if (toolPage == "deck" && snapshot != null) {
-                        ModalBottomSheet(
-                            onDismissRequest = { toolPage = null },
-                            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                            containerColor = bg,
-                            contentColor = fg,
-                        ) {
+                        FineControlToolPanel(toolWidth, toolHeight, onDismiss = { toolPage = null }) {
                             Column(
                                 Modifier.fillMaxWidth().heightIn(
                                     max = toolHeight * .8f,

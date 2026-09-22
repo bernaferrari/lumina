@@ -16,7 +16,12 @@ class CompanionRemoteLayoutTest {
     }
 
     @Test
-    fun shortWideSurfaceStaysStackedToProtectVideoHeight() {
-        assertEquals(CompanionRemoteLayout.STACKED, companionRemoteLayout(800.dp, 320.dp))
+    fun shortWideSurfaceKeepsKeysBesideVideo() {
+        assertEquals(CompanionRemoteLayout.SPLIT, companionRemoteLayout(800.dp, 320.dp))
+    }
+
+    @Test
+    fun desktopKeepsKeyboardBelowTheFullWidthVideo() {
+        assertEquals(CompanionRemoteLayout.STACKED, companionRemoteLayout(1200.dp, 720.dp))
     }
 }

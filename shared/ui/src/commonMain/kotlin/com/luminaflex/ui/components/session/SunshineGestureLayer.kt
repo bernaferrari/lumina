@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import kotlinx.coroutines.Job
@@ -220,7 +221,7 @@ fun Modifier.sunshineGestures(
     val currentTransform by rememberUpdatedState(transform)
     val emit by rememberUpdatedState(onInput)
     val updateTransform by rememberUpdatedState(onTransform)
-    pointerInput(mode, displaySize, videoSize) {
+    sunshineMouseInput(displaySize, videoSize, transform, onInput).pointerInput(mode, displaySize, videoSize) {
         coroutineScope {
             val animationScope = this
             var inertia: Job? = null
@@ -231,6 +232,7 @@ fun Modifier.sunshineGestures(
                 // Cancel on contact, not when beginning to wait for the next gesture.
                 inertia?.cancel()
                 inertia = null
+                if (first.type == PointerType.Mouse) return@awaitEachGesture
                 first.consume()
                 val velocity = VelocityTracker()
                 velocity.addPosition(first.uptimeMillis, first.position)

@@ -135,7 +135,17 @@ internal fun CompanionWindowPicker(
                 unfocusedContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = .04f),
                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
             ),
-            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(18.dp)) },
+            trailingIcon = if (query.isNotEmpty()) {
+                {
+                    IconButton(onClick = {
+                        query = ""
+                        highlighted = null
+                    }) { Icon(Icons.Rounded.Close, "Clear search", Modifier.size(18.dp)) }
+                }
+            } else {
+                null
+            },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(min = 48.dp).onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -174,11 +184,15 @@ internal fun CompanionWindowPicker(
         LazyColumn(state = list, modifier = Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(12.dp)) {
             if (groups.isEmpty()) {
                 item {
-                    Text(
-                        if (query.isBlank()) fineNoWindows else fineNoMatches,
-                        Modifier.padding(vertical = 20.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    Column(Modifier.padding(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(if (query.isBlank()) fineNoWindows else fineNoMatches, style = MaterialTheme.typography.bodyMedium)
+                        if (query.isNotBlank()) {
+                            TextButton(onClick = {
+                                query = ""
+                                highlighted = null
+                            }) { Text("Show all windows") }
+                        }
+                    }
                 }
             }
             groups.forEach { group ->
@@ -192,10 +206,11 @@ internal fun CompanionWindowPicker(
                             top = 12.dp,
                         ).background(MaterialTheme.colorScheme.onSurface.copy(alpha = .025f))
                             .border(1.dp, MaterialTheme.colorScheme.outlineVariant).heightIn(min = 48.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
                     ) {
                         Text(
-                            "${group.workspaceId}  ${group.name}",
+                            if (group.name == group.workspaceId.toString()) "Workspace ${group.workspaceId}" else group.name,
                             Modifier.weight(1f),
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
