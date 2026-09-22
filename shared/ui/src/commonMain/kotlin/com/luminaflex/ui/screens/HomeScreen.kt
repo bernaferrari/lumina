@@ -348,6 +348,7 @@ fun HomeScreen(
                                 onShare = {
                                     if (!requestHostOnboarding()) showAndroidShareOnboarding = true
                                 },
+                                onOpenAddressBook = onOpenAddressBook,
                                 onOpenSettings = onOpenSettings,
                             )
                         } else {

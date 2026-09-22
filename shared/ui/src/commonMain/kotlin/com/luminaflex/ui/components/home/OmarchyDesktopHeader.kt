@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContactPage
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.HorizontalDivider
@@ -27,6 +28,7 @@ import com.luminaflex.ui.components.OmarchyTextButton
 @Composable
 internal fun OmarchyDesktopHeader(
     onShare: () -> Unit,
+    onOpenAddressBook: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -50,6 +52,9 @@ internal fun OmarchyDesktopHeader(
                 Icon(Icons.Outlined.Share, null, Modifier.size(19.dp))
                 Spacer(Modifier.width(8.dp))
                 androidx.compose.material3.Text("Share this computer")
+            }
+            IconButton(onClick = onOpenAddressBook, modifier = Modifier.size(48.dp)) {
+                Icon(Icons.Outlined.ContactPage, contentDescription = "Address book", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = MaterialTheme.colorScheme.onSurfaceVariant)
