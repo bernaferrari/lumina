@@ -74,28 +74,24 @@ fun LuminaOmarchyBackdrop(modifier: Modifier = Modifier, content: @Composable ()
 }
 
 private fun omarchyWallpaperTint(wallpaper: OmarchyWallpaper, compact: Boolean): Brush {
-    val colors = when (wallpaper) {
+    val stops = when (wallpaper) {
         OmarchyWallpaper.Miasma -> if (compact) {
-            listOf(Color(0xC512180B), Color(0xC211190B), Color(0xE30B110A))
+            listOf(0f to Color(0xC512180B), 0.45f to Color(0xC211190B), 1f to Color(0xE30B110A))
         } else {
-            listOf(Color(0xF010170A), Color(0xCC101709), Color(0x8C0B100B))
+            listOf(0.02f to Color(0xEC101509), 0.55f to Color(0xCF111809), 1f to Color(0x9211170A))
         }
         OmarchyWallpaper.Nord -> if (compact) {
-            listOf(Color(0xCC1B2A38), Color(0xAC192B37), Color(0xD9111D2A))
+            listOf(0f to Color(0xCC1B2A38), 0.4f to Color(0xAC192B37), 1f to Color(0xD9111D2A))
         } else {
-            listOf(Color(0xF5182332), Color(0xC91C2A36), Color(0x8C102333))
+            listOf(0f to Color(0xED192331), 0.6f to Color(0xC9192835), 1f to Color(0x91132132))
         }
         OmarchyWallpaper.Hackerman -> if (compact) {
-            listOf(Color(0xCC081710), Color(0xAC071B16), Color(0xD9051911))
+            listOf(0f to Color(0xCC081710), 0.4f to Color(0xAC071B16), 1f to Color(0xD9051911))
         } else {
-            listOf(Color(0xF5081710), Color(0xC7071B16), Color(0x88051911))
+            listOf(0f to Color(0xED081710), 0.6f to Color(0xC40A2018), 1f to Color(0x90061B15))
         }
-    }
-    return if (compact) {
-        Brush.verticalGradient(colors)
-    } else {
-        Brush.horizontalGradient(colors)
-    }
+    }.toTypedArray()
+    return if (compact) Brush.verticalGradient(colorStops = stops) else Brush.horizontalGradient(colorStops = stops)
 }
 
 @Composable

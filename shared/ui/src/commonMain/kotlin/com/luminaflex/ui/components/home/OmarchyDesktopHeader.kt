@@ -13,7 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContactPage
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.automirrored.outlined.ScreenShare
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.luminaflex.ui.components.OmarchyTextButton
 
 /** Desktop branding and global actions, matching the quieter Omarchy reference header. */
@@ -49,15 +50,18 @@ internal fun OmarchyDesktopHeader(
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),
             ) {
-                Icon(Icons.Outlined.Share, null, Modifier.size(19.dp))
+                Icon(Icons.AutoMirrored.Outlined.ScreenShare, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                androidx.compose.material3.Text("Share this computer")
+                androidx.compose.material3.Text(
+                    "Share this computer",
+                    style = MaterialTheme.typography.bodySmall.copy(letterSpacing = 0.sp),
+                )
             }
             IconButton(onClick = onOpenAddressBook, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Outlined.ContactPage, contentDescription = "Address book", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Outlined.ContactPage, contentDescription = "Address book", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Outlined.Settings, contentDescription = "Settings", modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))

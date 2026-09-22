@@ -133,7 +133,7 @@ internal fun OmarchyHome(
         if (hosts.isNotEmpty() || hasOtherComputers) {
             item {
                 Row(
-                    Modifier.fillMaxWidth().padding(top = if (desktopLayout) 0.dp else 12.dp, bottom = if (desktopLayout) 18.dp else 8.dp),
+                    Modifier.fillMaxWidth().padding(top = if (desktopLayout) 0.dp else 12.dp, bottom = if (desktopLayout) 24.dp else 8.dp),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 ) {
                     Text(
@@ -141,14 +141,14 @@ internal fun OmarchyHome(
                         style = if (desktopLayout) MaterialTheme.typography.headlineLarge.copy(
                             fontSize = 32.sp,
                             fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-                            letterSpacing = (-1.05).sp,
+                            letterSpacing = (-0.9).sp,
                         ) else MaterialTheme.typography.labelMedium,
                         color = if (desktopLayout) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f),
                     )
                     if (desktopLayout && onSearch != null) {
                         IconButton(onClick = onSearch, modifier = Modifier.size(44.dp)) {
-                            Icon(Icons.Rounded.Search, contentDescription = "Find a computer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(Icons.Rounded.Search, contentDescription = "Find a computer", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     if (desktopLayout) {
@@ -160,7 +160,14 @@ internal fun OmarchyHome(
                         ) {
                             Icon(Icons.Rounded.Add, null, Modifier.size(17.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(stringResource(Res.string.ux_add_computer))
+                            Text(
+                                stringResource(Res.string.ux_add_computer),
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                                    letterSpacing = 0.sp,
+                                ),
+                            )
                         }
                     } else {
                         OmarchyTextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -257,7 +264,13 @@ internal fun OmarchyHome(
                             Icon(Icons.Rounded.Radar, null, Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text(stringResource(if (discovering) Res.string.ux_searching else Res.string.ux_nearby))
+                        Text(
+                            stringResource(if (discovering) Res.string.ux_searching else Res.string.ux_nearby),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                                letterSpacing = 0.sp,
+                            ),
+                        )
                     }
                 }
                 if (onShare != null && !desktopLayout) {
