@@ -1,6 +1,13 @@
 package com.luminaflex.ui.components.home
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
@@ -8,9 +15,11 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.luminaflex.domain.model.AuthenticatedReachability
 import com.luminaflex.domain.model.HostOnlineStatus
 import com.luminaflex.domain.model.Platform
@@ -177,6 +186,25 @@ internal fun LazyListScope.vncMachineListItems(
     desktopLayout: Boolean = false,
 ) {
     if (machines.isEmpty()) return
+    if (desktopLayout) {
+        item(key = "vnc-connection-group") {
+            DesktopConnectionGroup(stringResource(Res.string.home_vnc_computers)) {
+                machines.forEachIndexed { index, machine ->
+                    if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f))
+                    VncMachineRow(
+                        machine = machine,
+                        onConnect = { onConnect(machine) },
+                        onWake = machine.wakeMacAddress?.let { { onWake(machine) } },
+                        onEdit = { onEdit(machine) },
+                        onRemove = { onRemove(machine) },
+                        desktopLayout = true,
+                        groupedDesktopRow = true,
+                    )
+                }
+            }
+        }
+        return
+    }
     if (!desktopLayout) {
         item {
             Text(
@@ -268,6 +296,25 @@ internal fun LazyListScope.rdpMachineListItems(
     desktopLayout: Boolean = false,
 ) {
     if (machines.isEmpty()) return
+    if (desktopLayout) {
+        item(key = "rdp-connection-group") {
+            DesktopConnectionGroup(stringResource(Res.string.home_windows_pcs)) {
+                machines.forEachIndexed { index, machine ->
+                    if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.58f))
+                    RdpMachineRow(
+                        machine = machine,
+                        onConnect = { onConnect(machine) },
+                        onWake = machine.wakeMacAddress?.let { { onWake(machine) } },
+                        onEdit = { onEdit(machine) },
+                        onRemove = { onRemove(machine) },
+                        desktopLayout = true,
+                        groupedDesktopRow = true,
+                    )
+                }
+            }
+        }
+        return
+    }
     if (!desktopLayout) {
         item {
             Text(
@@ -356,6 +403,7 @@ private fun VncMachineRow(
     onEdit: () -> Unit,
     onRemove: () -> Unit,
     desktopLayout: Boolean,
+    groupedDesktopRow: Boolean = false,
 ) {
     ComputerConnectionRow(
         title = machine.name,
@@ -370,6 +418,7 @@ private fun VncMachineRow(
         onEdit = onEdit,
         onRemove = onRemove,
         desktopLayout = desktopLayout,
+        groupedDesktopRow = groupedDesktopRow,
     )
 }
 
@@ -381,6 +430,7 @@ private fun RdpMachineRow(
     onEdit: () -> Unit,
     onRemove: () -> Unit,
     desktopLayout: Boolean,
+    groupedDesktopRow: Boolean = false,
 ) {
     ComputerConnectionRow(
         title = machine.name,
@@ -390,5 +440,29 @@ private fun RdpMachineRow(
         onEdit = onEdit,
         onRemove = onRemove,
         desktopLayout = desktopLayout,
+        groupedDesktopRow = groupedDesktopRow,
     )
+}
+
+@Composable
+private fun DesktopConnectionGroup(label: String, rows: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            text = label.uppercase(),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                fontSize = 10.sp,
+                letterSpacing = 0.7.sp,
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 21.dp, bottom = 9.dp),
+        )
+        Column(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(4.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.42f))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f), RoundedCornerShape(4.dp)),
+            content = rows,
+        )
+    }
 }

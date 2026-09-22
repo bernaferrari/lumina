@@ -3,6 +3,9 @@ package com.luminaflex.ui.components.home
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,6 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +57,10 @@ internal fun ComputerConnectionRow(
     extraActions: @Composable (dismiss: () -> Unit) -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    var rowFocused by remember { mutableStateOf(false) }
+    val rowInteraction = remember { MutableInteractionSource() }
+    val rowHovered by rowInteraction.collectIsHoveredAsState()
+    val showConnect = !desktopLayout || rowHovered || rowFocused
     Box(
         modifier.fillMaxWidth()
             .then(
@@ -65,6 +74,8 @@ internal fun ComputerConnectionRow(
                     else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
                 ),
             ).heightIn(min = if (desktopLayout) 80.dp else 72.dp)
+            .onFocusChanged { rowFocused = it.isFocused }
+            .hoverable(rowInteraction)
             .clickable(role = Role.Button, onClick = onConnect)
             .padding(
                 start = if (desktopLayout) 20.dp else 14.dp,
@@ -93,13 +104,13 @@ internal fun ComputerConnectionRow(
                     Icons.Outlined.Computer,
                     null,
                     Modifier.size(if (desktopLayout) 25.dp else 22.dp),
-                    tint = if (groupedDesktopRow) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                    tint = if (groupedDesktopRow && !rowHovered) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                 )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     title,
-                    style = if (groupedDesktopRow) MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+                    style = if (groupedDesktopRow) MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, letterSpacing = 0.sp)
                     else MaterialTheme.typography.titleMedium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -107,7 +118,7 @@ internal fun ComputerConnectionRow(
                 if (subtitle.isNotBlank()) {
                     Text(
                         subtitle,
-                        style = if (groupedDesktopRow) MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp)
+                        style = if (groupedDesktopRow) MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, letterSpacing = 0.sp)
                         else MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -120,8 +131,9 @@ internal fun ComputerConnectionRow(
             }
             Text(
                 stringResource(Res.string.connect),
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
                 color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.graphicsLayer { alpha = if (showConnect) 1f else 0f },
             )
             Box {
                 IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
