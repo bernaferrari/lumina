@@ -21,6 +21,37 @@ import kotlin.test.assertNull
 
 class ConnectToHostUseCaseRelayTest {
     @Test
+    fun protocolSessionsPreserveIpv6AndCustomPortsAfterResolution() = runBlocking {
+        for ((scheme, transport, port) in listOf(
+            Triple("vnc", TransportType.VNC, 15900),
+            Triple("rdp", TransportType.RDP, 13389),
+        )) {
+            val config = FakeConfigRepository(LuminaConfig())
+            val useCase = ConnectToHostUseCase(
+                configRepository = config,
+                negotiateCapabilities = NegotiateCapabilitiesUseCase(config),
+                endpointResolver = FakeHostEndpointResolver(
+                    ResolvedEndpoint(hostAddress = "fd7a:115c:a1e0::1", path = ConnectivityPath.DIRECT_P2P),
+                ),
+            )
+            val session = useCase(
+                profile = ConnectionProfile(
+                    id = scheme,
+                    name = "Computer",
+                    hostId = "$scheme://[fd7a:115c:a1e0::1]:$port",
+                    preferredTransport = transport,
+                    vncPort = port,
+                    rdpPort = port,
+                ),
+                hostCaps = StreamQualityProfiles.hostCapability(),
+                clientCaps = StreamQualityProfiles.clientCapability(LuminaConfig().streaming),
+            )
+            assertEquals("$scheme://[fd7a:115c:a1e0::1]:$port", session.hostAddress)
+            assertEquals(transport, session.agreed.transport)
+        }
+    }
+
+    @Test
     fun relayOnlyEndpointForcesWebRtcTransport() = runBlocking {
         val config =
             LuminaConfig(

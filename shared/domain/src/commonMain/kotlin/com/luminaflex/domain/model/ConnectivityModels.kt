@@ -24,4 +24,7 @@ data class ResolvedEndpoint(
     val path: ConnectivityPath = ConnectivityPath.MANUAL,
     val latencyMs: Double? = null,
     val encrypted: Boolean = true,
+    /** Ephemeral relay authorization; never saved as a device password. */
+    val sessionCredential: String? = null,
+    val relayTransport: TransportType? = null,
 )

@@ -42,7 +42,7 @@ class DefaultConnectivityManager(
 
     override fun observeConnectionState(): Flow<ConnectionState> = connectionState.asStateFlow()
 
-    override suspend fun discoverHosts(): List<RemoteHost> {
+    override suspend fun discoverHosts(forceLocalDiscovery: Boolean): List<RemoteHost> {
         val config = configRepository.getConfig()
         val connectivity = config.connectivity
         connectionState.value = connectionState.value.copy(mode = ConnectionMode.MDNS_DISCOVERY)
@@ -50,7 +50,7 @@ class DefaultConnectivityManager(
         val discovered = mutableListOf<RegisteredHost>()
         var discoveryFailed = false
 
-        if (connectivity.mdnsDiscovery && platformSupportsMdnsDiscovery) {
+        if ((connectivity.mdnsDiscovery || forceLocalDiscovery) && platformSupportsMdnsDiscovery) {
             val localResult = runDiscovery { mdns.discover() }
             if (localResult.isFailure) {
                 discoveryFailed = true

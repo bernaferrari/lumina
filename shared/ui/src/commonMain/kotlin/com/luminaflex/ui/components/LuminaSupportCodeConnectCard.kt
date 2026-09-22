@@ -37,7 +37,7 @@ fun LuminaSupportCodeConnectCard(onConnect: (String) -> Unit, modifier: Modifier
             )
             OutlinedTextField(
                 value = code,
-                onValueChange = { code = it.filter(Char::isDigit).take(6) },
+                onValueChange = { code = it.filter { character -> character in '0'..'9' }.take(6) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = { Text("Support code") },

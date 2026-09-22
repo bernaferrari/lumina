@@ -99,6 +99,8 @@ class HomeConnectValidationTest {
         assertEquals("123456", HomeConnectValidation.validateSupportCode("123456"))
         assertNull(HomeConnectValidation.validateSupportCode("12345"))
         assertNull(HomeConnectValidation.validateSupportCode("1234567"))
+        assertNull(HomeConnectValidation.validateSupportCode("abcdef"))
+        assertNull(HomeConnectValidation.validateSupportCode("１２３４５６"))
         assertEquals("654321", HomeConnectValidation.validateSupportCode(" 654321 "))
     }
 
@@ -106,6 +108,7 @@ class HomeConnectValidationTest {
     fun relayDeviceId_requires_nine_digits() {
         assertEquals("123456789", HomeConnectValidation.validateRelayDeviceId("123456789"))
         assertNull(HomeConnectValidation.validateRelayDeviceId("12345678"))
+        assertNull(HomeConnectValidation.validateRelayDeviceId("abcdefghi"))
         assertNull(HomeConnectValidation.validateRelayDeviceId(""))
     }
 

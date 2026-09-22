@@ -13,6 +13,9 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import kotlinx.serialization.Serializable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.time.TimeSource
 import org.koin.core.annotation.Singleton
 
 interface RelayDeviceRegistry {
@@ -34,6 +37,9 @@ interface RelayDeviceRegistry {
     suspend fun rotatePassword(relayUrl: String, deviceId: String, password: String): String
 
     suspend fun connectWithSupportCode(relayUrl: String, code: String): RelaySupportConnection
+
+    /** Transfers the already-authorized one-time session to the viewer exactly once. */
+    suspend fun takeSupportConnection(relayUrl: String, deviceId: String): RelaySupportConnection? = null
 
     suspend fun createSupportCode(relayUrl: String, deviceId: String, token: String): RelaySupportCode
 
@@ -76,6 +82,7 @@ data class RelayPendingSession(
     val relayEndpoint: String,
     val iceServers: List<IceServerConfig> = emptyList(),
     val agreedTransport: String? = null,
+    val e2eeSecret: String? = null,
 )
 
 @Serializable
@@ -99,6 +106,8 @@ data class RelaySupportConnection(
     val relayEndpoint: String,
     val hostCertB64: String? = null,
     val iceServers: List<IceServerConfig> = emptyList(),
+    val sessionSecret: String? = null,
+    val agreedTransport: String? = null,
 )
 
 @Serializable
@@ -110,6 +119,8 @@ private data class RelayHeartbeatResponse(val ok: Boolean = false)
 @Singleton(binds = [RelayDeviceRegistry::class])
 class KtorRelayDeviceRegistry(private val configRepository: ConfigRepository) : RelayDeviceRegistry {
     private val client = relayHttpClient()
+    private val supportMutex = Mutex()
+    private val pendingSupport = mutableMapOf<Pair<String, String>, Pair<TimeSource.Monotonic.ValueTimeMark, RelaySupportConnection>>()
 
     override suspend fun registerDevice(
         relayUrl: String,
@@ -160,11 +171,22 @@ class KtorRelayDeviceRegistry(private val configRepository: ConfigRepository) : 
             ?: error("Relay did not return a rotated password")
     }
 
-    override suspend fun connectWithSupportCode(relayUrl: String, code: String): RelaySupportConnection = client
-        .post("$relayUrl/v1/devices/support-connect") {
+    override suspend fun connectWithSupportCode(relayUrl: String, code: String): RelaySupportConnection {
+        val connection = client.post("$relayUrl/v1/devices/support-connect") {
             contentType(ContentType.Application.Json)
             setBody(mapOf("code" to code.trim()))
-        }.body()
+        }.body<RelaySupportConnection>()
+        supportMutex.withLock {
+            pendingSupport.entries.removeAll { it.value.first.elapsedNow().inWholeSeconds >= 60 }
+            if (pendingSupport.size >= 8) pendingSupport.remove(pendingSupport.keys.first())
+            pendingSupport[relayUrl.trimEnd('/') to connection.deviceId] = TimeSource.Monotonic.markNow() to connection
+        }
+        return connection
+    }
+
+    override suspend fun takeSupportConnection(relayUrl: String, deviceId: String): RelaySupportConnection? = supportMutex.withLock {
+        pendingSupport.remove(relayUrl.trimEnd('/') to deviceId)?.takeIf { it.first.elapsedNow().inWholeSeconds < 60 }?.second
+    }
 
     override suspend fun createSupportCode(relayUrl: String, deviceId: String, token: String): RelaySupportCode = client
         .post("$relayUrl/v1/devices/support-code") {

@@ -209,7 +209,7 @@ mod tests {
             .recv_timeout(Duration::from_secs(1))
             .expect("response");
         assert!(response.contains(&request_id));
-        assert!(ENGINE.lock().pending_companion.get(&request_id).is_none());
+        assert!(!ENGINE.lock().pending_companion.contains_key(&request_id));
     }
 
     #[test]

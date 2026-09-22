@@ -26,5 +26,5 @@ data class RdpMachine(
         sshTunnel = sshTunnel,
     )
 
-    fun hostEndpointId(): String = "rdp://$host:$port"
+    fun hostEndpointId(): String = "rdp://${formatMachineEndpoint(host, port)}"
 }

@@ -43,7 +43,8 @@ private data class PairingPayload(
     val certificate: String,
     val credential: String,
     val deviceId: String? = null,
-    val permissions: Set<DeviceTrustPermission> = setOf(DeviceTrustPermission.VIEW),
+    val deviceName: String? = null,
+    val permissions: Set<String> = setOf("view"),
 )
 
 data class ParsedPairing(
@@ -380,7 +381,13 @@ internal object PairingImportParser {
         val deviceId = payload.deviceId?.trim()?.takeIf { it.isNotEmpty() } ?: "legacy"
         require(deviceId.length in 1..128 && deviceId.none { it.isISOControl() })
         require(payload.permissions.isNotEmpty() && payload.permissions.size <= 8)
-        ParsedPairing(name, parsed.host, parsed.port, cert, credential, deviceId, payload.permissions)
+        // Rust host exports lower-case scope names; older Kotlin payloads used
+        // enum names. Accept both spellings without silently granting unknown scopes.
+        val permissions = payload.permissions.map { scope ->
+            DeviceTrustPermission.entries.singleOrNull { it.name.equals(scope, ignoreCase = true) }
+                ?: error("Unknown pairing permission")
+        }.toSet()
+        ParsedPairing(name, parsed.host, parsed.port, cert, credential, deviceId, permissions)
         }.fold(
         onSuccess = { Result.success(it) },
         onFailure = { Result.failure(IllegalArgumentException("Invalid pairing link")) },

@@ -44,7 +44,7 @@ class FineControlLayoutTest {
     private fun SemanticsNode.named(value: String) = config.getOrNull(SemanticsProperties.ContentDescription)?.contains(value) == true
     private fun ImageComposeScene.draw(name: String) {
         Snapshot.sendApplyNotifications()
-        val image = render()
+        val image = render(System.nanoTime())
         File("build/outputs/fine-control/$name.png").apply {
             parentFile.mkdirs()
             writeBytes(image.encodeToData()!!.bytes)
@@ -253,12 +253,15 @@ class FineControlLayoutTest {
         for ((width, height, scale) in listOf(Triple(360, 640, 1f), Triple(390, 844, 1.5f), Triple(844, 390, 1f))) {
             val sent = mutableListOf<List<SunshineInputEvent>>()
             var target by mutableStateOf("a")
+            var composedTarget: String? = null
             val scene = ImageComposeScene(width, height, Density(1f, scale)) {
                 LuminaTheme(darkTheme = true) {
                     Surface(Modifier.fillMaxSize()) {
                         Column {
+                            val currentTarget = target
+                            SideEffect { composedTarget = currentTarget }
                             CompanionStreamKeyboard(true, "Olá 世界 🙂", {
-                            }, onDismiss = {}, onInput = {}, onChord = sent::add, targetKey = target)
+                            }, onDismiss = {}, onInput = {}, onChord = sent::add, targetKey = currentTarget)
                         }
                     }
                 }
@@ -284,7 +287,16 @@ class FineControlLayoutTest {
                 key("Alt").config[SemanticsActions.OnClick].action!!.invoke()
                 scene.draw("keyboard-alt-$width")
                 target = "b"
+                // Target resets are synchronous in composition. Await that actual
+                // composition, not the selected-state assertion, before reading semantics.
+                val targetDeadline = System.nanoTime() + 1_000_000_000L
+                while (composedTarget != "b" && System.nanoTime() < targetDeadline) {
+                    Snapshot.sendApplyNotifications()
+                    scene.render(System.nanoTime())
+                    Thread.yield()
+                }
                 scene.draw("keyboard-new-target-$width")
+                assertEquals("b", composedTarget, "The scene must compose the changed target before reading key semantics")
                 assertFalse(key("Alt").config[SemanticsProperties.Selected])
                 assertEquals(2, sent.size, "Local state and target changes must not send input")
             } finally {

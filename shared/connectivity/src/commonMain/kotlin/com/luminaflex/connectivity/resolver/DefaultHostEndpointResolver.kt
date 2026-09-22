@@ -12,12 +12,15 @@ import com.luminaflex.connectivity.relay.isRelayDeviceId
 import com.luminaflex.connectivity.tailscale.TailscaleProbe
 import com.luminaflex.connectivity.util.PreconnectEntry
 import com.luminaflex.connectivity.util.formatHostPort
+import com.luminaflex.connectivity.rdp.isRdpSession
+import com.luminaflex.connectivity.rdp.resolveRdpPort
 import com.luminaflex.connectivity.util.parseHostPort
 import com.luminaflex.connectivity.util.parsePreconnectEntry
 import com.luminaflex.connectivity.vnc.VNC_DEFAULT_PORT
 import com.luminaflex.connectivity.vnc.formatVncHostAddress
 import com.luminaflex.connectivity.vnc.isVncHostId
 import com.luminaflex.connectivity.vnc.isVncTransport
+import com.luminaflex.connectivity.vnc.resolveVncPort
 import com.luminaflex.connectivity.wireguard.WireGuardProbe
 import com.luminaflex.domain.connectivity.HostEndpointResolver
 import com.luminaflex.domain.connectivity.SessionTransportPolicy
@@ -53,13 +56,33 @@ class DefaultHostEndpointResolver(
         val connectivity = config.connectivity
         val defaultPort =
             when {
-                isVncTransport(profile) || isVncHostId(hostId) -> connectivity.defaultVncPort
+                isVncTransport(profile) || isVncHostId(hostId) -> resolveVncPort(
+                    profile.copy(vncPort = profile.vncPort.takeUnless { it == VNC_DEFAULT_PORT } ?: connectivity.defaultVncPort),
+                    hostId,
+                )
+                isRdpSession(profile, hostId) -> resolveRdpPort(profile, hostId)
                 else -> connectivity.defaultQuicPort
             }
         val relayUrl = profile.relayUrl ?: connectivity.relayUrl
         val pairingCertificate = config.security.pairingCertificates[hostId]
 
         if (isRelayDeviceId(hostId) && relayUrl != null) {
+            relayDeviceRegistry.takeSupportConnection(relayUrl, hostId)?.let { connection ->
+                require(connection.agreedTransport == null || connection.agreedTransport.equals("WEBRTC", ignoreCase = true)) {
+                    "Unsupported support-session transport"
+                }
+                return ResolvedEndpoint(
+                    hostAddress = null,
+                    relayEndpoint = connection.relayEndpoint,
+                    relaySessionId = connection.sessionId,
+                    relayToken = connection.token,
+                    sessionCredential = connection.sessionSecret,
+                    relayTransport = com.luminaflex.domain.model.TransportType.WEBRTC,
+                    hostCertB64 = connection.hostCertB64,
+                    iceServers = connection.iceServers.ifEmpty { connectivity.iceServersFromConfig() },
+                    path = ConnectivityPath.RELAY,
+                )
+            }
             val password =
                 config.viewer.relayConnectPassword
                     ?: connectivity.relayDevicePassword?.takeIf { hostId == connectivity.relayDeviceId }
@@ -215,7 +238,7 @@ class DefaultHostEndpointResolver(
             }
         }
 
-        parseHostPort(hostId, defaultPort)?.let { hostPort ->
+        parseHostPort(withoutProtocolScheme(hostId), defaultPort)?.let { hostPort ->
             return ResolvedEndpoint(
                 hostAddress = formatHostPort(hostPort.host, hostPort.port),
                 hostCertB64 = pairingCertificate,
@@ -328,7 +351,7 @@ class DefaultHostEndpointResolver(
                 )?.let(::add)
             }
             EndpointCandidate.parse(
-                rawAddress = hostId,
+                rawAddress = withoutProtocolScheme(hostId),
                 defaultPort = defaultPort,
                 route = EndpointCandidateRoute.DNS,
                 path = ConnectivityPath.DIRECT_P2P,
@@ -379,6 +402,10 @@ class DefaultHostEndpointResolver(
         private val LOCAL_HOST_IDS = setOf("local", "default", "manual", "localhost")
         private const val MAX_CANDIDATE_ATTEMPTS = 3
     }
+}
+
+private fun withoutProtocolScheme(address: String): String = address.trim().let {
+    if (it.startsWith("vnc://", ignoreCase = true) || it.startsWith("rdp://", ignoreCase = true)) it.substring(6) else it
 }
 
 private fun ConnectivityPath.toCandidateRoute(): EndpointCandidateRoute = when (this) {
