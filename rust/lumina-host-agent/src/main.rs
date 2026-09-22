@@ -207,7 +207,8 @@ enum Source {
 #[command(
     name = "lumina-host-agent",
     version = env!("CARGO_PKG_VERSION"),
-    about = "LuminaFlex headless host agent"
+    about = "LuminaFlex host agent",
+    after_help = "For authenticated Linux desktop sharing: lumina-host-agent sharing start\nFor sharing controls and pairing: lumina-host-agent sharing --help\nRaw foreground options below are intended for advanced and development setups."
 )]
 struct Args {
     /// Inspect Linux host prerequisites without starting capture or opening a listener.
@@ -760,7 +761,9 @@ async fn main() -> anyhow::Result<()> {
     if let Some(path) = &args.sharing_state {
         std::fs::write(
             path,
-            serde_json::to_vec(&serde_json::json!({"nearbyReady": _nearby.is_some()}))?,
+            serde_json::to_vec(
+                &serde_json::json!({"nearbyReady": _nearby.is_some(), "pid": std::process::id(), "port": quic_server.local_addr()?.port()}),
+            )?,
         )?;
     }
 
@@ -876,7 +879,20 @@ async fn main() -> anyhow::Result<()> {
         };
         let display_index = display_index.clone();
         let stream_config = stream_config.clone();
-        let trusted_credentials = trusted_credentials.clone();
+        // Pairing/revocation is managed by a separate CLI process. Re-read the
+        // private trust store at admission so changes apply without dropping viewers.
+        let trusted_credentials = if args.trust_store.exists() {
+            match DeviceTrustStore::load_or_migrate(&args.trust_store, &_host_cert, None) {
+                Ok(store) => store.active_credentials(),
+                Err(error) => {
+                    warn!("Cannot read device trust: {error}");
+                    connection.close(0, b"device trust unavailable");
+                    continue;
+                }
+            }
+        } else {
+            trusted_credentials.clone()
+        };
         let packet_tx = packet_tx.clone();
         let audio_tx = audio_tx.clone();
         let on_disconnect = power_action::DisconnectPowerAction::from_cli(&args.on_disconnect);

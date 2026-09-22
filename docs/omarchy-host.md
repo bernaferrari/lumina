@@ -347,3 +347,54 @@ session environment. To stop and disable the companion:
 ```bash
 systemctl --user disable --now lumina-host-agent
 ```
+
+## Desktop sharing from the app or command line
+
+`Share this computer` and the Linux command below control the same per-user
+`lumina-sharing.service`. This is separate from the existing companion-only
+`lumina-host-agent.service` used with Sunshine.
+
+```sh
+lumina-host-agent sharing start
+lumina-host-agent sharing status
+lumina-host-agent sharing stop
+lumina-host-agent sharing nearby off
+lumina-host-agent sharing start
+```
+
+Start runs in the background for the current graphical session. Closing the
+Lumina window keeps Linux sharing running; **Stop sharing** or `sharing stop`
+stops it. It is not enabled automatically at login. A systemd user manager and
+a supported desktop capture/input environment are required. Run
+`lumina-host-agent --doctor` for prerequisite checks and
+`journalctl --user -u lumina-sharing.service -n 50 --no-pager` for startup errors.
+
+Nearby visibility announces an endpoint using mDNS. Turning it off does not
+block direct connections or revoke paired devices. Stop sharing first to change
+this setting. Tailscale addresses work through the same listener; Tailscale must
+be connected on both devices and its ACL must permit the host port. A visible
+Tailscale peer is not evidence that Lumina is running there.
+
+The managed sharing command generates a private credential and persistent
+identity under `$XDG_CONFIG_HOME/lumina/sharing` (normally `~/.config/lumina/sharing`).
+Visibility never removes the credential requirement. To pair another device:
+
+```sh
+lumina-host-agent sharing pair --address 192.168.1.20:4433 --output ./lumina-pairing.json
+```
+
+Import that file on the viewer. It contains a new device credential and must be
+transferred privately. A Tailscale IP or DNS name can replace the LAN address.
+Status emits JSON with `running`, `nearbyEnabled`, `nearbyReady`, and actual
+listener `port`; `running` requires a ready host process, not only a systemd job.
+
+Advanced streaming options can be supplied after `--`, for example:
+
+```sh
+lumina-host-agent sharing start -- --fps 30 --max-width 1920 --max-height 1080
+```
+
+These settings persist for subsequent CLI starts. Desktop starts apply the app's
+streaming settings. Secret values and identity overrides are not accepted as
+service arguments. The existing low-level `lumina-host-agent` foreground command
+retains its development options; use managed sharing for authenticated defaults.

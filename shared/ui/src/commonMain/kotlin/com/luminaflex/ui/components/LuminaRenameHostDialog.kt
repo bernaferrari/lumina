@@ -50,10 +50,11 @@ fun LuminaRenameHostDialog(visible: Boolean, currentName: String, onDismiss: () 
             modifier = Modifier.fillMaxWidth().focusRequester(focus)
                 .semantics { contentDescription = "Computer name" }
                 .onPreviewKeyEvent { event ->
-                    if (event.type == KeyEventType.KeyDown && (event.key == Key.Enter || event.key == Key.NumPadEnter)) {
-                        save()
-                        true
-                    } else false
+                    if (event.type != KeyEventType.KeyDown) false else when (event.key) {
+                        Key.Enter, Key.NumPadEnter -> { save(); true }
+                        Key.Escape -> { if (!submitted) onDismiss(); true }
+                        else -> false
+                    }
                 },
         )
         LaunchedEffect(currentName) { focus.requestFocus() }

@@ -46,6 +46,13 @@ class HostAgentLauncherTest {
             assertEquals(File(userHome, ".luminaflex/bin/$fileName"), installed)
             assertContentEquals(expectedBytes, installed.readBytes())
             assertTrue(isWindows || installed.canExecute())
+            val firstModified = installed.lastModified()
+            val reused = HostAgentLauncher.binaryPath()
+            assertEquals(installed, reused)
+            assertEquals(firstModified, reused.lastModified())
+            File(resources, fileName).writeText("updated-host-binary")
+            assertEquals("updated-host-binary", HostAgentLauncher.binaryPath().readText())
+            assertTrue(isWindows || installed.canExecute())
         } finally {
             previousResources?.let { System.setProperty("compose.application.resources.dir", it) }
                 ?: System.clearProperty("compose.application.resources.dir")

@@ -94,6 +94,12 @@ fn quote(value: &str) -> Result<String> {
 }
 fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
+    if fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        bail!("Refusing a symbolic link for private sharing data");
+    }
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -101,7 +107,13 @@ fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    options.open(path)?.write_all(bytes)?;
+    let mut file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(bytes)?;
     Ok(())
 }
 fn save(base: &Path, config: &Config) -> Result<()> {
@@ -148,6 +160,43 @@ fn install(base: &Path, config: &Config) -> Result<()> {
     fs::write(unit_dir.join(UNIT), format!("[Unit]\nDescription=Lumina desktop sharing\nAfter=graphical-session.target\nPartOf=graphical-session.target\n\n[Service]\nExecStart={command}\nRestart=on-failure\nWorkingDirectory={}\n", quote(&base.to_string_lossy())?))?;
     systemctl(&["daemon-reload"])
 }
+
+fn validate_arguments(arguments: &[String]) -> Result<()> {
+    let valued = [
+        "--bind",
+        "--host-id",
+        "--host-name",
+        "--fps",
+        "--bitrate-kbps",
+        "--max-width",
+        "--max-height",
+        "--color-space",
+        "--display",
+        "--speed-preset",
+        "--codec",
+        "--on-disconnect",
+        "--idle-timeout-minutes",
+        "--max-session-minutes",
+        "--allow-cidr",
+        "--relay",
+        "--relay-device-id",
+        "--relay-device-token-file",
+    ];
+    let mut iter = arguments.iter();
+    while let Some(flag) = iter.next() {
+        if flag == "--audio" || flag == "--allow-power-actions" {
+            continue;
+        }
+        if !valued.contains(&flag.as_str()) {
+            bail!("Unsupported sharing option: {flag}");
+        }
+        if iter.next().is_none() {
+            bail!("Missing value for {flag}");
+        }
+    }
+    Ok(())
+}
+
 pub fn dispatch() -> Result<bool> {
     let arguments: Vec<String> = std::env::args().collect();
     if arguments.get(1).map(String::as_str) != Some("sharing") {
@@ -168,7 +217,19 @@ pub fn dispatch() -> Result<bool> {
     };
     match cli.action {
         Action::Status => {
-            let running = active();
+            let process_active = active();
+            let pid = Command::new("systemctl")
+                .args(["--user", "show", "--property=MainPID", "--value", UNIT])
+                .output()
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .and_then(|s| s.trim().parse::<u64>().ok());
+            let state = fs::read(base.join("state.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+            let running = process_active
+                && pid.filter(|p| *p > 0) == state.as_ref().and_then(|v| v["pid"].as_u64())
+                && pid.is_some();
             let ready = running
                 && fs::read(base.join("state.json"))
                     .ok()
@@ -177,7 +238,7 @@ pub fn dispatch() -> Result<bool> {
                     .unwrap_or(false);
             println!(
                 "{}",
-                serde_json::json!({"running": running, "nearbyEnabled": config.nearby, "nearbyReady": ready})
+                serde_json::json!({"running": running, "nearbyEnabled": config.nearby, "nearbyReady": ready, "port": state.as_ref().and_then(|v| v["port"].as_u64())})
             );
         }
         Action::Stop => {
@@ -200,6 +261,7 @@ pub fn dispatch() -> Result<bool> {
                 // Parse before persisting so typos cannot leave a broken service configuration.
                 let mut test = vec!["lumina-host-agent".to_string()];
                 test.extend(host_arguments.clone());
+                validate_arguments(&host_arguments)?;
                 let parsed = super::Args::try_parse_from(test)?;
                 if parsed.device_password.is_some()
                     || parsed.device_password_file.is_some()
@@ -218,6 +280,7 @@ pub fn dispatch() -> Result<bool> {
                     super::generate_device_credential()?.as_bytes(),
                 )?;
             }
+            validate_arguments(&config.arguments)?;
             save(&base, &config)?;
             install(&base, &config)?;
             let vars: Vec<&str> = [
@@ -247,7 +310,16 @@ pub fn dispatch() -> Result<bool> {
             }
             let status = Command::new(std::env::current_exe()?)
                 .args(managed_arguments(&base))
-                .args(["--advertise-address", &address, "--export-pairing"])
+                .args([
+                    "--pairing-device-id",
+                    &format!(
+                        "viewer-{}",
+                        super::generate_device_credential()?.replace(['/', '+', '='], "")
+                    ),
+                    "--advertise-address",
+                    &address,
+                    "--export-pairing",
+                ])
                 .arg(output)
                 .status()?;
             if !status.success() {
@@ -264,6 +336,33 @@ mod tests {
     fn service_arguments_escape_systemd_expansion() {
         assert_eq!(quote("a%$\"\\b").unwrap(), "\"a%%$$\\\"\\\\b\"");
         assert!(quote("a\nb").is_err());
+    }
+    #[test]
+    #[cfg(unix)]
+    fn private_config_permissions_and_symlinks() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let dir = std::env::temp_dir().join(format!("lumina-sharing-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        fs::write(&path, "old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        private_write(&path, b"new").unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let link = dir.join("link");
+        symlink(&path, &link).unwrap();
+        assert!(private_write(&link, b"bad").is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn managed_options_cannot_be_overridden() {
+        assert!(validate_arguments(&["--identity-dir".into(), "/tmp/other".into()]).is_err());
+        assert!(validate_arguments(&["--doctor".into()]).is_err());
+        assert!(validate_arguments(&["--fps".into()]).is_err());
+        assert!(validate_arguments(&["--fps".into(), "30".into(), "--audio".into()]).is_ok());
     }
     #[test]
     fn nearby_is_independent_of_access_credentials() {

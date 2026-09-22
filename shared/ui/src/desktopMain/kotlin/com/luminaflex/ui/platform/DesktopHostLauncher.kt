@@ -32,6 +32,8 @@ object DesktopHostLauncher : KoinComponent {
         if (!file.exists()) {
             if (File.separatorChar == '/') Files.createFile(file.toPath(), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))) else Files.createFile(file.toPath())
         }
+        check(!Files.isSymbolicLink(file.toPath())) { "Sharing credentials cannot be symbolic links." }
+        if (File.separatorChar == '/') Files.setPosixFilePermissions(file.toPath(), PosixFilePermissions.fromString("rw-------"))
         file.writeText(value)
     }
     private val _isRunning = MutableStateFlow(false)
@@ -40,30 +42,53 @@ object DesktopHostLauncher : KoinComponent {
     val nearbyEnabled = _nearbyEnabled.asStateFlow()
     private val _nearbyReady = MutableStateFlow(false)
     val nearbyReady = _nearbyReady.asStateFlow()
+    private val _port = MutableStateFlow(4433)
+    val port = _port.asStateFlow()
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage = _statusMessage.asStateFlow()
     init { scope.launch { while (isActive) { refreshStatus(); delay(2000) } } }
 
     private fun runCommand(arguments: List<String>): String {
         val process = ProcessBuilder(listOf(HostAgentLauncher.binaryPath().absolutePath) + arguments).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        check(process.waitFor() == 0) { output.takeLast(1500).ifBlank { "Sharing command failed." } }
+        val outputBuffer = StringBuilder()
+        val reader = Thread {
+            process.inputStream.bufferedReader().use { input ->
+                input.forEachLine { line -> synchronized(outputBuffer) {
+                    outputBuffer.appendLine(line)
+                    if (outputBuffer.length > 16_384) outputBuffer.delete(0, outputBuffer.length - 16_384)
+                } }
+            }
+        }.apply { isDaemon = true; start() }
+        if (!process.waitFor(12, java.util.concurrent.TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+            error("Sharing command timed out. Try again.")
+        }
+        reader.join(1000)
+        val output = synchronized(outputBuffer) { outputBuffer.toString() }
+        check(process.exitValue() == 0) { output.takeLast(1500).ifBlank { "Sharing command failed." } }
         return output
     }
     suspend fun refreshStatus() = withContext(Dispatchers.IO) {
         runCatching {
             if (linux) {
                 val state = Json.parseToJsonElement(runCommand(listOf("sharing", "status")).trim()).jsonObject
+                _port.value = state["port"]?.jsonPrimitive?.intOrNull ?: 4433
                 _isRunning.value = state["running"]?.jsonPrimitive?.booleanOrNull == true
                 _nearbyEnabled.value = state["nearbyEnabled"]?.jsonPrimitive?.booleanOrNull != false
                 _nearbyReady.value = state["nearbyReady"]?.jsonPrimitive?.booleanOrNull == true
             } else {
-                val alive = hostProcess?.isAlive == true
+                val process = hostProcess
                 val stateFile = File(runtime, "state.json")
-                _isRunning.value = alive && stateFile.exists()
-                _nearbyReady.value = _isRunning.value && runCatching { Json.parseToJsonElement(stateFile.readText()).jsonObject["nearbyReady"]?.jsonPrimitive?.booleanOrNull == true }.getOrDefault(false)
+                val state = if (process?.isAlive == true && stateFile.isFile) {
+                    Json.parseToJsonElement(stateFile.readText()).jsonObject
+                } else null
+                // This is listener readiness, not a guarantee that screen capture
+                // permissions have been granted or that a viewer can reach it.
+                _isRunning.value = process?.isAlive == true && state?.get("pid")?.jsonPrimitive?.longOrNull == process.pid()
+                _nearbyReady.value = _isRunning.value && state?.get("nearbyReady")?.jsonPrimitive?.booleanOrNull == true
+                if (_isRunning.value) _port.value = state?.get("port")?.jsonPrimitive?.intOrNull ?: 4433
             }
-        }.onFailure { _statusMessage.value = it.message }
+        }.onFailure { _isRunning.value = false; _nearbyReady.value = false; _statusMessage.value = it.message }
     }
     suspend fun setNearbyEnabled(enabled: Boolean) = withContext(Dispatchers.IO) { mutex.withLock {
         check(!_isRunning.value && hostProcess?.isAlive != true) { "Stop sharing before changing nearby visibility." }
@@ -108,11 +133,20 @@ object DesktopHostLauncher : KoinComponent {
         check(_isRunning.value) { "Start sharing first." }
         if (linux) runCommand(listOf("sharing", "pair", "--address", address, "--output", output.absolutePath))
         else runCommand(listOf("--identity-dir", File(runtime, "identity").path, "--trust-store", File(runtime, "identity/device-trust.json").path,
-            "--device-password-file", File(runtime, "password").path, "--advertise-address", address, "--export-pairing", output.absolutePath))
+            "--device-password-file", File(runtime, "password").path, "--pairing-device-id", "viewer-${java.util.UUID.randomUUID()}", "--advertise-address", address, "--export-pairing", output.absolutePath))
         Unit
     }
     suspend fun stopSharing() = withContext(Dispatchers.IO) { mutex.withLock {
-        if (linux) runCommand(listOf("sharing", "stop")) else { hostProcess?.destroy(); hostProcess?.waitFor(); hostProcess = null }
+        if (linux) runCommand(listOf("sharing", "stop")) else {
+            hostProcess?.let { process ->
+                process.destroy()
+                if (!process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                    process.destroyForcibly()
+                    check(process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) { "Sharing could not stop. Try again." }
+                }
+            }
+            hostProcess = null
+        }
         _isRunning.value = false; _nearbyReady.value = false; _statusMessage.value = null
     } }
     fun stop() { scope.launch { runCatching { stopSharing() }.onFailure { _statusMessage.value = it.message } } }

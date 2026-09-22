@@ -11,6 +11,7 @@ import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.unit.dp
+import com.luminaflex.ui.platform.prefersOnScreenKeyboard
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -83,7 +84,7 @@ fun LuminaRdpPasswordDialog(
             ConnectionPasswordField(password, { password = it }, passwordFocus, ::submit)
         }
         LaunchedEffect(displayName) {
-            if (inputMode.inputMode == InputMode.Keyboard) {
+            if (!prefersOnScreenKeyboard || inputMode.inputMode == InputMode.Keyboard) {
                 if (username.isBlank()) usernameFocus.requestFocus() else passwordFocus.requestFocus()
             }
         }
