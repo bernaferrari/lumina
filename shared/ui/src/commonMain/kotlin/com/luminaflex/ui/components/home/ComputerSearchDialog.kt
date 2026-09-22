@@ -16,7 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -130,8 +132,8 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
                         Surface(
                             onClick = { connect(entry) },
                             modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView).semantics {
-                                selected =
-                                    index == selectedIndex
+                                role = Role.Button
+                                selected = index == selectedIndex
                             },
                             shape = RoundedCornerShape(4.dp),
                             color = if (index ==
