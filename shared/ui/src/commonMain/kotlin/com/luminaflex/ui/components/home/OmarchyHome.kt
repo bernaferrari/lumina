@@ -1,5 +1,6 @@
 package com.luminaflex.ui.components.home
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -10,7 +11,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.DiscoverySighting
 import com.luminaflex.domain.model.RemoteHost
@@ -18,6 +22,7 @@ import com.luminaflex.domain.model.TransportPreference
 import com.luminaflex.domain.model.userLabel
 import com.luminaflex.ui.platform.supportsMdnsDiscovery
 import com.luminaflex.ui.res.*
+import com.luminaflex.ui.viewmodel.friendlyPlatformLabel
 import org.jetbrains.compose.resources.stringResource
 
 /** One home on every platform: compact computer rows and contextual connection actions. */
@@ -36,12 +41,26 @@ internal fun OmarchyHome(
     otherComputers: LazyListScope.() -> Unit = {},
     hasOtherComputers: Boolean = false,
     onShare: (() -> Unit)? = null,
+    onSearch: (() -> Unit)? = null,
     onOpenCompanion: ((RemoteHost) -> Unit)? = null,
     onSetTransport: ((RemoteHost, TransportPreference) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (onSearch != null) focus.requestFocus() }
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize().focusRequester(focus).onPreviewKeyEvent { event ->
+            if (event.type == KeyEventType.KeyDown &&
+                event.key == Key.K &&
+                (event.isMetaPressed || event.isCtrlPressed) &&
+                onSearch != null
+            ) {
+                onSearch()
+                true
+            } else {
+                false
+            }
+        }.focusable(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
@@ -82,6 +101,11 @@ internal fun OmarchyHome(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f),
                     )
+                    if (onSearch != null) {
+                        IconButton(onClick = onSearch, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Rounded.Search, stringResource(Res.string.home_search_computers))
+                        }
+                    }
                     TextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -93,7 +117,8 @@ internal fun OmarchyHome(
         itemsIndexed(hosts, key = { _, host -> host.id }) { _, host ->
             ComputerConnectionRow(
                 title = host.displayName,
-                subtitle = stringResource(
+                subtitle = host.address?.takeIf { it.isNotBlank() } ?: friendlyPlatformLabel(host.platform),
+                status = stringResource(
                     when {
                         host.online || reachability[host.id]?.online == true -> Res.string.ux_available
                         reachability[host.id]?.lastSeenEpochMs != null -> Res.string.ux_offline

@@ -345,6 +345,7 @@ private fun VncMachineRow(machine: VncMachine, onConnect: () -> Unit, onWake: ((
     ComputerConnectionRow(
         title = machine.name,
         subtitle = buildString {
+            append("VNC · ")
             append(machine.hostEndpointId().removePrefix("vnc://"))
             if (machine.useTls) append(" · TLS")
             if (machine.sshTunnel != null) append(" · SSH")
@@ -360,7 +361,7 @@ private fun VncMachineRow(machine: VncMachine, onConnect: () -> Unit, onWake: ((
 private fun RdpMachineRow(machine: RdpMachine, onConnect: () -> Unit, onWake: (() -> Unit)?, onEdit: () -> Unit, onRemove: () -> Unit) {
     ComputerConnectionRow(
         title = machine.name,
-        subtitle = machine.hostEndpointId().removePrefix("rdp://"),
+        subtitle = "RDP · ${machine.hostEndpointId().removePrefix("rdp://")}",
         onConnect = onConnect,
         onWake = onWake,
         onEdit = onEdit,
