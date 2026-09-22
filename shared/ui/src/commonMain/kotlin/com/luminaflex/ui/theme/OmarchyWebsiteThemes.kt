@@ -26,8 +26,10 @@ data class OmarchyWebsiteTheme(
 ) {
     fun colorScheme(): ColorScheme {
         val base = if (dark) darkColorScheme() else lightColorScheme()
-        val readableAccent = readableOn(accent, background, foreground)
-        val readableMuted = readableOn(muted, raised, foreground)
+        val controlSurfaces = listOf(background, surface, raised)
+        val readableAccent = readableOn(accent, controlSurfaces, foreground)
+        val readableMuted = readableOn(muted, controlSurfaces, foreground)
+        val controlOutline = readableOn(border, controlSurfaces, foreground, minimumContrast = 3f)
         val ink = if (contrastRatio(Color.Black, readableAccent) >= contrastRatio(Color.White, readableAccent)) Color.Black else Color.White
         return base.copy(
             primary = readableAccent, onPrimary = ink,
@@ -43,7 +45,7 @@ data class OmarchyWebsiteTheme(
             surfaceContainerLowest = background, surfaceContainerLow = surface,
             surfaceContainer = surface, surfaceContainerHigh = raised, surfaceContainerHighest = selection,
             surfaceTint = readableAccent,
-            outline = border, outlineVariant = raised,
+            outline = controlOutline, outlineVariant = border,
             inverseSurface = foreground, inverseOnSurface = background,
             inversePrimary = background,
         )
@@ -56,10 +58,14 @@ internal fun contrastRatio(first: Color, second: Color): Float {
     return (maxOf(a, b) + 0.05f) / (minOf(a, b) + 0.05f)
 }
 
-private fun readableOn(color: Color, background: Color, fallback: Color): Color {
-    for (step in 0..20) {
-        val candidate = lerp(color, fallback, step / 20f)
-        if (contrastRatio(candidate, background) >= 4.5f) return candidate
+private fun readableOn(color: Color, background: Color, fallback: Color): Color =
+    readableOn(color, listOf(background), fallback)
+
+/** Preserve each palette's hue while giving control boundaries and text their own contrast roles. */
+private fun readableOn(color: Color, backgrounds: List<Color>, fallback: Color, minimumContrast: Float = 4.5f): Color {
+    for (step in 0..100) {
+        val candidate = lerp(color, fallback, step / 100f)
+        if (backgrounds.all { contrastRatio(candidate, it) >= minimumContrast }) return candidate
     }
     return fallback
 }

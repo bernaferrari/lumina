@@ -1,6 +1,5 @@
 package com.luminaflex.ui.components.home
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -8,10 +7,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -28,6 +32,7 @@ import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.ui.components.LuminaConnectionDialog
 import com.luminaflex.ui.components.OmarchyTextButton
+import com.luminaflex.ui.components.omarchyTextFieldColors
 import com.luminaflex.ui.res.*
 import com.luminaflex.ui.viewmodel.friendlyPlatformLabel
 import org.jetbrains.compose.resources.stringResource
@@ -60,7 +65,6 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
     LuminaConnectionDialog(
         title = searchLabel,
         onDismiss = onDismiss,
-        onBack = onDismiss,
         scrollKey = query,
     ) {
         OutlinedTextField(
@@ -109,6 +113,7 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
                 }
             },
             shape = RoundedCornerShape(4.dp),
+            colors = omarchyTextFieldColors(),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
             keyboardActions = KeyboardActions(onGo = { results.getOrNull(selectedIndex)?.let(::connect) }),
         )
@@ -136,30 +141,38 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
                                 role = Role.Button
                                 selected = index == selectedIndex
                             },
-                            shape = RoundedCornerShape(4.dp),
+                            shape = RectangleShape,
                             color = if (index ==
                                 selectedIndex
                             ) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = .10f)
+                                MaterialTheme.colorScheme.primary.copy(alpha = .12f).compositeOver(MaterialTheme.colorScheme.surfaceContainerLow)
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerLow
                             },
-                            border = BorderStroke(.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                         ) {
-                            Column(Modifier.heightIn(min = 64.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    entry.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    entry.detail,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            Row(
+                                Modifier.heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(Icons.Rounded.Computer, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        entry.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        entry.detail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }

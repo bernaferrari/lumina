@@ -340,6 +340,7 @@ fun HomeScreen(
                 topBar = {
                     HomeTopAppBar(
                         statusMessage = "",
+                        onSearch = { showComputerSearch = true },
                         onOpenAddressBook = onOpenAddressBook,
                         onOpenSettings = onOpenSettings,
                         scrollBehavior = scrollBehavior,
@@ -358,6 +359,8 @@ fun HomeScreen(
                         hosts = (state.hosts + state.savedHosts).distinctBy { it.id }.sortedByDescending { it.online },
                         discovering = state.isDiscovering,
                         reachability = hostReachability,
+                        transportOverrides = state.transportOverrides,
+                        defaultTransport = state.settings.transportPreference,
                         error = state.error,
                         onAdd = {
                             startWithServices = false

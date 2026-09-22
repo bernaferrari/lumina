@@ -4,16 +4,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.DropdownMenuItem
@@ -28,7 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,14 +48,13 @@ internal fun ComputerConnectionRow(
     extraActions: @Composable (dismiss: () -> Unit) -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    BoxWithConstraints(
+    Box(
         modifier.fillMaxWidth().border(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f))
             .heightIn(min = 72.dp)
             .clickable(role = Role.Button, onClick = onConnect)
             .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
     ) {
         val statusLabel = status?.takeIf { it.isNotBlank() }
-        val inlineStatus = maxWidth >= 542.dp && LocalDensity.current.fontScale <= 1.3f
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -77,14 +72,15 @@ internal fun ComputerConnectionRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (statusLabel != null && !inlineStatus) {
+                if (statusLabel != null) {
                     ConnectionStatusLabel(statusLabel)
                 }
             }
-            if (statusLabel != null && inlineStatus) {
-                ConnectionStatusLabel(statusLabel, Modifier.widthIn(max = 160.dp), TextAlign.End)
-            }
-            Icon(Icons.Rounded.ChevronRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                stringResource(Res.string.connect),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+            )
             Box {
                 IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Rounded.MoreVert, stringResource(Res.string.ux_computer_options_for, title))

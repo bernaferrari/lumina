@@ -11,6 +11,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import com.luminaflex.domain.model.VncAuthMode
 import com.luminaflex.ui.theme.LuminaTheme
+import com.luminaflex.ui.theme.omarchyWebsiteThemes
 import java.io.File
 import kotlin.test.*
 
@@ -96,6 +97,35 @@ class SessionPasswordDialogTest {
                 scene.draw()
                 assertEquals(listOf(" pass with spaces " to if (needsUsername) "alice" else null), submitted)
                 assertFalse(visible)
+            } finally {
+                scene.close()
+            }
+        }
+    }
+
+    @Test fun gruvboxSignInKeepsFocusedAndUnfocusedFieldsVisibleAtPhoneAndDesktopSizes() {
+        val gruvbox = omarchyWebsiteThemes.single { it.id == "gruvbox" }.colorScheme()
+        for ((width, height) in listOf(390 to 800, 1100 to 800)) {
+            val scene = ImageComposeScene(width, height, Density(1f)) {
+                LuminaTheme(colorSchemeOverride = gruvbox) {
+                    LuminaVncPasswordDialog(true, "Studio Mac", VncAuthMode.MACOS_LOGIN, onDismiss = {}, onSubmit = { _, _ -> })
+                }
+            }
+            try {
+                scene.draw()
+                scene.input("Username", "alice")
+                scene.field("Username").config[SemanticsActions.OnImeAction].action!!.invoke()
+                scene.draw()
+                scene.input("Password", "sample-password")
+                assertTrue(scene.field("Password").config[SemanticsProperties.Focused])
+                assertFalse(scene.field("Username").config.getOrNull(SemanticsProperties.Focused) == true)
+                assertEquals("alice", scene.field("Username").config[SemanticsProperties.EditableText].text)
+                assertFalse(scene.connectButton().config.contains(SemanticsProperties.Disabled))
+                assertTrue(scene.connectButton().boundsInRoot.bottom <= height)
+                System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { path ->
+                    File(path).mkdirs()
+                    File(path, "gruvbox-sign-in-$width.png").writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)
+                }
             } finally {
                 scene.close()
             }

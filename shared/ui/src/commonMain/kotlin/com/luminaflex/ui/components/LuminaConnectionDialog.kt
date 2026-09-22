@@ -50,7 +50,7 @@ fun LuminaConnectionDialog(
                 modifier.imePadding().width(panelWidth).heightIn(max = panelHeight),
                 shape = RoundedCornerShape(4.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             ) {
                 Column {
                     Row(
@@ -104,7 +104,6 @@ fun ConnectionFormField(
     keyboardActions: KeyboardActions? = null,
 ) {
     val focus = focusRequester ?: remember { FocusRequester() }
-    val colors = MaterialTheme.colorScheme
     Column(modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable(enabled = enabled) { focus.requestFocus() })
         OutlinedTextField(
@@ -114,11 +113,7 @@ fun ConnectionFormField(
             placeholder = placeholder, singleLine = singleLine, enabled = enabled, minLines = minLines, maxLines = maxLines,
             textStyle = MaterialTheme.typography.bodyLarge,
             shape = RoundedCornerShape(4.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = colors.surfaceContainer,
-                unfocusedContainerColor = colors.surfaceContainer,
-                unfocusedBorderColor = colors.outlineVariant.copy(alpha = .45f),
-            ),
+            colors = omarchyTextFieldColors(),
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions ?: KeyboardActions(onDone = { onSubmit?.invoke() }, onGo = { onSubmit?.invoke() }),
             visualTransformation = visualTransformation,
@@ -126,4 +121,28 @@ fun ConnectionFormField(
         )
         supportingText?.invoke()
     }
+}
+
+/** Form boundaries use the control outline, not the decorative divider or a translucent surface. */
+@Composable
+fun omarchyTextFieldColors(): TextFieldColors {
+    val colors = MaterialTheme.colorScheme
+    return OutlinedTextFieldDefaults.colors(
+        focusedTextColor = colors.onSurface,
+        unfocusedTextColor = colors.onSurface,
+        errorTextColor = colors.onSurface,
+        focusedContainerColor = colors.surfaceContainer,
+        unfocusedContainerColor = colors.surfaceContainer,
+        errorContainerColor = colors.surfaceContainer,
+        focusedBorderColor = colors.primary,
+        unfocusedBorderColor = colors.outline,
+        focusedPlaceholderColor = colors.onSurfaceVariant,
+        unfocusedPlaceholderColor = colors.onSurfaceVariant,
+        errorPlaceholderColor = colors.onSurfaceVariant,
+        focusedLeadingIconColor = colors.primary,
+        unfocusedLeadingIconColor = colors.onSurfaceVariant,
+        focusedTrailingIconColor = colors.onSurfaceVariant,
+        unfocusedTrailingIconColor = colors.onSurfaceVariant,
+        cursorColor = colors.primary,
+    )
 }

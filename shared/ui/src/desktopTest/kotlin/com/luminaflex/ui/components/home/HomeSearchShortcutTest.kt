@@ -1,5 +1,7 @@
 package com.luminaflex.ui.components.home
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -15,7 +17,7 @@ import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.ui.theme.LuminaTheme
 import kotlin.test.*
 
-@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, InternalComposeUiApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 class HomeSearchShortcutTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
 
@@ -24,6 +26,8 @@ class HomeSearchShortcutTest {
         var searchVisible by mutableStateOf(false)
         val scene = ImageComposeScene(840, 800, Density(1f)) {
             LuminaTheme {
+                Column {
+                HomeTopAppBar("", {}, {}, onSearch = { openings++; searchVisible = true }, scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior())
                 OmarchyHome(
                     hosts = listOf(RemoteHost("studio", "Studio", Platform.LINUX)),
                     discovering = false,
@@ -37,6 +41,7 @@ class HomeSearchShortcutTest {
                         searchVisible = true
                     },
                 )
+                }
                 if (searchVisible) ComputerSearchDialog(emptyList(), { searchVisible = false }, {})
             }
         }

@@ -2,6 +2,7 @@ package com.luminaflex.connectivity
 
 import com.luminaflex.connectivity.discovery.MdnsDiscovery
 import com.luminaflex.connectivity.platform.platformSupportsMdnsDiscovery
+import com.luminaflex.connectivity.platform.localIpv4Addresses
 import com.luminaflex.connectivity.registry.HostRegistry
 import com.luminaflex.connectivity.registry.HostRouteState
 import com.luminaflex.connectivity.registry.PresenceSource
@@ -187,7 +188,12 @@ class DefaultConnectivityManager(
             discovered.sortBy { if (it.path == ConnectivityPath.TAILSCALE) 0 else 1 }
         }
 
-        val current = discovered.distinctBy { it.id }
+        // Match actual interface addresses, never names (two computers can share a name).
+        // Re-read per scan so switching networks does not hide an unrelated endpoint.
+        val localAddresses = localIpv4Addresses()
+        val current = discovered.filterNot {
+            it.path == ConnectivityPath.MDNS && it.address in localAddresses
+        }.distinctBy { it.id }
         hostRegistry.upsertAll(current)
         // A local-only scan makes no claim about relay/tailnet presence.
         val untouchedIds = if (localOnly) {
@@ -207,6 +213,7 @@ class DefaultConnectivityManager(
         val hosts = hostRegistry.toRemoteHosts(
             discoveredIds = current.map { it.id }.toSet(),
             preserveCachedEndpoints = discoveryFailed || localOnly,
+            localAddresses = localAddresses,
         )
         // A failed backend is not an authoritative empty result. Publish the retained
         // cache with its presence claims cleared so a transient outage cannot erase saved

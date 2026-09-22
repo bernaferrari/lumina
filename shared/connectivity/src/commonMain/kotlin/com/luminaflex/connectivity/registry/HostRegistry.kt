@@ -57,8 +57,10 @@ class HostRegistry {
     suspend fun toRemoteHosts(
         discoveredIds: Set<String>,
         preserveCachedEndpoints: Boolean = false,
+        localAddresses: Set<String> = emptySet(),
     ): List<RemoteHost> = snapshot()
         .filter { it.id in discoveredIds || preserveCachedEndpoints }
+        .filterNot { it.path == ConnectivityPath.MDNS && it.address in localAddresses }
         .map { entry ->
             RemoteHost(
                 id = entry.id,

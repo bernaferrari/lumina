@@ -5,11 +5,53 @@ import com.luminaflex.domain.model.AuthenticatedReachability
 import com.luminaflex.domain.model.DiscoverySighting
 import com.luminaflex.domain.model.HostPresenceOutcome
 import com.luminaflex.domain.model.HostRouteKind
+import com.luminaflex.domain.model.TransportType
 import com.luminaflex.domain.model.Platform
 import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 
 class HostRegistryPresenceTest {
+    @Test fun nearbyExcludesThisComputerButPreservesExplicitSelfConnections() = runBlocking {
+        val registry = HostRegistry()
+        val localAddress = "192.168.1.20"
+        for ((id, path, address) in listOf(
+            Triple("self-native", ConnectivityPath.MDNS, localAddress),
+            Triple("self-vnc", ConnectivityPath.MDNS, localAddress),
+            Triple("other-with-same-name", ConnectivityPath.MDNS, "192.168.1.21"),
+            Triple("manual-self", ConnectivityPath.MANUAL, localAddress),
+            Triple("preconnect-self", ConnectivityPath.PRECONNECT, localAddress),
+        )) {
+            registry.upsert(RegisteredHost(
+                id = id,
+                displayName = "My computer",
+                address = address,
+                port = 5900,
+                platform = Platform.MACOS,
+                path = path,
+                transport = if (id == "self-vnc") TransportType.VNC else TransportType.QUIC,
+            ))
+        }
+        val visible = registry.toRemoteHosts(
+            discoveredIds = registry.snapshot().map { it.id }.toSet(),
+            localAddresses = setOf(localAddress),
+        )
+        val expected = setOf("other-with-same-name", "manual-self", "preconnect-self")
+        assertEquals(expected, visible.map { it.id }.toSet())
+        // Failed/local-only scans retain cached endpoints, but must not reintroduce self.
+        val cached = registry.toRemoteHosts(
+            discoveredIds = emptySet(),
+            preserveCachedEndpoints = true,
+            localAddresses = setOf(localAddress),
+        )
+        assertEquals(expected, cached.map { it.id }.toSet())
+        assertNotNull(registry.get("self-vnc"), "Endpoint remains resolvable for an explicit saved connection")
+        assertEquals(5, registry.toRemoteHosts(
+            discoveredIds = emptySet(),
+            preserveCachedEndpoints = true,
+            localAddresses = emptySet(),
+        ).size, "Unavailable interface information must not hide computers")
+    }
+
     @Test fun cachedEndpointsAndDiscoverySightingsAreNotAuthenticatedReachability() = runBlocking {
         val registry = HostRegistry()
         for ((id, path) in listOf("nearby" to ConnectivityPath.MDNS, "old" to ConnectivityPath.MDNS, "saved" to ConnectivityPath.PRECONNECT)) {

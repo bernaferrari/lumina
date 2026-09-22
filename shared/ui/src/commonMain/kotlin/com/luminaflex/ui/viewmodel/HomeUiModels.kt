@@ -72,6 +72,7 @@ data class HomeState(
     val savedHosts: List<RemoteHost> = emptyList(),
     val nearbyHosts: List<RemoteHost> = emptyList(),
     val addressBook: List<SavedHost> = emptyList(),
+    val transportOverrides: Map<String, TransportPreference> = emptyMap(),
     val isDiscovering: Boolean = false,
     val discoveryError: String? = null,
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
