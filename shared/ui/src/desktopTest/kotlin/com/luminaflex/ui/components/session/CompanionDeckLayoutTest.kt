@@ -65,6 +65,9 @@ class CompanionDeckLayoutTest {
             }
             try {
                 scene.draw("initial-$width")
+                scene.nodes().single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("More") == true }
+                    .config[SemanticsActions.OnClick].action!!.invoke()
+                scene.draw("menu-$width")
                 val tab = scene.nodes().single {
                     it.hasText("Actions") &&
                         it.config.getOrNull(SemanticsActions.OnClick) != null

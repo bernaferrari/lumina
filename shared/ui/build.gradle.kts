@@ -104,3 +104,13 @@ compose.resources {
 koinCompiler {
     strictSafety = true
 }
+
+// Lightweight interactive dogfooding of the production shared UI, without an emulator or live host.
+val desktopReviewCompilation = kotlin.targets.getByName("desktop").compilations.getByName("test")
+tasks.register<JavaExec>("fineControlReview") {
+    group = "verification"
+    description = "Open the native Fine Control review fixture (simulated host acknowledgements)"
+    dependsOn(desktopReviewCompilation.compileTaskProvider)
+    classpath = desktopReviewCompilation.output.allOutputs + desktopReviewCompilation.runtimeDependencyFiles!!
+    mainClass.set("com.luminaflex.ui.components.session.FineControlPreviewKt")
+}

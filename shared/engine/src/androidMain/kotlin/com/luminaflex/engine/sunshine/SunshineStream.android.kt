@@ -15,6 +15,7 @@ actual class SunshineStreamController actual constructor() {
     actual fun start(request: SunshineStreamRequest) = session.start(request)
     actual fun stop() = session.stop()
     actual fun sendInput(event: SunshineInputEvent) = session.sendInput(event)
+    actual fun sendInputs(events: List<SunshineInputEvent>) = session.sendInputs(events)
     actual fun close() = session.close()
     fun attachSurface(output: Surface) { if (output.isValid) { registerSunshineSurface(output); session.attachSurface(output) } }
     fun detachSurface(output: Surface) { unregisterSunshineSurface(output); session.detachSurface(output) }

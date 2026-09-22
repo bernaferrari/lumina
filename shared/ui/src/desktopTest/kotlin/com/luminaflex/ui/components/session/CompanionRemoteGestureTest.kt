@@ -15,8 +15,9 @@ import kotlin.test.*
 /** Exercises hit testing through the centre button, not just the direction helper. */
 @OptIn(ExperimentalComposeUiApi::class)
 class CompanionRemoteGestureTest {
-    @Test fun windowTapFocusesItsAddressAndNoDirectionalPadIsShown() {
+    @Test fun windowStripOpensPickerWithoutChangingHostFocus() {
         val actions = mutableListOf<DesktopCompanionAction>()
+        var pickerOpened = 0
         val snapshot = DesktopCompanionSnapshot(
             schema = 1,
             supported = true,
@@ -25,7 +26,7 @@ class CompanionRemoteGestureTest {
         )
         val scene = ImageComposeScene(390, 844, Density(1f)) {
             LuminaTheme(darkTheme = true) {
-                CompanionRemotePad(snapshot, true, actions::add, bounded = true, onOverview = {})
+                CompanionRemotePad(snapshot, true, actions::add, bounded = true, onOverview = { pickerOpened++ })
             }
         }
         fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
@@ -34,15 +35,13 @@ class CompanionRemoteGestureTest {
             scene.render()
             val nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
             assertFalse(nodes.any { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Select" } == true })
-            val window = nodes.single { it.config.getOrNull(SemanticsProperties.StateDescription) == "Tap to focus" }
+            val window = nodes.single { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Choose a window") == true }
             val centre = window.boundsInRoot.center
             scene.sendPointerEvent(PointerEventType.Press, centre, type = PointerType.Touch)
             scene.sendPointerEvent(PointerEventType.Release, centre, type = PointerType.Touch)
             scene.render()
-            assertEquals(1, actions.size)
-            assertEquals("focus_window", actions.single().type)
-            assertEquals("0x123", actions.single().target)
-            assertFalse(actions.single().actionId.isNullOrBlank(), "Focus requests must carry their acknowledgment ID")
+            assertEquals(1, pickerOpened)
+            assertTrue(actions.isEmpty(), "Opening the picker is local navigation")
         } finally {
             scene.close()
         }

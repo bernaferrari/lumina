@@ -13,8 +13,9 @@ class CompanionStreamKeyboardTest {
         assertTrue(streamTextSubmission("x".repeat(16 * 1024 + 1)).isEmpty())
     }
 
-    @Test fun emptySubmissionPressesAndReleasesEnter() {
-        assertEquals(listOf(SunshineInputEvent.Key(0x0D, true), SunshineInputEvent.Key(0x0D, false)), streamTextSubmission(""))
+    @Test fun emptyTextSubmissionDoesNotSendAnEnterKey() {
+        assertTrue(streamTextSubmission("").isEmpty())
+        assertEquals(listOf(SunshineInputEvent.Key(0x0D, true), SunshineInputEvent.Key(0x0D, false)), streamKeyChord(0x0D))
         assertEquals(listOf(SunshineInputEvent.Key(0x08, true), SunshineInputEvent.Key(0x08, false)), streamKeyChord(0x08))
     }
 
