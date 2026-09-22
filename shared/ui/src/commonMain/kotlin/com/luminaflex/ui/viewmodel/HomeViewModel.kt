@@ -543,6 +543,10 @@ class HomeViewModel(
         postSideEffect(HomeSideEffect.NavigateToSession(trimmedId))
     }
 
+    fun cancelSessionLaunch() = intent {
+        reduce { state.copy(connectionStatus = ConnectionStatus.DISCONNECTED) }
+    }
+
     fun connectToAddress(address: String) = intent {
         val trimmed = homeConnect.validateManualAddress(address)
         if (trimmed == null) {

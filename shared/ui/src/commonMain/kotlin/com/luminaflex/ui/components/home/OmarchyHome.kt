@@ -141,14 +141,12 @@ internal fun OmarchyHome(
             ComputerConnectionRow(
                 title = host.displayName,
                 subtitle = host.address?.takeIf { it.isNotBlank() } ?: friendlyPlatformLabel(host.platform),
-                status = stringResource(
-                    when {
-                        host.online || reachability[host.id]?.online == true -> Res.string.ux_available
-                        reachability[host.id]?.lastSeenEpochMs != null -> Res.string.ux_offline
-                        host.presence.discoverySighting == DiscoverySighting.MDNS -> Res.string.home_nearby
-                        else -> Res.string.ux_unknown
-                    },
-                ),
+                status = when {
+                    host.online || reachability[host.id]?.online == true -> Res.string.ux_available
+                    reachability[host.id]?.lastSeenEpochMs != null -> Res.string.ux_offline
+                    host.presence.discoverySighting == DiscoverySighting.MDNS -> Res.string.home_nearby
+                    else -> null
+                }?.let { stringResource(it) },
                 onConnect = { onConnect(host) },
                 onEdit = { onRename(host) },
                 onRemove = { onRemove(host) },

@@ -70,6 +70,7 @@ import com.luminaflex.ui.viewmodel.session.SessionDisplayController
 import com.luminaflex.ui.viewmodel.session.SessionFeatureController
 import com.luminaflex.ui.viewmodel.session.SessionFinderController
 import com.luminaflex.ui.viewmodel.session.SessionInputActions
+import com.luminaflex.ui.viewmodel.session.SessionLaunchCredential
 import com.luminaflex.ui.viewmodel.session.SessionLifecyclePolicy
 import com.luminaflex.ui.viewmodel.session.SessionMediaServices
 import com.luminaflex.ui.viewmodel.session.SessionRemoteIo
@@ -336,9 +337,14 @@ class SessionViewModel(
             engineProvider = { engine },
         )
 
-    fun connect(hostId: String, profile: ConnectionProfile? = null, companionMode: Boolean = false): Job {
+    fun connect(
+        hostId: String,
+        profile: ConnectionProfile? = null,
+        companionMode: Boolean = false,
+        launchCredential: SessionLaunchCredential? = null,
+    ): Job {
         activeConnectJob?.takeIf { it.isActive }?.let { return it }
-        return trackConnectJob(connectInternal(hostId, profile, companionMode))
+        return trackConnectJob(connectInternal(hostId, profile, companionMode, launchCredential?.consume(hostId)))
     }
 
     private fun trackConnectJob(job: Job): Job {
@@ -347,7 +353,12 @@ class SessionViewModel(
         return job
     }
 
-    private fun connectInternal(hostId: String, profile: ConnectionProfile? = null, companionMode: Boolean = false) = intent {
+    private fun connectInternal(
+        hostId: String,
+        profile: ConnectionProfile? = null,
+        companionMode: Boolean = false,
+        launchCredential: SessionLaunchCredential.Value? = null,
+    ) = intent {
         // Manual connect / first connect resets the auto-reconnect budget.
         // Reconnect attempts pass through here too — only clear when not already reconnecting.
         if (state.connectionStatus != ConnectionStatus.RECONNECTING) {
@@ -361,7 +372,7 @@ class SessionViewModel(
         }
         if (state.connectionStatus != ConnectionStatus.RECONNECTING) companionSession = companionMode
 
-        val resolvedProfile = profile ?: sessionConnect.resolveProfile(hostId)
+        val resolvedProfile = launchCredential?.profile ?: profile ?: sessionConnect.resolveProfile(hostId)
         lastProfile = resolvedProfile
         interactionLogger.setSessionContext(hostId = hostId)
         interactionLogger.action("screen.session", "session.connect_start", mapOf("host_id" to hostId))
@@ -423,8 +434,8 @@ class SessionViewModel(
 
         val streaming = config.streaming
         val qualityProfile = StreamQualityProfiles.resolve(streaming)
-        val vncPassword = sessionConnect.vncPassword(hostId)
-        val rdpPassword = if (rdpCandidate) sessionConnect.rdpPassword(hostId) else null
+        val vncPassword = if (vncCandidate) launchCredential?.password ?: sessionConnect.vncPassword(hostId) else null
+        val rdpPassword = if (rdpCandidate) launchCredential?.password ?: sessionConnect.rdpPassword(hostId) else null
         if (vncCandidate && vncPassword.isNullOrBlank() && resolvedProfile.vncAuthMode != VncAuthMode.NONE) {
             reduce {
                 state.copy(

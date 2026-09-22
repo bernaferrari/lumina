@@ -33,6 +33,9 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.ui.NavDisplay
 import com.luminaflex.connectivity.vnc.parseVncDeepLinkHost
+import com.luminaflex.domain.model.ConnectionProfile
+import com.luminaflex.ui.components.LuminaRdpPasswordDialog
+import com.luminaflex.ui.components.LuminaVncPasswordDialog
 import com.luminaflex.ui.platform.LuminaBackHandler
 import com.luminaflex.ui.platform.luminaPlatformBackShortcuts
 import com.luminaflex.ui.platform.writeClipboardText
@@ -42,6 +45,11 @@ import com.luminaflex.ui.screens.SessionScreen
 import com.luminaflex.ui.screens.SettingsScreen
 import com.luminaflex.ui.viewmodel.HomeSideEffect
 import com.luminaflex.ui.viewmodel.HomeViewModel
+import com.luminaflex.ui.viewmodel.session.SessionConnectCoordinator
+import com.luminaflex.ui.viewmodel.session.SessionCredentialKind
+import com.luminaflex.ui.viewmodel.session.SessionLaunchCredential
+import com.luminaflex.ui.viewmodel.session.requiredSessionCredential
+import kotlinx.coroutines.CancellationException
 import org.koin.compose.koinInject
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -51,6 +59,40 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
     var requestedSessionExit by remember { mutableStateOf<LuminaSessionRoute?>(null) }
     val backStack = rememberNavBackStack(luminaNavSavedStateConfig, LuminaHomeRoute)
     val snackbarHostState = remember { SnackbarHostState() }
+    val sessionConnect: SessionConnectCoordinator = koinInject()
+    val launchGate = remember { SessionLaunchGate() }
+    var launchCredential by remember { mutableStateOf<SessionLaunchCredential?>(null) }
+
+    suspend fun requestSession(hostId: String, companionMode: Boolean = false) {
+        if (!LuminaNavigationPolicy.shouldOpenSession(backStack.lastOrNull(), hostId) || !launchGate.begin()) return
+        try {
+            val profile = sessionConnect.resolveProfile(hostId)
+            val kind = requiredSessionCredential(profile, hostId, sessionConnect.vncPassword(hostId), sessionConnect.rdpPassword(hostId))
+            if (kind == null) {
+                backStack.add(LuminaSessionRoute(hostId, companionMode))
+            } else {
+                launchGate.offer(PendingSessionLaunch(hostId, companionMode, profile, kind))
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            homeViewModel.cancelSessionLaunch()
+            snackbarHostState.showSnackbar("Could not read this computer's sign-in details. Try again.")
+        } finally {
+            launchGate.finishResolving()
+        }
+    }
+    fun cancelLaunch() {
+        launchGate.cancel()
+        launchCredential = null
+        homeViewModel.cancelSessionLaunch()
+    }
+    fun submitLaunch(pending: PendingSessionLaunch, profile: ConnectionProfile, password: String) {
+        if (!launchGate.take(pending)) return
+        launchCredential = SessionLaunchCredential(profile, password, pending.hostId)
+        backStack.add(LuminaSessionRoute(pending.hostId, pending.companionMode))
+    }
+
     val deepLinkHostId =
         remember(initialDeepLink) {
             initialDeepLink?.takeUnless { it.startsWith("lumina://", ignoreCase = true) }?.let(::parseVncDeepLinkHost)
@@ -118,10 +160,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
         homeViewModel.container.sideEffectFlow.collect { effect ->
             when (effect) {
                 is HomeSideEffect.NavigateToSession -> {
-                    val current = backStack.lastOrNull()
-                    if (LuminaNavigationPolicy.shouldOpenSession(current, effect.hostId)) {
-                        backStack.add(LuminaSessionRoute(effect.hostId, effect.companionMode))
-                    }
+                    requestSession(effect.hostId, effect.companionMode)
                 }
                 is HomeSideEffect.CopyConfigYaml -> {
                     writeClipboardText(effect.yaml)
@@ -135,7 +174,7 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
     LaunchedEffect(deepLinkHostId) {
         val hostId = deepLinkHostId ?: return@LaunchedEffect
         if (backStack.none { it is LuminaSessionRoute && it.hostId == hostId }) {
-            backStack.add(LuminaSessionRoute(hostId))
+            requestSession(hostId)
         }
     }
 
@@ -217,6 +256,8 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                     SessionScreen(
                         hostId = route.hostId,
                         companionMode = route.companionMode,
+                        launchCredential = launchCredential?.takeIf { it.hostId == route.hostId },
+                        onLaunchCredentialConsumed = { launchCredential = null },
                         exitRequested = requestedSessionExit == route,
                         onExitRequestHandled = { requestedSessionExit = null },
                         onDisconnect = popCurrentRoute,
@@ -224,6 +265,30 @@ fun LuminaNavHost(initialDeepLink: String? = null, deepLinkRevision: Int = 0, ho
                 }
             },
         )
+        launchGate.pending?.let { pending ->
+            when (pending.kind) {
+                SessionCredentialKind.VNC -> LuminaVncPasswordDialog(
+                    visible = true,
+                    displayName = pending.profile.name.takeUnless { it == "Default" }.orEmpty().ifBlank { pending.hostId },
+                    authMode = pending.profile.vncAuthMode,
+                    initialUsername = pending.profile.vncUsername,
+                    onDismiss = ::cancelLaunch,
+                    onSubmit = { password, username ->
+                        submitLaunch(pending, pending.profile.copy(vncUsername = username ?: pending.profile.vncUsername), password)
+                    },
+                )
+                SessionCredentialKind.RDP -> LuminaRdpPasswordDialog(
+                    visible = true,
+                    displayName = pending.profile.name.takeUnless { it == "Default" }.orEmpty().ifBlank { pending.hostId },
+                    initialUsername = pending.profile.rdpUsername,
+                    initialDomain = pending.profile.rdpDomain,
+                    onDismiss = ::cancelLaunch,
+                    onSubmit = { password, username, domain ->
+                        submitLaunch(pending, pending.profile.copy(rdpUsername = username, rdpDomain = domain), password)
+                    },
+                )
+            }
+        }
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),

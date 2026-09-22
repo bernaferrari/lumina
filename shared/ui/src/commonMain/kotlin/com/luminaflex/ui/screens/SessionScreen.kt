@@ -69,6 +69,7 @@ import com.luminaflex.ui.security.ObserveAppBackground
 import com.luminaflex.ui.theme.LuminaExpressiveMotion
 import com.luminaflex.ui.viewmodel.SessionViewModel
 import com.luminaflex.ui.viewmodel.connectivityPathLabel
+import com.luminaflex.ui.viewmodel.session.SessionLaunchCredential
 import com.luminaflex.ui.viewmodel.session.validUndo
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -86,6 +87,8 @@ import org.koin.compose.koinInject
 fun SessionScreen(
     hostId: String,
     companionMode: Boolean = false,
+    launchCredential: SessionLaunchCredential? = null,
+    onLaunchCredentialConsumed: () -> Unit = {},
     exitRequested: Boolean = false,
     onExitRequestHandled: () -> Unit = {},
     onDisconnect: () -> Unit,
@@ -254,7 +257,8 @@ fun SessionScreen(
     )
 
     LaunchedEffect(hostId) {
-        viewModel.connect(hostId = hostId, companionMode = companionMode)
+        viewModel.connect(hostId = hostId, companionMode = companionMode, launchCredential = launchCredential)
+        onLaunchCredentialConsumed()
     }
 
     LaunchedEffect(viewModel) {

@@ -31,7 +31,6 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +64,7 @@ import com.luminaflex.ui.components.LuminaConnectionDialog
 import com.luminaflex.ui.components.LuminaExpressiveDialog
 import com.luminaflex.ui.components.OmarchyButton
 import com.luminaflex.ui.components.OmarchyDropdownMenu
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.res.*
 import com.luminaflex.ui.viewmodel.HomeViewModel
 import com.luminaflex.ui.viewmodel.friendlyPlatformLabel
@@ -105,14 +105,13 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(Res.string.ab_back_cd))
                     }
                 },
+                actions = {
+                    OmarchyTextButton(onClick = { showAddDialog = true }) {
+                        Icon(Icons.Rounded.Add, contentDescription = null)
+                        Text(stringResource(Res.string.add))
+                    }
+                },
                 scrollBehavior = scrollBehavior,
-            )
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { showAddDialog = true },
-                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text(stringResource(Res.string.add)) },
             )
         },
     ) { padding ->
