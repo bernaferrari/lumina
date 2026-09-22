@@ -59,6 +59,10 @@ class ComputerSearchDialogTest {
             draw()
         }
         fun text(value: String) = nodes().any { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == value } == true }
+        fun selected(value: String) = nodes().any { node ->
+            node.config.getOrNull(SemanticsProperties.Selected) == true &&
+                descendants(node).any { it.config.getOrNull(SemanticsProperties.Text)?.any { t -> t.text == value } == true }
+        }
         override fun close() = scene.close()
     }
 
@@ -89,6 +93,22 @@ class ComputerSearchDialogTest {
         } finally {
             scene.close()
         }
+
+        val noSearchScene = ImageComposeScene(800, 160, Density(1f)) {
+            LuminaTheme {
+                HomeTopAppBar(
+                    statusMessage = "", onOpenAddressBook = {}, onOpenSettings = {}, onSearch = null,
+                    scrollBehavior = androidx.compose.material3.TopAppBarDefaults.pinnedScrollBehavior(),
+                )
+            }
+        }
+        try {
+            noSearchScene.render(System.nanoTime())
+            val nodes = noSearchScene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+            assertFalse(nodes.any { "Find a computer" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() })
+        } finally {
+            noSearchScene.close()
+        }
     }
 
     @Test fun discoveredVncRetainsItsConnectionTypeInSearch() {
@@ -114,9 +134,11 @@ class ComputerSearchDialogTest {
 
     @Test fun keyboardSelectionAndEscapeNeverConnectTheWrongComputer() {
         Search().use { search ->
+            assertFalse(search.selected("Studio"), "Opening search must not imply a selection")
             search.key(Key.DirectionDown)
+            assertTrue(search.selected("Studio"), "The first Down selects the first result")
             search.key(Key.Enter)
-            assertEquals(listOf("dismiss", "vnc"), search.calls)
+            assertEquals(listOf("dismiss", "lumina"), search.calls)
         }
         Search().use { search ->
             search.input("missing")

@@ -56,7 +56,7 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
     var selectedId by remember { mutableStateOf<String?>(null) }
     val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
     val results = entries.filter { entry -> words.all { word -> "${entry.name} ${entry.detail}".contains(word, ignoreCase = true) } }
-    val selectedIndex = results.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
+    val selectedIndex = results.indexOfFirst { it.id == selectedId }
     val focus = remember { FocusRequester() }
     fun connect(entry: ComputerSearchEntry) {
         onDismiss()
@@ -80,13 +80,18 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
                 when (event.key) {
                     Key.DirectionDown, Key.DirectionUp -> {
                         if (results.isNotEmpty()) {
-                            val step = if (event.key == Key.DirectionDown) 1 else -1
-                            selectedId = results[(selectedIndex + step).coerceIn(0, results.lastIndex)].id
+                            val nextIndex = when {
+                                selectedIndex < 0 && event.key == Key.DirectionDown -> 0
+                                selectedIndex < 0 -> results.lastIndex
+                                event.key == Key.DirectionDown -> (selectedIndex + 1).coerceAtMost(results.lastIndex)
+                                else -> (selectedIndex - 1).coerceAtLeast(0)
+                            }
+                            selectedId = results[nextIndex].id
                         }
                         true
                     }
                     Key.Enter, Key.NumPadEnter -> {
-                        results.getOrNull(selectedIndex)?.let(::connect)
+                        results.getOrNull(selectedIndex.takeIf { it >= 0 } ?: 0)?.let(::connect)
                         true
                     }
                     Key.Escape -> {
@@ -115,7 +120,7 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
             shape = RoundedCornerShape(4.dp),
             colors = omarchyTextFieldColors(),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = { results.getOrNull(selectedIndex)?.let(::connect) }),
+            keyboardActions = KeyboardActions(onGo = { results.getOrNull(selectedIndex.takeIf { it >= 0 } ?: 0)?.let(::connect) }),
         )
         LaunchedEffect(Unit) { focus.requestFocus() }
         if (results.isEmpty()) {
@@ -139,12 +144,10 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
                             onClick = { connect(entry) },
                             modifier = Modifier.fillMaxWidth().bringIntoViewRequester(bringIntoView).semantics {
                                 role = Role.Button
-                                selected = index == selectedIndex
+                                selected = selectedIndex >= 0 && index == selectedIndex
                             },
                             shape = RectangleShape,
-                            color = if (index ==
-                                selectedIndex
-                            ) {
+                            color = if (selectedIndex >= 0 && index == selectedIndex) {
                                 MaterialTheme.colorScheme.primary.copy(alpha = .12f).compositeOver(MaterialTheme.colorScheme.surfaceContainerLow)
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerLow

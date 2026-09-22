@@ -11,9 +11,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -29,6 +32,7 @@ import com.luminaflex.ui.components.OmarchyButton
 import com.luminaflex.ui.components.OmarchyOutlinedButton
 import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.platform.readClipboardText
+import com.luminaflex.ui.platform.prefersOnScreenKeyboard
 import com.luminaflex.ui.platform.supportsMdnsDiscovery
 import com.luminaflex.ui.platform.writeClipboardText
 import com.luminaflex.ui.res.*
@@ -79,6 +83,13 @@ internal fun OmarchySetupSheet(
         pairingErrorDismissed || busy || (page != AddComputerPage.Pairing && preview == null)
     }
     val uriHandler = LocalUriHandler.current
+    val pairingLinkFocus = remember { FocusRequester() }
+    val inputMode = LocalInputModeManager.current
+    LaunchedEffect(page, preview) {
+        if (page == AddComputerPage.Pairing && preview == null &&
+            (!prefersOnScreenKeyboard || inputMode.inputMode == InputMode.Keyboard)
+        ) pairingLinkFocus.requestFocus()
+    }
     val setupCommand = stringResource(Res.string.ux_setup_command)
     LuminaConnectionDialog(
         title = when {
@@ -188,7 +199,6 @@ internal fun OmarchySetupSheet(
                         onDiscover,
                         onSelectHost,
                         onAddress = { page = AddComputerPage.Address },
-                        onHelp = { page = AddComputerPage.Setup },
                     )
                 }
                 AddComputerPage.Pairing -> {
@@ -203,6 +213,7 @@ internal fun OmarchySetupSheet(
                         label = stringResource(Res.string.ux_pairing_link),
                         placeholder = { Text(stringResource(Res.string.ux_pairing_link_placeholder)) },
                         modifier = Modifier.fillMaxWidth(),
+                        focusRequester = pairingLinkFocus,
                         singleLine = false,
                         minLines = 2,
                         maxLines = 4,
@@ -300,10 +311,6 @@ internal fun OmarchySetupSheet(
                     )
                     Spacer(Modifier.height(4.dp))
                     LuminaManualConnectCard(onAddress, enabled = !busy)
-                    OmarchyTextButton(
-                        onClick = { page = AddComputerPage.Setup },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) { Text(stringResource(Res.string.ux_address_help_action)) }
                 }
                 AddComputerPage.Other -> {
                     Text(

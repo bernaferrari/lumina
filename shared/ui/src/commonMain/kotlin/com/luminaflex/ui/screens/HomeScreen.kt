@@ -89,6 +89,8 @@ fun HomeScreen(
     previewStore: com.luminaflex.ui.preview.HostPreviewStore = koinInject(),
 ) {
     val state by viewModel.container.stateFlow.collectAsState()
+    val hasSearchableComputers = (state.hosts + state.savedHosts).distinctBy { it.id }.isNotEmpty() ||
+        state.vncMachines.isNotEmpty() || state.rdpMachines.isNotEmpty()
     val hostReachability by viewModel.hostReachability.collectAsState()
     TrackInteractionSurface(surface = "screen.home")
     val scope = rememberCoroutineScope()
@@ -340,7 +342,7 @@ fun HomeScreen(
                 topBar = {
                     HomeTopAppBar(
                         statusMessage = "",
-                        onSearch = { showComputerSearch = true },
+                        onSearch = if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
                         onOpenAddressBook = onOpenAddressBook,
                         onOpenSettings = onOpenSettings,
                         scrollBehavior = scrollBehavior,
@@ -373,7 +375,7 @@ fun HomeScreen(
                             showOmarchySetup = true
                             viewModel.discoverHosts(localOnly = true)
                         },
-                        onSearch = { showComputerSearch = true },
+                        onSearch = if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
                         onConnect = { host -> viewModel.connectToHost(host.id) },
                         onOpenCompanion = { host -> viewModel.connectToHost(host.id, companionMode = true) },
                         onSetTransport = { host, preference -> viewModel.setSavedHostTransport(host.id, preference) },

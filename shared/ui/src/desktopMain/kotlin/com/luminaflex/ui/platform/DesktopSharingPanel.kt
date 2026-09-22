@@ -66,11 +66,6 @@ internal fun DesktopSharingPanel(
         if (running) {
             Text("Sharing", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             Text(nearbyStatus, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (tailscaleAddress != null) {
-                SharingRoute("Tailscale", tailscaleAddress) {
-                    OmarchyTextButton(onClick = onCopyAddress) { Text("Copy address") }
-                }
-            }
             if (relayStatus != null && connectionCode != null) {
                 SharingRoute("Connection code", connectionCode) {
                     OmarchyTextButton(onClick = onCopyCode) { Text("Copy details") }
@@ -95,10 +90,11 @@ internal fun DesktopSharingPanel(
                     Switch(checked = nearbyEnabled, onCheckedChange = null, enabled = !busy && !running)
                 }
                 if (running) Text("Stop sharing to change this option.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!running || tailscaleAddress == null) {
-                    SharingOptionStatus("Tailscale", if (tailscaleAddress != null) "Connected" else tailscaleStatus)
-                    if (onSetupTailscale != null) {
-                        OmarchyTextButton(onClick = onSetupTailscale) { Text("Set up Tailscale") }
+                SharingOptionStatus("Tailscale", if (running && tailscaleAddress != null) tailscaleAddress else tailscaleStatus) {
+                    if (running && tailscaleAddress != null) {
+                        OmarchyTextButton(onClick = onCopyAddress) { Text("Copy") }
+                    } else if (onSetupTailscale != null) {
+                        OmarchyTextButton(onClick = onSetupTailscale) { Text("Set up") }
                     }
                 }
                 if (!running && relayStatus != null) {
@@ -119,7 +115,7 @@ internal fun DesktopSharingPanel(
 }
 
 @Composable
-private fun SharingOptionStatus(title: String, status: String) {
+private fun SharingOptionStatus(title: String, status: String, action: @Composable () -> Unit = {}) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 40.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
@@ -127,6 +123,7 @@ private fun SharingOptionStatus(title: String, status: String) {
         Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Text(status, Modifier.weight(1f), textAlign = TextAlign.End,
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        action()
     }
 }
 
