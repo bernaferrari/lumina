@@ -2,9 +2,11 @@ package com.luminaflex.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,17 +30,71 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.luminaflex.ui.res.*
 import com.luminaflex.ui.theme.LuminaExpressiveMotion
+import com.luminaflex.ui.theme.LocalOmarchyWallpaper
+import com.luminaflex.ui.theme.OmarchyWallpaper
+import org.jetbrains.compose.resources.painterResource
 
 @Composable
 fun LuminaAmbientBackground(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         content()
+    }
+}
+
+/** Theme-matched wallpaper and tint used by the Omarchy-inspired computer home. */
+@Composable
+fun LuminaOmarchyBackdrop(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val wallpaper = LocalOmarchyWallpaper.current
+        val compact = maxWidth < 600.dp
+        val painter = when (wallpaper) {
+            OmarchyWallpaper.Miasma -> painterResource(Res.drawable.omarchy_wallpaper_miasma)
+            OmarchyWallpaper.Nord -> painterResource(Res.drawable.omarchy_wallpaper_nord)
+            OmarchyWallpaper.Hackerman -> painterResource(Res.drawable.omarchy_wallpaper_hackerman)
+        }
+        Image(
+            painter = painter,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(Modifier.fillMaxSize().background(omarchyWallpaperTint(wallpaper, compact)))
+        content()
+    }
+}
+
+private fun omarchyWallpaperTint(wallpaper: OmarchyWallpaper, compact: Boolean): Brush {
+    val colors = when (wallpaper) {
+        OmarchyWallpaper.Miasma -> if (compact) {
+            listOf(Color(0xC512180B), Color(0xC211190B), Color(0xE30B110A))
+        } else {
+            listOf(Color(0xF010170A), Color(0xCC101709), Color(0x8C0B100B))
+        }
+        OmarchyWallpaper.Nord -> if (compact) {
+            listOf(Color(0xCC1B2A38), Color(0xAC192B37), Color(0xD9111D2A))
+        } else {
+            listOf(Color(0xF5182332), Color(0xC91C2A36), Color(0x8C102333))
+        }
+        OmarchyWallpaper.Hackerman -> if (compact) {
+            listOf(Color(0xCC081710), Color(0xAC071B16), Color(0xD9051911))
+        } else {
+            listOf(Color(0xF5081710), Color(0xC7071B16), Color(0x88051911))
+        }
+    }
+    return if (compact) {
+        Brush.verticalGradient(colors)
+    } else {
+        Brush.horizontalGradient(colors)
     }
 }
 

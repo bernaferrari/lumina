@@ -32,7 +32,7 @@ import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.model.VncMachine
 import com.luminaflex.ui.components.LuminaAddRdpMachineSheet
 import com.luminaflex.ui.components.LuminaAddVncMachineSheet
-import com.luminaflex.ui.components.LuminaAmbientBackground
+import com.luminaflex.ui.components.LuminaOmarchyBackdrop
 import com.luminaflex.ui.components.LuminaExpressiveDialog
 import com.luminaflex.ui.components.LuminaInvitationSheet
 import com.luminaflex.ui.components.LuminaLoadingIndicator
@@ -40,7 +40,6 @@ import com.luminaflex.ui.components.LuminaRenameHostDialog
 import com.luminaflex.ui.components.home.ComputerSearchDialog
 import com.luminaflex.ui.components.home.ComputerSearchEntry
 import com.luminaflex.ui.components.home.HomeTopAppBar
-import com.luminaflex.ui.components.home.HomeFloatingActions
 import com.luminaflex.ui.components.home.OmarchyDesktopHeader
 import com.luminaflex.ui.components.home.OmarchyHome
 import com.luminaflex.ui.components.home.OmarchySetupSheet
@@ -337,32 +336,18 @@ fun HomeScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
-        LuminaAmbientBackground {
+        LuminaOmarchyBackdrop {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val desktopLayout = maxWidth >= 1000.dp
                 Scaffold(
                     modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
                     containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0f),
-                    floatingActionButton = {
-                        if (desktopLayout) {
-                            HomeFloatingActions(
-                                onAddComputer = {
-                                    startWithServices = false
-                                    startWithNearby = false
-                                    showOmarchySetup = true
-                                },
-                                modifier = Modifier.padding(20.dp),
-                            )
-                        }
-                    },
                     topBar = {
                         if (desktopLayout) {
                             OmarchyDesktopHeader(
                                 onShare = {
                                     if (!requestHostOnboarding()) showAndroidShareOnboarding = true
                                 },
-                                onSearch = if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
-                                onOpenAddressBook = onOpenAddressBook,
                                 onOpenSettings = onOpenSettings,
                             )
                         } else {
@@ -447,7 +432,7 @@ fun HomeScreen(
                                 if (!requestHostOnboarding()) showAndroidShareOnboarding = true
                             },
                             desktopLayout = desktopLayout,
-                            modifier = Modifier.widthIn(max = if (desktopLayout) 1200.dp else 840.dp),
+                            modifier = Modifier.widthIn(max = if (desktopLayout) 880.dp else 840.dp),
                         )
                     }
                 }
