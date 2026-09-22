@@ -20,6 +20,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.luminaflex.connectivity.vnc.isVncHostId
 import com.luminaflex.connectivity.rdp.isRdpHostId
 import com.luminaflex.domain.model.DiscoverySighting
@@ -55,6 +56,7 @@ internal fun OmarchyHome(
     onSetTransport: ((RemoteHost, TransportPreference) -> Unit)? = null,
     transportOverrides: Map<String, TransportPreference> = emptyMap(),
     defaultTransport: TransportPreference = TransportPreference.AUTO,
+    desktopLayout: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val isEmpty = hosts.isEmpty() && !hasOtherComputers
@@ -88,17 +90,24 @@ internal fun OmarchyHome(
                 false
             }
         }.focusable(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 32.dp),
+        contentPadding = PaddingValues(
+            start = if (desktopLayout) 32.dp else 20.dp,
+            end = if (desktopLayout) 32.dp else 20.dp,
+            top = if (desktopLayout) 38.dp else 16.dp,
+            bottom = if (desktopLayout) 112.dp else 32.dp,
+        ),
         verticalArrangement = if (isEmpty && error == null) Arrangement.Center else Arrangement.Top,
         horizontalAlignment = if (isEmpty) androidx.compose.ui.Alignment.CenterHorizontally else androidx.compose.ui.Alignment.Start,
     ) {
-        item {
-            OmarchyEditorialHero(
-                computerCount = hosts.size + if (hasOtherComputers) 1 else 0,
-                showPrimaryAction = hosts.isEmpty() && !hasOtherComputers,
-                onPrimaryAction = onAdd,
-                modifier = if (isEmpty) Modifier.widthIn(max = 420.dp) else Modifier,
-            )
+        if (!desktopLayout || isEmpty) {
+            item {
+                OmarchyEditorialHero(
+                    computerCount = hosts.size + if (hasOtherComputers) 1 else 0,
+                    showPrimaryAction = hosts.isEmpty() && !hasOtherComputers && !desktopLayout,
+                    onPrimaryAction = onAdd,
+                    modifier = if (isEmpty) Modifier.widthIn(max = 420.dp) else Modifier,
+                )
+            }
         }
         if (error != null) {
             item {
@@ -121,19 +130,25 @@ internal fun OmarchyHome(
         if (hosts.isNotEmpty() || hasOtherComputers) {
             item {
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
+                    Modifier.fillMaxWidth().padding(top = if (desktopLayout) 0.dp else 12.dp, bottom = if (desktopLayout) 18.dp else 8.dp),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 ) {
                     Text(
                         stringResource(Res.string.ux_computers),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        style = if (desktopLayout) MaterialTheme.typography.headlineLarge.copy(
+                            fontSize = 34.sp,
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                            letterSpacing = (-1.05).sp,
+                        ) else MaterialTheme.typography.labelMedium,
+                        color = if (desktopLayout) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f),
                     )
-                    OmarchyTextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(Res.string.ux_add_computer))
+                    if (!desktopLayout) {
+                        OmarchyTextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(Res.string.ux_add_computer))
+                        }
                     }
                 }
             }
@@ -141,13 +156,15 @@ internal fun OmarchyHome(
         itemsIndexed(hosts, key = { _, host -> host.id }) { _, host ->
             ComputerConnectionRow(
                 title = host.displayName,
-                subtitle = host.address?.takeIf { it.isNotBlank() } ?: friendlyPlatformLabel(host.platform),
+                subtitle = "${friendlyPlatformLabel(host.platform)} · ${homeConnectionPathLabel(host)}",
                 status = when {
+                    desktopLayout && host.presence.discoverySighting == DiscoverySighting.MDNS -> null
                     host.online || reachability[host.id]?.online == true -> Res.string.ux_available
                     reachability[host.id]?.lastSeenEpochMs != null -> Res.string.ux_offline
                     host.presence.discoverySighting == DiscoverySighting.MDNS -> Res.string.home_nearby
                     else -> null
                 }?.let { stringResource(it) },
+                desktopLayout = desktopLayout,
                 onConnect = { onConnect(host) },
                 onEdit = { onRename(host) },
                 onRemove = { onRemove(host) },
@@ -192,7 +209,7 @@ internal fun OmarchyHome(
                         Text(stringResource(if (discovering) Res.string.ux_searching else Res.string.ux_nearby))
                     }
                 }
-                if (onShare != null) {
+                if (onShare != null && !desktopLayout) {
                     OmarchyTextButton(onClick = onShare, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(stringResource(Res.string.home_share_this_computer))
                     }
@@ -200,6 +217,15 @@ internal fun OmarchyHome(
             }
         }
     }
+}
+
+private fun homeConnectionPathLabel(host: RemoteHost): String = when {
+    host.presence.discoverySighting == DiscoverySighting.MDNS -> "On this network"
+    host.path == com.luminaflex.domain.model.ConnectivityPath.TAILSCALE -> "Tailscale"
+    host.path == com.luminaflex.domain.model.ConnectivityPath.WIREGUARD -> "Private network"
+    host.path == com.luminaflex.domain.model.ConnectivityPath.RELAY -> "Internet"
+    host.path == com.luminaflex.domain.model.ConnectivityPath.DIRECT_P2P -> "Direct"
+    else -> "Saved address"
 }
 
 /** Editorial landing block shared by the saved-host and first-run home states. */

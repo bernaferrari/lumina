@@ -1,6 +1,7 @@
 package com.luminaflex.ui.components.home
 
 import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,8 +12,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,15 +45,28 @@ internal fun ComputerConnectionRow(
     modifier: Modifier = Modifier,
     status: String? = null,
     onWake: (() -> Unit)? = null,
+    desktopLayout: Boolean = false,
     editLabel: String = stringResource(Res.string.ux_edit_connection),
     extraActions: @Composable (dismiss: () -> Unit) -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Box(
-        modifier.fillMaxWidth().border(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f))
-            .heightIn(min = 72.dp)
+        modifier.fillMaxWidth()
+            .background(
+                if (desktopLayout) MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.42f)
+                else MaterialTheme.colorScheme.surface.copy(alpha = 0.12f),
+            ).border(
+                0.5.dp,
+                if (desktopLayout) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+            ).heightIn(min = if (desktopLayout) 84.dp else 72.dp)
             .clickable(role = Role.Button, onClick = onConnect)
-            .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+            .padding(
+                start = if (desktopLayout) 20.dp else 14.dp,
+                end = if (desktopLayout) 10.dp else 4.dp,
+                top = if (desktopLayout) 12.dp else 10.dp,
+                bottom = if (desktopLayout) 12.dp else 10.dp,
+            ),
     ) {
         val statusLabel = status?.takeIf { it.isNotBlank() }
         Row(
@@ -60,7 +74,18 @@ internal fun ComputerConnectionRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(Icons.Rounded.Computer, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+            if (desktopLayout) {
+                Box(
+                    Modifier.size(38.dp)
+                        .background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.38f), MaterialTheme.shapes.small)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f), MaterialTheme.shapes.small),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Outlined.Computer, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+            } else {
+                Icon(Icons.Outlined.Computer, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (subtitle.isNotBlank()) {
@@ -83,7 +108,7 @@ internal fun ComputerConnectionRow(
             )
             Box {
                 IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.MoreVert, stringResource(Res.string.ux_computer_options_for, title))
+                    Icon(Icons.Outlined.MoreVert, stringResource(Res.string.ux_computer_options_for, title))
                 }
                 OmarchyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     extraActions { menuOpen = false }
