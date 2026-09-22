@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.luminaflex.ui.res.*
@@ -36,6 +37,7 @@ fun LuminaConnectionDialog(
     onBack: (() -> Unit)? = null,
     busy: Boolean = false,
     scrollKey: Any? = null,
+    fixedHeight: Dp? = null,
     footer: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
@@ -48,7 +50,7 @@ fun LuminaConnectionDialog(
             properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !busy, dismissOnClickOutside = !busy),
         ) {
             Surface(
-                modifier.imePadding().width(panelWidth).heightIn(max = panelHeight).onPreviewKeyEvent { event ->
+                modifier.imePadding().width(panelWidth).heightIn(min = fixedHeight?.coerceAtMost(panelHeight) ?: 0.dp, max = fixedHeight?.coerceAtMost(panelHeight) ?: panelHeight).onPreviewKeyEvent { event ->
                     if (!busy && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
                         onDismiss()
                         true
@@ -74,7 +76,7 @@ fun LuminaConnectionDialog(
                     Column(
                         Modifier.weight(
                             1f,
-                            fill = false,
+                            fill = fixedHeight != null,
                         ).verticalScroll(key(scrollKey) { rememberScrollState() }).padding(horizontal = 24.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                         content = content,
