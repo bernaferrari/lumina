@@ -179,15 +179,14 @@ internal fun LazyListScope.vncMachineListItems(
     item {
         Text(
             text = stringResource(Res.string.home_vnc_computers),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(top = 20.dp, bottom = 10.dp),
         )
     }
     items(machines, key = { "vnc-${it.id}" }) { machine ->
-        VncMachinePreviewItem(
+        VncMachineRow(
             machine = machine,
-            previewStore = previewStore,
             onConnect = { onConnect(machine) },
             onWake = machine.wakeMacAddress?.let { { onWake(machine) } },
             onEdit = { onEdit(machine) },
@@ -267,15 +266,14 @@ internal fun LazyListScope.rdpMachineListItems(
     item {
         Text(
             text = stringResource(Res.string.home_windows_pcs),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(top = 20.dp, bottom = 10.dp),
         )
     }
     items(machines, key = { "rdp-${it.id}" }) { machine ->
-        RdpMachinePreviewItem(
+        RdpMachineRow(
             machine = machine,
-            previewStore = previewStore,
             onConnect = { onConnect(machine) },
             onWake = machine.wakeMacAddress?.let { { onWake(machine) } },
             onEdit = { onEdit(machine) },
@@ -338,6 +336,34 @@ private fun RdpMachinePreviewItem(
         onWake = onWake,
         onRename = onEdit,
         editLabel = "Edit connection",
+        onRemove = onRemove,
+    )
+}
+
+@Composable
+private fun VncMachineRow(machine: VncMachine, onConnect: () -> Unit, onWake: (() -> Unit)?, onEdit: () -> Unit, onRemove: () -> Unit) {
+    ComputerConnectionRow(
+        title = machine.name,
+        subtitle = buildString {
+            append(machine.hostEndpointId().removePrefix("vnc://"))
+            if (machine.useTls) append(" · TLS")
+            if (machine.sshTunnel != null) append(" · SSH")
+        },
+        onConnect = onConnect,
+        onWake = onWake,
+        onEdit = onEdit,
+        onRemove = onRemove,
+    )
+}
+
+@Composable
+private fun RdpMachineRow(machine: RdpMachine, onConnect: () -> Unit, onWake: (() -> Unit)?, onEdit: () -> Unit, onRemove: () -> Unit) {
+    ComputerConnectionRow(
+        title = machine.name,
+        subtitle = machine.hostEndpointId().removePrefix("rdp://"),
+        onConnect = onConnect,
+        onWake = onWake,
+        onEdit = onEdit,
         onRemove = onRemove,
     )
 }

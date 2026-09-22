@@ -1,6 +1,5 @@
 package com.luminaflex.ui.components.home
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -11,17 +10,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.luminaflex.domain.model.DiscoverySighting
 import com.luminaflex.domain.model.RemoteHost
+import com.luminaflex.domain.model.TransportPreference
+import com.luminaflex.domain.model.userLabel
 import com.luminaflex.ui.platform.supportsMdnsDiscovery
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
-/** Mobile home keeps connection choices out of the everyday control flow. */
+/** One home on every platform: compact computer rows and contextual connection actions. */
 @Composable
 internal fun OmarchyHome(
     hosts: List<RemoteHost>,
@@ -35,14 +34,18 @@ internal fun OmarchyHome(
     onRemove: (RemoteHost) -> Unit = {},
     reachability: Map<String, com.luminaflex.domain.model.HostOnlineStatus> = emptyMap(),
     otherComputers: LazyListScope.() -> Unit = {},
+    hasOtherComputers: Boolean = false,
+    onShare: (() -> Unit)? = null,
+    onOpenCompanion: ((RemoteHost) -> Unit)? = null,
+    onSetTransport: ((RemoteHost, TransportPreference) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 112.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        if (hosts.isEmpty()) {
+        if (hosts.isEmpty() && !hasOtherComputers) {
             item {
                 OmarchyEditorialHero(
                     computerCount = hosts.size,
@@ -69,10 +72,10 @@ internal fun OmarchyHome(
                 }
             }
         }
-        if (hosts.isNotEmpty()) {
+        if (hosts.isNotEmpty() || hasOtherComputers) {
             item {
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 12.dp).computerPanelEdge(top = true).padding(start = 14.dp, end = 4.dp),
+                    Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp),
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 ) {
                     Text(
@@ -89,95 +92,68 @@ internal fun OmarchyHome(
                 }
             }
         }
-        itemsIndexed(hosts, key = { _, host -> host.id }) { index, host ->
-            Column(Modifier.fillMaxWidth().computerPanelEdge(bottom = index == hosts.lastIndex)) {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 72.dp).clickable {
-                        onConnect(host)
-                    }.padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
-                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Icon(Icons.Rounded.Computer, null, Modifier.size(22.dp).padding(1.dp), tint = MaterialTheme.colorScheme.primary)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(host.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            stringResource(
-                                when {
-                                    host.online || reachability[host.id]?.online == true -> Res.string.ux_available
-                                    reachability[host.id]?.lastSeenEpochMs != null -> Res.string.ux_offline
-                                    else -> Res.string.ux_unknown
-                                },
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (host.online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+        itemsIndexed(hosts, key = { _, host -> host.id }) { _, host ->
+            ComputerConnectionRow(
+                title = host.displayName,
+                subtitle = stringResource(
+                    when {
+                        host.online || reachability[host.id]?.online == true -> Res.string.ux_available
+                        reachability[host.id]?.lastSeenEpochMs != null -> Res.string.ux_offline
+                        host.presence.discoverySighting == DiscoverySighting.MDNS -> Res.string.home_nearby
+                        else -> Res.string.ux_unknown
+                    },
+                ),
+                onConnect = { onConnect(host) },
+                onEdit = { onRename(host) },
+                onRemove = { onRemove(host) },
+                editLabel = "Rename",
+                extraActions = { dismiss ->
+                    if (onOpenCompanion != null) {
+                        DropdownMenuItem(text = { Text("Open remote controls") }, onClick = {
+                            dismiss()
+                            onOpenCompanion(host)
+                        })
                     }
-                    var optionsVisible by remember { mutableStateOf(false) }
-                    Box {
-                        IconButton(onClick = { optionsVisible = true }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Rounded.MoreVert, "Options for ${host.displayName}")
-                        }
-                        DropdownMenu(expanded = optionsVisible, onDismissRequest = { optionsVisible = false }) {
-                            DropdownMenuItem(text = { Text("Rename") }, onClick = {
-                                optionsVisible = false
-                                onRename(host)
-                            })
-                            DropdownMenuItem(text = { Text("Remove computer") }, onClick = {
-                                optionsVisible = false
-                                onRemove(host)
+                    onSetTransport?.let { setTransport ->
+                        TransportPreference.entries.forEach { preference ->
+                            DropdownMenuItem(text = { Text("Transport: ${preference.userLabel()}") }, onClick = {
+                                dismiss()
+                                setTransport(host, preference)
                             })
                         }
                     }
-                }
-                if (index < hosts.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(start = 48.dp, end = 14.dp),
-                        thickness = 0.5.dp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
-                    )
-                }
-            }
+                },
+            )
         }
-        if (supportsMdnsDiscovery) {
-            item {
-                OutlinedButton(
-                    onClick = onDiscover,
-                    enabled = !discovering,
-                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp),
-                    shape = RectangleShape,
-                ) {
-                    if (discovering) {
-                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Rounded.Radar, null)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(if (discovering) Res.string.ux_searching else Res.string.ux_nearby))
-                }
-            }
-        }
-        // Saved Omarchy hosts stay primary. VNC/RDP and manual connection
-        // paths come after the host list so the first screen answers “what can
-        // I control now?” before presenting setup alternatives.
+        // Protocol entries use these same compact rows, before utility actions.
         otherComputers()
+        item {
+            FlowRow(
+                Modifier.fillMaxWidth().padding(top = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                if (supportsMdnsDiscovery) {
+                    TextButton(onClick = onDiscover, modifier = Modifier.heightIn(min = 48.dp)) {
+                        if (discovering) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.Radar, null, Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(if (discovering) Res.string.ux_searching else Res.string.ux_nearby))
+                    }
+                }
+                if (onShare != null) {
+                    TextButton(onClick = onShare, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(stringResource(Res.string.home_share_this_computer))
+                    }
+                }
+            }
+        }
     }
 }
 
 /** Continuous edges across lazy rows keep the group framed without eager composition. */
-@Composable
-private fun Modifier.computerPanelEdge(top: Boolean = false, bottom: Boolean = false): Modifier {
-    val edge = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)
-    return drawBehind {
-        val stroke = 1.dp.toPx()
-        val inset = stroke / 2
-        drawLine(edge, Offset(inset, 0f), Offset(inset, size.height), stroke)
-        drawLine(edge, Offset(size.width - inset, 0f), Offset(size.width - inset, size.height), stroke)
-        if (top) drawLine(edge, Offset(0f, inset), Offset(size.width, inset), stroke)
-        if (bottom) drawLine(edge, Offset(0f, size.height - inset), Offset(size.width, size.height - inset), stroke)
-    }
-}
-
 /** Editorial landing block shared by the saved-host and first-run home states. */
 @Composable
 internal fun OmarchyEditorialHero(
