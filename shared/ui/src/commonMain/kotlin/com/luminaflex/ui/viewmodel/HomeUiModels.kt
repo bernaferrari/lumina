@@ -73,6 +73,7 @@ data class HomeState(
     val nearbyHosts: List<RemoteHost> = emptyList(),
     val addressBook: List<SavedHost> = emptyList(),
     val isDiscovering: Boolean = false,
+    val discoveryError: String? = null,
     val connectionStatus: ConnectionStatus = ConnectionStatus.DISCONNECTED,
     val connectionMode: ConnectionMode = ConnectionMode.IDLE,
     val tailscaleActive: Boolean = false,

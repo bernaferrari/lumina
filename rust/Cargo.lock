@@ -4056,6 +4056,7 @@ dependencies = [
  "lumina-core",
  "lumina-crypto",
  "lumina-decode",
+ "lumina-discovery",
  "lumina-encode",
  "lumina-moq",
  "lumina-transport",

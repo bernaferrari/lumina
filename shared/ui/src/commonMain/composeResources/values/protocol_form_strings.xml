@@ -1,0 +1,37 @@
+<resources>
+    <string name="protocol_vnc_add">Add VNC computer</string>
+    <string name="protocol_vnc_edit">Edit VNC computer</string>
+    <string name="protocol_vnc_description">Add a computer with Screen Sharing or a VNC server enabled.</string>
+    <string name="protocol_name">Name</string>
+    <string name="protocol_host">Host</string>
+    <string name="protocol_port">Port</string>
+    <string name="protocol_authentication">Authentication</string>
+    <string name="protocol_auth_auto">Auto</string>
+    <string name="protocol_auth_password">VNC</string>
+    <string name="protocol_auth_mac">Mac login</string>
+    <string name="protocol_auth_none">None</string>
+    <string name="protocol_username_optional">Username (optional)</string>
+    <string name="protocol_tls">Use TLS (VeNCrypt)</string>
+    <string name="protocol_tls_hint">Encrypt the VNC connection when supported.</string>
+    <string name="protocol_ssh">SSH tunnel</string>
+    <string name="protocol_ssh_hint">Reach VNC through SSH and enable SFTP file transfer.</string>
+    <string name="protocol_ssh_host">SSH host</string>
+    <string name="protocol_ssh_port">SSH port</string>
+    <string name="protocol_ssh_username">SSH username</string>
+    <string name="protocol_ssh_password">SSH password</string>
+    <string name="protocol_key_path">Private key path (optional)</string>
+    <string name="protocol_files_only">SSH for files only</string>
+    <string name="protocol_files_only_hint">Connect VNC direct; use SSH only for SFTP and image clipboard.</string>
+    <string name="protocol_wake_mac">Wake MAC (optional)</string>
+    <string name="protocol_vnc_host_example">mac.local</string>
+    <string name="protocol_rdp_host_example">pc.local</string>
+    <string name="protocol_mac_example">aa:bb:cc:dd:ee:ff</string>
+    <string name="protocol_invalid_port">Use a port from 1 to 65535</string>
+    <string name="protocol_hide_options">Hide connection options</string>
+    <string name="protocol_options">Connection options</string>
+    <string name="protocol_discard_title">Discard changes?</string>
+    <string name="protocol_discard">Discard</string>
+    <string name="protocol_discard_body">Your connection details have not been saved.</string>
+    <string name="protocol_computer_address">Computer address</string>
+    <string name="protocol_invalid_address">Enter a computer name or IP address, optionally followed by a port.</string>
+</resources>

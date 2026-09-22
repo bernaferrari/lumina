@@ -1,0 +1,10 @@
+<resources>
+    <string name="nearby_scope_help">Keep both devices on the same network. The computer must be awake and set up to share with LuminaFlex.</string>
+    <string name="nearby_searching_title">Looking for computers…</string>
+    <string name="nearby_error_title">Couldn’t search this network</string>
+    <string name="nearby_empty_title">No computers found yet</string>
+    <string name="nearby_results_title">Choose a computer to connect</string>
+    <string name="nearby_empty_help">Some computers don’t announce themselves on the network. You can still add one with its address or a pairing link.</string>
+    <string name="nearby_search_again">Search again</string>
+    <string name="nearby_use_address">Enter an address instead</string>
+</resources>

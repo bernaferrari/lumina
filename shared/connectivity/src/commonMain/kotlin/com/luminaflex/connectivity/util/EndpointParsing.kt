@@ -1,5 +1,18 @@
 package com.luminaflex.connectivity.util
 
+/** A normalized computer address suitable for a saved protocol connection. */
+data class ProtocolComputerAddress(val host: String, val port: Int)
+
+/** Accept a bare host or matching protocol URL, optionally with an explicit port. */
+fun parseProtocolComputerAddress(value: String, protocol: String, defaultPort: Int): ProtocolComputerAddress? {
+    val trimmed = value.trim()
+    val endpoint = if (trimmed.startsWith("$protocol://", ignoreCase = true)) trimmed.substring(protocol.length + 3) else trimmed
+    // Credentials belong in their dedicated fields; do not silently discard URL userinfo.
+    if (endpoint.contains('@') || endpoint.contains("://")) return null
+    val parsed = parseHostPort(endpoint, defaultPort) ?: return null
+    return ProtocolComputerAddress(parsed.host, parsed.port)
+}
+
 internal data class HostPort(val host: String, val port: Int)
 
 internal fun formatHostPort(host: String, port: Int): String {
@@ -18,7 +31,8 @@ internal fun parseHostPort(value: String, defaultPort: Int): HostPort? {
 
     if (endpoint.isEmpty() || endpoint.any { it.isWhitespace() || it.isISOControl() || it in "/\\?#" }) return null
     if (endpoint.count { it == '[' } != endpoint.count { it == ']' } ||
-        endpoint.contains('[') != endpoint.startsWith('[')) {
+        endpoint.contains('[') != endpoint.startsWith('[')
+    ) {
         return null
     }
     if (endpoint.startsWith("[") && endpoint.indexOf(']') > 0) {
@@ -107,8 +121,15 @@ private fun looksLikeBareIpv6(value: String): Boolean =
 /** Validate literals locally; never perform DNS to decide whether text is IPv6. */
 internal fun isIpv6Literal(value: String): Boolean {
     val address = value.substringBefore('%')
-    if (value.contains('%') && (value.count { it == '%' } != 1 || value.substringAfter('%').isEmpty() ||
-            value.substringAfter('%').any { !it.isLetterOrDigit() && it !in "_.-" })) return false
+    if (value.contains('%') &&
+        (
+            value.count { it == '%' } != 1 ||
+                value.substringAfter('%').isEmpty() ||
+                value.substringAfter('%').any { !it.isLetterOrDigit() && it !in "_.-" }
+            )
+    ) {
+        return false
+    }
     val halves = address.split("::")
     if (halves.size > 2) return false
     val groups = halves.flatMap { if (it.isEmpty()) emptyList() else it.split(':') }
@@ -116,7 +137,12 @@ internal fun isIpv6Literal(value: String): Boolean {
     for ((index, group) in groups.withIndex()) {
         if (group.contains('.')) {
             val octets = group.split('.')
-            if (index != groups.lastIndex || octets.size != 4 || octets.any { it.isEmpty() || it.any { c -> c !in '0'..'9' } || it.toIntOrNull() !in 0..255 }) return false
+            if (index != groups.lastIndex ||
+                octets.size != 4 ||
+                octets.any { it.isEmpty() || it.any { c -> c !in '0'..'9' } || it.toIntOrNull() !in 0..255 }
+            ) {
+                return false
+            }
             count += 2
         } else {
             if (group.isEmpty() || group.length > 4 || group.any { it.lowercaseChar() !in "0123456789abcdef" }) return false
