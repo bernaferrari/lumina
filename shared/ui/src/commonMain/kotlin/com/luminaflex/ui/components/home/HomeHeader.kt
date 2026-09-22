@@ -35,13 +35,13 @@ internal fun HomeTopAppBar(
     statusMessage: String,
     onOpenAddressBook: () -> Unit,
     onOpenSettings: () -> Unit,
-    onSearch: () -> Unit,
+    onSearch: (() -> Unit)?,
     scrollBehavior: TopAppBarScrollBehavior,
     modifier: Modifier = Modifier,
 ) {
     TopAppBar(
         modifier = modifier.padding(horizontal = 8.dp).onPreviewKeyEvent { event ->
-            if (event.type == KeyEventType.KeyDown && event.key == Key.K && (event.isMetaPressed || event.isCtrlPressed)) {
+            if (event.type == KeyEventType.KeyDown && event.key == Key.K && (event.isMetaPressed || event.isCtrlPressed) && onSearch != null) {
                 onSearch()
                 true
             } else false
@@ -58,8 +58,10 @@ internal fun HomeTopAppBar(
             }
         },
         actions = {
-            IconButton(onClick = onSearch, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Rounded.Search, contentDescription = stringResource(Res.string.home_search_computers))
+            if (onSearch != null) {
+                IconButton(onClick = onSearch, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Search, contentDescription = stringResource(Res.string.home_search_computers))
+                }
             }
             IconButton(onClick = onOpenAddressBook, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Rounded.ContactPage, contentDescription = stringResource(Res.string.home_address_book_cd))

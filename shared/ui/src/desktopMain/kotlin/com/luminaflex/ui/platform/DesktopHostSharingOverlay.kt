@@ -72,7 +72,7 @@ fun DesktopHostSharingOverlay() {
         tailscaleStatus = when {
             tailscaleCheckFailed -> "Couldn’t check Tailscale"
             tailscale == null -> "Checking…"
-            tailscale?.setupState == TailscaleSetupState.CONNECTED -> if (running) tailscale?.localIp ?: "Connected" else "Connected · start sharing to allow connections"
+            tailscale?.setupState == TailscaleSetupState.CONNECTED -> if (running) tailscale?.localIp ?: "Connected" else "Connected"
             tailscale?.setupState == TailscaleSetupState.SIGN_IN_REQUIRED -> "Sign in to Tailscale"
             tailscale?.setupState == TailscaleSetupState.STOPPED -> "Tailscale is stopped"
             tailscale?.setupState == TailscaleSetupState.NOT_INSTALLED -> "Not installed"

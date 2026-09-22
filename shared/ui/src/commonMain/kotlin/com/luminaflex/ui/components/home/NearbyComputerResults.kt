@@ -31,7 +31,6 @@ internal fun NearbyComputerResults(
     onRetry: () -> Unit,
     onSelect: (String) -> Unit,
     onAddress: () -> Unit,
-    onHelp: () -> Unit,
 ) {
     Text(
         stringResource(Res.string.nearby_scope_help),
@@ -103,8 +102,5 @@ internal fun NearbyComputerResults(
     ) { Text(stringResource(Res.string.nearby_search_again)) }
     OmarchyTextButton(onClick = onAddress, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text(stringResource(Res.string.nearby_use_address))
-    }
-    OmarchyTextButton(onClick = onHelp, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-        Text(stringResource(Res.string.ux_setup_help_action))
     }
 }
