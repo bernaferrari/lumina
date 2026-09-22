@@ -57,6 +57,7 @@ internal fun OmarchyHome(
     defaultTransport: TransportPreference = TransportPreference.AUTO,
     modifier: Modifier = Modifier,
 ) {
+    val isEmpty = hosts.isEmpty() && !hasOtherComputers
     val focus = remember { FocusRequester() }
     var homeHasFocus by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -88,13 +89,15 @@ internal fun OmarchyHome(
             }
         }.focusable(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp),
+        verticalArrangement = if (isEmpty && error == null) Arrangement.Center else Arrangement.Top,
+        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
     ) {
         item {
             OmarchyEditorialHero(
                 computerCount = hosts.size + if (hasOtherComputers) 1 else 0,
                 showPrimaryAction = hosts.isEmpty() && !hasOtherComputers,
                 onPrimaryAction = onAdd,
+                modifier = if (isEmpty) Modifier.widthIn(max = 420.dp) else Modifier,
             )
         }
         if (error != null) {
@@ -175,7 +178,8 @@ internal fun OmarchyHome(
         item {
             FlowRow(
                 Modifier.fillMaxWidth().padding(top = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = if (isEmpty) Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.CenterHorizontally) else Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 if (supportsMdnsDiscovery) {
                     OmarchyTextButton(onClick = onDiscover, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -207,40 +211,27 @@ internal fun OmarchyEditorialHero(
     modifier: Modifier = Modifier,
 ) {
     val motion = rememberHeroPixelMotion()
-    val verticalPadding = if (computerCount == 0) 24.dp else 16.dp
-    Column(modifier.fillMaxWidth()) {
+    val empty = computerCount == 0
+    Column(modifier.fillMaxWidth(), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().clip(RectangleShape).heroPixelMotion(motion)) {
             OmarchyPixelField(Modifier.matchParentSize(), motion)
             LuminaPixelWordmark(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = verticalPadding)
-                    .height(if (computerCount == 0) 58.dp else 36.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (empty) 24.dp else 16.dp)
+                    .height(if (empty) 58.dp else 36.dp),
                 motion,
             )
         }
-        if (computerCount == 0 || showPrimaryAction) {
-            Column(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = verticalPadding),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+        if (showPrimaryAction) {
+            Spacer(Modifier.height(12.dp))
+            OmarchyButton(
+                onClick = onPrimaryAction,
+                shape = RectangleShape,
+                modifier = Modifier.heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
             ) {
-                if (computerCount == 0) {
-                    Text(
-                        stringResource(Res.string.ux_home_empty_body),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (showPrimaryAction) {
-                    OmarchyButton(
-                        onClick = onPrimaryAction,
-                        shape = RectangleShape,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(Res.string.ux_add_computer))
-                    }
-                }
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(Res.string.ux_add_computer))
             }
         }
     }

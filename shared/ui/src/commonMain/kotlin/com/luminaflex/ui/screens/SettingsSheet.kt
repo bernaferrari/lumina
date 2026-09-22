@@ -77,6 +77,7 @@ import com.luminaflex.eventlog.InteractionLogger
 import com.luminaflex.eventlog.RuntimeHealthRecorder
 import com.luminaflex.ui.components.LuminaExpressiveDialog
 import com.luminaflex.ui.components.OmarchyDropdownMenu
+import com.luminaflex.ui.components.settings.ConnectionServerSettings
 import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.components.settings.ConnectedChoiceRow
 import com.luminaflex.ui.components.settings.SettingsActionRow
@@ -190,7 +191,7 @@ fun SettingsScreen(
     LuminaExpressiveDialog(
         visible = confirmRelayRemoval,
         onDismiss = { confirmRelayRemoval = false },
-        title = "Remove relay?",
+        title = "Remove connection server?",
         confirmLabel = "Remove",
         onConfirm = {
             relayUrlDraft = ""
@@ -198,7 +199,7 @@ fun SettingsScreen(
             confirmRelayRemoval = false
         },
     ) {
-        Text("Remote secure-code connections will stop until you configure another relay. Nearby connections still work.")
+        Text("Connection codes using this server will stop working. Nearby and Tailscale connections remain available.")
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -498,46 +499,21 @@ private fun SettingsBody(
                 title = "Remote access",
                 subtitle = "Reach your computers beyond the local network.",
             )
-            val hasSavedRelay = savedRelayUrl.isNotBlank()
-            val remoteAccessItemCount = if (hasSavedRelay) 4 else 3
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SettingsTextField(
-                    value = settings.relayUrl,
-                    label = stringResource(Res.string.settings_relay_url),
-                    placeholder = stringResource(Res.string.settings_relay_placeholder),
-                    isError = settings.relayUrl.isNotBlank() && HomeConnectValidation.normalizeRelayUrl(settings.relayUrl) == null,
-                    errorText = "Enter an http:// or https:// address.",
-                    reserveSupportingSpace = true,
-                    shape = settingsGroupShape(index = 0, count = remoteAccessItemCount),
-                    onValueChange = onRelayUrlChanged,
-                )
-                SettingsToggle(
-                    title = stringResource(Res.string.settings_tailscale),
-                    description = "Reach devices through your private tailnet.",
-                    checked = settings.tailscaleEnabled,
-                    onCheckedChange = onTailscaleChanged,
-                    shape = settingsGroupShape(index = 1, count = remoteAccessItemCount),
-                )
-                SettingsActionRow(
-                    title = "Apply relay address",
-                    description = "Reconnect discovery using this relay.",
-                    onClick = onRelayUrlApplied,
-                    shape = settingsGroupShape(index = 2, count = remoteAccessItemCount),
-                    actionLabel = "Apply",
-                    enabled =
-                    HomeConnectValidation.normalizeRelayUrl(settings.relayUrl) != null &&
-                        HomeConnectValidation.normalizeRelayUrl(settings.relayUrl) != savedRelayUrl.trimEnd('/'),
-                )
-                if (hasSavedRelay) {
-                    SettingsActionRow(
-                        title = "Remove relay",
-                        description = "Use nearby connections only.",
-                        onClick = onRelayUrlRemoved,
-                        shape = settingsGroupShape(index = 3, count = remoteAccessItemCount),
-                        actionLabel = "Remove",
-                    )
-                }
-            }
+            ConnectionServerSettings(
+                address = settings.relayUrl,
+                savedAddress = savedRelayUrl,
+                onAddressChanged = onRelayUrlChanged,
+                onSave = onRelayUrlApplied,
+                onRemove = onRelayUrlRemoved,
+            )
+            SettingsSectionHeader(title = "Tailscale", subtitle = null)
+            SettingsToggle(
+                title = stringResource(Res.string.settings_tailscale),
+                description = "Reach devices through your private tailnet.",
+                checked = settings.tailscaleEnabled,
+                onCheckedChange = onTailscaleChanged,
+                shape = settingsGroupShape(index = 0, count = 1),
+            )
             SettingsSectionHeader(
                 title = "Reliability",
                 subtitle = null,
