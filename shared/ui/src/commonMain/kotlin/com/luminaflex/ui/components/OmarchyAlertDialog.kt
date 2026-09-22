@@ -23,7 +23,7 @@ fun OmarchyAlertDialog(
     title: (@Composable () -> Unit)? = null,
     text: (@Composable () -> Unit)? = null,
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    DialogHostConstraints { maxWidth, maxHeight ->
         val width = (maxWidth - 32.dp).coerceIn(0.dp, 480.dp)
         val height = (maxHeight - 32.dp).coerceAtLeast(120.dp)
         Dialog(onDismissRequest, properties = DialogProperties(usePlatformDefaultWidth = false)) {

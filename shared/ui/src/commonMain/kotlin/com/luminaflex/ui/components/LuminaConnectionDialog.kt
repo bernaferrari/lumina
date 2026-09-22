@@ -39,7 +39,7 @@ fun LuminaConnectionDialog(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    DialogHostConstraints { maxWidth, maxHeight ->
         val panelWidth = (maxWidth - 32.dp).coerceIn(0.dp, 520.dp)
         val panelHeight = (maxHeight - 32.dp).coerceAtLeast(120.dp)
         Dialog(
