@@ -437,7 +437,6 @@
     <string name="ux_unknown">Availability not checked</string>
     <string name="ux_searching">Looking nearby…</string>
     <string name="ux_home_empty">Your computers will appear here</string>
-    <string name="ux_home_empty_body">Find a computer on your network, use a pairing link, or enter an address you already know.</string>
     <string name="ux_connection_issue">Couldn’t connect</string>
     <string name="ux_connection_help">Check that the computer is awake, sharing is on, and both devices can reach each other.</string>
     <string name="ux_try_again">Try again</string>
