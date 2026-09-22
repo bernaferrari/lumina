@@ -13,8 +13,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.DiscoverySighting
 import com.luminaflex.domain.model.RemoteHost
@@ -23,6 +27,8 @@ import com.luminaflex.domain.model.userLabel
 import com.luminaflex.ui.platform.supportsMdnsDiscovery
 import com.luminaflex.ui.res.*
 import com.luminaflex.ui.viewmodel.friendlyPlatformLabel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import org.jetbrains.compose.resources.stringResource
 
 /** One home on every platform: compact computer rows and contextual connection actions. */
@@ -47,9 +53,24 @@ internal fun OmarchyHome(
     modifier: Modifier = Modifier,
 ) {
     val focus = remember { FocusRequester() }
+    var homeHasFocus by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { if (onSearch != null) focus.requestFocus() }
     LazyColumn(
-        modifier = modifier.fillMaxSize().focusRequester(focus).onPreviewKeyEvent { event ->
+        modifier = modifier.fillMaxSize().focusRequester(focus).onFocusChanged { homeHasFocus = it.hasFocus }.pointerInput(focus) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Final)
+                    if (event.type == PointerEventType.Release && onSearch != null && event.changes.none { it.isConsumed }) {
+                        scope.launch {
+                            // Restore shortcuts after a blank-area click, without stealing focus from consumed button clicks.
+                            yield()
+                            if (!homeHasFocus) focus.requestFocus()
+                        }
+                    }
+                }
+            }
+        }.onPreviewKeyEvent { event ->
             if (event.type == KeyEventType.KeyDown &&
                 event.key == Key.K &&
                 (event.isMetaPressed || event.isCtrlPressed) &&
