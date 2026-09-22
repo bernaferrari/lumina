@@ -64,6 +64,13 @@ Script `scripts/onboard-host.sh` remains for power users / scripted setups only
 
 ## Unsigned desktop builds (P6 engineering)
 
+macOS bundle versions use `(major + 1).minor.patch`: for example, source
+`0.1.0-SNAPSHOT` packages as `1.1.0`, and source `1.0.0` packages as `2.0.0`.
+This monotonic mapping satisfies jpackage's positive-major requirement without
+declaring a new product release. The app's runtime identity and native build ID
+retain the canonical normalized source version (`0.1.0` in the first example).
+Other desktop platforms use that canonical version for packaging too.
+
 **One-click packaging (host bundle + Compose installer):**
 
 ```bash

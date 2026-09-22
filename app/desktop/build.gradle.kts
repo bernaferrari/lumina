@@ -53,6 +53,12 @@ val luminaNativeLibraryName =
     }
 val luminaHostBinary = luminaReleaseDir.resolve("lumina-host-agent$luminaHostSuffix")
 val luminaNativeLibrary = luminaReleaseDir.resolve(luminaNativeLibraryName)
+val luminaReleaseVersion = providers.gradleProperty("lumina.version").get().removeSuffix("-SNAPSHOT")
+// jpackage rejects zero-major macOS bundle versions. Offset every major, not
+// just pre-1 releases, so future 1.x releases still sort after packaged 0.x.
+val luminaMacBundleVersion = luminaReleaseVersion.split('.').let { parts ->
+    "${parts.first().toInt() + 1}.${parts.drop(1).joinToString(".")}"
+}
 
 val verifyLuminaBinaries = tasks.register("verifyLuminaBinaries") {
     group = "distribution"
@@ -86,10 +92,8 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "LuminaFlex"
-            // All desktop targets consume the same normalized release version.
-            // Keep the source version (including -SNAPSHOT) in gradle.properties;
-            // jpackage receives the installable artifact version only.
-            packageVersion = providers.gradleProperty("lumina.version").get().removeSuffix("-SNAPSHOT")
+            // Runtime identity keeps this canonical version on every platform.
+            packageVersion = luminaReleaseVersion
             description = "LuminaFlex Remote Desktop"
             vendor = "LuminaFlex"
             // jpackage copies this tree into the app resources dir
@@ -97,6 +101,7 @@ compose.desktop {
             appResourcesRootDir.set(luminaResourcesRoot)
             macOS {
                 bundleID = "com.luminaflex.desktop"
+                packageVersion = luminaMacBundleVersion
             }
         }
     }
