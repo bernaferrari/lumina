@@ -90,7 +90,7 @@ internal fun OmarchyHome(
         }.focusable(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 32.dp),
         verticalArrangement = if (isEmpty && error == null) Arrangement.Center else Arrangement.Top,
-        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+        horizontalAlignment = if (isEmpty) androidx.compose.ui.Alignment.CenterHorizontally else androidx.compose.ui.Alignment.Start,
     ) {
         item {
             OmarchyEditorialHero(
