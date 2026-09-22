@@ -154,4 +154,36 @@ class AddComputerFlowTest {
         assertTrue(sheet.hasText("Connect by address"))
         assertTrue(sheet.calls.isEmpty())
     }
+
+    @Test fun setupHelpKeepsTechnicalStepsOptionalAndExpertAddressDirect() = Sheet().use { sheet ->
+        fun hasSetupCommand() = sheet.nodes().any { node ->
+            node.config.getOrNull(SemanticsProperties.Text)?.any { it.text.contains("./scripts/setup-omarchy.sh") } == true
+        }
+        sheet.click("Setup help")
+        assertTrue(sheet.hasText("Get the computer ready"))
+        assertTrue(sheet.hasText("Get a pairing link"))
+        assertTrue(sheet.hasText("Make sure the devices can reach each other"))
+        assertFalse(hasSetupCommand(), "The beginner path must not expose a shell command by default")
+        assertFalse(sheet.hasText("Copy setup command"))
+        assertTrue(sheet.calls.isEmpty())
+
+        sheet.click("Technical setup · Omarchy")
+        assertTrue(hasSetupCommand())
+        assertTrue(sheet.hasText("Copy setup command"))
+        assertTrue(sheet.hasText("Open host setup guide"))
+        sheet.click("Hide technical setup")
+        assertFalse(hasSetupCommand(), "Technical details must collapse without leaving the helper")
+
+        sheet.click("I have a pairing link")
+        assertTrue(sheet.hasText("Review computer"))
+        assertEquals(1, sheet.nodes().count { it.config.getOrNull(SemanticsActions.SetText) != null })
+        assertTrue(sheet.button("Review computer").config.contains(SemanticsProperties.Disabled))
+        assertTrue(sheet.calls.isEmpty(), "Getting help must not enroll or connect a computer")
+
+        sheet.back()
+        sheet.click("Computer address")
+        assertTrue(sheet.hasText("Connect by address"))
+        assertEquals(1, sheet.nodes().count { it.config.getOrNull(SemanticsActions.SetText) != null })
+        assertTrue(sheet.calls.isEmpty(), "Experts retain a one-click address path without the helper")
+    }
 }
