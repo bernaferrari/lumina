@@ -36,6 +36,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine;
 use clap::{Parser, ValueEnum};
+mod sharing_service;
 use ipnet::IpNet;
 use lumina_capture::pipeline::{CaptureConfig, CapturePipeline};
 use lumina_capture::{
@@ -224,6 +225,13 @@ struct Args {
     #[arg(long, default_value = "0.0.0.0:4433")]
     bind: SocketAddr,
 
+    /// Do not announce this host on the local network. Direct connections still work.
+    #[arg(long)]
+    no_nearby: bool,
+
+    #[arg(long, hide = true)]
+    sharing_state: Option<PathBuf>,
+
     #[arg(long)]
     relay: Option<String>,
 
@@ -232,6 +240,10 @@ struct Args {
 
     #[arg(long)]
     relay_device_token: Option<String>,
+
+    /// Read the relay credential from a protected file.
+    #[arg(long, conflicts_with = "relay_device_token")]
+    relay_device_token_file: Option<PathBuf>,
 
     #[arg(long, default_value = "lumina-host")]
     host_id: String,
@@ -404,7 +416,13 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env().add_directive("lumina=info".parse()?))
         .init();
+    if sharing_service::dispatch()? {
+        return Ok(());
+    }
     let mut args = Args::parse();
+    if let Some(path) = &args.relay_device_token_file {
+        args.relay_device_token = Some(read_private_credential(path)?);
+    }
     if args.doctor {
         let report = doctor::inspect();
         if args.doctor_json {
@@ -712,7 +730,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Nearby discovery announces the listening endpoint, never pairing secrets.
     // Keep the registry alive with this server; mDNS failure must not stop QUIC.
-    let _nearby = if !args.bind.ip().is_loopback() {
+    let _nearby = if !args.no_nearby && !args.bind.ip().is_loopback() {
         let fingerprint =
             lumina_crypto::cert_fingerprint_hex(quic_server.identity().cert().as_ref());
         match lumina_discovery::MdnsRegistry::new().and_then(|registry| {
@@ -738,6 +756,13 @@ async fn main() -> anyhow::Result<()> {
     } else {
         None
     };
+
+    if let Some(path) = &args.sharing_state {
+        std::fs::write(
+            path,
+            serde_json::to_vec(&serde_json::json!({"nearbyReady": _nearby.is_some()}))?,
+        )?;
+    }
 
     let stream_config = Arc::new(StreamRuntimeConfig::new(
         args.max_width,

@@ -1,15 +1,21 @@
 package com.luminaflex.ui.platform
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.luminaflex.connectivity.tailscale.TailscaleProbe
+import com.luminaflex.connectivity.tailscale.TailscaleStatus
+import com.luminaflex.connectivity.tailscale.TailscaleSetupState
 import com.luminaflex.domain.model.LuminaConfig
 import com.luminaflex.domain.repository.ConfigRepository
 import com.luminaflex.ui.viewmodel.HomeViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
@@ -17,32 +23,114 @@ import org.koin.compose.koinInject
 fun DesktopHostSharingOverlay() {
     val configRepository: ConfigRepository = koinInject()
     val homeViewModel: HomeViewModel = koinInject()
+    val tailscaleProbe: TailscaleProbe = koinInject()
     val homeState by homeViewModel.container.stateFlow.collectAsState()
     val appConfig by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
-    var relayUrlDraft by remember(appConfig.connectivity.relayUrl) {
-        mutableStateOf(appConfig.connectivity.relayUrl.orEmpty())
-    }
-    val showOnboarding by DesktopHostSharingUi.showOnboarding.collectAsState()
+    val visible by DesktopHostSharingUi.showOnboarding.collectAsState()
+    val running by DesktopHostLauncher.isRunning.collectAsState()
+    val nearbyReady by DesktopHostLauncher.nearbyReady.collectAsState()
+    val nearbyEnabled by DesktopHostLauncher.nearbyEnabled.collectAsState()
+    val hostStatus by DesktopHostLauncher.statusMessage.collectAsState()
     val scope = rememberCoroutineScope()
+    if (!visible) return
 
-    HostOnboardingSheet(
-        visible = showOnboarding,
-        onDismiss = { DesktopHostSharingUi.closeOnboarding() },
-        onPrepareSharing = {
-            scope.launch { homeViewModel.ensureHostReady() }
+    var showPairing by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var tailscale by remember { mutableStateOf<TailscaleStatus?>(null) }
+    var tailscaleCheckFailed by remember { mutableStateOf(false) }
+    val connectivity = appConfig.connectivity
+    LaunchedEffect(Unit) {
+        while (true) {
+            try {
+                tailscale = tailscaleProbe.status()
+                tailscaleCheckFailed = false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                tailscaleCheckFailed = true
+            }
+            delay(10_000)
+        }
+    }
+    if (showPairing) {
+        DesktopPairingDialog(tailscale?.localIp?.takeIf { tailscale?.available == true }, onDismiss = { showPairing = false })
+        return
+    }
+    DesktopSharingPanel(
+        running = running,
+        nearbyEnabled = nearbyEnabled,
+        nearbyStatus = when {
+            !nearbyEnabled -> "Hidden from nearby devices"
+            !running -> "Visible when sharing starts"
+            nearbyReady -> "Discoverable on your network"
+            else -> "Nearby discovery unavailable"
         },
-        onStartSharing = {
-            runCatching {
-                homeViewModel.ensureHostReady().getOrThrow()
-                DesktopHostLauncher.startFromSettings(appConfig.streaming)
+        tailscaleStatus = when {
+            tailscaleCheckFailed -> "Couldn’t check Tailscale"
+            tailscale == null -> "Checking…"
+            tailscale?.setupState == TailscaleSetupState.CONNECTED -> if (running) tailscale?.localIp ?: "Connected" else "Connected · start sharing to allow connections"
+            tailscale?.setupState == TailscaleSetupState.SIGN_IN_REQUIRED -> "Sign in to Tailscale"
+            tailscale?.setupState == TailscaleSetupState.STOPPED -> "Tailscale is stopped"
+            tailscale?.setupState == TailscaleSetupState.NOT_INSTALLED -> "Not installed"
+            else -> "Couldn’t check Tailscale"
+        },
+        tailscaleAddress = tailscale?.localIp?.takeIf { tailscale?.available == true },
+        connectionCode = connectivity.relayDeviceId?.takeIf { !connectivity.relayUrl.isNullOrBlank() && it.isNotBlank() },
+        relayStatus = if (connectivity.relayUrl.isNullOrBlank()) null else when {
+            homeState.isRegisteringRelayDevice -> "Setting up…"
+            connectivity.relayDeviceId.isNullOrBlank() -> "Set up when sharing starts"
+            running -> "Use this code on another device"
+            else -> "Available when sharing starts"
+        },
+        busy = busy,
+        error = error ?: hostStatus,
+        permissionNote = hostOnboardingPermissionStep()?.body,
+        accessNote = "Being visible doesn’t grant access. Pair a device to let it connect.",
+        continuesInBackground = DesktopHostLauncher.continuesInBackground,
+        onPairDevice = { showPairing = true },
+        onDismiss = DesktopHostSharingUi::closeOnboarding,
+        onNearbyChange = { enabled ->
+            scope.launch {
+                busy = true
+                error = null
+                try {
+                    DesktopHostLauncher.setNearbyEnabled(enabled)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    error = failure.message ?: "Couldn’t change nearby visibility."
+                } finally {
+                    busy = false
+                }
             }
         },
-        relayUrl = appConfig.connectivity.relayUrl,
-        relayDeviceId = appConfig.connectivity.relayDeviceId,
-        relayDevicePassword = appConfig.connectivity.relayDevicePassword,
-        isRegisteringRelay = homeState.isRegisteringRelayDevice,
-        relayUrlDraft = relayUrlDraft,
-        onRelayUrlDraftChange = { relayUrlDraft = it },
-        onApplyRelayUrl = { url -> homeViewModel.configureRelayForHost(url) },
+        onCopyAddress = { tailscale?.localIp?.let(::writeClipboardText) },
+        onCopyCode = {
+            writeClipboardText(buildString {
+                append("Device ID: ").append(connectivity.relayDeviceId.orEmpty())
+                connectivity.relayDevicePassword?.takeIf { it.isNotBlank() }?.let { append("\nPassword: ").append(it) }
+            })
+        },
+        onStartStop = {
+            scope.launch {
+                busy = true
+                error = null
+                try {
+                    if (running) {
+                        DesktopHostLauncher.stopSharing()
+                    } else {
+                        homeViewModel.ensureHostReady().getOrThrow()
+                        DesktopHostLauncher.startFromSettings(appConfig.streaming)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    error = failure.message ?: "Couldn’t start sharing."
+                } finally {
+                    busy = false
+                }
+            }
+        },
     )
 }

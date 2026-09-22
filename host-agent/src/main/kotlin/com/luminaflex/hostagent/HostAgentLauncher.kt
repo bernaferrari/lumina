@@ -18,6 +18,7 @@ object HostAgentLauncher {
         val relayUrl: String? = null,
         val relayDeviceId: String? = null,
         val relayDeviceToken: String? = null,
+        val relayDeviceTokenFile: String? = null,
         val fps: Int = 60,
         val displayIndex: Int = 0,
         val maxWidth: Int = 1920,
@@ -31,6 +32,11 @@ object HostAgentLauncher {
         val onDisconnect: HostPowerAction = HostPowerAction.LOCK,
         val certOut: String? = null,
         val audio: Boolean = false,
+        val nearbyEnabled: Boolean = true,
+        val identityDir: String? = null,
+        val trustStore: String? = null,
+        val devicePasswordFile: String? = null,
+        val sharingState: String? = null,
         /** Auto-disconnect after this many idle minutes; 0 = unlimited (omit flag). */
         val idleTimeoutMinutes: Int = 0,
         /** Hard cap on a single session's duration in minutes; 0 = unlimited (omit flag). */
@@ -120,7 +126,7 @@ object HostAgentLauncher {
 
     fun buildCommand(config: Config): List<String> = listOf(binaryPath().absolutePath) + buildArguments(config)
 
-    internal fun buildArguments(config: Config): List<String> = buildList {
+    fun buildArguments(config: Config): List<String> = buildList {
         add("--bind")
         add(config.bindAddress)
         add("--host-id")
@@ -158,6 +164,10 @@ object HostAgentLauncher {
         config.relayDeviceToken?.let { token ->
             add("--relay-device-token")
             add(token)
+        }
+        if (!config.nearbyEnabled) add("--no-nearby")
+        listOf("--relay-device-token-file" to config.relayDeviceTokenFile, "--identity-dir" to config.identityDir, "--trust-store" to config.trustStore, "--device-password-file" to config.devicePasswordFile, "--sharing-state" to config.sharingState).forEach { (flag, value) ->
+            if (value != null) { add(flag); add(value) }
         }
         if (config.audio) {
             add("--audio")

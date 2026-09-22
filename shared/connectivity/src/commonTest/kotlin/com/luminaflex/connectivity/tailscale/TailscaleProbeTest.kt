@@ -7,6 +7,14 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class TailscaleProbeTest {
+    @kotlin.test.Test fun setupStatusDoesNotConfuseSignInAndUnknownFailures() {
+        kotlin.test.assertEquals(TailscaleSetupState.CONNECTED, tailscaleSetupState("Running", true))
+        kotlin.test.assertEquals(TailscaleSetupState.SIGN_IN_REQUIRED, tailscaleSetupState("NeedsLogin", false))
+        kotlin.test.assertEquals(TailscaleSetupState.STOPPED, tailscaleSetupState("Stopped", false))
+        kotlin.test.assertEquals(TailscaleSetupState.UNKNOWN, tailscaleSetupState(null, false))
+        kotlin.test.assertEquals(TailscaleSetupState.UNKNOWN, tailscaleSetupState("Starting", false))
+    }
+
     @Test
     fun recognizesOnlyTailscaleAddressRanges() {
         assertTrue(isTailscaleAddress("100.64.0.1"))

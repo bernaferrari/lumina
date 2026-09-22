@@ -4,7 +4,21 @@ import org.koin.core.annotation.Singleton
 
 data class TailscalePeer(val id: String, val hostName: String, val dnsName: String?, val tailscaleIp: String, val online: Boolean)
 
-data class TailscaleStatus(val available: Boolean, val localIp: String? = null, val peers: List<TailscalePeer> = emptyList())
+enum class TailscaleSetupState { CONNECTED, SIGN_IN_REQUIRED, STOPPED, NOT_INSTALLED, UNKNOWN }
+
+data class TailscaleStatus(
+    val available: Boolean,
+    val localIp: String? = null,
+    val peers: List<TailscalePeer> = emptyList(),
+    val setupState: TailscaleSetupState = if (available) TailscaleSetupState.CONNECTED else TailscaleSetupState.UNKNOWN,
+)
+
+internal fun tailscaleSetupState(backendState: String?, connected: Boolean): TailscaleSetupState = when {
+    connected -> TailscaleSetupState.CONNECTED
+    backendState == "NeedsLogin" -> TailscaleSetupState.SIGN_IN_REQUIRED
+    backendState == "Stopped" -> TailscaleSetupState.STOPPED
+    else -> TailscaleSetupState.UNKNOWN
+}
 
 /** Tailscale's CGNAT IPv4 range and its stable IPv6 ULA prefix. */
 internal fun isTailscaleAddress(value: String): Boolean {
