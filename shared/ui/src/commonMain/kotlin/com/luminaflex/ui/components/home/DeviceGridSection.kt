@@ -174,15 +174,18 @@ internal fun LazyListScope.vncMachineListItems(
     onWake: (VncMachine) -> Unit,
     onEdit: (VncMachine) -> Unit,
     onRemove: (VncMachine) -> Unit,
+    desktopLayout: Boolean = false,
 ) {
     if (machines.isEmpty()) return
-    item {
-        Text(
-            text = stringResource(Res.string.home_vnc_computers),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(top = 20.dp, bottom = 10.dp),
-        )
+    if (!desktopLayout) {
+        item {
+            Text(
+                text = stringResource(Res.string.home_vnc_computers),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 20.dp, bottom = 10.dp),
+            )
+        }
     }
     items(machines, key = { "vnc-${it.id}" }) { machine ->
         VncMachineRow(
@@ -191,6 +194,7 @@ internal fun LazyListScope.vncMachineListItems(
             onWake = machine.wakeMacAddress?.let { { onWake(machine) } },
             onEdit = { onEdit(machine) },
             onRemove = { onRemove(machine) },
+            desktopLayout = desktopLayout,
         )
     }
 }
@@ -261,15 +265,18 @@ internal fun LazyListScope.rdpMachineListItems(
     onWake: (RdpMachine) -> Unit,
     onEdit: (RdpMachine) -> Unit,
     onRemove: (RdpMachine) -> Unit,
+    desktopLayout: Boolean = false,
 ) {
     if (machines.isEmpty()) return
-    item {
-        Text(
-            text = stringResource(Res.string.home_windows_pcs),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(top = 20.dp, bottom = 10.dp),
-        )
+    if (!desktopLayout) {
+        item {
+            Text(
+                text = stringResource(Res.string.home_windows_pcs),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 20.dp, bottom = 10.dp),
+            )
+        }
     }
     items(machines, key = { "rdp-${it.id}" }) { machine ->
         RdpMachineRow(
@@ -278,6 +285,7 @@ internal fun LazyListScope.rdpMachineListItems(
             onWake = machine.wakeMacAddress?.let { { onWake(machine) } },
             onEdit = { onEdit(machine) },
             onRemove = { onRemove(machine) },
+            desktopLayout = desktopLayout,
         )
     }
 }
@@ -341,7 +349,14 @@ private fun RdpMachinePreviewItem(
 }
 
 @Composable
-private fun VncMachineRow(machine: VncMachine, onConnect: () -> Unit, onWake: (() -> Unit)?, onEdit: () -> Unit, onRemove: () -> Unit) {
+private fun VncMachineRow(
+    machine: VncMachine,
+    onConnect: () -> Unit,
+    onWake: (() -> Unit)?,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit,
+    desktopLayout: Boolean,
+) {
     ComputerConnectionRow(
         title = machine.name,
         subtitle = buildString {
@@ -354,11 +369,19 @@ private fun VncMachineRow(machine: VncMachine, onConnect: () -> Unit, onWake: ((
         onWake = onWake,
         onEdit = onEdit,
         onRemove = onRemove,
+        desktopLayout = desktopLayout,
     )
 }
 
 @Composable
-private fun RdpMachineRow(machine: RdpMachine, onConnect: () -> Unit, onWake: (() -> Unit)?, onEdit: () -> Unit, onRemove: () -> Unit) {
+private fun RdpMachineRow(
+    machine: RdpMachine,
+    onConnect: () -> Unit,
+    onWake: (() -> Unit)?,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit,
+    desktopLayout: Boolean,
+) {
     ComputerConnectionRow(
         title = machine.name,
         subtitle = "RDP · ${machine.hostEndpointId().removePrefix("rdp://")}",
@@ -366,5 +389,6 @@ private fun RdpMachineRow(machine: RdpMachine, onConnect: () -> Unit, onWake: ((
         onWake = onWake,
         onEdit = onEdit,
         onRemove = onRemove,
+        desktopLayout = desktopLayout,
     )
 }

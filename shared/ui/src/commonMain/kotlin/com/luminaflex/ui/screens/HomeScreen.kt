@@ -40,6 +40,8 @@ import com.luminaflex.ui.components.LuminaRenameHostDialog
 import com.luminaflex.ui.components.home.ComputerSearchDialog
 import com.luminaflex.ui.components.home.ComputerSearchEntry
 import com.luminaflex.ui.components.home.HomeTopAppBar
+import com.luminaflex.ui.components.home.HomeFloatingActions
+import com.luminaflex.ui.components.home.OmarchyDesktopHeader
 import com.luminaflex.ui.components.home.OmarchyHome
 import com.luminaflex.ui.components.home.OmarchySetupSheet
 import com.luminaflex.ui.components.home.computerSearchDetail
@@ -336,93 +338,118 @@ fun HomeScreen(
 
     Box(Modifier.fillMaxSize()) {
         LuminaAmbientBackground {
-            Scaffold(
-                modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-                containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0f),
-                topBar = {
-                    HomeTopAppBar(
-                        statusMessage = "",
-                        onSearch = if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
-                        onOpenAddressBook = onOpenAddressBook,
-                        onOpenSettings = onOpenSettings,
-                        scrollBehavior = scrollBehavior,
-                    )
-                },
-
-            ) { padding ->
-                BoxWithConstraints(
-                    modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .padding(padding),
-                    contentAlignment = Alignment.TopCenter,
-                ) {
-                    OmarchyHome(
-                        hosts = (state.hosts + state.savedHosts).distinctBy { it.id }.sortedByDescending { it.online },
-                        discovering = state.isDiscovering,
-                        reachability = hostReachability,
-                        transportOverrides = state.transportOverrides,
-                        defaultTransport = state.settings.transportPreference,
-                        error = state.error,
-                        onAdd = {
-                            startWithServices = false
-                            startWithNearby = false
-                            showOmarchySetup = true
-                        },
-                        onDiscover = {
-                            startWithServices = false
-                            startWithNearby = true
-                            showOmarchySetup = true
-                            viewModel.discoverHosts(localOnly = true)
-                        },
-                        onSearch = if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
-                        onConnect = { host -> viewModel.connectToHost(host.id) },
-                        onOpenCompanion = { host -> viewModel.connectToHost(host.id, companionMode = true) },
-                        onSetTransport = { host, preference -> viewModel.setSavedHostTransport(host.id, preference) },
-                        onDismissError = { viewModel.clearError() },
-                        onRename = { host ->
-                            renameHostId = host.id
-                            renameHostName = host.displayName
-                        },
-                        onRemove = { pendingDeleteHost = it },
-                        otherComputers = {
-                            if (recordings.isNotEmpty()) {
-                                item { RecordingsHomeEntry(recordings = recordings, onOpen = { showRecordings = true }) }
-                            }
-                            if (state.isAutoConnecting) {
-                                item {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    ) {
-                                        LuminaLoadingIndicator(size = 24.dp)
-                                        Text(state.statusMessage, style = MaterialTheme.typography.bodyMedium)
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val desktopLayout = maxWidth >= 1000.dp
+                Scaffold(
+                    modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+                    containerColor = MaterialTheme.colorScheme.background.copy(alpha = 0f),
+                    floatingActionButton = {
+                        if (desktopLayout) {
+                            HomeFloatingActions(
+                                onAddComputer = {
+                                    startWithServices = false
+                                    startWithNearby = false
+                                    showOmarchySetup = true
+                                },
+                                modifier = Modifier.padding(20.dp),
+                            )
+                        }
+                    },
+                    topBar = {
+                        if (desktopLayout) {
+                            OmarchyDesktopHeader(
+                                onShare = {
+                                    if (!requestHostOnboarding()) showAndroidShareOnboarding = true
+                                },
+                                onSearch = if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
+                                onOpenAddressBook = onOpenAddressBook,
+                                onOpenSettings = onOpenSettings,
+                            )
+                        } else {
+                            HomeTopAppBar(
+                                statusMessage = "",
+                                onSearch = if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
+                                onOpenAddressBook = onOpenAddressBook,
+                                onOpenSettings = onOpenSettings,
+                                scrollBehavior = scrollBehavior,
+                            )
+                        }
+                    },
+                ) { padding ->
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(padding),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        OmarchyHome(
+                            hosts = (state.hosts + state.savedHosts).distinctBy { it.id }.sortedByDescending { it.online },
+                            discovering = state.isDiscovering,
+                            reachability = hostReachability,
+                            transportOverrides = state.transportOverrides,
+                            defaultTransport = state.settings.transportPreference,
+                            error = state.error,
+                            onAdd = {
+                                startWithServices = false
+                                startWithNearby = false
+                                showOmarchySetup = true
+                            },
+                            onDiscover = {
+                                startWithServices = false
+                                startWithNearby = true
+                                showOmarchySetup = true
+                                viewModel.discoverHosts(localOnly = true)
+                            },
+                            onSearch = if (hasSearchableComputers) ({ showComputerSearch = true }) else null,
+                            onConnect = { host -> viewModel.connectToHost(host.id) },
+                            onOpenCompanion = { host -> viewModel.connectToHost(host.id, companionMode = true) },
+                            onSetTransport = { host, preference -> viewModel.setSavedHostTransport(host.id, preference) },
+                            onDismissError = { viewModel.clearError() },
+                            onRename = { host ->
+                                renameHostId = host.id
+                                renameHostName = host.displayName
+                            },
+                            onRemove = { pendingDeleteHost = it },
+                            otherComputers = {
+                                if (recordings.isNotEmpty()) {
+                                    item { RecordingsHomeEntry(recordings = recordings, onOpen = { showRecordings = true }) }
+                                }
+                                if (state.isAutoConnecting) {
+                                    item {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            LuminaLoadingIndicator(size = 24.dp)
+                                            Text(state.statusMessage, style = MaterialTheme.typography.bodyMedium)
+                                        }
                                     }
                                 }
-                            }
-                            vncMachineListItems(
-                                machines = state.vncMachines,
-                                previewStore = previewStore,
-                                onConnect = { viewModel.connectToVncMachine(it) },
-                                onWake = { viewModel.wakeVncMachine(it) },
-                                onEdit = { editingVnc = it },
-                                onRemove = { pendingDeleteVnc = it },
-                            )
-                            rdpMachineListItems(
-                                machines = state.rdpMachines,
-                                previewStore = previewStore,
-                                onConnect = { viewModel.connectToRdpMachine(it) },
-                                onWake = { viewModel.wakeRdpMachine(it) },
-                                onEdit = { editingRdp = it },
-                                onRemove = { pendingDeleteRdp = it },
-                            )
-                        },
-                        hasOtherComputers = state.vncMachines.isNotEmpty() || state.rdpMachines.isNotEmpty(),
-                        onShare = {
-                            if (!requestHostOnboarding()) showAndroidShareOnboarding = true
-                        },
-                        modifier = Modifier.widthIn(max = 840.dp),
-                    )
+                                vncMachineListItems(
+                                    machines = state.vncMachines,
+                                    previewStore = previewStore,
+                                    onConnect = { viewModel.connectToVncMachine(it) },
+                                    onWake = { viewModel.wakeVncMachine(it) },
+                                    onEdit = { editingVnc = it },
+                                    onRemove = { pendingDeleteVnc = it },
+                                    desktopLayout = desktopLayout,
+                                )
+                                rdpMachineListItems(
+                                    machines = state.rdpMachines,
+                                    previewStore = previewStore,
+                                    onConnect = { viewModel.connectToRdpMachine(it) },
+                                    onWake = { viewModel.wakeRdpMachine(it) },
+                                    onEdit = { editingRdp = it },
+                                    onRemove = { pendingDeleteRdp = it },
+                                    desktopLayout = desktopLayout,
+                                )
+                            },
+                            hasOtherComputers = state.vncMachines.isNotEmpty() || state.rdpMachines.isNotEmpty(),
+                            onShare = {
+                                if (!requestHostOnboarding()) showAndroidShareOnboarding = true
+                            },
+                            desktopLayout = desktopLayout,
+                            modifier = Modifier.widthIn(max = if (desktopLayout) 1200.dp else 840.dp),
+                        )
+                    }
                 }
             }
         }
