@@ -148,7 +148,7 @@ internal fun OmarchyHome(
                     )
                     if (desktopLayout && onSearch != null) {
                         IconButton(onClick = onSearch, modifier = Modifier.size(44.dp)) {
-                            Icon(Icons.Rounded.Search, contentDescription = "Find a computer", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(OmarchyHomeIcons.Search, contentDescription = "Find a computer", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     if (desktopLayout) {
@@ -158,7 +158,7 @@ internal fun OmarchyHome(
                             modifier = Modifier.heightIn(min = 44.dp),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                         ) {
-                            Icon(Icons.Rounded.Add, null, Modifier.size(17.dp))
+                            Icon(OmarchyHomeIcons.Add, null, Modifier.size(17.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 stringResource(Res.string.ux_add_computer),
@@ -171,7 +171,7 @@ internal fun OmarchyHome(
                         }
                     } else {
                         OmarchyTextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) {
-                            Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
+                            Icon(OmarchyHomeIcons.Add, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(stringResource(Res.string.ux_add_computer))
                         }
@@ -261,7 +261,7 @@ internal fun OmarchyHome(
                         if (discovering) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         } else {
-                            Icon(Icons.Rounded.Radar, null, Modifier.size(18.dp))
+                            Icon(OmarchyHomeIcons.Nearby, null, Modifier.size(18.dp))
                         }
                         Spacer(Modifier.width(8.dp))
                         Text(
@@ -319,7 +319,7 @@ internal fun OmarchyEditorialHero(
                 modifier = Modifier.heightIn(min = 48.dp),
                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(OmarchyHomeIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(Res.string.ux_add_computer))
             }

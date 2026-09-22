@@ -14,9 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Computer
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -97,11 +94,11 @@ internal fun ComputerConnectionRow(
                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f), MaterialTheme.shapes.small),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Outlined.Computer, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                    Icon(OmarchyHomeIcons.Computer, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
                 }
             } else {
                 Icon(
-                    Icons.Outlined.Computer,
+                    OmarchyHomeIcons.Computer,
                     null,
                     Modifier.size(if (desktopLayout) 25.dp else 22.dp),
                     tint = if (groupedDesktopRow && !rowHovered) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
@@ -137,7 +134,7 @@ internal fun ComputerConnectionRow(
             )
             Box {
                 IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Outlined.MoreVert, stringResource(Res.string.ux_computer_options_for, title))
+                    Icon(OmarchyHomeIcons.More, stringResource(Res.string.ux_computer_options_for, title))
                 }
                 OmarchyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     extraActions { menuOpen = false }

@@ -7,10 +7,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -103,7 +100,7 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
             },
             singleLine = true,
             placeholder = { Text(stringResource(Res.string.home_search_placeholder)) },
-            leadingIcon = { Icon(Icons.Rounded.Search, null) },
+            leadingIcon = { Icon(OmarchyHomeIcons.Search, null) },
             trailingIcon = if (query.isEmpty()) {
                 null
             } else {
@@ -113,7 +110,7 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
                         selectedId = null
                         focus.requestFocus()
                     }) {
-                        Icon(Icons.Rounded.Close, stringResource(Res.string.home_search_clear))
+                        Icon(OmarchyHomeIcons.Close, stringResource(Res.string.home_search_clear))
                     }
                 }
             },
@@ -159,7 +156,7 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Icon(Icons.Rounded.Computer, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(OmarchyHomeIcons.Computer, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
                                         entry.name,
@@ -175,7 +172,7 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                Icon(OmarchyHomeIcons.Forward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
