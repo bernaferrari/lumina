@@ -52,7 +52,7 @@ fun LuminaSupportCodeConnectCard(onConnect: (String) -> Unit, modifier: Modifier
             Button(
                 onClick = { onConnect(code) },
                 enabled = code.length == 6,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(4.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
                 Text("Connect")

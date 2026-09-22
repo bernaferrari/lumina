@@ -51,12 +51,21 @@ internal fun OmarchySetupSheet(
     onSupportCode: (String) -> Unit,
     relayEnabled: Boolean,
     startWithNearby: Boolean = false,
+    startWithServices: Boolean = false,
     nearbyHosts: List<RemoteHost> = emptyList(),
     discovering: Boolean = false,
     discoveryError: String? = null,
     onSelectHost: (String) -> Unit = {},
 ) {
-    var page by rememberSaveable { mutableStateOf(if (startWithNearby) AddComputerPage.Nearby else AddComputerPage.Choices) }
+    var page by rememberSaveable {
+        mutableStateOf(
+            when {
+                startWithNearby -> AddComputerPage.Nearby
+                startWithServices -> AddComputerPage.Other
+                else -> AddComputerPage.Choices
+            },
+        )
+    }
     var link by remember { mutableStateOf("") }
     var clipboardEmpty by remember { mutableStateOf(false) }
     var showIdentity by remember { mutableStateOf(false) }
@@ -83,13 +92,17 @@ internal fun OmarchySetupSheet(
         onDismiss = onDismiss,
         busy = busy,
         scrollKey = page to (preview != null),
-        onBack = if (page != AddComputerPage.Choices && preview == null) {
+        onBack = if (page == AddComputerPage.Nearby && startWithNearby && preview == null) {
+            onDismiss
+        } else if (page != AddComputerPage.Choices && preview == null) {
             {
                 page = when (page) {
                     AddComputerPage.Code, AddComputerPage.Support -> AddComputerPage.Other
                     else -> AddComputerPage.Choices
                 }
             }
+        } else if (preview == null) {
+            onDismiss
         } else {
             null
         },
@@ -105,7 +118,7 @@ internal fun OmarchySetupSheet(
             }
             Button(
                 onClick = onConfirm,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(4.dp),
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             ) {
@@ -241,7 +254,7 @@ internal fun OmarchySetupSheet(
                     )
                     Button(
                         onClick = { page = AddComputerPage.Pairing },
-                        shape = RoundedCornerShape(8.dp),
+                        shape = RoundedCornerShape(4.dp),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text(stringResource(Res.string.ux_have_link)) }
                     TextButton(
@@ -375,18 +388,16 @@ private fun SetupChoice(icon: ImageVector, title: String, body: String, onClick:
     Surface(
         onClick = onClick,
         modifier = Modifier.semantics { role = Role.Button },
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(4.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f)),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)) {
-                Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(10.dp).size(22.dp))
-            }
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
                 Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -399,7 +410,7 @@ private fun SetupChoice(icon: ImageVector, title: String, body: String, onClick:
 @Composable
 private fun SetupStep(number: String, title: String, body: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)) {
+        Surface(shape = RoundedCornerShape(4.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)) {
             Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
                 Text(number, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             }

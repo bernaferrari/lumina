@@ -42,7 +42,7 @@ fun LuminaManualConnectCard(onConnect: (String) -> Unit, modifier: Modifier = Mo
         Button(
             onClick = ::connect,
             enabled = enabled && address.isNotBlank(),
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(4.dp),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) { Text(stringResource(Res.string.connect)) }
     }

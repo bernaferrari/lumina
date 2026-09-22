@@ -38,7 +38,7 @@ internal fun NearbyComputerResults(
     )
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(4.dp),
         modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -73,7 +73,7 @@ internal fun NearbyComputerResults(
         Surface(
             onClick = { onSelect(host.id) },
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(4.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         ) {
@@ -96,7 +96,7 @@ internal fun NearbyComputerResults(
     OutlinedButton(
         onClick = onRetry,
         enabled = !discovering,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(4.dp),
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
     ) { Text(stringResource(Res.string.nearby_search_again)) }
     TextButton(onClick = onAddress, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {

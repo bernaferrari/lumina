@@ -64,7 +64,7 @@ internal fun RemoteKeyAccessory(
                 RemoteAccessoryKey(key.label, key.label, enabled, key in selection.modifiers) { selection = selection.toggle(key) }
             }
             RemoteAccessoryKey("Esc", "Escape", enabled) { send(0x1B) }
-            RemoteAccessoryKey("Tab", "Tab", enabled, repeatable = selection.modifiers.isEmpty(), resetKey = resetKey) { send(0x09) }
+            RemoteAccessoryKey("Tab", "Tab", enabled, repeatable = { selection.modifiers.isEmpty() }, resetKey = resetKey) { send(0x09) }
             RemoteAccessoryKey("Fn", "Function and navigation keys", enabled, functions) { functions = !functions }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -81,7 +81,7 @@ internal fun RemoteKeyAccessory(
                     name,
                     enabled,
                     modifier = Modifier.weight(1f),
-                    repeatable = code != 0x0D && selection.modifiers.isEmpty(),
+                    repeatable = { code != 0x0D && selection.modifiers.isEmpty() },
                     resetKey = resetKey,
                 ) { send(code) }
             }
@@ -118,7 +118,7 @@ private fun RemoteAccessoryKey(
     enabled: Boolean,
     selected: Boolean? = null,
     modifier: Modifier = Modifier,
-    repeatable: Boolean = false,
+    repeatable: () -> Boolean = { false },
     resetKey: Any? = null,
     onClick: () -> Unit,
 ) {
@@ -139,12 +139,14 @@ private fun RemoteAccessoryKey(
                         repeatJob?.cancel()
                         repeated = false
                         // Capture eligibility before one-shot modifiers can clear.
-                        if (enabled && windowFocused && latestRepeatable) {
+                        if (enabled && windowFocused && latestRepeatable()) {
                             repeatJob = launch {
                                 delay(400)
                                 repeat(160) {
                                     // Bound accidental holds to roughly ten seconds.
-                                    if (!latestRepeatable) return@launch
+                                    // Read selection now: a modifier click can precede the next
+                                    // composition, and sending would consume its one-shot state.
+                                    if (!latestRepeatable()) return@launch
                                     repeated = true
                                     latestClick()
                                     delay(60)

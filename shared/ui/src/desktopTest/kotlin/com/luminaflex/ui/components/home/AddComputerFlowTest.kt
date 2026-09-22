@@ -21,7 +21,11 @@ import kotlin.test.*
 class AddComputerFlowTest {
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
 
-    private inner class Sheet(val relayEnabled: Boolean = true, val makeBusyOnRequest: Boolean = false) : AutoCloseable {
+    private inner class Sheet(
+        val relayEnabled: Boolean = true,
+        val makeBusyOnRequest: Boolean = false,
+        val startWithNearby: Boolean = false,
+    ) : AutoCloseable {
         var busy by mutableStateOf(false)
         var error by mutableStateOf<String?>(null)
         var preview by mutableStateOf<PairingPreview?>(null)
@@ -45,6 +49,7 @@ class AddComputerFlowTest {
                     onDiscover = { calls.add("discover") }, onAddress = { calls.add("address:$it") },
                     onCode = { id, password -> calls.add("code:$id:$password") },
                     onSupportCode = { calls.add("support:$it") }, relayEnabled = relayEnabled,
+                    startWithNearby = startWithNearby,
                     nearbyHosts = hosts, discovering = discovering, discoveryError = discoveryError,
                     onSelectHost = { calls.add("host:$it") },
                 )
@@ -228,5 +233,18 @@ class AddComputerFlowTest {
         sheet.click("Enter an address instead")
         assertTrue(sheet.hasText("Connect by address"))
         assertFalse(sheet.calls.contains("dismiss"))
+    }
+
+    @Test fun directNearbyBackReturnsToHomeAndRootAddCanGoBack() {
+        Sheet(startWithNearby = true).use { sheet ->
+            assertTrue(sheet.hasText("Find nearby computers"))
+            sheet.back()
+            assertEquals(listOf("dismiss"), sheet.calls)
+        }
+        Sheet().use { sheet ->
+            assertTrue(sheet.hasText("Add computer"))
+            sheet.back()
+            assertEquals(listOf("dismiss"), sheet.calls)
+        }
     }
 }

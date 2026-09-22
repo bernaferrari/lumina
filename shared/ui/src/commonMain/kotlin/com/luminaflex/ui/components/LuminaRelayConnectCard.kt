@@ -125,7 +125,7 @@ fun LuminaRelayConnectCard(
                     if (id.length == 9 && pass.isNotEmpty()) onConnect(id, pass)
                 },
                 enabled = deviceId.length == 9 && password.isNotBlank(),
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(4.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
                 Text("Connect")

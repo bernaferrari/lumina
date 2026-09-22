@@ -24,7 +24,13 @@ import org.jetbrains.compose.resources.stringResource
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (VncMachine) -> Unit, existing: VncMachine? = null) {
+fun LuminaAddVncMachineSheet(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (VncMachine) -> Unit,
+    existing: VncMachine? = null,
+    onBack: (() -> Unit)? = null,
+) {
     if (!visible) return
     val tlsLabel = stringResource(Res.string.protocol_tls)
     val sshLabel = stringResource(Res.string.protocol_ssh)
@@ -47,6 +53,8 @@ fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (V
     var advanced by remember(existing?.id) { mutableStateOf(existing != null) }
     var confirmDiscard by remember(existing?.id, visible) { mutableStateOf(false) }
 
+    var discardGoesBack by remember(existing?.id, visible) { mutableStateOf(false) }
+
     val isDirty =
         name != existing?.name.orEmpty() ||
             host != existing?.host.orEmpty() ||
@@ -62,8 +70,13 @@ fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (V
             sshKeyPath != existing?.sshTunnel?.privateKeyPath.orEmpty() ||
             sshSidecarOnly != (existing?.sshTunnel?.sidecarOnly ?: false) ||
             wakeMacAddress != existing?.wakeMacAddress.orEmpty()
-    fun requestDismiss() {
-        if (isDirty) confirmDiscard = true else onDismiss()
+    fun requestDismiss(goBack: Boolean = false) {
+        if (isDirty) {
+            discardGoesBack = goBack
+            confirmDiscard = true
+        } else {
+            if (goBack) onBack?.invoke() else onDismiss()
+        }
     }
 
     var addressHadFocus by remember { mutableStateOf(false) }
@@ -120,12 +133,13 @@ fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (V
     }
     LuminaConnectionDialog(
         title = stringResource(if (existing == null) Res.string.protocol_vnc_add else Res.string.protocol_vnc_edit),
-        onDismiss = ::requestDismiss,
+        onDismiss = { requestDismiss() },
+        onBack = onBack?.let { { requestDismiss(goBack = true) } },
         footer = {
             Button(
                 onClick = ::save,
                 enabled = canSave,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(4.dp),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) {
                 Text(stringResource(if (existing == null) Res.string.rdp_save else Res.string.rdp_update))
@@ -340,7 +354,10 @@ fun LuminaAddVncMachineSheet(visible: Boolean, onDismiss: () -> Unit, onSave: (V
         onDismiss = { confirmDiscard = false },
         title = stringResource(Res.string.protocol_discard_title),
         confirmLabel = stringResource(Res.string.protocol_discard),
-        onConfirm = onDismiss,
+        onConfirm = {
+            confirmDiscard = false
+            if (discardGoesBack) onBack?.invoke() else onDismiss()
+        },
     ) {
         Text(stringResource(Res.string.protocol_discard_body))
     }

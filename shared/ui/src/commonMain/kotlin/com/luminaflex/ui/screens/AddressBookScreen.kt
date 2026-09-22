@@ -159,7 +159,7 @@ fun AddressBookScreen(onBack: () -> Unit, viewModel: HomeViewModel = koinInject(
                             value = query,
                             onValueChange = { query = it },
                             label = { Text("Find a computer") },
-                            shape = RoundedCornerShape(8.dp),
+                            shape = RoundedCornerShape(4.dp),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                         )
@@ -253,11 +253,11 @@ private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> U
     Surface(
         onClick = onConnect,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(4.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(color = accent.copy(alpha = 0.15f), shape = RoundedCornerShape(8.dp), modifier = Modifier.size(40.dp)) {
+            Surface(color = accent.copy(alpha = 0.15f), shape = RoundedCornerShape(4.dp), modifier = Modifier.size(40.dp)) {
                 Box(contentAlignment = Alignment.Center) {
                     Text((host.displayName.firstOrNull() ?: '?').uppercaseChar().toString(), style = MaterialTheme.typography.titleLarge)
                 }
@@ -325,7 +325,7 @@ internal fun AddressBookEntryDialog(
                 onClick = { onConfirm(hostId.trim(), name.trim(), platform, notes.trim(), selectedColor) },
                 enabled = hostId.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(4.dp),
             ) { Text(stringResource(Res.string.save)) }
         },
     ) {
@@ -395,12 +395,12 @@ private fun AddressBookColorSwatch(label: String, color: Color, contentColor: Co
         modifier =
         Modifier
             .size(44.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(4.dp))
             .background(color)
             .border(
                 width = if (selected) 3.dp else 1.dp,
                 color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(4.dp),
             ).semantics { contentDescription = label }
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
         contentAlignment = Alignment.Center,

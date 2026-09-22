@@ -102,6 +102,7 @@ fun HomeScreen(
     var showAndroidShareOnboarding by remember { mutableStateOf(false) }
     var showOmarchySetup by remember { mutableStateOf(false) }
     var startWithNearby by remember { mutableStateOf(false) }
+    var startWithServices by remember { mutableStateOf(false) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     LaunchedEffect(homeResumeToken) {
@@ -146,6 +147,16 @@ fun HomeScreen(
             viewModel.saveVncMachine(it)
         },
         existing = editingVnc,
+        onBack = if (editingVnc == null) {
+            {
+                viewModel.closeAddVncMachineSheet()
+                startWithNearby = false
+                startWithServices = true
+                showOmarchySetup = true
+            }
+        } else {
+            null
+        },
     )
 
     LuminaAddRdpMachineSheet(
@@ -159,6 +170,16 @@ fun HomeScreen(
             viewModel.saveRdpMachine(machine, password)
         },
         existing = editingRdp,
+        onBack = if (editingRdp == null) {
+            {
+                viewModel.closeAddRdpMachineSheet()
+                startWithNearby = false
+                startWithServices = true
+                showOmarchySetup = true
+            }
+        } else {
+            null
+        },
     )
 
     pendingDeleteVnc?.let { machine ->
@@ -221,6 +242,7 @@ fun HomeScreen(
     if (showOmarchySetup || state.pairingPreview != null) {
         OmarchySetupSheet(
             startWithNearby = startWithNearby,
+            startWithServices = startWithServices,
             preview = state.pairingPreview,
             error = state.pairingError,
             busy = state.pairingBusy,
@@ -253,12 +275,14 @@ fun HomeScreen(
             onDismiss = {
                 viewModel.completeOnboarding()
                 startWithNearby = false
+                startWithServices = false
                 showOmarchySetup = false
                 viewModel.dismissPairing()
             },
             onVnc = {
                 viewModel.completeOnboarding()
                 startWithNearby = false
+                startWithServices = false
                 showOmarchySetup = false
                 viewModel.dismissPairing()
                 viewModel.openAddVncMachineSheet()
@@ -266,6 +290,7 @@ fun HomeScreen(
             onRdp = {
                 viewModel.completeOnboarding()
                 startWithNearby = false
+                startWithServices = false
                 showOmarchySetup = false
                 viewModel.dismissPairing()
                 viewModel.openAddRdpMachineSheet()
@@ -301,10 +326,12 @@ fun HomeScreen(
                         reachability = hostReachability,
                         error = state.error,
                         onAdd = {
+                            startWithServices = false
                             startWithNearby = false
                             showOmarchySetup = true
                         },
                         onDiscover = {
+                            startWithServices = false
                             startWithNearby = true
                             showOmarchySetup = true
                             viewModel.discoverHosts(localOnly = true)

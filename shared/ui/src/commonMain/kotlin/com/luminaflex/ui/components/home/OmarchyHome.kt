@@ -45,14 +45,12 @@ internal fun OmarchyHome(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        if (hosts.isEmpty() && !hasOtherComputers) {
-            item {
-                OmarchyEditorialHero(
-                    computerCount = hosts.size,
-                    showPrimaryAction = hosts.isEmpty(),
-                    onPrimaryAction = onAdd,
-                )
-            }
+        item {
+            OmarchyEditorialHero(
+                computerCount = hosts.size + if (hasOtherComputers) 1 else 0,
+                showPrimaryAction = hosts.isEmpty() && !hasOtherComputers,
+                onPrimaryAction = onAdd,
+            )
         }
         if (error != null) {
             item {
@@ -168,7 +166,7 @@ internal fun OmarchyEditorialHero(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (computerCount == 0) 24.dp else 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            LuminaPixelWordmark(Modifier.fillMaxWidth().height(58.dp))
+            LuminaPixelWordmark(Modifier.fillMaxWidth().height(if (computerCount == 0) 58.dp else 36.dp))
             if (computerCount == 0) {
                 Text(
                     stringResource(Res.string.ux_home_empty_body),
