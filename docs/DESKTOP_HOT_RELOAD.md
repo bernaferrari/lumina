@@ -20,7 +20,9 @@ For explicit reloads instead of file watching:
 ./gradlew :app:desktop:reload
 ```
 
-Do not invoke explicit reload while `--auto` is active. Stop the run with Ctrl+C. Gradle/dependency changes and Rust changes require a restart; UI hot reload does not replace loaded native libraries. State initialized outside the Compose UI may also require a restart.
+The reload/build log is `app/desktop/build/run/desktopMain/desktopMain.chr.log`. A successful initial launch is followed by an initial compiler pass; subsequent source edits should produce another successful reload in that log.
+
+Do not invoke explicit reload while `--auto` is active. Stop the run with Ctrl+C. Gradle/dependency changes and Rust changes require a restart; UI hot reload does not replace loaded native libraries. State initialized outside the Compose UI may also require a restart. If the JetBrains Runtime reports a class-redefinition error after a structural edit, stop and relaunch the hot-run task to load the final classes cleanly.
 
 The hot-run task verifies that `rust/target/release` contains both the host agent and FFI library, and starts from the repository root. `NativeLibraryLoader` finds that directory and sets JNA's library path; no `DYLD_LIBRARY_PATH` or credential environment variables are needed. The normal build-identity checks remain enabled, so rebuild the Rust binaries if the app reports a stale native build.
 

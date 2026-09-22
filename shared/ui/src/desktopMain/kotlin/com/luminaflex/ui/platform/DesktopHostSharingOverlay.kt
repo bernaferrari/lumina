@@ -1,5 +1,6 @@
 package com.luminaflex.ui.platform
 
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -27,11 +28,13 @@ fun DesktopHostSharingOverlay() {
     val homeState by homeViewModel.container.stateFlow.collectAsState()
     val appConfig by configRepository.observeConfig().collectAsState(initial = LuminaConfig())
     val visible by DesktopHostSharingUi.showOnboarding.collectAsState()
+    val sharingPort by DesktopHostLauncher.port.collectAsState()
     val running by DesktopHostLauncher.isRunning.collectAsState()
     val nearbyReady by DesktopHostLauncher.nearbyReady.collectAsState()
     val nearbyEnabled by DesktopHostLauncher.nearbyEnabled.collectAsState()
     val hostStatus by DesktopHostLauncher.statusMessage.collectAsState()
     val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
     if (!visible) return
 
     var showPairing by remember { mutableStateOf(false) }
@@ -54,7 +57,7 @@ fun DesktopHostSharingOverlay() {
         }
     }
     if (showPairing) {
-        DesktopPairingDialog(tailscale?.localIp?.takeIf { tailscale?.available == true }, onDismiss = { showPairing = false })
+        DesktopPairingDialog(tailscale?.localIp?.takeIf { tailscale?.available == true }, sharingPort, onDismiss = { showPairing = false })
         return
     }
     DesktopSharingPanel(
@@ -80,7 +83,7 @@ fun DesktopHostSharingOverlay() {
         relayStatus = if (connectivity.relayUrl.isNullOrBlank()) null else when {
             homeState.isRegisteringRelayDevice -> "Setting up…"
             connectivity.relayDeviceId.isNullOrBlank() -> "Set up when sharing starts"
-            running -> "Use this code on another device"
+            running -> "Configured"
             else -> "Available when sharing starts"
         },
         busy = busy,
@@ -89,6 +92,14 @@ fun DesktopHostSharingOverlay() {
         accessNote = "Being visible doesn’t grant access. Pair a device to let it connect.",
         continuesInBackground = DesktopHostLauncher.continuesInBackground,
         onPairDevice = { showPairing = true },
+        onSetupTailscale = if (tailscale?.setupState in setOf(
+            TailscaleSetupState.NOT_INSTALLED, TailscaleSetupState.SIGN_IN_REQUIRED, TailscaleSetupState.STOPPED,
+        )) {
+            {
+                runCatching { uriHandler.openUri("https://tailscale.com/kb/1017/install") }
+                    .onFailure { error = "Couldn’t open the setup guide. Visit tailscale.com/download." }
+            }
+        } else null,
         onDismiss = DesktopHostSharingUi::closeOnboarding,
         onNearbyChange = { enabled ->
             scope.launch {

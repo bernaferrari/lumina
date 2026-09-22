@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.*
@@ -47,7 +48,12 @@ fun LuminaConnectionDialog(
             properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !busy, dismissOnClickOutside = !busy),
         ) {
             Surface(
-                modifier.imePadding().width(panelWidth).heightIn(max = panelHeight),
+                modifier.imePadding().width(panelWidth).heightIn(max = panelHeight).onPreviewKeyEvent { event ->
+                    if (!busy && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                        onDismiss()
+                        true
+                    } else false
+                },
                 shape = RoundedCornerShape(4.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),

@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.VncAuthMode
+import com.luminaflex.ui.platform.prefersOnScreenKeyboard
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -93,7 +94,7 @@ fun LuminaVncPasswordDialog(
             ConnectionPasswordField(password, { password = it }, passwordFocus, ::submit)
         }
         LaunchedEffect(displayName) {
-            if (inputMode.inputMode == InputMode.Keyboard) {
+            if (!prefersOnScreenKeyboard || inputMode.inputMode == InputMode.Keyboard) {
                 if (needsUsername && username.isBlank()) usernameFocus.requestFocus() else passwordFocus.requestFocus()
             }
         }

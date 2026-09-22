@@ -8,6 +8,8 @@ import androidx.compose.ui.Modifier
 import com.luminaflex.ui.components.ConnectionFormField
 import com.luminaflex.ui.components.LuminaConnectionDialog
 import com.luminaflex.ui.components.OmarchyButton
+import com.luminaflex.ui.components.OmarchyTextButton
+import java.nio.file.Files
 import java.awt.EventQueue
 import java.awt.FileDialog
 import java.awt.Frame
@@ -22,8 +24,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun DesktopPairingDialog(tailscaleAddress: String?, onDismiss: () -> Unit) {
-    var address by remember { mutableStateOf(tailscaleAddress?.let { "$it:4433" }.orEmpty()) }
+internal fun DesktopPairingDialog(tailscaleAddress: String?, port: Int, onDismiss: () -> Unit) {
+    var address by remember { mutableStateOf(tailscaleAddress?.let { pairingEndpoint(it, port) }.orEmpty()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf(false) }
@@ -39,7 +41,7 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, onDismiss: () -> Un
                         .firstOrNull { it.isSiteLocalAddress && !it.isLinkLocalAddress }?.hostAddress
                 }.getOrNull()
             }
-            if (address.isBlank() && local != null) address = "$local:4433"
+            if (address.isBlank() && local != null) address = pairingEndpoint(local, port)
         }
     }
     LuminaConnectionDialog(
@@ -51,11 +53,19 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, onDismiss: () -> Un
                         busy = true
                         error = null
                         try {
-                            val file = choosePairingFile()
-                            if (file != null) {
-                                DesktopHostLauncher.exportPairing(address.trim(), file)
-                                saved = true
+                            val payload = withContext(Dispatchers.IO) {
+                                val directory = Files.createTempDirectory("lumina-pairing-").toFile()
+                                val output = File(directory, "pairing.json")
+                                try {
+                                    DesktopHostLauncher.exportPairing(address.trim(), output)
+                                    output.readText()
+                                } finally {
+                                    output.delete()
+                                    directory.delete()
+                                }
                             }
+                            writeClipboardText(payload)
+                            saved = true
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (failure: Exception) {
@@ -65,13 +75,26 @@ internal fun DesktopPairingDialog(tailscaleAddress: String?, onDismiss: () -> Un
                         }
                     }
                 }, enabled = !busy && address.isNotBlank(), modifier = Modifier.fillMaxWidth(),
-            ) { Text(if (busy) "Saving…" else "Save pairing file") }
+            ) { Text(if (busy) "Preparing…" else "Copy pairing details") }
         },
     ) {
-        Text("Open this file in LuminaFlex on the device you want to connect.", style = MaterialTheme.typography.bodyMedium)
+        Text("On your other device, choose Add computer → Use a pairing link, then paste these details.", style = MaterialTheme.typography.bodyMedium)
         ConnectionFormField(address, { address = it; saved = false }, "Computer address", enabled = !busy)
-        Text("The file grants access to this computer. Send it privately.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (saved) Text("Pairing file saved", color = MaterialTheme.colorScheme.primary)
+        Text("These details grant access to this computer. Send them privately.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OmarchyTextButton(onClick = {
+            scope.launch {
+                busy = true
+                error = null
+                try {
+                    choosePairingFile()?.let { DesktopHostLauncher.exportPairing(address.trim(), it) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    error = failure.message ?: "Couldn’t save pairing file."
+                } finally { busy = false }
+            }
+        }, enabled = !busy && address.isNotBlank()) { Text("Save as file…") }
+        if (saved) Text("Pairing details copied", color = MaterialTheme.colorScheme.primary)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 }
@@ -90,3 +113,6 @@ private suspend fun choosePairingFile(): File? = suspendCancellableCoroutine { c
         }
     }
 }
+
+private fun pairingEndpoint(host: String, port: Int): String =
+    if (host.contains(':')) "[${host.removePrefix("[").removeSuffix("]") }]:$port" else "$host:$port"

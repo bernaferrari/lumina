@@ -8,6 +8,8 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.luminaflex.ui.theme.LuminaTheme
+import com.luminaflex.ui.theme.omarchyWebsiteThemes
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -36,7 +38,7 @@ class DesktopSharingPanelTest {
         try {
             Snapshot.sendApplyNotifications()
             scene.render(System.nanoTime())
-            val nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+            var nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
             fun text(node: SemanticsNode) = descendants(node).flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.joinToString { it.text }
             assertFalse(nodes.any { text(it).contains("Connection code") })
             assertFalse(nodes.any { text(it).contains("Relay address") })
@@ -44,11 +46,68 @@ class DesktopSharingPanelTest {
             assertTrue(start.boundsInRoot.bottom <= 760f)
             start.config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals(1, startCount)
-            val toggle = nodes.first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Nearby devices") == true && it.config.getOrNull(SemanticsActions.OnClick) != null }
+            nodes.first { it.config.getOrNull(SemanticsActions.OnClick) != null && text(it) == "Connection options" }
+                .config[SemanticsActions.OnClick].action!!.invoke()
+            Snapshot.sendApplyNotifications()
+            scene.render(System.nanoTime())
+            nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+            val toggle = nodes.first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Findable on local network") == true && it.config.getOrNull(SemanticsActions.OnClick) != null }
             toggle.config[SemanticsActions.OnClick].action!!.invoke()
             assertEquals(false, nearbyValue)
         } finally {
             scene.close()
+        }
+    }
+
+    @Test
+    fun gruvboxSharingControlsRemainReachableAtAdaptiveSizes() {
+        for ((width, height) in listOf(390 to 700, 1100 to 800, 844 to 390)) {
+            for (running in listOf(false, true)) {
+                var actionCount = 0
+                val scene = ImageComposeScene(width, height) {
+                    LuminaTheme(colorSchemeOverride = omarchyWebsiteThemes.single { it.id == "gruvbox" }.colorScheme()) {
+                        DesktopSharingPanel(
+                            running = running, nearbyEnabled = true,
+                            nearbyStatus = if (running) "Discoverable on your network" else "Visible when sharing starts",
+                            tailscaleStatus = "100.74.12.5", tailscaleAddress = "100.74.12.5",
+                            connectionCode = null, relayStatus = null, busy = false, error = null, permissionNote = null,
+                            accessNote = "Being visible doesn’t grant access. Pair a device to let it connect.",
+                            continuesInBackground = true, onPairDevice = {}, onDismiss = {}, onNearbyChange = {},
+                            onCopyAddress = {}, onCopyCode = {}, onStartStop = { actionCount++ },
+                        )
+                    }
+                }
+                try {
+                    Snapshot.sendApplyNotifications()
+                    scene.render(System.nanoTime())
+                    var nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+                    val label = if (running) "Stop sharing" else "Start sharing"
+                    val button = nodes.first { node ->
+                        node.config.getOrNull(SemanticsActions.OnClick) != null && descendants(node).any {
+                            it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true
+                        }
+                    }
+                    assertTrue(button.boundsInRoot.top >= 0 && button.boundsInRoot.bottom <= height,
+                        "Primary action must stay visible at $width x $height")
+                    button.config[SemanticsActions.OnClick].action!!.invoke()
+                    assertEquals(1, actionCount)
+                    System.getenv("LUMINA_ONBOARDING_SCREENSHOTS")?.let { path ->
+                        File(path).mkdirs()
+                        File(path, "gruvbox-sharing-$width-$height-$running.png")
+                            .writeBytes(scene.render(System.nanoTime()).encodeToData()!!.bytes)
+                    }
+                    assertFalse(nodes.any { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Findable on local network") == true })
+                    if (!running) assertFalse(nodes.any { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Copy address" } == true })
+                    nodes.first { node -> node.config.getOrNull(SemanticsActions.OnClick) != null && descendants(node).any {
+                        it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Connection options" } == true
+                    } }.config[SemanticsActions.OnClick].action!!.invoke()
+                    Snapshot.sendApplyNotifications()
+                    scene.render(System.nanoTime())
+                    nodes = scene.semanticsOwners.flatMap { descendants(it.rootSemanticsNode) }
+                    val toggle = nodes.first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Findable on local network") == true }
+                    assertEquals(running, toggle.config.contains(SemanticsProperties.Disabled))
+                } finally { scene.close() }
+            }
         }
     }
 }

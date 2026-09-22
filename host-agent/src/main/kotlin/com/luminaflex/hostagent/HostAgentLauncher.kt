@@ -115,7 +115,19 @@ object HostAgentLauncher {
             "Could not create LuminaFlex runtime directory: ${installDirectory.absolutePath}"
         }
         val installed = File(installDirectory, fileName)
-        Files.copy(source.toPath(), installed.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        // Status polling must not replace a running executable. Compare content,
+        // then replace the inode atomically only when a packaged update changed it.
+        if (installed.isFile && Files.mismatch(source.toPath(), installed.toPath()) == -1L) return installed
+        val staged = Files.createTempFile(installDirectory.toPath(), ".host-agent-", ".next")
+        try {
+            Files.copy(source.toPath(), staged, StandardCopyOption.REPLACE_EXISTING)
+            if (!System.getProperty("os.name").lowercase().contains("win")) {
+                check(staged.toFile().setExecutable(true, true)) { "Could not make the staged host executable." }
+            }
+            Files.move(staged, installed.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(staged)
+        }
         if (!System.getProperty("os.name").lowercase().contains("win")) {
             check(installed.setExecutable(true, true) && installed.canExecute()) {
                 "Could not make the LuminaFlex host executable: ${installed.absolutePath}"
