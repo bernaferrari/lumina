@@ -136,7 +136,7 @@ fun LuminaAddVncMachineSheet(
         onDismiss = { requestDismiss() },
         onBack = onBack?.let { { requestDismiss(goBack = true) } },
         footer = {
-            Button(
+            OmarchyButton(
                 onClick = ::save,
                 enabled = canSave,
                 shape = RoundedCornerShape(4.dp),
@@ -170,7 +170,7 @@ fun LuminaAddVncMachineSheet(
             },
         )
 
-        TextButton(onClick = { advanced = !advanced }, modifier = Modifier.heightIn(min = 48.dp)) {
+        OmarchyTextButton(onClick = { advanced = !advanced }, modifier = Modifier.heightIn(min = 48.dp)) {
             Text(if (advanced) stringResource(Res.string.protocol_hide_options) else stringResource(Res.string.protocol_options))
         }
         if (advanced) {

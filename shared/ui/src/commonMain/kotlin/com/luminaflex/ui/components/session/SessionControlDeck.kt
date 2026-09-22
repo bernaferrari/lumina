@@ -23,6 +23,8 @@ import com.luminaflex.domain.model.SessionDiagnosticReport
 import com.luminaflex.engine.protocol.*
 import com.luminaflex.engine.sunshine.SunshineStreamController
 import com.luminaflex.engine.sunshine.SunshineStreamState
+import com.luminaflex.ui.components.OmarchyDropdownMenu
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.res.*
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
@@ -175,7 +177,7 @@ internal fun SessionControlDeck(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Box(Modifier.weight(1f)) {
-                                    TextButton(
+                                    OmarchyTextButton(
                                         onClick = { workspaceMenu = true },
                                         colors = ButtonDefaults.textButtonColors(contentColor = fg),
                                         contentPadding = PaddingValues(horizontal = 10.dp),
@@ -198,7 +200,7 @@ internal fun SessionControlDeck(
                                         }
                                         Icon(Icons.Rounded.ExpandMore, "Choose workspace", Modifier.size(18.dp))
                                     }
-                                    DropdownMenu(workspaceMenu, { workspaceMenu = false }) {
+                                    OmarchyDropdownMenu(workspaceMenu, { workspaceMenu = false }) {
                                         snapshot?.workspaces?.distinctBy { it.id }?.forEach { workspace ->
                                             DropdownMenuItem(
                                                 text = { Text(workspace.name.ifBlank { "Workspace ${workspace.id}" }) },
@@ -227,7 +229,7 @@ internal fun SessionControlDeck(
                                             )
                                         )
                                 if (connecting) {
-                                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                                    OmarchyTextButton(onClick = onDismiss) { Text("Cancel") }
                                 } else {
                                     IconButton(onClick = { immersive = true }) {
                                         Icon(Icons.Rounded.Fullscreen, "Full screen", Modifier.size(20.dp), tint = fg)
@@ -242,7 +244,7 @@ internal fun SessionControlDeck(
                                                 tint = fg,
                                             )
                                         }
-                                        DropdownMenu(connectionMenu, { connectionMenu = false }) {
+                                        OmarchyDropdownMenu(connectionMenu, { connectionMenu = false }) {
                                             if (snapshot?.supported == true) {
                                                 DropdownMenuItem(text = { Text(stringResource(Res.string.ux_actions)) }, onClick = {
                                                     connectionMenu =
@@ -407,7 +409,7 @@ internal fun SessionControlDeck(
                                     Modifier.weight(1f),
                                     style = MaterialTheme.typography.bodySmall,
                                 )
-                                if (errorMessage != null) TextButton(onClick = onReconnect) { Text("Reconnect") }
+                                if (errorMessage != null) OmarchyTextButton(onClick = onReconnect) { Text("Reconnect") }
                             }
                         }
                         actionStatus?.takeIf { it.isNotBlank() }?.let { status ->
@@ -489,7 +491,7 @@ internal fun SessionControlDeck(
                                         errorMessage ?: snapshot?.message ?: "Connecting to your computer…",
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
-                                    if (!loading) TextButton(onClick = onReconnect) { Text("Reconnect") }
+                                    if (!loading) OmarchyTextButton(onClick = onReconnect) { Text("Reconnect") }
                                 }
                             }
                         }
@@ -534,7 +536,7 @@ internal fun SessionControlDeck(
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Text("Arrange windows", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                                    TextButton(onClick = { toolPage = "overview" }) { Text("Back") }
+                                    OmarchyTextButton(onClick = { toolPage = "overview" }) { Text("Back") }
                                 }
                                 CompanionWindowOverview(snapshot, enabled, onInvokeAction)
                             }

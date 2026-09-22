@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.model.TransportType
 import com.luminaflex.ui.components.LuminaConnectionDialog
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.res.*
 import com.luminaflex.ui.viewmodel.friendlyPlatformLabel
 import org.jetbrains.compose.resources.stringResource
@@ -116,7 +117,7 @@ internal fun ComputerSearchDialog(entries: List<ComputerSearchEntry>, onDismiss:
             Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(Res.string.home_search_empty), style = MaterialTheme.typography.titleMedium)
                 Text(stringResource(Res.string.home_search_empty_help), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = {
+                OmarchyTextButton(onClick = {
                     onDismiss()
                     onAdd()
                 }) { Text(stringResource(Res.string.ux_add_computer)) }

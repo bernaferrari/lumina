@@ -39,7 +39,7 @@ fun LuminaManualConnectCard(onConnect: (String) -> Unit, modifier: Modifier = Mo
                 color = colors.onSurfaceVariant,
             )
         }
-        Button(
+        OmarchyButton(
             onClick = ::connect,
             enabled = enabled && address.isNotBlank(),
             shape = RoundedCornerShape(4.dp),

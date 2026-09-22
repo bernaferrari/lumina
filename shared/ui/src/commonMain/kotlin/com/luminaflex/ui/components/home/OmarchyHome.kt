@@ -24,6 +24,8 @@ import com.luminaflex.domain.model.DiscoverySighting
 import com.luminaflex.domain.model.RemoteHost
 import com.luminaflex.domain.model.TransportPreference
 import com.luminaflex.domain.model.userLabel
+import com.luminaflex.ui.components.OmarchyButton
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.platform.supportsMdnsDiscovery
 import com.luminaflex.ui.res.*
 import com.luminaflex.ui.viewmodel.friendlyPlatformLabel
@@ -102,10 +104,10 @@ internal fun OmarchyHome(
                     }
                     Text(stringResource(Res.string.ux_connection_help), style = MaterialTheme.typography.bodyLarge)
                     Row {
-                        TextButton(onClick = onAdd) { Text(stringResource(Res.string.ux_add_computer)) }
-                        TextButton(onClick = onDismissError) { Text(stringResource(Res.string.cancel)) }
+                        OmarchyTextButton(onClick = onAdd) { Text(stringResource(Res.string.ux_add_computer)) }
+                        OmarchyTextButton(onClick = onDismissError) { Text(stringResource(Res.string.cancel)) }
                     }
-                    TextButton(onClick = { details = !details }) { Text(stringResource(Res.string.ux_details)) }
+                    OmarchyTextButton(onClick = { details = !details }) { Text(stringResource(Res.string.ux_details)) }
                     if (details) Text(error, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -127,7 +129,7 @@ internal fun OmarchyHome(
                             Icon(Icons.Rounded.Search, stringResource(Res.string.home_search_computers))
                         }
                     }
-                    TextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OmarchyTextButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) {
                         Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(Res.string.ux_add_computer))
@@ -177,7 +179,7 @@ internal fun OmarchyHome(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 if (supportsMdnsDiscovery) {
-                    TextButton(onClick = onDiscover, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OmarchyTextButton(onClick = onDiscover, modifier = Modifier.heightIn(min = 48.dp)) {
                         if (discovering) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         } else {
@@ -188,7 +190,7 @@ internal fun OmarchyHome(
                     }
                 }
                 if (onShare != null) {
-                    TextButton(onClick = onShare, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OmarchyTextButton(onClick = onShare, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(stringResource(Res.string.home_share_this_computer))
                     }
                 }
@@ -229,7 +231,7 @@ internal fun OmarchyEditorialHero(
                     )
                 }
                 if (showPrimaryAction) {
-                    Button(
+                    OmarchyButton(
                         onClick = onPrimaryAction,
                         shape = RectangleShape,
                         modifier = Modifier.heightIn(min = 48.dp),

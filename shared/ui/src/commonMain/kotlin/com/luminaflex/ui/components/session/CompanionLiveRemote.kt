@@ -32,6 +32,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.protocol.*
 import com.luminaflex.engine.sunshine.*
+import com.luminaflex.ui.components.OmarchyAlertDialog
+import com.luminaflex.ui.components.OmarchyButton
+import com.luminaflex.ui.components.OmarchyDropdownMenu
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.platform.sunshineHardwareInput
 import com.luminaflex.ui.render.SunshineVideoSurface
 import com.luminaflex.ui.res.*
@@ -265,7 +269,7 @@ internal fun CompanionLiveRemote(
                                         style = MaterialTheme.typography.bodySmall,
                                         textAlign = TextAlign.Center,
                                     )
-                                    TextButton(onClick = onEnableVideo) { Text("Turn on video") }
+                                    OmarchyTextButton(onClick = onEnableVideo) { Text("Turn on video") }
                                 }
                                 pairing -> {
                                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -282,9 +286,11 @@ internal fun CompanionLiveRemote(
                                         color = colors.onSurfaceVariant,
                                     )
                                     if (paired) {
-                                        TextButton(onClick = onRetry) { Text("Retry") }
+                                        OmarchyTextButton(onClick = onRetry) { Text("Retry") }
                                     } else {
-                                        Button(onClick = { pairingDialog = true }) { Text(stringResource(Res.string.ux_screen_setup)) }
+                                        OmarchyButton(onClick = {
+                                            pairingDialog = true
+                                        }) { Text(stringResource(Res.string.ux_screen_setup)) }
                                     }
                                 }
                                 !paired -> {
@@ -295,7 +301,7 @@ internal fun CompanionLiveRemote(
                                         style = MaterialTheme.typography.bodyMedium,
                                         textAlign = TextAlign.Center,
                                     )
-                                    Button(onClick = { pairingDialog = true }) { Text(stringResource(Res.string.ux_screen_setup)) }
+                                    OmarchyButton(onClick = { pairingDialog = true }) { Text(stringResource(Res.string.ux_screen_setup)) }
                                 }
                                 else -> {
                                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -379,7 +385,7 @@ internal fun CompanionLiveRemote(
                             Modifier.fillMaxWidth(),
                             compact = compactDock,
                         )
-                        DropdownMenu(toolsMenu, { toolsMenu = false }) {
+                        OmarchyDropdownMenu(toolsMenu, { toolsMenu = false }) {
                             DropdownMenuItem(
                                 text = { Text("Apps & commands") },
                                 leadingIcon = { Icon(Icons.Rounded.Apps, null) },
@@ -460,7 +466,7 @@ internal fun CompanionLiveRemote(
         )
     }
     if (pairingDialog) {
-        AlertDialog(
+        OmarchyAlertDialog(
             onDismissRequest = { if (!pairing) pairingDialog = false },
             title = { Text(stringResource(Res.string.ux_screen_setup)) },
             text = {
@@ -471,12 +477,12 @@ internal fun CompanionLiveRemote(
                 }
             },
             confirmButton = {
-                TextButton(onClick = onPair, enabled = !pairing && pairingPin == null) {
+                OmarchyTextButton(onClick = onPair, enabled = !pairing && pairingPin == null) {
                     Text(stringResource(if (pairing) Res.string.ux_pairing_busy else Res.string.ux_start_pairing))
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
+                OmarchyTextButton(onClick = {
                     onCancelPair()
                     pairingDialog = false
                 }) { Text("Cancel") }
@@ -495,7 +501,7 @@ private fun FineControlDockButton(
     compact: Boolean = false,
     enabled: Boolean = true,
 ) {
-    TextButton(
+    OmarchyTextButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.heightIn(min = if (compact) 56.dp else 48.dp),

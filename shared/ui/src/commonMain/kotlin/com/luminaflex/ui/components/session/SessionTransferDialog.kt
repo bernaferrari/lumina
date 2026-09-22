@@ -3,12 +3,9 @@ package com.luminaflex.ui.components.session
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +13,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.luminaflex.ui.components.OmarchyAlertDialog
+import com.luminaflex.ui.components.OmarchyButton
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -30,7 +30,7 @@ fun SessionTransferDialog(onDismiss: () -> Unit, onTransfer: (targetDeviceId: St
     var message by remember { mutableStateOf("") }
     val targetValid = targetDeviceId.isNotBlank()
 
-    AlertDialog(
+    OmarchyAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.ux_transfer_title)) },
         text = {
@@ -56,7 +56,7 @@ fun SessionTransferDialog(onDismiss: () -> Unit, onTransfer: (targetDeviceId: St
             }
         },
         confirmButton = {
-            Button(
+            OmarchyButton(
                 onClick = {
                     val trimmed = targetDeviceId.trim()
                     if (trimmed.isNotEmpty()) {
@@ -68,6 +68,6 @@ fun SessionTransferDialog(onDismiss: () -> Unit, onTransfer: (targetDeviceId: St
                 Text(stringResource(Res.string.ux_transfer_action))
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { OmarchyTextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

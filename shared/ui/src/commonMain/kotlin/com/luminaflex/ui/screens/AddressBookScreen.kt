@@ -1,5 +1,6 @@
 package com.luminaflex.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -27,8 +28,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -64,6 +63,8 @@ import com.luminaflex.domain.model.SavedHost
 import com.luminaflex.ui.components.ConnectionFormField
 import com.luminaflex.ui.components.LuminaConnectionDialog
 import com.luminaflex.ui.components.LuminaExpressiveDialog
+import com.luminaflex.ui.components.OmarchyButton
+import com.luminaflex.ui.components.OmarchyDropdownMenu
 import com.luminaflex.ui.res.*
 import com.luminaflex.ui.viewmodel.HomeViewModel
 import com.luminaflex.ui.viewmodel.friendlyPlatformLabel
@@ -253,7 +254,8 @@ private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> U
     Surface(
         onClick = onConnect,
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(4.dp),
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -281,7 +283,7 @@ private fun SavedHostRow(host: SavedHost, onConnect: () -> Unit, onEdit: () -> U
             }
             Box {
                 IconButton(onClick = { menuOpen = true }) { Icon(Icons.Rounded.MoreVert, "Options for ${host.displayName}") }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                OmarchyDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     DropdownMenuItem(text = { Text("Edit computer") }, onClick = {
                         menuOpen = false
                         onEdit()
@@ -321,7 +323,7 @@ internal fun AddressBookEntryDialog(
         onDismiss = onDismiss,
         title = title,
         footer = {
-            Button(
+            OmarchyButton(
                 onClick = { onConfirm(hostId.trim(), name.trim(), platform, notes.trim(), selectedColor) },
                 enabled = hostId.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),

@@ -1,5 +1,6 @@
 package com.luminaflex.ui.components
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Description
@@ -19,7 +21,6 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Upload
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
@@ -53,12 +54,17 @@ fun LuminaRemoteFinderSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(4.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp,
+        dragHandle = { LuminaToolSheetDismiss(onDismiss) },
+        modifier = Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)),
     ) {
         Column(
             modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -76,7 +82,7 @@ fun LuminaRemoteFinderSheet(
                     Column {
                         Text(
                             text = "Remote files",
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = MaterialTheme.typography.titleLarge,
                         )
                         Text(
                             text = listing?.currentPath?.ifBlank { "Home" } ?: "Connecting…",
@@ -101,6 +107,7 @@ fun LuminaRemoteFinderSheet(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(listing.shortcuts, key = { it.id }) { shortcut ->
                         FilterChip(
+                            shape = RoundedCornerShape(4.dp),
                             selected = listing.currentPath == shortcut.path,
                             onClick = { onOpenPath(shortcut.path) },
                             label = { Text(shortcut.label) },
@@ -176,7 +183,9 @@ fun LuminaRemoteFinderSheet(
                 }
             }
 
-            Button(
+            OmarchyButton(
+
+                shape = RoundedCornerShape(4.dp),
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth(),
             ) {

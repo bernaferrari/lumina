@@ -12,6 +12,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.luminaflex.engine.sunshine.SunshineInputEvent
+import com.luminaflex.ui.components.OmarchyAlertDialog
+import com.luminaflex.ui.components.OmarchyDropdownMenu
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.res.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -55,13 +58,13 @@ internal fun CompanionStreamControls(
         onInput(SunshineInputEvent.Button(button, false))
     }
     Box(modifier, contentAlignment = Alignment.BottomCenter) {
-        Surface(shape = RoundedCornerShape(24.dp), color = colors.surfaceContainerHigh) {
+        Surface(shape = RoundedCornerShape(4.dp), color = colors.surfaceContainerHigh) {
             Row(
                 Modifier.padding(horizontal = if (compact) 4.dp else 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box {
-                    TextButton(onClick = { modes = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    OmarchyTextButton(onClick = { modes = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(pointerModeLabel(mode), style = MaterialTheme.typography.labelLarge)
                         Icon(
                             Icons.Rounded.KeyboardArrowDown,
@@ -69,7 +72,7 @@ internal fun CompanionStreamControls(
                             Modifier.size(18.dp),
                         )
                     }
-                    DropdownMenu(expanded = modes, onDismissRequest = { modes = false }) {
+                    OmarchyDropdownMenu(expanded = modes, onDismissRequest = { modes = false }) {
                         SunshinePointerMode.entries.forEach { item ->
                             DropdownMenuItem(
                                 text = { Text(pointerModeLabel(item)) },
@@ -87,7 +90,7 @@ internal fun CompanionStreamControls(
                 CompanionLabeledButton(Icons.Rounded.Window, stringResource(Res.string.ux_windows), onOmarchy)
                 Box {
                     CompanionLabeledButton(Icons.Rounded.MoreHoriz, stringResource(Res.string.ux_more), { options = true })
-                    DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
+                    OmarchyDropdownMenu(expanded = options, onDismissRequest = { options = false }) {
                         DropdownMenuItem(
                             text = { Text(stringResource(Res.string.companion_fit_desktop)) },
                             enabled = transform.zoom > 1f,
@@ -123,7 +126,7 @@ internal fun CompanionStreamControls(
     }
     CompanionStreamKeyboard(visible = keyboard && enabled, onDismiss = { keyboard = false }, onInput = onInput, onChord = onChord)
     if (help) {
-        AlertDialog(
+        OmarchyAlertDialog(
             onDismissRequest = { help = false },
             title = { Text(stringResource(Res.string.companion_gesture_title)) },
             text = {
@@ -135,7 +138,7 @@ internal fun CompanionStreamControls(
                     Text(stringResource(Res.string.companion_gesture_fit_keyboard))
                 }
             },
-            confirmButton = { TextButton(onClick = { help = false }) { Text(stringResource(Res.string.companion_got_it)) } },
+            confirmButton = { OmarchyTextButton(onClick = { help = false }) { Text(stringResource(Res.string.companion_got_it)) } },
         )
     }
 }

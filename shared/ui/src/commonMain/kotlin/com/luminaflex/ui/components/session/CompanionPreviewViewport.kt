@@ -27,6 +27,9 @@ import com.luminaflex.engine.protocol.DesktopCompanionWindow
 import com.luminaflex.engine.sunshine.SunshineStreamController
 import com.luminaflex.engine.sunshine.SunshineStreamPhase
 import com.luminaflex.engine.sunshine.SunshineStreamState
+import com.luminaflex.ui.components.OmarchyAlertDialog
+import com.luminaflex.ui.components.OmarchyDropdownMenu
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.render.SunshineVideoSurface
 
 /** A persistent desktop viewport. Enlarging never removes the remote below it. */
@@ -203,7 +206,7 @@ internal fun CompanionPreviewViewport(
             }
 
             if (sunshineIdentityAvailable) {
-                TextButton(
+                OmarchyTextButton(
                     onClick = if (live) onStopSunshine else onStartSunshine,
                     enabled = if (live) true else !loading && sunshineState.phase != SunshineStreamPhase.CONNECTING,
                     modifier = Modifier.heightIn(min = 48.dp),
@@ -213,7 +216,7 @@ internal fun CompanionPreviewViewport(
                     Text(if (live) "Stop" else "Go live", style = MaterialTheme.typography.labelMedium)
                 }
             } else {
-                TextButton(onClick = {
+                OmarchyTextButton(onClick = {
                     pairingDialog = true
                     onProbeSunshine()
                 }, enabled = !sunshinePairing, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -225,7 +228,7 @@ internal fun CompanionPreviewViewport(
                     IconButton(onClick = {
                         previewOptions = true
                     }) { Icon(Icons.Rounded.MoreHoriz, "Preview options", Modifier.size(20.dp)) }
-                    DropdownMenu(expanded = previewOptions, onDismissRequest = { previewOptions = false }) {
+                    OmarchyDropdownMenu(expanded = previewOptions, onDismissRequest = { previewOptions = false }) {
                         if (!live) {
                             DropdownMenuItem(
                                 text = { Text("Refresh preview") },
@@ -275,23 +278,23 @@ internal fun CompanionPreviewViewport(
         val streamErrors = listOfNotNull(sunshineError, sunshineState.error).distinct()
         var showStreamError by remember { mutableStateOf(false) }
         if (streamErrors.isNotEmpty()) {
-            TextButton(onClick = { showStreamError = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            OmarchyTextButton(onClick = { showStreamError = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Icon(Icons.Rounded.Info, null, Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Screen sharing unavailable", style = MaterialTheme.typography.labelMedium)
             }
         }
         if (showStreamError && streamErrors.isNotEmpty()) {
-            AlertDialog(
+            OmarchyAlertDialog(
                 onDismissRequest = { showStreamError = false },
                 title = { Text("Screen sharing") },
                 text = { Text(streamErrors.joinToString("\n\n")) },
-                confirmButton = { TextButton(onClick = { showStreamError = false }) { Text("Done") } },
+                confirmButton = { OmarchyTextButton(onClick = { showStreamError = false }) { Text("Done") } },
             )
         }
     }
     if (pairingDialog) {
-        AlertDialog(
+        OmarchyAlertDialog(
             onDismissRequest = { if (!sunshinePairing) pairingDialog = false },
             title = { Text("Pair Sunshine") },
             text = {
@@ -310,12 +313,12 @@ internal fun CompanionPreviewViewport(
                 }
             },
             confirmButton = {
-                TextButton(onClick = onBeginSunshinePairing, enabled = !sunshinePairing && sunshinePairingPin == null) {
+                OmarchyTextButton(onClick = onBeginSunshinePairing, enabled = !sunshinePairing && sunshinePairingPin == null) {
                     Text(if (sunshinePairing) "Pairing…" else "Begin pairing")
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
+                OmarchyTextButton(onClick = {
                     onCancelSunshinePairing()
                     pairingDialog = false
                 }) { Text("Cancel") }

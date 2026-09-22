@@ -19,7 +19,7 @@ fun LuminaSimpleStatusCard(tailscaleActive: Boolean, onConnectFromAnywhere: () -
             )
         }
         if (!tailscaleActive) {
-            TextButton(onClick = onConnectFromAnywhere, modifier = Modifier.heightIn(min = 48.dp)) { Text("Set up") }
+            OmarchyTextButton(onClick = onConnectFromAnywhere, modifier = Modifier.heightIn(min = 48.dp)) { Text("Set up") }
         } else {
             LuminaStatusDot(active = true)
         }

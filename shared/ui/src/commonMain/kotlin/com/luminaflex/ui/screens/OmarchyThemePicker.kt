@@ -49,7 +49,7 @@ internal fun OmarchyThemePicker(selectedAccent: String, onAccentSelected: (Strin
 private fun ThemePreview(theme: OmarchyWebsiteTheme, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Surface(
         modifier = modifier.selectable(selected, role = Role.RadioButton, onClick = onClick),
-        shape = RoundedCornerShape(10.dp),
+        shape = MaterialTheme.shapes.large,
         color = theme.background,
         contentColor = theme.foreground,
         border = BorderStroke(1.dp, if (selected) theme.accent else theme.foreground.copy(alpha = 0.22f)),

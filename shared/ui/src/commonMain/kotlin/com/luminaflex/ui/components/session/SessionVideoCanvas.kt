@@ -158,11 +158,10 @@ internal fun RemoteDesktopCanvas(
             if (phoneFrame) {
                 Surface(
                     modifier = streamModifier,
-                    shape = RoundedCornerShape(32.dp),
+                    shape = RoundedCornerShape(4.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(2.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shadowElevation = 12.dp,
-                    tonalElevation = 2.dp,
+
                 ) {
                     SessionVideoLayer(
                         frame = frame,

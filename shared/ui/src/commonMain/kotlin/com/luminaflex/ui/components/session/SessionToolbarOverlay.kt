@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,22 +15,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -48,9 +47,12 @@ import com.luminaflex.domain.security.SessionPermissionPolicy
 import com.luminaflex.engine.protocol.PowerAction
 import com.luminaflex.ui.components.ConnectionFailedIllustration
 import com.luminaflex.ui.components.LuminaFileTransferProgress
-import com.luminaflex.ui.components.LuminaPathChip
 import com.luminaflex.ui.components.LuminaSessionFloatingToolbar
 import com.luminaflex.ui.components.LuminaViewportPresetBar
+import com.luminaflex.ui.components.OmarchyAlertDialog
+import com.luminaflex.ui.components.OmarchyButton
+import com.luminaflex.ui.components.OmarchyFilledTonalButton
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.components.sessionStatusHint
 import com.luminaflex.ui.platform.prefersOnScreenKeyboard
 import com.luminaflex.ui.res.*
@@ -82,14 +84,16 @@ internal fun SessionHeaderBar(
     companionMode: Boolean = false,
     companionDeckVisible: Boolean = false,
     onToggleCompanionDeck: () -> Unit = {},
+    onConnectionDetails: () -> Unit = {},
+    awaitingAuthentication: Boolean = false,
+    companionAvailable: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
-        tonalElevation = 3.dp,
-        shadowElevation = 4.dp,
+        shape = RoundedCornerShape(3.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             modifier =
@@ -114,36 +118,33 @@ internal fun SessionHeaderBar(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = sessionStatusHint(connectionStatus),
+                    text = if (awaitingAuthentication) "Sign-in required" else pathLabel ?: sessionStatusHint(connectionStatus),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            pathLabel?.let { label ->
-                LuminaPathChip(
-                    label = label,
-                    highlighted = true,
-                    modifier = Modifier.padding(end = 4.dp),
-                )
+            IconButton(onClick = onConnectionDetails) {
+                Icon(Icons.Rounded.Info, contentDescription = "Connection details")
             }
-            IconButton(onClick = onToggleCompanionDeck) {
-                Icon(
-                    imageVector = Icons.Rounded.Tune,
-                    contentDescription = if (companionDeckVisible) "Hide control deck" else "Show control deck",
-                )
-            }
-            IconButton(onClick = onToggleToolbar) {
-                Icon(
-                    imageVector = if (toolbarVisible) Icons.Rounded.Close else Icons.Rounded.Menu,
-                    contentDescription =
-                    if (toolbarVisible) {
-                        stringResource(
-                            Res.string.session_hide_controls_cd,
+            if (connectionStatus == ConnectionStatus.CONNECTED) {
+                if (companionAvailable) {
+                    IconButton(onClick = onToggleCompanionDeck) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = if (companionDeckVisible) "Hide control deck" else "Show control deck",
                         )
-                    } else {
-                        stringResource(Res.string.session_show_controls_cd)
-                    },
-                )
+                    }
+                }
+                IconButton(onClick = onToggleToolbar) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreHoriz,
+                        contentDescription = if (toolbarVisible) {
+                            stringResource(Res.string.session_hide_controls_cd)
+                        } else {
+                            stringResource(Res.string.session_show_controls_cd)
+                        },
+                    )
+                }
             }
         }
     }
@@ -155,11 +156,11 @@ internal fun SessionErrorOverlay(message: String, onRetry: () -> Unit, onLeave: 
         modifier =
         modifier
             .padding(24.dp)
-            .fillMaxWidth(0.9f),
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 8.dp,
-        shadowElevation = 16.dp,
+            .widthIn(max = 480.dp)
+            .fillMaxWidth(),
+        shape = RoundedCornerShape(4.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
             modifier = Modifier.padding(24.dp),
@@ -185,10 +186,10 @@ internal fun SessionErrorOverlay(message: String, onRetry: () -> Unit, onLeave: 
                 textAlign = TextAlign.Center,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalButton(onClick = onLeave) {
+                OmarchyFilledTonalButton(onClick = onLeave) {
                     Text(stringResource(Res.string.session_go_back))
                 }
-                Button(onClick = onRetry) {
+                OmarchyButton(onClick = onRetry) {
                     Icon(Icons.Rounded.Refresh, contentDescription = stringResource(Res.string.session_try_again))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(stringResource(Res.string.session_try_again))
@@ -234,7 +235,7 @@ internal fun SessionFloatingToolbar(
     var transferDialogVisible by remember { mutableStateOf(false) }
     var pendingPowerAction by remember { mutableStateOf<PowerAction?>(null) }
     AnimatedVisibility(
-        visible = state.toolbarVisible,
+        visible = state.toolbarVisible && connected,
         enter = slideInVertically(spatialSpec) { it / 2 } + fadeIn(effectsSpec),
         exit = slideOutVertically(spatialSpec) { it / 2 } + fadeOut(effectsSpec),
         modifier = modifier,
@@ -377,7 +378,7 @@ internal fun SessionBottomBar(
     val qualityPreset by viewModel.qualityPreset.collectAsState()
     val adaptiveLevel by viewModel.adaptiveQualityLevel.collectAsState()
     val qualityBarVisible =
-        state.connectionStatus == ConnectionStatus.CONNECTED && state.adaptiveQualityActive
+        state.connectionStatus == ConnectionStatus.CONNECTED && state.adaptiveQualityActive && state.viewportPresetBarVisible
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -432,7 +433,7 @@ private fun powerActionLabel(action: PowerAction): String = when (action) {
 /** First step of the remote-power flow: pick which action to perform. */
 @Composable
 private fun SessionPowerActionPicker(onDismiss: () -> Unit, onPick: (PowerAction) -> Unit) {
-    AlertDialog(
+    OmarchyAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Remote power") },
         text = {
@@ -442,7 +443,7 @@ private fun SessionPowerActionPicker(onDismiss: () -> Unit, onPick: (PowerAction
                     style = MaterialTheme.typography.bodySmall,
                 )
                 PowerAction.entries.forEach { action ->
-                    TextButton(
+                    OmarchyTextButton(
                         onClick = { onPick(action) },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -452,14 +453,14 @@ private fun SessionPowerActionPicker(onDismiss: () -> Unit, onPick: (PowerAction
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { OmarchyTextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
 /** Second step: confirm the chosen power action before dispatching it to the host. */
 @Composable
 private fun SessionPowerActionConfirm(action: PowerAction, onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    AlertDialog(
+    OmarchyAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("${powerActionLabel(action)} the remote host?") },
         text = {
@@ -473,10 +474,10 @@ private fun SessionPowerActionConfirm(action: PowerAction, onDismiss: () -> Unit
             )
         },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
+            OmarchyTextButton(onClick = onConfirm) {
                 Text(powerActionLabel(action))
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { OmarchyTextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -49,11 +50,11 @@ fun LuminaViewportPresetBar(
         modifier = modifier,
     ) {
         Surface(
-            shape = MaterialTheme.shapes.extraLarge,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-            tonalElevation = 4.dp,
-            shadowElevation = 8.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            shape = RoundedCornerShape(4.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
             Row(
                 modifier =
@@ -67,6 +68,7 @@ fun LuminaViewportPresetBar(
                     val isSelected = preset.id == selected.id
                     FilterChip(
                         selected = isSelected,
+                        shape = RoundedCornerShape(2.dp),
                         onClick = { onSelect(preset.id) },
                         label = {
                             Text(
@@ -76,8 +78,8 @@ fun LuminaViewportPresetBar(
                         },
                         colors =
                         FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                            selectedLabelColor = MaterialTheme.colorScheme.primary,
                         ),
                     )
                 }

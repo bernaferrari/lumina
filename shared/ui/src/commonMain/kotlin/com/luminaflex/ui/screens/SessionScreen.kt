@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -19,12 +20,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.luminaflex.domain.model.ConnectionStatus
 import com.luminaflex.domain.model.HotCornerAction
@@ -42,6 +43,7 @@ import com.luminaflex.ui.components.WhiteboardOverlay
 import com.luminaflex.ui.components.session.SessionAuthDialogs
 import com.luminaflex.ui.components.session.SessionBottomBar
 import com.luminaflex.ui.components.session.SessionChatSheet
+import com.luminaflex.ui.components.session.SessionConnectionStage
 import com.luminaflex.ui.components.session.SessionControlDeck
 import com.luminaflex.ui.components.session.SessionErrorOverlay
 import com.luminaflex.ui.components.session.SessionPermissionDialog
@@ -273,9 +275,11 @@ fun SessionScreen(
         }
     }
 
+    val density = LocalDensity.current
+    var headerHeight by remember { mutableStateOf(80.dp) }
+    var controlsHeight by remember { mutableStateOf(88.dp) }
     val sessionTitle = state.hostDisplayName.ifBlank { hostId }
     val pathLabel = state.connectionPath?.let { connectivityPathLabel(it) }
-    var showControlsHint by rememberSaveable { mutableStateOf(true) }
 
     val companionBackground = companionTheme(state.companionSnapshot?.theme).background
     if (state.companionMode) {
@@ -288,7 +292,7 @@ fun SessionScreen(
     LuminaAmbientBackground {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
-            containerColor = if (state.companionMode) companionBackground else Color.Transparent,
+            containerColor = if (state.companionMode) companionBackground else MaterialTheme.colorScheme.background,
         ) { padding ->
             HotCornerOverlay(
                 enabled = config.features.hotCorners,
@@ -308,12 +312,26 @@ fun SessionScreen(
                         .padding(padding)
                         .then(sessionFileDropModifier),
                 ) {
+                    val desktopViewport = Modifier.fillMaxSize().padding(
+                        top = headerHeight,
+                        bottom = controlsHeight,
+                    )
                     if (!state.companionMode) {
-                        SessionVideoRegion(
-                            state = state,
-                            viewModel = viewModel,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                        if (state.connectionStatus == ConnectionStatus.CONNECTED) {
+                            SessionVideoRegion(
+                                state = state,
+                                viewModel = viewModel,
+                                modifier = desktopViewport,
+                            )
+                        } else if (state.connectionStatus != ConnectionStatus.ERROR) {
+                            SessionConnectionStage(
+                                status = state.connectionStatus,
+                                awaitingAuthentication =
+                                state.pendingVncAuth != null || state.pendingRdpAuth != null || state.pendingCertTrust != null,
+                                onCancel = { viewModel.disconnect() },
+                                modifier = Modifier.fillMaxSize().padding(top = 80.dp),
+                            )
+                        }
                     }
 
                     SessionControlDeck(
@@ -385,7 +403,7 @@ fun SessionScreen(
                     WhiteboardOverlay(
                         active = state.annotationMode,
                         onSendPaths = { json -> viewModel.sendWhiteboard(json) },
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = if (state.companionMode) Modifier.fillMaxSize() else desktopViewport,
                     )
 
                     if (!state.companionMode) {
@@ -395,8 +413,6 @@ fun SessionScreen(
                             viewModel = viewModel,
                             sessionTitle = sessionTitle,
                             pathLabel = pathLabel,
-                            showControlsHint = showControlsHint,
-                            onDismissControlsHint = { showControlsHint = false },
                             diagnosticReport = diagnosticReport,
                             onDiagnosticRetry = diagnosticRetry,
                             onDiagnosticReconnect = { viewModel.retryConnect() },
@@ -404,6 +420,7 @@ fun SessionScreen(
                             Modifier
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
+                                .onSizeChanged { headerHeight = with(density) { it.height.toDp() } }
                                 .luminaSafeDrawingPadding()
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                         )
@@ -418,7 +435,7 @@ fun SessionScreen(
                             .padding(top = 56.dp),
                     )
 
-                    if (!state.companionMode) {
+                    if (!state.companionMode && state.connectionStatus == ConnectionStatus.CONNECTED) {
                         SessionBottomBar(
                             state = state,
                             viewModel = viewModel,
@@ -427,6 +444,7 @@ fun SessionScreen(
                             modifier =
                             Modifier
                                 .align(Alignment.BottomCenter)
+                                .onSizeChanged { controlsHeight = with(density) { it.height.toDp() } }
                                 .luminaSafeDrawingPadding()
                                 .padding(horizontal = 16.dp, vertical = 16.dp),
                         )

@@ -11,6 +11,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.luminaflex.ui.components.OmarchyButton
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.platform.homeShareLinkLabel
 import com.luminaflex.ui.platform.supportsHostMode
 import com.luminaflex.ui.res.*
@@ -49,13 +51,17 @@ internal fun DesktopEmptyHome(
             } else if (statusMessage.isNotBlank()) {
                 Text(statusMessage, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Button(onClick = onAddComputer, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+            OmarchyButton(
+                onClick = onAddComputer,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            ) {
                 Icon(Icons.Rounded.Add, null)
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(Res.string.ux_add_computer))
             }
             if (supportsHostMode) {
-                TextButton(onClick = onShareComputer, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                OmarchyTextButton(onClick = onShareComputer, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(homeShareLinkLabel().removeSuffix("…"))
                 }
             }

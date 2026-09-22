@@ -36,6 +36,7 @@ fun LuminaConnectionDialog(
     busy: Boolean = false,
     scrollKey: Any? = null,
     footer: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -46,11 +47,10 @@ fun LuminaConnectionDialog(
             properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = !busy, dismissOnClickOutside = !busy),
         ) {
             Surface(
-                Modifier.imePadding().width(panelWidth).heightIn(max = panelHeight),
-                shape = RoundedCornerShape(6.dp),
+                modifier.imePadding().width(panelWidth).heightIn(max = panelHeight),
+                shape = RoundedCornerShape(4.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f)),
-                shadowElevation = 8.dp,
             ) {
                 Column {
                     Row(
@@ -99,14 +99,18 @@ fun ConnectionFormField(
     isError: Boolean = false,
     supportingText: (@Composable () -> Unit)? = null,
     onSubmit: (() -> Unit)? = null,
+    focusRequester: FocusRequester? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    keyboardActions: KeyboardActions? = null,
 ) {
-    val focus = remember { FocusRequester() }
+    val focus = focusRequester ?: remember { FocusRequester() }
     val colors = MaterialTheme.colorScheme
     Column(modifier, verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.clickable(enabled = enabled) { focus.requestFocus() })
         OutlinedTextField(
             value, onValueChange,
             modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = label },
+            trailingIcon = trailingIcon,
             placeholder = placeholder, singleLine = singleLine, enabled = enabled, minLines = minLines, maxLines = maxLines,
             textStyle = MaterialTheme.typography.bodyLarge,
             shape = RoundedCornerShape(4.dp),
@@ -116,7 +120,7 @@ fun ConnectionFormField(
                 unfocusedBorderColor = colors.outlineVariant.copy(alpha = .45f),
             ),
             keyboardOptions = keyboardOptions,
-            keyboardActions = KeyboardActions(onDone = { onSubmit?.invoke() }, onGo = { onSubmit?.invoke() }),
+            keyboardActions = keyboardActions ?: KeyboardActions(onDone = { onSubmit?.invoke() }, onGo = { onSubmit?.invoke() }),
             visualTransformation = visualTransformation,
             isError = isError,
         )

@@ -23,14 +23,12 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +51,8 @@ import com.luminaflex.domain.model.CompanionFavoriteSource
 import com.luminaflex.engine.protocol.DesktopCompanionAction
 import com.luminaflex.engine.protocol.DesktopCompanionMenuItem
 import com.luminaflex.engine.protocol.DesktopCompanionOperation
+import com.luminaflex.ui.components.OmarchyAlertDialog
+import com.luminaflex.ui.components.OmarchyTextButton
 import com.luminaflex.ui.platform.LuminaBackHandler
 
 /** Local navigation over host metadata; only a leaf selection crosses the network. */
@@ -111,7 +111,7 @@ internal fun CompanionMenu(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            TextButton(onClick = onDismiss) { Text("Done") }
+            OmarchyTextButton(onClick = onDismiss) { Text("Done") }
         }
         Column(
             Modifier.weight(
@@ -237,18 +237,18 @@ internal fun CompanionMenu(
         }
     }
     confirmation?.let { item ->
-        AlertDialog(
+        OmarchyAlertDialog(
             onDismissRequest = { confirmation = null },
             title = { Text("Confirm ${item.label}") },
             text = { Text("This action will run on your computer and may close sessions or change system files.") },
             confirmButton = {
-                TextButton(onClick = {
+                OmarchyTextButton(onClick = {
                     confirmation = null
                     item.action?.let(onInvokeAction)
                 }) { Text("Continue") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmation = null }) { Text("Cancel") }
+                OmarchyTextButton(onClick = { confirmation = null }) { Text("Cancel") }
             },
         )
     }

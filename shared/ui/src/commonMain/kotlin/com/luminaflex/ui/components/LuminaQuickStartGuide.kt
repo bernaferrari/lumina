@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Radar
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -63,7 +62,7 @@ fun LuminaQuickStartGuide(onFindDevices: () -> Unit, modifier: Modifier = Modifi
             )
 
             Spacer(modifier = Modifier.height(4.dp))
-            Button(
+            OmarchyButton(
                 onClick = onFindDevices,
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,

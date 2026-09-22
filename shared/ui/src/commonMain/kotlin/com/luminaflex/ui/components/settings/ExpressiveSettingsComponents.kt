@@ -3,25 +3,25 @@ package com.luminaflex.ui.components.settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -33,12 +33,11 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 
-internal val SettingsGroupOuterCorner = 12.dp
+internal val SettingsGroupOuterCorner = 4.dp
 internal val SettingsGroupInnerCorner = 2.dp
 
 internal fun settingsGroupShape(index: Int, count: Int): RoundedCornerShape = RoundedCornerShape(
@@ -77,6 +76,7 @@ internal fun SettingsGroupItem(
     content: @Composable () -> Unit,
 ) {
     Surface(
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.fillMaxWidth(),
         shape = shape,
         color = containerColor,
@@ -89,11 +89,12 @@ internal fun SettingsActionRow(
     title: String,
     description: String,
     onClick: () -> Unit,
-    shape: Shape = RoundedCornerShape(12.dp),
+    shape: Shape = RoundedCornerShape(4.dp),
     actionLabel: String? = null,
     enabled: Boolean = true,
 ) {
     Surface(
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
@@ -120,7 +121,8 @@ internal fun SettingsActionRow(
                 )
             } else {
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shape = RoundedCornerShape(3.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 ) {
@@ -142,7 +144,7 @@ internal fun SettingsToggle(
     checked: Boolean,
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
-    shape: Shape = RoundedCornerShape(12.dp),
+    shape: Shape = RoundedCornerShape(4.dp),
     containerColor: Color? = null,
 ) {
     val baseColor = containerColor ?: MaterialTheme.colorScheme.surfaceContainerLow
@@ -159,6 +161,7 @@ internal fun SettingsToggle(
     )
 
     Surface(
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier =
         Modifier
             .fillMaxWidth()
@@ -198,7 +201,40 @@ internal fun SettingsToggle(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+/** Flat single-select controls shared by settings rows and appearance choices. */
+@Composable
+internal fun SettingsChoice(
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    unselectedContainerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Surface(
+        modifier = modifier.heightIn(min = 48.dp).selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = {
+            if (!selected) onClick()
+        }),
+        shape = MaterialTheme.shapes.small,
+        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else unselectedContainerColor,
+        contentColor = if (!enabled) {
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        } else if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+    }
+}
+
 @Composable
 internal fun <T> ConnectedChoiceRow(
     options: List<Pair<T, String>>,
@@ -209,32 +245,17 @@ internal fun <T> ConnectedChoiceRow(
 ) {
     val resolvedUnselectedColor = unselectedContainerColor ?: MaterialTheme.colorScheme.surfaceContainerLow
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+        modifier = Modifier.fillMaxWidth().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        options.forEachIndexed { index, (value, label) ->
-            val isSelected = selected == value
-            ToggleButton(
-                checked = isSelected,
-                onCheckedChange = { checked -> if (checked) onSelected(value) },
+        options.forEach { (value, label) ->
+            SettingsChoice(
+                selected = selected == value,
+                onClick = { onSelected(value) },
                 enabled = enabled,
-                shapes =
-                when (index) {
-                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                    options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                },
-                colors =
-                ToggleButtonDefaults.toggleButtonColors(
-                    checkedContainerColor = MaterialTheme.colorScheme.primary,
-                    checkedContentColor = MaterialTheme.colorScheme.onPrimary,
-                    containerColor = resolvedUnselectedColor,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-                modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
-            ) {
-                Text(label, style = MaterialTheme.typography.labelLarge)
-            }
+                unselectedContainerColor = resolvedUnselectedColor,
+                modifier = Modifier.weight(1f),
+            ) { Text(label, style = MaterialTheme.typography.labelLarge) }
         }
     }
 }

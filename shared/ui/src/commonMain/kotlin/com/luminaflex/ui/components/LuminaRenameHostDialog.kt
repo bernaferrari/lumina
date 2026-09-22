@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,10 +35,14 @@ fun LuminaRenameHostDialog(visible: Boolean, currentName: String, onDismiss: () 
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(12.dp))
-            OutlinedTextField(
+            ConnectionFormField(
                 value = name,
                 onValueChange = { name = it },
-                label = { Text("Display name") },
+                label = "Display name",
+                onSubmit = { if (name.isNotBlank()) onConfirm(name.trim()) },
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                ),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )

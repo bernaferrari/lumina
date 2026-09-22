@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -118,7 +117,7 @@ fun LuminaRelayConnectCard(
                 )
             }
 
-            Button(
+            OmarchyButton(
                 onClick = {
                     val id = deviceId.trim()
                     val pass = password.trim()
