@@ -258,6 +258,8 @@ pub(crate) fn process_video_packet(
 }
 
 #[cfg(feature = "software-decode")]
+// Frame metadata and the three captured ownership guards must travel together.
+#[allow(clippy::too_many_arguments)]
 fn emit_gpu_frame(
     width: u32,
     height: u32,

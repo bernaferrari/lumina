@@ -69,10 +69,10 @@ impl SunshineOpusDecoder {
     pub(crate) fn new() -> Option<Self> {
         #[cfg(feature = "audio-encode")]
         {
-            return Some(Self {
+            Some(Self {
                 decoder: AudioDecoder::new(SUNSHINE_AUDIO_SAMPLE_RATE, SUNSHINE_AUDIO_CHANNELS)
                     .ok()?,
-            });
+            })
         }
         #[cfg(not(feature = "audio-encode"))]
         {

@@ -152,8 +152,8 @@ jobs:
       - name: Test workspace
         run: cargo test --workspace --manifest-path rust/Cargo.toml
 
-      - name: Compile macOS capture and VideoToolbox paths
-        run: cargo check -p lumina-encode --manifest-path rust/Cargo.toml --features videotoolbox,sck
+      - name: Compile macOS desktop capture and VideoToolbox integration
+        run: cargo check -p lumina-ffi -p lumina-host-agent --all-targets --manifest-path rust/Cargo.toml --features lumina-host-agent/macos-hw
 
   kotlin:
     name: Kotlin Build & Test

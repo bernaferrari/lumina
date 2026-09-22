@@ -699,7 +699,7 @@ where
         let now = tokio::time::Instant::now();
         let remaining = deadline.saturating_duration_since(now);
         let attempt_deadline = now + remaining / remaining_candidates;
-        match connection_step(attempt_deadline, || cancelled(), connect(address, resource)).await {
+        match connection_step(attempt_deadline, &mut cancelled, connect(address, resource)).await {
             Ok(result) => return Ok((address, result)),
             Err(_) if cancelled() => return Err(LuminaFfiError::ConnectionFailed),
             Err(_) => {}
@@ -815,10 +815,11 @@ fn connect_with_guard(guard: ConnectGuard) -> Result<(), LuminaFfiError> {
 
     // A disconnect that raced the handshake must win: never publish into a
     // torn-down (or restarted) session.
-    if {
+    let res = {
         let state = ENGINE.lock();
         !state.session_is_current(&session, guard.disconnect_epoch)
-    } {
+    };
+    if res {
         return Err(LuminaFfiError::ConnectionFailed);
     }
 

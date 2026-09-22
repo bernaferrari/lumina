@@ -54,21 +54,17 @@ val luminaNativeLibraryName =
 val luminaHostBinary = luminaReleaseDir.resolve("lumina-host-agent$luminaHostSuffix")
 val luminaNativeLibrary = luminaReleaseDir.resolve(luminaNativeLibraryName)
 
-val verifyLuminaBinaries = tasks.register<Exec>("verifyLuminaBinaries") {
+val verifyLuminaBinaries = tasks.register("verifyLuminaBinaries") {
     group = "distribution"
     description = "Fail when the current platform's release host or FFI library is missing"
-    if (luminaOsName.contains("win")) {
-        commandLine(
-            "cmd",
-            "/c",
-            "if not exist \"$luminaHostBinary\" exit /b 1 & if not exist \"$luminaNativeLibrary\" exit /b 1",
-        )
-    } else {
-        commandLine(
-            "/bin/sh",
-            "-c",
-            "test -f \"$luminaHostBinary\" && test -f \"$luminaNativeLibrary\"",
-        )
+    doLast {
+        val missing = listOf(luminaHostBinary, luminaNativeLibrary).filterNot { it.isFile }
+        check(missing.isEmpty()) {
+            "Desktop native binaries are missing:\n" +
+                missing.joinToString("\n") { "  ${it.absolutePath}" } +
+                "\nBuild them from the repository root with SKIP_MOBILE=1 ./scripts/build-rust.sh release, " +
+                "then rerun this task."
+        }
     }
 }
 

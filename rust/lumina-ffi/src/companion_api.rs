@@ -129,6 +129,7 @@ fn remove_pending_request(session: Option<&SessionLease>, request_id: &str) {
 }
 
 /// Complete a pending request from the authenticated control receive pump.
+#[cfg(test)]
 pub(crate) fn complete_companion_response(response: CompanionResponse) {
     let payload = match serde_json::to_string(&response) {
         Ok(payload) => payload,

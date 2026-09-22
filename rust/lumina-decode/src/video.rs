@@ -269,14 +269,14 @@ impl VideoDecoder {
     }
 
     pub fn to_captured(&self, decoded: &DecodedFrame) -> CapturedFrame {
-        CapturedFrame {
-            width: decoded.width,
-            height: decoded.height,
-            stride: decoded.width * 4,
-            timestamp_us: decoded.timestamp_us,
-            data: decoded.rgba.clone(),
-            format: PixelFormat::Rgba,
-        }
+        CapturedFrame::from_cpu_pixels(
+            decoded.width,
+            decoded.height,
+            decoded.width * 4,
+            decoded.timestamp_us,
+            decoded.rgba.clone(),
+            PixelFormat::Rgba,
+        )
     }
 
     fn ensure_vt_backend(&mut self, width: u32, height: u32) -> Result<()> {

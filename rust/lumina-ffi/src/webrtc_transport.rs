@@ -162,11 +162,9 @@ impl WebRtcEngineRegistry {
         state.session.same_identity(&session).then_some(state)
     }
 
+    #[cfg(test)]
     fn remove(&mut self, session: &crate::engine::SessionLease) -> Option<WebRtcEngineState> {
-        let state = self.state_for(session)?;
-        if !state.session.same_identity(session) {
-            return None;
-        }
+        self.state_for(session)?;
         self.sessions.remove(&session.generation())
     }
 
@@ -886,7 +884,7 @@ pub fn webrtc_disconnect() {
 /// called before the engine registry invalidates that lease; keeping the
 /// operation lease-specific prevents replacement sessions from being closed.
 pub(crate) fn disconnect_for_session(session: &crate::engine::SessionLease) {
-    let transport = WEBRTC.lock().disconnect(&session);
+    let transport = WEBRTC.lock().disconnect(session);
     if let Some(transport) = transport {
         crate::engine::ENGINE.lock().close_transport(&transport);
     }

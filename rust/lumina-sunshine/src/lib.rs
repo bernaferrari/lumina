@@ -662,13 +662,9 @@ impl AudioQueue {
     }
 
     fn evict_expired(&mut self, now_us: u64) {
-        loop {
-            let Some(index) = self.packets.iter().position(|queued| {
-                now_us.saturating_sub(queued.timed.local_timestamp_us)
-                    > timing::MAX_AUDIO_QUEUE_AGE_US
-            }) else {
-                break;
-            };
+        while let Some(index) = self.packets.iter().position(|queued| {
+            now_us.saturating_sub(queued.timed.local_timestamp_us) > timing::MAX_AUDIO_QUEUE_AGE_US
+        }) {
             self.packets.remove(index);
             self.stats.expired_packets += 1;
             self.stats.dropped_packets += 1;
@@ -735,10 +731,6 @@ impl VideoQueue {
         if self.frames.len() >= timing::MAX_VIDEO_QUEUE_FRAMES {
             if frame.keyframe {
                 self.frames.clear();
-            } else if self.frames.iter().any(|queued| !queued.frame.keyframe) {
-                self.stats.dropped_frames += 1;
-                self.invalidate_chain();
-                return;
             } else {
                 self.stats.dropped_frames += 1;
                 self.invalidate_chain();
@@ -769,13 +761,9 @@ impl VideoQueue {
 
     fn evict_expired(&mut self, now_us: u64) {
         let mut evicted = false;
-        loop {
-            let Some(index) = self.frames.iter().position(|queued| {
-                now_us.saturating_sub(queued.frame.local_timestamp_us)
-                    > timing::MAX_VIDEO_QUEUE_AGE_US
-            }) else {
-                break;
-            };
+        while let Some(index) = self.frames.iter().position(|queued| {
+            now_us.saturating_sub(queued.frame.local_timestamp_us) > timing::MAX_VIDEO_QUEUE_AGE_US
+        }) {
             self.frames.remove(index).expect("position found");
             self.stats.expired_frames += 1;
             self.stats.dropped_frames += 1;
@@ -951,11 +939,7 @@ impl Session {
         if owns_launched_app {
             setup.mark_launched();
         }
-        let rtsp_port =
-            match rtsp::port_from_url_with_default(&launched.rtsp_url, endpoint.rtsp_port()) {
-                Ok(port) => port,
-                Err(error) => return Err(error),
-            };
+        let rtsp_port = rtsp::port_from_url_with_default(&launched.rtsp_url, endpoint.rtsp_port())?;
         // Bind before RTSP SETUP so the advertised client ports belong to
         // this session. Fixed 50000/50001 ports made two viewers contend for
         // the same receive sockets and could fail an unrelated session.
@@ -972,16 +956,13 @@ impl Session {
         )?;
         let encryption_enabled = rtsp::selected_encryption(&setup_result.sdp)?;
         let addr = resolve_host(endpoint, setup_result.ports.control_port)?;
-        let control = match starfire_core::control::ControlChannel::connect(
+        let control = starfire_core::control::ControlChannel::connect(
             addr,
             setup_result.control_connect_data,
             1,
             0,
             Duration::from_secs(6),
-        ) {
-            Ok(v) => v,
-            Err(e) => return Err(e.into()),
-        };
+        )?;
         connect_socket(&video, endpoint, setup_result.ports.video_port, "video")?;
         connect_socket(&audio, endpoint, setup_result.ports.audio_port, "audio")?;
         let client = setup.disarm();

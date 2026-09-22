@@ -13,6 +13,8 @@ use crate::companion_replay::{CompanionReplayCache, ReplayDecision};
 use crate::control::HostPermissions;
 use crate::input_injection::InputInjector;
 
+// The dispatch boundary receives independent session-owned services explicitly.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn handle_companion(
     message: &ControlMessage,
     media: &watch::Sender<bool>,

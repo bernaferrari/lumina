@@ -1,0 +1,6 @@
+# Apple ld can emit an invalid LINKEDIT string pool when stripping this cdylib.
+# Scope the workaround to the exported FFI artifact, not dependencies. Android
+# packaging strips its copied .so with the NDK tool. Keep this in workspace
+# config so a user's global release.strip preference cannot reintroduce it.
+[profile.release.package.lumina-ffi]
+strip = "none"

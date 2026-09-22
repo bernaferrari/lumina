@@ -14,6 +14,7 @@ use lumina_core::companion::DesktopCompanionViewport;
 use serde_json::Value;
 
 const MAX_OUTPUT_DIMENSION: f64 = 65_536.0;
+#[cfg(target_os = "linux")]
 const MAX_IPC_BYTES: usize = 1_048_576;
 const METADATA_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -340,6 +341,7 @@ impl OutputMapping {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn desktop_to_stream(
         &self,
         x: f64,

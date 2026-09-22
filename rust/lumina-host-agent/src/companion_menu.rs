@@ -25,9 +25,8 @@ const MAX_PROVIDER_ICON_CHARS: usize = 256;
 pub(crate) fn build() -> Vec<CompanionMenuItem> {
     // Menu snapshots are polled with window state; don't repeatedly launch guard
     // processes or rescan desktop files at that frequency.
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<Option<(std::time::Instant, Vec<CompanionMenuItem>)>>,
-    > = std::sync::OnceLock::new();
+    type CachedMenu = Option<(std::time::Instant, Vec<CompanionMenuItem>)>;
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<CachedMenu>> = std::sync::OnceLock::new();
     let mut cache = CACHE
         .get_or_init(|| std::sync::Mutex::new(None))
         .lock()

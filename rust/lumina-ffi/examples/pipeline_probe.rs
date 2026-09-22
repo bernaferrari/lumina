@@ -42,14 +42,14 @@ fn main() {
 
     for i in 0..samples {
         let capture_started = Instant::now();
-        let frame = CapturedFrame {
+        let frame = CapturedFrame::from_cpu_pixels(
             width,
             height,
             stride,
-            timestamp_us: (i as u64) * 33_333,
-            data: rgba.clone(),
-            format: PixelFormat::Rgba,
-        };
+            (i as u64) * 33_333,
+            rgba.clone(),
+            PixelFormat::Rgba,
+        );
         let capture_us = capture_started.elapsed().as_micros() as u64;
 
         let encode_started = Instant::now();

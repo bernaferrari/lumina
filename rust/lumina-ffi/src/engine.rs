@@ -186,9 +186,10 @@ impl Default for EngineState {
 
 impl EngineState {
     fn for_session(session: SessionLease) -> Self {
-        let mut state = Self::default();
-        state.session = session;
-        state
+        Self {
+            session,
+            ..Self::default()
+        }
     }
 
     pub(crate) fn lease(&self) -> SessionLease {
@@ -199,6 +200,7 @@ impl EngineState {
     /// never be observed by its successor.  The old lease is invalidated
     /// before any fields are cleared, so a late worker cannot republish stale
     /// data while teardown is in progress.
+    #[cfg(test)]
     pub(crate) fn replace_session(&mut self) -> SessionLease {
         let previous = self.session.clone();
         previous.invalidate();
@@ -305,9 +307,9 @@ impl EngineState {
         self.pending_display_response = None;
         self.pending_directory_response = None;
         self.pending_companion.clear();
-        self.quic_connection.take().map(|connection| {
+        if let Some(connection) = self.quic_connection.take() {
             connection.close(0, b"viewer session replaced");
-        });
+        }
         self.displays.clear();
         self.latency_ms = 0.0;
         self.frame_callback = None;
@@ -342,22 +344,12 @@ impl EngineState {
 /// `EngineState` values.  New internal callers can retain a `SessionLease` and
 /// target that state directly without depending on whichever session happens
 /// to be active for the legacy API.
+#[derive(Default)]
 pub(crate) struct EngineRegistry {
     next_generation: u64,
     active_generation: Option<u64>,
     sessions: HashMap<u64, EngineState>,
     empty_state: EngineState,
-}
-
-impl Default for EngineRegistry {
-    fn default() -> Self {
-        Self {
-            next_generation: 0,
-            active_generation: None,
-            sessions: HashMap::new(),
-            empty_state: EngineState::default(),
-        }
-    }
 }
 
 impl EngineRegistry {

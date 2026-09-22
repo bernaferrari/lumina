@@ -58,8 +58,10 @@ deny = [
     { name = "openssl", reason = "prefer rustls; no OpenSSL dependency in the workspace" },
 ]
 
-# --- Sources: crates.io only, no arbitrary git/registry deps ------------------
+# --- Sources: crates.io plus explicitly pinned protocol implementation -------
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# Sunshine uses this clean-room protocol core at an immutable manifest revision.
+allow-git = ["https://github.com/Remade-With-Rust/starfire"]
