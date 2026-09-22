@@ -57,8 +57,10 @@ val luminaNativeLibrary = luminaReleaseDir.resolve(luminaNativeLibraryName)
 val verifyLuminaBinaries = tasks.register("verifyLuminaBinaries") {
     group = "distribution"
     description = "Fail when the current platform's release host or FFI library is missing"
+    // Capture plain values so the task action never retains the Gradle script.
+    val binaries = listOf(luminaHostBinary, luminaNativeLibrary)
     doLast {
-        val missing = listOf(luminaHostBinary, luminaNativeLibrary).filterNot { it.isFile }
+        val missing = binaries.filterNot { it.isFile }
         check(missing.isEmpty()) {
             "Desktop native binaries are missing:\n" +
                 missing.joinToString("\n") { "  ${it.absolutePath}" } +
