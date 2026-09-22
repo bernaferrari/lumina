@@ -197,7 +197,6 @@ internal fun OmarchyHome(
     }
 }
 
-/** Continuous edges across lazy rows keep the group framed without eager composition. */
 /** Editorial landing block shared by the saved-host and first-run home states. */
 @Composable
 internal fun OmarchyEditorialHero(
@@ -206,30 +205,40 @@ internal fun OmarchyEditorialHero(
     onPrimaryAction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier.fillMaxWidth().clip(RectangleShape)) {
-        OmarchyPixelField(Modifier.matchParentSize())
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (computerCount == 0) 24.dp else 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            LuminaPixelWordmark(Modifier.fillMaxWidth().height(if (computerCount == 0) 58.dp else 36.dp))
-            if (computerCount == 0) {
-                Text(
-                    stringResource(Res.string.ux_home_empty_body),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (showPrimaryAction) {
-                Button(
-                    onClick = onPrimaryAction,
-                    shape = RectangleShape,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(Res.string.ux_add_computer))
+    val motion = rememberHeroPixelMotion()
+    val verticalPadding = if (computerCount == 0) 24.dp else 16.dp
+    Column(modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().clip(RectangleShape).heroPixelMotion(motion)) {
+            OmarchyPixelField(Modifier.matchParentSize(), motion)
+            LuminaPixelWordmark(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = verticalPadding)
+                    .height(if (computerCount == 0) 58.dp else 36.dp),
+                motion,
+            )
+        }
+        if (computerCount == 0 || showPrimaryAction) {
+            Column(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = verticalPadding),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (computerCount == 0) {
+                    Text(
+                        stringResource(Res.string.ux_home_empty_body),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (showPrimaryAction) {
+                    Button(
+                        onClick = onPrimaryAction,
+                        shape = RectangleShape,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(Res.string.ux_add_computer))
+                    }
                 }
             }
         }

@@ -1,18 +1,12 @@
 package com.luminaflex.ui.components.home
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.isSpecified
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import kotlin.math.*
 
@@ -22,36 +16,19 @@ import kotlin.math.*
  * frame loop. Compose's motion-duration scale disables the release animation.
  */
 @Composable
-internal fun OmarchyPixelField(modifier: Modifier = Modifier) {
+internal fun OmarchyPixelField(modifier: Modifier = Modifier, motion: HeroPixelMotion) {
     val accent = MaterialTheme.colorScheme.primary
-    var touch by remember { mutableStateOf(Offset.Unspecified) }
-    var pressed by remember { mutableStateOf(false) }
-    val energy = animateFloatAsState(
-        if (pressed) 1f else 0f,
-        animationSpec = if (pressed) snap() else tween(420),
-        label = "Pixel field release",
-    )
-    Canvas(
-        modifier.clipToBounds().pointerInput(Unit) {
-            try {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val finger = event.changes.firstOrNull { it.pressed }
-                        pressed = finger != null
-                        if (finger != null) touch = finger.position
-                    }
-                }
-            } finally {
-                pressed = false
-            }
-        },
-    ) {
+    Canvas(modifier.clipToBounds()) {
         val step = 9.dp.toPx()
+        val radius = minOf(6f * step, size.height * 0.38f, size.width * 0.38f)
+        val touch = Offset(
+            (motion.pointer.x * size.width).coerceIn(radius, size.width - radius),
+            (motion.pointer.y * size.height).coerceIn(radius, size.height - radius),
+        )
         val pixel = 4.dp.toPx()
         val columns = (size.width / step).toInt().coerceAtMost(140)
         val rows = (size.height / step).toInt().coerceAtMost(90)
-        val e = energy.value
+        val e = abs(motion.energy).coerceIn(0f, 1f)
         for (row in 0..rows) {
             for (col in 0..columns) {
                 val x = col * step
@@ -62,10 +39,10 @@ internal fun OmarchyPixelField(modifier: Modifier = Modifier) {
                 val edge = abs(nx - 0.5f) * 2f
                 val terrain = (sin(nx * 11f + ny * 4f) + cos(nx * 5f - ny * 9f)) * 0.08f
                 val density = (0.07f + edge.pow(3) * 0.28f + ny.pow(4) * 0.3f + terrain).coerceIn(0.02f, 0.7f)
-                val distance = if (touch.isSpecified) (Offset(x, y) - touch).getDistance() / step else 100f
-                val wake = (1f - distance / (6f + (1f - e) * 9f)).coerceAtLeast(0f) * e
+                val distance = (Offset(x, y) - touch).getDistance()
+                val wake = (1f - distance / (radius + (1f - e) * minOf(9f * step, size.height * 0.1f))).coerceAtLeast(0f) * e
                 if (noise < density || wake > 0.12f) {
-                    val alpha = (0.08f + noise * 0.23f + wake * 0.62f).coerceIn(0f, 0.8f)
+                    val alpha = (0.08f + noise * 0.16f + wake * 0.20f).coerceIn(0f, 0.34f)
                     drawRect(accent.copy(alpha = alpha), Offset(x, y), Size(pixel, pixel))
                 }
             }
